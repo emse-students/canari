@@ -20,11 +20,14 @@ import {
   MailWatcher,
   WAIT_TIMEOUT_SECONDS,
   readNewInboxMail,
+  retryDelayFor,
   retryDelayMs,
   type MailCall,
   type NewMail,
 } from './mailWatcher';
+import { refusalBackoffMs } from './relayRefusalGate';
 import { ZimbraSoapClient } from './soapClient';
+import { MailTransportError } from './transport';
 
 /**
  * The new-mail watcher over a fake Partage (lot 4), in the shapes MEASURED on Partage 2026-11-28:
@@ -369,6 +372,36 @@ describe('the new-mail watcher', () => {
     expect(run.ended).toBe(true);
   });
 
+  it('a relay cap (4006) on a reconnect waits the relay back-off, never the next 2 s rung', async () => {
+    const { box, zimbra, watcher, pauses, hooks } = await setup();
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    zimbra.refuseOpen = new MailTransportError('refused', 'the relay refused this account', 'cap');
+    hooks.onPause = (count) => {
+      if (count === 2) void w.stop('test');
+    };
+    zimbra.streams[zimbra.streams.length - 1].finish({ kind: 'peer_closed' });
+    await vi.waitFor(() => expect(w.active).toBe(false));
+    expect(pauses).toEqual([retryDelayMs(1), refusalBackoffMs('cap', 2)]);
+  });
+
+  it('a relay refusal of the account (4005) ends the run: no reopen would change it', async () => {
+    const { box, zimbra, watcher, pauses, ended } = await setup();
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    zimbra.refuseOpen = new MailTransportError(
+      'refused',
+      'the relay refused this account',
+      'not_eligible'
+    );
+    zimbra.streams[zimbra.streams.length - 1].finish({ kind: 'peer_closed' });
+    await vi.waitFor(() => expect(w.active).toBe(false));
+    expect(pauses).toEqual([retryDelayMs(1)]);
+    expect(ended).toHaveLength(1);
+  });
+
   it('stop ends a wait in flight and releases the wait set over a spare connection', async () => {
     const { box, watcher, ended } = await setup();
     const w = watcher();
@@ -543,5 +576,12 @@ describe('the wait timeout', () => {
     expect([1, 2, 3, 8, 9, 50].map(retryDelayMs)).toEqual([
       2_000, 4_000, 8_000, 256_000, 300_000, 300_000,
     ]);
+  });
+
+  it('a relay refusal never takes the ladder first rungs', () => {
+    expect([1, 2, 5].map((n) => retryDelayFor('relay_cap', n))).toEqual([60_000, 120_000, 600_000]);
+    expect(retryDelayFor('relay_unavailable', 1)).toBe(5_000);
+    expect(retryDelayFor('relay_unavailable', 9)).toBe(300_000);
+    expect(retryDelayFor('transport', 3)).toBe(retryDelayMs(3));
   });
 });

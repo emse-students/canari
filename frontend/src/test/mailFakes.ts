@@ -204,6 +204,8 @@ export function zimbraBody(body: Record<string, unknown>): FakeZimbraAnswer {
 export class FakeZimbra {
   requests: FakeZimbraRequest[] = [];
   streams: FakeStream[] = [];
+  /** When set, every new connection is refused with it - the relay closing an upgrade with 4005-4007. */
+  refuseOpen: Error | null = null;
 
   /**
    * `answer` may return a PROMISE: the request is then held until it settles - a blocking
@@ -220,6 +222,7 @@ export class FakeZimbra {
   }
 
   readonly openStream = async (): Promise<PlaintextStream> => {
+    if (this.refuseOpen) throw this.refuseOpen;
     const stream = new FakeStream();
     stream.onWrite = (raw) => {
       const request = FakeZimbra.parse(raw);

@@ -66,6 +66,19 @@ describe('faultKind', () => {
 });
 
 describe('classifyMailFailure', () => {
+  it('types each relay refusal as its own kind', () => {
+    const of = (refusal: 'not_eligible' | 'cap' | 'unavailable') =>
+      classifyMailFailure(new MailTransportError('refused', 'closed', refusal)).kind;
+    expect([of('not_eligible'), of('cap'), of('unavailable')]).toEqual([
+      'relay_not_eligible',
+      'relay_cap',
+      'relay_unavailable',
+    ]);
+    expect(classifyMailFailure(new MailTransportError('unreachable', 'down')).kind).toBe(
+      'transport'
+    );
+  });
+
   it('a fault keeps its code; two faults of one HTTP status are told apart by code alone', () => {
     const a = classifyMailFailure(new ZimbraFault('account.AUTH_FAILED', 500));
     const b = classifyMailFailure(new ZimbraFault('account.ACCOUNT_INACTIVE', 500));

@@ -1,5 +1,6 @@
 import { Log } from '$lib/utils/Log';
 import { classifyMailFailure, MailError, type MailErrorKind } from './mailErrors';
+import { refusalBackoffMs } from './relayRefusalGate';
 import type { MailSession, MailSoap } from './mailSession';
 import type { MessageSummary } from './mailTypes';
 import {
@@ -66,7 +67,7 @@ import {
 /**
  * How long one `WaitSetRequest` may block on the server, in seconds. Measured on Partage 2026-11-27:
  * 60 answered after 63 s, 1 after 33 s (the server's floor is about 30 s), and with none given the
- * wait blocked past five minutes. It must stay under the web relay's idle close (100 s,
+ * wait blocked past five minutes. It must stay under the web relay's idle close (90 s,
  * `IDLE_DEADLINE` in `mail_relay.rs`), with the measured overshoot: `mailWatcher.test.ts` asserts it.
  */
 export const WAIT_TIMEOUT_SECONDS = 60;
@@ -197,6 +198,21 @@ export function retryDelayMs(failures: number): number {
 }
 
 /**
+ * The pause before the `failures`-th retry after a failure of `kind`. A relay refusal is NEVER
+ * retried at the ladder's first rungs: a cap (4006: 20 new connections per minute per account) waits
+ * the relay gate's own back-off (60 s doubling to 10 min) and an unreadable eligibility (4007) at
+ * least its 5 s doubling - so the watcher never drives an open the client's gate would refuse
+ * (`relayRefusalGate.ts`). A RATE bound only.
+ */
+export function retryDelayFor(kind: MailErrorKind, failures: number): number {
+  if (kind === 'relay_cap') return refusalBackoffMs('cap', failures);
+  if (kind === 'relay_unavailable') {
+    return Math.max(retryDelayMs(failures), refusalBackoffMs('unavailable', failures));
+  }
+  return retryDelayMs(failures);
+}
+
+/**
  * The failures after which the run ENDS rather than retries: the session itself is gone or refused
  * (its state machine owns what happens next, and the controller starts a new run at `ready`), or the
  * mailbox is not one this account may watch.
@@ -210,6 +226,8 @@ const ENDS_THE_RUN: ReadonlySet<MailErrorKind> = new Set<MailErrorKind>([
   'account_unavailable',
   'address_unknown',
   'not_eligible',
+  // The relay refuses the account (4005): no reopen will change it, the facts must change first.
+  'relay_not_eligible',
   'incompatible',
 ]);
 
@@ -408,10 +426,10 @@ export class MailWatcher {
           failures++;
           // The delta is read again after any failure: the wait set may have lapsed meanwhile.
           readDelta = true;
-          const delay = retryDelayMs(failures);
+          const delay = retryDelayFor(failure.kind, failures);
           Log.w(
             'MAIL-WATCH',
-            `${failure.kind} (${failure.code}) - retry ${failures} in at most ${delay} ms`
+            `${failure.kind === 'relay_unavailable' ? 'ERROR: ' : ''}${failure.kind} (${failure.code}) - retry ${failures} in at most ${delay} ms`
           );
           await this.deps.pause(delay, signal);
         }
