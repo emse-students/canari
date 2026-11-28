@@ -109,6 +109,28 @@ describe('a lesson screen', () => {
     expect(lamp().querySelector('.lamp-button')!.classList.contains('lamp-pulse')).toBe(false);
   });
 
+  it('keeps the bubble as tall as its LONGEST text, so the panel never jumps when a hint replaces the goal (D4)', async () => {
+    open('one_one');
+    const ghosts = () => document.querySelectorAll('[data-testid="tutorial-bubble-ghost"]');
+    // goal + every hint + the loss, minus the one on show.
+    const hints = LESSONS.concat(PATTERNS).find((l) => l.id === 'one_one')!.hints.length;
+    expect(ghosts()).toHaveLength(hints + 1);
+    for (const g of ghosts()) {
+      expect(g.className).toContain('invisible');
+      expect(g.getAttribute('aria-hidden')).toBe('true');
+      // A ghost carries no test id a reader or a test could take for the live text.
+      expect(g.querySelector('[data-testid]')).toBeNull();
+    }
+    // Pressing the lamp swaps WHICH text is live, never how many there are, and never adds an animation.
+    await press(lamp());
+    expect(ghosts()).toHaveLength(hints + 1);
+    expect(testId('tutorial-hint')).not.toBeNull();
+    expect(document.querySelectorAll('[data-testid="tutorial-hint"]')).toHaveLength(1);
+    expect(
+      document.querySelector('[role="status"]')!.querySelector('[data-testid="tutorial-hint"]')
+    ).not.toBeNull();
+  });
+
   it('explains the three colours under the grid, always', () => {
     open('flag');
     expect(testId('tutorial-legend')?.textContent).toContain('Mine sûre');

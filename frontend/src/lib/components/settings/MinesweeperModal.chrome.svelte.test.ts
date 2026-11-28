@@ -66,6 +66,36 @@ const byText = (text: string) =>
   );
 
 describe('MinesweeperModal - full-screen chrome', () => {
+  it('shades the WHOLE screen under the mode modal: the safe-area bands too (production audit D6)', async () => {
+    await open(true);
+    const shade = document.querySelector('[data-testid="screen-shade"]');
+    expect(shade).not.toBeNull();
+    // Four bands, one per edge, sized by the safe-area insets and in the scrim's own tone.
+    const bands = [...shade!.children] as HTMLElement[];
+    expect(bands).toHaveLength(4);
+    expect(bands[0].style.height).toContain('--safe-area-inset-top');
+    expect(bands[1].style.height).toContain('--safe-area-inset-bottom');
+    expect(bands.every((b) => b.className.includes('bg-cn-scrim/55'))).toBe(true);
+    expect(shade!.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('draws no shade while the board is played with no overlay', async () => {
+    await open();
+    expect(document.querySelector('[data-testid="screen-shade"]')).toBeNull();
+  });
+
+  it('keeps the HUD and the bottom bar from moving during play (production audit D7)', async () => {
+    await open();
+    const html = document.body.innerHTML;
+    // The counter and the clock reserve their widest text; the two pills have a minimum width and a centred label.
+    expect(html).toContain('min-w-[3ch]');
+    expect(html).toContain('min-w-[7ch]');
+    expect(pill().className).toContain('min-w-32');
+    expect(pill().className).toContain('justify-center');
+    // The chevron is always drawn: invisible once the mode is locked, so the pill does not shrink at the first dig.
+    expect(pill().querySelector('svg:last-child')).not.toBeNull();
+  });
+
   it('has no tab bar and no title bar: the board and floating controls only', async () => {
     await open();
     expect(document.querySelector('[role="tablist"]')).toBeNull();

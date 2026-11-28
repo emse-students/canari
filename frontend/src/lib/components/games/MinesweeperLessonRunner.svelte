@@ -96,6 +96,17 @@
     outcome = 'solved';
   }
 
+  /** Every text the bubble can show, so its box can be as tall as the longest. */
+  const bubbleKinds = $derived<Array<'goal' | 'lost' | number>>([
+    'goal',
+    ...lesson.hints.map((_, i) => i),
+    'lost',
+  ]);
+  /** The text on show now. */
+  const shown = $derived<'goal' | 'lost' | number>(
+    outcome === 'lost' ? 'lost' : (hintStep ?? 'goal')
+  );
+
   const hintLabel = $derived(
     hintStep === null
       ? m.minesweeper_tutorial_hint_button()
@@ -110,6 +121,23 @@
       : tutorialPathHref(place.tab)
   );
 </script>
+
+<!-- One text of the bubble. `live` is the one on show: only it carries the test ids a reader and the tests look for. -->
+{#snippet bubbleText(kind: 'goal' | 'lost' | number, live: boolean)}
+  {#if kind === 'lost'}
+    <p class="text-red-err font-semibold" data-testid={live ? 'tutorial-lost' : undefined}>
+      {m.minesweeper_tutorial_lost()}
+    </p>
+  {:else if kind === 'goal'}
+    <p class="text-text-muted text-xs font-extrabold">{m.minesweeper_lesson_goal()}</p>
+    <p data-testid={live ? 'tutorial-goal' : undefined}>{lesson.body()}</p>
+  {:else}
+    <p class="text-accent-text text-xs font-extrabold">
+      {m.minesweeper_lesson_hint_tag({ n: String(kind + 1), total: String(stepCount) })}
+    </p>
+    <p data-testid={live ? 'tutorial-hint' : undefined}>{lesson.hints[kind].text()}</p>
+  {/if}
+{/snippet}
 
 {#if outcome !== 'solved' && !chosen}
   <MinesweeperControlsChoice {touch} onChoose={chooseGestures} />
@@ -239,30 +267,31 @@
 
     <div class="flex items-end gap-2">
       <LePic size={96} {mood} {pose} />
+      <!-- THE BUBBLE NEVER CHANGES HEIGHT (production audit of 1.8.3, D4: the panel under the grid jumped about 115 px when the
+           hint replaced the goal). Every text the lesson can show - the goal, each hint, the loss - is laid in ONE grid cell,
+           so the box is as tall as the LONGEST of them; only the current one is visible and read out (the others are
+           `invisible` and `aria-hidden`: no animation, no measuring, no timer). -->
       <div
-        class="text-text-main relative mb-4 min-h-18 flex-1 rounded-2xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3.5 py-3 text-sm"
-        role="status"
-        aria-live="polite"
+        class="text-text-main relative mb-4 grid min-h-18 flex-1 rounded-2xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3.5 py-3 text-sm"
       >
         <span
           class="absolute bottom-4 -left-1.5 size-3 rotate-45 rounded-sm bg-(--ms-panel)"
           aria-hidden="true"
         ></span>
-        {#if outcome === 'lost'}
-          <p class="text-red-err font-semibold" data-testid="tutorial-lost">
-            {m.minesweeper_tutorial_lost()}
-          </p>
-        {:else if hintStep !== null}
-          <p class="text-accent-text text-xs font-extrabold">
-            {m.minesweeper_lesson_hint_tag({ n: String(hintStep + 1), total: String(stepCount) })}
-          </p>
-          <p data-testid="tutorial-hint">{lesson.hints[hintStep].text()}</p>
-        {:else}
-          <p class="text-text-muted text-xs font-extrabold">
-            {m.minesweeper_lesson_goal()}
-          </p>
-          <p data-testid="tutorial-goal">{lesson.body()}</p>
-        {/if}
+        <div class="col-start-1 row-start-1" role="status" aria-live="polite">
+          {@render bubbleText(shown, true)}
+        </div>
+        {#each bubbleKinds as kind (kind)}
+          {#if kind !== shown}
+            <div
+              class="invisible col-start-1 row-start-1"
+              aria-hidden="true"
+              data-testid="tutorial-bubble-ghost"
+            >
+              {@render bubbleText(kind, false)}
+            </div>
+          {/if}
+        {/each}
       </div>
     </div>
 

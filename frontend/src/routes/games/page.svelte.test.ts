@@ -148,3 +148,18 @@ describe('the games page', () => {
     expect(document.querySelector('[data-testid="games-ranking"]')).toBeNull();
   });
 });
+
+describe('the Games page header on a narrow screen (production audit D5)', () => {
+  it('never cuts the title: no truncation, and the buttons stack under it before sm', async () => {
+    component = mount(Page, { target: document.body });
+    await settle();
+    const title = [...document.querySelectorAll('h2')].find(
+      (h) => h.textContent?.trim() === 'Démineur'
+    )!;
+    expect(title).toBeTruthy();
+    expect(title.className).not.toContain('truncate');
+    const card = title.closest('section')!;
+    expect(card.className).toContain('flex-col');
+    expect(card.className).toContain('sm:flex-row');
+  });
+});

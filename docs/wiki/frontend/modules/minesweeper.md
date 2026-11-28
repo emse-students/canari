@@ -256,6 +256,17 @@ The owner asked for the whole minesweeper in the language of the mockups ("bien 
 
 **The path is a picture, not a text list.** The diamonds carry the path and no label stands beside a tile (its accessible name is still its full lesson title; the current one is named by the sheet's "Continuer"). A family is a banner on the path (a pill with the name and nothing else), the progress is written in the bottom sheet only, the scenery (cart, headframe, ore, `PathScenery.svelte`, decoration) is spread one per family, the intro is one short sentence, and every text is one of `text-sm` / `text-lg` display. The page scrolls to the current tile or, when the open tab is complete, to the stack's bottom (its first lesson), again on every tab change after the new stack is drawn, with `behavior` taken from `prefers-reduced-motion`; the catalogue button opens Motifs and does the same. Each decision is logged (`path scroll target`, `path catalogue opened`). The lesson grid's cell size is measured on its own column (`cqw` on a size container), not on `100vw` minus a guessed gutter.
 
+**The production audit of 2026-11-28 (D1-D7), and what fixed each** (D8, the scroll position carried across routes, is a separate item and untouched). Measured in Chrome at 360x740 and 390x844:
+
+- **D1/D2, the legend and the band above the tab bar.** The lesson page is a `PageContainer fill` column and its bottom bar is `sticky bottom-0 mt-auto -mb-(--page-column-top)`: it rests on the padding edge of `.page-scroll-wrap`, flush on the tab bar (bar bottom = tab top, 691/691 and 795/795), whatever the content height, and the legend ends above it.
+- **D3, cells under the bar.** A few cells (6 at 360, 3 at 390) start under the 160 px bar at scroll 0; the page scrolls (866 px of content), and nothing is covered at the end of the scroll. The board stays 18x32 at every level: the 2026-11-25 owner decision (#4108, commit 795a147c0).
+- **D4, the bubble jump.** The bubble is a one-cell grid holding every text it can show (goal, each hint, lost) as invisible ghosts under the one live `role="status"` text, so its height is that of the longest and the legend never moves when a hint replaces the goal (legend top unchanged, 620 and 600). The 37 px band seen after a lamp press was this height change.
+- **D5, the `/games` title.** The header stacks (`flex-col`, row from `sm`), the title is not `truncate`d.
+- **D6, the unshaded bands on Android.** The mode modal's scrim and the game-over shade do not reach the safe-area insets, so `screen-shade` draws four bands of the insets' size (`SAFE_*` of `sideSafeArea`) in the same tone.
+- **D7, the HUD and the bottom bar moving during play.** The counter and clock have a minimum width (`3ch`, `7ch`), both pills `min-w-32`, and the chevron is always rendered (`invisible` once the mode is locked): the pill is 208 px wide and the bar's three items sit at the same x at the start, after the first dig and past 10 s.
+
+Not seen on a real device: the iOS safe areas and the phone's frame rate.
+
 ## The tutorial (owner, 2026-11-25)
 
 > **2026-11-27: the page and the reader below were redesigned as [the tutorial path](#the-tutorial-path-owner-2026-11-27)** (tabs, a zigzag of tiles, Le Pic, one screen per lesson). What stays true here: the lessons, their pictures, the proof, the highlights and the mini-grid.
