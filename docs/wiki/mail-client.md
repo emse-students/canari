@@ -23,13 +23,16 @@ D1 says how it is known.
 - **1 - your messages are yours.** Mail is not end-to-end encrypted, so the design keeps every
   Canari SERVER out of the mailbox: no server stores the password, a session token or a byte of
   plaintext, and the relay carries ciphertext only (D4, D5). The device speaks TLS to Partage
-  itself. **What this does not cover, said plainly** (lead, 2026-11-28): on the web, the code that
-  reads the password from the field and hands it to the WASM TLS is JavaScript SERVED BY OUR
-  SERVER. A compromise of that server, or of what serves its files, could serve code that captures
-  the password as it is typed. That is the threat model of every web page that takes a password,
-  and the reason the device never STORES the password (D6): what a compromise can take is the
-  passwords typed while it lasts, never a store of them. The Tauri apps ship their code in the
-  store-signed package, so a server compromise does not change what they run.
+  itself, and a remembered password is sealed ON THE DEVICE (D6). **What this does not cover, said
+  plainly, as facts of the chosen design** (lead, 2026-11-28):
+  - on the web, the code that reads the password from the field and hands it to the WASM TLS is
+    JavaScript SERVED BY OUR SERVER: a compromise of that server, or of what serves its files, could
+    serve code that captures the password as it is typed, or opens the sealed one. That is the threat
+    model of every web page that takes a password. The Tauri apps ship their code in the
+    store-signed package, so a server compromise does not change what they run;
+  - on the web and the desktop the device key is derived from the Canari PIN, so a remembered
+    password taken with the device's storage can be guessed OFFLINE against a weak PIN. On a phone it
+    sits in the hardware-backed vault (Keystore, Keychain), which offers no such guess.
 - **2 - the essential is not lost.** The school's announcements, the administration and the teaching
   staff live in this mailbox. Having them in the same place as the rest is the point of the feature.
 - **3 - your attention is not for sale.** Remote images are blocked by default (tracking pixels).
@@ -47,34 +50,35 @@ D1 says how it is known.
 | D3  | **TLS in the client: rustls, ONE crate (`frontend/mail-tls`), compiled to WASM and run by the page on EVERY platform**, the Tauri apps included: their native side carries ciphertext bytes only. **Deviation from the first design ("natively in Tauri"), decided 2026-11-27**: one TLS code path means the same bytes, the same certificate judgement and the same typed errors everywhere; the crate still builds natively, as a library, for its tests. TLS 1.3 only, the ring provider, Mozilla's roots compiled in | production-grade TLS; the prototype's `subtls` is "not ready for production" in its own words |
 | D4  | **Two transports, one client**: web = a WebSocket to a blind relay in `chat-gateway`; apps and desktop = a native TCP socket opened by Tauri. The TLS bytes are the same | the relay never terminates TLS, and the apps put no load on our server |
 | D5  | **The relay, as built**: exactly ONE destination (`MAIL_RELAY_UPSTREAM`, one `host:port`; anything else stops the gateway at boot); signed-in ELIGIBLE accounts only (D1, asked of core-service per connection); the `/api/ws` origin and token checks; **per account** at most 4 connections held, 20 NEW connections per rolling minute and 512 MiB over a rolling hour, both ways and all its connections together; 400 connections in all; 256 MiB per connection; nginx's 10 opens per second per address in front; an idle close at 90 s, below every hop. An ACCOUNT is refused after the upgrade with a typed close code (4005 not eligible, 4006 a cap, 4007 eligibility unknown), because a browser cannot read the status of a refused upgrade. One line per connection end, naming the account by the first 8 characters of its id, with byte and TLS record counts, never content. **Deviations, decided**: the per-user byte cap became a per-CONNECTION cap plus a per-account budget over a window (lead, 2026-11-28: a per-connection cap alone let an account reopen and pull without end through the one egress address), the rate per account was added for the same address, and the refusals became close codes (lead, 2026-11-28) ([the relay](mail-client-transport.md#the-relay)) | a destructive or open proxy needs an allowlist, never a denylist; ONE egress address carries every student towards RENATER |
-| D6  | **"Retenir la connexion" seals the Zimbra AUTH TOKEN, never the password** (lead, 2026-11-28, replacing the owner's first version of 2026-11-27, which sealed the password). The password is typed at sign-in and lives in memory for the `AuthRequest` call only, then is dropped. Ticked: the token (mail-only, about two days, measured) is sealed under the Canari device key (hardware-held on a phone, PIN-derived on web and desktop) and reused across restarts; when it lapses, the password is ASKED again. Unticked: the token lives in memory only | charter principle 1 (below); the owner's "confortabilité au maximum" is kept for two days at a time, at the cost of one password a lapse |
+| D6  | **"Retenir le mot de passe" seals the PASSWORD on the device**, on every platform and with no warning (owner, 2026-11-27 *"Partout, sans rien dire"*, confirmed 2026-11-28). On the phones it goes into the native vault (Keystore on Android, Keychain on iOS); on the web and the desktop it is sealed with `sealBytes` under the Canari device key (PIN-derived). The Zimbra token (about 48 h, measured) lives in memory and is re-obtained from the sealed password when it lapses. Unticked: the token lives in memory only, and the password is asked again | owner, 2026-11-28 ([below](#d6---the-remembered-password-owner-2026-11-28)): the token alone would ask the password every two days and leave no background path |
 | D7  | Errors are TYPED where they are thrown, from the Zimbra fault code: bad password, account closed or inactive, transport, server fault; the relay's refusals from its close code (D5) | never branch on a message |
-| D8  | An account closed (D7) erases the mail store and the sealed token on the device, and says why, using an allowlist of what it may delete | staff and students leave the school; nothing is kept on our side anyway |
+| D8  | An account closed (D7) erases the mail store and the sealed password on the device, and says why, using an allowlist of what it may delete | staff and students leave the school; nothing is kept on our side anyway |
 | D9  | HTML mail is shown in a sandboxed frame (no scripts, no remote loads). Remote images are blocked until the reader allows them for that message | principle 3; Zimbra's defanging is a first layer only |
 | D10 | A tab "Mail" in the navigation, with the inbox unread count as its badge | owner |
 | D11 | **Notifications, first version**: Android keeps one persistent connection from the phone (the Thunderbird / K-9 model), behind a settings switch and after a battery measurement on the bench Mi 9T; iOS refreshes when the system allows; desktop is live while the tray app runs. **Parked**: a server-side signal (Zimbra's new-mail alert sent to a service mailbox the school would create, read by our backend over 443, turned into an empty push) | no third party, no password on a server; the service mailbox needs the school's IT |
 | D12 | **Two switches, both off by default.** The RELAY's is an environment variable of chat-gateway, `MAIL_RELAY_ENABLED` (read at boot; an unreadable value stops the gateway): off, `/api/mail/relay` answers 404. The TAB's is a server mode published to clients like the others, lot 3's `mail_mode`. Dev first, then production. **Deviation from the first design ("a server switch published to clients"), decided 2026-11-27**: the relay is a route of a gateway that has no platform-config reader, and a switch read at boot cannot be flipped half-way through a connection; the tab's switch is the published one | the usual path for a feature |
 
-## Why the device never seals the password (D6, lead, 2026-11-28)
+## D6 - the remembered password (owner, 2026-11-28)
 
-**The review's finding (F0-1).** The first D6 sealed the school SSO password on the device. That
-password is not a mail password: it is the key to the person's whole school account (the ENT, the
-CAS, every school service behind it). Principle 1 asks what a compromise costs, and a sealed
-password turns a theft of the device's key - offline guessing of a PIN on the web and the desktop -
-into the whole school account, for as long as the person keeps that password.
+**The question.** The adversarial review of lot 1 (F0-1) proposed sealing only the Zimbra auth token,
+never the school SSO password, under charter principle 1: the password opens the whole school
+account, not only the mailbox. The lead wrote that down on 2026-11-28; **the owner decided the
+other way the same day**, asked directly by the mail session: *"Le plus pratique est le mieux. Encore
+une fois, si le mdp est stocké dans le navigateur, c'est pas plus sécurisé"* - confirming his
+*"Partout, sans rien dire"* of 2026-11-27.
 
-**What is sealed instead: the Zimbra auth token.** It opens the MAILBOX only (Zimbra's SOAP, not
-the CAS), and it lapses by itself in about two days (measured, 2026-11-27). A stolen token is two
-days of one mailbox, never the school account. The cost is one password prompt each time the token
-lapses, which the owner's "comfort" decision is weighed against and which the lead takes, reversibly.
+**The measured reason.** The Zimbra auth token lives about 48 hours (measured 2026-11-27). Sealing
+the token alone would make every user type the school password again every two days, and would
+end every BACKGROUND path, which must sign in again with nobody at the screen: lot 4b's native watch,
+lot 5's iOS notification service extension and Android's `checkOnce`.
 
-**Where the password goes.** Typed into the sign-in field, held in memory for the one `AuthRequest`,
-and dropped once Zimbra answers - never written, never logged, never sent anywhere but into the TLS
-session to Partage. The threat model of the web page that holds it is in principle 1 above.
-
-**What it changes.** Lot 1 holds no password and no token: nothing in its code changes. Lot 2
-(#4205) built the first D6 (`sealedMailPassword.ts`) and is rewritten to seal the token: the renewal
-from a remembered password becomes "ask the password when the token lapses".
+**The trade-off, against principle 1.** Principle 1 keeps the password away from every Canari
+SERVER, and D6 does not move it there: it is sealed on the device only, in the phone's hardware
+vault or under the device key. What the owner accepts is the residual risk stated as a fact in the
+charter paragraph above - on the web our server serves the code that handles the password, and a
+weak PIN leaves the sealed value open to an offline guess on the web and the desktop - in exchange
+for a mailbox that stays signed in and can notify. Reversible: a device forgets the password when
+"Retenir" is unticked, at sign-out, and when Partage refuses it.
 
 ## The lead's decisions of the review (lead, 2026-11-28)
 
@@ -83,7 +87,9 @@ reversible, written here). The review's finding is in brackets.
 
 - **Lot 0 folded into lot 1 [owner rule, no standalone docs PRs].** This page, its backlog entry, the
   roadmap line and the index line ship in lot 1's pull request (#4198); #4193 is closed.
-- **D6 seals the token, never the password [F0-1].** Above.
+- **D6 [F0-1]: the lead proposed sealing the token only; the OWNER decided to keep sealing the
+  password** (owner, 2026-11-28, [above](#d6---the-remembered-password-owner-2026-11-28)). What stays
+  from the finding is the threat model, written as a fact of the design under principle 1.
 - **The relay's per-account rate and byte budget [F0-2, F1-1, F1-3].** Every relay connection leaves
   through ONE egress address, which RENATER sees for every student at once: one account's loop could
   spend that address's standing for all. D5 now caps each account's new connections per minute and
@@ -156,7 +162,7 @@ there is nothing to host. Framing the school's webmail is blocked by its own hea
 1. **Transport** (#4198, built) - the rustls crate, the relay route in `chat-gateway` (D5), the Tauri
    socket, HTTP/1.1 and Zimbra SOAP on bytes, the eligibility class (D1), and an end-to-end test
    against Partage with no credential ([as built](mail-client-transport.md)).
-2. **The Zimbra client** (#4205) - sign-in, the token and its seal (D6), folders, search,
+2. **The Zimbra client** (#4205) - sign-in, the token and the sealed password (D6), folders, search,
    conversations, reading, sending, drafts, actions (read, flag, move, trash, spam), the directory, and
    typed errors (D7, D8).
 3. **The screens** (#4211) - the tab (D10) and the validated mockups, with Paraglide strings, the HTML
