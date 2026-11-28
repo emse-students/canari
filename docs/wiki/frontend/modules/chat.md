@@ -3675,7 +3675,7 @@ each with its own key (`utils/chat/pendingChatOpening.ts`):
 
 | Key | Written by | Names | Answered by |
 | --- | --- | --- | --- |
-| `canari_pending_contact` | the posts mini panel, the multi-tab reload (`selectionAcrossReload.ts`) | a conversation's MAP key (its group id) | `selectConversation`, if the map holds it |
+| `canari_pending_contact` | the posts mini panel (`open`), the multi-tab reload (`restore`) - `selectionAcrossReload.ts`, `{ kind, key }` | a conversation's MAP key (its group id) | `selectConversation`, as soon as the map holds it ([never over the reader](#a-carried-selection-never-overrides-the-readers-own-fixed-2026-11-28)) |
 | `canari_pending_direct_peer` | a profile's "Message" button | a PERSON (their user id), and the account that asked (`{ owner, peer }`) | `startNewConversation`: the DM in the map, else the server's, else a new one; a refusal is a toast (`conversationRefusalMessage`) |
 
 **The defect (production web `1.6.10`):** the profile button wrote the person's USER id into the
@@ -3686,8 +3686,10 @@ map - selection dropped, nothing opens` - and "Message" opened nothing, whether 
 existed or not. A second defect sat under it: the key was applied **600 ms after login**, a guess at
 the restore's length; on a slower restore the map was still empty and even a real key was dropped.
 
-**Now:** the opening is applied when the map is authoritative (`conversationSourcesSettled`, the gate
-the notification landing uses), never on a clock, and is not consumed before then. Pinned by
+**Now:** never on a clock, and never consumed early. A PERSON is applied when the map is
+authoritative (`conversationSourcesSettled`); a CONVERSATION as soon as its row is in the map, and
+dropped with a warning only once the settled map still lacks it (the first form waited for the
+settled map too - [why it no longer does](#a-carried-selection-never-overrides-the-readers-own-fixed-2026-11-28)). Pinned by
 `pendingChatOpening.test.ts` (an existing DM opens, a DM restored after the press opens once
 restored, no DM creates and opens one, a refusal reaches the reader, a conversation key waits for
 the map). Logged under `[OPEN]`.
@@ -3700,6 +3702,54 @@ hook clears it, so a DM ask names its OWNER and is dropped, with a warning, for 
 otherwise B signing in after A's tap would start a DM between B and A's pick. A conversation ask
 pending beside a DM ask is dropped with a warning (the DM ask, the later tap, wins). The conversation
 key carries no owner: it can only select a key the map already holds, never create anything.
+
+### A carried selection never overrides the reader's own (fixed 2026-11-28)
+
+**The defect (owner's web log, `1.8.3`, two cases on 2026-11-28: 21:01:57 -> 21:02:15 and
+21:42:02 -> 21:42:45).** A leader-tab promotion or release reloads the tab, and before reloading it
+writes the open conversation to `canari_pending_contact` (`rememberSelectionForReload`, from
+`useChatSession`). The reloaded page applied it once `conversationSourcesSettled` - the END of the
+full history replay, the `[RESTORE] unread census` line, 17 s to 112 s on the leading tab. Meanwhile
+the reader had picked another conversation and started a reply; the carried selection then replaced
+it. Nothing said so: neither path logged a selection.
+
+**Now, three facts, no timer:**
+
+- **A selection of the reader's own drops the carried value.** `selectConversation` /
+  `selectConversationWithCtx` call `dropCarriedConversation` the way they already end a notification
+  landing (`endLandingUnlessTarget`). Every entry point goes through them - a tap, a notification
+  click, a deep link, a share, a group created, a salon auto-selected - so none can be overtaken.
+  The landing that applies the carried value consumes it before selecting, so it never drops itself.
+- **The carried value lands as soon as its row exists.** The restore seeds every row before the
+  replay starts (`[RESTORE] N conversation row(s) seeded - history follows`), so `hasConversation` is
+  true seconds earlier; `MainChatPage` re-runs the landing on the map's size and on its settling.
+  It selects through `handleSelectConversation`, so the thread's history is asked as for a tap. A
+  notification landing already selected on the row's existence (`openNotificationTarget`) and used
+  the settled map only to ABANDON a target; the carried conversation now follows the same rule, and
+  only a PERSON (`canari_pending_direct_peer`) still waits for the settled map, since finding the DM
+  with a peer needs every row.
+- **The two writers are two typed kinds** (`CarriedConversationKind`), written by the writer and
+  never inferred: `open` (the posts mini panel, `requestConversationOpening`) is an explicit ask,
+  applied as it is; `restore` (the reload) only puts back the view the reader had, and is not applied
+  when something is already selected (`selectionAbsent` - a landing preview, which selects without a
+  selection call). A bare key - what `1.8.3` wrote just before a reload into a newer build - is said
+  and dropped rather than guessed at.
+
+**The lines that would have proven it.** Every selection writes `[SELECT] <key> from=<cause>`, the
+cause a typed union every caller passes (`SelectionCause`: `tap`, `notif-click`, `deep-link`,
+`share`, `pending-open`, `reload-restore`, `group-create`, `channel-autoselect`); a landing carries
+its cause in `notifNav.from`. A web notification click says `[NOTIF] web notification for ... clicked`.
+A carried value dropped by a selection says `[SELECT] carried restore of ... dropped - ... selected
+first (from=tap)`. And in a browser tab every in-app log line carries the tab's short id
+(`[tab ab12]`, `utils/tabIdentity.ts`, the same id the leader election names itself with): tabs share
+the log's IndexedDB, so a leader's and a follower's lines interleave in one export, and a reload is a
+new page, hence a new id. A Tauri WebView has no sibling tab and carries no tag.
+
+Pinned by `useConversations.carriedSelection.svelte.test.ts` (a tap before the replay ends wins; with
+no tap the carried selection lands when its row is seeded), `pendingChatOpening.test.ts` (the mini
+panel's ask still opens, over an older selection; a `restore` never replaces a selection this load
+made; a bare key is dropped) and `selectionAcrossReload.test.ts`. **Owed:** the owner's web multi-tab
+reading ([backlog](../../backlog.d/reading-owed-a-carried-selection-never-overrides-the-reader.md)).
 
 ### Being removed from a channel or a community
 
@@ -7386,7 +7436,7 @@ was the one that moved only the first.
   the landing does (review of #2937 - compared raw, a tap on a DM's own notification held it for
   good). **A reload drops the hold, and nothing it covered survives:** the selection lives in memory
   only, and the one selection carried across a load (`canari_pending_contact`) is written only by an
-  explicit "open this conversation", never by a resume.
+  explicit "open this conversation" or a leader-tab reload, never by a resume.
 
   **A tap on a notification the PAGE raised** follows the same rule: on Android the page's message
   notifications are built natively (`notifyMessageFromWebSocket`) and tap as an ordinary chat link,

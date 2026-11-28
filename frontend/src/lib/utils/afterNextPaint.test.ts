@@ -42,7 +42,7 @@ describe('a pressed salon row', () => {
     const handler = page.slice(page.indexOf('onSelectChannelConversation:'));
     const highlight = handler.indexOf('channels.selectedChannelConversationId = channelId;');
     const deferred = handler.indexOf('afterNextPaint(() => {');
-    const select = handler.indexOf('convs.selectConversation(channelId);');
+    const select = handler.indexOf("convs.selectConversation(channelId, 'tap');");
     expect(highlight).toBeGreaterThan(-1);
     expect(deferred).toBeGreaterThan(highlight);
     expect(select).toBeGreaterThan(deferred);

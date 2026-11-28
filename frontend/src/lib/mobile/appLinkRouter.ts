@@ -91,7 +91,7 @@ function routeAppLinks(urls: string[]): void {
               // The effect is the survivor because it is the one that works on a COLD start:
               // a `goto` from here can fire before the SvelteKit router exists and no-op in
               // silence, which is what the effect's own comment has said all along.
-              notifNav.navigate(groupId);
+              notifNav.navigate(groupId, 'deep-link');
             })
             .catch((err) => {
               // The target never reached the landing: nothing will open. Said - to the log, and

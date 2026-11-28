@@ -172,6 +172,8 @@ import {
 } from '$lib/utils/historyOverlayStack';
 import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
+import { dropCarriedConversation } from '$lib/utils/chat/selectionAcrossReload';
+import type { SelectionCause } from '$lib/utils/chat/selectionCause';
 
 /** Messages loaded per scroll-up DB page request. */
 const OLDER_MESSAGES_PAGE = 50;
@@ -208,6 +210,12 @@ export interface ConversationContext {
     origin: MessageBatchOrigin
   ) => Promise<void>;
 }
+
+/**
+ * How `startNewConversation` ends: `silent` finds or creates the DM without selecting it (a salon
+ * invitation's DMs), otherwise it is selected for `from`.
+ */
+export type StartConversationOptions = { silent: true } | { silent?: false; from: SelectionCause };
 
 /**
  * The four things a conversation can show BESIDE itself.
@@ -2067,8 +2075,21 @@ export function useConversations() {
     notifNav.clear();
   }
 
-  function selectConversation(name: string) {
+  /**
+   * What every selection does first: says it, with its cause, and ends what it supersedes - a
+   * deep-link landing for another target, and the conversation carried across a load
+   * (`selectionAcrossReload.ts`), which must never land over the reader's own choice. The carried
+   * value's own landing consumed it before selecting, so it never drops itself.
+   */
+  function beginSelection(name: string, from: SelectionCause) {
+    console.log(`[SELECT] ${name.slice(0, 8)}... from=${from}`);
     endLandingUnlessTarget(name);
+    dropCarriedConversation(name, from);
+  }
+
+  /** Selects a conversation, naming why (`selectionCause.ts`). */
+  function selectConversation(name: string, from: SelectionCause) {
+    beginSelection(name, from);
     dismissDrawerHistoryIfAny();
     dismissSidePanelIfAny();
     selectedContact = name;
@@ -2086,8 +2107,8 @@ export function useConversations() {
   }
 
   /** Call this version when you have the ctx available (inside handlers). */
-  function selectConversationWithCtx(name: string, ctx: ConversationContext) {
-    endLandingUnlessTarget(name);
+  function selectConversationWithCtx(name: string, ctx: ConversationContext, from: SelectionCause) {
+    beginSelection(name, from);
     dismissDrawerHistoryIfAny();
     dismissSidePanelIfAny();
     selectedContact = name;
@@ -2352,7 +2373,7 @@ export function useConversations() {
             conversations,
             getSelectedContact: () => selectedContact,
             setSelectedContact: (id: string | null) => {
-              if (id) selectConversationWithCtx(id, ctx);
+              if (id) selectConversationWithCtx(id, ctx, 'group-create');
             },
             saveConversation: (name: string) => saveConversation(name, ctx),
             onGroupReady: captureGroupReadyAnnouncer(),
@@ -2548,7 +2569,7 @@ export function useConversations() {
       return createThroughLeader(
         () => delegateCommitToLeader({ kind: 'create-group', name: nameRaw }),
         ctx,
-        false
+        'group-create'
       );
     }
     return createGroup(nameRaw, {
@@ -2558,7 +2579,7 @@ export function useConversations() {
       deviceKeyB64: ctx.deviceKeyB64,
       historyBaseUrl: ctx.historyBaseUrl,
       conversations,
-      selectConversation: (name) => selectConversationWithCtx(name, ctx),
+      selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
     });
@@ -2582,14 +2603,14 @@ export function useConversations() {
     // A row this tab already draws is simply opened: opening commits nothing.
     const held = findSelfConversation(conversations);
     if (held) {
-      if (!silent) selectConversationWithCtx(held[0], ctx);
+      if (!silent) selectConversationWithCtx(held[0], ctx, 'tap');
       return { ok: true, key: held[0] };
     }
     if (getTabLeadership() === 'follower') {
       return createThroughLeader(
         () => delegateCommitToLeader({ kind: 'create-self' }),
         ctx,
-        silent
+        silent ? null : 'tap'
       );
     }
     return createSelf({
@@ -2601,7 +2622,7 @@ export function useConversations() {
       conversations,
       selectConversation: silent
         ? (name) => ctx.log(`[SELF] ${name.slice(0, 8)}... ready, left unselected (background)`)
-        : (name) => selectConversationWithCtx(name, ctx),
+        : (name) => selectConversationWithCtx(name, ctx, 'tap'),
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
     });
@@ -2610,8 +2631,9 @@ export function useConversations() {
   /**
    * A creation a FOLLOWER tab handed to the leader (`tabCommitDelegation.ts`): the leader created the
    * conversation in its own map and store, and this tab draws it from the store - which both tabs
-   * share - then selects it unless `silent`. A refusal of the hand-over is a creation refusal like
-   * any other, said by the modal (`delegationCreationRefusal`).
+   * share - then selects it for `select`, its cause, unless that is null (a background creation).
+   * A refusal of the hand-over is a creation refusal like any other, said by the modal
+   * (`delegationCreationRefusal`).
    *
    * THIS TAB'S MLS COPY DOES NOT HOLD THE NEW GROUP, and never will before a reload: it was loaded
    * once. That is the condition every follower is already in for a group the leader joined after the
@@ -2625,7 +2647,7 @@ export function useConversations() {
       | DelegatedOutcome<'start-direct'>
     >,
     ctx: ConversationContext,
-    silent: boolean
+    select: SelectionCause | null
   ): Promise<ConversationOutcome> {
     const answer = await delegate();
     if (answer.status === 'refused') {
@@ -2635,7 +2657,9 @@ export function useConversations() {
     const outcome = answer.value;
     if (!outcome.ok || outcome.key === null) return outcome;
     await adoptConversationFromStore(outcome.key, ctx);
-    if (!silent && conversations.has(outcome.key)) selectConversationWithCtx(outcome.key, ctx);
+    if (select && conversations.has(outcome.key)) {
+      selectConversationWithCtx(outcome.key, ctx, select);
+    }
     return outcome;
   }
 
@@ -2854,7 +2878,7 @@ export function useConversations() {
         deviceKeyB64: ctx.deviceKeyB64,
         historyBaseUrl: ctx.historyBaseUrl,
         conversations,
-        selectConversation: (name) => selectConversationWithCtx(name, ctx),
+        selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
         saveConversation: (name) => saveConversation(name, ctx),
         addMessageToChat: ctx.addMessageToChat,
         log: ctx.log,
@@ -2898,7 +2922,7 @@ export function useConversations() {
           deviceKeyB64: ctx.deviceKeyB64,
           historyBaseUrl: ctx.historyBaseUrl,
           conversations,
-          selectConversation: (name) => selectConversationWithCtx(name, ctx),
+          selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
           saveConversation: (name) => saveConversation(name, ctx),
           log: ctx.log,
           addMessageToChat: ctx.addMessageToChat,
@@ -2925,7 +2949,7 @@ export function useConversations() {
             deviceKeyB64: ctx.deviceKeyB64,
             historyBaseUrl: ctx.historyBaseUrl,
             conversations,
-            selectConversation: (name) => selectConversationWithCtx(name, ctx),
+            selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
             saveConversation: (name) => saveConversation(name, ctx),
             addMessageToChat: ctx.addMessageToChat,
             log: ctx.log,
@@ -2976,13 +3000,14 @@ export function useConversations() {
   async function startNewConversation(
     contactNameRaw: string,
     ctx: ConversationContext,
-    opts?: { silent?: boolean }
+    opts: StartConversationOptions
   ): Promise<ConversationOutcome> {
+    const select = opts.silent ? null : opts.from;
     if (getTabLeadership() === 'follower') {
       return createThroughLeader(
         () => delegateCommitToLeader({ kind: 'start-direct', contact: contactNameRaw }),
         ctx,
-        opts?.silent ?? false
+        select
       );
     }
     return startConversation(contactNameRaw, {
@@ -2992,10 +3017,12 @@ export function useConversations() {
       deviceKeyB64: ctx.deviceKeyB64,
       historyBaseUrl: ctx.historyBaseUrl,
       conversations,
-      selectConversation: (name) => selectConversationWithCtx(name, ctx),
+      selectConversation: (name) => {
+        if (select) selectConversationWithCtx(name, ctx, select);
+      },
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
-      silent: opts?.silent,
+      silent: select === null,
     });
   }
 

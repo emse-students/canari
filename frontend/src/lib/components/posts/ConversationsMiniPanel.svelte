@@ -20,6 +20,7 @@
   import { isNeverAdmitted } from '$lib/utils/chat/admissionState';
   import { previewContentOf } from '$lib/utils/chat/listPreview';
   import { m } from '$lib/paraglide/messages';
+  import { requestConversationOpening } from '$lib/utils/chat/selectionAcrossReload';
 
   interface ConvItem {
     meta: ConversationMeta;
@@ -193,7 +194,7 @@
   });
 
   function navigateToConversation(metaId: string) {
-    sessionStorage.setItem('canari_pending_contact', metaId);
+    requestConversationOpening(metaId, sessionStorage);
     void goto(resolve('/chat'));
   }
 </script>

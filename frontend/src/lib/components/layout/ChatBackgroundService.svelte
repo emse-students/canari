@@ -389,6 +389,7 @@
         globalConvs,
         convCtx(),
         id,
+        notifNav.from,
         (channelId) => (globalChannels.selectedChannelConversationId = channelId)
       )
     ) {
@@ -1239,7 +1240,7 @@
         Promise.resolve([]),
       selectConversation: globalConvs.selectConversation,
       ensureMls: globalSession.ensureMls,
-      startDirectConversation: (targetUserId: string, opts?: { silent?: boolean }) =>
+      startDirectConversation: (targetUserId: string, opts: { silent: true }) =>
         globalConvs.startNewConversation(targetUserId, convCtx(), opts),
       getSelectedConversationId: () => globalConvs.selectedContact,
       reloadChannelHistory: (channelConversationId: string) =>
@@ -1344,7 +1345,6 @@
         origin: MessageBatchOrigin
       ) => globalMessaging.batchAddMessages(msgs, contactName, msgCtx(), origin),
       saveConversation: (name: string) => globalConvs.saveConversation(name, convCtx()),
-      selectConversation: globalConvs.selectConversation,
       onChannelMemberJoined: (event: any) => {
         if (!event.channelId) return;
         const channelConversationId = `channel_${event.channelId}`;

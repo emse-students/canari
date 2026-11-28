@@ -94,6 +94,7 @@
   import { signOutGeneration } from '$lib/stores/auth';
   import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
   import { landPendingChatOpening } from '$lib/utils/chat/pendingChatOpening';
+  import type { SelectionCause } from '$lib/utils/chat/selectionCause';
   import { conversationRefusalMessage } from '$lib/utils/chat/conversationRefusalMessage';
   import { currentUserId } from '$lib/stores/userState.svelte';
   import { unlockUnattendedFor } from '$lib/stores/unlockPath.svelte';
@@ -463,7 +464,7 @@
         Promise.resolve([]),
       selectConversation: convs.selectConversation,
       ensureMls: async () => session.ensureMls(),
-      startDirectConversation: (targetUserId: string, opts?: { silent?: boolean }) =>
+      startDirectConversation: (targetUserId: string, opts: { silent: true }) =>
         convs.startNewConversation(targetUserId, convCtx(), opts),
       getSelectedConversationId: () => convs.selectedContact,
       addMessageToChat: (
@@ -549,7 +550,6 @@
         origin: MessageBatchOrigin
       ) => messaging.batchAddMessages(msgs, contactName, msgCtx(), origin),
       saveConversation: (name: string) => convs.saveConversation(name, convCtx()),
-      selectConversation: convs.selectConversation,
       onSendError: (msg: string) => {
         convs.sendError = msg;
       },
@@ -590,7 +590,8 @@
         convs.newChannelInput = v;
       },
       // BOTH ANSWER, because the sidebar closes its creation panel on the answer.
-      onAddContact: (contactId: string) => convs.startNewConversation(contactId, convCtx()),
+      onAddContact: (contactId: string) =>
+        convs.startNewConversation(contactId, convCtx(), { from: 'tap' }),
       // A blank name creates an UNNAMED group (owner, 2026-11-17).
       onCreateGroup: (name: string, memberIds: string[]) =>
         convs.createGroupWithMembers(name, memberIds, convCtx()),
@@ -642,7 +643,7 @@
           convs.selectedContact = null;
         }
       },
-      onSelectConversation: handleSelectConversation,
+      onSelectConversation: (name: string) => handleSelectConversation(name, 'tap'),
       // "Mes notes", in the recency-sorted list: opened, or created the first time. A refusal
       // (another device's copy still on its way, a follower tab the leader could not serve) is said.
       // Absent before the session: the logged-out preview has no account to hold notes (F1).
@@ -653,7 +654,7 @@
               showToast(conversationRefusalMessage(outcome.reason));
               return;
             }
-            if (outcome.key) handleSelectConversation(outcome.key);
+            if (outcome.key) handleSelectConversation(outcome.key, 'tap');
           }
         : undefined,
       onJoinPrivateChannel: (channelId: string, channelName: string) => {
@@ -690,7 +691,7 @@
             convs.conversations.get(channelId)?.messages ?? [],
             session.userId
           );
-          convs.selectConversation(channelId);
+          convs.selectConversation(channelId, 'tap');
           if (claimChannelReadSignal(channelId, readUpTo)) {
             void channelService.markChannelRead(channelId);
           }
@@ -737,7 +738,7 @@
       `[WORKSPACE-SNAPSHOT] salon ${channelId.slice(0, 16)} tapped before it can open (session ${session.isLoggedIn ? 'up' : 'not up'}) - landing on it once it can`
     );
     channels.selectedChannelConversationId = channelId;
-    notifNav.navigate(channelId);
+    notifNav.navigate(channelId, 'tap');
     return true;
   }
 
@@ -1114,17 +1115,22 @@
   });
 
   // ─── Apply what another page asked to open (a conversation, or the DM with a person) ────
-  // Once the map is authoritative, never on a clock: `pendingChatOpening.ts`.
+  // A conversation as soon as its row is in the map, a person once the map is authoritative, never
+  // on a clock: `pendingChatOpening.ts`. Re-run on both facts - the map's size, and its settling.
   $effect(() => {
-    if (!session.isLoggedIn || !convs.conversationSourcesSettled) return;
+    if (!session.isLoggedIn) return;
+    void convs.conversations.size;
+    void convs.conversationSourcesSettled;
     untrack(() => {
       void landPendingChatOpening({
         storage: sessionStorage,
         userId: session.userId ?? '',
         sourcesSettled: () => convs.conversationSourcesSettled,
         hasConversation: (key) => convs.conversations.has(key),
-        selectConversation: convs.selectConversation,
-        startDirectConversation: (peerUserId) => convs.startNewConversation(peerUserId, convCtx()),
+        selectionAbsent: () => convs.selectedContact === null,
+        selectConversation: handleSelectConversation,
+        startDirectConversation: (peerUserId) =>
+          convs.startNewConversation(peerUserId, convCtx(), { from: 'pending-open' }),
         onRefused: (reason) => showToast(conversationRefusalMessage(reason)),
         log,
       });
@@ -1166,8 +1172,8 @@
   });
 
   /** Opens a discussion and loads/decrypts its history (same as channel selection). */
-  function handleSelectConversation(name: string) {
-    convs.selectConversation(name);
+  function handleSelectConversation(name: string, from: SelectionCause) {
+    convs.selectConversation(name, from);
     const convo = convs.conversations.get(name);
     if (convo?.id) {
       void convs.loadHistoryForConversation(name, convo.id, convCtx());

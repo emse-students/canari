@@ -105,6 +105,7 @@ import { communityLedgerKey, createListingLedger } from '$lib/utils/chat/listing
 import { forgetCommunityGraine } from '$lib/utils/graine/forget';
 import { admitInvitedMember } from '$lib/utils/graine/admitNewcomer';
 import { signDirectAdmission } from '$lib/utils/graine/admissionIssue';
+import type { SelectionCause } from '$lib/utils/chat/selectionCause';
 
 /** One channel entry shown in the sidebar under its workspace. */
 export interface ChannelSidebarItem {
@@ -190,7 +191,7 @@ export interface ChannelWorkspaceContext {
   /** Removes a conversation from IndexedDB (optional - skipped during boot). */
   deleteConversation?: (id: string) => Promise<void>;
   /** Selects a conversation in the UI. */
-  selectConversation: (id: string) => void;
+  selectConversation: (id: string, from: SelectionCause) => void;
   /** Returns (or lazily initialises) the MLS service instance - required for key distribution. */
   ensureMls?: () => IMlsService | Promise<IMlsService>;
   /**
@@ -202,7 +203,7 @@ export interface ChannelWorkspaceContext {
    * and already treats a failure as "the member misses one key, their next request fetches it".
    * Typing the answer here would invite a second reading of it that nothing would act on.
    */
-  startDirectConversation?: (targetUserId: string, opts?: { silent?: boolean }) => Promise<unknown>;
+  startDirectConversation?: (targetUserId: string, opts: { silent: true }) => Promise<unknown>;
   /** Returns the conversation ID currently visible in the chat panel. */
   getSelectedConversationId?: () => string | null;
   /**
@@ -1954,7 +1955,7 @@ export function useChannelWorkspaces() {
     const freshWorkspace = channelWorkspaces.find((w) => w.id === sidebarWorkspace.id);
     if (freshWorkspace && freshWorkspace.channels.length > 0) {
       selectedChannelConversationId = freshWorkspace.channels[0].id;
-      ctx.selectConversation(freshWorkspace.channels[0].id);
+      ctx.selectConversation(freshWorkspace.channels[0].id, 'channel-autoselect');
     }
     return freshWorkspace ?? sidebarWorkspace;
   }
@@ -2038,7 +2039,7 @@ export function useChannelWorkspaces() {
         })
       );
       await ctx.saveConversation(channelId);
-      ctx.selectConversation(channelId);
+      ctx.selectConversation(channelId, 'group-create');
       ctx.log(`Channel created: ${channelId} (${visibility})`);
     } catch (error) {
       ctx.log(toUiActionError(m.channel_action_channel_create(), error));
@@ -2173,7 +2174,7 @@ export function useChannelWorkspaces() {
             throw new Error('Private MLS conversation not found after creation');
           }
         } finally {
-          if (previousSelection) ctx.selectConversation(previousSelection);
+          if (previousSelection) ctx.selectConversation(previousSelection, 'tap');
         }
       }
 

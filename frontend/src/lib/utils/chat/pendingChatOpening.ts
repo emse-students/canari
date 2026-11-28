@@ -1,13 +1,19 @@
 import type { ConversationOutcome, ConversationRefusal } from './groupCreation';
-import { PENDING_CONTACT_KEY } from './selectionAcrossReload';
+import {
+  PENDING_CONTACT_KEY,
+  parseCarriedConversation,
+  type CarriedConversationKind,
+} from './selectionAcrossReload';
+import type { SelectionCause } from './selectionCause';
 
 /**
  * WHAT ANOTHER PAGE ASKS THE CHAT PAGE TO OPEN, NAMED BY ITS KIND.
  *
  * Two pages hand the chat page something to open across a navigation: the posts mini panel and the
- * multi-tab reload name a CONVERSATION (its map key, the MLS group id - `PENDING_CONTACT_KEY`), and a
- * profile's "Message" button names a PERSON. Both used to go through the one key, so the profile's
- * USER id was selected as if it were a map key: no conversation is ever keyed by a user id
+ * multi-tab reload name a CONVERSATION (its map key, the MLS group id - `PENDING_CONTACT_KEY`, of
+ * kind `open` or `restore`, `selectionAcrossReload.ts`), and a profile's "Message" button names a
+ * PERSON. Both used to go through the one key, so the profile's USER id was selected as if it were a
+ * map key: no conversation is ever keyed by a user id
  * ([chat](../../../../../docs/wiki/frontend/modules/chat.md#one-key-per-conversation---the-a-dm-has-two-keys-premise-audited-and-refuted-2026-10-04)),
  * the selection watchdog dropped it in the same frame (`[SELECT] ... is not in the conversation map`)
  * and "Message" opened nothing - whether a DM with that person existed or not.
@@ -16,9 +22,16 @@ import { PENDING_CONTACT_KEY } from './selectionAcrossReload';
  * finds the DM with a peer (local map, then the server's groups) and creates it when there is none.
  *
  * NO CLOCK. The page used to apply the pending selection 600 ms after login, a guess at how long the
- * restore takes; a slower restore found an empty map and the selection was dropped. It is now applied
- * once the map is authoritative - `conversationSourcesSettled`, the gate the notification landing
- * already uses - and read until then, never consumed early.
+ * restore takes; a slower restore found an empty map and the selection was dropped.
+ *
+ * A CONVERSATION LANDS AS SOON AS ITS ROW EXISTS, like a notification landing. It used to wait for
+ * `conversationSourcesSettled`, which is the END of the full history replay - 17 s to 112 s on a
+ * leading web tab (1.8.3, 2026-11-28) - although the restore seeds every row before that replay
+ * starts. A reader who picked another conversation in the meantime had it replaced. Now:
+ * - its row exists: it lands (a `restore` only while nothing is selected - `selectionAbsent`);
+ * - its row is missing and the map is not settled: nothing is consumed, the page re-runs on the map;
+ * - its row is missing and the map is settled: this device does not hold it, said and dropped.
+ * A PERSON (`direct`) still waits for the settled map: finding the DM with a peer needs every row.
  */
 
 /**
@@ -33,7 +46,7 @@ export const PENDING_DIRECT_PEER_KEY = 'canari_pending_direct_peer';
 
 /** What the chat page was asked to open. */
 export type PendingChatOpening =
-  | { kind: 'conversation'; key: string }
+  | { kind: 'conversation'; carried: CarriedConversationKind; key: string }
   | { kind: 'direct'; owner: string; peerUserId: string };
 
 /** The storage the opening travels through - `sessionStorage` in the app, a fake in the tests. */
@@ -67,24 +80,33 @@ function parseDirectAsk(raw: string | null): { owner: string; peer: string } | n
 }
 
 /**
- * Reads AND removes what the chat page was asked to open. A person wins over a conversation: the
- * person was asked by the reader's own tap on a profile, which is necessarily the later of the two.
+ * Reads, WITHOUT consuming, what the chat page was asked to open. A person wins over a
+ * conversation: the person was asked by the reader's own tap on a profile, which is necessarily the
+ * later of the two. A value no parser can read is removed at once (its parser said so): it can never
+ * become readable.
  */
-export function takePendingChatOpening(storage: OpeningStorage): PendingChatOpening | null {
-  const direct = parseDirectAsk(storage.getItem(PENDING_DIRECT_PEER_KEY));
-  const key = storage.getItem(PENDING_CONTACT_KEY);
+export function peekPendingChatOpening(storage: OpeningStorage): PendingChatOpening | null {
+  const rawDirect = storage.getItem(PENDING_DIRECT_PEER_KEY);
+  const direct = rawDirect === null ? null : parseDirectAsk(rawDirect);
+  if (rawDirect !== null && !direct) storage.removeItem(PENDING_DIRECT_PEER_KEY);
+  const rawCarried = storage.getItem(PENDING_CONTACT_KEY);
+  const carried = rawCarried === null ? null : parseCarriedConversation(rawCarried);
+  if (rawCarried !== null && !carried) storage.removeItem(PENDING_CONTACT_KEY);
+  if (direct) return { kind: 'direct', owner: direct.owner, peerUserId: direct.peer };
+  if (carried) return { kind: 'conversation', carried: carried.kind, key: carried.key };
+  return null;
+}
+
+/** Removes both asks: the opening {@link peekPendingChatOpening} returned is acted on now. */
+function consumePendingChatOpening(storage: OpeningStorage, opening: PendingChatOpening): void {
+  const besideDirect = opening.kind === 'direct' && storage.getItem(PENDING_CONTACT_KEY) !== null;
   storage.removeItem(PENDING_DIRECT_PEER_KEY);
   storage.removeItem(PENDING_CONTACT_KEY);
-  if (direct) {
-    if (key) {
-      console.warn(
-        `[OPEN] a conversation ask (${key.slice(0, 8)}...) was pending beside a DM ask - the DM ask wins, the conversation is not opened`
-      );
-    }
-    return { kind: 'direct', owner: direct.owner, peerUserId: direct.peer };
+  if (besideDirect) {
+    console.warn(
+      '[OPEN] a conversation ask was pending beside a DM ask - the DM ask wins, the conversation is not opened'
+    );
   }
-  if (key) return { kind: 'conversation', key };
-  return null;
 }
 
 /** What {@link landPendingChatOpening} needs from the chat page. */
@@ -96,7 +118,10 @@ export interface PendingChatOpeningDeps {
   sourcesSettled: () => boolean;
   /** Whether the map holds this key. */
   hasConversation: (key: string) => boolean;
-  selectConversation: (key: string) => void;
+  /** True while no conversation is selected: the only state a `restore` may land in. */
+  selectionAbsent: () => boolean;
+  /** Selects AND opens the conversation (its history is asked, as for a tap). */
+  selectConversation: (key: string, from: SelectionCause) => void;
   /** Finds or creates the DM with a peer, and selects it (`useConversations.startNewConversation`). */
   startDirectConversation: (peerUserId: string) => Promise<ConversationOutcome>;
   /** Tells the reader why the DM could not be opened (`conversationRefusalMessage`, a toast). */
@@ -105,38 +130,57 @@ export interface PendingChatOpeningDeps {
 }
 
 /**
- * Opens what another page asked for, once the conversation map is authoritative.
+ * Opens what another page asked for: a conversation once its row exists, a person once the map is
+ * authoritative (see the module comment).
  *
- * Before then it does nothing and CONSUMES nothing, so the caller re-runs it when the map settles.
+ * Until then it does nothing and CONSUMES nothing, so the caller re-runs it when the map changes.
  * It never rejects: a failure after the ask is consumed is logged, and a DM path that THREW reaches
  * the reader as `creation-failed`, like one that refused.
  *
- * @returns what was opened, `null` when nothing was pending or the map is not settled yet.
+ * @returns what was opened or dropped, `null` when nothing was pending or it must wait.
  */
 export async function landPendingChatOpening(
   deps: PendingChatOpeningDeps
 ): Promise<PendingChatOpening | null> {
-  if (!deps.sourcesSettled()) return null;
   let opening: PendingChatOpening | null;
   try {
-    opening = takePendingChatOpening(deps.storage);
+    opening = peekPendingChatOpening(deps.storage);
+    if (!opening) return null;
+    const ready =
+      opening.kind === 'conversation'
+        ? deps.hasConversation(opening.key) || deps.sourcesSettled()
+        : deps.sourcesSettled();
+    if (!ready) return null;
+    consumePendingChatOpening(deps.storage, opening);
   } catch (e) {
     // The storage itself refused (a disabled or blocked sessionStorage): nothing can be read, so
     // nothing is known to have been asked - said, never left as an unhandled rejection.
     console.warn(`[OPEN] the pending opening could not be read: ${String(e)}`);
     return null;
   }
-  if (!opening) return null;
   if (opening.kind === 'conversation') {
     if (!deps.hasConversation(opening.key)) {
       // Said rather than selected: the watchdog would drop the key in the same frame anyway.
       console.warn(
-        `[OPEN] asked to open ${opening.key.slice(0, 8)}... which this device does not hold - nothing opens`
+        `[OPEN] asked to open ${opening.key.slice(0, 8)}... (${opening.carried}) which this device does not hold - nothing opens`
       );
       return opening;
     }
-    deps.log(`[OPEN] opening the asked conversation ${opening.key.slice(0, 8)}...`);
-    deps.selectConversation(opening.key);
+    if (opening.carried === 'restore' && !deps.selectionAbsent()) {
+      // Something this load selected without going through a selection (a selection would have
+      // dropped the carried value) - a landing preview: it is newer than the view being restored.
+      deps.log(
+        `[OPEN] ${opening.key.slice(0, 8)}..., open before the reload, is not restored - another conversation is already open`
+      );
+      return opening;
+    }
+    deps.log(
+      `[OPEN] opening ${opening.key.slice(0, 8)}... (${opening.carried === 'restore' ? 'open before the reload' : 'asked'})`
+    );
+    deps.selectConversation(
+      opening.key,
+      opening.carried === 'restore' ? 'reload-restore' : 'pending-open'
+    );
     return opening;
   }
   if (opening.owner !== deps.userId) {

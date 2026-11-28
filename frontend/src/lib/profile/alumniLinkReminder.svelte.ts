@@ -33,6 +33,7 @@ export function followAlumniLinkReminder(): { readonly due: boolean; open: () =>
     };
   });
 
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once per derivation, never stored or mutated
   const due = $derived(!!profile && alumniLinkReminderDue(profile, new Date()) && !!target());
 
   return {
