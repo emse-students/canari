@@ -33,7 +33,10 @@ export function followAlumniLinkReminder(): { readonly due: boolean; open: () =>
     };
   });
 
-  const due = $derived(!!profile && alumniLinkReminderDue(profile, new Date()) && !!target());
+  const due = $derived(
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once as "now", never mutated or stored
+    !!profile && alumniLinkReminderDue(profile, new Date()) && !!target()
+  );
 
   return {
     get due() {
