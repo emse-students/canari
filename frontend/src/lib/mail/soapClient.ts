@@ -1,5 +1,6 @@
 import { Log } from '$lib/utils/Log';
-import { Http1Connection, type HttpRequest, type HttpResponse } from './http1';
+import { Http1Connection, HttpProtocolError, type HttpRequest, type HttpResponse } from './http1';
+import { RelayRefusalGate } from './relayRefusalGate';
 import type { PlaintextStream } from './tlsConnection';
 import { MailTransportError } from './transport';
 
@@ -7,8 +8,10 @@ import { MailTransportError } from './transport';
  * ZIMBRA JSON SOAP OVER THE MAIL CLIENT'S OWN TLS (docs/wiki/mail-client.md D2).
  *
  * One persistent connection serves every call; when the server ends it (keep-alive expiry, the
- * relay's idle bound) the NEXT call opens a new one. A call is never re-sent on its own: `SendMsg`
- * is not idempotent, and a call whose connection died mid-flight may have been carried out.
+ * relay's idle bound) the NEXT call opens a new one. A call is re-sent ONLY when it never left
+ * (`HttpProtocolError` `not_sent`: it was queued behind an answer that spent the connection), and
+ * then exactly once, on a fresh connection. A call that left and whose connection then died
+ * (`ended`) is never re-sent: `SendMsg` is not idempotent, and it may have been carried out.
  */
 
 /** The mailbox host: the `Host` header, and the one name the TLS certificate must carry. */
@@ -100,7 +103,11 @@ export class ZimbraSoapClient {
   /** Moved by {@link close}: an open that resolves after it belongs to a closed client. */
   private generation = 0;
 
-  constructor(private readonly openStream: StreamOpener) {}
+  constructor(
+    private readonly openStream: StreamOpener,
+    /** Holds the opens after a relay refusal: never at once, never again on `not_eligible`. */
+    private readonly refusals: RelayRefusalGate = new RelayRefusalGate()
+  ) {}
 
   /** Calls Zimbra with `body` (`{ GetInfoRequest: {...} }`), resolving with the answer's `Body`. */
   async call(body: Record<string, unknown>, authToken?: string): Promise<Record<string, unknown>> {
@@ -126,12 +133,28 @@ export class ZimbraSoapClient {
 
   /**
    * One plain HTTP exchange on the SAME connection as the SOAP calls - the upload servlet and the
-   * attachment download are HTTP/1.1 on the same host, so they need no second client. Never re-sent,
-   * for the same reason as {@link call}.
+   * attachment download are HTTP/1.1 on the same host, so they need no second client. EVERY request
+   * goes through here, so the one resend lives here: a request that failed `not_sent` (it never
+   * left: queued behind an answer that spent the connection) is sent exactly once more, on a fresh
+   * connection; one that failed `ended` (it left) never is.
    */
   async exchange(request: HttpRequest): Promise<HttpResponse> {
+    // An open held or refused is thrown from here as it is: recorded once, where it happened.
     const connection = await this.usableConnection();
-    return connection.request(request);
+    try {
+      return await connection.request(request);
+    } catch (err) {
+      // A budget can refuse the account mid-connection too: the next open is held all the same.
+      if (this.refusals.record(err)) throw err;
+      // Typed at the throw (http1.ts): `not_sent` is the one failure that PROVES no byte of the
+      // request left this device, so sending it once more cannot carry it out twice.
+      if (!(err instanceof HttpProtocolError && err.kind === 'not_sent')) throw err;
+      Log.d(
+        'MAIL-SOAP',
+        `${request.method} ${request.path} was never sent (connection spent) - sending it once on a new one`
+      );
+      return (await this.usableConnection()).request(request);
+    }
   }
 
   /** Ends the connection, if one is open. */
@@ -157,19 +180,28 @@ export class ZimbraSoapClient {
     }
     this.connection = null;
     this.stream = null;
+    const held = this.refusals.check();
+    if (held) return Promise.reject(held);
     const generation = this.generation;
-    const opening = this.openStream().then((stream) => {
-      if (generation !== this.generation) {
-        // CLOSED WHILE IT OPENED (the watcher stopped mid-connect): the new stream is closed at
-        // once, and the call that waited for it fails as a transport closed by us.
-        stream.close();
-        Log.d('MAIL-SOAP', 'a connection opened after the client was closed - closed at once');
-        throw new MailTransportError('closed', 'the client was closed while it opened');
+    const opening = this.openStream().then(
+      (stream) => {
+        if (generation !== this.generation) {
+          // CLOSED WHILE IT OPENED (the watcher stopped mid-connect): the new stream is closed at
+          // once, and the call that waited for it fails as a transport closed by us.
+          stream.close();
+          Log.d('MAIL-SOAP', 'a connection opened after the client was closed - closed at once');
+          throw new MailTransportError('closed', 'the client was closed while it opened');
+        }
+        this.refusals.opened();
+        this.stream = stream;
+        this.connection = new Http1Connection(stream, MAIL_HOST);
+        return this.connection;
+      },
+      (err: unknown) => {
+        this.refusals.record(err);
+        throw err;
       }
-      this.stream = stream;
-      this.connection = new Http1Connection(stream, MAIL_HOST);
-      return this.connection;
-    });
+    );
     this.opening = opening;
     void opening.then(
       () => this.settleOpening(opening),

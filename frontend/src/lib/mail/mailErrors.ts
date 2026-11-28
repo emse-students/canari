@@ -2,7 +2,7 @@ import { Log } from '$lib/utils/Log';
 import { HttpProtocolError } from './http1';
 import { ZimbraFault, ZimbraUnreadableAnswer } from './soapClient';
 import { MailTlsError, MailTlsLoadError } from './tlsConnection';
-import { MailTransportError } from './transport';
+import { MailTransportError, type RelayRefusal } from './transport';
 
 /**
  * WHY A MAIL CALL FAILED, TYPED WHERE IT IS THROWN (docs/wiki/mail-client.md D7).
@@ -47,6 +47,12 @@ export type MailErrorKind =
   | 'not_eligible'
   /** A call was made with no session. */
   | 'not_signed_in'
+  /** The relay refuses this account: it holds no school mail class (4005). Never reopened. */
+  | 'relay_not_eligible'
+  /** A cap of the account at the relay (4006: new connections per minute, held, bytes): later. */
+  | 'relay_cap'
+  /** The relay could not read the account's eligibility (4007): OUR fault, retried later. */
+  | 'relay_unavailable'
   /**
    * The mailbox could not be reached, or the connection failed (relay, socket, TLS, HTTP framing,
    * the TLS engine not loaded). The request MAY have been carried out: a call that is not idempotent
@@ -131,6 +137,13 @@ export function faultKind(code: string, origin: FaultOrigin = 'call'): MailError
   return FAULT_KINDS[code] ?? 'server';
 }
 
+/** The error kind of each relay refusal (`MailTransportError.refusal`). */
+const RELAY_REFUSAL_KINDS: Readonly<Record<RelayRefusal, MailErrorKind>> = {
+  not_eligible: 'relay_not_eligible',
+  cap: 'relay_cap',
+  unavailable: 'relay_unavailable',
+};
+
 /**
  * Turns whatever a lower layer threw into a {@link MailError}, by CLASS and CODE. Anything none of
  * them typed is `internal` and logged as a defect: a failure this deliberate path did not classify
@@ -142,7 +155,12 @@ export function classifyMailFailure(err: unknown, origin: FaultOrigin = 'call'):
   if (err instanceof ZimbraUnreadableAnswer) {
     return new MailError('server', `unreadable-${err.status}`, err);
   }
-  if (err instanceof MailTransportError) return new MailError('transport', err.kind, err);
+  if (err instanceof MailTransportError) {
+    if (err.kind === 'refused' && err.refusal) {
+      return new MailError(RELAY_REFUSAL_KINDS[err.refusal], `relay-${err.refusal}`, err);
+    }
+    return new MailError('transport', err.kind, err);
+  }
   if (err instanceof MailTlsError) {
     return new MailError(
       err.kind === 'incompatible' ? 'incompatible' : 'transport',
