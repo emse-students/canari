@@ -173,11 +173,22 @@ function fakeServer(mode: 'none' | 'cloudflare' = 'cloudflare', domain: string |
 describe('the opaque address', () => {
   it('round-trips a token and refuses any other shape', () => {
     const token = 'a'.repeat(32);
-    expect(alertAddress(token, 'ALERTE.Example.test')).toBe(`n-${token}@alerte.example.test`);
-    expect(parseAlertAddress(alertAddress(token, DOMAIN))).toEqual({ token, domain: DOMAIN });
+    expect(alertAddress(token, 'ALERTE.Example.test')).toBe(`n+${token}@alerte.example.test`);
+    expect(parseAlertAddress(alertAddress(token, DOMAIN))).toEqual({
+      token,
+      domain: DOMAIN,
+      legacy: false,
+    });
+    // The first build's shape is still read as ours - to be rewritten.
+    expect(parseAlertAddress(`n-${token}@${DOMAIN}`)).toEqual({
+      token,
+      domain: DOMAIN,
+      legacy: true,
+    });
     expect(parseAlertAddress('me@example.test')).toBeNull();
-    expect(parseAlertAddress(`n-${'a'.repeat(31)}@x.test`)).toBeNull();
-    expect(parseAlertAddress(`n-${'g'.repeat(32)}@x.test`)).toBeNull();
+    expect(parseAlertAddress(`n+${'a'.repeat(31)}@x.test`)).toBeNull();
+    expect(parseAlertAddress(`n+${'g'.repeat(32)}@x.test`)).toBeNull();
+    expect(parseAlertAddress(`n${token}@x.test`)).toBeNull();
     expect(parseAlertAddress('')).toBeNull();
   });
 
@@ -485,6 +496,33 @@ describe('syncMailAlert', () => {
     // A phone still asks: it may have an orphan rule to repair.
     expect(await syncMailAlert({ ...quiet, phone: true }, false)).toBe('unchanged');
     expect(server.state).toHaveBeenCalledTimes(1);
+  });
+
+  it("a leftover rule of the first build's n- shape is rewritten with n+, even with its token live", async () => {
+    const box = fakeMailbox(USER_RULES);
+    const fake = fakeServer();
+    const store = memoryStore();
+    await syncMailAlert(deps(box.mailbox, fake.server, store), true);
+    const live = fake.token()!;
+    // The same token, under the old address: Cloudflare would never route it.
+    box.set(
+      box
+        .rules()
+        .map((r) =>
+          isOurRule(r, DOMAIN)
+            ? alertRule(alertAddress(live, DOMAIN).replace('n+', 'n-'), DOMAIN)
+            : r
+        )
+    );
+    expect(await syncMailAlert(deps(box.mailbox, fake.server, store), true)).toBe('configured');
+    const ours = box.rules().filter((r) => isOurRule(r, DOMAIN)) as any[];
+    expect(ours).toHaveLength(1);
+    expect(ours[0].filterActions[0].actionNotify[0].a.startsWith('n+')).toBe(true);
+    expect(box.rules().slice(0, -1)).toEqual(USER_RULES);
+    // And a device leaving removes an n- rule as well.
+    box.set([...USER_RULES, alertRule(`n-${'c'.repeat(32)}@${DOMAIN}`, DOMAIN)]);
+    expect(await syncMailAlert(deps(box.mailbox, fake.server, store), false)).not.toBe('unchanged');
+    expect(box.rules()).toEqual(USER_RULES);
   });
 
   it('a stale rule of ours is replaced, never duplicated', async () => {

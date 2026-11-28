@@ -12,7 +12,7 @@ import { getFilterRulesRequest, modifyFilterRulesRequest } from './zimbraRequest
  * ONE incoming filter rule to the account (`ModifyFilterRulesRequest`, which Partage lets a user
  * call - measured 2026-11-28): named for the ESTATE ({@link alertRuleName}: `canari-alerte` in
  * production, `canari-alerte-dev` on dev), LAST, matching every mail but delivery reports, whose
- * `actionNotify` sends a notice to `n-<128 random bits>@<the estate's alert domain>` and whose
+ * `actionNotify` sends a notice to `n+<128 random bits>@<the estate's alert domain>` and whose
  * `actionKeep` files the mail as usual. It subscribes itself with Canari's server under that token.
  * Cloudflare's Email Worker turns each notice into a post of the token alone, and the server into an
  * EMPTY push. The device then reads the mail itself.
@@ -30,7 +30,8 @@ import { getFilterRulesRequest, modifyFilterRulesRequest } from './zimbraRequest
  * ONLY THIS ESTATE'S RULE IS EVER TOUCHED (an allowlist, never a denylist): every write hands back
  * the other rules exactly as Zimbra read them, in their order - the other estate's rule among them -
  * and adds, replaces or removes only a rule that is ours by {@link isOurRule}: this estate's name AND
- * a notice to `n-<hex>@<this estate's domain>`. The write is GUARDED: the list is read again just
+ * a notice to `n+<hex>@<this estate's domain>` (or the first build's `n-<hex>`, recognised only to be
+ * replaced or removed). The write is GUARDED: the list is read again just
  * before it and must not have changed, and read again after it, which must show our rule once and
  * every other rule identical ({@link writeRules}).
  *
@@ -56,18 +57,30 @@ export function alertRuleName(domain: string): string {
   return `canari-${domain.trim().toLowerCase().split('.')[0]}`;
 }
 
-/** An address of Canari's shape, whatever its domain: `n-` and 32 hex characters as the local part. */
-const CANARI_ADDRESS = /^n-([0-9a-f]{32})@([^@\s]+)$/i;
+/**
+ * An address of Canari's shape, whatever its domain: `n+` and 32 hex characters as the local part - a
+ * SUBADDRESS of the one literal Cloudflare rule `n@<alert domain>` (the zone's "Subaddressing" on;
+ * no catch-all). `n-` is the first build's shape, which Cloudflare does not route: still recognised
+ * as ours, so a leftover rule is replaced or removed, never kept.
+ */
+const CANARI_ADDRESS = /^n([+-])([0-9a-f]{32})@([^@\s]+)$/i;
 
 /** The opaque address of `token` on `domain`. */
 export function alertAddress(token: string, domain: string): string {
-  return `n-${token}@${domain.toLowerCase()}`;
+  return `n+${token}@${domain.toLowerCase()}`;
 }
 
-/** The token and domain of an address of Canari's shape, or `null` for any other address. */
-export function parseAlertAddress(address: string): { token: string; domain: string } | null {
+/**
+ * The token and domain of an address of Canari's shape, or `null` for any other address; `legacy`
+ * for the first build's `n-` shape (never routed: its rule is rewritten).
+ */
+export function parseAlertAddress(
+  address: string
+): { token: string; domain: string; legacy: boolean } | null {
   const match = CANARI_ADDRESS.exec(address.trim());
-  return match ? { token: match[1].toLowerCase(), domain: match[2].toLowerCase() } : null;
+  return match
+    ? { token: match[2].toLowerCase(), domain: match[3].toLowerCase(), legacy: match[1] === '-' }
+    : null;
 }
 
 /** 128 random bits as 32 lower-case hex characters. */
@@ -150,7 +163,7 @@ function notifyAddressOf(rule: FilterRule): string | null {
   return typeof notify?.a === 'string' ? notify.a : null;
 }
 
-/** Whether `rule` is THIS estate's: its name AND a notice to `n-<hex>@<domain>`. */
+/** Whether `rule` is THIS estate's: its name AND a notice to `n+<hex>@<domain>` (or the old `n-`). */
 export function isOurRule(rule: FilterRule, domain: string): boolean {
   const address = notifyAddressOf(rule);
   const parsed = address === null ? null : parseAlertAddress(address);
@@ -165,14 +178,18 @@ export function isOurRule(rule: FilterRule, domain: string): boolean {
 interface OurRule {
   token: string;
   active: boolean;
+  /** The first build's `n-` address, which Cloudflare does not route: always rewritten. */
+  legacy: boolean;
 }
 
 function ourRuleOf(rules: readonly FilterRule[], domain: string): OurRule | null {
   const rule = rules.find((r) => isOurRule(r, domain));
   if (!rule) return null;
+  const parsed = parseAlertAddress(notifyAddressOf(rule)!)!;
   return {
-    token: parseAlertAddress(notifyAddressOf(rule)!)!.token,
+    token: parsed.token,
     active: rule.active === true || rule.active === '1',
+    legacy: parsed.legacy,
   };
 }
 
@@ -423,7 +440,10 @@ async function ensureAlert(
   if (overriding)
     Log.i('MAIL-ALERT', 'turned on again after the webmail opt-out - the rule is re-enabled');
   const state = current ? await server.state(deviceId, current.token) : first;
-  if (current && !overriding && state.tokenLive) {
+  if (current?.legacy) {
+    Log.w('MAIL-ALERT', "a rule of the first build's address shape (n-) - rewritten with n+");
+  }
+  if (current && !overriding && !current.legacy && state.tokenLive) {
     if (state.deviceSubscribed && record?.subscribed) return 'unchanged';
     await server.subscribe(deviceId, current.token);
     writeAlertRecord(userId, true, store);

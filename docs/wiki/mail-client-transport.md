@@ -1308,7 +1308,7 @@ external alert domain is the live test (still open, below).
  Partage (the account's OWN filter rule `canari-alerte` (`canari-alerte-dev` on dev), LAST,
    |  matching every mail but a delivery report)
    | actionNotify: a fixed-text notice, from the account itself, no body,
-   | to n-<128-bit token>@alerte.canari-emse.fr          (alerte-dev.canari-emse.fr on dev)
+   | to n+<128-bit token>@alerte.canari-emse.fr          (alerte-dev.canari-emse.fr on dev)
    | actionKeep: the mail is filed as usual; a user rule with `stop` before it silences the notice
    v
  Cloudflare Email Routing -> Email Worker (infrastructure/cloudflare/mail-alert-worker/)
@@ -1329,14 +1329,25 @@ the account by a READ-MODIFY-WRITE of the whole list (`GetFilterRulesRequest`, t
 `canari-` and the first label of the server's alert domain - `canari-alerte` for production,
 `canari-alerte-dev` for dev, whatever the mode), put LAST, an `allof` of three NEGATED header tests
 that excludes delivery reports (`Auto-Submitted` matches `auto-*`, `From` contains `mailer-daemon`,
-`From` contains `postmaster`), `actionNotify {a: n-<token>@<domain>, su: 'Canari', content:
+`From` contains `postmaster`), `actionNotify {a: n+<token>@<domain>, su: 'Canari', content:
 [{_content: 'Canari'}], maxBodySize: 0}` (a bare string `content` is a `service.PARSE_ERROR`,
 measured) and `actionKeep`; NO `actionStop`. The token is 128 random bits, hex. Every other rule goes
 back EXACTLY as Zimbra read it, in its order - an allowlist: a rule is ours only by THIS estate's
-name AND a notice to an address of Canari's shape on THIS estate's domain (`n-<32 hex>@<domain>`),
+name AND a notice to an address of Canari's shape on THIS estate's domain (`n+<32 hex>@<domain>`;
+the first build's `n-<32 hex>`, which Cloudflare does not route, is still recognised as ours so a
+leftover is rewritten or removed, never kept),
 so the other estate's rule, and a rule the user named the same but pointed elsewhere, are untouched.
 `parseFilterRules` refuses an answer without its `filterRules` element (required by Zimbra's schema)
 rather than read it as "no rules", which written back would erase the user's.
+
+**The address is a SUBADDRESS, `n+<token>@<alert domain>` (measured on Cloudflare, 2026-11-28).**
+Cloudflare's catch-all is ONE rule per ZONE, apex included: turning it on would change what every
+unknown address of the apex does, so it stays off. Instead each alert subdomain has ONE literal rule,
+`n@<subdomain>`, sending to its Worker, and the zone's Subaddressing (`support_subaddress`) routes
+`n+<anything>@` to it; the Worker receives the full envelope recipient, `+` included, and reads the
+token from `n+<32 hex>` only. Subaddressing is ZONE-WIDE: on the apex too, `x+tag@` now reaches
+`x@` when `x` has a rule - harmless (only addresses that already deliver gain tags), and recorded
+here.
 
 **LAST, and what that costs (D11).** Our rule runs after the user's: a user rule with `stop` that
 matches a mail ends the filtering before ours, so THAT mail is not announced fast (lot 4's paths still
@@ -1520,21 +1531,30 @@ durable half is the device's own sign-out at its next refused refresh, which era
 iOS delivers a background push at its own discretion (never to an app the user force-quit), which is
 why the durable half stays the guarantee.
 
-### The owner's one-off procedure (before `mail_push = cloudflare`)
+### The Cloudflare setup (steps 1-5 done 2026-11-28)
 
-1. In the Cloudflare dashboard, zone `canari-emse.fr`: **Email > Email Routing**, enable it for the
-   subdomains `alerte` and `alerte-dev` (Cloudflare adds their MX and SPF records).
-2. From `infrastructure/cloudflare/mail-alert-worker/`, signed in with `bunx wrangler login`:
-   `bunx wrangler deploy --env production` and `bunx wrangler deploy --env dev`.
-3. Generate one secret per estate (`openssl rand -hex 32`); set it TWICE each:
-   `bunx wrangler secret put HOOK_SECRET --env production` and the GitHub environment secret
-   `MAIL_ALERT_HOOK_SECRET`; `--env dev` and `DEV_MAIL_ALERT_HOOK_SECRET`.
-4. Email Routing > Routing rules: a **catch-all** on each subdomain, action "Send to a Worker",
-   `canari-mail-alert` (production) and `canari-mail-alert-dev` (dev).
-5. CHECK (nothing to write): the privacy policy names Cloudflare Email Routing as the processor of
-   the alert notice (`/legal/privacy`, section 4 and section 2's School mail; register C34).
-6. Deploy (the secret reaches the container), then flip `/admin/platform` > "Notifications rapides
-   des mails" to Cloudflare - dev first, read on both phones, then production.
+What was done, for a rebuild; no id and no value lives here.
+
+1. **Email Routing on the two alert subdomains** of the zone (`alerte`, `alerte-dev`): Cloudflare adds
+   their MX and TXT records; the apex's records are untouched.
+2. **Subaddressing on**: the zone setting `support_subaddress` ("Subaddressing"). Zone-wide (D11).
+3. **One LITERAL rule per estate**, `n@<subdomain>`, action "Send to a Worker": `canari-mail-alert`
+   for production, `canari-mail-alert-dev` for dev. **NO catch-all**: Cloudflare's catch-all is one
+   rule per zone and covers the apex, so it would change what every unknown address of the apex does.
+4. **The Workers deployed with wrangler** from `infrastructure/cloudflare/mail-alert-worker/`
+   (`bunx wrangler deploy --env production` / `--env dev`), authenticated by the environment
+   (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) with a token scoped to Email Routing on the zone
+   and Workers Scripts Edit.
+5. **One secret per estate** (`openssl rand -hex 32`), set TWICE, each time by PIPING it, never
+   echoed: the Worker secret `HOOK_SECRET` of the matching env (`bunx wrangler secret put HOOK_SECRET
+   --env ...`) and the GitHub environment secret (`MAIL_ALERT_HOOK_SECRET` in the production
+   environment, `DEV_MAIL_ALERT_HOOK_SECRET` in the development one). A Worker redeploy keeps its
+   secret.
+6. CHECK (nothing to write): the privacy policy names Cloudflare Email Routing (`/legal/privacy`,
+   section 4 and section 2's School mail; register C34).
+7. **The lead's**: once the code is deployed (the secret reaches the container), flip
+   `/admin/platform` > "Notifications rapides des mails" to Cloudflare - dev first, read on both
+   phones, then production.
 
 ### Tests
 

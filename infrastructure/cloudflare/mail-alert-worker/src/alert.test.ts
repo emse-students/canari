@@ -28,11 +28,14 @@ function env(over: Partial<AlertEnv> = {}, allowed = true): AlertEnv {
 
 describe('tokenOf', () => {
   it('takes the token of an alert address on this domain only', () => {
-    expect(tokenOf(`n-${TOKEN}@${DOMAIN}`, DOMAIN)).toBe(TOKEN);
-    expect(tokenOf(`N-${TOKEN.toUpperCase()}@ALERTE.example.test`, DOMAIN)).toBe(TOKEN);
-    expect(tokenOf(`n-${TOKEN}@other.example.test`, DOMAIN)).toBeNull();
+    expect(tokenOf(`n+${TOKEN}@${DOMAIN}`, DOMAIN)).toBe(TOKEN);
+    // The first build's shape is not routed, and not read either.
+    expect(tokenOf(`n-${TOKEN}@${DOMAIN}`, DOMAIN)).toBeNull();
+    expect(tokenOf(`n@${DOMAIN}`, DOMAIN)).toBeNull();
+    expect(tokenOf(`N+${TOKEN.toUpperCase()}@ALERTE.example.test`, DOMAIN)).toBe(TOKEN);
+    expect(tokenOf(`n+${TOKEN}@other.example.test`, DOMAIN)).toBeNull();
     expect(tokenOf(`x-${TOKEN}@${DOMAIN}`, DOMAIN)).toBeNull();
-    expect(tokenOf(`n-${TOKEN}0@${DOMAIN}`, DOMAIN)).toBeNull();
+    expect(tokenOf(`n+${TOKEN}0@${DOMAIN}`, DOMAIN)).toBeNull();
     expect(tokenOf('nobody', DOMAIN)).toBeNull();
   });
 });
@@ -40,7 +43,7 @@ describe('tokenOf', () => {
 describe('relayAlert', () => {
   it('posts the token ALONE, with the secret header', async () => {
     const fetcher = mock(async () => new Response('{}', { status: 200 }));
-    expect(await relayAlert(`n-${TOKEN}@${DOMAIN}`, env(), fetcher as any)).toBe('posted');
+    expect(await relayAlert(`n+${TOKEN}@${DOMAIN}`, env(), fetcher as any)).toBe('posted');
     expect(fetcher).toHaveBeenCalledTimes(1);
     const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(`https://estate.example.test${HOOK_PATH}`);
@@ -57,14 +60,14 @@ describe('relayAlert', () => {
   it('rate-limits per token', async () => {
     const e = env({}, false);
     const fetcher = mock(async () => new Response('{}'));
-    expect(await relayAlert(`n-${TOKEN}@${DOMAIN}`, e, fetcher as any)).toBe('rate_limited');
+    expect(await relayAlert(`n+${TOKEN}@${DOMAIN}`, e, fetcher as any)).toBe('rate_limited');
     expect(e.MAIL_ALERT_LIMITER.limit).toHaveBeenCalledWith({ key: TOKEN });
     expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('a missing secret posts nothing', async () => {
     const fetcher = mock(async () => new Response('{}'));
-    expect(await relayAlert(`n-${TOKEN}@${DOMAIN}`, env({ HOOK_SECRET: '' }), fetcher as any)).toBe(
+    expect(await relayAlert(`n+${TOKEN}@${DOMAIN}`, env({ HOOK_SECRET: '' }), fetcher as any)).toBe(
       'misconfigured'
     );
     expect(fetcher).not.toHaveBeenCalled();
@@ -72,12 +75,12 @@ describe('relayAlert', () => {
 
   it('a refusal and a transport failure are told apart', async () => {
     const refused = mock(async () => new Response('', { status: 401 }));
-    expect(await relayAlert(`n-${TOKEN}@${DOMAIN}`, env(), refused as any)).toBe('refused');
+    expect(await relayAlert(`n+${TOKEN}@${DOMAIN}`, env(), refused as any)).toBe('refused');
     expect(refused).toHaveBeenCalledTimes(1);
     const down = mock(async () => {
       throw new Error('connect');
     });
-    expect(await relayAlert(`n-${TOKEN}@${DOMAIN}`, env(), down as any, noPause)).toBe(
+    expect(await relayAlert(`n+${TOKEN}@${DOMAIN}`, env(), down as any, noPause)).toBe(
       'unreachable'
     );
     expect(down).toHaveBeenCalledTimes(3);
@@ -87,11 +90,11 @@ describe('relayAlert', () => {
     const pauses: number[] = [];
     const pause = async (ms: number) => void pauses.push(ms);
     const flaky = mock(async () => new Response('', { status: flaky.mock.calls.length < 2 ? 503 : 200 }));
-    expect(await relayAlert(`n-${TOKEN}@${DOMAIN}`, env(), flaky as any, pause)).toBe('posted');
+    expect(await relayAlert(`n+${TOKEN}@${DOMAIN}`, env(), flaky as any, pause)).toBe('posted');
     expect(flaky).toHaveBeenCalledTimes(2);
     expect(pauses).toEqual([RETRY_PAUSES_MS[0]]);
     const busy = mock(async () => new Response('', { status: 429 }));
-    expect(await relayAlert(`n-${TOKEN}@${DOMAIN}`, env(), busy as any, noPause)).toBe('unreachable');
+    expect(await relayAlert(`n+${TOKEN}@${DOMAIN}`, env(), busy as any, noPause)).toBe('unreachable');
     expect(busy).toHaveBeenCalledTimes(RETRY_PAUSES_MS.length + 1);
   });
 
@@ -103,7 +106,7 @@ describe('relayAlert', () => {
         },
       },
     });
-    expect(await relayAlert(`n-${TOKEN}@${DOMAIN}`, e, (async () => new Response('{}')) as any)).toBe(
+    expect(await relayAlert(`n+${TOKEN}@${DOMAIN}`, e, (async () => new Response('{}')) as any)).toBe(
       'failed'
     );
   });

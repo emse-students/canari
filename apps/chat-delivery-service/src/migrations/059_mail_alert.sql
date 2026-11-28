@@ -1,7 +1,7 @@
 -- Migration 059: the mail alert tokens, mail lot 5 (docs/wiki/mail-client-transport.md#as-built---lot-5).
 --
 -- An account that turns fast mail notifications on, while `platform_config.mail_push = 'cloudflare'`,
--- points its OWN Zimbra new-mail alert at an opaque address `n-<token>@<alert domain>`. Cloudflare's
+-- adds a filter rule to its OWN mailbox notifying an opaque address `n+<token>@<alert domain>`. Cloudflare's
 -- Email Worker posts that token to `POST /api/hooks/mail-alert`, and this service sends an EMPTY
 -- push (`{type: 'mail'}`) to the account's subscribed devices. A token is useless alone: it names
 -- no person, carries nothing, and only ever triggers an empty push to its owner.
