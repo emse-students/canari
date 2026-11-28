@@ -1,4 +1,5 @@
 import { GroupDrainAbandonedError, type IMlsService } from '$lib/mls-client/IMlsService';
+import { userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import { appendLog } from '$lib/utils/sessionLog';
 import { forEachBounded, NETWORK_READ_CONCURRENCY } from '$lib/utils/boundedConcurrency';
 import { forgetOwedPulls, owedPullsIn, resetOwedPulls } from '$lib/utils/chat/historyOverheardPull';
@@ -1534,6 +1535,59 @@ export async function retryDeferredReconciliations(
     }
     await reconcileGroup(mlsService, groupId, log);
   }
+}
+
+/**
+ * Retries the groups waiting for a peer (`no-peer-online`) that one of `cameOnline` can answer:
+ * a user holding a leaf in the group's own tree, read locally ({@link IMlsService.getGroupMemberIdentities}).
+ *
+ * WHY ONLY THOSE. The presence edge names whoever this client watches - the people on screen, the
+ * contacts list - and almost none of them is a member of the group still waiting. Retrying every
+ * waiting group on every edge re-ran an election the server could only answer `noPeerOnline`
+ * again: 57 edges, 114 `no member online` lines, not one probe sent (owner web log `1.8.3`,
+ * 2026-11-27/28, the same two groups each time). The tree is the authority on who could answer,
+ * and the edge already carries who came back, so the match is made here rather than learned from
+ * the server's refusal.
+ *
+ * A group this device no longer holds (its tree is gone) is dropped, as {@link retryDeferredReconciliations} does.
+ *
+ * @returns the groups retried, in the order they were asked.
+ */
+export async function retryGroupsAMemberCanAnswer(
+  mlsService: Pick<
+    IMlsService,
+    | 'sendHistoryRequest'
+    | 'waitForMessageQueueIdle'
+    | 'isDistributionGroup'
+    | 'isGroupActive'
+    | 'getGroupMemberIdentities'
+  >,
+  cameOnline: readonly string[],
+  log: (msg: string) => void
+): Promise<string[]> {
+  const back = new Set(cameOnline);
+  const owed: string[] = [];
+  for (const [groupId, reason] of Array.from(deferred)) {
+    if (reason !== 'no-peer-online') continue;
+    let identities: string[];
+    try {
+      identities = await mlsService.getGroupMemberIdentities(groupId);
+    } catch (e) {
+      // Throws only when this device does not hold the group: nothing to reconcile it against.
+      deferred.delete(groupId);
+      log(
+        `[HISTORY_RECONCILE] ${groupId.slice(0, 8)}… is no longer held here - no longer waiting for a member: ${String(e).slice(0, 120)}`
+      );
+      continue;
+    }
+    if (identities.some((identity) => back.has(userIdOfLeaf(identity)))) owed.push(groupId);
+  }
+  if (owed.length === 0) return owed;
+  log(
+    `[HISTORY_RECONCILE] a member of ${owed.length} group(s) nobody could answer came back online - retrying them`
+  );
+  for (const groupId of owed) await reconcileGroup(mlsService, groupId, log);
+  return owed;
 }
 
 /**

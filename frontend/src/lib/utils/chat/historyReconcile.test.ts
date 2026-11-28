@@ -18,6 +18,7 @@ import {
   escalateReconciliation,
   reconcileAllGroups,
   retryDeferredReconciliations,
+  retryGroupsAMemberCanAnswer,
   deferredReconciliations,
   groupsAwaitingAPeer,
   forgetGroupReconciliation,
@@ -829,6 +830,63 @@ describe('retryDeferredReconciliations', () => {
     const mls = service();
 
     await retryDeferredReconciliations(mls, [OTHER], log);
+
+    expect(mls.sendHistoryRequest).not.toHaveBeenCalled();
+    expect(deferredGroups()).toEqual([]);
+  });
+});
+
+/**
+ * THE PRESENCE EDGE RETRIES A GROUP ONLY FOR ONE OF ITS OWN MEMBERS (owner web log `1.8.3`,
+ * 2026-11-27/28): 57 edges each retried the same two waiting groups for people outside them, and the
+ * server answered `no member online` 114 times.
+ */
+describe('retryGroupsAMemberCanAnswer', () => {
+  /** A service whose trees hold `members` (user ids) per group; a group absent from it is not held. */
+  function withTrees(
+    members: Record<string, string[]>,
+    outcome: Parameters<typeof service>[0] = {}
+  ) {
+    const mls = service(outcome);
+    return Object.assign(mls, {
+      getGroupMemberIdentities: vi.fn(async (groupId: string) => {
+        const users = members[groupId];
+        if (!users) throw new Error(`group ${groupId} not held`);
+        return users.map((u) => `${u}:device-1`);
+      }),
+    });
+  }
+
+  it('asks nothing when whoever came back is a member of no waiting group', async () => {
+    await reconcileGroup(service({ noPeerOnline: true }), GROUP, log);
+    probe.mockClear();
+    log.mockClear();
+    const mls = withTrees({ [GROUP]: ['alice', 'bob'] });
+
+    expect(await retryGroupsAMemberCanAnswer(mls, ['carol'], log)).toEqual([]);
+
+    expect(mls.sendHistoryRequest).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+    expect(groupsAwaitingAPeer()).toBe(1);
+  });
+
+  it('retries exactly the waiting groups one of whose members came back', async () => {
+    await reconcileGroup(service({ noPeerOnline: true }), GROUP, log);
+    await reconcileGroup(service({ noPeerOnline: true }), OTHER, log);
+    probe.mockClear();
+    const mls = withTrees({ [GROUP]: ['alice', 'bob'], [OTHER]: ['carol'] });
+
+    expect(await retryGroupsAMemberCanAnswer(mls, ['bob'], log)).toEqual([GROUP]);
+
+    expect(probe.mock.calls.map(([g]) => g)).toEqual([GROUP]);
+    expect(deferredGroups()).toEqual([OTHER]);
+  });
+
+  it('drops a waiting group this device no longer holds', async () => {
+    await reconcileGroup(service({ noPeerOnline: true }), GROUP, log);
+    const mls = withTrees({});
+
+    expect(await retryGroupsAMemberCanAnswer(mls, ['alice'], log)).toEqual([]);
 
     expect(mls.sendHistoryRequest).not.toHaveBeenCalled();
     expect(deferredGroups()).toEqual([]);

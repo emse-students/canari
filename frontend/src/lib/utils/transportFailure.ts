@@ -20,6 +20,7 @@
  * {@link isTransportFailure} - the one predicate - instead of testing a type or a sentence of its own.
  */
 
+import { heldWhileLeaving, isPageLeaving } from '$lib/utils/pageUnload';
 import { RequestDeadlineError } from '$lib/utils/requestDeadline';
 
 /**
@@ -198,6 +199,12 @@ export function conformNativeFetch(native: typeof fetch): typeof fetch {
     try {
       return tagAnswer(await native(input, init), 'webview');
     } catch (raw) {
+      // THIS DOCUMENT CANCELLED IT BY LEAVING (a reload, a navigation away): the engine rejects with
+      // the transport shape, but nobody failed to answer and nobody is left to read the answer. Known
+      // from `beforeunload`, never from the rejection's text - see `pageUnload.ts`.
+      if (raw instanceof TypeError && !abortedSignal(input, init) && isPageLeaving()) {
+        return heldWhileLeaving(raw);
+      }
       if (
         raw instanceof TypeError &&
         !(raw instanceof TransportFailureError) &&

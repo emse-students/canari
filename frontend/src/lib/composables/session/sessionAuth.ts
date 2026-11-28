@@ -139,6 +139,7 @@ import {
   resetHistoryReconciliation,
   groupsAwaitingAPeer,
   retryDeferredReconciliations,
+  retryGroupsAMemberCanAnswer,
   setHistoryProbeSender,
 } from '$lib/utils/chat/historyReconcile';
 import { resetWelcomeSent } from '$lib/utils/chat/welcomeSent';
@@ -2779,22 +2780,19 @@ export async function loginImpl(
 
     // A reconciliation the server could not elect anybody for has to wait for a member to return,
     // and presence tells us that within ten seconds. This is that seam, and it retries ONLY the
-    // groups that could not be asked at all - every other group was already compared on this
-    // connection, and a presence edge says nothing new about them.
+    // groups that could not be asked at all AND that one of the users who came back is a member of -
+    // every other group was already compared on this connection, and a presence edge about someone
+    // outside a group says nothing new about it (owner web log `1.8.3`: 57 edges, each retrying the
+    // same two groups for people outside them, 114 `no member online`).
     unregisterPeerReturn?.();
-    unregisterPeerReturn = onPeersCameOnline(() => {
+    unregisterPeerReturn = onPeersCameOnline((cameOnline) => {
       // `ensureMls` CREATES the service when there is none, so it must never be reached from a
       // background callback: storage is what says a session is live, the same guard `sendDisconnect`
       // uses. Without it a stray edge after teardown would build an MLS client for nobody.
       if (!ctx.getStorage()) return;
       // Only when a group is owed this edge: a presence flap with nothing deferred re-runs nothing.
-      const awaiting = groupsAwaitingAPeer();
-      if (awaiting > 0) {
-        const mls = ctx.ensureMls();
-        cb.log(
-          `[HISTORY_RECONCILE] a peer came back online - retrying ${awaiting} group(s) nobody could answer`
-        );
-        void retryDeferredReconciliations(mls, mls.getLocalGroups(), cb.log);
+      if (groupsAwaitingAPeer() > 0) {
+        void retryGroupsAMemberCanAnswer(ctx.ensureMls(), cameOnline, cb.log);
       }
       // THE SAME EDGE, THE OTHER RECORD OF THE SAME ANSWER. A group whose base nobody was online to
       // republish is locked out until somebody is, and this is the moment somebody is - see

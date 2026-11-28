@@ -2227,12 +2227,12 @@ describe('a peer coming back online discharges the proof that nobody could repai
       join(process.cwd(), 'src', 'lib', 'composables', 'session', 'sessionAuth.ts'),
       'utf8'
     );
-    const edge = src.slice(src.indexOf('onPeersCameOnline(() => {'));
+    const edge = src.slice(src.indexOf('onPeersCameOnline((cameOnline) => {'));
     const body = edge.slice(0, edge.indexOf('\n    });'));
 
     // One answer, one edge. A record of it that this callback does not name is a session-long dead
     // end waiting for a state change nothing on this device can cause.
-    expect(body).toContain('retryDeferredReconciliations(');
+    expect(body).toContain('retryGroupsAMemberCanAnswer(');
     expect(body).toContain('forgetProvenDeadEnds(');
   });
 });

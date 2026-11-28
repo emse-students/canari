@@ -117,6 +117,34 @@ never takes (`recordServerConfirmed`; review of #4171). `mediaCacheCap.test.ts` 
 a sole copy stays and the answered window against the constant; `mediaCacheLedger.test.ts` the same through a
 fake Cache Storage, a legacy copy included; `media.service.touch.spec.ts` the answers.
 
+### Why a device stays over its cap, and what the log says about it (2026-11-28)
+
+**Measured** (owner's web log, `1.8.3`, two days): 110 `[MEDIA_CAP]` lines, one per download, all
+`1 cached media evicted (LRU), 736 kept as possibly sole, 753716399 bytes still over the cap` - the
+over-cap figure did not move, so each pass evicted exactly the copy the download had just written.
+The ~730 possibly-sole copies are the copies an older build wrote (no record, so `confirmedAt` 0)
+plus copies whose confirmation aged past the window without a hit. Together they outweigh the 500 MB
+cap by ~750 MB, so the room left for evictable copies is zero.
+
+**Is "possibly sole" too wide? No, by decision.** A copy is possibly sole exactly when the device does
+not KNOW the server still holds it, and decision 9 of 2026-11-22 forbids asking (no re-touch before
+an eviction). Narrowing the set would mean evicting a copy whose server half may be purged - the loss
+charter principle 2 forbids. The count does fall on its own: a copy the member opens again is
+touched, confirmed and becomes evictable (736 to 724 over the two days).
+
+**Is the cap wrong for such a device? It does what it was decided to do, at a cost.** Because sole
+copies count against the cap, a device whose sole copies alone exceed it keeps NO new copy: every
+download is written, then evicted by the pass it triggers, and the next view downloads it again.
+Whether sole copies should sit outside the budget (the cap bounding only what it may evict) changes
+the meaning of the member's pick, so it is parked as a question for the owner:
+[open-questions](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap-parked-2026-11-28).
+
+**The log says the state, not each eviction.** `sayCapStateOnChange` (`mediaCacheLedger.ts`) writes
+one line when the cache crosses the cap, when the count of possibly-sole copies moves, and when it
+comes back under, each carrying the LRU evictions counted since the previous line. A cache that never
+crosses the cap says nothing. `mediaCacheLedger.test.ts` pins it (five downloads over the cap, one
+line; back under, one more).
+
 ## Routes
 
 | Method | Path                                   | Auth              | Description                                                                                                                                                                      |

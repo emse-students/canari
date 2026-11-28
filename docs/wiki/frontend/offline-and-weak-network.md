@@ -919,6 +919,25 @@ Pinned by `outbox.test.ts` ("outbox uploads run OUTSIDE the lane", WP-OFF-9): a 
 
 Tests: `transportFailure.test.ts`, `fetchRouting.test.ts` (the bare string from the override), `salonSendGate.test.ts` (`unreachable` keeps waiting), `useChannelWorkspaces.svelte.test.ts` (the plugin's failure is retried; a listing that reached nobody holds sends and the reconnect releases them; a reconnect during a listing is owed; an answered failure still refuses; a persistently failing listing stops after one reconnect retry; a reconnect during the listing's own request is owed nothing), `TauriMlsService.conformedFetch.test.ts` (the delivery client's fetch is conformed), `reconnectListingWiring.test.ts` (source guard on the `onReconnect` wiring). **Owed:** the Mi 9T re-reading of the offline-start sequence.
 
+### A request the page cancelled by leaving is not a transport failure (2026-11-28)
+
+**Measured** (owner's web log, `1.8.3`, Firefox, 2026-11-28 21:03:12): 70 ms after "Leader promoted -
+reloading", the tab's own requests in flight came back as `TypeError: NetworkError when attempting to
+fetch resource.` - the contract's transport shape - and the tab said `[CONNECTIVITY] server
+unreachable`, plus W lines from `[DISPLAYNAME]`, `[followState]`, `[FORMS]` and an E from `[POSTS]`.
+The server had answered every request around them. Firefox cancels a document's requests as soon as a
+navigation starts, with the same rejection a dead link gives.
+
+**Fix, at the throw, from a fact** (`utils/pageUnload.ts`): the page hears `beforeunload` before the
+navigation cancels anything, and nothing in the app cancels an unload (`tabLeader.ts` already releases
+the leader lock on that same event). From that event, `conformNativeFetch` - the one wrapper every
+web `fetch` goes through - does not type a `TypeError` rejection as a `TransportFailureError`: the
+request's rejection is HELD (`heldWhileLeaving`), because a leaving document has no reader for it,
+and the connectivity store never sees it. If the back/forward cache brings the document back
+(`pageshow`, `persisted`), the held rejections settle as `PageUnloadAbortError` - a type that
+`isTransportFailure` does not read, so nothing calls the server unreachable for it. Nothing about the
+rejection's text is read. Tests: `pageUnload.test.ts`.
+
 ## 15. An offline cold start sends nothing it knows will fail (2026-10-15)
 
 **Measured on the Mi 9T, `v1.2.9-alpha.1`, airplane mode** ([device-verification](../device-verification.md), PR #1917; console in `<harness-dir>/a1-bench/r1015-a129/cons-feed.ndjson`): **70 warning/error lines in the first 6 s.** Grouped by emitter, each family and what was done:

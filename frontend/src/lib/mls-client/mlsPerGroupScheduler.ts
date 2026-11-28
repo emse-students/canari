@@ -1,4 +1,5 @@
 import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
+import { startVisibleStopwatch } from '$lib/utils/visibleClock';
 import type { DeliveryChannel } from '$lib/mls-client/incomingDelivery';
 import { takeLeadHold } from '$lib/mls-client/leadHolds';
 
@@ -234,6 +235,12 @@ export class MlsPerGroupScheduler {
    * phase keeps the drain's mutual exclusion, which is what it is for - see {@link guarded}.
    */
   private static readonly PHASE_STUCK_MS = 60_000;
+  /**
+   * How often a guarded phase re-reads its on-screen time. Finer than {@link PHASE_STUCK_MS}
+   * because a phase that spent part of its life hidden crosses the deadline between two whole
+   * minutes of wall time.
+   */
+  private static readonly STUCK_CHECK_MS = 5_000;
 
   constructor(private readonly mode: MlsPerGroupQueueMode) {}
 
@@ -263,13 +270,23 @@ export class MlsPerGroupScheduler {
     work: () => Promise<T>,
     consequence = 'the inbound queue is frozen: every message arriving now is enqueued and will not be processed until this returns'
   ): Promise<T> {
-    const startedAt = Date.now();
+    // ON-SCREEN TIME, NOT WALL TIME: a page hidden (throttled, frozen, asleep) runs nothing, and a
+    // phase it started just before is not stuck for the time it was away - a hidden tab reported
+    // 101s the instant it was shown, and the phase ended right after (owner web log `1.8.3`,
+    // 2026-11-27 18:02:05). A phase hung on a visible page still reports at 60s, every 60s.
+    const watch = startVisibleStopwatch();
+    let reportAtMs = MlsPerGroupScheduler.PHASE_STUCK_MS;
     const timer = setInterval(() => {
+      const visibleMs = watch.visibleMs();
+      if (visibleMs < reportAtMs) return;
+      reportAtMs += MlsPerGroupScheduler.PHASE_STUCK_MS;
+      const hiddenS = Math.round(watch.hiddenMs() / 1000);
       console.error(
-        `[QUEUE] STUCK in ${label} for ${Math.round((Date.now() - startedAt) / 1000)}s - ` +
+        `[QUEUE] STUCK in ${label} for ${Math.round(visibleMs / 1000)}s on screen` +
+          `${hiddenS > 0 ? ` (+${hiddenS}s hidden)` : ''} - ` +
           `${consequence}. pending=${this.getPendingCount()} held=${this.getHeldCount()}`
       );
-    }, MlsPerGroupScheduler.PHASE_STUCK_MS);
+    }, MlsPerGroupScheduler.STUCK_CHECK_MS);
     try {
       return await work();
     } finally {

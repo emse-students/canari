@@ -815,3 +815,19 @@ mechanism that the owner's standing directive distrusts, to be stated as such:
 attachments, reply, compose). A sandbox for HTML mail with remote images blocked by default
 (principle 3) is the main security cost. The lighter alternative: an unread counter that links to the
 webmail.
+
+## Should the media cache's sole copies count against its cap? (parked 2026-11-28)
+
+**The facts** ([media-service](services/media-service.md#why-a-device-stays-over-its-cap-and-what-the-log-says-about-it-2026-11-28)):
+on the owner's web device, ~730 copies the device cannot prove the server still holds weigh ~1.25 GB
+against a 500 MB cap. They are never evicted (decision 8 of 2026-11-22, charter principle 2), and
+they count against the cap, so every new download is evicted by the pass it triggers: the cache keeps
+nothing new, and a picture viewed twice is downloaded twice.
+
+**The options.** (a) Keep it: the cap bounds the whole cache, and a device over it by its sole copies
+caches nothing new until they are confirmed by being opened again. (b) Sole copies sit outside the
+budget: the cap bounds only the copies it may evict, so the cache can reach the cap PLUS the sole
+copies, which only shrink. (c) Keep (a), and skip the write of a copy the cap would evict at once
+(the same outcome, without the write and the delete). The member's pick means a different thing
+under (b), so it is the owner's to choose; nothing is built.
+
