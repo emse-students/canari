@@ -1,8 +1,9 @@
 /**
  * `catchUpFromCommitLog` - rung 1 for a call's group known behind (calls.md, "The answer joins on
  * its own group"). Its failure is CLASSIFIED AT THE THROW, by type: only a request that got no
- * answer is `unreachable` and takes back the epoch-gap mark it set; a server's refusal or a local
- * fault is `still-behind`, the mark kept for rung 2.
+ * answer, or an answer that is no verdict (`isTransientAnswer`: a 5xx, 408, 429, an edge's page), is
+ * `unreachable` and takes back the epoch-gap mark it set; the gateway's refusal or a local fault is
+ * `still-behind`, the mark kept for rung 2.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -57,11 +58,45 @@ describe('catchUpFromCommitLog - its failures classified by type', () => {
     expect(isInEpochGap('group-1')).toBe(true);
   });
 
-  it("the server's REFUSAL (a 403) is an answer: still behind, the mark kept for rung 2", async () => {
-    const refusal = await refusalFromResponse(
-      new Response(JSON.stringify({ code: 'forbidden' }), { status: 403 }),
+  it('a 502 from the EDGE is a hiccup, not a verdict: unreachable, the mark taken back', async () => {
+    const hiccup = await refusalFromResponse(
+      new Response('<html>Bad Gateway</html>', {
+        status: 502,
+        headers: { 'content-type': 'text/html' },
+      }),
       'Commit replay HTTP error'
     );
+    replayAndRecord.mockRejectedValue(hiccup);
+    await expect(service().catchUpFromCommitLog('group-1')).resolves.toBe('unreachable');
+    expect(isInEpochGap('group-1')).toBe(false);
+  });
+
+  it('a 503 or a 429 from the gateway is no verdict either: unreachable', async () => {
+    for (const status of [503, 429]) {
+      resetEpochGapRegistry();
+      replayAndRecord.mockRejectedValue(
+        await refusalFromResponse(
+          new Response(JSON.stringify({ code: 'busy' }), {
+            status,
+            headers: { 'content-type': 'application/json' },
+          }),
+          'Commit replay HTTP error'
+        )
+      );
+      await expect(service().catchUpFromCommitLog('group-1')).resolves.toBe('unreachable');
+      expect(isInEpochGap('group-1')).toBe(false);
+    }
+  });
+
+  it("the GATEWAY's refusal (a 403) is a verdict: still behind, the mark kept for rung 2", async () => {
+    const refusal = await refusalFromResponse(
+      new Response(JSON.stringify({ code: 'forbidden' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' },
+      }),
+      'Commit replay HTTP error'
+    );
+    expect(refusal.origin).toBe('gateway');
     replayAndRecord.mockRejectedValue(refusal);
     await expect(service().catchUpFromCommitLog('group-1')).resolves.toBe('still-behind');
     expect(isInEpochGap('group-1')).toBe(true);
