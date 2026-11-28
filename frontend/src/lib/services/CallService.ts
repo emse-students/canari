@@ -380,7 +380,7 @@ export function wireDescription(
  * than the one it was built for: nothing it would send may leave as that other account. Typed at
  * the throw (`CallService.mlsService`), never told by its message.
  */
-export class CallServiceRetiredError extends Error {
+class CallServiceRetiredError extends Error {
   constructor(why: string) {
     super(`the call service is retired: ${why}`);
     this.name = 'CallServiceRetiredError';

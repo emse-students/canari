@@ -71,7 +71,7 @@ import { SessionCatchUpAbandonedError } from '$lib/stores/pendingCallAccept';
 import { CallSetupAbandonedError } from '$lib/utils/callFailure';
 
 /** Which fact proved the call's group current. */
-export type CallGroupProof = 'epoch-reached' | 'drained-no-server-epoch';
+type CallGroupProof = 'epoch-reached' | 'drained-no-server-epoch';
 
 /** What a connecting call is waiting for, as the call screen says it. */
 export type CallGroupWaitingFor = 'network' | 'conversation';
