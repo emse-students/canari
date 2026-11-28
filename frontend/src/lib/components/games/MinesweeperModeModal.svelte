@@ -117,7 +117,7 @@
     aria-modal="true"
     aria-label={m.minesweeper_modal_title()}
     use:focusTrap={{ initial: '[role="radio"][aria-checked="true"]' }}
-    class="bg-cn-surface relative flex max-h-full w-full max-w-sm flex-col gap-4 overflow-y-auto rounded-3xl p-4 shadow-2xl"
+    class="relative flex max-h-full w-full max-w-sm flex-col gap-4 overflow-y-auto rounded-3xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) p-4 shadow-2xl"
     transition:scale={{ start: 0.96, duration: durationMs }}
   >
     <div class="flex items-center gap-3">
@@ -150,10 +150,10 @@
         onkeydown={roving}
         data-mode="ranked"
         onclick={() => pickKind('ranked')}
-        class="flex flex-col items-center gap-1.5 rounded-2xl border-2 px-2.5 py-3.5 text-center {kind ===
+        class="flex flex-col items-center gap-1.5 rounded-2xl border-(length:--ms-border-w) px-2.5 py-3.5 text-center {kind ===
         'ranked'
           ? 'border-accent bg-accent/15'
-          : 'border-cn-border bg-cn-surface'}"
+          : 'border-(--ms-panel-edge) bg-(--ms-panel)'}"
       >
         <Trophy size={34} strokeWidth={2} class="text-accent-icon" />
         <span class="font-display text-text-main text-lg font-bold">{m.minesweeper_ranked()}</span>
@@ -167,10 +167,10 @@
         onkeydown={roving}
         data-mode="training"
         onclick={() => pickKind('training')}
-        class="flex flex-col items-center gap-1.5 rounded-2xl border-2 px-2.5 py-3.5 text-center {kind ===
+        class="flex flex-col items-center gap-1.5 rounded-2xl border-(length:--ms-border-w) px-2.5 py-3.5 text-center {kind ===
         'training'
           ? 'border-accent bg-accent/15'
-          : 'border-cn-border bg-cn-surface'}"
+          : 'border-(--ms-panel-edge) bg-(--ms-panel)'}"
       >
         <MinerLamp lit size={34} />
         <span class="font-display text-text-main text-lg font-bold">

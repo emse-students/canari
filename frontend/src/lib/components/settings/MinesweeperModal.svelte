@@ -171,6 +171,7 @@
    * device, so a player with any history never saw it when pressing "Jouer" (owner, 2026-11-28).
    */
   let showModeModal = $state(untrack(() => askMode));
+  console.debug('[minesweeper] mode modal initial state', { open: untrack(() => askMode) });
 
   /**
    * Closing the modal without a pick (Escape, the scrim, the cross, Back, the tutorial link) STORES NOTHING and keeps the

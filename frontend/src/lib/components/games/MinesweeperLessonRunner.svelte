@@ -122,7 +122,7 @@
   >
     <!-- THE CELEBRATION of the design (owner mockup, 2026-11-28): a warm glow behind Le Pic and a few scraps of
          confetti. Decoration only (aria-hidden), no counter, no streak: nothing here calls the player back. -->
-    <span class="solved-glow" aria-hidden="true"></span>
+    <span class="solved-glow rounded-full" aria-hidden="true"></span>
     <span class="solved-confetti solved-confetti-a" aria-hidden="true"></span>
     <span class="solved-confetti solved-confetti-b" aria-hidden="true"></span>
     <span class="solved-confetti solved-confetti-c" aria-hidden="true"></span>
@@ -194,7 +194,7 @@
     </div>
   </section>
 {:else}
-  <section class="space-y-4">
+  <section class="flex flex-1 flex-col gap-4">
     <!-- THE LESSON'S HEADER (owner mockup, 2026-11-28, chosen over the old line): a back arrow, the family in small bold
          type over the lesson's own title, the position on the right, and one segment per lesson of the family under it
          (done green, this one yellow). Sentence case: the capitals of the mockup are refused by the typography audit. -->
@@ -240,12 +240,12 @@
     <div class="flex items-end gap-2">
       <LePic size={96} {mood} {pose} />
       <div
-        class="bg-cn-surface text-text-main relative mb-4 min-h-18 flex-1 rounded-2xl px-3.5 py-3 text-sm"
+        class="text-text-main relative mb-4 min-h-18 flex-1 rounded-2xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3.5 py-3 text-sm"
         role="status"
         aria-live="polite"
       >
         <span
-          class="bg-cn-surface absolute bottom-4 -left-1.5 size-3 rotate-45 rounded-sm"
+          class="absolute bottom-4 -left-1.5 size-3 rotate-45 rounded-sm bg-(--ms-panel)"
           aria-hidden="true"
         ></span>
         {#if outcome === 'lost'}
@@ -284,27 +284,32 @@
       data-testid="tutorial-legend"
     >
       <li class="flex items-center gap-1.5">
-        <span class="border-red-err bg-red-err/15 size-3 rounded border-2"></span>
+        <span class="border-red-err bg-red-err/15 size-3 rounded border-(length:--ms-border-w)"
+        ></span>
         {m.minesweeper_tutorial_legend_mine()}
       </li>
       <li class="flex items-center gap-1.5">
-        <span class="border-accent bg-accent/20 size-3 rounded border-2"></span>
+        <span class="border-accent bg-accent/20 size-3 rounded border-(length:--ms-border-w)"
+        ></span>
         {m.minesweeper_tutorial_legend_group()}
       </li>
       <li class="flex items-center gap-1.5">
-        <span class="border-green-ok bg-green-ok/15 size-3 rounded border-2"></span>
+        <span class="border-green-ok bg-green-ok/15 size-3 rounded border-(length:--ms-border-w)"
+        ></span>
         {m.minesweeper_tutorial_legend_safe()}
       </li>
     </ul>
 
-    <!-- THE BOTTOM BAR IS FULL-BLEED AND PINNED (owner mockup, 2026-11-28), ABOVE the tab bar and never under it: it sits
-         at `--bottom-nav-reserve`, the shell's one measure of what the bar covers (the bar's height plus the home-indicator
-         strip; the native bar overwrites it with its measured inset), and at the screen edge where there is no bar.
-         From `md` the shell has a 6rem sidebar on the left (`md:pl-[6rem]`), which the bar clears. The spacer keeps the last
-         line of the page from ending under it. -->
-    <div class="h-40" aria-hidden="true"></div>
+    <!-- THE BOTTOM BAR IS FULL-BLEED AND PINNED (owner mockup, 2026-11-28), on the tab bar and never under it. It is
+         `sticky`, NOT `fixed`: the shell's scroll wrapper carries `will-change: transform`, which makes IT the containing
+         block of every `fixed` child, so a fixed bar scrolled away with the content (review of #4222, measured in the shell).
+         `bottom-0` of a sticky child stops at the wrapper's PADDING edge, and the wrapper reserves `--bottom-nav-reserve`
+         (the bar's height plus the home-indicator strip; the native bar overwrites it) exactly where the app has a tab bar,
+         so the bar rests flush on it on every platform and at the screen edge where there is none. The negative margins
+         bring it out to the page's gutter (`PageContainer`: 1rem, 2rem from `md`). It ends the column, so no spacer is
+         needed: the page's own bottom padding follows it. -->
     <div
-      class="bg-cn-surface border-cn-border fixed inset-x-0 bottom-(--bottom-nav-reserve) z-10 flex h-40 items-center justify-around gap-2 border-t px-3 pb-2 md:bottom-0 md:left-24"
+      class="sticky bottom-0 z-10 -mx-4 mt-auto -mb-(--page-column-top) flex h-40 items-center justify-around gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 pb-2 md:-mx-8"
       data-testid="tutorial-bottom-bar"
     >
       <Button
@@ -323,7 +328,11 @@
         data-testid="tutorial-lamp"
         class="flex flex-col items-center gap-1.5"
       >
-        <span class="lamp-button" class:lamp-lit={hintStep !== null} class:lamp-pulse={pulse}>
+        <span
+          class="lamp-button rounded-full"
+          class:lamp-lit={hintStep !== null}
+          class:lamp-pulse={pulse}
+        >
           <MinerLamp lit={hintStep !== null} size={58} />
         </span>
         <span class="text-accent-text text-sm font-bold">{hintLabel}</span>
@@ -360,7 +369,6 @@
     justify-content: center;
     width: 5.25rem;
     height: 5.25rem;
-    border-radius: 999px;
     background: var(--accent);
     box-shadow: 0 0.3rem 0 color-mix(in srgb, var(--accent) 70%, black);
   }
@@ -397,7 +405,6 @@
     width: 28rem;
     height: 28rem;
     transform: translate(-50%, -50%);
-    border-radius: 999px;
     background: radial-gradient(
       circle,
       color-mix(in srgb, var(--accent) 28%, transparent),

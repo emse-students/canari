@@ -90,7 +90,7 @@ describe('a lesson screen', () => {
   it('lights the lamp while a hint is shown, with one dot per step', async () => {
     open('flag');
     expect(lamp().querySelector('svg[data-lit]')?.getAttribute('data-lit')).toBe('false');
-    expect(lamp().querySelectorAll('span.rounded-full')).toHaveLength(2);
+    expect(lamp().querySelectorAll('span[aria-hidden="true"] > span')).toHaveLength(2);
     await press(lamp());
     expect(lamp().querySelector('svg[data-lit]')?.getAttribute('data-lit')).toBe('true');
   });
@@ -187,12 +187,20 @@ describe('the bottom bar and the tab bar', () => {
   it('sits above the shell measure of the tab bar, never a hard-coded offset (iPhone reading, 2026-11-27)', () => {
     open('flag');
     const cls = testId('tutorial-bottom-bar')!.className;
-    // Full-bleed and pinned (fixed), never sticky inside the column.
-    expect(cls).toContain('fixed');
-    expect(cls).toContain('inset-x-0');
-    expect(cls).toContain('bottom-(--bottom-nav-reserve)');
+    // THE MECHANISM: `sticky` at the wrapper's padding edge (which the shell sets on the tab bar), never `fixed` - the
+    // shell's scroll wrapper is the containing block of a fixed child, so a fixed bar scrolled away with the page.
+    expect(cls).toContain('sticky');
+    expect(cls).toContain('bottom-0');
+    expect(cls).not.toMatch(/(^|\s)fixed(\s|$)/);
+    // Full-bleed: the page gutter is cancelled by a negative margin; no rail offset, no spacer in front of it.
+    expect(cls).toContain('-mx-4');
+    expect(cls).not.toContain('md:left-24');
+    expect(testId('tutorial-bottom-bar')!.previousElementSibling?.className ?? '').not.toContain(
+      'h-40'
+    );
+    expect(cls).not.toContain('bottom-(--bottom-nav-reserve)');
     // No literal rem/px bottom offset competes with the measure.
-    expect(cls).not.toMatch(/(^|\s)bottom-(\d|\[)/);
+    expect(cls).not.toContain('bottom-[');
     // Its three controls are all inside the bar, so none can sit under the tab bar.
     const bar = testId('tutorial-bottom-bar')!;
     expect(bar.contains(testId('tutorial-lamp'))).toBe(true);

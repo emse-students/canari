@@ -13,7 +13,7 @@
   import { m } from '$lib/paraglide/messages';
 </script>
 
-<PageContainer width="reading">
+<PageContainer width="reading" fill>
   <PageHeader
     title={m.minesweeper_path_title()}
     backHref={resolve('/games')}

@@ -21,7 +21,7 @@
   });
 </script>
 
-<PageContainer width="reading">
+<PageContainer width="reading" fill>
   <!-- A lesson draws its OWN header (family label, title, position, back arrow: owner mockup, 2026-11-28); only the
        "no such lesson" page keeps the shared one. -->
   {#if place}

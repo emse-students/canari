@@ -212,7 +212,9 @@
   });
 </script>
 
-<div class="flex flex-col items-center gap-3">
+<!-- THE ROOT IS A SIZE CONTAINER: the cell size below is measured on the column the grid lives in (`cqw`), not on the viewport
+     minus a guessed gutter, so it stays right on a wide screen, in a narrow column and under any page padding. -->
+<div class="@container flex flex-col items-center gap-3">
   <!-- THE MINE COUNTER, ONLY WHEN THE LESSON GIVES A COUNT (owner, 2026-11-28: "le nombre de bombes est parfois important").
        An open grid is a window on a larger board whose total is unknown, so it shows nothing instead of a "?";
        a closed one - the "Le compteur de mines" lesson, the counting patterns - shows what is left, since its
@@ -233,7 +235,7 @@
        BIG (owner mockup, 2026-11-28: 60 px on a phone, numbers in the display face): as wide as the screen allows
        for this board's columns, capped at 3.75rem, so a 7-column pattern still fits a 360 px phone. -->
   <div
-    class="[&_[data-cell]]:font-display relative w-max [--ms-cell:min(3.75rem,calc((100vw-2.5rem-var(--ms-cols)*1px)/var(--ms-cols)))] [&_[data-cell]]:text-2xl [&_[data-cell]_svg]:size-6"
+    class="[&_[data-cell]]:font-display relative w-max [--ms-cell:min(3.75rem,calc((100cqw-var(--ms-cols)*1px)/var(--ms-cols)))] [&_[data-cell]]:text-2xl [&_[data-cell]_svg]:size-6"
     style="--ms-cols: {board.width};"
   >
     <div
@@ -262,7 +264,7 @@
       {#each outlines as o, i (i)}
         <div
           data-mark={o.kind}
-          class="absolute rounded-lg border-2 {OUTLINE[o.kind]}"
+          class="absolute rounded-lg border-(length:--ms-border-w) {OUTLINE[o.kind]}"
           style="left: calc({o.x} * (var(--ms-cell) + 1px) - 2px); top: calc({o.y} * (var(--ms-cell) + 1px) - 2px); width: calc({o.w} * var(--ms-cell) + {o.w -
             1} * 1px + 4px); height: calc({o.h} * var(--ms-cell) + {o.h - 1} * 1px + 4px);"
         >

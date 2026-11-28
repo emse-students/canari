@@ -86,7 +86,8 @@
     soft: 'border-transparent bg-cn-surface-alt text-text-main hover:bg-cn-border',
     ghost:
       'border-transparent bg-transparent text-text-muted hover:bg-black/5 hover:text-text-main dark:hover:bg-white/10',
-    success: 'border-transparent bg-green-solid text-white hover:brightness-90',
+    success:
+      'border-transparent bg-green-solid text-white shadow-[0_0.25rem_0_color-mix(in_srgb,var(--green-solid)_65%,black)] hover:brightness-90 active:translate-y-1 active:shadow-none',
     danger: 'border-transparent bg-red-solid text-white hover:brightness-90',
     'danger-outline':
       'border-red-err/50 bg-cn-surface text-red-solid hover:bg-red-err/10 dark:text-red-err',

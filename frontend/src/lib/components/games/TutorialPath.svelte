@@ -1,12 +1,13 @@
 <script lang="ts">
   import { Check, Menu } from '@lucide/svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import Button from '$lib/components/ui/Button.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import LePic from '$lib/components/games/LePic.svelte';
+  import PathScenery from '$lib/components/games/PathScenery.svelte';
   import {
     PATH_FAMILIES,
     TUTORIAL_TABS,
@@ -43,13 +44,19 @@
    */
   let tab = $state<TutorialTab>(parseTab(page.url.searchParams.get('tab'), TUTORIAL_TABS, autoTab));
 
-  function selectTab(next: TutorialTab) {
+  /**
+   * Opens a tab and brings ITS path into view. The other tab's path has another length, so the scroll position of the
+   * old one means nothing here: after the new stack is drawn (`await tick()`) the page goes to its own target.
+   */
+  async function selectTab(next: TutorialTab) {
     tab = next;
     void goto(resolve(internalPath(tabUrl(page.url, next, autoTab))), {
       shallow: true,
       replace: true,
       state: page.state,
     });
+    await tick();
+    scrollToTarget('tab');
   }
 
   const lessons = $derived(tabLessons(tab));
@@ -59,6 +66,9 @@
   const currentFamily = $derived(
     current ? (families.find((f) => f.lessons.includes(current)) ?? null) : null
   );
+
+  /** The scenery of each family along the path, in turn (decoration, see `PathScenery`). */
+  const SCENERY = ['cart', 'headframe', 'ore'] as const;
 
   /** The zigzag: each tile's horizontal offset from the centre of the path, in rem, cycling. */
   const ZIGZAG = [2.2, -2.2, -5.9, -1.6, 2.8, 5.9, 2.8, -1.6] as const;
@@ -107,28 +117,47 @@
   let pathEl: HTMLDivElement | undefined;
 
   /**
-   * THE CATALOGUE BUTTON of the bottom sheet: the pattern catalogue IS the "Motifs" tab, so it opens that tab and brings
-   * the path back into view from the top.
+   * WHERE THE PAGE BRINGS THE PLAYER: the first lesson not done of the open tab (the current tile) or, when the tab is
+   * complete, the bottom of the stack, which is its FIRST lesson (the path runs upward). The motion follows the system
+   * setting: none under `prefers-reduced-motion`. Logged with the answer, so a path that did not move says why.
    */
-  function openCatalogue() {
-    if (tab !== 'patterns') selectTab('patterns');
-    pathEl?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  function scrollToTarget(reason: 'mount' | 'tab' | 'catalogue') {
+    const reduced =
+      typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const behavior: ScrollBehavior = reason === 'mount' || reduced ? 'auto' : 'smooth';
+    const current = pathEl?.querySelector<HTMLElement>('a[data-state="current"]');
+    const target = current ?? pathEl?.querySelector<HTMLElement>('a[data-lesson]');
+    console.debug('[minesweeper] path scroll target', {
+      reason,
+      tab,
+      found: target !== null && target !== undefined,
+      kind: current ? 'current' : target ? 'first-lesson' : 'none',
+      behavior,
+    });
+    target?.scrollIntoView({ block: 'center', behavior });
   }
 
   /**
-   * THE PATH OPENS ON THE CURRENT TILE (the path runs upward, so a long catalogue starts far below the top): the page
-   * brings the first lesson not done to the middle of the screen, as the design shows it standing above the sheet.
+   * THE CATALOGUE BUTTON of the bottom sheet: the pattern catalogue IS the "Motifs" tab, so it opens that tab (which then
+   * scrolls to its target) or, when it is open already, brings the target back into view.
    */
-  onMount(() => {
-    pathEl
-      ?.querySelector<HTMLElement>('a[data-state="current"]')
-      ?.scrollIntoView({ block: 'center' });
-  });
+  async function openCatalogue() {
+    console.debug('[minesweeper] path catalogue opened', { from: tab });
+    if (tab !== 'patterns') {
+      await selectTab('patterns');
+      return;
+    }
+    await tick();
+    scrollToTarget('catalogue');
+  }
+
+  /** THE PATH OPENS ON ITS TARGET (the path runs upward, so a long catalogue starts far below the top). */
+  onMount(() => scrollToTarget('mount'));
 
   console.debug('[minesweeper] tutorial path opened', { done: progress.done.length });
 </script>
 
-<div class="space-y-4" data-testid="tutorial-path" bind:this={pathEl}>
+<div class="flex flex-1 flex-col gap-4" data-testid="tutorial-path" bind:this={pathEl}>
   <SegmentedControl
     items={tabItems}
     value={tab}
@@ -136,47 +165,38 @@
     label={m.minesweeper_path_tabs_label()}
   />
 
-  <p class="bg-cn-surface text-text-main rounded-2xl px-3 py-2.5 text-sm" data-testid="path-intro">
+  <p
+    class="text-text-main rounded-2xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 py-2.5 text-sm"
+    data-testid="path-intro"
+  >
     {tab === 'basics' ? m.minesweeper_path_intro_basics() : m.minesweeper_path_intro_patterns()}
   </p>
 
   <!-- THE PATH RUNS UPWARD (owner mockup, 2026-11-28): the first lesson is at the bottom, next to the sheet. Only the
-       VISUAL order is reversed (`flex-col-reverse`); the DOM, the tab order and a reader's order stay first-to-last. -->
-  <div class="relative flex flex-col-reverse gap-4" data-testid="path-stack">
-    <!-- The scenery of the design: a mine cart and a headframe. Decoration (aria-hidden), drawn with the muted text tone. -->
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 70 46"
-      class="text-text-muted pointer-events-none absolute top-1/3 left-0 w-16 opacity-25"
-    >
-      <polygon points="4,6 66,6 58,34 12,34" fill="currentColor" />
-      <polygon points="10,0 26,0 22,6 14,6" fill="currentColor" opacity="0.7" />
-      <polygon points="28,0 50,2 46,6 30,6" fill="currentColor" opacity="0.7" />
-      <circle cx="20" cy="38" r="6" fill="currentColor" />
-      <circle cx="50" cy="38" r="6" fill="currentColor" />
-    </svg>
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 80 150"
-      class="text-text-muted pointer-events-none absolute right-0 bottom-0 w-20 opacity-25"
-    >
-      <polygon points="12,150 34,10 46,10 68,150 58,150 40,30 22,150" fill="currentColor" />
-      <polygon points="22,110 58,110 56,118 24,118" fill="currentColor" />
-      <polygon points="28,70 52,70 51,77 29,77" fill="currentColor" />
-      <circle cx="40" cy="14" r="11" fill="none" stroke="currentColor" stroke-width="5" />
-      <polygon points="0,150 80,150 80,140 0,140" fill="currentColor" />
-    </svg>
-    {#each families as family (family.key)}
-      {@const count = countDone(family.lessons, done)}
-      <section aria-labelledby="family-{tab}-{family.key}" data-testid="path-family">
+       VISUAL order is reversed (`flex-col-reverse`); the DOM, the tab order and a reader's order stay first-to-last. The
+       tiles carry the path: no label beside them (a tile's accessible name is its full title), a banner marks each family. -->
+  <div class="path-board relative flex flex-col-reverse gap-6" data-testid="path-stack">
+    {#each families as family, fi (family.key)}
+      {@const scenery = SCENERY[fi % SCENERY.length]}
+      <section
+        aria-labelledby="family-{tab}-{family.key}"
+        data-testid="path-family"
+        class="relative"
+      >
+        <PathScenery
+          kind={scenery}
+          class="absolute {fi % 2 === 0 ? 'left-0' : 'right-0'} {scenery === 'headframe'
+            ? 'bottom-4'
+            : 'top-1/2'}"
+        />
+        <!-- The family's SIGN: a banner on the path, the name and nothing else (the progress is the sheet's). -->
         <h2
           id="family-{tab}-{family.key}"
-          class="text-text-muted flex items-center justify-between text-sm font-bold"
+          class="font-display text-text-main relative z-1 mx-auto mb-2 w-max max-w-full rounded-full border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-4 py-1.5 text-sm font-bold"
         >
-          <span>{family.label()}</span>
-          <span>{count} / {family.lessons.length}</span>
+          {family.label()}
         </h2>
-        <ol class="relative mt-2 flex flex-col-reverse">
+        <ol class="relative flex flex-col-reverse">
           {#each family.lessons as lesson (lesson.id)}
             {@const state = stateOf(lesson.id)}
             {@const dx = offsetOf(lesson.id)}
@@ -195,22 +215,12 @@
                   {#if state === 'done'}
                     <Check size={26} strokeWidth={3.5} />
                   {:else}
-                    <span class="path-name" class:path-name-long={name.length > 5}>
+                    <span class="path-name">
                       {name.length > 5 ? String(positionInFamily(family.lessons, lesson.id)) : name}
                     </span>
                   {/if}
                 </span>
               </a>
-              {#if name.length > 5}
-                <span
-                  class="text-text-muted pointer-events-none absolute top-1/2 max-w-2/5 -translate-y-1/2 text-xs font-semibold {dx >=
-                  0
-                    ? 'left-0 text-left'
-                    : 'right-0 text-right'}"
-                >
-                  {name}
-                </span>
-              {/if}
               {#if state === 'current'}
                 <span
                   class="pointer-events-none absolute bottom-1 {dx >= 0
@@ -229,9 +239,11 @@
   </div>
 
   <!-- THE BOTTOM SHEET of the design (owner mockup, 2026-11-28): the family's progress and "Continuer" stay under the
-       thumb whatever the length of the path, clear of the tab bar (`--bottom-nav-reserve`, as the lesson's bar). -->
+       thumb whatever the length of the path - the ONLY place where the progress is written. It is `sticky` at `bottom-0`
+       of the shell's scroll wrapper, whose padding edge IS the top of the tab bar (the wrapper reserves
+       `--bottom-nav-reserve` where the app has one): the same convention as the lesson's bar. -->
   <section
-    class="bg-cn-surface sticky bottom-(--bottom-nav-reserve) z-10 space-y-3 rounded-t-3xl p-3 shadow-lg md:bottom-0"
+    class="sticky bottom-0 z-10 -mx-4 mt-auto -mb-(--page-column-top) space-y-3 rounded-t-3xl border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) p-4 shadow-lg md:-mx-8"
     data-testid="tutorial-continue"
   >
     {#if current && currentFamily}
@@ -280,6 +292,18 @@
 </div>
 
 <style>
+  /* THE BOARD of the design: a faint checkerboard under the path (the text colour at 4%, so it follows the theme). */
+  .path-board {
+    background-image: conic-gradient(
+      color-mix(in srgb, var(--text-main) 4%, transparent) 25%,
+      transparent 0 50%,
+      color-mix(in srgb, var(--text-main) 4%, transparent) 0 75%,
+      transparent 0
+    );
+    background-size: 6rem 6rem;
+    border-radius: var(--radius-2xl);
+    padding-block: 0.5rem;
+  }
   /* A diamond tile: a rounded square turned 45 degrees, its label turned back. Colour comes from the app's
      tokens (green-ok, accent, surface); the hard edge is the same colour pulled toward black. */
   .path-tile {
@@ -315,9 +339,9 @@
       0 0 0 0.375rem color-mix(in srgb, var(--accent) 35%, transparent);
   }
   .path-tile[data-state='todo'] .path-face {
-    background: var(--cn-surface);
+    background: var(--ms-tile);
     color: var(--text-muted);
-    box-shadow: 0.3rem 0.3rem 0 var(--cn-border);
+    box-shadow: 0.3rem 0.3rem 0 var(--ms-tile-edge);
   }
   .path-tile:hover .path-face,
   .path-tile:focus-visible .path-face {
