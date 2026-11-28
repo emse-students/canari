@@ -728,7 +728,10 @@ MiConnect sign-in again, back to `/mail`. **The tab is shown in that state on pu
 
 Every typed failure has its sentence (`mail/mailErrorText.ts`, a `Record` over `MailErrorKind`, so a
 new kind fails the build): `not_sent` is retryable (the request never left), `incompatible` is not
-(an update is needed). An action is ONE call for every id (`MailStore.act`); its failure is a toast in
+(an update is needed). The relay's three refusals have their own words and are not retryable as
+pressed: not eligible ("Ton compte Canari n'a pas accès au mail de l'école") is final, a cap ("Trop
+de connexions...") and an unreadable eligibility ("Canari n'arrive pas à vérifier ton accès...") are
+held by the client's back-off (`relayRefusalGate.ts`). An action is ONE call for every id (`MailStore.act`); its failure is a toast in
 the reader's words.
 
 #### Archiver

@@ -27,6 +27,9 @@ const KINDS = {
   internal: true,
   not_sent: true,
   incompatible: false,
+  relay_not_eligible: false,
+  relay_cap: false,
+  relay_unavailable: false,
 } satisfies Record<MailErrorKind, boolean>;
 
 const REASONS = {

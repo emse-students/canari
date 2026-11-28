@@ -31,6 +31,9 @@ const ERROR_TEXT: Readonly<Record<MailErrorKind, () => string>> = {
   internal: m.mail_error_internal,
   not_sent: m.mail_error_not_sent,
   incompatible: m.mail_error_incompatible,
+  relay_not_eligible: m.mail_error_relay_not_eligible,
+  relay_cap: m.mail_error_relay_cap,
+  relay_unavailable: m.mail_error_relay_unavailable,
 };
 
 /** The sentence for a failure of `kind`. */
@@ -42,7 +45,9 @@ export function mailErrorText(kind: MailErrorKind): string {
  * Whether the same press can succeed again by itself (a network or server hiccup, maintenance, a
  * request the connection never sent): the screen then offers "Réessayer". A refused password, a
  * closed account, a bad search or a server this build cannot speak to (`incompatible`, until an
- * update) are not retried as they are - something else changes first.
+ * update) are not retried as they are - something else changes first. Neither is a relay refusal:
+ * not eligible is final, and a cap or an unreadable eligibility is held by the client's own back-off
+ * (`relayRefusalGate.ts`) - a press during it would be refused again without a byte sent.
  */
 export function mailErrorRetryable(kind: MailErrorKind): boolean {
   return (
