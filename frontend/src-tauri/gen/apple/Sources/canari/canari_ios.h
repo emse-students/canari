@@ -12,4 +12,20 @@ bool canari_ios_is_in_foreground(void);
 /// A notification tap that resumes the app: its link rides the foreground edge the resume publishes,
 /// so the page does not read the conversation left on screen (`resumeOpening.svelte.ts`).
 void CanariNoteResumeOpening(NSString *_Nonnull deepLink);
+
+/// How one new-mail check ended: `success` for a check that ran or was not wanted, and a fixed
+/// reason literal (`page-done`, `page-off`, `not-wanted`, `no-page`, `page-error`, `page-not-done`,
+/// or the caller's own, `expired`).
+typedef void (^CanariMailCheckDone)(BOOL success, NSString *_Nonnull why);
+/// Drops a check still waiting for the page and completes it as `why` - its caller's budget ended.
+/// Completes nothing more when the check already ended.
+typedef void (^CanariMailCheckExpire)(NSString *_Nonnull why);
+
+/// ONE new-mail check by the page (`window.__canariMailRefresh`, `mailWatch.svelte.ts`), the one path
+/// both background wakes take: the system's refresh (`BGAppRefreshTask`) and the mail-check silent
+/// push (`canari_push.mm`). Nothing when the page's flag says the watch is not wanted; on a cold
+/// launch, pending until the page appears. `done` is called EXACTLY ONCE, on the main queue. Main
+/// queue only. `origin` is a fixed literal, for the log.
+CanariMailCheckExpire _Nonnull CanariRunMailCheck(NSString *_Nonnull origin,
+                                                  CanariMailCheckDone _Nonnull done);
 #endif

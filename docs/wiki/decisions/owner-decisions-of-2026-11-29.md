@@ -30,5 +30,34 @@ Recorded so no question answered here is asked again.
    warn level so its rate is measurable. The allowlist rewriter that closes it is
    [planned for 1.8.5](../backlog.d/allowlist-rewriter-for-animated-webp-and-apng.md).
 
+<!-- Items 8 and 9 follow item 7, which #4262 (lot 5 refused) adds above; whichever of the two merges
+     second keeps both and this numbering. Item 7 is the owner's refusal of lot 5 ("Canari never writes
+     anything to the member's Partage mailbox, and no third party sits in the mail path"), which items 8
+     and 9 build on. -->
+
+8. **Android keeps lot 4b's persistent watch, which is instant; the iPhone gets two paths** (owner,
+   2026-11-29):
+
+   - **(A), built now**: every ten minutes the server sends each iPhone whose member turned "Notifications
+     de nouveaux mails" on a SILENT push (`content-available: 1`, `apns-push-type: background`, priority 5,
+     a collapse id, nothing but `type: mail_check`), and the woken app runs ONE mail check - the path the
+     background refresh already takes. The server stores one boolean per device registration
+     (`push_token."mailCheck"`, migration 060), removed with the registration at every session end,
+     revocation, erasure and `Unregistered` answer. No admin switch: the existing `mail_mode` gates it.
+     Charter principle 1 (the push carries nothing, the check runs on the device, the password stays
+     sealed there) and principle 8 (it works without a third party, on mechanisms Apple documents)
+     ([lot 4c](../mail-client-transport.md#as-built---lot-4c-the-iphones-periodic-mail-check-ios-path-a)).
+   - **(B), later**: once Apple grants the notification-filtering entitlement the owner is requesting, an
+     alert push with `mutable-content` that the notification service extension checks the mailbox for and
+     drops when nothing is new - instant, and unaffected by a force-quit. Designed, not built
+     ([backlog entry](../backlog.d/ios-new-mail-notifications-through-the-notification-filter.md)).
+
+9. **The ten-minute cadence of (A) is the product, not a heal** (lead, 2026-11-29, reversible): the rule
+   "idempotence from durable state, never from a clock" governs a clock standing in for a fact; this one
+   decides how often an iPhone may look, and decides nothing about mail - what is new stays the device's
+   durable cursor. What IS state is durable: the round a replica claimed (`mail_check_round`, a
+   compare-and-set on the database clock, so a deploy's overlapping replicas never send one round twice)
+   and the subscription.
+
 Items 3 to 5 close a question, so no backlog entry follows. The parked media-cache question of #4223 is not on this branch's
 `open-questions.md`; whoever merges it second closes that entry and points it here.

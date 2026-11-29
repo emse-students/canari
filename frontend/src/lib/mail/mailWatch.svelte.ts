@@ -32,6 +32,7 @@ import {
   type MailCursorStore,
 } from './mailWatchCursor';
 import { writeMailRefreshFlag } from './mailWatchFlag';
+import { setMailCheckWanted } from '$lib/services/mailCheckSubscription';
 import { forgetMailNotificationsSwitch, mailNotificationsWanted } from './mailWatchSwitch.svelte';
 import { ZimbraSoapClient } from './soapClient';
 
@@ -482,7 +483,12 @@ export function watchMailNotifications(): void {
     }
     if (isIosTauriRuntime()) {
       const flag = backgroundRefreshWanted(facts, previous);
-      if (flag !== null) void writeMailRefreshFlag(flag, 'a fact changed');
+      if (flag !== null) {
+        void writeMailRefreshFlag(flag, 'a fact changed');
+        // The SAME fact asks the server for its periodic mail-check push (iOS path A, lot 4c): the
+        // flag decides whether a woken process checks, the subscription whether the server wakes it.
+        setMailCheckWanted(flag);
+      }
       announceIosRefreshReady(facts);
     }
   };
@@ -588,9 +594,40 @@ export function watchMailNotifications(): void {
   }
 
   if (isIosTauriRuntime() && typeof window !== 'undefined') {
-    (window as unknown as Record<string, unknown>)[IOS_REFRESH_HOOK] = () =>
-      backgroundRefresh(lastFacts);
+    (window as unknown as Record<string, unknown>)[IOS_REFRESH_HOOK] = () => {
+      // ON SCREEN THE LOOP IS THE WATCH: a wake that lands while it runs (a mail-check push to an
+      // app in the foreground) reads nothing, so the loop and a check never read the cursor at once.
+      if (running) {
+        Log.i('MAIL-WATCH', 'background refresh: the watcher is running - its loop reads');
+        return Promise.resolve<BackgroundRefreshAnswer>('done');
+      }
+      return joinBackgroundRefresh(lastFacts);
+    };
   }
+}
+
+/** The background check in flight, which a second wake joins. */
+let backgroundCheck: Promise<BackgroundRefreshAnswer> | null = null;
+
+/**
+ * ONE background check at a time: a second wake while one runs (the system's refresh and a
+ * mail-check push landing together, two pushes on a cold launch) JOINS it instead of reading the
+ * delta beside it - two checks would read the same mail above the same cursor. Its answer is the
+ * running check's.
+ */
+export function joinBackgroundRefresh(
+  facts: WatchFacts | null,
+  run: (facts: WatchFacts | null) => Promise<BackgroundRefreshAnswer> = backgroundRefresh
+): Promise<BackgroundRefreshAnswer> {
+  if (backgroundCheck) {
+    Log.d('MAIL-WATCH', 'background refresh: a check is running - this wake joins it');
+    return backgroundCheck;
+  }
+  const check = run(facts).finally(() => {
+    if (backgroundCheck === check) backgroundCheck = null;
+  });
+  backgroundCheck = check;
+  return check;
 }
 
 /**

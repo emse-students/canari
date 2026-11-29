@@ -1950,6 +1950,12 @@ Now (`canari_push.mm`):
   of `CanariHandleFcmData`, which only a silent frame carries, are therefore reached by nothing on
   iOS; its `welcome_request_pending` branch was the same and was deleted on 2026-10-22 (it wrote the
   add before the server answered - [chat-delivery](../services/chat-delivery.md#the-background-welcome-answers-what-happened-and-the-stage-is-merged-only-on-an-acceptance-2026-10-22)).
+- **`mail_check` (2026-11-29), the one item that is not a dismissal**: the server's periodic wake for
+  the new-mail watch (iOS path A). `CanariHandleMailCheckFrame` holds a background task and runs the
+  ONE page check the `BGAppRefreshTask` runs too (`CanariRunMailCheck`, `canari_ios.mm`): pending until
+  the page appears on a cold launch, completed once, dropped by the background task's expiration
+  handler. It reads the school mailbox from the page and writes no MLS state
+  ([mail-client-transport](../mail-client-transport.md#as-built---lot-4c-the-iphones-periodic-mail-check-ios-path-a)).
 - **The completion handler is called once**, after the removal has been issued and any chained
   implementation has answered: early lets iOS suspend the process with the removal queued, never
   makes iOS throttle later wakes.
@@ -1980,6 +1986,9 @@ Once the user swipes the app away on iOS:
 - **No** `BGTask` runs until manual relaunch
 - Visible (`mutable-content`) alert pushes still arrive and wake the NSE
 - Background state-sync only resumes on next app open
+- The new-mail watch's periodic `mail_check` push (a silent one) stops too: a swiped-away iPhone gets
+  no new-mail notice until it is opened again. The alert-based path B, filtered by the NSE, is what
+  lifts it ([mail-client-transport](../mail-client-transport.md#path-b---the-notification-filter-designed-not-built))
 
 Android has no equivalent restriction.
 

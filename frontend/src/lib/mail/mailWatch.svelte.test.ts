@@ -28,6 +28,7 @@ vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u1' }));
 vi.mock('./mailNotify', () => ({ postMailNotices: vi.fn() }));
 vi.mock('./soapClient', () => ({ ZimbraSoapClient: vi.fn() }));
 vi.mock('$lib/utils/apiUrl', () => ({ gatewayUrl: () => 'https://example.invalid' }));
+vi.mock('$lib/services/mailCheckSubscription', () => ({ setMailCheckWanted: vi.fn() }));
 
 import type { MailClient } from './mailClient.svelte';
 import type { MailSessionState } from './mailSession';
@@ -38,6 +39,7 @@ import {
   backgroundRefreshWanted,
   CursorEraseOrder,
   eraseCursorOnceStopped,
+  joinBackgroundRefresh,
   mailTabOnScreen,
   nativeWatchWanted,
   pageFactsSettled,
@@ -205,6 +207,26 @@ describe('backgroundRefresh', () => {
     const session = { state: { kind: 'signed_out' }, resume: vi.fn(async () => false) };
     const f = { ...facts(), client: { userId: 'u1', session } };
     expect(await backgroundRefresh(f as never)).toBe('not_ready');
+  });
+});
+
+describe('joinBackgroundRefresh (one check at a time)', () => {
+  it('a second wake while a check runs joins it: the delta is read once', async () => {
+    let finish: (a: 'done') => void = () => undefined;
+    const run = vi.fn(() => new Promise<'done'>((r) => (finish = r)));
+    const first = joinBackgroundRefresh(null, run);
+    const second = joinBackgroundRefresh(null, run);
+    expect(run).toHaveBeenCalledTimes(1);
+    finish('done');
+    expect(await first).toBe('done');
+    expect(await second).toBe('done');
+  });
+
+  it('once a check ended, the next wake runs its own', async () => {
+    const run = vi.fn(async () => 'done' as const);
+    await joinBackgroundRefresh(null, run);
+    await joinBackgroundRefresh(null, run);
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });
 

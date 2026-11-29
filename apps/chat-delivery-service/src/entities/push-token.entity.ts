@@ -21,6 +21,10 @@ export type PushPlatform = 'android' | 'ios';
 // Migration 059's two indexes, which the one-owner eviction reads by (names must match it exactly).
 @Index('IDX_push_token_token', ['token'])
 @Index('IDX_push_token_voip_token', ['voipToken'], { where: '"voipToken" IS NOT NULL' })
+// Migration 060's partial index, the mail-check scheduler's one read (name must match it exactly).
+@Index('IDX_push_token_mail_check', ['userId', 'deviceId'], {
+  where: `"mailCheck" AND platform = 'ios'`,
+})
 export class PushToken {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -142,6 +146,21 @@ export class PushToken {
    */
   @Column({ type: 'timestamptz', nullable: true })
   lastPushFetchedAt: Date | null;
+
+  /**
+   * Whether this iPhone asked for the periodic SILENT mail-check push (migration 060, owner
+   * 2026-11-29; docs/wiki/mail-client-transport.md, "As built - lot 4c"): every round of
+   * `MailCheckPushService` wakes it with a push that carries only `type: mail_check`, and the woken
+   * app checks the school mailbox ITSELF - the password stays sealed on the phone, and no mail and no
+   * address ever reaches this server.
+   *
+   * Written ONLY by `POST /mls/push/mail-check`, the device stating its own switch. The registration's
+   * upsert does not name it, so a token rotation of the same row keeps it; a NEW row starts false and
+   * the device states it again after registering. Dies with the row: a session end, a revocation, an
+   * account erasure, a token the provider calls gone. Read only for `platform = 'ios'`.
+   */
+  @Column({ type: 'boolean', default: false })
+  mailCheck: boolean;
 
   @CreateDateColumn()
   createdAt: Date;

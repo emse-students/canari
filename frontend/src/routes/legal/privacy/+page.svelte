@@ -62,7 +62,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="27/11/2026"
+  updated="29/11/2026"
   {sections}
 >
   <!-- 1 -->
@@ -127,9 +127,14 @@
           restent dans la mémoire de l'application le temps de les lire et ne sont jamais copiés
           ailleurs. Votre mot de passe n'est conservé que si vous cochez « Se souvenir », et
           seulement sur votre appareil, chiffré avec la clé de cet appareil ; il est effacé à la
-          déconnexion. Les images distantes d'un mail ne sont chargées que si vous le demandez pour
-          ce mail, pour qu'aucun expéditeur ne sache quand et où vous l'avez lu (principe 3, votre
-          attention n'est pas à vendre).
+          déconnexion. Sur iPhone, si vous activez « Notifications de nouveaux mails », Canari
+          retient seulement que cet appareil le demande, et lui envoie toutes les dix minutes une
+          notification silencieuse qui ne contient rien d'autre que son type : c'est votre iPhone
+          qui consulte alors votre boîte et affiche ce qui est nouveau ; le serveur n'apprend ni
+          votre adresse, ni vos mails, ni leur nombre. Ce choix est effacé quand vous désactivez la
+          fonction, à la déconnexion et à la suppression du compte. Les images distantes d'un mail
+          ne sont chargées que si vous le demandez pour ce mail, pour qu'aucun expéditeur ne sache
+          quand et où vous l'avez lu (principe 3, votre attention n'est pas à vendre).
         </dd>
       </div>
       <div>

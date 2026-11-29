@@ -37,7 +37,18 @@ export type PushDeliveryKind =
   /** A ring's end - a state signal, kept apart so it never inflates the rings. */
   | 'ring_end'
   /** `welcome_request_pending`, the admission nudge to the other members' Android devices. */
-  | 'welcome_request';
+  | 'welcome_request'
+  /** The iPhone's periodic silent mail check (`MailCheckPushService`, migration 060). */
+  | 'mail_check';
+
+/**
+ * The kinds whose acceptance does NOT stamp `lastPushSentAt`. That column answers "when was this
+ * device last sent something it shows or acts on" for the diagnosis of a notification that did not
+ * arrive; a mail check is sent to every subscribed iPhone every ten minutes whatever happens, so
+ * stamping it would overwrite that answer with a cadence. Its counts still go to
+ * `push_delivery_daily`.
+ */
+const KINDS_NOT_STAMPED: ReadonlySet<PushDeliveryKind> = new Set<PushDeliveryKind>(['mail_check']);
 
 /**
  * What became of one attempt at the provider: the column `outcome`. `attempted = accepted + failed`
@@ -91,10 +102,13 @@ export class PushDeliveryTally {
     this.bump(pt.platform, 'attempted', '');
   }
 
-  /** The provider accepted the push: counted, and the device's `lastPushSentAt` is owed. */
+  /**
+   * The provider accepted the push: counted, and the device's `lastPushSentAt` is owed - except for a
+   * kind in {@link KINDS_NOT_STAMPED}.
+   */
   accepted(pt: PushDestination): void {
     this.bump(pt.platform, 'accepted', '');
-    this.acceptedIds.add(pt.id);
+    if (!KINDS_NOT_STAMPED.has(this.kind)) this.acceptedIds.add(pt.id);
   }
 
   /** The provider refused it, under `code` ({@link pushFailureCode}, or an `APNS_VOIP_*`). */

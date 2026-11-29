@@ -33,6 +33,7 @@ import { readApiJson } from '$lib/utils/apiJson';
 import { isTransportFailure, RefreshFailedError } from '$lib/utils/transportFailure';
 import { sendRenewingOn401 } from '$lib/utils/renewOn401';
 import { tokenVerdictOf, type TokenVerdict } from '$lib/utils/tokenVerdict';
+import { mailCheckSubscription as mailCheck } from './mailCheckSubscription';
 
 /** Push gateway platform tag sent to the backend (mirrors the server's PushPlatform). */
 type PushPlatform = 'android' | 'ios';
@@ -599,9 +600,17 @@ export async function startPushService(
     return;
   }
 
+  /** Whether THIS attempt sent a registration the server answered (it may have written a new row). */
+  let wroteRow = false;
   const registerOnce = async (): Promise<PushRegistrationOutcome> => {
+    wroteRow = false;
     const outcome = await registerAttempt();
     recordPushOutcome(outcomeRecord(outcome), generation);
+    // The iPhone's mail-check want lives on the registration row: a row this attempt wrote may be
+    // new (unsubscribed), and a want still unacknowledged is stated again (`mailCheckSubscription.ts`).
+    if (outcome.ok && platform === 'ios' && !superseded()) {
+      void mailCheck.registered({ apiBaseUrl, deviceId, auth }, wroteRow);
+    }
     return outcome;
   };
 
@@ -699,6 +708,7 @@ export async function startPushService(
       // otherwise store its secret after the next account's, and the native secret would then not
       // be the one the server holds for that account's row - the two stores in either order above.
       if (superseded()) throw new PushRegistrationSupersededError('its answer is dropped');
+      wroteRow = true;
       if (pushSecret) {
         try {
           await invoke('store_push_secret', { secret: pushSecret });
@@ -966,6 +976,8 @@ export async function endPushRegistration(cause: SignOutCause): Promise<number |
     console.error('[Push] could not forget the registration outcome at sign-out', err);
   }
   startedWith = null;
+  // The session's end deletes its registration row on the server, and the mail-check want with it.
+  mailCheck.ended();
   // Every ladder of the session that ended stops recording and sending (`pushSessionGeneration`),
   // and the next account starts its own ladder - permission, attempts, report - not a re-check.
   pushSessionGeneration++;

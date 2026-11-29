@@ -5397,7 +5397,51 @@ static void CanariHandleWakeBackgroundFrame(NSDictionary *data,
                                             void (^done)(UIBackgroundFetchResult));
 
 /**
- * WHAT A SILENT FRAME MAY DO WHEN IT WAKES THIS PROCESS - AN ALLOWLIST OF KINDS, each a dismissal.
+ * THE PERIODIC MAIL CHECK (iOS path A, owner 2026-11-29; docs/wiki/mail-client-transport.md "As built
+ * - lot 4c"): the server's silent push carries only `type: mail_check`, and the woken process asks
+ * the page for ONE check of the school mailbox (`CanariRunMailCheck`, the path the BGAppRefreshTask
+ * takes too) - the page reads the delta since its durable cursor with the password sealed on this
+ * phone, and notifies what is new. Nothing reaches the server but the wake.
+ *
+ * A cold launch: pending until the page appears. The budget is the system's: a background task is
+ * held for the check, and its expiration handler - the system saying the time is up, not a clock of
+ * ours - drops a check still waiting. `done` is called EXACTLY ONCE, and the background task ended
+ * after it.
+ */
+static void CanariHandleMailCheckFrame(void (^done)(UIBackgroundFetchResult)) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    UIApplication *app = [UIApplication sharedApplication];
+    __block UIBackgroundTaskIdentifier task = UIBackgroundTaskInvalid;
+    __block CanariMailCheckExpire expire = nil;
+    __block BOOL finished = NO;
+    void (^finish)(UIBackgroundFetchResult) = ^(UIBackgroundFetchResult result) {
+      if (finished) return;
+      finished = YES;
+      done(result);
+      if (task != UIBackgroundTaskInvalid) {
+        [app endBackgroundTask:task];
+        task = UIBackgroundTaskInvalid;
+      }
+    };
+    task = [app beginBackgroundTaskWithName:@"canari-mail-check"
+                          expirationHandler:^{
+                            NSLog(@"[CanariPush] mail_check - the system ended the budget");
+                            if (expire != nil) {
+                              expire(@"expired");
+                            }
+                            finish(UIBackgroundFetchResultFailed);
+                          }];
+    expire = CanariRunMailCheck(@"push", ^(BOOL success, NSString *why) {
+      finish(!success ? UIBackgroundFetchResultFailed
+                      : ([why isEqualToString:@"page-done"] ? UIBackgroundFetchResultNewData
+                                                            : UIBackgroundFetchResultNoData));
+    });
+  });
+}
+
+/**
+ * WHAT A SILENT FRAME MAY DO WHEN IT WAKES THIS PROCESS - AN ALLOWLIST OF KINDS, each a dismissal
+ * but the mail check.
  *
  * - `channel_read`: a salon was read on another of my devices - clear its notification here.
  * - an MLS `message` frame (never a Welcome) whose sender is ME: my own read receipt or own-device
@@ -5406,6 +5450,9 @@ static void CanariHandleWakeBackgroundFrame(NSDictionary *data,
  * - `call_ring_end`: end the CallKit ring of that call (a no-op when none rings for it).
  * - `wake`: a content-free wake-up push - its frame is fetched (`CanariHandleWakeBackgroundFrame`)
  *   and comes back through THIS allowlist, never around it.
+ * - `mail_check`: the server's periodic wake for the new-mail watch (iOS path A) - the page checks
+ *   the school mailbox ONCE (`CanariHandleMailCheckFrame`). Not a dismissal, and the only item that
+ *   is not: it reads the mailbox and may post new-mail notices, and it writes no MLS state.
  *
  * Every other kind is NOT acted on and says so: a Welcome, a `welcome_request_pending`, a peer's
  * read receipt, a commit. The two Welcome kinds would be the first background MLS write on iOS and
@@ -5423,6 +5470,11 @@ static void CanariHandleBackgroundFrame(NSDictionary *data, void (^done)(UIBackg
 
   if ([msgType isEqualToString:@"wake"]) {
     CanariHandleWakeBackgroundFrame(data, done);
+    return;
+  }
+
+  if ([msgType isEqualToString:@"mail_check"]) {
+    CanariHandleMailCheckFrame(done);
     return;
   }
 

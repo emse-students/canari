@@ -2251,6 +2251,11 @@ static void CanariInstallSceneLaunchUrlHook(void) {
 // No earliest begin date is set: when to run is the system's decision, and no clock of ours is part
 // of it. The request is submitted at every background entry and after every run, while the flag
 // says so; a run with the flag gone submits nothing more.
+//
+// The SECOND wake, since 2026-11-29: the server's periodic mail-check silent push (iOS path A,
+// `canari_push.mm`, `CanariHandleMailCheckFrame`). Both wakes run the ONE check below
+// (`CanariRunMailCheck`), so the pending-until-the-page-appears rule and the once-only completion are
+// written once.
 // ---------------------------------------------------------------------------------------------------
 
 /// The task identifier; MUST match BGTaskSchedulerPermittedIdentifiers in Info.plist.
@@ -2286,21 +2291,21 @@ static void CanariSubmitMailRefresh(void) {
   }
 }
 
-/// A refresh the system started before any WebView existed (a cold launch in the background): run
-/// when the page appears (`CanariMailRefreshPageAppeared`), bounded by the task's own budget - its
-/// expiration handler clears it. Main queue only.
-static void (^g_pendingMailRefresh)(void) = nil;
+/// The checks waiting for the page (a cold launch in the background, by the system's refresh or by a
+/// mail-check push): each one runs when the page appears (`CanariMailRefreshPageAppeared`), bounded
+/// by its caller's own budget - whose expiry drops it (`CanariRunMailCheck`'s answer). Main queue only.
+static NSMutableArray<void (^)(void)> *g_pendingMailChecks = nil;
 
-/// The page exists now: a refresh waiting for it runs. Main queue only.
+/// The page exists now: every check waiting for it runs. Main queue only.
 static void CanariMailRefreshPageAppeared(void) {
-  if (g_pendingMailRefresh == nil || CanariFindWebView() == nil) return;
-  void (^run)(void) = g_pendingMailRefresh;
-  g_pendingMailRefresh = nil;
-  NSLog(@"[CanariMail] the page appeared - the waiting refresh runs");
-  run();
+  if (g_pendingMailChecks.count == 0 || CanariFindWebView() == nil) return;
+  NSArray<void (^)(void)> *runs = [g_pendingMailChecks copy];
+  [g_pendingMailChecks removeAllObjects];
+  NSLog(@"[CanariMail] the page appeared - %lu waiting check(s) run", (unsigned long)runs.count);
+  for (void (^run)(void) in runs) run();
 }
 
-/// The page's answer to one refresh. The script AWAITS the hook's readiness
+/// The page's answer to one check. The script AWAITS the hook's readiness
 /// (`__canariMailRefreshReady`, or the `canari:mail-refresh-ready` event `mailWatch.svelte.ts`
 /// dispatches once its facts are read): a page still starting is waited for, never answered "absent".
 static NSString *const kCanariMailRefreshScript =
@@ -2308,6 +2313,52 @@ static NSString *const kCanariMailRefreshScript =
      "  await new Promise((r) => window.addEventListener('canari:mail-refresh-ready', () => r(), { once: true }));"
      "}"
      "return await window.__canariMailRefresh();";
+
+CanariMailCheckExpire CanariRunMailCheck(NSString *origin, CanariMailCheckDone done) {
+  __block BOOL completed = NO;
+  void (^complete)(BOOL, NSString *) = ^(BOOL success, NSString *why) {
+    if (completed) return;
+    completed = YES;
+    NSLog(@"[CanariMail] %@ check ended: %@ success=%d", origin, why, success);  // log-safe: a fixed origin literal, a fixed reason literal and a BOOL, never a mail
+    done(success, why);
+  };
+  if (!CanariMailRefreshWanted()) {
+    complete(YES, @"not-wanted");
+    return ^(__unused NSString *why) {};
+  }
+  void (^ask)(void) = [^{
+    WKWebView *webView = CanariFindWebView();
+    if (webView == nil) {
+      complete(NO, @"no-page");
+      return;
+    }
+    [webView callAsyncJavaScript:kCanariMailRefreshScript
+                       arguments:@{}
+                         inFrame:nil
+                  inContentWorld:WKContentWorld.pageWorld
+               completionHandler:^(id result, NSError *error) {
+                 if (error != nil) {
+                   complete(NO, @"page-error");
+                   return;
+                 }
+                 BOOL ran = [result isKindOfClass:[NSString class]] && [result isEqualToString:@"done"];
+                 BOOL off = [result isKindOfClass:[NSString class]] && [result isEqualToString:@"off"];
+                 complete(ran || off, ran ? @"page-done" : (off ? @"page-off" : @"page-not-done"));
+               }];
+  } copy];
+  if (CanariFindWebView() == nil) {
+    // A cold launch: the page does not exist yet. Asked when it appears, within the caller's budget.
+    NSLog(@"[CanariMail] %@ check waits for the page", origin);  // log-safe: a fixed origin literal
+    if (g_pendingMailChecks == nil) g_pendingMailChecks = [NSMutableArray array];
+    [g_pendingMailChecks addObject:ask];
+  } else {
+    ask();
+  }
+  return ^(NSString *why) {
+    [g_pendingMailChecks removeObjectIdenticalTo:ask];
+    complete(NO, why);
+  };
+}
 
 /// Registers the refresh's launch handler. MUST run before the app finishes launching (same rule as
 /// `CanariRegisterBackgroundTasks`): called from `canari_ios_bootstrap`.
@@ -2318,52 +2369,17 @@ static void CanariRegisterMailRefreshTask(void) {
                       launchHandler:^(__kindof BGTask *task) {
                         // The system keeps one pending request per identifier: the next one first.
                         CanariSubmitMailRefresh();
-                        __block BOOL completed = NO;
-                        void (^complete)(BOOL, NSString *) = ^(BOOL success, NSString *why) {
-                          if (completed) return;
-                          completed = YES;
-                          NSLog(@"[CanariMail] refresh ended: %@ success=%d", why, success);  // log-safe: a fixed reason literal and a BOOL, never a mail
-                          [task setTaskCompletedWithSuccess:success];
-                        };
+                        CanariMailCheckExpire expire =
+                            CanariRunMailCheck(@"refresh", ^(BOOL success, __unused NSString *why) {
+                              [task setTaskCompletedWithSuccess:success];
+                            });
+                        // The system's own end of the budget: a check still waiting for the page
+                        // is dropped, and the task completed once (`CanariRunMailCheck`'s guard).
                         task.expirationHandler = ^{
                           dispatch_async(dispatch_get_main_queue(), ^{
-                            g_pendingMailRefresh = nil;
-                            complete(NO, @"expired");
+                            expire(@"expired");
                           });
                         };
-                        if (!CanariMailRefreshWanted()) {
-                          complete(YES, @"not-wanted");
-                          return;
-                        }
-                        void (^ask)(void) = ^{
-                          WKWebView *webView = CanariFindWebView();
-                          if (webView == nil) {
-                            complete(NO, @"no-page");
-                            return;
-                          }
-                          [webView callAsyncJavaScript:kCanariMailRefreshScript
-                                             arguments:@{}
-                                               inFrame:nil
-                                        inContentWorld:WKContentWorld.pageWorld
-                                     completionHandler:^(id result, NSError *error) {
-                                       if (error != nil) {
-                                         complete(NO, @"page-error");
-                                         return;
-                                       }
-                                       BOOL done = [result isKindOfClass:[NSString class]] &&
-                                                   ([result isEqualToString:@"done"] ||
-                                                    [result isEqualToString:@"off"]);
-                                       complete(done, done ? @"page-done" : @"page-not-done");
-                                     }];
-                        };
-                        if (CanariFindWebView() == nil) {
-                          // A cold launch: the page does not exist yet. Asked when it appears, within
-                          // this task's budget (the expiration handler above ends the wait).
-                          NSLog(@"[CanariMail] refresh waits for the page");
-                          g_pendingMailRefresh = ask;
-                          return;
-                        }
-                        ask();
                       }];
   NSLog(@"[CanariMail] refresh handler registered");
 }

@@ -2175,7 +2175,8 @@ kept in the database (migration `054`, additive; `utils/push-delivery-records.ts
 - `push_delivery_daily` - one counter per (UTC `day`, `kind`, `platform`, `outcome`, `code`). `kind`
   is the send path: `message` (an MLS frame to an offline device, `sendFcmForQueued`), `social`
   (`sendPushToUser`: posts, comments, reactions, salons, reminders), `ring` (FCM or the iOS VoIP
-  push), `ring_end`, `welcome_request`. `outcome` is `attempted`, `accepted`, `failed` (under the
+  push), `ring_end`, `welcome_request`, `mail_check` (the iPhone's periodic silent mail check,
+  `MailCheckPushService` - counted, but never stamping `lastPushSentAt`, [lot 4c](../mail-client-transport.md#as-built---lot-4c-the-iphones-periodic-mail-check-ios-path-a)). `outcome` is `attempted`, `accepted`, `failed` (under the
   provider's `code`: the FCM `messaging/*` code, `none` when the throw carried none, `apns-voip/gone`
   or `apns-voip/refused` for a VoIP ring - its HTTP status stays on the `[apns-voip]` line) or
   `pruned` (the failure proved the token gone and it was removed, counted ON TOP of its `failed`).
