@@ -2,11 +2,13 @@
 import { describe, expect, it } from 'vitest';
 import { setLocale } from '$lib/paraglide/runtime';
 import {
+  composeDirty,
   emptyMessage,
   escapeHtml,
   formatAddress,
   forwardMessage,
   htmlToText,
+  mailtoMessage,
   quoteLines,
   replyMessage,
 } from './mailCompose';
@@ -186,6 +188,37 @@ describe('forwardMessage', () => {
   });
 });
 
+describe('composeDirty (review of #4211, P2-4)', () => {
+  const reply = {
+    ...emptyMessage(),
+    to: [{ address: 'bde@etu.emse.fr', name: 'BDE' }],
+    subject: 'Re: Gala',
+    text: '> quote',
+  };
+
+  it('prefilled recipients are not writing: an untouched reply or mailto is clean', () => {
+    expect(composeDirty({ ...reply }, reply)).toBe(false);
+    // The same addresses, another case: still what it opened with.
+    expect(
+      composeDirty({ ...reply, to: [{ address: 'BDE@etu.emse.fr', name: null }] }, reply)
+    ).toBe(false);
+  });
+
+  it('a recipient added or removed, a subject, a body or a file the reader changed is dirty', () => {
+    expect(
+      composeDirty({ ...reply, to: [...reply.to, { address: 'a@emse.fr', name: null }] }, reply)
+    ).toBe(true);
+    expect(composeDirty({ ...reply, to: [] }, reply)).toBe(true);
+    expect(composeDirty({ ...reply, cc: [{ address: 'a@emse.fr', name: null }] }, reply)).toBe(
+      true
+    );
+    expect(composeDirty({ ...reply, subject: 'Re: Gala (2)' }, reply)).toBe(true);
+    expect(composeDirty({ ...reply, text: 'Merci, à samedi' }, reply)).toBe(true);
+    const blank = emptyMessage();
+    expect(composeDirty({ ...blank }, blank)).toBe(false);
+  });
+});
+
 describe('helpers', () => {
   it('formatAddress, escapeHtml, quoteLines, htmlToText', () => {
     expect(formatAddress({ address: 'a@b', name: null })).toBe('a@b');
@@ -204,5 +237,48 @@ describe('helpers', () => {
     const nested = htmlToText('<scr<script>x</script>ipt>alert(1)</scr</script>ipt>fin');
     expect(nested).not.toMatch(/<script/i);
     expect(htmlToText('a &lt;script&gt; b')).toBe('a <script> b');
+  });
+});
+
+describe('mailtoMessage (second review, M-6)', () => {
+  const to = (address: string) => ({ address, name: null });
+
+  it('prefills a new message from the addresses, to, cc, bcc, subject and body', () => {
+    const message = mailtoMessage(
+      'mailto:bde@example.test,%20info@example.test?CC=tresor@example.test&bcc=x@example.test' +
+        '&Subject=Gala%20d%27hiver&body=Bonjour%2C%0D%0A2+places%20svp'
+    );
+    expect(message).toMatchObject({
+      to: [to('bde@example.test'), to('info@example.test')],
+      cc: [to('tresor@example.test')],
+      bcc: [to('x@example.test')],
+      subject: "Gala d'hiver",
+      // RFC 6068: `+` is a plus, not a space; CRLF becomes a line break.
+      text: 'Bonjour,\n2+places svp',
+      html: null,
+      origin: null,
+    });
+  });
+
+  it('ignores every other header, and keeps only plain addresses', () => {
+    const message = mailtoMessage(
+      'mailto:a@b.test?from=boss@example.test&reply-to=evil@example.test&attach=/etc/passwd' +
+        '&to=%22Evil%22%20%3Cx%40y%3E,ok@example.test,not-an-address'
+    );
+    expect(message?.to).toEqual([to('a@b.test'), to('ok@example.test')]);
+    expect(message).not.toHaveProperty('from');
+    expect(message?.attachments).toEqual([]);
+  });
+
+  it('drops malformed percent-encoding, folds the subject onto one line, strips control characters', () => {
+    const message = mailtoMessage('mailto:a@b.test?subject=a%0Ab%07c&body=%E0%A4%A&to=%ZZ');
+    expect(message?.subject).toBe('a bc');
+    expect(message?.text).toBe('');
+    expect(message?.to).toEqual([to('a@b.test')]);
+  });
+
+  it('answers null for anything that is not a mailto link', () => {
+    expect(mailtoMessage('https://example.test')).toBeNull();
+    expect(mailtoMessage('MAILTO:a@b.test')?.to).toEqual([to('a@b.test')]);
   });
 });
