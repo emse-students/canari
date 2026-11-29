@@ -54,6 +54,25 @@ export type UserProposal = Omit<Proposal, 'toAssociationId' | 'toUserId'> & {
   toUserId: string;
 };
 
+/**
+ * What a user kind's `apply` reads of the request it carries out: the subject, the association it
+ * is carried out in the name of, and who republished. A real request row, or - when the person
+ * asked is the one acting (`proposeToUser`, D38b amended 2026-11-29) - no row at all.
+ */
+export type ConsentedRequest = Pick<UserProposal, 'subjectId' | 'fromAssociationId' | 'proposedBy'>;
+
+/**
+ * What `proposeToUser` answers when the person a request would ask is the one asking (D38b amended
+ * 2026-11-29): nothing was asked, the handler's `apply` ran at once. `settledProposalId` names the
+ * request of the same pair that was waiting on them and that this act answered, if one was.
+ */
+export interface AppliedByRecipient {
+  status: 'applied';
+  subjectId: string;
+  fromAssociationId: string;
+  settledProposalId: string | null;
+}
+
 /** How an association is shown beside a proposal. */
 export interface ProposalAssociationView {
   id: string;
@@ -201,8 +220,11 @@ export interface UserProposalKindHandler {
     proposal: UserProposal,
     consent: AcceptConsent
   ): Promise<void>;
-  /** As `ProposalKindHandler.apply`: inside the acceptance's transaction. */
-  apply(manager: EntityManager, proposal: UserProposal, actorId: string): Promise<AfterCommit>;
+  /**
+   * As `ProposalKindHandler.apply`: inside the acceptance's transaction - or inside the ask's own,
+   * when the person asked is the one asking (`proposeToUser`), which has no row to carry out.
+   */
+  apply(manager: EntityManager, request: ConsentedRequest, actorId: string): Promise<AfterCommit>;
   /**
    * Tells the person a request is waiting. Best effort, and called for the FIRST ask of a (subject,
    * sending association) pair only: a request withdrawn and asked again is not announced twice.
@@ -419,13 +441,19 @@ export class ProposalsService {
    * `subjectId`. The sender flag must be HELD there - no administrator tier stands in for the
    * association's own voice when what is asked is somebody's consent. The handler's refusals and
    * the insert run in ONE transaction; the person is told after it commits.
+   *
+   * WHEN THE PERSON ASKED IS THE ONE ASKING (D38b amended, 2026-11-29): asking oneself is the
+   * consent itself, so no row is stored and nobody is told of a request. The handler's `apply` runs
+   * in the SAME transaction, after the same locks and the same refusals; a request of the pair
+   * still waiting on them is settled `accepted` by this act, and its asker is told as on any
+   * acceptance. The answer is `AppliedByRecipient`.
    */
   async proposeToUser(
     kind: ProposalKind,
     subjectId: string,
     fromAssociationId: string,
     actorId: string
-  ): Promise<Proposal> {
+  ): Promise<UserProposal | AppliedByRecipient> {
     const handler = this.userHandler(kind);
     const maySend = await this.associations.mayAct(actorId, fromAssociationId, handler.senderFlag, {
       isGlobalAdmin: false,
@@ -436,8 +464,10 @@ export class ProposalsService {
       );
       throw new ForbiddenException('You may not propose in this association name');
     }
-    let saved: UserProposal;
+    let saved: UserProposal | null;
     let askedBefore = false;
+    let after: AfterCommit = () => Promise.resolve();
+    let settled: UserProposal | null = null;
     try {
       saved = await this.repo.manager.transaction(async (manager) => {
         await this.lockInOrder(manager, handler, subjectId, [fromAssociationId]);
@@ -450,6 +480,21 @@ export class ProposalsService {
         // A request of this pair whose asker no longer speaks holds the pair's place in the unique
         // index: voided here, where it is found, so another officer may ask.
         await this.voidSilenced(manager, handler, subjectId, fromAssociationId);
+        if (toUserId === actorId) {
+          settled = await this.settleByRecipient(
+            manager,
+            kind,
+            subjectId,
+            fromAssociationId,
+            actorId
+          );
+          after = await handler.apply(
+            manager,
+            { subjectId, fromAssociationId, proposedBy: actorId },
+            actorId
+          );
+          return null;
+        }
         // DURABLE STATE, NOT A CLOCK: a withdrawn request of the same pair is the record that the
         // person was already told once. Withdrawing frees the pair (it may be asked again), but an
         // ask -> withdraw -> ask loop must not become a push per cycle.
@@ -476,6 +521,20 @@ export class ProposalsService {
         throw new ConflictException('This proposal has already been made');
       }
       throw err;
+    }
+    if (saved === null) {
+      const answered = settled as UserProposal | null;
+      this.logger.log(
+        `[PROPOSAL] ${kind} ${subjectId.slice(0, 8)}: applied at once by its own recipient ${actorId.slice(0, 8)} for ${fromAssociationId.slice(0, 8)} (settled ${answered ? answered.id.slice(0, 8) : 'none'})`
+      );
+      await after();
+      if (answered) await this.tellProposer(handler, answered);
+      return {
+        status: 'applied',
+        subjectId,
+        fromAssociationId,
+        settledProposalId: answered ? answered.id : null,
+      };
     }
     this.logger.log(
       `[PROPOSAL] ${kind} ${saved.id.slice(0, 8)}: ${fromAssociationId.slice(0, 8)} -> user ${saved.toUserId.slice(0, 8)} by ${actorId.slice(0, 8)}`
@@ -866,6 +925,33 @@ export class ProposalsService {
       await handler.withdrawn(manager, row as UserProposal);
     }
     return rows.length;
+  }
+
+  /**
+   * The request of (`subjectId`, `fromAssociationId`) still waiting on `recipientId`, answered by
+   * their own act (`proposeToUser`, the person asked is the one asking): moved to `accepted` with
+   * them as its decider, inside `manager`'s transaction. Returns it, or null when none waits - a
+   * silenced asker's was voided just before, so only a request whose asker still speaks is settled.
+   */
+  private async settleByRecipient(
+    manager: EntityManager,
+    kind: ProposalKind,
+    subjectId: string,
+    fromAssociationId: string,
+    recipientId: string
+  ): Promise<UserProposal | null> {
+    const result: unknown = await manager.query(
+      `UPDATE proposals SET status = 'accepted', "decidedBy" = $4, "decidedAt" = now()
+        WHERE kind = $1 AND "subjectId" = $2 AND "fromAssociationId" = $3 AND "toUserId" = $4
+          AND status = 'pending'
+        RETURNING *`,
+      [kind, subjectId, fromAssociationId, recipientId]
+    );
+    const row = firstReturned(result) as UserProposal | null;
+    this.logger.debug(
+      `[PROPOSAL] ${kind} ${subjectId.slice(0, 8)} from ${fromAssociationId.slice(0, 8)}: ${row ? `request ${row.id.slice(0, 8)} settled by its recipient` : 'no request waiting'}`
+    );
+    return row;
   }
 
   /**
