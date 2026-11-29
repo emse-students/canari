@@ -17,6 +17,7 @@ import {
   ALUMNI_MERGE_REASON_MAX,
   ALUMNI_MERGE_REASON_MIN,
   AlumniMergeAlreadyMergedError,
+  AlumniMergeCercleDeliveriesNotMovedError,
   AlumniMergeHoldingsUnavailableError,
   AlumniMergeInProgressError,
   AlumniMergeNoMatchError,
@@ -116,6 +117,8 @@ describe('AlumniMergeService', () => {
       error: jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined),
     };
     (axios.get as jest.Mock).mockReset();
+    // Social-service's re-point of the owed Le Cercle top-ups: nothing owed unless a test says so.
+    (axios.post as jest.Mock).mockReset().mockResolvedValue({ data: { moved: 0 } });
   });
   afterEach(() => Object.values(log).forEach((s) => s.mockRestore()));
 
@@ -859,6 +862,106 @@ describe('AlumniMergeService', () => {
       expect(rows[0].completedBy).toBe('push');
       expect(erasure.requestErasure).toHaveBeenCalledWith('canari-dup');
       expect(siteJobs.writeJobs).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("the duplicate's owed Le Cercle top-ups (money)", () => {
+    const moveCalls = () =>
+      (axios.post as jest.Mock).mock.calls.filter(([url]) =>
+        String(url).includes('internal/payments/cercle-deliveries/move')
+      );
+
+    it("moves them to the target's subject BEFORE the duplicate's erasure is requested", async () => {
+      const order: string[] = [];
+      (axios.post as jest.Mock).mockImplementation(async () => {
+        order.push('move');
+        return { data: { moved: 2 } };
+      });
+      const { service, erasure } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      erasure.requestErasure.mockImplementation(async () => {
+        order.push('erase');
+      });
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0');
+      expect(order).toEqual(['move', 'erase']);
+      expect(moveCalls()).toEqual([
+        [
+          expect.stringContaining('internal/payments/cercle-deliveries/move'),
+          { fromUserId: 'canari-dup', toUserId: 'sub-target' },
+          expect.objectContaining({ headers: expect.anything() }),
+        ],
+      ]);
+      expect(log.log).toHaveBeenCalledWith(
+        expect.stringContaining('2 owed Le Cercle top-up(s) moved to the target')
+      );
+    });
+
+    it('erases nothing and leaves the row open when social-service does not move them', async () => {
+      (axios.post as jest.Mock).mockRejectedValue(new Error('ECONNREFUSED'));
+      const { service, rows, erasure, siteJobs } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      await expect(service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0')).rejects.toBeInstanceOf(
+        AlumniMergeCercleDeliveriesNotMovedError
+      );
+      expect(erasure.requestErasure).not.toHaveBeenCalled();
+      expect(rows[0].completedAt).toBeNull();
+      expect(siteJobs.writeJobs).not.toHaveBeenCalled();
+      expect(log.error).toHaveBeenCalledWith(
+        expect.stringContaining('the duplicate is NOT erased, the row stays open')
+      );
+
+      // The next push finds the row open and completes it, the move first.
+      (axios.post as jest.Mock).mockResolvedValue({ data: { moved: 1 } });
+      expect(await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0')).toEqual({
+        completed: true,
+      });
+      expect(erasure.requestErasure).toHaveBeenCalledWith('canari-dup');
+    });
+
+    it('takes the target from the push for a row that captured none', async () => {
+      const { service } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup' },
+        rows: [{ markedAt: new Date() }],
+      });
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, '', {
+        duplicateSubject: 'pushed-dup',
+        targetSubject: 'pushed-target',
+      });
+      expect(moveCalls()[0][1]).toEqual({ fromUserId: 'canari-dup', toUserId: 'pushed-target' });
+    });
+
+    it('a replayed completion moves nothing again: the row is closed, social-service is not called', async () => {
+      const { service, erasure } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, '');
+      expect(await service.completeFromPush(DUP_UUID, TARGET_UUID, '')).toEqual({ already: true });
+      expect(moveCalls()).toHaveLength(1);
+      expect(erasure.requestErasure).toHaveBeenCalledTimes(1);
+    });
+
+    it('moves nothing for a merge with no Canari duplicate, nor for one that is not a merge', async () => {
+      const merge = make({ accounts: merged(), rows: [{ markedAt: new Date(), ...subjects }] });
+      await merge.service.completeFromPush(DUP_UUID, TARGET_UUID, '');
+      const notMerged = make({
+        accounts: { [TARGET_UUID]: world()[TARGET_UUID] },
+        canari: { [DUP_UUID]: 'canari-dup' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      await notMerged.service.listOpenMerges();
+      expect(moveCalls()).toHaveLength(0);
+      expect(log.error).toHaveBeenCalledWith(
+        expect.stringContaining('not a merge, nothing erased')
+      );
     });
   });
 

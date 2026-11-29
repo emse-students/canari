@@ -165,3 +165,19 @@ export class AlumniMergeNotMergedError extends HttpException {
     );
   }
 }
+
+/**
+ * The duplicate's owed Le Cercle top-ups could not be re-pointed to the target (social-service did
+ * not answer 200). The completion STOPS here, before the duplicate's erasure is requested: that
+ * erasure anonymises the deliveries, and a top-up owed to `[deleted]` is a payment nobody can claim.
+ * The row stays open, so the next push or reading completes it. A 502, and no client code: nothing
+ * the admin can do but wait for the service, which the next reading retries by itself.
+ */
+export class AlumniMergeCercleDeliveriesNotMovedError extends HttpException {
+  constructor(readonly failure: string) {
+    super(
+      'The owed Le Cercle top-ups could not be moved; the merge completes at the next reading.',
+      HttpStatus.BAD_GATEWAY
+    );
+  }
+}

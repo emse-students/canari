@@ -1179,6 +1179,20 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   account, and the site logs that it dropped one. Canari's own duplicate account stays as D48 says:
   erased (its holdings named at the confirmation), not transferred - confirmed by the owner on
   2026-11-26 ([decisions](decisions/owner-decisions-of-2026-11-26-alumni.md), item 8).
+  **One thing of Canari's DOES follow the target: a Le Cercle top-up still owed** (found
+  2026-11-29, built for `1.8.4`). A top-up the duplicate paid that is not yet `delivered`
+  (`pending`, `parked`, `failed`) is re-pointed, in social-service, from the duplicate's Canari id
+  to the TARGET'S SUBJECT (the `sub` Le Cercle knows it by, whether or not the target ever signed in
+  to Canari) - `AlumniMergeService.complete` calls `POST /internal/payments/cercle-deliveries/move`
+  BEFORE it requests the duplicate's erasure, and requests nothing until that answered 200 (a failure
+  throws, the row stays open, the next push or reading runs it again; a replay moves 0). Without it
+  the erasure anonymises `webhook_deliveries.userId`, and the sweep sends the top-up for
+  `[deleted]`, an id no Le Cercle sign-in ever claims: the member paid and no balance shows it. Only
+  the recipient changes (the row's status and schedule are its own, an exhausted failure is not
+  re-armed); a `delivered` row stays the duplicate's and is anonymised as before. **What it does not
+  close:** an attempt that read the row BEFORE the move sends the duplicate's id once; Le Cercle
+  answers a later re-send by its payment intent first, so a top-up it PARKED under the duplicate's
+  id in that window is Le Cercle's to carry onto the target (its transfer, D53).
 - **D53 - How each site transfers** (the allowlist is these tables and nothing else; every other
   table is untouched, a test per site enumerates the schema and fails on a table that names a user
   and is in neither list):

@@ -5282,4 +5282,50 @@ export class ProductsService {
       `[CERCLE] deleted failed delivery ${deliveryId.slice(0, 8)} intent=${delivery.paymentIntentId}`
     );
   }
+
+  /**
+   * THE ALUMNI MERGE'S HALF OF THE CERCLE DELIVERIES: every top-up still OWED to Le Cercle (`pending`,
+   * `parked` or `failed` - anything not `delivered`) under the merged duplicate's account is re-pointed
+   * to the account it was merged into, so the next attempt names the person who paid. Called by
+   * core-service's `AlumniMergeService.complete` BEFORE it requests the duplicate's erasure, which
+   * would otherwise anonymise `userId` and leave a paid top-up owed to `[deleted]`, an id no Le Cercle
+   * sign-in ever claims (docs/wiki/profiles-and-access.md, "The Alumni merge, extended").
+   *
+   * A `delivered` row is the record of a credit that landed on the duplicate's Le Cercle balance
+   * (which Le Cercle's own transfer moves): it stays the duplicate's, for its erasure to anonymise.
+   * Only the recipient changes: the status, the schedule and the counters are the row's own, so a
+   * parked or failing row is sent again on its own step, and an exhausted failure (one a human may
+   * have settled by hand on the Cercle side) is not re-armed.
+   *
+   * Idempotent from the table itself: a replay finds nothing owed under the duplicate and moves 0.
+   * An erased id on either side is refused (the caller's allowlist of what this may touch).
+   *
+   * @returns how many rows moved, by status
+   */
+  async moveOwedCercleDeliveries(
+    fromUserId: string,
+    toUserId: string
+  ): Promise<{ moved: number; byStatus: Partial<Record<WebhookDelivery['status'], number>> }> {
+    const tag = `from=${fromUserId.slice(0, 8)} to=${toUserId.slice(0, 8)}`;
+    this.logger.log(`[CERCLE_MERGE] moving owed deliveries ${tag}`);
+    if (fromUserId === toUserId || isErasedAccount(fromUserId) || isErasedAccount(toUserId)) {
+      this.logger.warn(`[CERCLE_MERGE] refused ${tag}: the same account, or an erased one`);
+      throw new BadRequestException('Two distinct, live accounts are required');
+    }
+    // TypeORM's Postgres driver answers an UPDATE ... RETURNING with `[rows, rowCount]`.
+    const [rows] = (await this.deliveryRepo.query(
+      `UPDATE webhook_deliveries SET "userId" = $2
+        WHERE "userId" = $1 AND status <> 'delivered'
+        RETURNING status`,
+      [fromUserId, toUserId]
+    )) as [{ status: WebhookDelivery['status'] }[], number];
+    const byStatus: Partial<Record<WebhookDelivery['status'], number>> = {};
+    for (const { status } of rows) byStatus[status] = (byStatus[status] ?? 0) + 1;
+    this.logger.log(
+      rows.length > 0
+        ? `[CERCLE_MERGE] ${rows.length} owed deliveries moved ${tag} ${JSON.stringify(byStatus)}`
+        : `[CERCLE_MERGE] nothing owed ${tag}`
+    );
+    return { moved: rows.length, byStatus };
+  }
 }
