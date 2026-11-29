@@ -282,6 +282,7 @@ describe('one open is one load - what a join must never swallow', () => {
     // Started for a conversation NOT on screen, so it raised nothing itself.
     const first = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
     expect(convs.isLoadingHistory).toBe(false);
+    convs.selectConversation(DM, 'tap');
     const press = convs.loadHistoryForConversation(DM, GROUP_ID, ctx, { atTap: true });
     expect(convs.isLoadingHistory).toBe(true);
     wire.release();
@@ -332,7 +333,7 @@ describe('one open is one load - the registry and the skeleton across sessions a
     expect(replayConversationHistory).toHaveBeenCalledTimes(2);
   });
 
-  it('a discussion joiner settling never lowers a skeleton a salon load raised after it', async () => {
+  function twoConversations() {
     const dmWire = held(undefined);
     const salonWire = held([{ id: 'm1' }]);
     replayConversationHistory.mockReturnValue(dmWire.promise);
@@ -348,12 +349,17 @@ describe('one open is one load - the registry and the skeleton across sessions a
       name: SALON,
       messages: [],
     } as unknown as Conversation);
-    const ctx = makeCtx();
+    return { convs, ctx: makeCtx(), dmWire, salonWire };
+  }
 
-    // The DM load starts off screen; the press on the DM joins it and holds the skeleton.
+  it('a discussion joiner settling never lowers a skeleton a salon load raised after it', async () => {
+    const { convs, ctx, dmWire, salonWire } = twoConversations();
+
+    // The DM load starts off screen; the press on the DM selects it and joins, holding its skeleton.
     const owner = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    convs.selectConversation(DM, 'tap');
     const joiner = convs.loadHistoryForConversation(DM, GROUP_ID, ctx, { atTap: true });
-    expect(convs.isLoadingHistory).toBe(true); // the press holds the skeleton
+    expect(convs.isLoadingHistory).toBe(true);
     // Then the reader taps a salon: its load raises its own skeleton on the salon.
     convs.selectConversation(SALON, 'tap');
     const salon = convs.loadHistoryForConversation(SALON, SALON, ctx, { atTap: true });
@@ -366,6 +372,30 @@ describe('one open is one load - the registry and the skeleton across sessions a
 
     salonWire.release();
     await salon;
+    expect(convs.isLoadingHistory).toBe(false);
+  });
+
+  it('a salon settling first never hands its skeleton to a discussion hold the reader has left', async () => {
+    const { convs, ctx, dmWire, salonWire } = twoConversations();
+
+    const owner = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    convs.selectConversation(DM, 'tap');
+    const joiner = convs.loadHistoryForConversation(DM, GROUP_ID, ctx, { atTap: true });
+    convs.selectConversation(SALON, 'tap');
+    const salon = convs.loadHistoryForConversation(SALON, SALON, ctx, { atTap: true });
+    await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(1));
+
+    // The SALON settles while the DM holds are still standing: nothing is loading on the salon.
+    salonWire.release();
+    await salon;
+    expect(convs.isLoadingHistory).toBe(false);
+
+    // Back on the DM, whose load is still in flight, its own skeleton shows again.
+    convs.selectConversation(DM, 'tap');
+    expect(convs.isLoadingHistory).toBe(true);
+
+    dmWire.release();
+    await Promise.all([owner, joiner]);
     expect(convs.isLoadingHistory).toBe(false);
   });
 });

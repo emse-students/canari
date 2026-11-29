@@ -333,24 +333,24 @@ export function useConversations() {
    * the frame can select another salon: the skeleton is shown only on the salon it was raised for.
    */
   let skeletonSalon: string | null = null;
-  /** How many discussion loads (an owner or a joiner) currently hold the skeleton up. */
-  let discussionSkeletonHolds = 0;
   /**
-   * Raises the skeleton for a discussion load and returns the one-shot release of THAT hold. The flag
-   * is shared with the salon path, so a release lowers it only when no other hold remains AND no
-   * salon load owns it: a joiner settling after the reader tapped a salon must not lower the salon's
-   * skeleton (and the salon's own settle hands the flag back to the holds still standing).
+   * THE SKELETON HAS ONE OWNER MODEL, KEYED BY THE CONVERSATION IT IS FOR: a salon load owns
+   * `isLoadingHistory` + `skeletonSalon` (the last raiser lowers it, `salonSkeletonOwner`), and a
+   * discussion load - owner or joiner - holds ONE entry naming its conversation in this list. The
+   * getter shows a skeleton only for the selected conversation: the salon's flag when it is the
+   * selected salon, a hold when its conversation is the selected one. So neither kind can lower or
+   * raise the other's, and a hold of a conversation the reader has left is never shown on the next.
    */
-  function holdDiscussionSkeleton(): () => void {
-    discussionSkeletonHolds++;
-    isLoadingHistory = true;
-    if (salonSkeletonOwner === 0) skeletonSalon = null;
+  let heldDiscussions = $state<string[]>([]);
+  /** Raises the skeleton of `contactName` for one discussion load; returns the one-shot release. */
+  function holdDiscussionSkeleton(contactName: string): () => void {
+    heldDiscussions = [...heldDiscussions, contactName];
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      discussionSkeletonHolds--;
-      if (discussionSkeletonHolds === 0 && salonSkeletonOwner === 0) isLoadingHistory = false;
+      const at = heldDiscussions.indexOf(contactName);
+      if (at >= 0) heldDiscussions = heldDiscussions.filter((_, i) => i !== at);
     };
   }
   /**
@@ -729,7 +729,9 @@ export function useConversations() {
       // A press joining a load started elsewhere still shows the skeleton until that load settles,
       // and lowers ONLY its own hold (see `holdDiscussionSkeleton`).
       const release =
-        options?.atTap || selectedContact === contactName ? holdDiscussionSkeleton() : null;
+        options?.atTap || selectedContact === contactName
+          ? holdDiscussionSkeleton(contactName)
+          : null;
       try {
         await running.done;
       } finally {
@@ -804,7 +806,8 @@ export function useConversations() {
       return;
     }
 
-    const releaseSkeleton = selectedContact === contactName ? holdDiscussionSkeleton() : null;
+    const releaseSkeleton =
+      selectedContact === contactName ? holdDiscussionSkeleton(contactName) : null;
     // The rows the fast path drew before the probe, which the reload after a replay supersedes.
     let drawnFirst: ChatMessage[] = [];
     try {
@@ -1081,8 +1084,7 @@ export function useConversations() {
       // The load that raised the skeleton last lowers it: a superseded load leaves it to a newer one
       // that raised it again, never to one that did not (see `salonSkeletonOwner`).
       if (salonSkeletonOwner === generation) {
-        // A discussion hold still standing keeps the flag up, for its own conversation.
-        isLoadingHistory = discussionSkeletonHolds > 0;
+        isLoadingHistory = false;
         salonSkeletonOwner = 0;
         skeletonSalon = null;
       }
@@ -3702,7 +3704,11 @@ export function useConversations() {
     },
     /** True while history is being fetched and decrypted for the selected conversation. */
     get isLoadingHistory() {
-      return isLoadingHistory && (skeletonSalon === null || skeletonSalon === selectedContact);
+      if (selectedContact === null) return false;
+      return (
+        (isLoadingHistory && skeletonSalon === selectedContact) ||
+        heldDiscussions.includes(selectedContact)
+      );
     },
     /** Last send or membership error message to display to the user. */
     get sendError() {
