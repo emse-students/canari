@@ -12,7 +12,11 @@ took version 9, so the transfer migration is `db/sql/migrate/10-ledger_transfer.
 `src/lib/server/db/users/alumni-merge.ts` (one transaction), the verifier vendored byte-identically
 with `vendored.test.ts`; `alumni-merge.test.ts` and `db/scripts/migrate.test.ts` prove every case
 listed below (352 tests pass). An `erase` closes the duplicate as a deletion does: its balance leaves
-through a `cashout`. Owed: the owner's merge (GitLab), the deploy - which runs migration 10 on the
+through a `cashout`. After the review of 2026-11-29: a top-up already parked, under whatever
+subject the merge re-filed it, is answered `202` duplicate before the account is read, so Canari's
+re-send under the duplicate's id never meets a `410`; the erase mode accuses parked top-ups even with
+no row; the handoff redemptions stay to their expiry; a merged account's totals count the transfer.
+Canari's side of the same money path is [its own entry](alumni-merge-cercle-webhook-deliveries-follow-the-target.md). Owed: the owner's merge (GitLab), the deploy - which runs migration 10 on the
 production database, so a backup first as for any migration - then the reading owed, by the lead, once it is deployed: the site's next `[ALUMNI_MERGE_SITE]` call from
 core-service turns its job from UNREADY to done (`outcome` on the admin page's site state), and the
 site's own log carries `[ALUMNI_MERGE]` with the job id and subject prefixes only. Until then Canari's

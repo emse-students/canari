@@ -12,7 +12,11 @@ _2026-11-29: moved to 1.8.5 - built in a draft pull request, not yet reviewed or
 `associations` rows, the verifier vendored byte-identically; `tests/alumni-merge.bun.ts` (in `test:db`)
 proves every case listed below. An `erase` closes the duplicate's record: deleted when it is in nobody's
 graph, else turned back into a placeholder (subject, role, formation and last sign-in cleared), since its
-godparent links are other people's too. Owed: the review and the merge (the lead), the deploy, then
+godparent links are other people's too. After the review of 2026-11-29: a fiche keyed by the
+duplicate's subject is re-keyed (the target's subject on a transfer, a `prenom.nom` slug when an
+erase keeps a named placeholder), so only `merge_log` keeps it, as the record of a merge;
+`mergePeople` keeps one row per club, drops a colliding link only on a UNIQUE violation, logs no
+fiche id and counts the graph rules the survivor breaks in one line. Owed: the review and the merge (the lead), the deploy, then
 the reading owed, by the lead, once it is deployed: the site's next `[ALUMNI_MERGE_SITE]` call from
 core-service turns its job from UNREADY to done (`outcome` on the admin page's site state), and the
 site's own log carries `[ALUMNI_MERGE]` with the job id and subject prefixes only. Until then Canari's
