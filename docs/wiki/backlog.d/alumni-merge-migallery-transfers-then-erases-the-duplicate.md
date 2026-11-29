@@ -18,10 +18,13 @@ for a moved link). A missing face key answers `503 { code: 'FACE_STORE_KEY_UNAVA
 
 - **The most recent expressed will wins** (the lead's decision of 2026-11-29; charter
   [principle 1](../../principes.md): each datum kept can be erased at the
-  person's word). When the target holds a face consent WITHDRAWN after the duplicate's latest
-  consent was given, the person said no on their real account after enrolling on the duplicate;
-  moving the enrolment would re-enrol them against it. A withdrawal OLDER than the duplicate's
-  consent is overridden by that newer consent, and the enrolment moves.
+  person's word). When the target holds a face consent WITHDRAWN at or after the duplicate's latest
+  `selfie` consent, the person said no on their real account after enrolling on the duplicate;
+  moving the enrolment would re-enrol them against it. Both edges fall on the privacy-safe side: a
+  tie goes to the withdrawal, and only a consent the person gave themselves (`selfie`) can outrank
+  their own withdrawal - an `admin` consent (an administrator linked the face) or a `legacy` one
+  (its date is the backfill's) never does. A withdrawal strictly OLDER than the duplicate's latest
+  selfie consent is overridden by it, and the enrolment moves.
 - **The target holds ANY face row**, the leftovers of a selection pass included
   (`face_reference_selection`, `face_match_ledger`, `face_avatar_ledger`, `face_rematch_pending`),
   which would otherwise collide with the moved rows and answer 500 on every retry.
@@ -29,7 +32,7 @@ for a moved link). A missing face key answers `503 { code: 'FACE_STORE_KEY_UNAVA
 The grants the duplicate GAVE (on its own face photos) move only with its face, and are erased with
 it otherwise. Every erasure of face data, account deletion included, owes its crop directory in its
 transaction (`face_crop_erasures`), so a crash after the commit is finished by the next erasure
-pass. The tests: both consent orders, each leftover table, the grants, the crash path, an erase
+pass. The tests: both consent orders, the tie, an `admin` and a `legacy` consent against a withdrawal, each leftover table, the grants, the crash path, an erase
 against an admin duplicate, and the route file itself.
 Owed: the review and the merge (the lead), the deploy, then the reading owed, by the lead, once it is deployed: the site's next `[ALUMNI_MERGE_SITE]` call from
 core-service turns its job from UNREADY to done (`outcome` on the admin page's site state), and the
