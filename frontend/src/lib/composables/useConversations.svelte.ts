@@ -333,6 +333,26 @@ export function useConversations() {
    * the frame can select another salon: the skeleton is shown only on the salon it was raised for.
    */
   let skeletonSalon: string | null = null;
+  /** How many discussion loads (an owner or a joiner) currently hold the skeleton up. */
+  let discussionSkeletonHolds = 0;
+  /**
+   * Raises the skeleton for a discussion load and returns the one-shot release of THAT hold. The flag
+   * is shared with the salon path, so a release lowers it only when no other hold remains AND no
+   * salon load owns it: a joiner settling after the reader tapped a salon must not lower the salon's
+   * skeleton (and the salon's own settle hands the flag back to the holds still standing).
+   */
+  function holdDiscussionSkeleton(): () => void {
+    discussionSkeletonHolds++;
+    isLoadingHistory = true;
+    if (salonSkeletonOwner === 0) skeletonSalon = null;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      discussionSkeletonHolds--;
+      if (discussionSkeletonHolds === 0 && salonSkeletonOwner === 0) isLoadingHistory = false;
+    };
+  }
   /**
    * How many times a salon copy was declared stale ({@link invalidateChannelHistoryCache}): the
    * declarations made for EVERY salon (a stream transition) plus the ones made for this salon alone
@@ -687,11 +707,12 @@ export function useConversations() {
     // no reachability return since (`connectivity.reconnectCount`, bumped BEFORE any reconnect
     // listener runs, so the owed-archive replay never joins a request that left into the dead link).
     //
-    // TERMINATION: a request in flight ends with the link - it answers, it rejects, or the link is
-    // declared offline (`connectivity.isOffline`), and from that moment nothing joins it; the return
-    // then bumps the count, so the first open after it runs its own load. A hung request therefore
-    // blocks only the opens made while the link is declared up, which are waiting for the same answer
-    // the first caller waits for. No clock decides it.
+    // TERMINATION, STATED AT ITS REAL SIZE: the NETWORK part of a load ends with the link - it
+    // answers, it rejects, or the link is declared offline (`connectivity.isOffline`), and from that
+    // moment nothing joins it; the return then bumps the count, so the first open after it runs its
+    // own load. What a join does NOT escape is a stuck storage or WASM step after the answer: that
+    // holds the entry, and a fresh load would wait on the same lock, so joining loses nothing. No
+    // clock decides any of it.
     const running = discussionLoadsInFlight.get(id);
     if (
       !options?.force &&
@@ -705,13 +726,14 @@ export function useConversations() {
       ctx.log(
         `[HISTORY] ${id.slice(0, 8)}... load joins the one in flight (same account, no stream change or reconnect since it started)`
       );
-      // A press joining a load started elsewhere still shows the skeleton until that load settles.
-      const shown = options?.atTap || selectedContact === contactName;
-      if (shown) isLoadingHistory = true;
+      // A press joining a load started elsewhere still shows the skeleton until that load settles,
+      // and lowers ONLY its own hold (see `holdDiscussionSkeleton`).
+      const release =
+        options?.atTap || selectedContact === contactName ? holdDiscussionSkeleton() : null;
       try {
         await running.done;
       } finally {
-        if (shown) isLoadingHistory = false;
+        release?.();
       }
       return;
     }
@@ -782,11 +804,7 @@ export function useConversations() {
       return;
     }
 
-    const isSelected = selectedContact === contactName;
-    if (isSelected) {
-      isLoadingHistory = true;
-      skeletonSalon = null;
-    }
+    const releaseSkeleton = selectedContact === contactName ? holdDiscussionSkeleton() : null;
     // The rows the fast path drew before the probe, which the reload after a replay supersedes.
     let drawnFirst: ChatMessage[] = [];
     try {
@@ -866,7 +884,7 @@ export function useConversations() {
         ctx.log(`[HISTORY] History load failed (${id.slice(0, 8)}…): ${String(e)}`);
       }
     } finally {
-      if (isSelected) isLoadingHistory = false;
+      releaseSkeleton?.();
     }
   }
 
@@ -1063,7 +1081,8 @@ export function useConversations() {
       // The load that raised the skeleton last lowers it: a superseded load leaves it to a newer one
       // that raised it again, never to one that did not (see `salonSkeletonOwner`).
       if (salonSkeletonOwner === generation) {
-        isLoadingHistory = false;
+        // A discussion hold still standing keeps the flag up, for its own conversation.
+        isLoadingHistory = discussionSkeletonHolds > 0;
         salonSkeletonOwner = 0;
         skeletonSalon = null;
       }

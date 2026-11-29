@@ -140,7 +140,11 @@ export interface ChatSessionCallbacks extends Pick<
   messageReactions: ReactionsByConversation;
   getSelectedContact: () => string | null;
   setSelectedContact: (v: string | null) => void;
-  onLoadHistoryForConversation: (contactName: string, groupId: string) => Promise<void>;
+  onLoadHistoryForConversation: (
+    contactName: string,
+    groupId: string,
+    options?: { force?: boolean }
+  ) => Promise<void>;
 }
 
 /**

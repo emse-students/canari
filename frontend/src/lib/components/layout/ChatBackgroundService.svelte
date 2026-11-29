@@ -1681,8 +1681,11 @@
       setSelectedContact: (v: string | null) => {
         globalConvs.selectedContact = v;
       },
-      onLoadHistoryForConversation: (contactName: string, groupId: string) =>
-        globalConvs.loadHistoryForConversation(contactName, groupId, convCtx()),
+      onLoadHistoryForConversation: (
+        contactName: string,
+        groupId: string,
+        options?: { force?: boolean }
+      ) => globalConvs.loadHistoryForConversation(contactName, groupId, convCtx(), options),
       onMlsReady: () => {
         // A session that unlocked holds a live credential, so the expiry `handleSessionExpired`
         // deduplicated is over: the NEXT one must log out again. Never reset, the guard swallowed

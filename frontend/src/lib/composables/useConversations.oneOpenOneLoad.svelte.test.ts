@@ -309,3 +309,63 @@ describe('one open is one load - what a join must never swallow', () => {
     expect(replayConversationHistory).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('one open is one load - the registry and the skeleton across sessions and salons', () => {
+  it('a sign-out and a new login of the SAME account never join the old session load', async () => {
+    const wire = held(undefined);
+    replayConversationHistory.mockReturnValueOnce(wire.promise).mockResolvedValue(undefined);
+    const convs = useConversations();
+    convs.conversations.set(DM, {
+      id: GROUP_ID,
+      name: DM,
+      messages: [],
+    } as unknown as Conversation);
+
+    // Every other discriminator (account, row key, stream, link) is equal: ONLY the teardown's
+    // `discussionLoadsInFlight.clear()` keeps the second session's open from joining.
+    const before = convs.loadHistoryForConversation(DM, GROUP_ID, makeCtx('same-user'));
+    convs.invalidateRestores();
+    const after = convs.loadHistoryForConversation(DM, GROUP_ID, makeCtx('same-user'));
+    wire.release();
+    await Promise.all([before, after]);
+
+    expect(replayConversationHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('a discussion joiner settling never lowers a skeleton a salon load raised after it', async () => {
+    const dmWire = held(undefined);
+    const salonWire = held([{ id: 'm1' }]);
+    replayConversationHistory.mockReturnValue(dmWire.promise);
+    listMessages.mockReturnValue(salonWire.promise);
+    const convs = useConversations();
+    convs.conversations.set(DM, {
+      id: GROUP_ID,
+      name: DM,
+      messages: [],
+    } as unknown as Conversation);
+    convs.conversations.set(SALON, {
+      id: SALON,
+      name: SALON,
+      messages: [],
+    } as unknown as Conversation);
+    const ctx = makeCtx();
+
+    // The DM load starts off screen; the press on the DM joins it and holds the skeleton.
+    const owner = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    const joiner = convs.loadHistoryForConversation(DM, GROUP_ID, ctx, { atTap: true });
+    expect(convs.isLoadingHistory).toBe(true); // the press holds the skeleton
+    // Then the reader taps a salon: its load raises its own skeleton on the salon.
+    convs.selectConversation(SALON, 'tap');
+    const salon = convs.loadHistoryForConversation(SALON, SALON, ctx, { atTap: true });
+    await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(1));
+    expect(convs.isLoadingHistory).toBe(true);
+
+    dmWire.release();
+    await Promise.all([owner, joiner]);
+    expect(convs.isLoadingHistory).toBe(true); // the salon's skeleton stays
+
+    salonWire.release();
+    await salon;
+    expect(convs.isLoadingHistory).toBe(false);
+  });
+});
