@@ -2248,6 +2248,9 @@
           {
             deliverLeaving: runLeavingFlushes,
             handOff: async () => {
+              // NO OUTBOX ON MOBILE (none installed yet) RESOLVES WITHOUT A HOLD, and the leave then
+              // releases - the same as before the hand-off existed; the outbox is installed at login,
+              // and a leave runs only signed in.
               if (isMobileTauriRuntime()) await getOutbox()?.handOff();
             },
             ownsMlsState: () => !refusesCommitsHere(),
