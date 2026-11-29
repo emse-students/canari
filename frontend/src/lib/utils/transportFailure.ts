@@ -20,7 +20,12 @@
  * {@link isTransportFailure} - the one predicate - instead of testing a type or a sentence of its own.
  */
 
-import { heldWhileLeaving, isPageLeaving } from '$lib/utils/pageUnload';
+import {
+  departureMark,
+  heldWhileLeaving,
+  isPageLeaving,
+  noteAnswerSince,
+} from '$lib/utils/pageUnload';
 import { RequestDeadlineError } from '$lib/utils/requestDeadline';
 
 /**
@@ -196,14 +201,18 @@ function abortedSignal(input: RequestInfo | URL, init?: RequestInit): AbortSigna
  */
 export function conformNativeFetch(native: typeof fetch): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const mark = departureMark();
     try {
-      return tagAnswer(await native(input, init), 'webview');
+      const res = await native(input, init);
+      noteAnswerSince(mark);
+      return tagAnswer(res, 'webview');
     } catch (raw) {
       // THIS DOCUMENT CANCELLED IT BY LEAVING (a reload, a navigation away): the engine rejects with
       // the transport shape, but nobody failed to answer and nobody is left to read the answer. Known
-      // from `beforeunload`, never from the rejection's text - see `pageUnload.ts`.
+      // from `beforeunload` and lifted by any proof the page stayed, never read from the rejection's
+      // text - see `pageUnload.ts`. A page that stayed gets the transport failure it was owed.
       if (raw instanceof TypeError && !abortedSignal(input, init) && isPageLeaving()) {
-        return heldWhileLeaving(raw);
+        return heldWhileLeaving(raw, (cut) => new TransportFailureError(cut, undefined, 'webview'));
       }
       if (
         raw instanceof TypeError &&

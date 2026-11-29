@@ -137,13 +137,13 @@ import {
   answerAfterMailboxDrained,
   reconcileGroup,
   resetHistoryReconciliation,
-  groupsAwaitingAPeer,
   retryDeferredReconciliations,
-  retryGroupsAMemberCanAnswer,
+  setPeerWaitArmer,
   setHistoryProbeSender,
 } from '$lib/utils/chat/historyReconcile';
 import { resetWelcomeSent } from '$lib/utils/chat/welcomeSent';
-import { onPeersCameOnline } from '$lib/stores/presenceStore';
+import { onPeersCameOnline, whenAnyComesOnline } from '$lib/stores/presenceStore';
+import { canonicalIdentity, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import { sendHistoryProbe } from '$lib/utils/chat/groupActions';
 import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
 import { canSendInGroup, holdsGroupState } from '$lib/utils/chat/groupUsability';
@@ -2776,24 +2776,48 @@ export async function loginImpl(
     // of the gap left anywhere. Dropping it kept a production DM permanently short of the messages
     // it had lost. Fired here, in the same tick as the registration, so nothing drained in between
     // falls in the gap; it returns immediately when nothing is deferred.
+    // (fired below, once the wait armer is installed too: a group this pass defers again waits on it)
+
+    // A reconciliation the server could not elect anybody for has to wait for a member to return.
+    // Each such group waits on ITS OWN tree (`waitForAMember` in `historyReconcile.ts`): the users
+    // on it through presence, this account's other devices on it through their live frames. The
+    // session's presence edge named only users already watched, mostly outside the group (owner web
+    // log `1.8.3`: 57 edges, 114 `no member online`). MEMBERSHIP IS WHAT THIS DEVICE HOLDS
+    // (`getLocalGroups`): a tree read that fails for another reason leaves the group deferred.
+    setPeerWaitArmer(async (groupId, retry) => {
+      // Never build an MLS client for a session that has ended (see the edge below).
+      if (!ctx.getStorage()) return null;
+      const mls = ctx.ensureMls();
+      if (!mls.getLocalGroups().includes(groupId)) {
+        cb.log(
+          `[HISTORY_RECONCILE] ${groupId.slice(0, 8)}… is not held here - no member to wait for`
+        );
+        return null;
+      }
+      const self = userIdOfLeaf(ctx.getUserId());
+      const thisDevice = canonicalIdentity(`${self}:${mls.getDeviceId()}`);
+      const users = new Set<string>();
+      const ownDevices = new Set<string>();
+      for (const identity of await mls.getGroupMemberIdentities(groupId)) {
+        const device = canonicalIdentity(identity);
+        if (device === null) continue;
+        const user = userIdOfLeaf(device);
+        if (user !== self) users.add(user);
+        else if (device !== thisDevice) ownDevices.add(device);
+      }
+      const cancel = users.size > 0 ? whenAnyComesOnline([...users], retry) : () => {};
+      return { cancel, ownDevices };
+    });
+
     void retryDeferredReconciliations(mlsService, mlsService.getLocalGroups(), cb.log);
 
-    // A reconciliation the server could not elect anybody for has to wait for a member to return,
-    // and presence tells us that within ten seconds. This is that seam, and it retries ONLY the
-    // groups that could not be asked at all AND that one of the users who came back is a member of -
-    // every other group was already compared on this connection, and a presence edge about someone
-    // outside a group says nothing new about it (owner web log `1.8.3`: 57 edges, each retrying the
-    // same two groups for people outside them, 114 `no member online`).
+    // The peers-online edge discharges the OTHER record of "nobody was online": the dead ends.
     unregisterPeerReturn?.();
-    unregisterPeerReturn = onPeersCameOnline((cameOnline) => {
+    unregisterPeerReturn = onPeersCameOnline(() => {
       // `ensureMls` CREATES the service when there is none, so it must never be reached from a
       // background callback: storage is what says a session is live, the same guard `sendDisconnect`
       // uses. Without it a stray edge after teardown would build an MLS client for nobody.
       if (!ctx.getStorage()) return;
-      // Only when a group is owed this edge: a presence flap with nothing deferred re-runs nothing.
-      if (groupsAwaitingAPeer() > 0) {
-        void retryGroupsAMemberCanAnswer(ctx.ensureMls(), cameOnline, cb.log);
-      }
       // THE SAME EDGE, THE OTHER RECORD OF THE SAME ANSWER. A group whose base nobody was online to
       // republish is locked out until somebody is, and this is the moment somebody is - see
       // `forgetProvenDeadEnds` for why waiting on the epochs alone rests on the far side's build.
@@ -3827,6 +3851,7 @@ export function tearDownLiveSession(
   // The probe sender closes over this session's storage and device key, so it must not outlive it:
   // a reconciliation from the next login would otherwise describe the previous user's store.
   setHistoryProbeSender(null);
+  setPeerWaitArmer(null);
   // A pass that stopped in the background armed a rerun for THIS session; it must not fire into the
   // next sign-in's (or into none).
   disarmForegroundRerun();

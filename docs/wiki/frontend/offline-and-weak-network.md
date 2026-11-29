@@ -929,14 +929,24 @@ The server had answered every request around them. Firefox cancels a document's 
 navigation starts, with the same rejection a dead link gives.
 
 **Fix, at the throw, from a fact** (`utils/pageUnload.ts`): the page hears `beforeunload` before the
-navigation cancels anything, and nothing in the app cancels an unload (`tabLeader.ts` already releases
-the leader lock on that same event). From that event, `conformNativeFetch` - the one wrapper every
-web `fetch` goes through - does not type a `TypeError` rejection as a `TransportFailureError`: the
-request's rejection is HELD (`heldWhileLeaving`), because a leaving document has no reader for it,
-and the connectivity store never sees it. If the back/forward cache brings the document back
-(`pageshow`, `persisted`), the held rejections settle as `PageUnloadAbortError` - a type that
-`isTransportFailure` does not read, so nothing calls the server unreachable for it. Nothing about the
-rejection's text is read. Tests: `pageUnload.test.ts`.
+navigation cancels anything. From that event, `conformNativeFetch` - the one wrapper every web
+`fetch` goes through - does not type a `TypeError` rejection as a `TransportFailureError`: the
+rejection is HELD (`heldWhileLeaving`, one `[PAGE]` debug line per hold), because a leaving document
+has no reader for it, and the connectivity store never sees it.
+
+**A `beforeunload` is not a departure** (review of #4223): `navigation/unsavedChanges.ts` cancels one
+through SvelteKit's `nav.cancel`, the map and space editors prompt, and a `mailto:` or `tel:` link
+fires it without leaving. So the fact is lifted on the first proof that the page stayed: the event was
+prevented (or given a prompting `returnValue`, read when the fact is asked, so a later handler counts);
+a request STARTED after the event got an answer (one begun before proves nothing: an answer can land
+between the event and the cut); a pointer or a key; the page becoming visible; or the back/forward
+cache restoring it. Each held rejection then settles: as the caller's `TransportFailureError` when
+the page stayed (it really got no answer), as `PageUnloadAbortError` - which `isTransportFailure`
+does not read - when the bfcache restored it. The error left is the safe one: a request cut by a real
+departure read as a transport failure is a noisy line, never a request held for ever. Nothing about
+the rejection's text is read. Tests: `pageUnload.test.ts` (a cancelled unload, then a failure, is
+reported). The leader election reads the same event as final:
+[its own entry](../backlog.d/p1-the-tab-leader-lets-go-of-the-lead-on-a-beforeunload-that-may-be-cancelled.md).
 
 ## 15. An offline cold start sends nothing it knows will fail (2026-10-15)
 

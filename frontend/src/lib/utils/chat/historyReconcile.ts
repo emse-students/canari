@@ -1,5 +1,5 @@
 import { GroupDrainAbandonedError, type IMlsService } from '$lib/mls-client/IMlsService';
-import { userIdOfLeaf } from '$lib/mls-client/leafIdentity';
+import { canonicalIdentity } from '$lib/mls-client/leafIdentity';
 import { appendLog } from '$lib/utils/sessionLog';
 import { forEachBounded, NETWORK_READ_CONCURRENCY } from '$lib/utils/boundedConcurrency';
 import { forgetOwedPulls, owedPullsIn, resetOwedPulls } from '$lib/utils/chat/historyOverheardPull';
@@ -1034,6 +1034,7 @@ export async function reconcileGroupOutcome(
     // The server elects the responder, so it already knows there was none. Remembered only so the
     // peer-online edge can pick it up - it is not evidence that anything is missing.
     deferred.set(groupId, 'no-peer-online');
+    waitForAMember(groupId, mlsService, log);
     if (!inPass)
       log(`[HISTORY_RECONCILE] no member online for ${short}… - will ask when one returns`);
     return 'no-peer';
@@ -1065,6 +1066,7 @@ export async function reconcileGroupOutcome(
   // it used to sit - discharged the deferral on the strength of a round trip that asks nobody
   // anything, so a group whose probe then failed to encrypt was recorded as attended to.
   deferred.delete(groupId);
+  cancelPeerWait(groupId);
   // WHO IT REACHED, recorded only now - on the one path where a probe really left this device. An
   // election that ended in `no_peer_online`, a refused exclusion or a probe that failed to encrypt
   // has nobody waiting on it, and naming a member there would make the next escalation skip a device
@@ -1531,6 +1533,7 @@ export async function retryDeferredReconciliations(
     if (!local.has(groupId)) {
       // The group is gone from this device - nothing to reconcile it against.
       deferred.delete(groupId);
+      cancelPeerWait(groupId);
       continue;
     }
     await reconcileGroup(mlsService, groupId, log);
@@ -1538,56 +1541,123 @@ export async function retryDeferredReconciliations(
 }
 
 /**
- * Retries the groups waiting for a peer (`no-peer-online`) that one of `cameOnline` can answer:
- * a user holding a leaf in the group's own tree, read locally ({@link IMlsService.getGroupMemberIdentities}).
- *
- * WHY ONLY THOSE. The presence edge names whoever this client watches - the people on screen, the
- * contacts list - and almost none of them is a member of the group still waiting. Retrying every
- * waiting group on every edge re-ran an election the server could only answer `noPeerOnline`
- * again: 57 edges, 114 `no member online` lines, not one probe sent (owner web log `1.8.3`,
- * 2026-11-27/28, the same two groups each time). The tree is the authority on who could answer,
- * and the edge already carries who came back, so the match is made here rather than learned from
- * the server's refusal.
- *
- * A group this device no longer holds (its tree is gone) is dropped, as {@link retryDeferredReconciliations} does.
- *
- * @returns the groups retried, in the order they were asked.
+ * What a group waiting for a peer (`no-peer-online`) is waiting ON: a presence waiter over the users
+ * of its own tree, and the identities of this account's OTHER devices on that tree - which presence
+ * cannot report (the account is always "online" through this device), so a live frame from one of
+ * them is what wakes the group instead ({@link noteOwnDeviceLive}).
  */
-export async function retryGroupsAMemberCanAnswer(
-  mlsService: Pick<
-    IMlsService,
-    | 'sendHistoryRequest'
-    | 'waitForMessageQueueIdle'
-    | 'isDistributionGroup'
-    | 'isGroupActive'
-    | 'getGroupMemberIdentities'
-  >,
-  cameOnline: readonly string[],
+export interface PeerWait {
+  /** Detaches the presence waiter. */
+  cancel: () => void;
+  /** Canonical `userId:deviceId` of this account's other devices on the group's tree. */
+  ownDevices: ReadonlySet<string>;
+}
+
+/**
+ * Arms the wait of one group: reads who could answer it and watches for them. Installed by the
+ * session, which alone holds the MLS client (`sessionAuth.ts`); `null` when the group cannot be
+ * watched now (it stays deferred, and the next deferral arms it again).
+ *
+ * @param retry What the armer calls when a member comes back: asks the group again.
+ */
+export type PeerWaitArmer = (groupId: string, retry: () => void) => Promise<PeerWait | null>;
+
+let armPeerWait: PeerWaitArmer | null = null;
+
+/** One group's armed wait and the retry it fires. */
+interface ArmedWait {
+  wait: PeerWait;
+  retry: () => void;
+}
+
+/**
+ * The waits by group. At most one per group: a second deferral finds it and arms nothing. `arming`
+ * while the armer reads the tree, so two deferrals in a row arm one wait.
+ */
+const peerWaits = new Map<string, ArmedWait | 'arming'>();
+
+/** The client {@link reconcileGroupOutcome} asks through. */
+type ReconcileService = Parameters<typeof reconcileGroupOutcome>[0];
+
+/** Installs the armer for this session, or clears it (and every wait) on teardown. */
+export function setPeerWaitArmer(fn: PeerWaitArmer | null): void {
+  armPeerWait = fn;
+  if (fn === null) cancelPeerWaits();
+}
+
+function cancelPeerWaits(): void {
+  for (const armed of peerWaits.values()) if (armed !== 'arming') armed.wait.cancel();
+  peerWaits.clear();
+}
+
+function cancelPeerWait(groupId: string): void {
+  const armed = peerWaits.get(groupId);
+  if (armed && armed !== 'arming') armed.wait.cancel();
+  peerWaits.delete(groupId);
+}
+
+/**
+ * Waits for a member of `groupId` to come back, then asks it again - ONLY that group.
+ *
+ * WHY PER GROUP. The session's one presence edge names whoever this client watches - almost none of
+ * them members of the group waiting, and only users already watched for another reason. Retrying
+ * every waiting group on that edge re-ran an election the server could only answer `noPeerOnline`
+ * again (57 edges, 114 `no member online`, owner web log `1.8.3`), while a member nobody watched woke
+ * nothing. So the wait watches the group's own tree (`whenAnyComesOnline` through the armer, as
+ * `graine/repair.ts` parks a seed ask), and this account's other devices are woken by their live
+ * frames ({@link noteOwnDeviceLive}).
+ */
+function waitForAMember(
+  groupId: string,
+  mlsService: ReconcileService,
   log: (msg: string) => void
-): Promise<string[]> {
-  const back = new Set(cameOnline);
-  const owed: string[] = [];
-  for (const [groupId, reason] of Array.from(deferred)) {
-    if (reason !== 'no-peer-online') continue;
-    let identities: string[];
-    try {
-      identities = await mlsService.getGroupMemberIdentities(groupId);
-    } catch (e) {
-      // Throws only when this device does not hold the group: nothing to reconcile it against.
-      deferred.delete(groupId);
+): void {
+  const armer = armPeerWait;
+  if (!armer || peerWaits.has(groupId)) return;
+  peerWaits.set(groupId, 'arming');
+  const short = groupId.slice(0, 8);
+  const retry = () => {
+    cancelPeerWait(groupId);
+    // Asked again only while it still waits for a peer: another edge may have asked it meanwhile.
+    if (deferred.get(groupId) !== 'no-peer-online') return;
+    log(`[HISTORY_RECONCILE] a member of ${short}… came back online - asking it again`);
+    void reconcileGroup(mlsService, groupId, log);
+  };
+  armer(groupId, retry).then(
+    (wait) => {
+      if (peerWaits.get(groupId) !== 'arming') {
+        wait?.cancel(); // forgotten, reset or already fired while arming
+        return;
+      }
+      if (wait) peerWaits.set(groupId, { wait, retry });
+      else peerWaits.delete(groupId);
+    },
+    (e: unknown) => {
+      if (peerWaits.get(groupId) === 'arming') peerWaits.delete(groupId);
       log(
-        `[HISTORY_RECONCILE] ${groupId.slice(0, 8)}… is no longer held here - no longer waiting for a member: ${String(e).slice(0, 120)}`
+        `[HISTORY_RECONCILE] the wait for a member of ${short}… could not be armed: ${String(e)}`
       );
-      continue;
     }
-    if (identities.some((identity) => back.has(userIdOfLeaf(identity)))) owed.push(groupId);
-  }
-  if (owed.length === 0) return owed;
-  log(
-    `[HISTORY_RECONCILE] a member of ${owed.length} group(s) nobody could answer came back online - retrying them`
   );
-  for (const groupId of owed) await reconcileGroup(mlsService, groupId, log);
-  return owed;
+}
+
+/**
+ * A live frame proved `identity` (`userId:deviceId`) online now. Every group waiting for a peer with
+ * that device of OUR OWN account on its tree is asked again: presence cannot say our other device is
+ * back, because our account is always online through this one.
+ */
+export function noteOwnDeviceLive(identity: string): void {
+  const device = canonicalIdentity(identity);
+  if (device === null) return;
+  // A snapshot: each retry removes its own entry.
+  for (const armed of Array.from(peerWaits.values())) {
+    if (armed !== 'arming' && armed.wait.ownDevices.has(device)) armed.retry();
+  }
+}
+
+/** Groups with an armed or arming wait. Exposed for tests and diagnostics. */
+export function groupsWaitingForAMember(): string[] {
+  return [...peerWaits.keys()];
 }
 
 /**
@@ -1625,6 +1695,7 @@ export function forgetGroupReconciliation(groupId: string): void {
   );
   asked.delete(groupId);
   deferred.delete(groupId);
+  cancelPeerWait(groupId);
   coverageStated.delete(groupId);
   electedFor.delete(groupId);
   chased.delete(groupId);
@@ -1637,6 +1708,7 @@ export function resetHistoryReconciliation(): void {
   asked.clear();
   raised.clear();
   deferred.clear();
+  cancelPeerWaits();
   coverageStated.clear();
   electedFor.clear();
   chased.clear();
