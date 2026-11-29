@@ -6039,10 +6039,10 @@ export abstract class BaseMlsService implements IMlsService {
       // every frame and commit the leader had applied. Refused here, before anything is captured, so
       // nothing marks the send ledger or the replay marks durable either: the leader's checkpoints do.
       //
-      // A LEADER UNLOADING IS REFUSED TOO, and rightly: on `beforeunload` it releases the leader lock
-      // (`holdLeaderLockUntilUnload`), so its `pagehide` flush runs in a document another tab may
-      // already have replaced as leader - one that loaded the state on disk, which this late write
-      // would overwrite or collide with. What the unload loses is what any kill loses (the advance
+      // A LEADER UNLOADING IS REFUSED TOO, and rightly: at its departure (the `pagehide` after a
+      // `beforeunload`, `leaveTheElection`) it releases the leader lock, so a `pagehide` flush that
+      // settles after it runs in a document another tab may already have replaced as leader - one
+      // that loaded the state on disk, which this late write would overwrite or collide with. What the unload loses is what any kill loses (the advance
       // since the last checkpoint), recovered by the send ledger's burn and by inbound replay.
       if (refusesCommitsHere()) {
         if (!this.followerStateWriteRefusalSaid) {

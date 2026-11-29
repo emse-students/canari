@@ -19,6 +19,8 @@
 
 import { leadHoldsInFlight, onLeadHoldsReleased } from './leadHolds';
 import { TAB_ID } from '../utils/tabIdentity';
+import { onPageDeparture } from '../utils/pageUnload';
+import { isTauriRuntime } from '../utils/tauriRuntime';
 
 /**
  * WHAT THIS TAB KNOWS ABOUT LEADERSHIP - three states, because there have always been three.
@@ -74,7 +76,15 @@ function decide(state: 'leader' | 'follower'): void {
   const before = leadership;
   leadership = state;
   // A document that stops leading stops serving, before anything else moves ({@link SERVING_LOCK}).
-  if (state === 'follower') dropServingLock();
+  if (state === 'follower') {
+    dropServingLock();
+    ownClientId = null;
+    // A follower is nobody's predecessor: the mark it wrote names a lead it no longer holds.
+    if (wroteMark) {
+      wroteMark = false;
+      clearPredecessorMark();
+    }
+  }
   resolveDecided(state);
   if (before !== 'undecided' && before !== state)
     notifyLeaderTabChanged(`this tab is now ${state}`);
@@ -203,15 +213,17 @@ export function setTabLeaderDemotedHandler(
  */
 let releaseLeaderLock: (() => void) | null = null;
 
-/** This document held the leader lock and released it on `beforeunload` (see {@link leaderLockReleasedForUnload}). */
+/** This document held the leader lock and released it as it LEFT (see {@link leaderLockReleasedForUnload}). */
 let releasedForUnload = false;
 
 /**
- * Whether this document was the leader and LET GO of the lock to unload. From then on it reads as a
- * `follower` - which is right for every write it might still start (a `pagehide` flush): the lock is
- * free, another tab may already be elected and have read the state on disk, and a write landing
- * after that read is the fork the single-writer rule exists to prevent. Read by the log lines of
- * those refusals, so they say what happened rather than call a leader a follower.
+ * Whether this document was the leader and LET GO of the lock to unload - at its departure, the
+ * `pagehide` that follows a `beforeunload` ({@link leaveTheElection}). From then on it reads as a
+ * `follower` - which is right for every write it might still start (a `pagehide` flush that settles
+ * after the release): the lock is free, another tab may already be elected and have read the state
+ * on disk, and a write landing after that read is the fork the single-writer rule exists to prevent.
+ * Read by the log lines of those refusals, so they say what happened rather than call a leader a
+ * follower.
  */
 export function leaderLockReleasedForUnload(): boolean {
   return releasedForUnload;
@@ -235,8 +247,16 @@ function forgetHold(hold: (() => void) | null): void {
 }
 
 /**
- * Holds the lock until the unload, a freeze or a steal. `onHold` receives this hold's release, so
- * the request that holds it can forget it when it rejects ({@link forgetHold}).
+ * Holds the lock until the departure, a freeze, a give-up or a steal - each of which calls
+ * {@link releaseLeaderLock}, or takes the lock away. `onHold` receives this hold's release, so the
+ * request that holds it can forget it when it rejects ({@link forgetHold}).
+ *
+ * NOT ON `beforeunload` (review of #4223): that event is not a departure - an unsaved-changes prompt
+ * (`navigation/unsavedChanges.ts`), the map and space editors' prompts and a `mailto:` or `tel:` link
+ * fire it and the page stays. Released there, the page went on running as a follower with no request
+ * for the lock: another tab led, or none did. The release is now {@link leaveTheElection}'s, at the
+ * departure `utils/pageUnload.ts` decides; and a document that dies without one releases the lock
+ * by dying, which the browser does for every lock it held.
  */
 function holdLeaderLockUntilUnload(onHold: (letGo: () => void) => void): Promise<void> {
   return new Promise<void>((release) => {
@@ -257,17 +277,6 @@ function holdLeaderLockUntilUnload(onHold: (letGo: () => void) => void): Promise
       letGo();
     };
     releaseLeaderLock = end;
-    // The unload is the one release a later write must name as such (`leaderLockReleasedForUnload`);
-    // a freeze that released first leaves nothing for it to end.
-    window.addEventListener(
-      'beforeunload',
-      () => {
-        if (releaseLeaderLock !== end) return;
-        releasedForUnload = true;
-        end();
-      },
-      { once: true }
-    );
   });
 }
 
@@ -280,6 +289,14 @@ let promotionRequest: AbortController | null = null;
 let requestWithdrawnByFreeze = false;
 /** This document's demotion reloads it: it neither queues again nor takes the lead back. */
 let leaving = false;
+/** This document LEFT (`pagehide` after `beforeunload`): it holds nothing and queues nothing. */
+let pageLeft = false;
+/** The departure released this document's lead: a `pageshow` after it hands the lead over properly. */
+let leadReleasedByDeparture = false;
+/** The departure withdrew this follower's queued request: a `pageshow` after it queues again. */
+let requestWithdrawnByDeparture = false;
+/** This document's election runs on the localStorage fallback (its departure is said, not a lock). */
+let electedByLocalStorage = false;
 let lifecycleWatched = false;
 
 /**
@@ -357,9 +374,24 @@ function watchPageLifecycle(log: (msg: string) => void): void {
   document.addEventListener('resume', () => resume('resume'));
   window.addEventListener('pagehide', (e) => {
     if ((e as PageTransitionEvent).persisted) suspend('pagehide into the back/forward cache');
+    // A NON-PERSISTED `pagehide` ALWAYS MEANS THE DOCUMENT IS GOING (review of #4251): the model in
+    // `utils/pageUnload.ts` reads it as LEFT only after a `beforeunload`, and a click during a slow
+    // navigation lifts that - the page then left still holding the lead. Released here too; the
+    // departure listener's own call is the same, and the second is a no-op.
+    // NEVER IN A TAURI WEBVIEW (review of #4251): one document, no other tab to hand the lead to,
+    // and its engines' `pagehide` on a backgrounding is unmeasured - released there, the persister's
+    // `pagehide` checkpoint would be refused and every return to the app would reload.
+    else if (isTauriRuntime()) {
+      log(
+        '[TAB] Non-persisted pagehide in the Tauri WebView - the lead is kept (one document, no other tab).'
+      );
+    } else leaveTheElection();
   });
   window.addEventListener('pageshow', (e) => {
     if ((e as PageTransitionEvent).persisted) resume('pageshow from the back/forward cache');
+    // After a non-persisted `pagehide` released the lead above, with no `beforeunload` for the
+    // departure model to lift: the same answer as its `stayed`, which a second call leaves alone.
+    else rejoinAfterDeparture();
   });
 }
 
@@ -451,8 +483,9 @@ function ensureTabChannelForLocalStorage(log: (msg: string) => void): void {
  * second page's steal took the lock from the first page, already loaded as the leader and possibly in
  * the middle of an external join or a group's first publish - a fork or a ghost leaf. Now it waits
  * only while NO tab serves the lead ({@link SERVING_LOCK}), and follows the tab that does
- * ({@link waitForTheLead}). Nothing else gets this: a first load, or a reload for any other reason,
- * asks `ifAvailable` and queues as before.
+ * ({@link waitForTheLead}). One other page waits likewise - a reload whose predecessor still holds
+ * the lock ({@link PREDECESSOR_KEY}); a first load, or any other reload, asks `ifAvailable` and queues
+ * as before.
  */
 const PROMOTION_RELOAD_KEY = 'canari_tab_promotion_reload';
 
@@ -569,6 +602,106 @@ async function aTabServes(): Promise<boolean> {
 /** Says this document serves the lead: a page waiting after its promotion reload follows it. */
 function announceServing(): void {
   tabChannel?.postMessage({ type: 'leader_serving', tabId: TAB_ID });
+  void learnOwnClientId();
+}
+
+/**
+ * This document's own Web Locks `clientId`, learnt once it holds the leader lock and serves
+ * ({@link learnOwnClientId}); `null` otherwise. Written into the predecessor mark at `beforeunload`.
+ */
+let ownClientId: string | null = null;
+
+/**
+ * Reads this document's `clientId` from the browser's own record: while it leads and serves, the held
+ * `canari-tab-leader` entry is necessarily its own (one holder). Read again after the answer, since a
+ * steal may have moved the lead meanwhile - a document that no longer leads keeps no id.
+ */
+async function learnOwnClientId(): Promise<void> {
+  try {
+    const state = await navigator.locks.query();
+    const held = (state.held ?? []).find((lock) => lock.name === 'canari-tab-leader');
+    if (leadership === 'leader' && releaseServing && held?.clientId) ownClientId = held.clientId;
+  } catch (e) {
+    // Said, because the only other symptom is a reload that follows its predecessor once.
+    console.warn("[TAB] could not read this tab's lock client id:", String(e));
+  }
+}
+
+/**
+ * THE PAGE A RELOAD STARTS WAITS FOR ITS OWN PREDECESSOR'S LOCK, NEVER FOLLOWS IT (review of #4251).
+ *
+ * The lead is released at the departure (`pagehide` after `beforeunload`, {@link leaveTheElection}).
+ * An engine that unloads the old document in another process after the new one committed (Chromium)
+ * can run the new page's login BEFORE that `pagehide`: its `ifAvailable` probe found the lock held by
+ * its own predecessor, it followed, was granted the lock when the predecessor went, and - promoted in
+ * place - reloaded once more. So a SERVING leader writes its `clientId` here at `beforeunload`; it
+ * removes it when it stops leading (`decide('follower')`), and NOT when the page proves it stayed: a
+ * click during a slow navigation is such a proof, and the page goes all the same. The next document
+ * of this tab reads and removes the mark AT ITS MODULE IMPORT ({@link predecessorMark}), and when the
+ * lock's holder is that client and its own navigation is a `reload`, its election waits in the queue
+ * ({@link waitForTheLead}) instead of probing. It terminates because the predecessor's navigation has
+ * committed: the browser releases its locks at its `pagehide` or when it is destroyed. A missing
+ * mark, another holder or another navigation type takes the ordinary path.
+ *
+ * A MARK COPIED INTO ANOTHER TAB (review of #4251): "Duplicate tab" and `window.open` with an opener
+ * copy `sessionStorage`, so a mark left by a prompt answered "Stay" can land in a tab whose
+ * predecessor is ALIVE. Consumed at import, it is spent by that tab's first document - which runs
+ * no election at a login screen - and never reaches a reload of it. And a serving leader whose page
+ * stayed says `leader_serving` again ({@link pageStayed}), so any wait aimed at it ends on that fact.
+ */
+const PREDECESSOR_KEY = 'canari_tab_leader_predecessor';
+/** This document wrote the mark: its `decide('follower')` removes it. */
+let wroteMark = false;
+
+/** At `beforeunload`: a serving leader names itself to the page that may follow it in this tab. */
+function markPredecessor(): void {
+  if (leadership !== 'leader' || !releaseServing || ownClientId === null) return;
+  try {
+    sessionStorage.setItem(PREDECESSOR_KEY, ownClientId);
+    wroteMark = true;
+  } catch (e) {
+    console.warn('[TAB] could not record this leader for the page that follows it:', String(e));
+  }
+}
+
+/** Removes the mark from this tab's storage. */
+function clearPredecessorMark(): void {
+  try {
+    sessionStorage.removeItem(PREDECESSOR_KEY);
+  } catch {
+    /* no storage: there is no mark to clear either */
+  }
+}
+
+/** Reads and removes the mark: one successor reads it, never a later page of this tab. */
+function consumePredecessorMark(): string | null {
+  try {
+    const mark = sessionStorage.getItem(PREDECESSOR_KEY);
+    sessionStorage.removeItem(PREDECESSOR_KEY);
+    return mark;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether this document was started by a reload of the tab (the Navigation Timing record). */
+function startedByReload(): boolean {
+  try {
+    const entry = performance.getEntriesByType('navigation')[0] as
+      | PerformanceNavigationTiming
+      | undefined;
+    return entry?.type === 'reload';
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the leader lock is held right now by the client `mark` names - this tab's predecessor. */
+async function predecessorHoldsTheLock(mark: string): Promise<boolean> {
+  const state = await navigator.locks.query();
+  return (state.held ?? []).some(
+    (lock) => lock.name === 'canari-tab-leader' && lock.clientId === mark
+  );
 }
 
 /**
@@ -650,11 +783,11 @@ function onLeaderLockRejected(e: unknown, log: (msg: string) => void): void {
  * from the other direction, so it gets the same answer rather than a second one.
  *
  * NOT CALLED WHILE THIS DOCUMENT ALREADY HOLDS THE LOCK. Web Locks are per-document, so a request
- * made behind our own hold waits for our own `beforeunload` - that is the defect
+ * made behind our own hold waits for our own unload - that is the defect
  * `initTabLeadershipAsync` is memoised to prevent, and it must not come back in through here.
  */
 function queueForPromotion(log: (msg: string) => void, election?: PendingElection): void {
-  if (leaving) {
+  if (leaving || pageLeft) {
     election?.stop('this page is leaving');
     return;
   }
@@ -915,6 +1048,9 @@ async function initWithWebLocks(log: (msg: string) => void): Promise<boolean> {
   watchPageLifecycle(log);
   watchHandover(tabChannel, log);
 
+  // Read at this document's import (`predecessorMark`), and spent here: it speaks to ONE election.
+  const predecessor = predecessorMark;
+  predecessorMark = null;
   if (consumePromotionReload()) {
     // Read AFTER the channel listens, so a tab that starts serving later is heard
     // (`leader_serving`), and one that serves already is in the browser's record. A tab heard
@@ -932,6 +1068,18 @@ async function initWithWebLocks(log: (msg: string) => void): Promise<boolean> {
     log(
       '[TAB] Reloaded after a promotion, but another tab serves the lead - this page follows it.'
     );
+  } else if (
+    predecessor !== null &&
+    startedByReload() &&
+    (await predecessorHoldsTheLock(predecessor))
+  ) {
+    // Not `aTabServes()`: the predecessor still holds the serving lock until its own release.
+    log(
+      '[TAB] Reloaded while the page it replaces still holds the lead - waiting in the queue for its release.'
+    );
+    const lead = await waitForTheLead(log);
+    if (!lead) log('[TAB] Another tab is active - read-only mode (Web Locks).');
+    return lead;
   }
   let hold: (() => void) | null = null;
   let stolen = false;
@@ -1170,25 +1318,151 @@ async function initWithLocalStorage(log: (msg: string) => void): Promise<boolean
     startFollowerPoll(log);
   }
 
-  if (typeof window !== 'undefined') {
-    window.addEventListener('beforeunload', () => {
-      if (leadership === 'leader') {
-        tabChannel?.postMessage({ type: 'leader_closing', tabId: TAB_ID });
-        if (localStorage.getItem(LEADER_KEY) === TAB_ID) {
-          localStorage.removeItem(LEADER_KEY);
-          localStorage.removeItem(HEARTBEAT_KEY);
-        }
-      }
-      if (heartbeatInterval) clearInterval(heartbeatInterval);
-      if (followerPollInterval) {
-        clearInterval(followerPollInterval);
-        followerPollInterval = null;
-      }
-    });
-  }
+  // Its departure (`leader_closing`, the keys cleared, the intervals stopped) is said at the
+  // `pagehide` that follows a `beforeunload`, never at the `beforeunload` alone ({@link leaveTheElection}).
+  electedByLocalStorage = true;
 
   return leadership === 'leader';
 }
+
+/** The localStorage half of {@link leaveTheElection}: the leader says it goes, and both polls stop. */
+function leaveLocalStorageElection(log: (msg: string) => void): void {
+  if (leadership === 'leader') {
+    log('[TAB] Page left while leading - leader_closing said, so a follower takes the lead.');
+    leadReleasedByDeparture = true;
+    releasedForUnload = true;
+    decide('follower');
+    tabChannel?.postMessage({ type: 'leader_closing', tabId: TAB_ID });
+    if (localStorage.getItem(LEADER_KEY) === TAB_ID) {
+      localStorage.removeItem(LEADER_KEY);
+      localStorage.removeItem(HEARTBEAT_KEY);
+    }
+  }
+  if (heartbeatInterval) {
+    clearInterval(heartbeatInterval);
+    heartbeatInterval = null;
+  }
+  if (followerPollInterval) {
+    clearInterval(followerPollInterval);
+    followerPollInterval = null;
+  }
+}
+
+// -- The departure: the lead is let go when the page LEAVES, never when it only may --
+
+/**
+ * A LEADER LETS GO OF THE LEAD WHEN IT LEAVES, AND ONLY THEN (review of #4223, 2026-11-29).
+ *
+ * The lock used to be released, and the localStorage leader's `leader_closing` said, on
+ * `beforeunload`. That event is a question, not a departure: `navigation/unsavedChanges.ts` cancels it
+ * through SvelteKit's `nav.cancel`, the map and space editors prompt, a `mailto:` or `tel:` link fires
+ * it and the page goes nowhere, and a navigation may be abandoned. The page that led then went on
+ * running as a `follower` with no request for the lock: another tab took the lead, or - a sole tab -
+ * none led at all, and nobody held the socket nor the MLS state's write right until a reload.
+ *
+ * So the lead is released at the departure `utils/pageUnload.ts` decides - the `pagehide` (not
+ * `persisted`) that follows a `beforeunload` - from one model of "is this page leaving", never a
+ * second. At it, this document lets go of everything an election gave it: the lead (`follower` FIRST,
+ * then the release, so a `pagehide` flush that settles after it is refused as the unload's, see
+ * {@link leaderLockReleasedForUnload}), a queued request (a lock granted to a dying page would be
+ * held by a document that cannot run the promotion), and a lead handed over and not yet taken.
+ *
+ * WHAT THE `beforeunload` RELEASE WAS FOR - a reload's page taking the lead at once - holds: a reload's
+ * page whose login runs after the old document's `pagehide` finds the lock free; one whose login runs
+ * BEFORE it (Chromium's unload in another process) finds the lock held by its own predecessor, named
+ * in the predecessor mark ({@link PREDECESSOR_KEY}), and waits in the queue for that release rather
+ * than following. A document that dies with no `beforeunload` before it (a crash, a mobile tab
+ * closed) releases nothing itself and needs nothing: the browser's release is the same fact.
+ *
+ * A `pageshow` after the departure proves the document alive ({@link rejoinAfterDeparture}): a lead
+ * it released is handed over as a lost lead is (its session torn down, its copy reloaded, or it
+ * queues again), and a request it withdrew is queued again.
+ */
+function leaveTheElection(): void {
+  if (pageLeft) return;
+  pageLeft = true;
+  const log = electionLog ?? (() => {});
+  if (electedByLocalStorage) {
+    leaveLocalStorageElection(log);
+    return;
+  }
+  if (leadership === 'leader' && releaseLeaderLock) {
+    log(
+      '[TAB] Page left while leading - the lock is released for the tab or page that comes next.'
+    );
+    leadReleasedByDeparture = true;
+    releasedForUnload = true;
+    releaseLeaderLock();
+  }
+  if (promotionRequest) {
+    const request = promotionRequest;
+    promotionRequest = null;
+    requestWithdrawnByDeparture = true;
+    request.abort();
+  }
+  // A lead handed over and not taken yet: the asker steals it, or nobody does once this page is gone.
+  if (heldLock && leadership !== 'leader') heldLock();
+}
+
+/**
+ * The page STAYED after a `beforeunload`. A serving leader says `leader_serving` again: a page that
+ * read its mark and waits for its release (a copied mark, {@link PREDECESSOR_KEY}) follows it on that
+ * fact. The mark itself stays until this document stops leading - a click during a slow navigation is
+ * a proof the page stayed, and it leaves all the same. After a departure that was certain
+ * (`fromLeft`), this document takes back its place in the election ({@link rejoinAfterDeparture}).
+ */
+function pageStayed(fromLeft: boolean): void {
+  // Only a document that wrote the mark can be the predecessor some page waits on.
+  if (wroteMark && leadership === 'leader' && releaseServing) {
+    tabChannel?.postMessage({ type: 'leader_serving', tabId: TAB_ID });
+  }
+  if (fromLeft) rejoinAfterDeparture();
+}
+
+/**
+ * A `pageshow` after a non-persisted `pagehide`: no engine should deliver it (that `pagehide` means
+ * the document is discarded), so it is said as an accusation - and still answered, so no state is
+ * one nothing can leave.
+ */
+function rejoinAfterDeparture(): void {
+  if (!pageLeft) return;
+  console.warn(
+    '[TAB] a pageshow followed a non-persisted pagehide - this document was to be discarded; it rejoins the election.'
+  );
+  pageLeft = false;
+  releasedForUnload = false;
+  const log = electionLog ?? (() => {});
+  const released = leadReleasedByDeparture;
+  const withdrawn = requestWithdrawnByDeparture;
+  leadReleasedByDeparture = false;
+  requestWithdrawnByDeparture = false;
+  if (electedByLocalStorage) {
+    log('[TAB] Page shown again after leaving - it follows, and watches the leader again.');
+    if (released) leaderDemotedHandler?.('lead-moved');
+    startFollowerPoll(log);
+    return;
+  }
+  if (released) {
+    // Another tab may have led on the state since: this copy is a lost lead's, handed over as one.
+    log('[TAB] Page shown again after releasing the lead to leave - handing over as a lost lead.');
+    handOver();
+    return;
+  }
+  if (withdrawn && !leaving && leadership !== 'leader') {
+    log('[TAB] Page shown again after leaving - queueing for the lead again.');
+    queueForPromotion(log);
+  }
+}
+
+// From the first import, so the departure is heard by the document whatever its election did.
+onPageDeparture({ maybeLeaving: markPredecessor, left: leaveTheElection, stayed: pageStayed });
+
+/**
+ * The predecessor mark, read and removed at this document's import - see {@link PREDECESSOR_KEY}. A
+ * document that never runs an election (a login screen) still spends it, so a copied mark never
+ * reaches a later reload of its tab.
+ */
+let predecessorMark: string | null = consumePredecessorMark();
 
 // ── Public API ─────────────────────────────────────────────────────────────
 
@@ -1293,6 +1567,15 @@ export function resetTabLeaderStateForTests(): void {
   promotionRequest = null;
   requestWithdrawnByFreeze = false;
   leaving = false;
+  pageLeft = false;
+  leadReleasedByDeparture = false;
+  requestWithdrawnByDeparture = false;
+  electedByLocalStorage = false;
+  releasedForUnload = false;
+  ownClientId = null;
+  wroteMark = false;
+  predecessorMark = null;
+  clearPredecessorMark();
   leadEligible = true;
   rejoinOwed = false;
   dropServingLock();

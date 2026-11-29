@@ -965,9 +965,10 @@ the stop button can trip `[QUEUE] STUCK` on the on-screen clock: that alarm is t
 waits), and it names the cause in the `[PAGE]` hold line beside it. A timer that settled the hold
 would trade this for a clock whose wrong guess is a false `server unreachable`, which is what this
 section exists to remove. Tests: `pageUnload.test.ts` (prevented then left: held; answered during a
-real navigation: held; input, visibility and bfcache lift it). The leader election reads the same
-event as final:
-[its own entry](../backlog.d/p1-the-tab-leader-lets-go-of-the-lead-on-a-beforeunload-that-may-be-cancelled.md).
+real navigation: held; input, visibility and bfcache lift it). The leader election is told the same
+departure (`onPageDeparture`: `left` at the `pagehide` after a `beforeunload`, `cameBack` at a
+`pageshow` after it) and releases its lock only then:
+[chat](modules/chat.md#the-lead-is-released-when-the-page-leaves-never-at-beforeunload-2026-11-29).
 
 ## 15. An offline cold start sends nothing it knows will fail (2026-10-15)
 
