@@ -15,7 +15,7 @@ vi.mock('$lib/utils/historyOverlayStack', () => ({ historyOverlayStackDepth: () 
 
 import { backDecision } from './backToOrigin';
 import { HISTORY_METADATA_KEY, currentEntryKey, memoryOf, resetEntryMemory } from './historyEntry';
-import { onArrivedAtEntry, onLeavingEntry } from './navigationMemory';
+import { onArrivedAtEntry, onLeavingEntry, onNavigatingToEntry } from './navigationMemory';
 import { cancelRestore } from './scrollMemory';
 
 afterEach(() => {
@@ -32,14 +32,18 @@ function box(scroll = 9000) {
   return el;
 }
 
-/** One navigation as SvelteKit lives it: `beforeNavigate` on the old entry, then the new state, then `afterNavigate`. */
+/**
+ * One navigation as SvelteKit lives it: `beforeNavigate` on the old entry, `onNavigate` (the box is
+ * reset), the new page mounting (`mount`: what the page itself does to the box), then `afterNavigate`.
+ */
 function navigate(
   type: 'link' | 'goto' | 'popstate' | 'enter' | 'form',
   key: number,
   from: string | null,
   to: string,
   scroller: HTMLElement,
-  shallow = false
+  shallow = false,
+  mount: () => void = () => {}
 ) {
   const n = {
     type,
@@ -48,6 +52,8 @@ function navigate(
     to: { url: new URL(`http://x${to}`) },
   };
   onLeavingEntry(n, scroller.scrollTop, scroller);
+  onNavigatingToEntry(n, scroller);
+  mount();
   history.replaceState({ [HISTORY_METADATA_KEY]: { navigationIndex: key } }, '');
   route.url = new URL(`http://x${to}`);
   onArrivedAtEntry(n, scroller);
@@ -146,6 +152,71 @@ describe('the box is one element kept across routes: a new page never inherits t
     scroller.scrollTop = 900;
     navigate('goto', 2, '/posts', '/posts?tab=b', scroller, true);
     expect(scroller.scrollTop).toBe(900);
+  });
+});
+
+describe('a page that scrolls the box itself as it mounts wins over the reset', () => {
+  it('a ?comment= deep link keeps the offset the post page scrolled its comment to', () => {
+    const scroller = box();
+    navigate('enter', 1, null, '/posts', scroller);
+    scroller.scrollTop = 2000;
+    navigate('link', 2, '/posts', '/posts/p1?comment=c9', scroller, false, () => {
+      // PostComments: `el.scrollIntoView({ block: 'center' })` as the post page mounts.
+      scroller.scrollTop = 1500;
+    });
+    expect(scroller.scrollTop).toBe(1500);
+  });
+
+  it('the same deep link opened by a Back with no saved place keeps the mount-time scroll too', () => {
+    const scroller = box();
+    navigate('enter', 1, null, '/posts', scroller);
+    scroller.scrollTop = 900;
+    navigate('popstate', 42, '/posts', '/posts/p1?comment=c9', scroller, false, () => {
+      scroller.scrollTop = 1500;
+    });
+    expect(scroller.scrollTop).toBe(1500);
+  });
+});
+
+describe('same pathname: only shallow routing keeps the offset', () => {
+  it('a non-shallow goto to the same path with another query opens at the top', () => {
+    const scroller = box();
+    navigate('enter', 1, null, '/posts', scroller);
+    scroller.scrollTop = 900;
+    navigate('goto', 2, '/posts', '/posts?tab=b', scroller);
+    expect(scroller.scrollTop).toBe(0);
+  });
+});
+
+describe('edges of the hooks', () => {
+  it('no scroller: both hooks are a no-op and do not throw', () => {
+    const n = {
+      type: 'link',
+      shallow: false,
+      from: { url: new URL('http://x/a') },
+      to: { url: new URL('http://x/b#h') },
+    };
+    expect(() => onNavigatingToEntry(n, null)).not.toThrow();
+    expect(() => onArrivedAtEntry(n, null)).not.toThrow();
+  });
+
+  it('a popstate to a hash entry with no saved place keeps the offset when the hash names an element', () => {
+    const scroller = box();
+    const target = document.createElement('section');
+    target.id = 'part';
+    scroller.appendChild(target);
+    navigate('enter', 1, null, '/posts', scroller);
+    scroller.scrollTop = 700;
+    navigate('popstate', 42, '/posts', '/admin#part', scroller);
+    expect(scroller.scrollTop).toBe(700);
+  });
+
+  it('a popstate to a hash entry with no saved place resets when the hash names nothing', () => {
+    const scroller = box();
+    navigate('enter', 1, null, '/posts', scroller);
+    scroller.scrollTop = 700;
+    navigate('popstate', 42, '/posts', '/g/join/abc#nothing', scroller);
+    expect(scroller.scrollTop).toBe(0);
   });
 });
 

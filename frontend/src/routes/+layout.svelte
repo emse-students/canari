@@ -7,7 +7,11 @@
   import { ensureMyAssociations, retryFailedMyAssociationsProbe } from '$lib/associations/api';
   import { followAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { afterNavigate, beforeNavigate, goto, onNavigate, preloadData } from '$app/navigation';
-  import { onArrivedAtEntry, onLeavingEntry } from '$lib/navigation/navigationMemory';
+  import {
+    onArrivedAtEntry,
+    onLeavingEntry,
+    onNavigatingToEntry,
+  } from '$lib/navigation/navigationMemory';
   import { cancelRestore } from '$lib/navigation/scrollMemory';
   import { preloadRouteCodeOnce } from '$lib/navigation/routeCodePreload';
   import { onMount, tick } from 'svelte';
@@ -707,7 +711,13 @@
     if (navigation.shallow && navigation.type === 'goto') return;
     const slide = swipeNavSlide;
     swipeNavSlide = null;
-    if (!slide) return;
+    // The new page opens at its top BEFORE it mounts, so a scroll the page does itself on mount wins
+    // by construction. In a swipe the view transition has captured the old page before its update
+    // callback below runs, so the old snapshot never shows the jump.
+    if (!slide) {
+      onNavigatingToEntry(navigation, pageScrollWrap);
+      return;
+    }
 
     const wrap = pageScrollWrap;
     const startViewTransition = document.startViewTransition?.bind(document);
@@ -717,6 +727,7 @@
       clearSwipeTransform(wrap);
       swipeEnterClass =
         slide.direction === 'next' ? 'swipe-nav-enter-right' : 'swipe-nav-enter-left';
+      onNavigatingToEntry(navigation, wrap);
       return;
     }
 
@@ -736,6 +747,7 @@
         // purpose and the incoming page must be captured square.
         clearSwipeTransform(wrap);
         wrap.classList.add('swipe-nav-capture-in');
+        onNavigatingToEntry(navigation, wrap);
         resolve();
         await navigation.complete;
       });
