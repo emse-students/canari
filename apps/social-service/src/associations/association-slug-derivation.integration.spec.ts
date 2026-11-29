@@ -15,6 +15,7 @@
  * Everything happens in a throwaway schema created BEFORE the DataSource initializes, dropped at the
  * end. The `users` table the campus read needs is a three-column stand-in.
  */
+import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource, Repository } from 'typeorm';
 import { AssociationsService } from './associations.service';
