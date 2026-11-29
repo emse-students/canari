@@ -136,7 +136,10 @@ export class WebMlsService extends BaseMlsService {
   private closedWhileLeaving = false;
   /** A `pagehide` reached this document and no `pageshow` has followed it. */
   private pageHidden = false;
-  /** A reconnect was asked for by {@link reconnectAfterStaying} and no socket has opened since. */
+  /**
+   * A reconnect was asked for since the last close - by {@link reconnectAfterStaying} or by the page
+   * becoming visible - and no socket has opened since: the two proofs ask once between them.
+   */
   private stayReconnectAsked = false;
   private _pageHideHandler: (() => void) | null = null;
   private _pageShowHandler: (() => void) | null = null;
@@ -441,10 +444,15 @@ export class WebMlsService extends BaseMlsService {
     // tab becomes visible or the network comes back after a gap.
     if (!this._visibilityHandler && typeof document !== 'undefined') {
       this._visibilityHandler = () => {
+        // ONE ASK PER CLOSE (review of #4251): `visible` is also a proof the page stayed, so
+        // `onPageDeparture`'s `stayed` may have asked already - a second ask is a "Reconnect request
+        // dropped" line with nothing behind it.
         if (
           document.visibilityState === 'visible' &&
-          (!this.ws || this.ws.readyState !== WebSocket.OPEN)
+          (!this.ws || this.ws.readyState !== WebSocket.OPEN) &&
+          !this.stayReconnectAsked
         ) {
+          this.stayReconnectAsked = true;
           this.disconnectCallback?.();
         }
       };
@@ -546,6 +554,8 @@ export class WebMlsService extends BaseMlsService {
           );
         } else {
           this.clearHeartbeat();
+          // A new close is a new need: the next proof that the page is here may ask for it.
+          this.stayReconnectAsked = false;
           // A close while the page may be leaving is the browser tearing this document down -
           // or a drop the page will want back if it stays. Nothing to warn about now, and it is
           // REMEMBERED: the proof the page stayed reconnects it ({@link reconnectAfterStaying}), and a

@@ -2982,7 +2982,7 @@ The discriminator is carried from where it is known rather than guessed at the c
 | --- | --- | --- |
 | `beforeunload` | `isPageLeaving()` is true (`utils/pageUnload.ts`): a close is silent and REMEMBERED (`closedWhileLeaving`) | the decision to leave, and the EARLIEST thing the browser says about it - the teardown follows it |
 | `pagehide` | `pageHidden = true`: the same | for the paths `beforeunload` does not reach (a bfcache entry, a tab discarded without an unload) |
-| a pointer, a key, `visible` (the page STAYED: a prompt answered "Stay", a `mailto:` link) | a close remembered meanwhile is reconnected, once (`reconnectAfterStaying`, from `onPageDeparture`'s `stayed`) | **a `beforeunload` is not a departure** (review of #4251): the old flag was cleared only by a `pageshow`, so after a cancelled unload every later drop scheduled no reconnect, for the rest of the page's life |
+| a pointer, a key, `visible` (the page STAYED: a prompt answered "Stay", a `mailto:` link) | a close remembered meanwhile is reconnected, once (`reconnectAfterStaying`, from `onPageDeparture`'s `stayed`); the service's own `visible` hook shares that one ask (`stayReconnectAsked`, reset by the next close or open), so the two never both ask | **a `beforeunload` is not a departure** (review of #4251): the old flag was cleared only by a `pageshow`, so after a cancelled unload every later drop scheduled no reconnect, for the rest of the page's life |
 | `pageshow` | `pageHidden = false`, then reconnect if the socket is not open | a bfcache restore brings the same document back with a socket that really is gone, and nothing else would notice |
 
 The `disconnect` control frame is said at the departure too - `onPageDeparture`'s `left`, the

@@ -1776,7 +1776,7 @@ is one (`leaveTheElection`, `rejoinAfterDeparture`):
 | Event | What the election does |
 | --- | --- |
 | `beforeunload`, then input or `visible` (the prompt answered "Stay", a `mailto:`) | nothing: the lead, the lock and the serving lock stay |
-| `pagehide` (not `persisted`) after `beforeunload` | a leader decides `follower` FIRST, then releases the lock (`leaderLockReleasedForUnload` becomes true, so a `pagehide` flush that settles after it is refused as the unload's); a follower withdraws its queued request; a lead handed over and not taken is released. The localStorage leader says `leader_closing` and clears its keys here |
+| `pagehide` (not `persisted`) after `beforeunload` - or ANY non-persisted `pagehide` on the Web Locks path | a leader decides `follower` FIRST, then releases the lock (`leaderLockReleasedForUnload` becomes true, so a `pagehide` flush that settles after it is refused as the unload's); a follower withdraws its queued request; a lead handed over and not taken is released. The localStorage leader says `leader_closing` and clears its keys here |
 | `pageshow` after that (no engine should deliver one: said at warn) | a released lead is handed over as a lost one (`handOver`: the session hears `lead-moved` and reloads, or queues again); a withdrawn request is queued again |
 
 A prevented `beforeunload` followed by `pagehide` still releases: a prompt answered "Leave" leaves
@@ -1791,8 +1791,14 @@ the queue, and reloaded once more as promoted in place. So, from facts and with 
 - a document that wins the lock and serves reads its own Web Locks `clientId` from
   `navigator.locks.query()` (the held `canari-tab-leader` entry is necessarily its own);
 - at `beforeunload` a serving leader writes it to `sessionStorage` (`canari_tab_leader_predecessor`),
-  and removes it when the page proves it stayed;
-- the next document of the tab reads and removes the mark before its `ifAvailable` probe. When the
+  and removes it when it stops leading (`decide('follower')`) - NOT when the page proves it stayed: a
+  click during a slow navigation is such a proof, and the page leaves all the same;
+- the next document of the tab reads and removes the mark AT ITS MODULE IMPORT, and its election uses
+  that read. A document that never runs an election (a login screen) still spends it - which is what
+  keeps a mark COPIED by "Duplicate tab" or `window.open` with an opener (both copy `sessionStorage`)
+  from reaching a later reload of that tab, where it would wait on a leader that is alive. And a
+  serving leader whose page stayed says `leader_serving` again, so any wait aimed at it ends on that
+  fact (review of #4251). When the
   lock's holder is that client AND its navigation type is `reload`, it waits in the queue
   (`waitForTheLead`), without `aTabServes()` (the predecessor still holds `canari-tab-serving`). It
   terminates because the predecessor's navigation has committed: the browser releases its locks at its
@@ -1800,20 +1806,33 @@ the queue, and reloaded once more as promoted in place. So, from facts and with 
   `waitForTheLead` already covers. No mark, another holder or another navigation type takes the
   ordinary path.
 
-A document that dies with no `beforeunload` (a crash, a mobile tab closed) needs no release of its
-own: the browser's release is the same fact. **The socket follows the same model**: its `disconnect`
-frame is said at `left`, and a close after a `beforeunload` the page stayed after is reconnected
+**A non-persisted `pagehide` releases the lead even when the departure model did not read it as
+LEFT** (review of #4251): that model reads LEFT only after a `beforeunload` nothing lifted, and a click
+during a slow navigation lifts it - the page then left holding the lead, and its reload healed by
+reloading once more. The `pagehide` without `persisted` always means the document is discarded, so
+`watchPageLifecycle` releases on it as well (a second call is a no-op). Of the two answers the review
+offered, this one was taken over writing the mark when the document starts serving: a mark present for
+a leader's whole life would be copied into EVERY duplicated tab, where today only a tab duplicated
+after a prompt answered "Stay" carries one. A document that dies with no `pagehide` at all (a crash)
+needs no release of its own: the browser's release is the same fact. **The socket follows the same model**: its `disconnect`
+frame is said at `left`, and a close after a `beforeunload` the page stayed after is reconnected, once, whichever of the proof
+and the service's own `visible` hook comes first
 ([auth](auth.md#and-what-is-not-a-reconnect-the-page-leaving)).
 
 Tests: `tabLeader.departure.test.ts` (a cancelled `beforeunload` on a sole tab, then input, keeps
 the lead and the lock; a cancelled one promotes no other tab; a prevented `beforeunload` moves nothing
 and the `pagehide` after it hands over; a reload whose election runs BETWEEN the old page's
-`beforeunload` and its `pagehide` leads with no promotion; the mark is removed when the page stays and
-ignored for a navigation that is not a reload; a leaving follower withdraws its request; a `pageshow`
-after leaving hands over and accuses), the localStorage case in `tabLeader.test.ts`,
-`pageUnload.test.ts` (the transitions told, and isolated), `WebMlsService.pageLifecycle.test.ts` (a
-close after a cancelled `beforeunload` is reconnected at input) and `initializeConnection.test.ts`
-(`disconnect` only at the departure).
+`beforeunload` and its `pagehide` leads with no promotion; the mark survives a page that stays, goes
+with the lead, and is ignored for a navigation that is not a reload; a copied mark spent by a document
+that runs no election never makes a later reload wait on a live leader; a page waiting on a
+predecessor that stays follows it on its `leader_serving`; a click during a slow navigation still
+hands the lead to the reload at the `pagehide`; a leaving follower withdraws its request; a `pageshow`
+after leaving hands over and accuses), `tabLeader.freeze.test.ts` (any non-persisted `pagehide`
+releases), the localStorage case in `tabLeader.test.ts`, `pageUnload.test.ts` (the transitions told,
+and isolated), `WebMlsService.pageLifecycle.test.ts` (a close after a cancelled `beforeunload` is
+reconnected at input; at `visible`, asked once) and `initializeConnection.test.ts` (`disconnect` only
+at the departure). The election's documents can also import the module and run no election
+(`noElection`).
 The election's documents now record their listeners from before the module's import
 (`tabLeaderDocuments.test-helper.ts`), so each one's own `pageUnload` instance hears its own events;
 `leavePage` delivers a real unload (`beforeunload` then `pagehide`).

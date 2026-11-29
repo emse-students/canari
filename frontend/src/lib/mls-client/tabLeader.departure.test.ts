@@ -126,20 +126,83 @@ describe('tabLeader - the lead is released at the departure, not at beforeunload
     expect(sessionStorage.getItem('canari_tab_leader_predecessor')).toBeNull();
   });
 
-  it('a page that stays after its beforeunload removes the mark, and a page not started by a reload takes the ordinary path', async () => {
+  it('the mark stays when the page stays, is removed when the leader stops leading, and a page not started by a reload takes the ordinary path', async () => {
     const leader = await openDocument();
     await deliverBroadcasts();
     leader.fire('beforeunload');
     expect(sessionStorage.getItem('canari_tab_leader_predecessor')).not.toBeNull();
+    // A proof it stayed is not a proof it will not leave (a click during a slow navigation).
     leader.fire('pointerdown');
-    expect(sessionStorage.getItem('canari_tab_leader_predecessor')).toBeNull();
+    expect(sessionStorage.getItem('canari_tab_leader_predecessor')).not.toBeNull();
 
-    // Marked again, but the next document was a navigation, not a reload: it probes, and follows.
-    leader.fire('beforeunload');
+    // The next document was a navigation, not a reload: it spends the mark, probes, and follows.
     nextDocumentStartedBy('navigate');
     const other = await openDocument();
     expect(other.mod.getTabLeadership()).toBe('follower');
     expect(sessionStorage.getItem('canari_tab_leader_predecessor')).toBeNull();
+
+    // Marked again, then the lead is given up: a follower is nobody's predecessor.
+    leader.fire('beforeunload');
+    expect(sessionStorage.getItem('canari_tab_leader_predecessor')).not.toBeNull();
+    leader.mod.setTabLeadEligibility(false, 'session unavailable');
+    await settle();
+    expect(sessionStorage.getItem('canari_tab_leader_predecessor')).toBeNull();
+  });
+
+  it('a copied mark is spent by a document that runs no election: a reload of that tab does not wait on a live leader', async () => {
+    const original = await openDocument();
+    await deliverBroadcasts();
+    // A prompt answered "Stay" leaves the mark; "Duplicate tab" copies `sessionStorage`.
+    original.fire('beforeunload');
+    original.fire('pointerdown');
+    expect(sessionStorage.getItem('canari_tab_leader_predecessor')).not.toBeNull();
+
+    // The duplicate stops at its login screen: no election, but the import spent the mark.
+    await openDocument({ noElection: true });
+    expect(sessionStorage.getItem('canari_tab_leader_predecessor')).toBeNull();
+
+    // F5 in the duplicate: a `reload`, while the original - the mark's client - holds the lock.
+    nextDocumentStartedBy('reload');
+    const reloaded = await openDocument();
+    // THE DEFECT: it waited in the queue for a release a living leader never makes.
+    expect(reloaded.mod.getTabLeadership()).toBe('follower');
+    expect(original.mod.getTabLeadership()).toBe('leader');
+  });
+
+  it('a page waiting on a predecessor that stays follows it when it says it still serves', async () => {
+    const original = await openDocument();
+    await deliverBroadcasts();
+    original.fire('beforeunload');
+    nextDocumentStartedBy('reload');
+    const waiting = await openDocument({ pending: true });
+    await deliverBroadcasts();
+    expect(waiting.mod.getTabLeadership()).toBe('undecided');
+
+    // The prompt was answered "Stay": the leader says `leader_serving` again, and the wait ends on it.
+    original.fire('pointerdown');
+    await deliverBroadcasts();
+    expect(await waiting.elected).toBe(false);
+    expect(waiting.mod.getTabLeadership()).toBe('follower');
+    expect(original.mod.getTabLeadership()).toBe('leader');
+  });
+
+  it('a leader whose page is clicked during a slow navigation still hands the lead to its reload at the pagehide', async () => {
+    const before = await openDocument();
+    await deliverBroadcasts();
+    before.fire('beforeunload');
+    // The member clicks while the navigation loads: the departure model reads it as "stayed".
+    before.fire('pointerdown');
+    nextDocumentStartedBy('reload');
+    const after = await openDocument({ pending: true });
+    await deliverBroadcasts();
+    expect(after.mod.getTabLeadership()).toBe('undecided');
+
+    // The `pagehide` comes, with no `beforeunload` since the click: still a departure for the lead.
+    before.fire('pagehide', { persisted: false });
+    await deliverBroadcasts();
+    expect(before.mod.getTabLeadership()).toBe('follower');
+    expect(await after.elected).toBe(true);
+    expect(after.promoted).toBe(0);
   });
 
   it('a follower that leaves withdraws its request: the lock is never granted to a dying page', async () => {

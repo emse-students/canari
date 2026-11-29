@@ -93,18 +93,27 @@ describe('tabLeader - a document the browser suspends gives up the lead', () => 
     expect(frozen.promoted).toBe(1);
   });
 
-  it('a leader going into the back/forward cache releases as a freeze does; a plain pagehide does not', async () => {
+  it('a leader going into the back/forward cache releases as a freeze does', async () => {
     const leader = await openDocument();
     const waiting = await openDocument();
-
-    leader.fire('pagehide', { persisted: false });
-    await settle();
-    expect(leader.mod.getTabLeadership()).toBe('leader');
 
     leader.fire('pagehide', { persisted: true });
     await settle();
     expect(waiting.mod.getTabLeadership()).toBe('leader');
     expect(leader.mod.getTabLeadership()).toBe('follower');
+    // Into the cache, it is suspended, not leaving: it will be restored.
+    expect(leader.mod.leaderLockReleasedForUnload()).toBe(false);
+  });
+
+  it('a non-persisted pagehide releases even with no beforeunload before it: the document is going', async () => {
+    const leader = await openDocument();
+    const waiting = await openDocument();
+
+    leader.fire('pagehide', { persisted: false });
+    await settle();
+    expect(leader.mod.getTabLeadership()).toBe('follower');
+    expect(leader.mod.leaderLockReleasedForUnload()).toBe(true);
+    expect(waiting.mod.getTabLeadership()).toBe('leader');
   });
 
   it('a second freeze of a former leader demotes nothing again', async () => {

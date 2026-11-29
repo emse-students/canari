@@ -195,6 +195,8 @@ export async function openDocument(
      * wait; the lock hold it registers on a later grant is on the window (`unload` dispatches it).
      */
     pending?: boolean;
+    /** Imports the module and runs NO election - a page that stops at its login screen. */
+    noElection?: boolean;
   } = {}
 ): Promise<Doc> {
   const id = nextDocumentId++;
@@ -203,7 +205,7 @@ export async function openDocument(
 
 async function loadDocument(
   id: number,
-  opts: { reloadsOnDemotion?: boolean; pending?: boolean }
+  opts: { reloadsOnDemotion?: boolean; pending?: boolean; noElection?: boolean }
 ): Promise<Doc> {
   vi.resetModules();
   // Recorded from BEFORE the import: `utils/pageUnload.ts` - this document's own instance, which
@@ -248,12 +250,14 @@ async function loadDocument(
   });
   // What the login does right after the election, before it reads the state (`sessionAuth`): it
   // loads with the answer it was handed.
-  doc.elected = mod
-    .initTabLeadershipAsync((m) => doc.logs.push(m))
-    .then((lead) => {
-      auth.noteMlsStateLoaded(lead);
-      return lead;
-    });
+  if (!opts.noElection) {
+    doc.elected = mod
+      .initTabLeadershipAsync((m) => doc.logs.push(m))
+      .then((lead) => {
+        auth.noteMlsStateLoaded(lead);
+        return lead;
+      });
+  }
   if (!opts.pending) {
     await doc.elected;
     await settle();

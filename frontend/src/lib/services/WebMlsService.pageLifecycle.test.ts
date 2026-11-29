@@ -148,4 +148,19 @@ describe('WebMlsService page lifecycle', () => {
     next.socket.onclose!({ code: 1006, reason: '' });
     expect(next.reconnect).toHaveBeenCalledTimes(1);
   });
+
+  it('asks once when the proof it stayed is the page becoming visible - the visibility hook does not ask again', async () => {
+    const { reconnect, socket } = await connected();
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+
+    window.dispatchEvent(new Event('beforeunload'));
+    socket.readyState = 3;
+    socket.onclose!({ code: 1006, reason: '' });
+
+    // `visible` is both the departure model's proof and the service's own reconnect trigger.
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    debug.mockRestore();
+  });
 });
