@@ -8690,3 +8690,31 @@ A reply sent from a build before this fix stays a plain photo on both sides: the
 - **A skipped Graine roster pass is said once per key-group version** (`keyGroupConvergence.ts`,
   `skipSaid`; 961 identical lines before). A pass that RAN despite a record is always said, so a
   resume with no such line skipped.
+
+## Chat photos are sent at 1600 px, with an HD switch (2026-11-29)
+
+**Owner decision, 2026-11-29** ([decisions](../../decisions/owner-decisions-of-2026-11-29.md)): a chat photo is sent at about
+1600 px by default, like WhatsApp and Signal; an "HD" switch at send time keeps the large format.
+
+- **Presets** (`IMAGE_COMPRESS_PRESETS` in `media.ts`): `chat` is 1600 px / quality 0.85 (same as `post`); `chatHd` is
+  2560 px / 0.92, the former `chat`. `chatPhotoPreset(hd)` picks one.
+- **Where it runs**: `prepareMediaFiles` (`useMessaging.svelte.ts`) encodes at the PICK. A photo the default pass changed keeps
+  its picked bytes in `PendingMediaFile.source`. The switch (`photoHdFor` / `setPhotoHd`) is per conversation, off by default,
+  forgotten when the staging empties, and re-encodes the staged photos FROM `source`, so the tile shows the bytes that will be
+  sent. `SKIP_REENCODE_UNDER_BYTES` still applies: a photo under 2 MB that needs no resize is sent as it is, so it keeps no
+  `source` and the switch is not offered when no staged photo can grow.
+- **UI**: a `role="switch"` pill (`photo-hd-toggle`, lucide `Sparkles`, accent tokens) at the head of the composer's attachment
+  panel; strings `chat_photo_hd_label` / `chat_photo_hd_hint`.
+- **Measured** (2026-11-29, libwebp through sharp, the same encoder family the WebView canvas uses; five real 24 MP camera
+  JPEGs, 6048x4024 or 4024x6048):
+
+| Original | Default (1600 / 0.85) | HD (2560 / 0.92) |
+| --- | --- | --- |
+| 4 051 099 B | 360 116 B | 1 124 784 B |
+| 4 028 060 B | 339 372 B | 1 084 082 B |
+| 2 728 890 B | 236 844 B | 678 814 B |
+| 4 732 005 B | 332 874 B | 1 260 460 B |
+| 4 029 576 B | 348 534 B | 1 122 342 B |
+
+  The default is about a third of HD (about 0.35 MB against about 1.1 MB). The WebView's own canvas encoder is read again on a
+  phone at the next pre-release.

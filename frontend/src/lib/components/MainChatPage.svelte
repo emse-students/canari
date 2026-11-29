@@ -1910,6 +1910,11 @@
           pendingFiles={messaging.pendingMediaFilesFor(convs.selectedContact)}
           onRemovePendingFile={(index) =>
             messaging.removePendingMediaFile(convs.selectedContact, index)}
+          photoHd={messaging.photoHdFor(convs.selectedContact)}
+          onTogglePhotoHd={(hd) => {
+            if (convs.selectedContact)
+              void messaging.setPhotoHd(convs.selectedContact, hd, msgCtx());
+          }}
           videoPreparation={messaging.videoPreparation}
           onStartAudioCall={canStartAudioCall
             ? () => {

@@ -298,6 +298,8 @@
     pendingFiles?: PendingMediaFile[];
     /** Callback to remove a staged file by its index. */
     onRemovePendingFile?: (index: number) => void;
+    photoHd?: boolean;
+    onTogglePhotoHd?: (hd: boolean) => void;
     /** A picked video being re-encoded before it is staged - handed to the composer. */
     videoPreparation?: VideoPreparationState;
     /** Callback to start an audio-only call. */
@@ -403,6 +405,8 @@
     onSendVoiceNote,
     pendingFiles = [],
     onRemovePendingFile,
+    photoHd = false,
+    onTogglePhotoHd,
     videoPreparation,
     onStartAudioCall,
     onStartVideoCall,
@@ -2726,6 +2730,8 @@
           {onSendVoiceNote}
           {pendingFiles}
           {onRemovePendingFile}
+          {photoHd}
+          {onTogglePhotoHd}
           {videoPreparation}
           notice={sendError || heldNotice || waitingToBeAdded || waitingForAMember
             ? sendNotice

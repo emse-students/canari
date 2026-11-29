@@ -180,6 +180,11 @@ export interface PendingMediaFile {
   height?: number;
   /** See {@link MediaRef.placeholder}. */
   placeholder?: string;
+  /**
+   * A photo's picked bytes, kept ONLY when the default chat preset changed them (or HD is on), so
+   * the composer HD toggle re-encodes from the original, never from an already shrunk copy.
+   */
+  source?: File;
   /** Set only by the voice recorder's own send path - see {@link MediaRef.voiceNote}. */
   voiceNote?: boolean;
   /**
@@ -194,12 +199,20 @@ export interface PendingMediaFile {
 
 /** Per-context presets - higher quality, less aggressive resize. */
 export const IMAGE_COMPRESS_PRESETS = {
-  chat: { maxWidth: 2560, maxHeight: 2560, quality: 0.92 },
+  // 1600 px at 0.85 by default since 2026-11-29 (owner), like WhatsApp and Signal and like `post`;
+  // `chatHd` is what the composer HD toggle keeps (the former `chat`). Sizes: wiki chat-photo-size.
+  chat: { maxWidth: 1600, maxHeight: 1600, quality: 0.85 },
+  chatHd: { maxWidth: 2560, maxHeight: 2560, quality: 0.92 },
   // 1600 px at 0.85 since 2026-11-06 (owner): a post photo at 2048 px / 0.92 measured 436 KB, about
   // 10 s on slow 3G. The new size is read again on the next pre-release.
   post: { maxWidth: 1600, maxHeight: 1600, quality: 0.85 },
   comment: { maxWidth: 1280, maxHeight: 1280, quality: 0.9 },
 } as const;
+
+/** The chat preset for a send: the default, or the large format when its HD toggle is on. */
+export function chatPhotoPreset(hd: boolean) {
+  return hd ? IMAGE_COMPRESS_PRESETS.chatHd : IMAGE_COMPRESS_PRESETS.chat;
+}
 
 /** Below this threshold, keep the original if no resizing is needed. */
 const SKIP_REENCODE_UNDER_BYTES = 2 * 1024 * 1024;

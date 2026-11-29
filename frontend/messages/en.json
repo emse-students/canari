@@ -329,6 +329,8 @@
   ],
   "composer_drop_file_unreadable": "Your file manager did not hand this file to the browser. Use the attachment button instead.",
   "chat_enlarge_preview_label": "Enlarge preview",
+  "chat_photo_hd_label": "HD",
+  "chat_photo_hd_hint": "Send in full size (larger, slower to send)",
   "chat_remove_file_label": "Remove file",
   "common_remove_label": "Remove",
   "chat_reply_to_message": "Reply to {replySenderDisplayName}",

@@ -452,6 +452,12 @@ export function useMessaging() {
    */
   const pendingByConversation = new SvelteMap<string, import('$lib/media').PendingMediaFile[]>();
   /**
+   * Conversations whose staged photos are sent in the large format (the composer HD toggle,
+   * owner, 2026-11-29). Off by default and scoped to the staging: forgotten when the staging
+   * empties, so the next send starts at the default size again.
+   */
+  const photoHdByConversation = new SvelteMap<string, boolean>();
+  /**
    * The TEXT typed in each conversation's composer, keyed by conversation id - the same rule as
    * {@link pendingByConversation}. It was one field for every conversation, so a draft left in A
    * (or a share staged there) sat in B's composer after a switch, and B's Send posted it there
@@ -513,6 +519,57 @@ export function useMessaging() {
       }
       setDraft(conversationKey, text);
     };
+  }
+
+  /** Whether `conversationKey`'s staged photos are set to the large format. */
+  function photoHdFor(conversationKey: string | null | undefined): boolean {
+    return conversationKey ? (photoHdByConversation.get(conversationKey) ?? false) : false;
+  }
+
+  /**
+   * Sets the HD toggle of `conversationKey` and re-encodes its staged photos from their kept
+   * originals at the matching preset, so the tile and the sent bytes agree.
+   */
+  async function setPhotoHd(
+    conversationKey: string,
+    hd: boolean,
+    ctx: Pick<MessagingContext, 'log'>
+  ): Promise<void> {
+    photoHdByConversation.set(conversationKey, hd);
+    const { compressImage, chatPhotoPreset } = await import('$lib/media');
+    const { maxWidth, maxHeight, quality } = chatPhotoPreset(hd);
+    type Staged = import('$lib/media').PendingMediaFile;
+    const redo = new WeakMap<Staged, Staged>();
+    for (const entry of pendingMediaFilesFor(conversationKey)) {
+      if (!entry.source) continue;
+      try {
+        const out = await compressImage(entry.source, maxWidth, maxHeight, quality);
+        redo.set(entry, {
+          ...entry,
+          file: out.file,
+          width: out.width > 0 ? out.width : undefined,
+          height: out.height > 0 ? out.height : undefined,
+        });
+        ctx.log(
+          `[MEDIA] photo re-encoded for hd=${hd}: ${entry.source.size} -> ${out.file.size} bytes`
+        );
+      } catch (e) {
+        console.warn('[MEDIA] HD re-encode failed, keeping the staged copy:', e);
+      }
+    }
+    // Re-read the staging: it may have changed during the awaits; only entries still there swap.
+    const current = pendingMediaFilesFor(conversationKey);
+    if (current.length === 0) return;
+    setPendingMediaFiles(
+      conversationKey,
+      current.map((entry) => {
+        const next = redo.get(entry);
+        if (!next) return entry;
+        const rank = stagingRank.get(entry);
+        if (rank !== undefined) stagingRank.set(next, rank);
+        return next;
+      })
+    );
   }
 
   /** The staged files of `conversationKey`, oldest first ([] when none or no conversation). */
@@ -588,8 +645,10 @@ export function useMessaging() {
     for (const file of files) {
       if (!stagingRank.has(file)) stagingRank.set(file, nextStagingRank++);
     }
-    if (files.length === 0) pendingByConversation.delete(conversationKey);
-    else pendingByConversation.set(conversationKey, files);
+    if (files.length === 0) {
+      pendingByConversation.delete(conversationKey);
+      photoHdByConversation.delete(conversationKey);
+    } else pendingByConversation.set(conversationKey, files);
   }
 
   /**
@@ -4210,7 +4269,8 @@ export function useMessaging() {
    */
   async function prepareMediaFiles(
     files: File[],
-    ctx: MessagingContext
+    ctx: MessagingContext,
+    hd = false
   ): Promise<import('$lib/media').PendingMediaFile[]> {
     const readyFiles: import('$lib/media').PendingMediaFile[] = [];
     // THE CEILING IS THE SERVER'S, ASKED FOR RATHER THAN BUILT IN, and `null` means it could not be
@@ -4291,12 +4351,14 @@ export function useMessaging() {
       // small and optimized, so they are sent as-is.
       if (file.type.startsWith('image/') && file.type !== 'image/gif') {
         try {
-          const { compressImage, IMAGE_COMPRESS_PRESETS } = await import('$lib/media');
+          const { compressImage, chatPhotoPreset } = await import('$lib/media');
           const originalSize = file.size;
-          const { maxWidth, maxHeight, quality } = IMAGE_COMPRESS_PRESETS.chat;
+          const { maxWidth, maxHeight, quality } = chatPhotoPreset(hd);
           const compressed = await compressImage(file, maxWidth, maxHeight, quality);
           entry = {
             file: compressed.file,
+            // Kept when the encode changed the bytes, or when HD is on (the toggle can go back).
+            ...(compressed.file !== file || hd ? { source: file } : {}),
             width: compressed.width > 0 ? compressed.width : undefined,
             height: compressed.height > 0 ? compressed.height : undefined,
           };
@@ -4403,7 +4465,7 @@ export function useMessaging() {
     for (const take of takes) await sendChatReelTake(take, ctx);
     const others = files.filter((f) => !takes.includes(f));
     if (others.length === 0) return;
-    const readyFiles = await prepareMediaFiles(others, ctx);
+    const readyFiles = await prepareMediaFiles(others, ctx, photoHdFor(stagedIn));
     if (readyFiles.length === 0) return;
     // ASKED AFTER THE PREPARATION, which can take seconds: a sign-out during it has already emptied
     // the queues (`forgetAccount`), and staging now would hand this account's file to the next one.
@@ -5619,6 +5681,9 @@ export function useMessaging() {
     sendVoiceNote,
     /** Removes a staged file from the pending media queue by index. */
     removePendingMediaFile,
+    /** Whether a conversation's staged photos are set to HD, and the toggle itself. */
+    photoHdFor,
+    setPhotoHd,
     /** Toggles an emoji reaction on a message (add if absent, remove if present). */
     handleAddReaction,
     /** Sends a delete_message MLS event and marks the message as deleted locally. */
