@@ -10,7 +10,7 @@ import { appendLog } from '$lib/utils/sessionLog';
  * "tap to hear", and the next tap anywhere starts it - a call left silent with nothing on screen
  * saying why is exactly the state this exists to prevent.
  */
-export type CallVoiceOutcome = 'playing' | 'blocked' | 'failed' | 'interrupted';
+export type CallVoiceOutcome = 'playing' | 'blocked' | 'failed' | 'interrupted' | 'aborted';
 
 /** The subset of an audio element this touches, so a test can hand in its own. */
 export interface VoiceElement {
@@ -60,8 +60,8 @@ export async function primeCallVoice(el: PrimableVoiceElement, why: string): Pro
  * An `AbortError` is silent ONLY when it came from our own code, told BY STATE and never by the
  * message: a newer start was asked on the same element (that one reports the real outcome), or the
  * sink was released by the cleanup (`srcObject === null`). That case is 'interrupted' and says one
- * decision line. Any other abort - a pause by the OS or the WebView during a live call - stays
- * 'failed' with its line, so a silent call is said (owner's 1.8.3 log, 2026-11-29).
+ * decision line. Any other abort - a pause by the OS or the WebView during a live call - is
+ * 'aborted' with its line (the surface offers the retry tap), so a silent call is said (owner's 1.8.3 log, 2026-11-29).
  */
 export async function startCallVoice(el: VoiceElement, why: string): Promise<CallVoiceOutcome> {
   const generation = (startGeneration.get(el) ?? 0) + 1;
@@ -86,6 +86,8 @@ export async function startCallVoice(el: VoiceElement, why: string): Promise<Cal
       }
     }
     appendLog(`[Call] voice did not start (${why}): ${String(e)}`);
-    return 'failed';
+    // An abort nothing of ours explains (the system or the WebView paused the sink) can be retried:
+    // 'aborted' lets the surface offer the tap, which a NotSupportedError would not be helped by.
+    return e instanceof DOMException && e.name === 'AbortError' ? 'aborted' : 'failed';
   }
 }

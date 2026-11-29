@@ -816,4 +816,18 @@ describe('a group call (WP-GC2)', () => {
     await vi.waitFor(() => expect(logs.join('\n')).toContain('ended by the sink'));
     expect(callView.audioBlocked).toBe(true);
   });
+
+  // The OS or the WebView paused the sink during the call: the source is still attached, nothing of
+  // ours explains the abort, and a tap can play again.
+  it('says "tap to hear" when an abort arrives on a paused element with a live source', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValueOnce(
+      new DOMException('interrupted', 'AbortError')
+    );
+    const service = fakeService('incall');
+    await render(service);
+
+    service.remoteStream.set(new MediaStream());
+    flushSync();
+    await vi.waitFor(() => expect(callView.audioBlocked).toBe(true));
+  });
 });

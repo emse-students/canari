@@ -76,13 +76,13 @@ describe('starting the call voice', () => {
 
   // The OS or the WebView paused the sink during a live call (audio focus, a GSM call, a route
   // change): the source is still attached, nothing of ours explains it, so it is said.
-  it('reads an abort on a paused element WITH a live source as failed, and logs it', async () => {
+  it('reads an abort on a paused element WITH a live source as aborted (retryable), and logs it', async () => {
     const el = {
       paused: true,
       srcObject: {} as MediaProvider,
       play: () => Promise.reject(new DOMException('interrupted', 'AbortError')),
     };
-    expect(await startCallVoice(el, 'stream')).toBe('failed');
+    expect(await startCallVoice(el, 'stream')).toBe('aborted');
     expect(logs.join('\n')).toContain('voice did not start (stream)');
   });
 

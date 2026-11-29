@@ -198,8 +198,10 @@
     const sink = remoteAudioSink;
     if (!sink || !sink.srcObject) return;
     const outcome = await startCallVoice(sink, why);
-    // Only our own interruption (a newer start, the sink released) says nothing of the gesture; any other failure is read as before.
-    if (outcome !== 'interrupted') callView.setAudioBlocked(outcome === 'blocked');
+    // Only our own interruption (a newer start, the sink released) says nothing of the gesture; an abort nothing of ours explains is retryable by a tap.
+    if (outcome !== 'interrupted') {
+      callView.setAudioBlocked(outcome === 'blocked' || outcome === 'aborted');
+    }
   }
 
   $effect(() => {
