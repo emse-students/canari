@@ -5829,6 +5829,8 @@
   "post_request_dialog_hint": "The post's author decides. Nothing is shown before they accept.",
   "post_request_submit": "Send the request",
   "post_request_done": "Request sent",
+  "post_republish_own_action": "Republish as...",
+  "post_republish_own_dialog_hint": "Your post will also reach the chosen association's audience, right away. You can withdraw it at any time.",
   "post_students_only_label": "Students only",
   "post_students_only_chip": "Students only",
   "post_students_only_chip_title": "Reserved for students and the members of the association that published it",

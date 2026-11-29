@@ -221,7 +221,7 @@ describe('PostsService republication fields', () => {
       });
     });
 
-    it('does not offer it when the predicate fails (anonymous, blocked, unseen, own post)', async () => {
+    it('does not offer it when the predicate fails (anonymous, blocked, unseen)', async () => {
       const service = makeService({ post: personalPost, personalAs: [A2], requestable: false });
       expect((await service.getById('p1', { viewerId: 'reader' })).canRequestRepublication).toBe(
         false
@@ -259,6 +259,30 @@ describe('PostsService republication fields', () => {
           { associationId: 'asso-3', proposalId: 'prop-2', status: 'refused' },
         ],
       });
+    });
+
+    it('offers the AUTHOR-officer "Republier en tant que" past their own requests, only a carrier taken (D38b amended)', async () => {
+      const standing = [
+        { fromAssociationId: A2, associationName: 'ASSO-2', id: 'prop-1', status: 'refused' },
+      ];
+      const asAuthor = makeService({
+        post: personalPost,
+        personalAs: [A2],
+        requestable: true,
+        standing,
+      });
+      expect((await asAuthor.getById('p1', { viewerId: 'author' })).canRequestRepublication).toBe(
+        true
+      );
+      const carried = makeService({
+        post: personalPost,
+        personalAs: [A2],
+        requestable: true,
+        republishers: [A2],
+      });
+      expect((await carried.getById('p1', { viewerId: 'author' })).canRequestRepublication).toBe(
+        false
+      );
     });
 
     it('lets the AUTHOR withdraw every republication of their personal post', async () => {
