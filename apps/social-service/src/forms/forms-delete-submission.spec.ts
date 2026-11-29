@@ -12,6 +12,10 @@ function serviceWith(rows: {
   deleted: unknown[];
   after: { paymentStatus: string } | null;
   before?: string;
+  /** What the order_ref read finds on the row: none by default (an answer with nothing unnamed). */
+  held?: Record<string, unknown>;
+  /** What reading Lydia by that order_ref answers. */
+  read?: 'free' | 'paid' | { reason: string; unreadableCause?: string };
 }) {
   const service = Object.create(FormsService.prototype) as FormsService;
   // The shape TypeORM's postgres driver answers a DELETE with: the rows, then the count.
@@ -22,8 +26,10 @@ function serviceWith(rows: {
   const findOne = jest
     .fn()
     .mockResolvedValueOnce({ id: 's1', formId: 'f1', paymentStatus: rows.before ?? 'cancelled' })
+    .mockResolvedValueOnce({ id: 's1', ...rows.held })
     .mockResolvedValueOnce(rows.after ? { id: 's1', ...rows.after } : null);
   const cancelSubmission = jest.fn(async () => ({ ok: true }));
+  const readByOrderRef = jest.fn(async () => rows.read ?? 'free');
   // The delete runs in a transaction under the form's seat lock, which promotes the first in line
   // into the seat it frees: the lock answers nothing, and nobody waits here.
   const manager = {
@@ -40,8 +46,9 @@ function serviceWith(rows: {
     logger: new Logger('test'),
     assertFormManager: jest.fn(async () => ({ id: 'f1' })),
     cancelSubmission,
+    readByOrderRef,
   });
-  return { service, query, cancelSubmission };
+  return { service, query, cancelSubmission, readByOrderRef };
 }
 
 describe('FormsService.deleteSubmission', () => {
@@ -91,6 +98,54 @@ describe('FormsService.deleteSubmission', () => {
     const err = await service.deleteSubmission('s1', 'manager', false).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ConflictException);
     expect((err as ConflictException).getResponse()).toMatchObject({ code: FORM_ANSWER_PAID });
+  });
+
+  // THE ORDER_REF GOES WITH THE ROW (review of #4272): read at Lydia before the delete.
+  const unnamed = { lydiaOrderRef: 'form:s1:0a1b2c3d', lydiaVendorToken: 'vendor' };
+
+  it('reads an unnamed request at Lydia before deleting, and deletes when it is dead', async () => {
+    const { service, readByOrderRef } = serviceWith({
+      deleted: [{ id: 's1' }],
+      after: null,
+      held: unnamed,
+      read: 'free',
+    });
+    await expect(service.deleteSubmission('s1', 'manager', false)).resolves.toBeUndefined();
+    expect(readByOrderRef).toHaveBeenCalledWith(
+      's1',
+      'form:s1:0a1b2c3d',
+      'vendor',
+      'manager delete'
+    );
+  });
+
+  it('refuses the delete, as a paid answer, when the unnamed request was paid', async () => {
+    const { service, query } = serviceWith({
+      deleted: [{ id: 's1' }],
+      after: null,
+      held: unnamed,
+      read: 'paid',
+    });
+    const err = await service.deleteSubmission('s1', 'manager', false).catch((e: unknown) => e);
+    expect((err as ConflictException).getResponse()).toMatchObject({ code: FORM_ANSWER_PAID });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['still open', { reason: 'open (code 0)' }],
+    ['unreadable', { reason: 'unreadable', unreadableCause: 'socket hang up' }],
+  ])('refuses the delete while the unnamed request is %s', async (_l, read) => {
+    const { service, query } = serviceWith({
+      deleted: [{ id: 's1' }],
+      after: null,
+      held: unnamed,
+      read,
+    });
+    const err = await service.deleteSubmission('s1', 'manager', false).catch((e: unknown) => e);
+    expect((err as ConflictException).getResponse()).toMatchObject({
+      code: PREVIOUS_PAYMENT_OPEN,
+    });
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('is a 404 when the answer went meanwhile', async () => {

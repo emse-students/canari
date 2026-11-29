@@ -40,6 +40,12 @@ export const PAYMENT_PRICE_CHANGED = 'PAYMENT_PRICE_CHANGED';
  */
 export const ISSUE_UNKNOWN_STUCK_TAG = '[ISSUE-UNKNOWN-STUCK]';
 
+/**
+ * The log tag of a read by order_ref that could not ASK Lydia at all (core or Lydia unreachable):
+ * a transient failure, never reported as a request stuck open.
+ */
+export const ISSUE_UNKNOWN_UNREADABLE_TAG = '[ISSUE-UNKNOWN-UNREADABLE]';
+
 /** The typed refusals of a resume that come from the row alone. */
 export type ResumeRowRefusal = typeof PAYMENT_IN_PROGRESS | typeof PAYMENT_NOT_RESUMABLE;
 

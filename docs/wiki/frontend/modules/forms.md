@@ -2951,19 +2951,22 @@ request is never cancelled here (the read names no request id), it dies within
 **The switch to cash reads it too.** `switchToCash` and the guest receipt's "Payer en direct" offer load
 the stored order_ref (`select: false` otherwise) and, on a row naming no request but holding one,
 read Lydia first (`settleIssueUnknown` / `readByOrderRef`): `free` switches, `paid` is recorded and
-answered `alreadyPaid`, anything else is `PREVIOUS_PAYMENT_OPEN` (the guest offer is simply not
-shown). A switch over a request that may be paid would double-charge the day a callback is lost.
+answered `alreadyPaid`, anything else is refused (`PREVIOUS_PAYMENT_OPEN` within the hold, `PREVIOUS_PAYMENT_UNVERIFIED` past it). A switch over a request that may be paid would double-charge the day a callback is lost.
 The age in the `[ISSUE-UNKNOWN-STUCK]` WARN is computed on the database clock.
 
 **A fresh submit reads the person's older rows first.** On a one-answer form, before a submit opens
 another payment (`settleOlderUnnamedRows`), EVERY older row of the same person naming no request but
-holding an order_ref (`pending` past its hold, `expired`, `cancelled`) is read at Lydia - one cannot
-hide another. A payment found made is recorded and the submit answered `alreadyPaid` (it wins over an
-open sibling); a row still open, unknown or unreadable refuses the submit with
-**`PREVIOUS_PAYMENT_UNVERIFIED`**; a row read dead has its order_ref and Business dropped (and an
-`issue-unknown` origin with them), conditionally on the row still holding THAT ref, so it is never
-read again. Only submit-time reads drop: a callback or a switch on a row still within its hold must
-not, since a read before the call lands finds nothing.
+holding an order_ref - `expired`, `cancelled`, or `pending` **past its hold, enforced in the query
+itself** (`PENDING_HOLD_CUTOFF_SQL`) - is read at Lydia: one cannot hide another. A row still LIVE
+(a double submit: the other press created it after this one read `previous`, its call possibly not
+landed yet) is never read nor dropped - a read then finds nothing and dropping its ref would lose the
+only way to find what that call may leave - and refuses with `PREVIOUS_PAYMENT_OPEN`. A payment found
+made is recorded and the submit answered `alreadyPaid` (it wins over an open sibling); a row still
+open, unknown or unreadable refuses with **`PREVIOUS_PAYMENT_UNVERIFIED`**; a row read dead has its
+order_ref, Business and `issue-unknown` origin dropped in ONE conditional statement, so it is never
+read again. The switch to cash drops the same way, but only past the hold; a resume clears them with
+the ids it clears. An unreadable read (core or Lydia unreachable) is ONE line,
+`[ISSUE-UNKNOWN-UNREADABLE]`, and is not reported as a request stuck open.
 
 **Blocking forever, and the way out.** Past its hold, a request that still cannot be verified is not
 a wait of "at most 30 minutes": the member is told, through `form_previous_payment_unverified`
@@ -2977,8 +2980,12 @@ moves a `pending` one past its hold) they check at Lydia and delete it, which en
 switch to cash reads a `pending` row still within its hold only for a payment made and says
 `PREVIOUS_PAYMENT_OPEN` (wait), never the stuck report. **Not covered by the submit-time read:**
 multi-answer forms and guests - only the confirm callback reports a payment found there. The guest
-receipt page POLLS `cashSwitchOffered`, so for a row holding an order_ref the offer is simply not
-shown and Lydia is not asked there; the switch route reads it.
+receipt page POLLS `cashSwitchOffered`, so Lydia is never asked there: a row holding an order_ref is
+offered once PAST its hold (not while still being issued) and the switch route reads it once - dead,
+it is dropped and the guest pays in person; open or unknown, it refuses. **A manager deleting an
+`expired`/`cancelled` row reads its order_ref first** (`deleteSubmission`): paid is recorded and the
+delete refused as a paid answer (`FORM_ANSWER_PAID`), open or unreadable refuses with
+`PREVIOUS_PAYMENT_OPEN`.
 
 **The confirm callback finds a payment the member never resumes.** On a row naming no request, in a
 status the confirmation settles, `confirmPaymentFromCallback` reads the stored order_ref the same way
