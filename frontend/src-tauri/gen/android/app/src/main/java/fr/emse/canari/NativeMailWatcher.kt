@@ -19,6 +19,7 @@ import fr.emse.canari.mail.NativeNoticeTexts
 import fr.emse.canari.mail.NativeRunEnd
 import fr.emse.canari.mail.NativeStopped
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.forgetTellsService
 import fr.emse.canari.mail.mailSummaryOf
 import fr.emse.canari.mail.nativeNoticeOf
 import fr.emse.canari.mail.soapEnvelope
@@ -208,7 +209,7 @@ object NativeMailWatcher {
         val app = context.applicationContext
         MailWatchVault.order.forgetSent()
         MailWatchVault.ops.execute {
-            MailWatchVault.erase(app, userId, alsoCursor = false, seen = null)
+            val erased = MailWatchVault.erase(app, userId, alsoCursor = false, seen = null) ?: 0
             val watch = lock.withLock { watchRun }
             fun concerned(run: Run): Boolean {
                 val account = run.account
@@ -223,14 +224,22 @@ object NativeMailWatcher {
                 Log.i(TAG, "forget: the native run watches another account - left running")
                 return@execute
             }
-            unregisterNetwork(app)
-            try {
-                app.startService(MailWatchService.intentFor(app, MailWatchCommand.Forgotten))
-            } catch (e: IllegalStateException) {
-                // A process with no foreground may not start a service; then none holds a watch either.
-                Log.i(TAG, "forget: the service was not told (${e.javaClass.simpleName}) - none runs")
+            val stopped = stopWatch != null
+            if (erased == 0 && !stopped) {
+                // The mail-off forget of every launch, with nothing armed: no news (re-review P2).
+                Log.d(TAG, "forget: nothing sealed and no native run - nothing to do")
+                return@execute
             }
-            Log.i(TAG, "forgotten: copy erased, native run stopped")
+            unregisterNetwork(app)
+            if (forgetTellsService(erased, stopped, MailWatchService.running)) {
+                try {
+                    app.startService(MailWatchService.intentFor(app, MailWatchCommand.Forgotten))
+                } catch (e: IllegalStateException) {
+                    // A process with no foreground may not start a service; then none holds a watch either.
+                    Log.i(TAG, "forget: the service was not told (${e.javaClass.simpleName}) - none runs")
+                }
+            }
+            Log.i(TAG, "forgotten: $erased copy file(s) erased, native run stopped: $stopped") // log-safe: a count and a boolean
         }
     }
 

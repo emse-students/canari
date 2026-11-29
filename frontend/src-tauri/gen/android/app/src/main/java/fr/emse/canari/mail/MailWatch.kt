@@ -238,3 +238,14 @@ fun mailBridgeOrigins(debug: Boolean, devHost: String?): Set<String> {
     if (host.isNotEmpty() && host.none { it == '/' || it == ':' || it.isWhitespace() }) origins += "http://$host:1420"
     return origins
 }
+
+/**
+ * Whether a done forget tells the service ([MailWatchCommand.Forgotten]) - re-review of #4213, P2.
+ * With the mail off the page forgets every copy at EVERY launch, and production has the mail off
+ * by default: a forget that erased nothing and stopped nothing is no news, and a service that is not
+ * running holds no watch to leave - starting it would only log its own start and stop for nothing.
+ * [erased] the copy files removed, [stopped] a native run stopped, [serviceRunning] the service's mode
+ * is not OFF.
+ */
+fun forgetTellsService(erased: Int, stopped: Boolean, serviceRunning: Boolean): Boolean =
+    (erased > 0 || stopped) && serviceRunning

@@ -10,8 +10,14 @@ import { flushSync } from 'svelte';
  */
 
 const bridge = vi.hoisted(() => ({
-  forget: vi.fn((..._args: unknown[]) => true),
-  page: vi.fn(),
+  order: [] as string[],
+  forget: vi.fn((..._args: unknown[]) => {
+    bridge.order.push('forget');
+    return true;
+  }),
+  page: vi.fn(() => {
+    bridge.order.push('page');
+  }),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('$lib/mobile/androidMailWatch', () => ({
@@ -27,6 +33,7 @@ vi.mock('$lib/mobile/androidMailWatch', () => ({
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   serverMailMode: () => 'off',
   serverMailModeKnown: () => true,
+  isVersionVerdictSettled: () => true,
 }));
 vi.mock('$lib/utils/appForeground', () => ({
   onAppScreenChange: () => () => {},
@@ -55,5 +62,7 @@ describe('the server turns the mail off, with no mail client built (Android)', (
     expect(bridge.forget).toHaveBeenCalledTimes(1);
     // The facts are settled (the mail is off): no run will claim the watch, so `page` hands it on.
     expect(bridge.page).toHaveBeenCalledTimes(1);
+    // Re-review P3-1: the forget is sent BEFORE the watch is handed on, so native finds no copy.
+    expect(bridge.order).toEqual(['forget', 'page']);
   });
 });
