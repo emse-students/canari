@@ -6,6 +6,7 @@
 import { clearConversationControlRefusals } from './controlRefusals.svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { m } from '$lib/paraglide/messages';
+import { startVisibleStopwatch } from '$lib/utils/visibleClock';
 import { confirmEnding, recordRekey } from './endedConversations';
 import { recordConversationMove } from './conversationMoves';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
@@ -25,7 +26,11 @@ import { buildUserGroupSyncIndex } from './groupSyncEligibility';
 import { migrateFromLocalStorage } from '../migration';
 import type { IMlsService } from '$lib/mlsService';
 import type { Conversation, ConversationLifecycle, ConversationType } from '$lib/types';
-import { getUserDisplayNameSync, peekUserDisplayName } from '$lib/utils/users/displayName';
+import {
+  getUserDisplayNameSync,
+  peekUserDisplayName,
+  resolveUserDisplayName,
+} from '$lib/utils/users/displayName';
 import { foldForSearch } from '$lib/utils/textFold';
 import { unnamedGroupLabelOf } from './groupTreeMembers';
 import { nameRankFields, type NameRank } from './groupName';
@@ -133,17 +138,50 @@ export function selfConversationTitle(ownName: string, userId: string): string {
   // The RAW name only: a caller's reactive read may still be empty on its first frame, and the
   // title must never be built from a title (a doubled suffix) or from nothing (" (Notes)").
   const name = ownName.trim() || getUserDisplayNameSync(userId);
-  if (name === m.user_unknown_label() && !selfTitleWithoutNameLogged) {
-    selfTitleWithoutNameLogged = true;
-    console.warn(
-      `[SELF] "Mes notes" titled without a real own name (${userId ? 'profile not resolved yet' : 'no user id'}): it reads "${name} (Notes)" until the name resolves`
-    );
+  if (name === m.user_unknown_label() && !selfTitleWithoutNameAsked) {
+    selfTitleWithoutNameAsked = true;
+    warnIfOwnNameIsMissing(userId);
   }
   return m.conversation_self_named({ name });
 }
 
-/** One warning per session is the signal; a line per row per frame would be the noise. */
-let selfTitleWithoutNameLogged = false;
+/** Asked once per session: the question has one answer, and a line per row per frame would be noise. */
+let selfTitleWithoutNameAsked = false;
+
+/** Test seam: the next title drawn without a name asks again. */
+export function resetSelfTitleNameAskForTests(): void {
+  selfTitleWithoutNameAsked = false;
+}
+
+/**
+ * Says so when "Mes notes" really HAS no own name to carry - waiting for the FACT, never for a draw.
+ *
+ * A title drawn before the own profile is in the name cache is the ordinary first frame of a load:
+ * the lookup is already out and the reactive caller repaints when it lands. Warning at that draw
+ * accused a normal loading moment (owner web log `1.8.3`, two W lines, each followed by the name
+ * resolving). What IS a defect is the answer: no user id at all, or a profile that resolved and
+ * still names nobody. So the lookup is awaited and only those are said; a lookup that got no answer
+ * is said by the name resolver itself, once, as the link it is.
+ */
+function warnIfOwnNameIsMissing(userId: string): void {
+  if (!userId) {
+    console.warn('[SELF] "Mes notes" titled without a real own name: no user id');
+    return;
+  }
+  void resolveUserDisplayName(userId).then(
+    (resolved) => {
+      // `null` is "could not find out", which the resolver has already said where it failed.
+      if (resolved === m.user_unknown_label()) {
+        console.warn(
+          '[SELF] "Mes notes" titled without a real own name: the own profile answered with none'
+        );
+      }
+    },
+    (e: unknown) => {
+      console.warn(`[SELF] the own name for "Mes notes" could not be resolved: ${String(e)}`);
+    }
+  );
+}
 
 /**
  * Whether a search `query` is one of the words "Mes notes" has always answered to ("notes", "mes
@@ -751,7 +789,11 @@ export function resolveConversationListPresentation(
   if (input.conversationType === 'self') {
     return {
       conversationType: 'self',
-      contactId: input.id,
+      // THE ACCOUNT ITSELF, never the group id: a consumer draws this id as a USER (the row's
+      // avatar), and the group id asked the profile service for a user that does not exist - one
+      // `[DISPLAYNAME] no such user` per load (owner web log `1.8.3`, 55bf2f2e). The sidebar and
+      // the pickers already draw "Mes notes" with the reader's own avatar.
+      contactId: userId,
       displayName: selfConversationTitle('', userId),
       displayNameResolved: true,
     };
@@ -1424,6 +1466,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
   // replay waits for this pull at its barrier (see `notifyConversationRowsSeeded`).
   ctx.log(`[RESTORE] ${ctx.conversations.size} conversation row(s) seeded - history follows`);
   ctx.mlsService.notifyConversationRowsSeeded();
+  // HOW LONG THE HISTORY TAKES, said where it ends (the census): nothing said it, and the owner's web
+  // log `1.8.3` had it only as the gap between two lines - 17 to 112 s after a load
+  // (docs/wiki/backlog.d/the-leading-tab-s-history-replay-takes-17-112-s-after-a-load.md).
+  const historyWatch = startVisibleStopwatch();
 
   // Phase 2 - decrypt stored messages + replay remote history.
   // Serialised (not parallel) because replayConversationHistory calls the shared
@@ -1723,7 +1769,9 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       ctx.log(
         `[RESTORE] unread census: ${census.seeded} conversation(s) counted from the upgrade's local read seed, ` +
           `${census.withBadge} with a badge, ${census.total} unread in all, ` +
-          `${census.inactive} removed or pending (they take no mark)`
+          `${census.inactive} removed or pending (they take no mark) - the history replay of ` +
+          `${published.size} conversation(s) took ${Math.round(historyWatch.visibleMs())} ms on screen` +
+          `, ${Math.round(historyWatch.hiddenMs())} ms hidden`
       );
       // Nothing to commit is said as `undefined`, so the helper owes no checkpoint for it.
       return pendingCommits.length > 0 ? pendingCommits : undefined;
