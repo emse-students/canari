@@ -23,11 +23,11 @@ sealed interface MailWatchCommand {
     /** The page's watch stopped (the switch off, a sign-out, D8, `mail_mode` off). */
     data class Stop(val reason: String) : MailWatchCommand
 
-    /** The page is gone (the activity destroyed): nothing watches any more. */
+    /**
+     * The page is gone - the activity destroyed, or the task swiped away from Recents (it arrives as
+     * `onTaskRemoved`, which logs which): nothing watches any more.
+     */
     data object PageGone : MailWatchCommand
-
-    /** The user swiped the app away: the page goes with the task. */
-    data object TaskRemoved : MailWatchCommand
 }
 
 /** What the service does about a command. */
@@ -53,9 +53,14 @@ fun decideMailWatch(running: Boolean, command: MailWatchCommand): MailWatchEffec
         if (running) MailWatchEffect.Leave(command.reason) else MailWatchEffect.Ignore("stop with no watch held (${command.reason})")
     MailWatchCommand.PageGone ->
         if (running) MailWatchEffect.Leave("the page is gone") else MailWatchEffect.Ignore("page gone with no watch held")
-    MailWatchCommand.TaskRemoved ->
-        if (running) MailWatchEffect.Leave("the task was removed from Recents") else MailWatchEffect.Ignore("task removed with no watch held")
 }
+
+/**
+ * Whether a stop must reach the service: only when it holds the foreground, or a start it has not
+ * read yet is queued (a stop dropped then would leave that start holding a foreground nobody runs).
+ * Otherwise the stop is answered in process - no service started at every launch for nothing.
+ */
+fun stopReachesService(running: Boolean, startsQueued: Int): Boolean = running || startsQueued > 0
 
 /** The tag every new-mail notification is posted under: its id is the message's, in its own space. */
 const val MAIL_NOTIFICATION_TAG = "canari_mail"
@@ -100,6 +105,9 @@ const val MAIL_SUMMARY_TAG = "canari_mail_summary"
 
 /** The tag of the shade's group summary that bundles the single notices (Android draws it as a stack). */
 const val MAIL_GROUP_SUMMARY_TAG = "canari_mail_group"
+
+/** Every tag a mail notice is posted under: what a Canari sign-out takes down (`clearAccountNotifications`). */
+val MAIL_NOTICE_TAGS: Set<String> = setOf(MAIL_NOTIFICATION_TAG, MAIL_SUMMARY_TAG, MAIL_GROUP_SUMMARY_TAG)
 
 /** The summary of [count] new mails: it opens the inbox. */
 data class MailSummary(val count: Int, val title: String, val body: String, val publicTitle: String, val link: String)

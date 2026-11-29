@@ -72,8 +72,11 @@ pub(crate) fn read_cursor(dir: &Path, user_id: &str) -> Result<Option<String>, S
 }
 
 /// Writes the cursor text of `user_id` ATOMICALLY (a sibling file renamed over it): a process killed
-/// mid-write leaves the old cursor or the new one, never half of one.
+/// mid-write leaves the old cursor or the new one, never half of one. The temp file's bytes are
+/// synced BEFORE the rename (a power loss after it must not expose a renamed but empty file), and on
+/// unix the directory after it (the rename itself is durable only once its directory entry is).
 pub(crate) fn write_cursor(dir: &Path, user_id: &str, value: &str) -> Result<(), String> {
+    use std::io::Write as _;
     if value.len() > MAX_CURSOR_LEN {
         return Err(format!("a cursor of {} bytes", value.len()));
     }
@@ -81,8 +84,27 @@ pub(crate) fn write_cursor(dir: &Path, user_id: &str, value: &str) -> Result<(),
     let parent = path.parent().ok_or("no parent")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, value.as_bytes()).map_err(|e| format!("write cursor: {e}"))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("rename cursor: {e}"))
+    let mut file = std::fs::File::create(&tmp).map_err(|e| format!("create cursor: {e}"))?;
+    file.write_all(value.as_bytes())
+        .map_err(|e| format!("write cursor: {e}"))?;
+    file.sync_all().map_err(|e| format!("sync cursor: {e}"))?;
+    drop(file);
+    std::fs::rename(&tmp, &path).map_err(|e| format!("rename cursor: {e}"))?;
+    sync_dir(parent)
+}
+
+/// Makes a rename in `dir` durable: on unix the directory is opened and synced; elsewhere (Windows
+/// cannot open a directory as a file) the rename is the platform's own guarantee.
+fn sync_dir(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        std::fs::File::open(dir)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| format!("sync cursor dir: {e}"))?;
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
 }
 
 /// Erases everything the watcher keeps natively for `user_id` (its cursor). Idempotent.

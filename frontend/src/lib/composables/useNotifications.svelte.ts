@@ -135,9 +135,13 @@ export function useNotifications() {
   /**
    * Notification id -> what a tap opens, for a page notification that is not a conversation's (a new
    * school mail, mail lot 4). Routed by the SAME listener as the table above, so neither answers
-   * "not ours" for the other's taps. One entry per mail notified, overwritten by a repost.
+   * "not ours" for the other's taps. One entry per mail notified, overwritten by a repost; emptied
+   * when the mail client ends (a Canari sign-out, an account switch - {@link forgetNotificationTaps}),
+   * so a tap never opens the previous account's Mail tab. A plain Map: only the tap listener reads
+   * it, never a template.
    */
-  const notifOpensById = new SvelteMap<number, () => void>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read by the tap listener only, never rendered
+  const notifOpensById = new Map<number, () => void>();
   let notifTapListenerArmed = false;
   let notifIdentityMissingAnnounced = false;
 
@@ -1025,6 +1029,16 @@ export function useNotifications() {
   }
 
   /**
+   * Forgets what a tap on a page notification that is not a conversation's would open: the mail
+   * client ended, and its notices must not open the next account's Mail tab.
+   */
+  function forgetNotificationTaps(): void {
+    if (notifOpensById.size)
+      Log.d('NOTIF', `${notifOpensById.size} page notification tap(s) forgotten`);
+    notifOpensById.clear();
+  }
+
+  /**
    * Raises a NEW SCHOOL MAIL's banner on the web and a Tauri desktop or iPhone (mail lot 4) - here,
    * because this composable is the ONE builder those engines have (`singleBuilder.test.ts`); Android
    * posts it natively (`MailWatchBridge.kt`). A tap runs `open`: through the one tap listener on
@@ -1068,7 +1082,7 @@ export function useNotifications() {
 
   return {
     sendMailNotification,
-    routeNotificationTapTo,
+    forgetNotificationTaps,
     playNotificationTone,
     playSendTone,
     playReceiveTone,

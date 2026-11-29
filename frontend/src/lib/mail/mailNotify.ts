@@ -99,6 +99,22 @@ function mailSummaryNotice(count: number): MailNotice {
   };
 }
 
+/**
+ * Forgets what a tap on this document's mail notices opens (web, desktop, iOS: the page's own
+ * notices), when the mail client ends - a Canari sign-out or an account switch - so a notice of the
+ * account that left never opens the next one's Mail tab. Android's are native, taken down by its
+ * sign-out (`clearAccountNotifications`). Never throws.
+ */
+export async function forgetMailNoticeTaps(): Promise<void> {
+  if (isAndroidTauriRuntime()) return;
+  try {
+    const { globalNotifs } = await import('$lib/stores/globalChatSingleton.svelte');
+    globalNotifs.forgetNotificationTaps();
+  } catch (err) {
+    Log.w('MAIL-WATCH', `ERROR: the mail notices' taps were not forgotten (${String(err)})`);
+  }
+}
+
 /** Posts the notifications of one read. Never throws: each failure is logged on its own. */
 export async function postMailNotices(fresh: readonly NewMail[]): Promise<void> {
   const notices = fresh.map(mailNotice).filter((n): n is MailNotice => n !== null);

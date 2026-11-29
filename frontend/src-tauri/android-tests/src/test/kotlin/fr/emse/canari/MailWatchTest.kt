@@ -6,6 +6,11 @@ import fr.emse.canari.mail.MailWatchCommand
 import fr.emse.canari.mail.MailWatchEffect
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.decideMailWatch
+import fr.emse.canari.mail.stopReachesService
+import fr.emse.canari.mail.MAIL_NOTICE_TAGS
+import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
+import fr.emse.canari.mail.MAIL_SUMMARY_TAG
+import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_TAG
 import fr.emse.canari.mail.MailBridgeOp
 import fr.emse.canari.mail.mailBridgeMessageAccepted
 import fr.emse.canari.mail.mailNoticeOf
@@ -28,17 +33,27 @@ class MailWatchTest {
     }
 
     @Test
-    fun `the switch off, the page gone or the task removed all leave`() {
+    fun `the switch off or the page gone both leave`() {
         assertTrue(decideMailWatch(true, MailWatchCommand.Stop("switch off")) is MailWatchEffect.Leave)
         assertTrue(decideMailWatch(true, MailWatchCommand.PageGone) is MailWatchEffect.Leave)
-        assertTrue(decideMailWatch(true, MailWatchCommand.TaskRemoved) is MailWatchEffect.Leave)
+    }
+
+    @Test
+    fun `a stop reaches the service only when a watch is held or a start is queued`() {
+        assertTrue(!stopReachesService(running = false, startsQueued = 0))
+        assertTrue(stopReachesService(running = true, startsQueued = 0))
+        assertTrue(stopReachesService(running = false, startsQueued = 1))
+    }
+
+    @Test
+    fun `every mail notice tag is cleared at sign-out`() {
+        assertTrue(MAIL_NOTICE_TAGS.containsAll(listOf(MAIL_NOTIFICATION_TAG, MAIL_SUMMARY_TAG, MAIL_GROUP_SUMMARY_TAG)))
     }
 
     @Test
     fun `with no watch held every end is ignored`() {
         assertTrue(decideMailWatch(false, MailWatchCommand.Stop("switch off")) is MailWatchEffect.Ignore)
         assertTrue(decideMailWatch(false, MailWatchCommand.PageGone) is MailWatchEffect.Ignore)
-        assertTrue(decideMailWatch(false, MailWatchCommand.TaskRemoved) is MailWatchEffect.Ignore)
     }
 
     @Test

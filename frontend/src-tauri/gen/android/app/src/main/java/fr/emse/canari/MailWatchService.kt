@@ -60,6 +60,12 @@ class MailWatchService : Service() {
         @Volatile var running: Boolean = false
             private set
 
+        /**
+         * Starts sent ([MailWatchBridge]) and not yet read by [onStartCommand]: with [running], what
+         * [stopReachesService] reads to decide whether a stop must reach the service.
+         */
+        val startsQueued = java.util.concurrent.atomic.AtomicInteger(0)
+
         /** The intent carrying [command] - the ONE encoding of a command, read back by [commandFrom]. */
         fun intentFor(context: Context, command: MailWatchCommand): Intent {
             val intent = Intent(context, MailWatchService::class.java)
@@ -69,8 +75,6 @@ class MailWatchService : Service() {
                     .putExtra(EXTRA_TEXT, command.spec.text)
                 is MailWatchCommand.Stop -> intent.setAction(ACTION_STOP).putExtra(EXTRA_REASON, command.reason)
                 MailWatchCommand.PageGone -> intent.setAction(ACTION_PAGE_GONE)
-                // Never sent as an intent: it arrives as `onTaskRemoved`.
-                MailWatchCommand.TaskRemoved -> intent.setAction(ACTION_PAGE_GONE)
             }
             return intent
         }
@@ -109,6 +113,7 @@ class MailWatchService : Service() {
             if (!running) stopSelf(startId)
             return START_NOT_STICKY
         }
+        if (command is MailWatchCommand.Start) startsQueued.updateAndGet { maxOf(0, it - 1) }
         val effect = decideMailWatch(running, command)
         Log.i(TAG, "${command.javaClass.simpleName} -> ${effect.javaClass.simpleName}")
         when (effect) {
@@ -158,7 +163,8 @@ class MailWatchService : Service() {
     /** The user swiped the app away: the page - and so the watcher - went with the task. */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        val effect = decideMailWatch(running, MailWatchCommand.TaskRemoved)
+        Log.i(TAG, "the task was removed from Recents")
+        val effect = decideMailWatch(running, MailWatchCommand.PageGone)
         if (effect is MailWatchEffect.Leave) leave(effect.reason, startId = null)
     }
 

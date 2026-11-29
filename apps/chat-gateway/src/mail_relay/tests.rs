@@ -280,6 +280,28 @@ fn places_are_capped_per_account_then_per_process_and_given_back() {
 }
 
 #[test]
+fn the_process_cap_is_said_once_per_episode() {
+    let mut relay = relay_to("127.0.0.1:9", String::new());
+    relay.max_total = 2;
+    let relay = Arc::new(relay);
+    let now = Instant::now();
+    let a = relay.admit("a", now).unwrap();
+    let _b = relay.admit("b", now).unwrap();
+    assert_eq!(relay.admit("c", now).err(), Some(PlaceRefusal::Process));
+    assert_eq!(relay.admit("d", now).err(), Some(PlaceRefusal::Process));
+    // Two refusals counted: the next one is the third, not said.
+    assert_eq!(relay.refusals.hit(PROCESS_FULL), None);
+    drop(a);
+    drop(_b);
+    relay.admit("c", now).unwrap();
+    assert_eq!(
+        relay.refusals.hit(PROCESS_FULL),
+        Some(1),
+        "a place admitted with room to spare ends the episode"
+    );
+}
+
+#[test]
 fn new_connections_are_capped_per_account_over_a_rolling_minute() {
     let mut relay = relay_to("127.0.0.1:9", String::new());
     relay.max_new_per_window = 3;
