@@ -357,7 +357,7 @@ export const PREVIOUS_PAYMENT_OPEN = 'PREVIOUS_PAYMENT_OPEN';
  * wait of "at most 30 minutes" - the organisers are the way out. Mirrors social-service
  * `PREVIOUS_PAYMENT_UNVERIFIED`.
  */
-export const PREVIOUS_PAYMENT_UNVERIFIED = 'PREVIOUS_PAYMENT_UNVERIFIED';
+const PREVIOUS_PAYMENT_UNVERIFIED = 'PREVIOUS_PAYMENT_UNVERIFIED';
 
 /**
  * The body `code` of social-service's 409 when a payment resume finds the answer's payment already
