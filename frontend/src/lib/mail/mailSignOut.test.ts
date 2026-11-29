@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+
+const flag = vi.hoisted(() => ({ writeMailRefreshFlag: vi.fn(async () => {}) }));
+vi.mock('./mailWatchFlag', () => flag);
+
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { endMailOnSignOut, registerMailSignOut } from './mailSignOut';
 
@@ -80,5 +84,14 @@ describe('endMailOnSignOut', () => {
     expect(store.getItem(ACCOUNT_KEY.mailSealedPassword('user-1'))).toBeNull();
     expect(store.getItem(ACCOUNT_KEY.mailSealedPassword('user-2'))).toBe('other');
     unregister();
+  });
+
+  it('clears the iOS background-refresh flag at every Canari sign-out, client or none (review of #4212, P2-2)', async () => {
+    flag.writeMailRefreshFlag.mockClear();
+    await endMailOnSignOut('test', 'user-1', storeWithPassword('user-1'));
+    expect(flag.writeMailRefreshFlag).toHaveBeenCalledWith(
+      false,
+      expect.stringContaining('sign-out')
+    );
   });
 });

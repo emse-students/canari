@@ -10,6 +10,7 @@ import { classifyMailFailure } from './mailErrors';
 import { canariMailContext } from './mailContext';
 import { MailSession, type MailContext, type MailSoap } from './mailSession';
 import { registerMailSignOut } from './mailSignOut';
+import { forgetMailNoticeTaps } from './mailNotify';
 import { MailStore } from './mailStore.svelte';
 import { ZimbraSoapClient } from './soapClient';
 
@@ -122,6 +123,7 @@ async function endCurrent(
   current = null;
   unregister?.();
   unregister = null;
+  void forgetMailNoticeTaps();
   await client.end(reason, options);
 }
 
@@ -182,6 +184,12 @@ let watching = false;
 export function watchMailTab(): void {
   if (watching) return;
   watching = true;
+  // The new-mail notifications follow the same client (lot 4). Loaded apart: it imports this module.
+  void import('./mailWatch.svelte')
+    .then((watch) => watch.watchMailNotifications())
+    .catch((err: unknown) =>
+      Log.w('MAIL', `ERROR: the new-mail watch could not be loaded (${String(err)})`)
+    );
   $effect.root(() => {
     $effect(() => {
       const userId = currentUserId();

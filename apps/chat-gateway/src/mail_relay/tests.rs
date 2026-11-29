@@ -241,6 +241,24 @@ fn relay_to(upstream: &str, core: String) -> MailRelay {
 }
 
 #[test]
+fn the_per_account_cap_holds_two_clients_each_with_a_watcher_and_a_reconnect() {
+    // Mail lot 4: per client the screens' connection + the watcher's, and a reconnect of each.
+    let per_client = 2 + 2;
+    assert!(MAX_MAIL_CONNECTIONS_PER_ACCOUNT >= 2 * per_client);
+    let relay = Arc::new(relay_to("127.0.0.1:9", String::new()));
+    let now = Instant::now();
+    let held: Vec<_> = (0..MAX_MAIL_CONNECTIONS_PER_ACCOUNT)
+        .map(|_| relay.admit("a", now).expect("within the cap"))
+        .collect();
+    assert_eq!(held.len(), MAX_MAIL_CONNECTIONS_PER_ACCOUNT);
+    assert_eq!(
+        relay.admit("a", now).err(),
+        Some(PlaceRefusal::Account),
+        "and no further"
+    );
+}
+
+#[test]
 fn places_are_capped_per_account_then_per_process_and_given_back() {
     let mut relay = relay_to("127.0.0.1:9", String::new());
     relay.max_per_account = 2;
@@ -258,6 +276,28 @@ fn places_are_capped_per_account_then_per_process_and_given_back() {
     assert!(
         relay.admit("c", now).is_ok(),
         "a place given back is free again"
+    );
+}
+
+#[test]
+fn the_process_cap_is_said_once_per_episode() {
+    let mut relay = relay_to("127.0.0.1:9", String::new());
+    relay.max_total = 2;
+    let relay = Arc::new(relay);
+    let now = Instant::now();
+    let a = relay.admit("a", now).unwrap();
+    let _b = relay.admit("b", now).unwrap();
+    assert_eq!(relay.admit("c", now).err(), Some(PlaceRefusal::Process));
+    assert_eq!(relay.admit("d", now).err(), Some(PlaceRefusal::Process));
+    // Two refusals counted: the next one is the third, not said.
+    assert_eq!(relay.refusals.hit(PROCESS_FULL), None);
+    drop(a);
+    drop(_b);
+    relay.admit("c", now).unwrap();
+    assert_eq!(
+        relay.refusals.hit(PROCESS_FULL),
+        Some(1),
+        "a place admitted with room to spare ends the episode"
     );
 }
 
