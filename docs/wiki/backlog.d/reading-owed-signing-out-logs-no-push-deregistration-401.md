@@ -1,0 +1,5 @@
+## Reading owed - signing out logs no push deregistration 401
+
+target: 1.8.4
+
+Built 2026-11-29: the client no longer sends `DELETE /api/mls/push/unregister/:deviceId` at a sign-out; the revocation ends the device's push rows on the server ([sessions](../sessions.md)). The reading: sign out on the iPhone 12, the Mi 9T and the web, each more than 15 minutes after its sign-in, and read `[Push] FCM token deregistration refused` in none of the three logs. Then, from another account's point of view, the signed-out device's `push_token` row is gone from dev within the outbox's drain interval.
