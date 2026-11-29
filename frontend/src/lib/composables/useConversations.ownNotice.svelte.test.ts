@@ -48,7 +48,7 @@ function setup() {
     lifecycle: 'active',
     conversationType: 'group',
   } as unknown as Conversation);
-  convs.selectConversation(GROUP_ID);
+  convs.selectConversation(GROUP_ID, 'tap');
   const mls = createMlsServiceStub();
   // The server accepts each send 40 ms after this clock: a rename bounds its own frame's server time
   // by the sentAt it signed (`renameGroupAndBroadcast`), so a fixed 2023 answer would refuse it.

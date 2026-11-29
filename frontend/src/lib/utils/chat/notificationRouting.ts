@@ -118,6 +118,6 @@ export function landingAfterRefresh(input: {
 export async function openInvitedChannel(channelId: string): Promise<void> {
   if (!channelId) return;
   const channelConversationId = `channel_${channelId}`;
-  notifNav.navigate(channelConversationId);
+  notifNav.navigate(channelConversationId, 'tap');
   await goto(resolve(chatDeepLinkRoute(channelConversationId)));
 }

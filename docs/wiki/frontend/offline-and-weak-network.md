@@ -919,6 +919,56 @@ Pinned by `outbox.test.ts` ("outbox uploads run OUTSIDE the lane", WP-OFF-9): a 
 
 Tests: `transportFailure.test.ts`, `fetchRouting.test.ts` (the bare string from the override), `salonSendGate.test.ts` (`unreachable` keeps waiting), `useChannelWorkspaces.svelte.test.ts` (the plugin's failure is retried; a listing that reached nobody holds sends and the reconnect releases them; a reconnect during a listing is owed; an answered failure still refuses; a persistently failing listing stops after one reconnect retry; a reconnect during the listing's own request is owed nothing), `TauriMlsService.conformedFetch.test.ts` (the delivery client's fetch is conformed), `reconnectListingWiring.test.ts` (source guard on the `onReconnect` wiring). **Owed:** the Mi 9T re-reading of the offline-start sequence.
 
+### A request the page cancelled by leaving is not a transport failure (2026-11-28)
+
+**Measured** (owner's web log, `1.8.3`, Firefox, 2026-11-28 21:03:12): 70 ms after "Leader promoted -
+reloading", the tab's own requests in flight came back as `TypeError: NetworkError when attempting to
+fetch resource.` - the contract's transport shape - and the tab said `[CONNECTIVITY] server
+unreachable`, plus W lines from `[DISPLAYNAME]`, `[followState]`, `[FORMS]` and an E from `[POSTS]`.
+The server had answered every request around them. Firefox cancels a document's requests as soon as a
+navigation starts, with the same rejection a dead link gives.
+
+**Fix, at the throw, from a fact** (`utils/pageUnload.ts`): the page hears `beforeunload` before the
+navigation cancels anything. From that event, `conformNativeFetch` - the one wrapper every web
+`fetch` goes through - does not type a `TypeError` rejection as a `TransportFailureError`: the
+rejection is HELD (`heldWhileLeaving`, one `[PAGE]` debug line per hold), because a leaving document
+has no reader for it, and the connectivity store never sees it.
+
+**A `beforeunload` is not a departure, and nothing it carries says which** (reviews of #4223).
+`navigation/unsavedChanges.ts` cancels one through SvelteKit's `nav.cancel`, the map and space editors
+prompt, a `mailto:` or `tel:` link fires it without leaving, and a navigation can be abandoned (the
+stop button, a `204`, a download, an external protocol). Two proofs a first version read were wrong
+and were dropped: a PREVENTED event (a prompt the member answers "Leave" still leaves with
+`defaultPrevented` set, and an engine with no sticky user activation skips the prompt and leaves), and
+an ANSWER to a request started after the event (the old document keeps running, and booting, until the
+new one commits, so its requests are answered during a real navigation). So the model is three
+states, each moved only by an event:
+
+| Event | State | What a cut request does |
+| --- | --- | --- |
+| `beforeunload` | maybe leaving | held, one `[PAGE]` debug line |
+| `pagehide`, not `persisted`, from maybe leaving only | left | stays held: settling it would run every caller's error branch in a dying document, the very noise this removes. A `pagehide` no `beforeunload` announced moves nothing (one `[PAGE]` debug line) |
+| a pointer or a key (capture phase), `visibilitychange` to visible | stayed | each held rejection settles as the caller's `TransportFailureError` - it really got no answer |
+| `pageshow` with `persisted` (the bfcache) | stayed | each settles as `PageUnloadAbortError`, which `isTransportFailure` does not read |
+| `pageshow` without `persisted` | stayed | each settles as the caller's `TransportFailureError`: any `pageshow` proves the document alive, so no state is one nothing can leave |
+
+Nothing about the rejection's text is read, and nothing here runs on a clock.
+
+**The bound** (review of #4223, P3-3): a navigation abandoned without a `pagehide` holds its cut
+requests until the member next acts on the page or shows it again. What can sit behind such a hold,
+and why it is accepted: a single-flight token refresh (every `getToken` caller waits on it) and a
+serialized MLS step (the per-group scheduler waits on its delivery fetch). An abandoned navigation is
+almost always the member's own gesture on a visible page (a link to a download, the stop button), so
+their next pointer or key - the first thing they do to the page - lifts it; in a hidden tab the
+browser throttles everything anyway and showing the tab lifts it. A visible page left untouched after
+the stop button can trip `[QUEUE] STUCK` on the on-screen clock: that alarm is then TRUE (the queue
+waits), and it names the cause in the `[PAGE]` hold line beside it. A timer that settled the hold
+would trade this for a clock whose wrong guess is a false `server unreachable`, which is what this
+section exists to remove. Tests: `pageUnload.test.ts` (prevented then left: held; answered during a
+real navigation: held; input, visibility and bfcache lift it). The leader election reads the same
+event as final:
+[its own entry](../backlog.d/p1-the-tab-leader-lets-go-of-the-lead-on-a-beforeunload-that-may-be-cancelled.md).
+
 ## 15. An offline cold start sends nothing it knows will fail (2026-10-15)
 
 **Measured on the Mi 9T, `v1.2.9-alpha.1`, airplane mode** ([device-verification](../device-verification.md), PR #1917; console in `<harness-dir>/a1-bench/r1015-a129/cons-feed.ndjson`): **70 warning/error lines in the first 6 s.** Grouped by emitter, each family and what was done:

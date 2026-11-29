@@ -22,3 +22,18 @@ messages in a community salon on desktop Chrome, and three more under mobile emu
 touch, after a reload) before going back to the list, the console kept with stack traces: no
 `derived_inert`, no other warning or error. The Pixel's lines came from the Android WebView, so
 the next reading is on the Mi 9T, at `alpha.2`.
+
+**Seen again on the web, and it is NOT the teardown race (owner web log `1.8.3`, Firefox,
+2026-11-27).** Seven `derived_inert` lines, in pairs, each on OPENING a view: a conversation
+(13:08:47, after its stored page was drawn; 15:23:26, "Mes notes"), a profile (14:28:55, with its
+parrainage and follow-status reads) and once after a read mark (16:18:44). Svelte 5.59.1 says it in
+`execute_derived` (`reactivity/deriveds.js`) only when `is_destroying_effect` is FALSE and the
+derived's parent effect is `DESTROYED` or `INERT` - so it is not a read inside a teardown, which the
+[architecture](../frontend/architecture.md) pattern (a teardown reads only locals) closes and which
+Svelte does not warn about. It is a derived owned by a block that is going out (`INERT`: an outro
+transition still running) or gone, read from OUTSIDE that block afterwards - an async continuation, a
+callback or a parent reading a child's derived. The in-app log keeps no stack, so the component is
+not named. **Owed:** one reading in a browser with the console's stack (open a conversation, then a
+profile, on a build with the dev warnings), then the fix where it reads - most likely a value
+captured before an `await` and read after the block it belongs to has gone.
+
