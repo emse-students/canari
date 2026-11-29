@@ -384,6 +384,43 @@ export async function eraseCursorOnceStopped(
   Log.i('MAIL-WATCH', 'switched off - the cursor is erased');
 }
 
+/**
+ * THE ORDER OF A SWITCH-OFF'S CURSOR ERASE AND THE NEXT RUN (review of #4212, P3-8): the switch
+ * turned off then on again before the erase settled would start a run whose baseline the erase then
+ * removes. So the erase is tracked per account until it settles, and a run of that account starts
+ * AFTER it - or never, when it was stopped meanwhile. Per document, owned by the controller.
+ */
+export class CursorEraseOrder {
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read by the controller only, never rendered
+  private readonly pending = new Map<string, Promise<void>>();
+
+  /** Tracks `erase` (which never rejects) of `userId`'s cursor until it settles. */
+  track(userId: string, erase: Promise<void>): void {
+    this.pending.set(userId, erase);
+    void erase.then(() => {
+      // A newer erase of the same account replaced this one: it is the newer one that is waited on.
+      if (this.pending.get(userId) === erase) this.pending.delete(userId);
+    });
+  }
+
+  /** Calls `start` once no erase of `userId` is pending, unless `signal` aborted by then. */
+  startAfter(userId: string, signal: AbortSignal, start: () => void): void {
+    const erase = this.pending.get(userId);
+    if (!erase) {
+      start();
+      return;
+    }
+    Log.d('MAIL-WATCH', 'the run starts once the cursor erase of the switch-off has settled');
+    void erase.then(() => {
+      if (signal.aborted) {
+        Log.d('MAIL-WATCH', 'the run stopped while the cursor erase settled - not started');
+        return;
+      }
+      start();
+    });
+  }
+}
+
 let watching = false;
 
 /**
@@ -399,12 +436,8 @@ export function watchMailNotifications(): void {
   let endedBy: { client: MailClient; key: string } | null = null;
   let serviceHeld = false;
   let serviceRefusedOffScreen = false;
-  /**
-   * The cursor erase a switch-off started, per account, until it settled: a run turned on again
-   * meanwhile starts AFTER it, so the erase can never remove the new run's baseline (review P3-8).
-   */
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read by the controller only, never rendered
-  const erasing = new Map<string, Promise<void>>();
+  /** A run turned on again starts after the switch-off's cursor erase (review P3-8). */
+  const eraseOrder = new CursorEraseOrder();
   let lastState: { client: MailClient; kind: MailSessionState['kind'] } | null = null;
   let lastWanted: { client: MailClient; wanted: boolean } | null = null;
   let lastFacts: WatchFacts | null = null;
@@ -458,15 +491,7 @@ export function watchMailNotifications(): void {
       const lock = new AbortController();
       const { userId } = facts.client;
       running = { client: facts.client, watcher, lock };
-      const erase = erasing.get(userId);
-      if (erase) {
-        Log.d('MAIL-WATCH', 'the run starts once the cursor erase of the switch-off has settled');
-        void erase.then(() => {
-          if (!lock.signal.aborted) runExclusive(userId, watcher, lock.signal);
-        });
-      } else {
-        runExclusive(userId, watcher, lock.signal);
-      }
+      eraseOrder.startAfter(userId, lock.signal, () => runExclusive(userId, watcher, lock.signal));
     }
     holdService(running !== null);
 
@@ -483,10 +508,7 @@ export function watchMailNotifications(): void {
             `ERROR: the cursor was not erased at the switch-off (${String(err)})`
           );
         });
-        erasing.set(userId, erase);
-        void erase.then(() => {
-          if (erasing.get(userId) === erase) erasing.delete(userId);
-        });
+        eraseOrder.track(userId, erase);
       }
     }
 
@@ -544,7 +566,15 @@ export function watchMailNotifications(): void {
 
   // iOS: the waiting loop runs on screen only (see WatchFacts.loopAllowed) - told by the event.
   let appOnScreen = $state(isAppOnScreen());
-  if (isIosTauriRuntime()) onAppScreenChange((onScreen) => (appOnScreen = onScreen));
+  if (isIosTauriRuntime()) {
+    // What a launch reports - read on a COLD background launch by the system (device-verification
+    // MAIL-N 3.5): `hidden` there keeps the loop off and lets only the one check run.
+    Log.i(
+      'MAIL-WATCH',
+      `iOS start: on screen ${appOnScreen}, visibilityState ${typeof document === 'undefined' ? 'none' : document.visibilityState}`
+    );
+    onAppScreenChange((onScreen) => (appOnScreen = onScreen));
+  }
 
   $effect.root(() => {
     $effect(() => {

@@ -46,6 +46,7 @@ import {
   nativeWatchPersists,
   backgroundRefresh,
   backgroundRefreshWanted,
+  CursorEraseOrder,
   eraseCursorOnceStopped,
   mailAlertWanted,
   mailTabOnScreen,
@@ -378,5 +379,72 @@ describe('alertLeaveCause (mail lot 5)', () => {
     expect(alertLeaveCause({ kind: 'signed_out' }, false, false)).toBeNull();
     expect(alertLeaveCause({ kind: 'unavailable', account: null }, true, true)).toBeNull();
     expect(alertLeaveCause({ kind: 'ready', account, remembered: true }, false, true)).toBeNull();
+  });
+});
+
+describe('CursorEraseOrder (review P3-8: off then on at once)', () => {
+  function deferred() {
+    let settle!: () => void;
+    const promise = new Promise<void>((resolve) => (settle = resolve));
+    return { promise, settle };
+  }
+
+  it('starts at once when no erase is pending', () => {
+    const order = new CursorEraseOrder();
+    const start = vi.fn();
+    order.startAfter('u1', new AbortController().signal, start);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the new run only AFTER the pending erase of the same account settled', async () => {
+    const order = new CursorEraseOrder();
+    const erase = deferred();
+    const steps: string[] = [];
+    order.track(
+      'u1',
+      erase.promise.then(() => void steps.push('erased'))
+    );
+    order.startAfter('u1', new AbortController().signal, () => steps.push('run'));
+    // Another account is not held by u1's erase.
+    order.startAfter('u2', new AbortController().signal, () => steps.push('run u2'));
+    await Promise.resolve();
+    expect(steps).toEqual(['run u2']);
+    erase.settle();
+    await vi.waitFor(() => expect(steps).toEqual(['run u2', 'erased', 'run']));
+  });
+
+  it('never starts a run stopped while the erase settled', async () => {
+    const order = new CursorEraseOrder();
+    const erase = deferred();
+    order.track('u1', erase.promise);
+    const lock = new AbortController();
+    const start = vi.fn();
+    order.startAfter('u1', lock.signal, start);
+    lock.abort();
+    erase.settle();
+    await erase.promise;
+    await Promise.resolve();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('waits on the NEWER erase when a second switch-off replaced the first', async () => {
+    const order = new CursorEraseOrder();
+    const first = deferred();
+    const second = deferred();
+    order.track('u1', first.promise);
+    order.track('u1', second.promise);
+    first.settle();
+    await first.promise;
+    await Promise.resolve();
+    const start = vi.fn();
+    order.startAfter('u1', new AbortController().signal, start);
+    await Promise.resolve();
+    expect(start).not.toHaveBeenCalled();
+    second.settle();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    // Settled: the next run starts at once.
+    const next = vi.fn();
+    order.startAfter('u1', new AbortController().signal, next);
+    expect(next).toHaveBeenCalledTimes(1);
   });
 });

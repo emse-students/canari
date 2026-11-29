@@ -141,7 +141,7 @@ anything but the one written down is an open door. Nothing a client sends names 
 | connections held per account | 8 (lot 4: the screens' connection and the watcher's, two clients, a reconnect each) | closed with code 4006 at once |
 | NEW connections per account | 20 per rolling minute | closed with code 4006 at once |
 | bytes per account, both ways, all its connections | 512 MiB per rolling hour | closed with code 4006, mid-connection or at once |
-| connections in all | 400 (about 200 web clients with notices on: screens and watchers are not told apart, so no place is reserved for a screen; reaching it is said once per episode at warn) | closed with code 4006 at once |
+| connections in all | 400 (about 200 web clients with notices on: screens and watchers are not told apart, so no place is reserved for a screen; reaching it is said once per episode at warn - the reserve [gates the general rollout](backlog.d/p1-the-mail-relay-reserves-places-for-screens-before-mail-mode-goes-to-everyone.md)) | closed with code 4006 at once |
 | bytes per connection, both ways | 256 MiB | closed with code 4001 |
 | one client frame | 1 MiB | refused by the WebSocket layer |
 | nothing crossing, either way | 90 s | closed with code 4004 |
@@ -1214,7 +1214,9 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
   - the pause ends on `online`;
   - the switch: off by default, persisted, forgotten after D8;
   - the iOS flag is false with no Canari account, a mailbox needing its password or unavailable,
-    and the loop never runs off screen on iOS.
+    and the loop never runs off screen on iOS;
+  - `CursorEraseOrder`: a run turned on again starts only after the switch-off's cursor erase settled,
+    never when stopped meanwhile, and waits on the newer of two erases.
 - **`MailNotificationsSetting.svelte.test.ts`:** the settings row reads the switch without writing
   state from a derived.
 - **Kotlin `MailWatchTest.kt`:** the service lifecycle, the link allowlist, the summary, the
