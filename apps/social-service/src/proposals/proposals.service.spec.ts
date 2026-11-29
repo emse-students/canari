@@ -231,6 +231,28 @@ describe('ProposalsService, a user-addressed kind', () => {
     expect(fns.decided).toHaveBeenCalled();
   });
 
+  it('applies at once, in the ask transaction, when the person asked IS the one asking (D38b amended)', async () => {
+    const { service, fns, query } = makeService();
+    fns.resolveRecipient.mockImplementation(() => Promise.resolve('author'));
+    const answer = await service.proposeToUser('repost-personal', 'post-1', FROM, 'author');
+    expect(answer).toEqual({
+      status: 'applied',
+      subjectId: 'post-1',
+      fromAssociationId: FROM,
+      settledProposalId: 'x2',
+    });
+    expect(fns.apply).toHaveBeenCalledWith(
+      expect.anything(),
+      { subjectId: 'post-1', fromAssociationId: FROM, proposedBy: 'author' },
+      'author'
+    );
+    // No request is stored, and nobody is told of one: only the settled request's asker hears back.
+    const sqls = query.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((sql) => sql.startsWith('INSERT INTO proposals'))).toBe(false);
+    expect(fns.announce).not.toHaveBeenCalled();
+    expect(fns.decided).toHaveBeenCalledWith(expect.objectContaining({ id: 'x2' }));
+  });
+
   it('is never reached through the association-addressed route', async () => {
     const { service } = makeService();
     await expect(
