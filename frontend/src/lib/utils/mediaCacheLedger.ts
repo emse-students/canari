@@ -26,7 +26,12 @@
  * exact to the day, which is all an LRU over weeks needs.
  */
 import { appendLog } from './sessionLog';
-import { planEviction, readMediaCacheCap, type LedgerRecord } from './mediaCacheCap';
+import {
+  planEviction,
+  readMediaCacheCap,
+  type EvictionPlan,
+  type LedgerRecord,
+} from './mediaCacheCap';
 
 /** The ciphertext bucket; `deviceStorage.ts` measures and clears it, `mediaBlobCache.ts` fills it. */
 export const CIPHER_CACHE_NAME = 'canari-media-ciphertext-v1';
@@ -259,27 +264,51 @@ async function enforceOnce(now: number): Promise<void> {
   const records = await ledger();
   await reconcileLedger(records);
   const plan = planEviction(records, cap, now);
-  if (plan.evict.length === 0) {
-    if (plan.overCapBytes > 0) {
-      appendLog(
-        `[MEDIA_CAP] ${plan.overCapBytes} bytes over the cap, ${plan.keptSole} copies kept as possibly sole`
-      );
+  if (plan.evict.length > 0) {
+    const cipher = await caches.open(CIPHER_CACHE_NAME);
+    for (const key of plan.evict) {
+      await cipher.delete(key);
+      await forgetCipher(key);
     }
-    return;
+    evictedSinceSaid += plan.evict.length;
   }
-  const cipher = await caches.open(CIPHER_CACHE_NAME);
-  for (const key of plan.evict) {
-    await cipher.delete(key);
-    await forgetCipher(key);
-  }
-  appendLog(
-    `[MEDIA_CAP] ${plan.evict.length} cached media evicted (LRU), ${plan.keptSole} kept as possibly sole, ${plan.overCapBytes} bytes still over the cap`
-  );
+  sayCapStateOnChange(plan);
 }
+
+/**
+ * The cap's STATE, as the log says it: under the cap, or over it with this many copies kept as
+ * possibly sole. An LRU eviction is the cap working, not news; what a reader needs is the moment
+ * the cache crosses the cap or the count of sole copies moves. Said once per change of that state,
+ * with the evictions counted since the last line - never once per download (owner web log
+ * `1.8.3`: 110 identical lines, one per download, "736 kept as possibly sole, 753716399 bytes still
+ * over the cap"). Why it stays over: docs/wiki/services/media-service.md ("Why a device stays over
+ * its cap").
+ */
+function sayCapStateOnChange(plan: EvictionPlan): void {
+  const state =
+    plan.overCapBytes > 0 ? `over the cap, ${plan.keptSole} kept as possibly sole` : UNDER_THE_CAP;
+  if (state === lastSaidCapState) return;
+  lastSaidCapState = state;
+  appendLog(
+    `[MEDIA_CAP] ${state}` +
+      (plan.overCapBytes > 0 ? ` (${plan.overCapBytes} bytes over)` : '') +
+      ` - ${evictedSinceSaid} cached media evicted (LRU) since the last change`
+  );
+  evictedSinceSaid = 0;
+}
+
+/** Under the cap until said otherwise: a cache that never crosses it says nothing at all. */
+const UNDER_THE_CAP = 'under the cap';
+/** The last state {@link sayCapStateOnChange} said. */
+let lastSaidCapState = UNDER_THE_CAP;
+/** LRU evictions since that line. */
+let evictedSinceSaid = 0;
 
 /** Forgets the in-memory ledger, after a wipe emptied the buckets (and between tests). */
 export function dropMediaCacheLedgerMemory(): void {
   loaded = null;
+  lastSaidCapState = UNDER_THE_CAP;
+  evictedSinceSaid = 0;
   persistedUsed.clear();
   enforcing = null;
   enforceAgain = false;
