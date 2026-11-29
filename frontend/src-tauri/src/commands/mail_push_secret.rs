@@ -312,6 +312,7 @@ mod tests {
         assert_eq!(parsed["password"], "pw");
         assert!(secret_json("", "a@b", "pw").is_err());
         assert!(secret_json("u1", "a@b", "").is_err());
+        assert_eq!(KEYCHAIN_SERVICE, "fr.emse.canari");
         assert_eq!(KEYCHAIN_ACCOUNT, "canari_mail_push_secret");
     }
 
