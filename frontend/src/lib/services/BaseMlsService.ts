@@ -162,7 +162,7 @@ import { attemptCommitReplay, replayAndRecord } from '$lib/utils/chat/commitRepl
 import { markEpochGap, clearEpochGap, isInEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import {
   runAsEpochAdvance,
-  runAsEpochAdvances,
+  raiseEpochAdvance,
   runAsEpochSend,
   type SendPassage,
 } from '$lib/utils/chat/epochSendBarrier';
@@ -423,8 +423,7 @@ interface BatchedCommit extends QueuedCommit {
 /** How one member of a batch ended its hold. */
 type BatchedCommitOutcome =
   | { ok: true; result: CommitTransactionResult }
-  | { ok: false; error: unknown }
-  | { ok: 'rebuild' };
+  | { ok: false; error: unknown };
 
 /**
  * Whether a failed commit submission is the server's 409 `SEAT_CLAIM_OVERTAKEN`: a whole-commit
@@ -7315,7 +7314,6 @@ export abstract class BaseMlsService implements IMlsService {
           const outcome = outcomes.get(item);
           if (outcome?.ok === true) item.resolve(outcome.result);
           else if (outcome?.ok === false) item.reject(outcome.error);
-          else if (outcome?.ok === 'rebuild') this.rebuildBatchedCommit(item);
           else {
             // Unreachable by construction - every member is given an outcome above - and said as a
             // defect if it ever is, with the caller released rather than left waiting.
@@ -7333,7 +7331,7 @@ export abstract class BaseMlsService implements IMlsService {
   /**
    * ONE HOLD FOR A BATCH OF COMMITS INTO DIFFERENT GROUPS (`commitBatch.ts`). Every member goes
    * through exactly the steps a commit alone goes through, under the same mutex and its own group's
-   * epoch barrier; two steps are SHARED:
+   * epoch-send barrier; two steps are SHARED:
    *
    *  1. every stage, in turn (rate limit, settle, budget, stage, record) - a member refused here is
    *     refused alone, as it would have been in a hold of its own;
@@ -7341,17 +7339,24 @@ export abstract class BaseMlsService implements IMlsService {
    *     commit keeps (on disk before the first request) holds for each, and its failure is read for
    *     each exactly as a single commit reads its own;
    *  3. the FIRST requests together, under ONE loan of the mutex to other groups' frames - each to
-   *     its own group's gate, whose epoch only that request can move;
+   *     its own group's gate, whose epoch only that request can move. A loan that could not be
+   *     opened, or anything else that throws there, is each member's "no answer": the lone path's
+   *     resubmission and unknown-outcome handling follow, so no staged member is left untracked;
    *  4. each answer alone, in turn: merge, or clear and catch up, or resubmit, or keep it unknown -
-   *     the same code ({@link resolveFirstRequest}, {@link finishAcceptedCommit}).
+   *     the same code ({@link resolveFirstRequest}, {@link finishAcceptedCommit}). A seat-claim
+   *     rebuild is the member's attempt 2 INSIDE THIS HOLD ({@link commitAttemptsLocked}), exactly
+   *     as a lone commit rebuilds: its group's frames are still held back, so nothing can move the
+   *     tree between the clear and the new stage.
    *
    * WHY NO TWO OF THEM CAN RACE ON AN EPOCH: a batch never holds two commits of one group
    * (`CommitBatchQueue.takeAtGrant`), and groups do not share epochs, gates or stages - what a
    * request of group A changes, no member of group B reads. The frames of every member's group are
    * held back for the whole hold, as one commit's are.
    *
-   * A seat-claim rebuild is the group's next attempt IN A HOLD OF ITS OWN ({@link rebuildBatchedCommit}),
-   * never inside the batch: its stage was cleared, so nothing of it is in flight.
+   * EACH MEMBER'S SEND BARRIER FALLS AS SOON AS THAT MEMBER IS RESOLVED (merged, refused, or kept
+   * unknown), never at the end of the hold: from then on its group is exactly where a lone commit
+   * would leave it, and a send there encrypts without the mutex (`epochSendBarrier.ts`), so a slow
+   * member does not hold the user's sends in the other groups.
    */
   private async runCommitBatch(
     batch: readonly BatchedCommit[],
@@ -7363,7 +7368,15 @@ export abstract class BaseMlsService implements IMlsService {
         `[COMMIT] a batch of ${batch.length} commits shares one hold of the MLS mutex: ${groups.map((g) => g.slice(0, 8)).join(', ')}`
       );
     }
-    await runAsEpochAdvances(groups, async () => {
+    // Raised one after the other, each with its single pass over its group's in-flight sends.
+    const lowers = new Map<string, () => void>();
+    try {
+      for (const groupId of groups) lowers.set(groupId, await raiseEpochAdvance(groupId));
+      /** Records `item`'s outcome and lowers its group's send barrier at once. */
+      const settle = (item: BatchedCommit, outcome: BatchedCommitOutcome) => {
+        outcomes.set(item, outcome);
+        lowers.get(item.groupId)?.();
+      };
       const holdEndsAt = commitLockHoldEndsAt();
       const staged: Array<{
         item: BatchedCommit;
@@ -7384,7 +7397,7 @@ export abstract class BaseMlsService implements IMlsService {
           );
           staged.push({ item, attempt, clear: this.clearStageOf(item.groupId) });
         } catch (error) {
-          outcomes.set(item, { ok: false, error });
+          settle(item, { ok: false, error });
         }
       }
       if (staged.length === 0) return;
@@ -7401,7 +7414,7 @@ export abstract class BaseMlsService implements IMlsService {
           this.sayAdmits(s.attempt.submission);
           sendable.push(s);
         } catch (error) {
-          outcomes.set(s.item, { ok: false, error });
+          settle(s.item, { ok: false, error });
         }
       }
       if (sendable.length === 0) return;
@@ -7421,7 +7434,15 @@ export abstract class BaseMlsService implements IMlsService {
                   )
                 )
               )
-          )
+          ).catch((error: unknown) => {
+            // NOTHING STAGED IS LEFT UNTRACKED: whatever threw here (a loan refused), each member may
+            // or may not have left, so each reads it as "no answer" - and is resubmitted, or kept
+            // unknown and indexed, exactly as a lone commit whose request failed.
+            console.error(
+              `[COMMIT] the first requests of a batch of ${sendable.length} failed together - each member is resubmitted alone: ${String(error).slice(0, 160)}`
+            );
+            return sendable.map((): FirstCommitRequest => ({ error }));
+          })
       );
       for (let i = 0; i < sendable.length; i++) {
         const s = sendable[i];
@@ -7434,45 +7455,27 @@ export abstract class BaseMlsService implements IMlsService {
             holdEndsAt,
             s.clear
           );
-          outcomes.set(
-            s.item,
+          const result =
             validation === 'rebuild'
-              ? { ok: 'rebuild' }
-              : {
-                  ok: true,
-                  result: await this.finishAcceptedCommit(
-                    s.attempt,
-                    validation,
-                    s.item.opts,
-                    s.item.timing
-                  ),
-                }
-          );
+              ? // ATTEMPT 2 IN THIS HOLD, as a lone commit rebuilds: the stage was cleared and the
+                // group is still held, so nothing moved its tree since the premise was read.
+                await this.commitAttemptsLocked(
+                  s.item.groupId,
+                  s.item.stageFn,
+                  s.item.opts,
+                  s.item.timing,
+                  holdEndsAt,
+                  2
+                )
+              : await this.finishAcceptedCommit(s.attempt, validation, s.item.opts, s.item.timing);
+          settle(s.item, { ok: true, result });
         } catch (error) {
-          outcomes.set(s.item, { ok: false, error });
+          settle(s.item, { ok: false, error });
         }
       }
-    });
-  }
-
-  /**
-   * A batched commit whose stage was cleared for an overtaken seat claim: its next attempt runs as a
-   * commit alone does, in a hold of its own, from attempt 2 and with a budget of its own.
-   */
-  private rebuildBatchedCommit(item: BatchedCommit): void {
-    const { groupId } = item;
-    void this.runCommitUnderMlsLock(groupId, () =>
-      runAsEpochAdvance(groupId, () =>
-        this.commitAttemptsLocked(
-          groupId,
-          item.stageFn,
-          item.opts,
-          item.timing,
-          commitLockHoldEndsAt(),
-          2
-        )
-      )
-    ).then(item.resolve, item.reject);
+    } finally {
+      for (const lower of lowers.values()) lower();
+    }
   }
 
   /**

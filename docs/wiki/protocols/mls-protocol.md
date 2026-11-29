@@ -2343,10 +2343,40 @@ back:
    (on disk before its first request) is met by the same write, and a failure of it is read for each
    member exactly as a lone commit reads its own (`refuseUnsentStage`);
 3. the FIRST requests together, under ONE loan of the mutex to other groups' frames
-   (`lendMlsLockWhile` with the batch's groups);
+   (`lendMlsLockWhile` with the batch's groups). Anything that throws around them - a loan that
+   could not be opened - is each member's "no answer", and the lone path's resubmission and
+   unknown-outcome handling follow: no staged member is ever left untracked;
 4. each answer alone, in the batch's order, by the same code a lone commit runs
    (`resolveFirstRequest`, `finishAcceptedCommit`): merge, or clear and catch up, or resubmit, or keep
-   it unknown. The callers' promises settle after the hold ends, as a lone commit's do.
+   it unknown (indexed in `unresolvedGroups`, per group). The callers' promises settle after the hold
+   ends, as a lone commit's do.
+
+**A seat-claim rebuild stays inside the hold, as a lone commit's does.** A member answered
+`409 SEAT_CLAIM_OVERTAKEN` has its stage cleared and its attempt 2 staged at once, under the same
+hold (`commitAttemptsLocked` from attempt 2, the batch's budget). Its group is still held back, so no
+frame - another member's Remove above all - can move the tree between the clear and the new stage;
+releasing the hold first would have let one in and re-staged the Add on a tree whose premise nobody
+re-read (review of #4269, P2).
+
+**Each member's send barrier falls as soon as THAT member is resolved** - merged, refused, or kept
+unknown (`raiseEpochAdvance`, lowered per member). From then on its group is where a lone commit
+would leave it, and a send there encrypts without the mutex, so a slow member does not hold the
+user's sends in the other fifteen groups. Its FRAMES are another matter: every member's group's
+frames stay held back until the hold ends, because the hold, not the member, names the groups.
+
+**What a frame of a batched group waits for, honestly.** The whole hold: up to 16 stages, the shared
+checkpoint, the parallel first requests with their `write` deadline (30 s), any member's
+resubmission (one at a time, each up to its deadline), and up to 16 merges and catch-ups. The bound
+is `COMMIT_LOCK_HOLD_BUDGET_MS` (90 s) - the same bound a lone commit's frames have, reached more
+often because sixteen members share it.
+
+**The sixteen members share ONE hold budget, and on a degraded network that shows.** A member whose
+resubmission would start past the budget is kept UNKNOWN rather than resubmitted, and a member
+staged after slow earlier stages, or checked after a slow checkpoint, is refused
+`lock_budget_spent` before it is sent. More such members appear than with sixteen lone holds, each
+with a budget of its own. It is safe: an unknown member is kept and indexed per group
+(`unresolvedGroups`), and the next connection, send or commit in that group settles it; a refused
+one sent nothing, and its asker asks again.
 
 **Why no race is created, rather than healed.** RFC 9420 lets one commit win per epoch; two commits
 of the SAME group in one hold would have the second staged on an epoch the first is about to change,
@@ -2354,13 +2384,8 @@ and the queue never takes them (`takeAtGrant`). Commits of different groups shar
 row, no add lock and no staged state - a request of group A changes nothing a member of group B
 reads. The batch boundary is an EVENT (the grant), never a window on a clock: a lone Add is a batch
 of one, granted as soon as the mutex is free, and nothing waits for company. The bound is a COUNT,
-so a burst of 153 Adds is ten holds, each far inside `COMMIT_LOCK_HOLD_BUDGET_MS`, and a frame of a
-batched group waits for at most 16 merges.
-
-**What changed for a seat-claim rebuild.** A lone commit refused `SEAT_CLAIM_OVERTAKEN` is rebuilt
-inside its hold; a batched one has its stage cleared in the batch and its attempt 2 runs as a lone
-commit, in a hold of its own with its own budget (`rebuildBatchedCommit`). Nothing of it is in flight
-in between.
+so a burst of 153 Adds is ten holds, each normally far inside `COMMIT_LOCK_HOLD_BUDGET_MS` (what a
+frame waits for when it is not, above).
 
 **Not batched:** every other commit - bulk Adds of a creation, Removes, leaf refreshes, external
 joins, settlements - runs alone exactly as before. Widening `batchable` to one is a review of that
@@ -2371,7 +2396,12 @@ holds back every member's frames and lends only to the others'), and
 `BaseMlsService.commitBatch.test.ts` (the real transaction: stages, ONE checkpoint, every first
 request before any answer, each merge; a refused member cleared alone; a checkpoint that stored
 nothing clears every stage and sends nothing; two Adds of one group in two holds; a lone Add granted
-at once). **The reading that closes it** is the entry's: the same restore on dev, both sides logged.
+at once; and, per member: a 409 rebuild staged again before the hold releases with no frame of its
+group between; no answer twice kept unknown and indexed while the others merge; a checkpoint that
+may have landed keeping every member unknown; a stage refusal alone; the shared budget running out
+mid-batch; another group's frame applied under the loan; the send barrier lowered per member; a
+refused loan read as each member's "no answer"; a restart from the shared checkpoint settling both
+kinds). **The reading that closes it** is the entry's: the same restore on dev, both sides logged.
 
 #### A device the gate did not admit is owed no Welcome - the commit's answer says so (2026-10-25)
 

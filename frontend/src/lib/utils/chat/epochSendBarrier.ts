@@ -125,51 +125,50 @@ export async function runAsEpochSend<T>(
 }
 
 /**
- * Runs one local epoch advance for `groupId` - a commit, stage through merge - with sends held off.
+ * Raises `groupId`'s barrier and waits for the sends already encrypting in it; returns the function
+ * that lowers it (idempotent). The one implementation of a local epoch advance's barrier:
+ * {@link runAsEpochAdvance} lowers it when its commit ends, and a BATCH of commits
+ * (`BaseMlsService.runCommitBatch`) lowers each member's as soon as THAT member is resolved.
  *
  * MUST be called while holding the MLS client mutex; see the lock order above. The barrier is raised
  * first and the in-flight frames are drained after, in that order, so a send racing the drain sees
  * the barrier and queues behind it instead of slipping through.
  */
-export async function runAsEpochAdvance<T>(groupId: string, fn: () => Promise<T>): Promise<T> {
-  let release!: () => void;
-  barriers.set(
-    groupId,
-    new Promise<void>((resolve) => {
-      release = resolve;
-    })
-  );
-  try {
-    // ONE PASS IS ENOUGH, and it is the barrier above that makes it so: every send now either is in
-    // this set or has not encrypted yet. A loop here would be waiting for something that cannot
-    // arrive.
-    const frames = inFlight.get(groupId);
-    // Iterated synchronously by `allSettled`, so a frame deleting itself from the set as it lands
-    // cannot disturb the walk - no snapshot needed.
-    if (frames?.size) await Promise.allSettled(frames);
-    return await fn();
-  } finally {
+export async function raiseEpochAdvance(groupId: string): Promise<() => void> {
+  let resolveBarrier!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    resolveBarrier = resolve;
+  });
+  barriers.set(groupId, barrier);
+  let lowered = false;
+  const lower = () => {
+    if (lowered) return;
+    lowered = true;
     // Deleted BEFORE resolving, so a send woken by the resolve re-reads the map and finds nothing
-    // rather than the entry it was just released from.
-    barriers.delete(groupId);
-    release();
-  }
+    // rather than the entry it was just released from. Only OUR entry: never one raised after it.
+    if (barriers.get(groupId) === barrier) barriers.delete(groupId);
+    resolveBarrier();
+  };
+  // ONE PASS IS ENOUGH, and it is the barrier above that makes it so: every send now either is in
+  // this set or has not encrypted yet. A loop here would be waiting for something that cannot
+  // arrive. Iterated synchronously by `allSettled`, so a frame deleting itself from the set as it
+  // lands cannot disturb the walk - no snapshot needed.
+  const frames = inFlight.get(groupId);
+  if (frames?.size) await Promise.allSettled(frames);
+  return lower;
 }
 
 /**
- * {@link runAsEpochAdvance} for EVERY group of a batch of commits (`commitBatch.ts`): each barrier is
- * raised, its group's in-flight sends awaited, then `fn` runs with all of them up, and they fall in
- * reverse order. Nested rather than raised in parallel so each group's single pass keeps the
- * argument above: a send of group B either encrypted before B's barrier went up, or it waits.
+ * Runs one local epoch advance for `groupId` - a commit, stage through merge - with sends held off
+ * ({@link raiseEpochAdvance}), and lowers the barrier when `fn` ends, however it ends.
  */
-export function runAsEpochAdvances<T>(
-  groupIds: readonly string[],
-  fn: () => Promise<T>
-): Promise<T> {
-  return groupIds.reduceRight<() => Promise<T>>(
-    (inner, groupId) => () => runAsEpochAdvance(groupId, inner),
-    fn
-  )();
+export async function runAsEpochAdvance<T>(groupId: string, fn: () => Promise<T>): Promise<T> {
+  const lower = await raiseEpochAdvance(groupId);
+  try {
+    return await fn();
+  } finally {
+    lower();
+  }
 }
 
 /** True while a local commit holds `groupId`'s epoch open. Diagnostics and tests only. */

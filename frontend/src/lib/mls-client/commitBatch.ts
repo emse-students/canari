@@ -29,9 +29,11 @@
 /**
  * The most groups one batch commits into. A COUNT, never a duration: it bounds the requests one hold
  * puts on the network at once (one per group, all to the same commit gate) and the stages and merges
- * one hold runs, so a burst of 153 Adds is ten holds rather than one hold of 153 - each still well
- * inside the hold budget (`COMMIT_LOCK_HOLD_BUDGET_MS`), and a frame of a group in the batch waits
- * for 16 merges at most, never 153.
+ * one hold runs, so a burst of 153 Adds is ten holds rather than one hold of 153. A frame of a group
+ * in the batch waits for the whole hold - stages, the shared checkpoint, the requests with their
+ * deadlines and any resubmission, merges - bounded by the hold budget (`COMMIT_LOCK_HOLD_BUDGET_MS`)
+ * as a lone commit's frames are; the sixteen share that budget
+ * (`docs/wiki/protocols/mls-protocol.md#adds-waiting-for-the-mutex-share-one-hold-2026-11-29`).
  */
 export const COMMIT_BATCH_MAX_GROUPS = 16;
 

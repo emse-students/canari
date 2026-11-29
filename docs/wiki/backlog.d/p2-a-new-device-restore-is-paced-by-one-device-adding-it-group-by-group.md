@@ -111,7 +111,8 @@ still decides how much, no longer whether. Reversible (no wire, schema or state 
   of one granted at once.
 - **Conflict rules**: one commit per group per hold, so no two commits of a batch meet on an epoch;
   each member's answer is read by the lone commit's own code; one checkpoint covers every stage
-  before any request; a seat-claim rebuild runs as a lone commit afterwards.
+  before any request; a seat-claim rebuild is the member's attempt 2 inside the same hold, as a lone commit's; each
+  member's send barrier falls as soon as that member is resolved.
 - **Only one-device Adds are batchable** (`addMember`, `replaceMember`): both answers to a
   `welcome_request` and the pending-invitation sweep's one-device Add. Every other commit is
   unchanged.
