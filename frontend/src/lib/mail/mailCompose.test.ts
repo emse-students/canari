@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import { setLocale } from '$lib/paraglide/runtime';
 import {
@@ -195,6 +196,15 @@ describe('helpers', () => {
     expect(quoteLines('a\r\n>b')).toBe('> a\n>>b');
     expect(htmlToText('a<br>b&#233;&#x41;&unknown;')).toBe('a\nbéA&unknown;');
     expect(emptyMessage()).toMatchObject({ to: [], html: null, origin: null, draftId: null });
+  });
+
+  it('htmlToText reads the text from a parsed document: no tag survives, nested or not (CodeQL js/incomplete-multi-character-sanitization)', () => {
+    expect(htmlToText('<p>Bonjour</p><div>le <b>gala</b></div>')).toBe('Bonjour\nle gala');
+    expect(htmlToText('<style>p{color:red}</style><script>alert(1)</script>texte')).toBe('texte');
+    // A tag split around another one: a pattern that strips `<script>` once leaves one behind.
+    const nested = htmlToText('<scr<script>x</script>ipt>alert(1)</scr</script>ipt>fin');
+    expect(nested).not.toMatch(/<script/i);
+    expect(htmlToText('a &lt;script&gt; b')).toBe('a <script> b');
   });
 });
 

@@ -40,7 +40,7 @@ export function refusalBackoffMs(refusal: RelayRefusal, count: number): number {
 }
 
 /** The refusal an error carries, or `null` when it is not a relay refusal. */
-export function relayRefusalOf(err: unknown): RelayRefusal | null {
+function relayRefusalOf(err: unknown): RelayRefusal | null {
   return err instanceof MailTransportError && err.kind === 'refused' && err.refusal
     ? err.refusal
     : null;

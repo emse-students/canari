@@ -199,7 +199,7 @@ function addressElement(type: 't' | 'c' | 'b', address: MailAddress): Record<str
 }
 
 /** The `m` element shared by `SendMsg` and `SaveDraft`. */
-export function messageElement(message: OutgoingMessage): Record<string, unknown> {
+function messageElement(message: OutgoingMessage): Record<string, unknown> {
   const m: Record<string, unknown> = {
     e: [
       ...message.to.map((a) => addressElement('t', a)),
