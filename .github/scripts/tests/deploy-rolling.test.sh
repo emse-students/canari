@@ -452,10 +452,17 @@ fi
 # `Error:` line inside the window (the one before it excluded), and the frontend's holds the nginx
 # `[error]` of the same held request (`/api/hold`, proxied through the old frontend, cut when the old api
 # leaves after its drain): the two sides of ONE cut connection, so each is exactly one line.
-got="$(sed -nE 's/^\[RETIRED_ERRORS\] service=([a-z_-]+) container=[0-9a-f]+ count=([0-9a-z]+)$/\1 \2/p' "$TMP/release.log" | sort | tr '\n' '|')"
+# THE FRONTEND'S COUNT IS OF THE HELD REQUEST'S LINES, NOT OF EVERY LINE (main CI run 46232910456 read
+# `frontend 2`): the old frontend also logs, now and then, `connect() failed (111: Connection refused)`
+# for a POST the load client sent while the lists were being taken out. `proxy_next_upstream error`
+# retried it and the client was answered (the load client's zero-failure case asserts that), so it is a
+# healed retry whose occurrence depends on which old worker the load lands on. The library still PRINTS
+# it; only the assertion stops counting what is not the held request.
+got="$(sed -nE 's/^\[RETIRED_ERRORS\] service=(api) container=[0-9a-f]+ count=([0-9a-z]+)$/\1 \2/p' "$TMP/release.log" | sort | tr '\n' '|')"
+held="$(grep -cE '^\[RETIRED_ERRORS\] frontend [0-9a-f]+: .*\[error\].*upstream prematurely closed connection.*/api/hold' "$TMP/release.log" || true)"
+got="${got}frontend ${held}|"
 want='api 1|frontend 1|'
-if [ "$got" = "$want" ] && grep -qE '^\[RETIRED_ERRORS\] api [0-9a-f]+: Error: socket hang up' "$TMP/release.log" \
-  && grep -qE '^\[RETIRED_ERRORS\] frontend [0-9a-f]+: .*\[error\].*upstream prematurely closed connection.*/api/hold' "$TMP/release.log"; then
+if [ "$got" = "$want" ] && grep -qE '^\[RETIRED_ERRORS\] api [0-9a-f]+: Error: socket hang up' "$TMP/release.log"; then
   ok "each retired replica's error lines are printed before its removal, one inside the window and none outside"
 else
   fail "retired-error lines: got '$got', wanted '$want' (and api's 'Error: socket hang up' and the frontend's 'upstream prematurely closed' lines printed)"
