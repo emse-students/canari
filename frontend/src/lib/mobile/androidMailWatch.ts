@@ -112,8 +112,9 @@ let lastClaimId = 0;
  * The page's watcher is about to run: resolves once the native run is STOPPED AND JOINED - the
  * `handed` answer to THIS claim (its id: an earlier claim's answer resolves nothing) - so the two
  * never write the cursor or notify at once. Resolves at once with no bridge (nothing native can run
- * then); REJECTS when the claim could not be sent (the caller must not start a second writer). The
- * native side always answers a claim it received: no timer here.
+ * then); REJECTS when the claim could not be sent, or when the native side answers `claim-failed`
+ * for it (its claim threw, and no run was joined): the caller must not start a second writer. The
+ * native side always answers a claim it received, `handed` or `claim-failed`: no timer here.
  */
 export function claimAndroidMailWatch(): Promise<void> {
   if (typeof window === 'undefined' || !androidMailBridge()) return Promise.resolve();
@@ -121,8 +122,13 @@ export function claimAndroidMailWatch(): Promise<void> {
   return new Promise((resolveIt, rejectIt) => {
     const onEvent = (event: Event) => {
       const detail = (event as CustomEvent<{ kind?: string; code?: string }>).detail;
-      if (detail?.kind !== 'handed' || detail.code !== id) return;
+      if (detail?.code !== id || (detail.kind !== 'handed' && detail.kind !== 'claim-failed'))
+        return;
       window.removeEventListener(NATIVE_MAIL_EVENT, onEvent);
+      if (detail.kind === 'claim-failed') {
+        rejectIt(new Error('the native side could not hand the watch over'));
+        return;
+      }
       Log.d('MAIL-WATCH', 'the native watch is handed to the page');
       resolveIt();
     };

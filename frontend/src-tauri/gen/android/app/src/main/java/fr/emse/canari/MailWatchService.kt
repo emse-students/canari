@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -19,6 +21,7 @@ import fr.emse.canari.mail.MailWatchEffect
 import fr.emse.canari.mail.MailWatchMode
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.decideMailWatch
+import fr.emse.canari.push.throwableSite
 
 /**
  * THE NEW-MAIL WATCH KEEPS ITS CONNECTION WHEN THE APP LEAVES THE SCREEN (lot 4, D11; the
@@ -221,13 +224,24 @@ class MailWatchService : Service() {
         val run = NativeMailWatcher.start(this) { run, reason ->
             try {
                 startService(intentFor(this, MailWatchCommand.NativeEnded(reason, run)))
-            } catch (e: IllegalStateException) {
-                Log.e(TAG, "the native end was not delivered: ${e.javaClass.simpleName}")
+            } catch (e: Exception) {
+                // Not delivered: the service would stay NATIVE, its notification up, for a run that is
+                // gone. It reads the same end on its own main thread instead, through the same table.
+                Log.e(TAG, "ERROR: the native end was not delivered: ${throwableSite(e)} - read on the main thread") // log-safe: a class and a frame
+                Handler(Looper.getMainLooper()).post { nativeEndedUndelivered(run, reason) }
             }
         } ?: return false
         currentRun = run
         mode = MailWatchMode.NATIVE
         return true
+    }
+
+    /** A native end [startNative] could not deliver as a command: decided by the same table, here. */
+    private fun nativeEndedUndelivered(run: Long, reason: String) {
+        val armed = MailWatchVault.armed(this) != null
+        val effect = decideMailWatch(mode, MailWatchCommand.NativeEnded(reason, run), armed, currentRun, NativeMailWatcher.running)
+        Log.i(TAG, "undelivered NativeEnded in $mode -> ${effect.javaClass.simpleName}") // log-safe: an enum mode and a class name
+        if (effect is MailWatchEffect.Leave) leave(effect.reason, null)
     }
 
     private fun enterForeground(spec: MailWatchSpec, target: MailWatchMode, startId: Int) {
