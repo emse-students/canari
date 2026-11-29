@@ -7466,7 +7466,7 @@
   "mail_signin_remember": "Se souvenir du mot de passe sur cet appareil",
   "mail_signin_submit": "Ouvrir ma boîte mail",
   "mail_signin_address_invalid": "Utilise ton adresse de l'école ({domains}).",
-  "mail_privacy_line": "Canari ne voit ni tes mails ni ton mot de passe.",
+  "mail_privacy_line": "Les serveurs de Canari ne peuvent lire ni tes mails ni ton mot de passe.",
   "mail_activate_miconnect": "Se reconnecter avec MiConnect",
   "mail_signin_again": "Se reconnecter",
   "mail_error_bad_credentials": "Ce mot de passe n'ouvre pas la boîte mail.",

@@ -192,6 +192,9 @@ export class MailSession {
       await this.endQuietly(token);
       throw superseded();
     }
+    // The mailbox is named by the server's CANONICAL address from here on, never the spelling typed
+    // (an alias): the sealed entry, the renewal and the native watch's copy all compare that one.
+    const canonical = normalized(account.address);
     let remembered = false;
     if (remember) {
       const key = this.context.deviceKey();
@@ -202,7 +205,7 @@ export class MailSession {
           remembered = await rememberMailPassword(
             this.context.userId,
             key,
-            { account: name, password },
+            { account: canonical, password },
             this.store,
             () => epoch === this.epoch
           );
@@ -219,7 +222,7 @@ export class MailSession {
     }
     const previous = this.token;
     this.token = token;
-    this.authName = name;
+    this.authName = canonical;
     this.setState({ kind: 'ready', account, remembered });
     if (previous && previous !== token) {
       Log.d('MAIL', 'the session this sign-in replaced is ended on the server');
@@ -519,7 +522,7 @@ export class MailSession {
       throw superseded();
     }
     this.token = signedIn.token;
-    this.authName = name;
+    this.authName = normalized(signedIn.account.address);
     this.setState({ kind: 'ready', account: signedIn.account, remembered: true });
     Log.d('MAIL', 'the session was renewed from the remembered password');
   }

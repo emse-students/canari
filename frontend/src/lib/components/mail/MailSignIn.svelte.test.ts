@@ -132,4 +132,33 @@ describe('MailSignIn', () => {
     button.click();
     expect(onActivate).toHaveBeenCalledOnce();
   });
+
+  it('a prefill arriving later fills an UNTOUCHED field, and never overwrites what was typed', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const props = $state<SignInProps>({
+      address: null,
+      reason: null,
+      onSignIn: vi.fn(async () => {}),
+      onActivate: vi.fn(async () => {}),
+    });
+    const app = mount(MailSignIn, { target, props });
+    mounted.push(() => void unmount(app));
+    flushSync();
+    const { mail } = fields(target);
+    expect(mail.value).toBe('');
+    props.address = 'camille.martin@etu.emse.fr';
+    flushSync();
+    expect(mail.value).toBe('camille.martin@etu.emse.fr');
+    type(mail, 'camille@emse.fr');
+    props.address = 'other.person@etu.emse.fr';
+    flushSync();
+    expect(mail.value).toBe('camille@emse.fr');
+  });
+
+  it('a 4005 met by a resume (relayRefused) shows the refusal and the MiConnect link at once', () => {
+    const root = render({ address: 'camille.martin@etu.emse.fr', relayRefused: true });
+    expect(root.textContent).toContain(mailErrorText('relay_not_eligible'));
+    expect(root.querySelector('[data-mail-activate]')).not.toBeNull();
+  });
 });

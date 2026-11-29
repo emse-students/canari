@@ -564,6 +564,25 @@ describe('MailSession.rememberedForNativeWatch (lot 4b)', () => {
     expect(await s.rememberedForNativeWatch()).toBeNull();
   });
 
+  it('an ALIAS typed: the seal and the renewal name the CANONICAL mailbox, and the native copy is handed over', async () => {
+    const server = mailbox();
+    const { s } = session(server);
+    const warn = vi.spyOn(Log, 'w');
+    await s.signIn('Ada@EMSE.fr', GOOD, true);
+    expect(await readRememberedMailPassword(USER, KEY)).toEqual({
+      kind: 'opened',
+      remembered: { account: ADDRESS, password: GOOD },
+    });
+    expect(await s.rememberedForNativeWatch()).toEqual({ account: ADDRESS, password: GOOD });
+    server.expireAll();
+    await s.call(getFolderRequest());
+    const renewal = server.zimbra.requests.filter((r) => r.soap?.name === 'AuthRequest').at(-1)!;
+    expect((renewal.soap!.element as { account: { _content: string } }).account._content).toBe(
+      ADDRESS
+    );
+    expect(warn.mock.calls.some(([, line]) => String(line).startsWith('ERROR'))).toBe(false);
+  });
+
   it('hands over the canonical address of the open mailbox, never the spelling stored beside the password', async () => {
     const server = mailbox();
     // The address the password was typed for, in another spelling than the server's.

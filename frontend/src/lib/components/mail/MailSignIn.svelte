@@ -32,16 +32,29 @@
     onSignIn: (address: string, password: string, remember: boolean) => Promise<void>;
     /** Runs the MiConnect sign-in again, which writes the account's mail class. */
     onActivate: () => Promise<void>;
+    /**
+     * The relay refused the account (4005) on a resume this screen did not press - the warm-up of
+     * the badge (`MailStore.error`, typed): the refusal and the MiConnect link are shown at once.
+     */
+    relayRefused?: boolean;
   }
 
-  let { address, reason, onSignIn, onActivate }: Props = $props();
+  let { address, reason, onSignIn, onActivate, relayRefused = false }: Props = $props();
 
   /** The school domains, as the invalid-address line names them. */
   const DOMAINS = Object.keys(MAIL_CLASS_BY_DOMAIN)
     .map((domain) => `@${domain}`)
     .join(', ');
 
-  let email = $state(untrack(() => address) ?? '');
+  let email = $state('');
+  /** Whether the member typed in the address field: a prefill arriving later never overwrites it. */
+  let touched = false;
+  $effect.pre(() => {
+    const next = address ?? '';
+    untrack(() => {
+      if (!touched) email = next;
+    });
+  });
   let password = $state('');
   let remember = $state(true);
   let busy = $state(false);
@@ -56,8 +69,12 @@
       ? m.mail_signin_address_invalid({ domains: DOMAINS })
       : undefined
   );
+  /** What failed last: this screen's own submit, else the refusal a resume met (`relayRefused`). */
+  const shownFailure = $derived<MailErrorKind | null>(
+    failure ?? (relayRefused ? 'relay_not_eligible' : null)
+  );
   const passwordError = $derived(
-    failure && failure !== 'not_eligible' ? mailErrorText(failure) : undefined
+    shownFailure && shownFailure !== 'not_eligible' ? mailErrorText(shownFailure) : undefined
   );
 
   async function submit(event: SubmitEvent) {
@@ -120,7 +137,10 @@
       autocapitalize="none"
       spellcheck="false"
       error={addressError}
-      oninput={() => (addressInvalid = false)}
+      oninput={() => {
+        touched = true;
+        addressInvalid = false;
+      }}
       disabled={busy}
       data-mail-address
     />
@@ -141,7 +161,7 @@
       <LockKeyhole size={18} aria-hidden="true" />
       {m.mail_signin_submit()}
     </Button>
-    {#if failure === 'relay_not_eligible'}
+    {#if shownFailure === 'relay_not_eligible'}
       <Button
         variant="link"
         onclick={() => void activate()}

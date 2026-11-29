@@ -487,6 +487,7 @@
       reason={session.kind === 'needs_password' ? session.reason : null}
       onSignIn={signIn}
       onActivate={activate}
+      relayRefused={store.error?.kind === 'relay_not_eligible'}
     />
   {/if}
 </div>

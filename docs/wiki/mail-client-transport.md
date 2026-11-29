@@ -301,10 +301,13 @@ and the person still types their password.
 decision, 2026-11-27, reversible). Nothing back-fills the column: the class exists only where a
 sign-in granted the scope wrote it, so after the stable every account already signed in has NULL -
 the mail not offered - until it signs in through MiConnect again. Canari's own sessions last, so that
-could be weeks. Lot 3 therefore shows, when `schoolMailAddress()` is `null`, an "Activer le mail"
-button calling `startSchoolMailActivation(returnTo)`: it is the ordinary sign-in entry point
-(`startOidcLogin`), and since the MiConnect session is usually still alive it is one tap - the
-callback stores the class and the device's address, then comes back. One path writes the class. An address the client classes as no school address
+could be weeks. The mail sign-in no longer forces that sign-in to obtain the address (owner,
+2026-11-29: the member types it, [the screen](#the-sign-in-screen)); it offers it only after the relay
+refused the account (4005), as a "Se reconnecter avec MiConnect" link calling
+`startSchoolMailActivation(returnTo)`: the ordinary sign-in entry point (`startOidcLogin`), one tap
+while the MiConnect session is alive - the callback stores the class and the device's address, then
+comes back. One path writes the class. **Before the 1.8.4 stable applies the blueprint that link
+still loops**: the live MiConnect has no `school_mail` mapping, so the sign-in brings no class. An address the client classes as no school address
 (`mailClassOf`, `frontend/src/lib/mail/eligibility.ts`) is not kept and accused at warn: core-service
 validates against the same contract, so reaching that line is a disagreement between the two.
 
@@ -425,7 +428,7 @@ and an HS256 token signed with that secret.
 
 - **The claim reaches MiConnect at a stable**: until then no account is eligible (above). The readings
   owed after it - a CAS student and a staff account, an older client, an Alumni-created account, and
-  lot 3's "Activer le mail" button - are [an entry](backlog.d/the-mail-eligibility-readings-once-lot-1-ships.md).
+  the MiConnect link the sign-in offers after a relay refusal - are [an entry](backlog.d/the-mail-eligibility-readings-once-lot-1-ships.md).
 - **Before the relay goes on**: RENATER's per-IP limits and the egress exemption (an owner action),
   D2 on the migration target, and the register line in the pull request that flips it on dev
   ([precondition](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md)).
@@ -748,7 +751,7 @@ champs mail et mdp (avec le mail automatiquement rempli si deja connu via MiConn
 `MailSignIn.svelte` is a title, an ADDRESS field (`type=email`, `autocomplete=username`), a PASSWORD
 field (`autocomplete=current-password`, so a password manager fills both), "Se souvenir du mot de
 passe" (ticked by default, on every platform - D6), the button, and ONE muted line under the card,
-"Canari ne voit ni tes mails ni ton mot de passe".
+"Les serveurs de Canari ne peuvent lire ni tes mails ni ton mot de passe" (the relay carries TLS ciphertext it cannot read, and the password is sealed on the device only; "never goes through Canari's servers" was refused as untrue of the relay).
 
 - **The address is prefilled, and editable**: the mailbox whose password is asked again
   (`needs_password`'s `account`), else lot 1's `schoolMailAddress()`, else empty - the member types
@@ -766,7 +769,15 @@ passe" (ticked by default, on every platform - D6), the button, and ONE muted li
 - **The MiConnect sign-in is offered only after the relay refused the account** (`relay_not_eligible`,
   4005): the class it admits on is written only by a MiConnect sign-in granted `school_mail`, so a
   link "Se reconnecter avec MiConnect" (`startSchoolMailActivation('/mail')`) appears under the
-  error, and nowhere else. **The tab is still shown with no address** (eligibility `unknown`): it is
+  error, and nowhere else. A 4005 met by the badge's warm-up (a resume from the remembered password)
+  shows the same refusal and link at once (`relayRefused`, from the store's typed `error`), not only
+  after a press. Before the 1.8.4 stable that link still loops (the live MiConnect lacks
+  `school_mail`, below).
+- **A typed, remembered mailbox resumes at every start** (review of #4279, P2-1): the tab's opening
+  (`openTabOf`) warms up on `unknown` too - a no-op with nothing remembered - and D1 then follows the
+  READY session (`MailStore.eligibility` reads the session's mailbox before the identity's), so the
+  badge, the new-mail watch and the notification setting see it. The sealed entry and the renewal name
+  the server's CANONICAL address, never a typed alias. **The tab is still shown with no address** (eligibility `unknown`): it is
   how the member reaches the two fields.
 - **The privacy line.** The charter asks that every kept datum be declared ([principes](../principes.md),
   principle 1) - which the privacy policy and the register do, not this screen - and that things stay
