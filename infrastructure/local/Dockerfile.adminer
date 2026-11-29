@@ -18,7 +18,7 @@
 # `apk info -e` fails the build if the repository did not hand over a fixed `libxml2`, rather than ship
 # the vulnerable build under a green one. `--no-cache` leaves no index in the image; `USER root` only for the upgrade, and back to the user the
 # base runs as (`adminer`, read from the base's own config) - its ENTRYPOINT and CMD are inherited.
-FROM adminer:6.3.0@sha256:037125c2bc4836b4917d4fd08a16f817eac2848778c4e9aab87a8340aef08dfd
+FROM adminer:6.3.1@sha256:7fee0b5a0992f5641b47d4dc788468dbf044fd0487a57500b349f135dbd65886
 
 USER root
 RUN apk upgrade --no-cache libxml2 && apk info -e 'libxml2>=2.13.9-r5'
