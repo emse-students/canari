@@ -416,6 +416,8 @@ interface BatchedCommit extends QueuedCommit {
   readonly stageFn: CommitStageFn;
   readonly opts: CommitTransactionOptions;
   readonly timing: CommitHoldTiming;
+  /** Its place in the order commits asked for the mutex (`MlsPerGroupScheduler.stampArrival`). */
+  readonly arrival: number;
   readonly resolve: (result: CommitTransactionResult) => void;
   readonly reject: (error: unknown) => void;
 }
@@ -6849,8 +6851,11 @@ export abstract class BaseMlsService implements IMlsService {
     // Where this commit's time goes, for the acceptance line (`commitHoldTiming.ts`).
     const timing = startCommitHoldTiming();
     if (opts.batchable) {
+      const arrival = this.messageScheduler.stampArrival();
       return new Promise<CommitTransactionResult>((resolve, reject) => {
-        if (this.commitBatches.enqueue({ groupId, stageFn, opts, timing, resolve, reject })) {
+        if (
+          this.commitBatches.enqueue({ groupId, stageFn, opts, timing, arrival, resolve, reject })
+        ) {
           this.startCommitBatch();
         }
       });
@@ -7016,10 +7021,17 @@ export abstract class BaseMlsService implements IMlsService {
     if (!submission) {
       // The platform staged without the record its contract promises: nothing has been sent,
       // so clearing is safe - and this is a defect of the stage, said as one.
-      await this.clearPendingCommit(groupId).catch(() => {});
+      let cleared = 'cleared before sending anything';
+      try {
+        // A CLEAR THAT FAILED LEAVES THE STAGE, and a checkpoint - a batch's shared one above all -
+        // may then write it: `clearStageOf` indexes the group, so the next settlement reads it.
+        await this.clearStageOf(groupId)();
+      } catch (clearErr) {
+        cleared = `its clear failed (${String(clearErr).slice(0, 120)}) - nothing sent; the stage is kept and indexed for the next settlement`;
+      }
       console.error(
         `[COMMIT] ${groupId.slice(0, 8)}... the stage left ${read.status === 'recorded' ? 'an unreadable' : read.status} ` +
-          'record beside its commit - cleared before sending anything'
+          `record beside its commit - ${cleared}`
       );
       throw new Error(`staged commit of ${groupId.slice(0, 8)}... has no usable record`);
     }
@@ -7290,8 +7302,17 @@ export abstract class BaseMlsService implements IMlsService {
     const outcomes = new Map<BatchedCommit, BatchedCommitOutcome>();
     void this.runCommitsUnderMlsLock(
       () => {
-        const taken = this.commitBatches.takeAtGrant();
+        // A GROUP'S COMMITS ARE GRANTED IN THE ORDER THEY ASKED: one whose group has a commit run
+        // alone waiting since before it is left for the next batch, queued behind that commit.
+        const taken = this.commitBatches.takeAtGrant((item) =>
+          this.messageScheduler.loneCommitWaitsBefore(item.groupId, item.arrival)
+        );
         batch = taken.batch;
+        for (const item of taken.heldBack) {
+          console.log(
+            `[COMMIT] ${item.groupId.slice(0, 8)}... waits for the next batch - a commit of its group run alone asked for the MLS mutex first`
+          );
+        }
         // WHAT THIS BATCH LEFT STARTS THE NEXT ONE NOW, so it queues for the mutex behind whoever
         // already does - never ahead of them. After this synchronous grant step, not inside it.
         if (taken.more) queueMicrotask(() => this.startCommitBatch());
@@ -7346,7 +7367,13 @@ export abstract class BaseMlsService implements IMlsService {
    *     the same code ({@link resolveFirstRequest}, {@link finishAcceptedCommit}). A seat-claim
    *     rebuild is the member's attempt 2 INSIDE THIS HOLD ({@link commitAttemptsLocked}), exactly
    *     as a lone commit rebuilds: its group's frames are still held back, so nothing can move the
-   *     tree between the clear and the new stage.
+   *     tree between the clear and the new stage. The rebuilds run AFTER every other member is
+   *     resolved, so none spends the shared budget an answer already in hand needed.
+   *
+   * WHAT THE BUDGET DOES NOT BOUND: it refuses to start a request that could not end inside it, and
+   * nothing more. Each merge and each refused member's catch-up (a log read, then a replay) runs
+   * after, under the hold, ungated - kept inside it because a released hold would let a commit of a
+   * refused group stage on the epoch the refusal just proved stale.
    *
    * WHY NO TWO OF THEM CAN RACE ON AN EPOCH: a batch never holds two commits of one group
    * (`CommitBatchQueue.takeAtGrant`), and groups do not share epochs, gates or stages - what a
@@ -7444,6 +7471,11 @@ export abstract class BaseMlsService implements IMlsService {
             return sendable.map((): FirstCommitRequest => ({ error }));
           })
       );
+      // EVERY ANSWER ALREADY IN HAND IS RESOLVED BEFORE ANY REBUILD. A rebuild is a new stage and a
+      // new request, and the budget is shared: run in the batch's order, member 1's attempt 2 could
+      // spend the room member 2's resubmission needed, and member 2 - whose answer was waiting - would
+      // be kept unknown for a request it never got to send.
+      const rebuilds: BatchedCommit[] = [];
       for (let i = 0; i < sendable.length; i++) {
         const s = sendable[i];
         try {
@@ -7455,22 +7487,37 @@ export abstract class BaseMlsService implements IMlsService {
             holdEndsAt,
             s.clear
           );
-          const result =
-            validation === 'rebuild'
-              ? // ATTEMPT 2 IN THIS HOLD, as a lone commit rebuilds: the stage was cleared and the
-                // group is still held, so nothing moved its tree since the premise was read.
-                await this.commitAttemptsLocked(
-                  s.item.groupId,
-                  s.item.stageFn,
-                  s.item.opts,
-                  s.item.timing,
-                  holdEndsAt,
-                  2
-                )
-              : await this.finishAcceptedCommit(s.attempt, validation, s.item.opts, s.item.timing);
+          if (validation === 'rebuild') {
+            // Cleared, and its group still held back: rebuilt below, in this hold.
+            rebuilds.push(s.item);
+            continue;
+          }
+          const result = await this.finishAcceptedCommit(
+            s.attempt,
+            validation,
+            s.item.opts,
+            s.item.timing
+          );
           settle(s.item, { ok: true, result });
         } catch (error) {
           settle(s.item, { ok: false, error });
+        }
+      }
+      for (const item of rebuilds) {
+        try {
+          // ATTEMPT 2 IN THIS HOLD, as a lone commit rebuilds: the stage was cleared and the group is
+          // still held, so nothing moved its tree since the premise was read.
+          const result = await this.commitAttemptsLocked(
+            item.groupId,
+            item.stageFn,
+            item.opts,
+            item.timing,
+            holdEndsAt,
+            2
+          );
+          settle(item, { ok: true, result });
+        } catch (error) {
+          settle(item, { ok: false, error });
         }
       }
     } finally {

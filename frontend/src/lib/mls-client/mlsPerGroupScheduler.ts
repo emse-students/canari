@@ -99,6 +99,13 @@ interface MlsLockWaiter {
    * (`commitBatch.ts`). `null` for every acquirer that runs no commit.
    */
   readonly commitGroups: (() => readonly string[]) | null;
+  /**
+   * For ONE commit run alone ({@link MlsPerGroupScheduler.runCommitUnderMlsLock}): its group and
+   * the stamp of its request on the scheduler's arrival order, which a batch read at its grant
+   * compares with its own members' ({@link MlsPerGroupScheduler.loneCommitWaitsBefore}). Absent for
+   * every other acquirer, a batch of commits included.
+   */
+  readonly loneCommit?: { readonly groupId: string; readonly arrival: number };
   /** What a plain acquirer names itself as while it holds the mutex - see `holderLabel`. */
   readonly holder?: string;
   readonly grant: (release: () => void) => void;
@@ -236,6 +243,8 @@ export class MlsPerGroupScheduler {
   private lockHeld = false;
   /** Acquirers waiting for the mutex, in arrival order. */
   private readonly lockWaiters: MlsLockWaiter[] = [];
+  /** The last stamp {@link stampArrival} handed out. */
+  private arrivals = 0;
   /**
    * The groups whose commits HOLD the mutex - one ({@link runCommitUnderMlsLock}) or a batch of them
    * ({@link runCommitsUnderMlsLock}) - or `null`.
@@ -597,9 +606,10 @@ export class MlsPerGroupScheduler {
    * picking a frame in the microtask between the two would otherwise pick one of this group's.
    */
   async runCommitUnderMlsLock<T>(groupId: string, fn: () => Promise<T>): Promise<T> {
-    return this.runCommitsUnderMlsLock(
+    return this.runCommitHold(
       () => [groupId],
-      () => fn()
+      () => fn(),
+      { groupId, arrival: this.stampArrival() }
     );
   }
 
@@ -615,11 +625,45 @@ export class MlsPerGroupScheduler {
     groupsAtGrant: () => readonly string[],
     fn: (groups: readonly string[]) => Promise<T>
   ): Promise<T> {
+    return this.runCommitHold(groupsAtGrant, fn, undefined);
+  }
+
+  /**
+   * A stamp on the ONE arrival order shared by every commit asking for the mutex: a lone commit's
+   * request ({@link runCommitUnderMlsLock}) takes one, and so does a commit joining a batch queue
+   * (`BaseMlsService.runCommitTransaction`). A counter, never a clock: it orders, and nothing else.
+   */
+  stampArrival(): number {
+    return ++this.arrivals;
+  }
+
+  /**
+   * Whether a commit of `groupId` run ALONE asked for the mutex before `arrival` and still waits for
+   * it. A batch reads it at its grant (`CommitBatchQueue.takeAtGrant`) and leaves such a group's
+   * commit for its next batch, so the group's commits are granted in the order they asked - a Remove
+   * or a leaf refresh is never overtaken by a later Add batched into an earlier hold.
+   */
+  loneCommitWaitsBefore(groupId: string, arrival: number): boolean {
+    return this.lockWaiters.some(
+      (w) => w.loneCommit?.groupId === groupId && w.loneCommit.arrival < arrival
+    );
+  }
+
+  /** {@link runCommitUnderMlsLock} and {@link runCommitsUnderMlsLock}: one hold of commits. */
+  private async runCommitHold<T>(
+    groupsAtGrant: () => readonly string[],
+    fn: (groups: readonly string[]) => Promise<T>,
+    loneCommit: MlsLockWaiter['loneCommit']
+  ): Promise<T> {
     let granted: readonly string[] = [];
-    const release = await this.acquireExclusive(() => {
-      granted = groupsAtGrant();
-      return granted;
-    });
+    const release = await this.acquireExclusive(
+      () => {
+        granted = groupsAtGrant();
+        return granted;
+      },
+      undefined,
+      loneCommit
+    );
     try {
       return await fn(granted);
     } finally {
@@ -748,10 +792,18 @@ export class MlsPerGroupScheduler {
   /** An acquirer exclusive of everything, a commit of the groups `commitGroups` names at the grant. */
   private acquireExclusive(
     commitGroups: (() => readonly string[]) | null,
-    holder?: string
+    holder?: string,
+    loneCommit?: MlsLockWaiter['loneCommit']
   ): Promise<() => void> {
     return new Promise((resolve) => {
-      this.enqueueWaiter({ frameKey: null, commitGroups, holder, grant: resolve, bounce: null });
+      this.enqueueWaiter({
+        frameKey: null,
+        commitGroups,
+        ...(loneCommit ? { loneCommit } : {}),
+        holder,
+        grant: resolve,
+        bounce: null,
+      });
     });
   }
 
