@@ -29,10 +29,15 @@
 /**
  * The most groups one batch commits into. A COUNT, never a duration: it bounds the requests one hold
  * puts on the network at once (one per group, all to the same commit gate) and the stages and merges
- * one hold runs, so a burst of 153 Adds is ten holds rather than one hold of 153. A frame of a group
- * in the batch waits for the whole hold - stages, the shared checkpoint, the requests with their
- * deadlines and any resubmission, merges - bounded by the hold budget (`COMMIT_LOCK_HOLD_BUDGET_MS`)
- * as a lone commit's frames are; the sixteen share that budget
+ * one hold runs, so a burst of 153 Adds is ten holds rather than one hold of 153.
+ *
+ * A frame of a group in the batch waits for the whole hold, and the hold budget
+ * (`COMMIT_LOCK_HOLD_BUDGET_MS`) does NOT bound it: the budget only refuses to START a request to the
+ * gate that could not end inside it. What runs after the last request - each member's merge, and each
+ * refused member's catch-up (a read of the commit log, then a replay) - is ungated work, up to sixteen
+ * times what a lone commit does after its own. Those catch-ups stay inside the hold on purpose: the
+ * refusal has just proved the group's epoch stale, and released first, the hold would let a commit of
+ * that group queued behind it stage on that stale epoch
  * (`docs/wiki/protocols/mls-protocol.md#adds-waiting-for-the-mutex-share-one-hold-2026-11-29`).
  */
 export const COMMIT_BATCH_MAX_GROUPS = 16;
@@ -65,13 +70,27 @@ export class CommitBatchQueue<T extends QueuedCommit> {
 
   /**
    * Called AS THE MUTEX IS GRANTED to the waiting batch: takes, in arrival order, at most
-   * {@link COMMIT_BATCH_MAX_GROUPS} commits, never two of one group. Returns the batch and whether
-   * commits are left - in which case the caller starts the next batch at once, so it queues for the
-   * mutex behind whoever already does.
+   * {@link COMMIT_BATCH_MAX_GROUPS} commits, never two of one group. Returns the batch, the commits
+   * left for a later batch because `waitsForEarlier` named them, and whether commits are left - in
+   * which case the caller starts the next batch at once, so it queues for the mutex behind whoever
+   * already does.
+   *
+   * **A COMMIT OF ITS GROUP THAT ASKED FIRST IS NEVER OVERTAKEN.** `waitsForEarlier` says that a
+   * commit run alone in the same group (a Remove, a leaf refresh) asked for the mutex before `item`
+   * and still waits for it; `item` - and every later commit of its group - stays queued, so the next
+   * batch, queued behind that lone commit, takes it. Without it, an Add that arrived AFTER a Remove
+   * of its group was committed BEFORE it, merely because the batch it joined had asked first. No fork
+   * either way (each is staged on the epoch the other left), but a group's commits are applied in the
+   * order they were asked, as they were before batching.
    */
-  takeAtGrant(): { batch: T[]; more: boolean } {
+  takeAtGrant(waitsForEarlier: (item: T) => boolean = () => false): {
+    batch: T[];
+    heldBack: T[];
+    more: boolean;
+  } {
     this.batchWaiting = false;
     const batch: T[] = [];
+    const heldBack: T[] = [];
     const groups = new Set<string>();
     for (let i = 0; i < this.waiting.length && batch.length < COMMIT_BATCH_MAX_GROUPS;) {
       const item = this.waiting[i];
@@ -80,12 +99,17 @@ export class CommitBatchQueue<T extends QueuedCommit> {
         continue;
       }
       groups.add(item.groupId);
+      if (waitsForEarlier(item)) {
+        heldBack.push(item);
+        i++;
+        continue;
+      }
       batch.push(item);
       this.waiting.splice(i, 1);
     }
     const more = this.waiting.length > 0;
     if (more) this.batchWaiting = true;
-    return { batch, more };
+    return { batch, heldBack, more };
   }
 
   /** Commits queued and not yet taken. Diagnostics and tests. */

@@ -811,8 +811,9 @@ either. So:
     the listing did not carry. The one exception is a server that answers WITHOUT an epoch (a build
     predating the field): a held group drained on this link is accepted as `drained-no-server-epoch`.
   - **A commit of OURS is "something coming"** (`IMlsService.ownCommitState`). One `in-flight` (the
-    scheduler's `committingGroupId`: staged, sent, being merged) settles by itself and wakes the
-    wait. One `unresolved` (kept, its outcome unknown) is settled by nothing before the next send or
+    scheduler's `isCommittingIn(group)`: staged, sent, being merged - alone, or as one member of a
+    batch of Adds, in which case it reads in-flight until the WHOLE batch's hold ends, not only its
+    own merge) settles by itself and wakes the wait. One `unresolved` (kept, its outcome unknown) is settled by nothing before the next send or
     reconnect, so the wait ASKS its settlement (`settleUnresolvedCommits([group])`) once per state of
     the facts; still unresolved after it, the wait ends (`CallGroupCommitUnresolvedError`). While one
     stands, no pull and no verdict. Our own staged commit leaves the local epoch BELOW the server's
