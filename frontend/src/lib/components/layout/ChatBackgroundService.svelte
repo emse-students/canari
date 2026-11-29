@@ -303,12 +303,6 @@
     void globalNotifs.dismissIncomingCall();
   });
 
-  /**
-   * The LANDING (`notifNav.landing`, one per tap) we have already routed for. Plain (non-reactive)
-   * so updating it never re-triggers the effect; it only dedupes the one-shot navigation per
-   * landing. It is an identity, not the target id: a second tap on the SAME conversation, from
-   * another page, carries the same id and was answered `await-arrival` for ever.
-   */
   /** The screen's leave/return sequence, built in `onMount` (`screenLifecycle.ts`). */
   let screenLifecycle: ScreenLifecycle | null = null;
 
@@ -318,10 +312,18 @@
    * connection. The sequence forgets its owed return, and the notice is cleared even before it exists.
    */
   function forgetOwedReturn(): void {
+    // Bumps the sequence's session too: a return still in its chain that fails now owes nothing. A
+    // return owed and dropped here is said by the sequence (`sessionEnded`), once.
     screenLifecycle?.sessionEnded();
     resumeOwed.set(false);
   }
 
+  /**
+   * The LANDING (`notifNav.landing`, one per tap) we have already routed for. Plain (non-reactive)
+   * so updating it never re-triggers the effect; it only dedupes the one-shot navigation per
+   * landing. It is an identity, not the target id: a second tap on the SAME conversation, from
+   * another page, carries the same id and was answered `await-arrival` for ever.
+   */
   let lastRoutedLanding = -1;
 
   /**
@@ -2155,9 +2157,18 @@
     void drainNativePendingCallAccept();
     void startLoginFlow();
 
-    /** Fire-and-forget native MLS foreground-guard command (mobile only; no-op on desktop/web). */
+    /**
+     * A native MLS foreground-guard command, not awaited (Tauri only; a no-op on the web, where no
+     * native guard exists). A failure is said: a lost `pause_mls_foreground` holds the guard until it
+     * lapses, a lost heartbeat lets it lapse early - neither may pass in silence.
+     */
     const invokeNative = (cmd: string): void => {
-      void import('@tauri-apps/api/core').then(({ invoke }) => invoke(cmd)).catch(() => {});
+      if (!isTauriRuntime()) return;
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke(cmd))
+        .catch((e: unknown) => {
+          console.error(`[MLS] native ${cmd} failed:`, e);
+        });
     };
 
     // Foreground heartbeat (Android + iOS): keeps the native guard fresh while the app is visible so
@@ -2495,9 +2506,10 @@
       if (fcmPollTimer !== null) clearInterval(fcmPollTimer);
       clearInterval(gcTimer);
       stopForegroundHeartbeat();
-      // The store outlives this component: a return it owed is nobody's now.
+      // The store outlives this component: a return it owed is nobody's now, and one still in the
+      // chain must not mark itself owed after this (`sessionEnded`).
+      forgetOwedReturn();
       screenLifecycle = null;
-      resumeOwed.set(false);
     };
   });
 

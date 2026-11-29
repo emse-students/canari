@@ -1542,11 +1542,16 @@ The leave runs, in order:
    ordered release of the newest leave is the only hand-over, and the heartbeat starts again at the
    return edge.
 
-The four steps are `runLeave` (`screenLifecycle.ts`), and **the release and the heartbeat stop sit in
-a `finally` around all of them**: a rejected leaving delivery or hand-off used to skip
-`pause_mls_foreground` and the stop, so the guard stayed held off screen and the background engines
-were locked out of a state nothing in the foreground was advancing. The failure still reaches the
-chain, which logs it. **A commit in flight is not a way in**: it lends the MLS mutex while its request
+The four steps are `runLeave` (`screenLifecycle.ts`), and **the release is owed once the hand-off is
+held, and only then**. After the hold, the release and the heartbeat stop sit in a `finally`: a failed
+checkpoint is said and still releases, since nothing in the page advances the ratchet any more.
+Before the hold - a rejected `holdForHandOff`, the outbox, or a leaving delivery (`runLeavingFlushes`
+catches per delivery and does not reject today) - **nothing is released and the heartbeat keeps the
+guard**, said at ERROR: releasing there would start the native engines from the last export while
+the warm lane may still spend generations from it (`SecretReuseError` at the peer, `live-ahead` at the
+return), and stopping the heartbeat would let the guard lapse on its clock into the same race. The
+background engines then wait for the return, whose reload settles the state (review of #4254). A
+native guard command that fails is said too (`invokeNative`), never dropped. **A commit in flight is not a way in**: it lends the MLS mutex while its request
 is on the network (`lendMlsLockWhile`), but only a frame of another group may borrow that loan; the
 hold is an exclusive acquirer, so the commit merges, on the manager it staged on, before the hand-off
 resolves - and the reload that replaces the manager runs only after it.
@@ -1567,7 +1572,8 @@ owed (touch, network back) - and while it is owed the connection ring is grey an
 reconnecting (`resumeOwed`, `deriveConnectionState`), so the member sees why nothing moves. **A session that ends owes no return**: a sign-out or a lost MLS
 session (`handleSignedOut`, `handleMlsSessionLost`, and the component's teardown) clears it
 (`screenLifecycle.sessionEnded`, `resumeOwed`), or the next login said "reconnecting" over a working
-connection and a touch re-ran the old session's return. A failure no retry changes - no native session, no device key once the
+connection and a touch re-ran the old session's return. `sessionEnded` also bumps the sequence's
+session, so a return still in the chain whose step fails afterwards logs and owes nothing. A failure no retry changes - no native session, no device key once the
 native cache has been asked (`recuperer_cle_session_mls`), or a saved state the key does not open
 (`MLS_RELOAD_UNREADABLE`, a code `state.rs` puts on the key-decode and decrypt failures of the reload)
 - is reported to `reportMlsSessionLost` and rejects with `MlsSessionVacantError`: the return stops and

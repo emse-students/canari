@@ -76,6 +76,15 @@ describe('ChatBackgroundService - every lifecycle decision reads the screen, not
     expect(step).toContain("return 'stop' as const;");
   });
 
+  // REVIEW OF #4254: the release's promise was dropped with an empty catch.
+  it('a native guard command that fails is said, and is not sent off Tauri', () => {
+    const start = source.indexOf('const invokeNative = (cmd: string): void => {');
+    const body = source.slice(start, source.indexOf('\n    };', start));
+    expect(body).toContain('if (!isTauriRuntime()) return;');
+    expect(body).toContain('console.error(`[MLS] native ${cmd} failed:`, e);');
+    expect(body).not.toContain('.catch(() => {})');
+  });
+
   it('a return owed after a failed step runs again on a touch and on the network back', () => {
     expect(source).toContain("lifecycle.retryOwedReturn('a touch')");
     expect(source).toContain("lifecycle.retryOwedReturn('the network back')");
@@ -95,7 +104,7 @@ describe('ChatBackgroundService - every lifecycle decision reads the screen, not
     expect(forget).toContain('screenLifecycle?.sessionEnded();');
     expect(forget).toContain('resumeOwed.set(false);');
     const teardown = source.slice(source.lastIndexOf('stopForegroundHeartbeat();'));
-    expect(teardown.slice(0, 200)).toContain('resumeOwed.set(false);');
+    expect(teardown.slice(0, 300)).toContain('forgetOwedReturn();');
   });
 
   it('reads document visibility nowhere', () => {
