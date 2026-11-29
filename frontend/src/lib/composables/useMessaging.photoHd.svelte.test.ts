@@ -34,7 +34,7 @@ vi.mock('$lib/media', async (importOriginal) => {
         calls.pending.push({
           name: file.name,
           quality,
-          resolve: (out) => resolve({ file: out, width: 10, height: 10 }),
+          resolve: (out) => resolve({ file: out, width: 10, height: 10, reencoded: true }),
         });
       }),
   };

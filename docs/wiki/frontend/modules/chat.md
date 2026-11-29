@@ -8740,6 +8740,17 @@ failure. **That parser is deleted.** `compressImage` (`media.ts`, used by chat, 
   type says so; otherwise JPEG is also tried, and the smallest candidate wins. JPEG is skipped only for a picture that may have
   transparency (PNG colour type 3/4/6, WebP alpha flag, AVIF), which it would paint black. Each decision logs one
   `console.debug`: format, every candidate's type and size, the chosen one, a flag when it is larger than the original.
+- **a labelled picture the sniff does not know** (JPEG XL, ICO, JPEG 2000, PSD: `image/*` label, unknown bytes) goes to the
+  canvas like any picture and is refused when it does not decode; it is never sent as it is. A file with neither a picture
+  label nor picture bytes is not this function's to clean.
+- **PNG rules** (`scanPng`, a chunk-by-chunk walk to the first `IDAT`, however far): transparency is colour type 4 or 6, or
+  type 0, 2 or 3 with a `tRNS` chunk; an APNG is an `acTL` CHUNK before the image data (four letters inside another chunk's data
+  are not one). On an engine with no WebP (iOS) a PNG SCREENSHOT stays a PNG - a JPEG would soften its text - unless the PNG is
+  more than 3 times larger than its JPEG encode (a photograph saved as PNG), then the JPEG is sent. **AVIF** declares no
+  transparency, so the decoded canvas is scanned for a non-opaque pixel; a JPEG is tried only when there is none (an unreadable
+  canvas counts as transparent).
+- **only a RE-ENCODED picture keeps its `source`** (`CompressedImage.reencoded`), so the HD switch is offered for photos and
+  never for a GIF or an animated pass-through.
 - **cleans a GIF instead of re-encoding it** (`utils/gifClean.ts`): a canvas would keep one frame. It rewrites the file keeping
   the header, palette, Graphic Control extensions, `NETSCAPE2.0` and the image blocks; XMP and any other application
   extension, comments and trailing bytes are dropped, and any irregularity (a plain-text extension, a truncated block) REFUSES

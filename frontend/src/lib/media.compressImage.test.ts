@@ -130,9 +130,23 @@ const png = (colourType: number, extra: number[] = []) =>
     0,
     0,
     0,
-    0,
     ...extra,
   ]);
+/** A chunk of a PNG: length, type, `length` zero bytes, a zero CRC. */
+const chunk = (type: string, length = 0) => [
+  0,
+  0,
+  0,
+  length,
+  ...enc(type),
+  ...Array.from({ length }, () => 0),
+  0,
+  0,
+  0,
+  0,
+];
+const AVIF = new Uint8Array([0, 0, 0, 24, ...enc('ftypavif'), 0, 0, 0, 0]);
+
 /** A WebP header whose VP8X flags byte is `flags` (0x02 animation, 0x10 alpha). */
 const webp = (flags: number) =>
   new Uint8Array([
@@ -166,6 +180,8 @@ let sizes: Record<string, number>;
 let answers: Record<string, string>;
 let requested: string[];
 let decodes: boolean;
+/** The alpha bytes the fake canvas holds: one transparent pixel, or all opaque. */
+let transparent: boolean;
 let hasContext: boolean;
 
 beforeEach(() => {
@@ -173,6 +189,7 @@ beforeEach(() => {
   answers = {};
   requested = [];
   decodes = true;
+  transparent = false;
   hasContext = true;
   class FakeImage {
     width = 4000;
@@ -186,7 +203,14 @@ beforeEach(() => {
   vi.stubGlobal('Image', FakeImage);
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((kind: string) =>
-    hasContext && kind === '2d' ? { drawImage: () => {} } : null) as never);
+    hasContext && kind === '2d'
+      ? {
+          drawImage: () => {},
+          getImageData: () => ({
+            data: new Uint8ClampedArray(transparent ? [0, 0, 0, 0] : [0, 0, 0, 255]),
+          }),
+        }
+      : null) as never);
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(((type: string) => {
     requested.push(type);
     const n = sizes[type];
@@ -327,7 +351,7 @@ describe('the BYTES decide, not the label', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const animatedWebp = file(webp(0x02), 'image/webp', 'a.webp');
     expect((await compressImage(animatedWebp)).file).toBe(animatedWebp);
-    const apng = file(png(6, [0, 0, 0, 8, ...enc('acTL'), 0, 0, 0, 0, 0, 0, 0, 0]), 'image/png');
+    const apng = file(png(6, [...chunk('acTL', 8), ...chunk('IDAT', 1)]), 'image/png');
     expect((await compressImage(apng)).file).toBe(apng);
     expect(requested).toEqual([]);
     expect(warn.mock.calls.flat().join(' ')).toContain('animated');
@@ -363,5 +387,60 @@ describe('a picture this engine cannot re-encode is refused', () => {
     await expect(compressImage(file(jpegWithGps(), 'image/jpeg'))).rejects.toMatchObject({
       reason: 'no-encoder',
     });
+  });
+});
+
+describe('formats and rules added by the round-5 review', () => {
+  it('a PNG with colour type 2 and a tRNS chunk has transparency: no JPEG', async () => {
+    sizes = { 'image/webp': 700, 'image/png': 400, 'image/jpeg': 50 };
+    const withTrns = file(png(2, [...chunk('tRNS', 6), ...chunk('IDAT', 1)]), 'image/png');
+    await compressImage(withTrns, 1600, 1600, 0.85);
+    expect(requested).not.toContain('image/jpeg');
+  });
+
+  it('a text chunk that merely CONTAINS "acTL" is not an animation', async () => {
+    const text = chunk('tEXt', 4);
+    text.splice(8, 4, ...enc('acTL'));
+    const still = file(png(2, [...text, ...chunk('IDAT', 1)]), 'image/png');
+    const out = await compressImage(still, 1600, 1600, 0.85);
+    expect(out.reencoded).toBe(true);
+  });
+
+  it('IOS: a PNG screenshot stays a PNG when WebP is unavailable, unless it is over 3x the JPEG', async () => {
+    answers = { 'image/webp': 'image/png' };
+    sizes = { 'image/webp': 500, 'image/png': 500, 'image/jpeg': 200 };
+    const kept = await compressImage(file(png(2), 'image/png', 's.png'), 1600, 1600, 0.85);
+    expect(kept.file.type).toBe('image/png');
+    sizes = { 'image/webp': 900, 'image/png': 900, 'image/jpeg': 200 };
+    const photo = await compressImage(file(png(2), 'image/png', 's.png'), 1600, 1600, 0.85);
+    expect(photo.file.type).toBe('image/jpeg');
+  });
+
+  it('AVIF: a JPEG is tried when the decoded canvas has no transparent pixel, and not otherwise', async () => {
+    sizes = { 'image/webp': 900, 'image/jpeg': 300 };
+    answers = { 'image/webp': 'image/png' };
+    await compressImage(file(AVIF, 'image/avif', 'a.avif'), 1600, 1600, 0.85);
+    expect(requested).toContain('image/jpeg');
+    requested.length = 0;
+    transparent = true;
+    await compressImage(file(AVIF, 'image/avif', 'a.avif'), 1600, 1600, 0.85);
+    expect(requested).not.toContain('image/jpeg');
+  });
+
+  it('a file LABELLED as a picture that the sniff does not know is tried, then refused, never sent whole', async () => {
+    const jxl = file(new Uint8Array(enc('unknown codestream')), 'image/jxl', 'a.jxl');
+    expect(await looksLikeImage(jxl)).toBe(true);
+    const out = await compressImage(jxl);
+    expect(out.file).not.toBe(jxl);
+    decodes = false;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(compressImage(jxl)).rejects.toBeInstanceOf(ImageNotCleanableError);
+  });
+
+  it('only a re-encoded picture is flagged as such: a GIF is a pass-through, so no HD switch for it', async () => {
+    const out = await compressImage(file(gif(false), 'image/gif', 'a.gif'));
+    expect(out.reencoded).toBeUndefined();
+    const photo = await compressImage(file(jpegWithGps(), 'image/jpeg'));
+    expect(photo.reencoded).toBe(true);
   });
 });

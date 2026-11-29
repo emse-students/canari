@@ -24,5 +24,11 @@ Recorded so no question answered here is asked again.
    original bytes leave with their EXIF or GPS, GIF and SVG excepted, and the byte parser written first is deleted
    ([chat](../frontend/modules/chat.md#a-picture-is-always-re-encoded-and-one-that-cannot-be-is-refused-2026-11-29)).
 
+   **Known, accepted residual (lead, 2026-11-29, reversible):** an ANIMATED WebP or an APNG is kept as it is, because a
+   canvas would keep one frame, so its metadata is not stripped. Low frequency (a camera never makes one), no position field in
+   practice (the formats carry EXIF/XMP, a phone animation tool rarely writes a GPS), and every such pass-through is logged at
+   warn level so its rate is measurable. The allowlist rewriter that closes it is
+   [planned for 1.8.5](../backlog.d/allowlist-rewriter-for-animated-webp-and-apng.md).
+
 Items 3 to 5 close a question, so no backlog entry follows. The parked media-cache question of #4223 is not on this branch's
 `open-questions.md`; whoever merges it second closes that entry and points it here.

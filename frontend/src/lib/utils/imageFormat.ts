@@ -64,32 +64,50 @@ export function imageNotCleanableMessage(error: unknown): string | null {
   return error instanceof ImageNotCleanableError ? m.image_not_cleanable() : null;
 }
 
-/**
- * Whether `head` is a picture that can carry TRANSPARENCY, so a JPEG re-encode (which has no alpha)
- * would paint it black. PNG: colour type 4 or 6 in the IHDR, or a palette (3, which may carry a
- * `tRNS`); WebP: the VP8X alpha flag, or the alpha bit of a lossless VP8L header; AVIF: assumed.
- */
-export function mayHaveAlpha(head: Uint8Array, format: ImageFormat): boolean {
-  if (format === 'png') return [3, 4, 6].includes(head[25]);
-  if (format === 'avif') return true;
-  if (format === 'webp') {
-    const chunk = ascii(head, 12, 4);
-    if (chunk === 'VP8X') return (head[20] & 0x10) !== 0;
-    if (chunk === 'VP8L') return ((head[24] >> 4) & 1) === 1;
-  }
+/** Whether a WebP `head` declares transparency: the VP8X alpha flag, or the alpha bit of a VP8L header. */
+export function webpMayHaveAlpha(head: Uint8Array): boolean {
+  const chunk = ascii(head, 12, 4);
+  if (chunk === 'VP8X') return (head[20] & 0x10) !== 0;
+  if (chunk === 'VP8L') return ((head[24] >> 4) & 1) === 1;
   return false;
 }
 
+/** Whether a WebP `head` is ANIMATED (the VP8X animation flag): a canvas would keep one frame. */
+export function isAnimatedWebp(head: Uint8Array): boolean {
+  return ascii(head, 12, 4) === 'VP8X' && (head[20] & 0x02) !== 0;
+}
+
+/** What the chunks of a PNG, up to its first `IDAT`, say about it. */
+export interface PngScan {
+  /** An `acTL` chunk is present at a chunk boundary: an APNG, which a canvas would flatten. */
+  animated: boolean;
+  /** Transparency: colour type 4 or 6, or a colour type 0, 2 or 3 with a `tRNS` chunk. */
+  alpha: boolean;
+}
+
 /**
- * Whether `head` is an ANIMATED picture a canvas would flatten to one frame: an animated WebP (the
- * VP8X animation flag) or an APNG (an `acTL` chunk before the image data). Kept as it is, like a GIF.
+ * Walks a PNG chunk by chunk (never searching bytes, so a text chunk that merely CONTAINS `acTL` is
+ * not an animation) until the first `IDAT`, however far that is. `read(at, length)` returns the
+ * bytes at an offset (a file slice), `size` is the file's length.
  */
-export function isAnimatedImage(head: Uint8Array, format: ImageFormat): boolean {
-  if (format === 'webp') return ascii(head, 12, 4) === 'VP8X' && (head[20] & 0x02) !== 0;
-  if (format === 'png') {
-    const text = ascii(head, 0, head.length);
-    const animation = text.indexOf('acTL');
-    return animation !== -1 && (text.indexOf('IDAT') === -1 || animation < text.indexOf('IDAT'));
+export async function scanPng(
+  read: (at: number, length: number) => Promise<Uint8Array>,
+  size: number
+): Promise<PngScan> {
+  let colour = -1;
+  let animated = false;
+  let trns = false;
+  let at = 8;
+  // Every chunk costs at least 12 bytes, so this bounds the walk by the file, never by a counter.
+  while (at + 8 <= size) {
+    const header = await read(at, 8);
+    const length = new DataView(header.buffer, header.byteOffset, 8).getUint32(0, false);
+    const type = ascii(header, 4, 4);
+    if (type === 'IDAT' || type === 'IEND') break;
+    if (type === 'IHDR' && length >= 10) colour = (await read(at + 8, 10))[9];
+    else if (type === 'acTL') animated = true;
+    else if (type === 'tRNS') trns = true;
+    at += 12 + length;
   }
-  return false;
+  return { animated, alpha: colour === 4 || colour === 6 || ([0, 2, 3].includes(colour) && trns) };
 }

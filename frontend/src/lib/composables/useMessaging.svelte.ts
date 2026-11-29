@@ -4414,7 +4414,7 @@ export function useMessaging() {
             file: compressed.file,
             hd,
             // Kept when the encode changed the bytes, so the HD switch can go back to them.
-            ...(compressed.file !== file ? { source: file } : {}),
+            ...(compressed.reencoded ? { source: file } : {}),
             width: compressed.width > 0 ? compressed.width : undefined,
             height: compressed.height > 0 ? compressed.height : undefined,
           };

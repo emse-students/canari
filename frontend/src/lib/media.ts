@@ -171,6 +171,8 @@ export interface CompressedImage {
   file: File;
   width: number;
   height: number;
+  /** True when the file was re-encoded from the picked one (a pass-through, a GIF, is not). */
+  reencoded?: boolean;
 }
 
 /** File staged for send with optional display dimensions (images). */
@@ -231,9 +233,10 @@ import { canvasToBlob } from '$lib/utils/canvasBlob';
 import {
   IMAGE_SNIFF_BYTES,
   ImageNotCleanableError,
-  isAnimatedImage,
-  mayHaveAlpha,
+  isAnimatedWebp,
+  scanPng,
   sniffImageFormat,
+  webpMayHaveAlpha,
 } from '$lib/utils/imageFormat';
 import { cleanGif } from '$lib/utils/gifClean';
 import {
@@ -477,6 +480,33 @@ export async function preparePostMedia(
   return { file };
 }
 
+/** `length` bytes of `file` from `at`, for walking a PNG's chunks. */
+async function sliceOf(file: File, at: number, length: number): Promise<Uint8Array> {
+  return new Uint8Array(await file.slice(at, at + length).arrayBuffer());
+}
+
+/** A PNG source stays a PNG unless it is more than this many times larger than its JPEG encode. */
+const PNG_VS_JPEG_RATIO = 3;
+
+/**
+ * Whether any pixel of the decoded canvas is not fully opaque. Looked at only for a format that does
+ * not declare its transparency; when the pixels cannot be read, the answer is "yes" (JPEG skipped).
+ */
+function hasTransparentPixel(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): boolean {
+  try {
+    const { data } = ctx.getImageData(0, 0, width, height);
+    for (let i = 3; i < data.length; i += 4) if (data[i] !== 255) return true;
+    return false;
+  } catch (error) {
+    console.debug('[media] transparency could not be read, assuming some:', error);
+    return true;
+  }
+}
+
 /** The first bytes of `file`, for {@link sniffImageFormat}. */
 async function headOf(file: File): Promise<Uint8Array> {
   return new Uint8Array(await file.slice(0, IMAGE_SNIFF_BYTES).arrayBuffer());
@@ -487,7 +517,9 @@ async function headOf(file: File): Promise<Uint8Array> {
  * `application/octet-stream`): callers gate on this, never on `file.type`, before preparing a file.
  */
 export async function looksLikeImage(file: File): Promise<boolean> {
-  return file.type === 'image/svg+xml' || sniffImageFormat(await headOf(file)) !== 'unknown';
+  // A label that CLAIMS a picture the sniff does not know (JPEG XL, ICO, JPEG 2000, PSD) is still
+  // prepared as one: the canvas tries it and refuses on failure, it is never sent as it is.
+  return file.type.startsWith('image/') || sniffImageFormat(await headOf(file)) !== 'unknown';
 }
 
 /**
@@ -526,7 +558,11 @@ export async function compressImage(
   const head = await headOf(file);
   const format = sniffImageFormat(head);
   const isSvg = format === 'unknown' && file.type === 'image/svg+xml';
-  if (format === 'unknown' && !isSvg) return { file, width: 0, height: 0 };
+  // Not a picture by its bytes AND not labelled as one: not this function's to clean. A LABELLED
+  // picture of a format this build does not know goes on to the canvas below.
+  if (format === 'unknown' && !isSvg && !file.type.startsWith('image/')) {
+    return { file, width: 0, height: 0 };
+  }
 
   const refuse = (reason: ImageNotCleanableError['reason'], cause?: unknown): never => {
     console.warn(
@@ -557,7 +593,8 @@ export async function compressImage(
     );
     return { file: out, width: dims?.width ?? 0, height: dims?.height ?? 0 };
   }
-  if (isAnimatedImage(head, format)) {
+  const png = format === 'png' ? await scanPng((at, n) => sliceOf(file, at, n), file.size) : null;
+  if ((format === 'webp' && isAnimatedWebp(head)) || png?.animated) {
     console.warn(
       `[media] animated ${format} kept as it is (a canvas would keep one frame): its metadata is NOT stripped, size=${file.size}`
     );
@@ -601,7 +638,16 @@ export async function compressImage(
     const blob = canvasToBlob(canvas, type, q);
     if (blob) candidates.push(blob);
   };
-  const alpha = mayHaveAlpha(head, format);
+  // Transparency, which a JPEG would paint black: declared by PNG and WebP, found by looking for a
+  // transparent pixel in a format that does not say (AVIF, or a labelled format this build does not know).
+  const alpha =
+    format === 'png'
+      ? png!.alpha
+      : format === 'webp'
+        ? webpMayHaveAlpha(head)
+        : format === 'avif' || format === 'unknown'
+          ? hasTransparentPixel(ctx, width, height)
+          : false;
   if (format === 'png') {
     encode('image/webp', 1);
     encode('image/png', 1);
@@ -615,7 +661,20 @@ export async function compressImage(
     if (!clearlyWinning && !alpha) encode('image/jpeg', quality);
   }
   if (candidates.length === 0) return refuse('no-encoder');
-  const best = candidates.reduce((a, b) => (b.size < a.size ? b : a));
+  let best = candidates.reduce((a, b) => (b.size < a.size ? b : a));
+  // A PNG SCREENSHOT on an engine with no WebP (iOS) stays a PNG: a JPEG would soften its text. The
+  // JPEG is taken only when the PNG is more than PNG_VS_JPEG_RATIO times larger (a photograph saved as PNG).
+  const jpeg = candidates.find((c) => c.type === 'image/jpeg');
+  const lossless = candidates.filter((c) => c.type === 'image/png');
+  if (
+    format === 'png' &&
+    jpeg &&
+    lossless.length > 0 &&
+    !candidates.some((c) => c.type === 'image/webp')
+  ) {
+    const smallestPng = lossless.reduce((a, b) => (b.size < a.size ? b : a));
+    best = smallestPng.size > jpeg.size * PNG_VS_JPEG_RATIO ? jpeg : smallestPng;
+  }
   console.debug(
     `[media] compressImage ${format} ${file.size} B at ${width}x${height}: ` +
       `${candidates.map((c) => `${c.type}=${c.size}`).join(' ')} -> ${best.type}=${best.size}` +
@@ -627,6 +686,7 @@ export async function compressImage(
     file: new File([best], name, { type: best.type, lastModified: Date.now() }),
     width,
     height,
+    reencoded: true,
   };
 }
 
