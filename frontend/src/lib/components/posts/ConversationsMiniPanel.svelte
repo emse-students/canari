@@ -21,6 +21,7 @@
   import { previewContentOf } from '$lib/utils/chat/listPreview';
   import { m } from '$lib/paraglide/messages';
   import { requestConversationOpening } from '$lib/utils/chat/selectionAcrossReload';
+  import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
   interface ConvItem {
     meta: ConversationMeta;
@@ -194,6 +195,13 @@
   });
 
   function navigateToConversation(metaId: string) {
+    // The reader's gesture first: an older landing, a carried restore or a running creation gives
+    // way to it (`readerGesture.ts`), then the ask is written.
+    noteReaderGesture({
+      label: `${metaId.slice(0, 8)}...`,
+      from: 'pending-open',
+      releaseLanding: true,
+    });
     requestConversationOpening(metaId, sessionStorage);
     void goto(resolve('/chat'));
   }

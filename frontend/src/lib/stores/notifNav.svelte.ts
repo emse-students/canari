@@ -21,7 +21,7 @@
  */
 import type { LandingCause } from '$lib/utils/chat/selectionCause';
 import { dropCarriedConversation } from '$lib/utils/chat/selectionAcrossReload';
-import { noteSelectionTurn } from '$lib/utils/chat/selectionTurn';
+import { advanceSelectionTurn } from '$lib/utils/chat/selectionTurn';
 
 let pendingConvoId = $state<string | null>(null);
 /** What published the current landing: the cause its selection is logged with. */
@@ -55,8 +55,8 @@ export const notifNav = {
     landingSeq += 1;
     pendingConvoId = id;
     landingFrom = from;
-    noteSelectionTurn();
-    dropCarriedConversation({ key: id, from, how: 'landing' });
+    advanceSelectionTurn();
+    dropCarriedConversation({ label: `${id.slice(0, 8)}...`, from, how: 'landing' });
   },
   /** What published the current landing - a notification click, a deep link, a share, a tap. */
   get from(): LandingCause {

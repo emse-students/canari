@@ -107,7 +107,7 @@ import { forgetCommunityGraine } from '$lib/utils/graine/forget';
 import { admitInvitedMember } from '$lib/utils/graine/admitNewcomer';
 import { signDirectAdmission } from '$lib/utils/graine/admissionIssue';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
-import { captureSelectionTurn } from '$lib/utils/chat/selectionTurn';
+import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
 /** One channel entry shown in the sidebar under its workspace. */
 export interface ChannelSidebarItem {
@@ -1884,8 +1884,12 @@ export function useChannelWorkspaces() {
   ): Promise<ChannelSidebarWorkspace> {
     const slug = slugifyWorkspace(nameRaw.trim());
     if (!slug) throw new Error('Invalid community name.');
-    // The first salon is opened only if the reader picked nothing while the community was created.
-    const turn = captureSelectionTurn();
+    // The reader's gesture: its first salon is opened only if no newer one came while it was created.
+    const turn = noteReaderGesture({
+      label: 'a new community',
+      from: 'channel-autoselect',
+      releaseLanding: true,
+    });
 
     const workspace = await service.createWorkspace({ slug, name: nameRaw.trim() });
     const sidebarWorkspace = upsertWorkspaceFromDto(workspace);
@@ -2002,8 +2006,12 @@ export function useChannelWorkspaces() {
     // authority on what is refused (empty, too long, control characters).
     const normalizedChannelName = nameRaw.trim();
     if (!normalizedChannelName) return;
-    // The new salon is opened only if the reader picked nothing while it was created.
-    const turn = captureSelectionTurn();
+    // The reader's gesture: the salon is opened only if no newer one came while it was created.
+    const turn = noteReaderGesture({
+      label: 'a new salon',
+      from: 'group-create',
+      releaseLanding: true,
+    });
 
     try {
       const createdChannel = await service.createChannel({

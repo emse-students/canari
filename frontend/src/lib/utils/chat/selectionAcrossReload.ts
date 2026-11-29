@@ -159,9 +159,14 @@ export function setSelectionProvider(provider: () => string): void {
 }
 
 /**
- * Writes the open conversation where the next load picks it up, as an unclaimed `restore`; with
- * nothing open, clears whatever was carried, which the reload would otherwise hand to the next
- * load. Never throws: a missing storage only costs the selection, and says so.
+ * Writes the open conversation where the next load picks it up, as an unclaimed `restore`.
+ *
+ * WITH NOTHING OPEN, what this load still carries is handed on, not lost: a restore claimed but not
+ * yet landed (a promotion during the login reloads before the rows are seeded), or a mini panel
+ * press not yet applied, becomes the next load's restore - it is still the view the reader asked
+ * for, and a restore yields to any selection. A value of another load, or unclaimed already, is
+ * left to the next boot's claim, which drops what is stale. Never throws: a missing storage only
+ * costs the selection, and says so.
  */
 export function rememberSelectionForReload(
   log: (message: string) => void,
@@ -170,7 +175,13 @@ export function rememberSelectionForReload(
   try {
     const key = selectionProvider();
     if (!key) {
-      storage.removeItem(PENDING_CONTACT_KEY);
+      const carried = parseCarriedConversation(storage.getItem(PENDING_CONTACT_KEY));
+      if (carried && carried.load === TAB_ID) {
+        writeCarried(storage, { kind: 'restore', key: carried.key, load: null });
+        log(
+          `[TAB] Carried ${carried.kind} of ${carried.key.slice(0, 8)}..., not yet open, kept across the reload.`
+        );
+      }
       return;
     }
     writeCarried(storage, { kind: 'restore', key, load: null });
@@ -182,18 +193,17 @@ export function rememberSelectionForReload(
 
 /** The pick of the reader's own that supersedes what was carried. */
 export interface SupersedingPick {
-  /** The conversation picked: a map key when `selected`, a landing's target when `landing`. */
-  key: string;
+  /** What was picked, for the log: a key's prefix, or what a creation will make. */
+  label: string;
   from: SelectionCause;
-  /** `selected` by a selection call, or published as a `landing` that has yet to select. */
-  how: 'selected' | 'landing';
+  /** A gesture (`readerGesture.ts`), or a `landing` published that has yet to select. */
+  how: 'picked' | 'landing';
 }
 
 /**
  * Drops the carried conversation and the DM ask, if any: the reader picked `pick` themselves, and
- * their choice is the newer one. Called by every selection and every published landing; the
- * landing that applies a carried value has already consumed it, so it never drops its own. Never
- * throws.
+ * their choice is the newer one. Called by every gesture of the reader (`readerGesture.ts`) and
+ * every published landing - never by a selection that only completes something. Never throws.
  */
 export function dropCarriedConversation(
   pick: SupersedingPick,
@@ -212,7 +222,7 @@ export function dropCarriedConversation(
     if (rawDirect !== null) dropped.push('DM ask');
     if (dropped.length === 0) return;
     console.log(
-      `[SELECT] ${dropped.join(' and ')} dropped - ${pick.key.slice(0, 8)}... ${pick.how === 'selected' ? 'selected' : 'landing published'} first (from=${pick.from})`
+      `[SELECT] ${dropped.join(' and ')} dropped - ${pick.label} ${pick.how === 'picked' ? 'picked' : 'landing published'} first (from=${pick.from})`
     );
   } catch (e) {
     console.warn(`[SELECT] the carried conversation could not be dropped: ${String(e)}`);

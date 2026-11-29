@@ -95,6 +95,7 @@
   import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
   import { followPendingChatOpening } from '$lib/utils/chat/followPendingChatOpening.svelte';
   import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+  import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
   import { conversationRefusalMessage } from '$lib/utils/chat/conversationRefusalMessage';
   import { currentUserId } from '$lib/stores/userState.svelte';
   import { unlockUnattendedFor } from '$lib/stores/unlockPath.svelte';
@@ -650,11 +651,9 @@
       onOpenSelfConversation: session.isLoggedIn
         ? async () => {
             const outcome = await convs.openSelfConversation(convCtx());
-            if (!outcome.ok) {
-              showToast(conversationRefusalMessage(outcome.reason));
-              return;
-            }
-            if (outcome.key) handleSelectConversation(outcome.key, 'tap');
+            // Opened by the composable itself, selection and history, unless the reader picked
+            // something else meanwhile - never selected again here (review of #4224).
+            if (!outcome.ok) showToast(conversationRefusalMessage(outcome.reason));
           }
         : undefined,
       onJoinPrivateChannel: (channelId: string, channelName: string) => {
@@ -676,6 +675,9 @@
         // list frozen with no sign the press had been taken. The row's highlight is
         // `selectedChannelId`; the thread follows `selectConversation`, below.
         channels.selectedChannelConversationId = channelId;
+        // THE PRESS IS THE READER'S GESTURE, said now rather than a frame later: what was carried to
+        // the chat page, and any flow still running, give way to it at once (`readerGesture.ts`).
+        noteReaderGesture({ label: `${channelId.slice(0, 8)}...`, from: 'tap' });
         // THE HISTORY REQUEST LEAVES ON THE PRESS, not after the pane is drawn: the pane's mount
         // used to sit in front of it (323 ms at 1x, 1.1 s at 4x on a Mi 9T, 2026-10-14), and nothing
         // the request needs is in the pane. It resolves into the conversation map, which the pane
@@ -1123,7 +1125,7 @@
     userId: () => session.userId ?? '',
     conversations: convs.conversations,
     sourcesSettled: () => convs.conversationSourcesSettled,
-    selectionAbsent: () => convs.selectedContact === null,
+    selectedKey: () => convs.selectedContact,
     // A carried salon is selected as a salon, its row lit, like a notification landing on one.
     selectConversation: (key, from) => {
       if (isChannelConversationId(key)) channels.selectedChannelConversationId = key;

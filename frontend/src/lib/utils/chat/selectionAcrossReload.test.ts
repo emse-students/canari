@@ -32,10 +32,31 @@ describe('rememberSelectionForReload', () => {
     expect(sessionStorage.getItem(PENDING_CONTACT_KEY)).not.toBeNull();
   });
 
-  it('clears what was carried when no conversation is open', () => {
-    requestConversationOpening('conv-stale', sessionStorage);
+  it("with nothing open, hands this load's unapplied value on as the next load's restore", () => {
+    // A mini panel press not applied yet, and a claimed restore not landed yet (a promotion during
+    // the login reloads before the rows are seeded): both are still what the reader asked to see.
+    for (const write of [
+      () => requestConversationOpening('conv-asked', sessionStorage),
+      () => {
+        sessionStorage.setItem(
+          PENDING_CONTACT_KEY,
+          JSON.stringify({ kind: 'restore', key: 'conv-asked', load: null })
+        );
+        claimCarriedConversationForThisLoad();
+      },
+    ]) {
+      sessionStorage.clear();
+      write();
+      rememberSelectionForReload(vi.fn());
+      expect(stored()).toEqual({ kind: 'restore', key: 'conv-asked', load: null });
+    }
+  });
+
+  it("with nothing open, leaves another load's value to the next boot, which drops it", () => {
+    const value = JSON.stringify({ kind: 'open', key: 'conv-old', load: 'an-earlier-load' });
+    sessionStorage.setItem(PENDING_CONTACT_KEY, value);
     rememberSelectionForReload(vi.fn());
-    expect(sessionStorage.getItem(PENDING_CONTACT_KEY)).toBeNull();
+    expect(sessionStorage.getItem(PENDING_CONTACT_KEY)).toBe(value);
   });
 
   it('logs and survives a provider that throws', () => {
@@ -118,15 +139,15 @@ describe('dropCarriedConversation', () => {
   it("removes either kind, and names the reader's selection that superseded it", () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     requestConversationOpening('conv-4', sessionStorage);
-    dropCarriedConversation({ key: 'conv-5', from: 'tap', how: 'selected' });
+    dropCarriedConversation({ label: 'conv-5...', from: 'tap', how: 'picked' });
     expect(sessionStorage.getItem(PENDING_CONTACT_KEY)).toBeNull();
-    expect(String(log.mock.calls[0][0])).toContain('selected first (from=tap)');
+    expect(String(log.mock.calls[0][0])).toContain('conv-5... picked first (from=tap)');
   });
 
   it('removes the DM ask too: a newer pick wins over a person asked earlier', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     sessionStorage.setItem(PENDING_DIRECT_PEER_KEY, JSON.stringify({ owner: 'me', peer: 'p' }));
-    dropCarriedConversation({ key: 'conv-5', from: 'notif-click', how: 'landing' });
+    dropCarriedConversation({ label: 'conv-5...', from: 'notif-click', how: 'landing' });
     expect(sessionStorage.getItem(PENDING_DIRECT_PEER_KEY)).toBeNull();
     expect(String(log.mock.calls[0][0])).toContain(
       'DM ask dropped - conv-5... landing published first (from=notif-click)'
@@ -135,7 +156,7 @@ describe('dropCarriedConversation', () => {
 
   it('says nothing when nothing was carried', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    dropCarriedConversation({ key: 'conv-5', from: 'tap', how: 'selected' });
+    dropCarriedConversation({ label: 'conv-5...', from: 'tap', how: 'picked' });
     expect(log).not.toHaveBeenCalled();
   });
 });

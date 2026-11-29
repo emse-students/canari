@@ -33,7 +33,7 @@ export function followPendingChatOpening(source: PendingChatOpeningSource): void
         userId: source.userId(),
         sourcesSettled: source.sourcesSettled,
         hasConversation: (key) => source.conversations.has(key),
-        selectionAbsent: source.selectionAbsent,
+        selectedKey: source.selectedKey,
         selectConversation: source.selectConversation,
         startDirectConversation: source.startDirectConversation,
         onRefused: source.onRefused,

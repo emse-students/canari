@@ -83,6 +83,7 @@ function chatPage(signedIn = ME) {
   };
   const storage = memoryStorage();
   const onRefused = vi.fn();
+  const logs: string[] = [];
   /** Replaced by a case to make the DM path throw instead of answering. */
   let startDirect: ((peerUserId: string) => Promise<ConversationOutcome>) | null = null;
   const land = () =>
@@ -91,7 +92,7 @@ function chatPage(signedIn = ME) {
       userId: signedIn,
       sourcesSettled: () => settled,
       hasConversation: (key) => conversations.has(key),
-      selectionAbsent: () => selected === null,
+      selectedKey: () => selected,
       selectConversation,
       startDirectConversation: (peerUserId) =>
         startDirect?.(peerUserId) ??
@@ -107,9 +108,10 @@ function chatPage(signedIn = ME) {
           log: () => {},
         }),
       onRefused,
-      log: () => {},
+      log: (line) => void logs.push(line),
     });
   return {
+    logs,
     conversations,
     mlsService,
     storage,
@@ -123,6 +125,10 @@ function chatPage(signedIn = ME) {
     /** A selection that went through no selection call - a landing preview. */
     preselect: (key: string) => {
       selected = key;
+    },
+    /** The DM path answers its DM without selecting it: its turn yielded to a newer gesture. */
+    answerUnselected: (key: string) => {
+      startDirect = async () => ({ ok: true, key });
     },
     throwOnStart: (e: Error) => {
       startDirect = async () => {
@@ -162,6 +168,21 @@ describe("a profile's Message button", () => {
     expect(page.selected()).toBe('g-existing-dm');
     expect(page.mlsService.createRemoteGroup).not.toHaveBeenCalled();
     expect(page.storage.size()).toBe(0);
+  });
+
+  it('says "created, not selected" when the reader picked another conversation while it ran', async () => {
+    const page = chatPage();
+    existingDm(page);
+    page.settle();
+    page.preselect('g-picked-meanwhile');
+    page.answerUnselected('g-existing-dm');
+
+    requestDirectConversationWith(ME, PEER, page.storage);
+    await page.land();
+
+    expect(page.selected()).toBe('g-picked-meanwhile');
+    expect(page.logs.some((l) => l.includes('created, not selected'))).toBe(true);
+    expect(page.logs.some((l) => l.includes('opened as'))).toBe(false);
   });
 
   it('waits for the restore when pressed before the map holds the DM, then opens it', async () => {

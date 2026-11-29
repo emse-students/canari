@@ -29,7 +29,7 @@ import type { SelectionCause } from './selectionCause';
  * `conversationSourcesSettled`, which is the END of the full history replay - 17 s to 112 s on a
  * leading web tab (1.8.3, 2026-11-28) - although the restore seeds every row before that replay
  * starts. A reader who picked another conversation in the meantime had it replaced. Now:
- * - its row exists: it lands (a `restore` only while nothing is selected - `selectionAbsent`);
+ * - its row exists: it lands (a `restore` only while nothing is selected - `selectedKey`);
  * - its row is missing and the map is not settled: nothing is consumed, the page re-runs on the map;
  * - its row is missing and the map is settled: this device does not hold it, said and dropped.
  * A PERSON (`direct`) still waits for the settled map: finding the DM with a peer needs every row.
@@ -113,8 +113,8 @@ export interface PendingChatOpeningDeps {
   sourcesSettled: () => boolean;
   /** Whether the map holds this key. */
   hasConversation: (key: string) => boolean;
-  /** True while no conversation is selected: the only state a `restore` may land in. */
-  selectionAbsent: () => boolean;
+  /** The selected conversation's key, null when none: a `restore` lands only on none. */
+  selectedKey: () => string | null;
   /** Selects AND opens the conversation (its history is asked, as for a tap). */
   selectConversation: (key: string, from: SelectionCause) => void;
   /** Finds or creates the DM with a peer, and selects it (`useConversations.startNewConversation`). */
@@ -161,7 +161,7 @@ export async function landPendingChatOpening(
       );
       return opening;
     }
-    if (opening.carried === 'restore' && !deps.selectionAbsent()) {
+    if (opening.carried === 'restore' && deps.selectedKey() !== null) {
       // Something this load selected without going through a selection (a selection would have
       // dropped the carried value) - a landing preview: it is newer than the view being restored.
       deps.log(
@@ -196,10 +196,14 @@ export async function landPendingChatOpening(
     outcome = { ok: false, reason: 'creation-failed' };
   }
   if (outcome.ok) {
+    // The DM path selects through its turn (`selectionTurn.ts`): a gesture the reader made while it
+    // ran keeps the screen, and the DM is then created without being opened - said as such.
     deps.log(
-      outcome.key
-        ? `[OPEN] DM with ${opening.peerUserId.slice(0, 8)}... opened as ${outcome.key.slice(0, 8)}...`
-        : `[OPEN] DM with ${opening.peerUserId.slice(0, 8)}...: nothing to open (own account)`
+      outcome.key === null
+        ? `[OPEN] DM with ${opening.peerUserId.slice(0, 8)}...: nothing to open (own account)`
+        : deps.selectedKey() === outcome.key
+          ? `[OPEN] DM with ${opening.peerUserId.slice(0, 8)}... opened as ${outcome.key.slice(0, 8)}...`
+          : `[OPEN] DM with ${opening.peerUserId.slice(0, 8)}... ready as ${outcome.key.slice(0, 8)}... - created, not selected: another conversation was picked meanwhile`
     );
   } else {
     console.warn(

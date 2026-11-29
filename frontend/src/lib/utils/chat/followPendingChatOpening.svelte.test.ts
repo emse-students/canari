@@ -28,7 +28,7 @@ function chatPage() {
       userId: () => 'me',
       conversations,
       sourcesSettled: () => settled,
-      selectionAbsent: () => selected.length === 0,
+      selectedKey: () => selected.at(-1)?.[0] ?? null,
       selectConversation: (key, from) => void selected.push([key, from]),
       startDirectConversation: async () => ({ ok: true, key: null }),
       onRefused: () => {},
