@@ -5607,9 +5607,15 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       for (let running = [...lanes.values()]; running.length > 0; running = [...lanes.values()]) {
         await Promise.allSettled(running);
       }
+      // THEN THE MLS SEAM: the outbox is only one of the paths that advance the ratchet. Every other
+      // one - a group action's send, a history answer, a commit, a frame's decrypt - is parked there
+      // until the return's reload (`BaseMlsService.holdForHandOff`).
+      await mlsService.holdForHandOff();
     },
 
     takeBack(): void {
+      // The reload has already ended the MLS hold; ended here too, so no path leaves it held.
+      mlsService.releaseHandOff('the outbox is taken back');
       if (!handedOff) return;
       handedOff = false;
       const owed = heldByHandOff;

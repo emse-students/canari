@@ -13,6 +13,7 @@ vi.mock('$lib/stores/auth', () => ({
 }));
 
 import {
+  MlsReloadFailedError,
   MlsSessionVacantError,
   SavedStateOfAnotherAccountError,
   SavedStateUnopenedError,
@@ -305,7 +306,10 @@ describe('TauriMlsService resume - no native session under a signed-in one', () 
     expect(lost).toHaveBeenCalledWith('resume found no native session');
   });
 
-  it('any other reload failure is logged and the resume carries on, as before', async () => {
+  // REVIEW OF #4249: a swallowed failure let the resume carry on - and take the outbox back - over a
+  // warm state the background engines may have overtaken. One that may pass is now TYPED and thrown:
+  // the resume stops there, owed again, and nothing reports the session lost.
+  it('any other reload failure rejects, typed as one that may pass, and reports no loss', async () => {
     invoke.mockImplementation((cmd: string) =>
       cmd === 'recharger_mls_au_resume'
         ? Promise.reject(new Error('reload mls.bin: aead::Error'))
@@ -319,7 +323,9 @@ describe('TauriMlsService resume - no native session under a signed-in one', () 
     };
     svc._deviceKeyB64 = KEY;
 
-    await expect(svc.reloadStateFromDisk()).resolves.toBeUndefined();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(svc.reloadStateFromDisk()).rejects.toBeInstanceOf(MlsReloadFailedError);
     expect(lost).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 });

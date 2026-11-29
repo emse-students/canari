@@ -7,7 +7,13 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }));
 
+const reportMlsSessionLost = vi.fn();
+vi.mock('$lib/mls-client/mlsSessionLoss', () => ({
+  reportMlsSessionLost: (why: string) => reportMlsSessionLost(why),
+}));
+
 import { TauriMlsService } from './TauriMlsService';
+import { MlsReloadFailedError, MlsSessionVacantError } from '$lib/mls-client';
 import { StagedCommitPendingError } from '$lib/mls-client/commitSubmission';
 import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
 
@@ -22,6 +28,9 @@ import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
  */
 interface ServiceInternals {
   _deviceKeyB64: string;
+  isHandedOff: boolean;
+  holdForHandOff(): Promise<void>;
+  releaseHandOff(why: string): void;
   unresolvedGroups: Set<string> | null;
   reloadStateFromDisk(): Promise<void>;
   settleUnresolvedCommits(): Promise<void>;
@@ -40,6 +49,7 @@ const commands = (): string[] => invoke.mock.calls.map((c) => c[0] as string);
 describe('TauriMlsService.reloadStateFromDisk - the resume that must not rewind a ratchet', () => {
   beforeEach(() => {
     invoke.mockReset();
+    reportMlsSessionLost.mockClear();
   });
 
   it('refreshes the group cache AND each epoch when mls.bin was installed', async () => {
@@ -115,6 +125,46 @@ describe('TauriMlsService.reloadStateFromDisk - the resume that must not rewind 
     }
   );
 
+  it('a live-ahead after a hand-off is an ACCUSATION - an ungated path advanced the ratchet', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'recharger_mls_au_resume' ? 'live-ahead' : 8
+    );
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await svc.reloadStateFromDisk();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('an UNGATED path advanced'));
+    expect(svc.isHandedOff).toBe(false);
+    error.mockRestore();
+  });
+
+  it('an answered reload ends the hand-off: the parked operations run on the reloaded state', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    invoke.mockResolvedValue('nothing-on-disk');
+    await svc.reloadStateFromDisk();
+    expect(svc.isHandedOff).toBe(false);
+  });
+
+  it('a reload that failed and may pass REJECTS, typed, and keeps the hand-off held', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    invoke.mockRejectedValue('mls_bin write lock poisoned');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(svc.reloadStateFromDisk()).rejects.toBeInstanceOf(MlsReloadFailedError);
+    expect(svc.isHandedOff).toBe(true);
+    expect(reportMlsSessionLost).not.toHaveBeenCalled();
+    error.mockRestore();
+    svc.releaseHandOff('test');
+  });
+
+  it('a saved state the key cannot open is a lost session: reported, and the resume stops', async () => {
+    const svc = makeService();
+    invoke.mockRejectedValue('MLS_RELOAD_UNREADABLE: reload mls.bin: decrypt failed');
+    await expect(svc.reloadStateFromDisk()).rejects.toBeInstanceOf(MlsSessionVacantError);
+    expect(reportMlsSessionLost).toHaveBeenCalledWith('resume could not open the saved state');
+  });
+
   it('survives a failed persist after live-ahead without aborting the resume', async () => {
     const svc = makeService();
     invoke.mockImplementation(async (cmd: string) => {
@@ -124,11 +174,23 @@ describe('TauriMlsService.reloadStateFromDisk - the resume that must not rewind 
     await expect(svc.reloadStateFromDisk()).resolves.toBeUndefined();
   });
 
-  it('skips without touching native state when the session holds no device key', async () => {
+  it('asks the native cache for a missing key, and reloads with it', async () => {
     const svc = makeService();
     svc._deviceKeyB64 = '';
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'recuperer_cle_session_mls' ? 'b'.repeat(44) : 'nothing-on-disk'
+    );
     await svc.reloadStateFromDisk();
-    expect(invoke).not.toHaveBeenCalled();
+    expect(commands()).toEqual(['recuperer_cle_session_mls', 'recharger_mls_au_resume']);
+  });
+
+  it('no key anywhere is a lost session: reported, nothing reloaded, the resume stops', async () => {
+    const svc = makeService();
+    svc._deviceKeyB64 = '';
+    invoke.mockResolvedValue(null);
+    await expect(svc.reloadStateFromDisk()).rejects.toBeInstanceOf(MlsSessionVacantError);
+    expect(commands()).toEqual(['recuperer_cle_session_mls']);
+    expect(reportMlsSessionLost).toHaveBeenCalledWith('resume found no device key');
   });
 });
 

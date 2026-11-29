@@ -48,6 +48,33 @@ describe('ChatBackgroundService - every lifecycle decision reads the screen, not
     expect(source.indexOf('await adoptNativeOutboxEntries()')).toBeLessThan(takeBack);
   });
 
+  // REVIEW OF #4249, P2-A: stopped at the edge, the heartbeat let the guard lapse on its own 30 s
+  // clock while the leave still awaited a POST, and the native drain sent from a state the warm lane
+  // was still advancing. It stops once the leave has settled - its release is the last thing in it.
+  it('the foreground heartbeat survives the leave and stops only after its release', () => {
+    expect(source).not.toMatch(
+      /createPausableInterval\(\s*\(\) => invokeNative\('mls_foreground_heartbeat'\)/
+    );
+    const handler = source.slice(
+      source.indexOf('const handleScreenChange = (onScreen: boolean) => {'),
+      source.indexOf('const handleOnlineResume')
+    );
+    expect(handler).toContain('const leaving = screenLifecycle.onScreenChange(false);');
+    expect(handler).toMatch(
+      /void leaving\.then\(\(\) => \{\s+if \(!isAppOnScreen\(\)\) stopForegroundHeartbeat\(\);\s+\}\);/
+    );
+    expect(handler).toContain('startForegroundHeartbeat();');
+    // Stopped there and at teardown, nowhere else - in particular not at the leave edge.
+    expect(source.match(/stopForegroundHeartbeat\(\);/g)).toHaveLength(2);
+  });
+
+  it('a reload that failed and may pass fails the step (owed); only a lost session stops it', () => {
+    const start = source.indexOf("name: 'reload',");
+    const step = source.slice(start, source.indexOf("name: 'key-group-joins'", start));
+    expect(step).toContain('if (!(e instanceof MlsSessionVacantError)) throw e;');
+    expect(step).toContain("return 'stop' as const;");
+  });
+
   it('a return owed after a failed step runs again on a touch and on the network back', () => {
     expect(source).toContain("screenLifecycle.retryOwedReturn('a touch')");
     expect(source).toContain("screenLifecycle.retryOwedReturn('the network back')");

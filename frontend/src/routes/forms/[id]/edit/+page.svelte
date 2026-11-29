@@ -758,7 +758,7 @@
   // again. The cleanup saves too - an in-app navigation fires no `pagehide`.
   $effect(() => {
     if (!autosave) return;
-    return autosave.attach(window);
+    return autosave.attach();
   });
   // A navigation that keeps this page (another form's editor) tears nothing down: saved here.
   beforeNavigate(() => {

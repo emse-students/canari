@@ -20,7 +20,7 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { flushOwedDmReadMarks, runInSalonTurn } from '$lib/utils/chat/messaging';
   import { getOutbox } from '$lib/utils/chat/outbox';
-  import { holdWhileLeaving, registerLeavingFlush } from '$lib/utils/backgroundFlush';
+  import { registerLeavingFlush } from '$lib/utils/backgroundFlush';
   import { recordUnsentSalonText } from '$lib/utils/chat/salonUnsent';
   import { restoreFailedDraft } from '$lib/utils/chat/draftRestore';
   import { holdRestoredText } from '$lib/utils/chat/editSession.svelte';
@@ -1095,19 +1095,18 @@
     // a DM mark is an encrypted send, and one encrypted after the export would share its generation
     // with the native drain's (review of #4249).
     const offScreenChange = registerLeavingFlush('read mark on leaving the screen', async () => {
-      // ON iOS THE PROCESS IS HELD WHILE IT GOES (`holdWhileLeaving`): the mark handed on here is
-      // then SENT before the app is suspended, not at its next open. The delivery hands it to the
-      // outbox (a DM) or the owed queue (a salon); what is awaited is both drains and the outbox's
-      // flush, so the hold ends when the frame has left - or failed, or iOS's own deadline came.
+      // ON iOS THE PROCESS IS HELD WHILE IT GOES - by the leave sequence, from the edge
+      // (`ChatBackgroundService.handleScreenChange`): the mark handed on here is then SENT before the
+      // app is suspended, not at its next open. The delivery hands it to the outbox (a DM) or the
+      // owed queue (a salon); what is awaited is both drains and the outbox's flush, so the leave
+      // goes on once the frame has left - or failed.
       const reader = session.userId;
-      await holdWhileLeaving('read mark on leaving the screen', async () => {
-        readMarks.flush();
-        if (!reader) return;
-        await Promise.all([
-          flushOwedSalonMarks(reader),
-          flushOwedDmReadMarks(reader).then(() => getOutbox()?.flush()),
-        ]);
-      });
+      readMarks.flush();
+      if (!reader) return;
+      await Promise.all([
+        flushOwedSalonMarks(reader),
+        flushOwedDmReadMarks(reader).then(() => getOutbox()?.flush()),
+      ]);
     });
     return () => {
       offScreenChange();

@@ -67,17 +67,18 @@ describe('holdWhileLeaving', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("is what MainChatPage's leaving delivery runs, around the mark's delivery and the outbox flush", () => {
+  it('holds the whole leave sequence from the screen edge, and MainChatPage delivers inside it', () => {
+    const service = readFileSync('src/lib/components/layout/ChatBackgroundService.svelte', 'utf8');
+    expect(service).toContain(
+      "if (globalSession.isLoggedIn) void holdWhileLeaving('the leave sequence', () => leaving);"
+    );
     const source = readFileSync('src/lib/components/MainChatPage.svelte', 'utf8');
     const start = source.indexOf('const offScreenChange = registerLeavingFlush(');
     expect(start).toBeGreaterThan(-1);
-    const handler = source.slice(start, source.indexOf('\n    });', start));
-    const hold = handler.indexOf('await holdWhileLeaving(');
-    expect(hold).toBeGreaterThan(-1);
-    const inside = handler.slice(hold);
-    expect(inside).toContain('readMarks.flush();');
-    expect(inside).toContain('flushOwedSalonMarks(reader)');
-    expect(inside).toContain('getOutbox()?.flush()');
+    const handler = source.slice(start);
+    expect(handler).toContain('readMarks.flush();');
+    expect(handler).toContain('flushOwedSalonMarks(reader)');
+    expect(handler).toContain('getOutbox()?.flush()');
   });
 });
 

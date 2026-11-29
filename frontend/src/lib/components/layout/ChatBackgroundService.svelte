@@ -143,7 +143,7 @@
     endOutboxPublishWait,
     getOutbox,
   } from '$lib/utils/chat/outbox';
-  import { runLeavingFlushes } from '$lib/utils/backgroundFlush';
+  import { holdWhileLeaving, runLeavingFlushes } from '$lib/utils/backgroundFlush';
   import { MlsSessionVacantError } from '$lib/mls-client';
   import type { IStorage, StoredMessage } from '$lib/db';
   import { deliveryUrl } from '$lib/utils/apiUrl';
@@ -167,7 +167,6 @@
     setNativeQuickReplySender,
     settleNativeQuickRepliesAtSignOut,
   } from '$lib/mobile/quickReplyDrain';
-  import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
   import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
   import { createScreenLifecycle } from './screenLifecycle';
   import { buildConversationRow } from '$lib/utils/chat/conversations';
@@ -2156,11 +2155,25 @@
     // native mls_foreground_heartbeat command is platform-agnostic, and holds the guard only while a
     // foreground manager is loaded (`heartbeat_foreground_guard`): at the PIN gate there is nothing
     // to protect, and a page iOS launched in the background believes itself visible.
-    // createPausableInterval pauses when the app leaves the screen (`onAppScreenChange`), so the
-    // guard expires shortly after backgrounding even without a `hidden` event.
-    const stopForegroundHeartbeat = isMobileTauriRuntime()
-      ? createPausableInterval(() => invokeNative('mls_foreground_heartbeat'), 10_000)
-      : null;
+    //
+    // IT STOPS AFTER THE LEAVE'S RELEASE, NOT AT THE LEAVE EDGE (review of #4249). The leave awaits
+    // its deliveries, then every MLS operation in flight, and a POST can take 30 s or more; stopped at
+    // the edge, the guard lapsed on its own 30 s clock in the middle of that, and the native drain
+    // (`OutboxRetryWorker`, handed the outbox at `onPause`) could send from a state the warm lane was
+    // still advancing. Kept until `pause_mls_foreground`, the ordered release is the ONLY hand-over.
+    // Started again at the return edge.
+    let foregroundHeartbeat: ReturnType<typeof setInterval> | null = null;
+    const startForegroundHeartbeat = () => {
+      if (!isMobileTauriRuntime() || foregroundHeartbeat !== null) return;
+      invokeNative('mls_foreground_heartbeat');
+      foregroundHeartbeat = setInterval(() => invokeNative('mls_foreground_heartbeat'), 10_000);
+    };
+    const stopForegroundHeartbeat = () => {
+      if (foregroundHeartbeat === null) return;
+      clearInterval(foregroundHeartbeat);
+      foregroundHeartbeat = null;
+    };
+    if (isAppOnScreen()) startForegroundHeartbeat();
 
     // Pause/resume WebSocket based on whether the app is ON SCREEN.
     // On mobile/Tauri, pause immediately when backgrounded (OS will kill the process soon).
@@ -2190,12 +2203,15 @@
       // generations this device has spent, which the peer refuses as `SecretReuseError`.
       // - The leaving deliveries (a DM read mark is an encrypted send) run FIRST, so they are in
       //   the export (`registerLeavingFlush`).
-      // - The hand-off (mobile only, where background engines exist) then stops this process from
-      //   encrypting anything until the return has reloaded the state - a send after the export
-      //   would spend the generation the native drain spends from it. The CAS of the background
-      //   write does not catch that (it guards the FILE, and both sides already sent), and the
-      //   resume's `live-ahead` answer is that loss being found, not a protection
+      // - The hand-off (mobile only, where background engines exist) then stops the outbox's lanes
+      //   and takes the MLS service's hold (`holdForHandOff`): every encrypt, decrypt and commit in
+      //   flight settles, and every later one is parked until the return's reload - a send after the
+      //   export would spend the generation the native drain spends from it. The CAS of the
+      //   background write does not catch that (it guards the FILE, and both sides already sent),
+      //   and the resume's `live-ahead` answer is that loss being found, not a protection
       //   (`offline-and-weak-network.md`, review of #4249).
+      // - The foreground heartbeat runs until this release (`handleScreenChange`), so the guard
+      //   never lapses on its own clock while the steps above await the network.
       // Chained behind any return in flight (`screenLifecycle.ts`): no step of it runs after this.
       //
       // A TAB THAT DOES NOT OWN THE MLS STATE HAS NOTHING TO CHECKPOINT (a follower, or a leader
@@ -2239,15 +2255,18 @@
         return [
           {
             name: 'reload',
+            // A reload that FAILED and may pass (`MlsReloadFailedError`) propagates: the step fails,
+            // the hand-off stays held, the socket stays paused, and the return is owed again (a
+            // touch, the network back) - never carried on over a state the background may have
+            // overtaken. One that CANNOT pass (no native session, no key, a state the key does not
+            // open) was reported and reopens at the PIN gate: the return stops.
             run: async () => {
               try {
                 await globalSession.ensureMls().reloadStateFromDisk();
               } catch (e) {
                 if (!(e instanceof MlsSessionVacantError)) throw e;
-                // The loss was reported and the session is reopening at the PIN gate: no later step
-                // of this resume may run on it.
                 appendLog(
-                  '[RESUME] Stopped - no native MLS session under this session; it reopens at the PIN gate.'
+                  '[RESUME] Stopped - this session lost its MLS session (said above); it reopens at the PIN gate.'
                 );
                 return 'stop' as const;
               }
@@ -2333,7 +2352,24 @@
       error: (line, cause) => console.error(line, cause),
       now: () => performance.now(),
     });
-    const handleScreenChange = (onScreen: boolean) => void screenLifecycle.onScreenChange(onScreen);
+    const handleScreenChange = (onScreen: boolean) => {
+      if (onScreen) {
+        startForegroundHeartbeat();
+        void screenLifecycle.onScreenChange(true);
+        return;
+      }
+      // The edge is recorded (and the socket paused) NOW; what it queued settles later.
+      const leaving = screenLifecycle.onScreenChange(false);
+      // The heartbeat stops once the leave has released the guard - and only if the app did not
+      // come back meanwhile (the return then owns the guard again).
+      void leaving.then(() => {
+        if (!isAppOnScreen()) stopForegroundHeartbeat();
+      });
+      // ON iOS THE PROCESS IS HELD FROM THE EDGE until the leave has settled - its deliveries, the
+      // hand-off, the checkpoint and the release - rather than from when the chain reaches it.
+      // Signed out, the edge queued nothing: no hold to ask for.
+      if (globalSession.isLoggedIn) void holdWhileLeaving('the leave sequence', () => leaving);
+    };
 
     /**
      * The network coming back is evidence conditions changed, exactly like a foreground
@@ -2446,7 +2482,7 @@
       stopForgettingHandedSeeds();
       if (fcmPollTimer !== null) clearInterval(fcmPollTimer);
       clearInterval(gcTimer);
-      stopForegroundHeartbeat?.();
+      stopForegroundHeartbeat();
     };
   });
 

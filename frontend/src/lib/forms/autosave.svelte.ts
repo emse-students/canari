@@ -226,7 +226,10 @@ export class FormAutosave {
    * is pending: an in-app navigation tears the editor down with no `pagehide`, and the save runs on
    * after the page is gone.
    */
-  attach(win: Window = window): () => void {
+  attach(): () => void {
+    // ONE WINDOW, the page's: the screen edge is the app's (`onAppScreenChange`), so a window passed
+    // in could only have been half honoured (review of #4249).
+    const win = window;
     const onLeave = () => void this.flush({ leaving: true });
     const onOnline = () => {
       if (this.status === 'offline') void this.flush();

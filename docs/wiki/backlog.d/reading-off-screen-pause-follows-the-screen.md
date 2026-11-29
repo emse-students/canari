@@ -17,4 +17,7 @@ half a second of a return writes `[RESUME] Stopped after the <step> step` and no
 (4) the FIRST LOGIN on a fresh install, whose `POST_NOTIFICATIONS` dialog lands in the middle of the first catch-up: the log shows the leave's `[OUTBOX] Flush held` (if anything was
 queued), the reload and `[OUTBOX] The MLS state is back in this process`, and no peer reports
 `SecretReuseError` for a message or read mark of that minute; (5) a read made just before a dialog
-reaches the account's other devices once, with no `SecretReuseError` on the peer.
+reaches the account's other devices once, with no `SecretReuseError` on the peer; (6) across the whole reading, no
+`[MLS][Tauri] Resume reload SKIPPED ... an UNGATED path advanced the ratchet` line (the hand-off holds
+every MLS operation from the export to the reload), and a leave that waits on a slow POST still writes
+its `[MLS] state handed off` before the release.

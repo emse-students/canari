@@ -1513,17 +1513,54 @@ the peer refuses one as `SecretReuseError`. The first-login `POST_NOTIFICATIONS`
 (`PushNotificationService`) drives that same full leave, checkpoint, release and reload in the middle of
 the first catch-up.
 
-**The fix is page-side (option b of the review):** the leave runs, in order,
-(1) the leaving deliveries (`registerLeavingFlush` in `utils/backgroundFlush.ts`; the read mark is one,
-no longer its own screen listener), so they are IN the export; (2) on mobile, `getOutbox().handOff()`:
-from then on the warm outbox starts no lane, a running lane stops before its next attempt, and the
-hand-off resolves once the attempt in flight has ended (`[OUTBOX] Flush held - the MLS state is handed
-to the background engines ...`, said once per hand-off); (3) the checkpoint; (4) the release. The return
-lifts it with `takeBack()` only after the reload AND the reconcile of what the background sent (the
-`outbox` step), and drains at once whatever was held - a flush raised by the `visible` edge during the
-reload no longer sends from a state about to be replaced. Not on web or desktop: no background engine
-exists there, and a hidden tab keeps sending. Guards: `outbox.test.ts` (`outbox hand-off to the
-background engines`), the leave order in `screenPauseWiring.test.ts`, `backgroundFlush.test.ts`.
+**The fix is page-side (option b of the review), and it gates the MLS service, not only the outbox.**
+The leave runs, in order:
+
+1. the leaving deliveries (`registerLeavingFlush` in `utils/backgroundFlush.ts`; the read mark is one,
+   no longer its own screen listener), so they are IN the export;
+2. on mobile, `getOutbox().handOff()`: the warm outbox starts no lane, a running lane stops before its
+   next attempt (`[OUTBOX] Flush held ...`, once per hand-off), and once the attempts in flight have
+   ended it takes **the MLS service's hold**, `BaseMlsService.holdForHandOff`. The outbox is only one
+   path that advances the ratchet - a group action's send, the history answer of #4168, the graine
+   seed and repair sends, a frame relayed from another tab, a commit, an external join, and the
+   DECRYPTS of a catch-up still in flight at the edge all do too. The hold reuses the two serialisations
+   the client already has and adds none: it takes the **MLS mutex** (a frame being decrypted, a commit
+   or a join settles first; every later acquirer, the drain's frames included, is parked), then closes
+   the **catch-up gate** the way a catch-up does (`beginCatchUpAfterSends`: every send past it finishes
+   its encrypt, every later one waits at it, whoever raises it). An open catch-up session is waited for
+   before the mutex is taken, never while holding it, and a sequential session waits for the take-back
+   before it opens. Nothing is refused - parked work runs after the reload, against the state it
+   reloaded;
+3. the checkpoint;
+4. the release - and only then does the **foreground heartbeat** stop. It used to stop at the leave
+   edge, so while step 1 or 2 awaited a POST (30 s or more) the guard lapsed on its own 30 s clock and
+   the native drain could send from a state the warm lane was still advancing. Now the ordered release
+   is the only hand-over, and the heartbeat starts again at the return edge.
+
+The return's reload ends the hold (`reloadStateFromDisk` -> `releaseHandOff`) once it has answered;
+the outbox's `takeBack()` comes after the reconcile of what the background sent (the `outbox` step) and
+drains at once whatever was held. So `live-ahead` on a return after a hand-off is impossible by
+construction, and is logged as an ACCUSATION (`an UNGATED path advanced the ratchet after its
+export`) rather than a skip. A destroyed client ends the hold too. Not on web or desktop: no background
+engine exists there, and a hidden tab keeps sending. **On iOS the whole leave runs under one
+`holdWhileLeaving`, begun at the edge** rather than when the chain reaches the leave.
+
+**A reload that fails is classified at its throw, never swallowed.** It used to log and resolve, so the
+return carried on - and `takeBack` followed - over a warm state the background may have overtaken.
+Now `reloadStateFromDisk` rejects with `MlsReloadFailedError` when the failure may pass (a lock, a
+read, the bridge): the `reload` step fails, the hold stays, the socket stays paused, and the return is
+owed (touch, network back). A failure no retry changes - no native session, no device key once the
+native cache has been asked (`recuperer_cle_session_mls`), or a saved state the key does not open
+(`MLS_RELOAD_UNREADABLE`, a code `state.rs` puts on the key-decode and decrypt failures of the reload)
+- is reported to `reportMlsSessionLost` and rejects with `MlsSessionVacantError`: the return stops and
+the session reopens at the PIN gate. `reloadStateFromDisk` has one caller, the `reload` step.
+
+Guards: `BaseMlsService.handOff.test.ts` (an operation raised after the hand-off waits for the
+take-back; one in flight settles before it), `TauriMlsService.resumeReload.test.ts` (the typed
+failures, the accusation, the release), `storage.rs`
+(`a_resume_reload_that_cannot_open_the_file_says_so_with_its_code`), `outbox.test.ts` (`outbox
+hand-off to the background engines`), and `screenPauseWiring.test.ts` (the leave order, the heartbeat
+stopped only after the release, the reload step's failure path).
 
 Option (a) - pause only the socket at `onPause`, and hand the outbox back and release the guard at
 `onStop` - was not taken: the page would need a second native fact (paused vs stopped) next to the
@@ -1531,9 +1568,11 @@ screen edge, and the spells this reading found may themselves be paused-not-stop
 OS starved the link, where (a) would leave a queued message with neither drainer. The cost of (b) is
 that a message typed just before a dialog leaves through the worker rather than the page.
 
-**The other leave-edge and screen-keyed sites moved too:** the admin status poll, the publish queue's
+**The other leave-edge and screen-keyed sites moved too:** the admin status poll (which no longer
+starts when mounted off screen), the publish queue's
 screen hold and wake, and the leave-edge flushes of `seenPosts`, `nameMirror`, `nicknameMirror` and the
-form `autosave` subscribe to `onAppScreenChange` instead of `visibilitychange`. The return-only
+form `autosave` (whose `attach` no longer takes a window it could only half honour) subscribe to
+`onAppScreenChange` instead of `visibilitychange`. The return-only
 refreshes (`+layout.svelte`, `hooks.client.ts`, `retention.ts`, `userAvatarCache.ts`) still read
 `visibilitychange`: on Android they run ~85 ms later than the screen edge, which costs nothing.
 

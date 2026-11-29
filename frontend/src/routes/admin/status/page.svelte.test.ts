@@ -174,6 +174,26 @@ it('stops polling while the tab is hidden and reads again when it is shown', asy
   vi.useRealTimers();
 });
 
+it('mounted off screen, reads once and polls nothing until it is shown', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const fetch = await mockedFetch();
+  fetch.mockClear();
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+  try {
+    await render();
+    expect(fetch.mock.calls.length).toBe(2);
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(fetch.mock.calls.length).toBe(2);
+  } finally {
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => 'visible',
+    });
+    vi.useRealTimers();
+  }
+});
+
 it('gives the chart readout to the keyboard', async () => {
   seed();
   const page = await render();

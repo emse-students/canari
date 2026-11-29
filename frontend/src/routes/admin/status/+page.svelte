@@ -100,7 +100,8 @@
       return;
     }
     refreshAll();
-    startPolling();
+    // Mounted off screen (a tab opened in the background): nothing polls until it is shown.
+    if (isAppOnScreen()) startPolling();
     stopScreenChange = onAppScreenChange(onScreenChange);
   });
 

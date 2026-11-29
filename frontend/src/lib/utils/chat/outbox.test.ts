@@ -267,6 +267,8 @@ function makeMls(
       return accepted();
     }),
     waitForMessageQueueIdle: vi.fn(async () => {}),
+    holdForHandOff: vi.fn(async () => {}),
+    releaseHandOff: vi.fn(),
   } as any;
 }
 
@@ -543,6 +545,9 @@ describe('outbox hand-off to the background engines', () => {
     await outboxIdle();
     expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
     expect(storage._map.size).toBe(0);
+    // The outbox is one path; the MLS seam parks every other one, and is held after the lanes.
+    expect(mlsService.holdForHandOff).toHaveBeenCalledTimes(1);
+    expect(mlsService.releaseHandOff).toHaveBeenCalled();
   });
 
   it('waits for the attempt in flight, then stops the lane before its next entry', async () => {
