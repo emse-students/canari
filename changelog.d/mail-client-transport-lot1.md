@@ -6,4 +6,4 @@ Eligibility is MiConnect's new `school_mail` claim (CAS accounts, Canari only), 
 stores the class, never the address; the relay caps each account's new connections and bytes and
 refuses with typed close codes; the design ships with it (a remembered school password is sealed on
 the device only, owner, 2026-11-28) ([mail-client](docs/wiki/mail-client.md), [mail-client-transport](docs/wiki/mail-client-transport.md)).
-The MiConnect terms move to version 2026-11-28 (the school address to Canari is a new purpose).
+The MiConnect terms move to version 2026-11-29 (the school address to Canari is a new purpose).
