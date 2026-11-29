@@ -91,8 +91,6 @@ import {
   announceHeldVerdict,
   SessionExpiredError,
   SignOutInProgressError,
-  isRefreshCredentialProvenDead,
-  isAccountErasedOnServer,
   revokedDeviceOfEndedSession,
   signOutGeneration,
 } from '$lib/stores/auth';
@@ -137,12 +135,13 @@ import {
   answerAfterMailboxDrained,
   reconcileGroup,
   resetHistoryReconciliation,
-  groupsAwaitingAPeer,
   retryDeferredReconciliations,
+  setPeerWaitArmer,
   setHistoryProbeSender,
 } from '$lib/utils/chat/historyReconcile';
 import { resetWelcomeSent } from '$lib/utils/chat/welcomeSent';
-import { onPeersCameOnline } from '$lib/stores/presenceStore';
+import { onPeersCameOnline, whenAnyComesOnline } from '$lib/stores/presenceStore';
+import { memberWaitArmer } from '$lib/utils/chat/memberWaitArmer';
 import { sendHistoryProbe } from '$lib/utils/chat/groupActions';
 import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
 import { canSendInGroup, holdsGroupState } from '$lib/utils/chat/groupUsability';
@@ -159,6 +158,7 @@ import {
 } from '$lib/utils/graine/retention';
 import { endSessionStatePersister, whenEndedSessionStateWritten } from './sessionStatePersisterEnd';
 import { forgetRefusedRotationReloads } from '$lib/mls-client/refusedRotationReloads';
+import { disarmForegroundRerun } from '$lib/mls-client/initializeConnection';
 import {
   setupMessageHandler,
   openGatewayConnection,
@@ -209,7 +209,7 @@ import {
   wipeAccountOfRevokedDevice,
   wipeDeviceToFactory,
 } from '$lib/utils/deviceReset';
-import { startPushService, stopPushService } from '$lib/services/PushNotificationService';
+import { startPushService } from '$lib/services/PushNotificationService';
 import { sessionPushAuth } from '$lib/services/sessionPushAuth';
 import { consumeFcmCache } from '$lib/utils/chat/fcmCache';
 import type { PushPlaceholder } from '$lib/utils/chat/fcmCache';
@@ -808,6 +808,9 @@ async function endAccountSessionLocally(
   ctx.setIsLoggedIn(false);
   ctx.setIsWsConnected(false);
   clearDeviceKeyAndWrapKey();
+  // `clearUserLocally` erases the settings copies on disk; the binding in memory goes with them, or a
+  // save answering late would write the ended account's copy back.
+  notificationPreferences.reset();
   clearUserLocally();
   cb.log('[SECURITY] Revoked device detected: local state purged, reconnection required.');
 }
@@ -1881,6 +1884,10 @@ export async function loginImpl(
     // is armed BEFORE the socket can deliver a byte, and the restore's seeding releases it - the
     // held frames and the boot pull alike (`notifyConversationRowsSeeded`).
     mlsService.holdInboundUntilRowsSeeded();
+    // THE NOTIFICATION SETTINGS ARE THIS ACCOUNT'S BEFORE THE FIRST FRAME CAN BE DECIDED: its device
+    // copy of the last answer (or the default, said), and the offline mark that keeps a read from
+    // being started where there is no server. The read itself starts below, once the session is live.
+    notificationPreferences.bind(ctx.getUserId(), { offline: offlineSession });
     if (!offlineSession) markBoot('gateway-handshake-started');
     const startedHandshake = offlineSession
       ? null
@@ -2767,27 +2774,33 @@ export async function loginImpl(
     // of the gap left anywhere. Dropping it kept a production DM permanently short of the messages
     // it had lost. Fired here, in the same tick as the registration, so nothing drained in between
     // falls in the gap; it returns immediately when nothing is deferred.
+    // (fired below, once the wait armer is installed too: a group this pass defers again waits on it)
+
+    // A reconciliation the server could not elect anybody for has to wait for a member to return.
+    // Each such group waits on ITS OWN tree (`waitForAMember` in `historyReconcile.ts`): the users
+    // on it through presence, this account's other devices on it through their live frames. The
+    // session's presence edge named only users already watched, mostly outside the group (owner web
+    // log `1.8.3`: 57 edges, 114 `no member online`). MEMBERSHIP IS WHAT THIS DEVICE HOLDS
+    // (`getLocalGroups`): a tree read that fails for another reason leaves the group deferred.
+    setPeerWaitArmer(
+      memberWaitArmer({
+        // Never build an MLS client for a session that has ended (see the edge below).
+        mls: () => (ctx.getStorage() ? ctx.ensureMls() : null),
+        userId: () => ctx.getUserId(),
+        watch: (users, retry) => whenAnyComesOnline(users, retry),
+        log: cb.log,
+      })
+    );
+
     void retryDeferredReconciliations(mlsService, mlsService.getLocalGroups(), cb.log);
 
-    // A reconciliation the server could not elect anybody for has to wait for a member to return,
-    // and presence tells us that within ten seconds. This is that seam, and it retries ONLY the
-    // groups that could not be asked at all - every other group was already compared on this
-    // connection, and a presence edge says nothing new about them.
+    // The peers-online edge discharges the OTHER record of "nobody was online": the dead ends.
     unregisterPeerReturn?.();
     unregisterPeerReturn = onPeersCameOnline(() => {
       // `ensureMls` CREATES the service when there is none, so it must never be reached from a
       // background callback: storage is what says a session is live, the same guard `sendDisconnect`
       // uses. Without it a stray edge after teardown would build an MLS client for nobody.
       if (!ctx.getStorage()) return;
-      // Only when a group is owed this edge: a presence flap with nothing deferred re-runs nothing.
-      const awaiting = groupsAwaitingAPeer();
-      if (awaiting > 0) {
-        const mls = ctx.ensureMls();
-        cb.log(
-          `[HISTORY_RECONCILE] a peer came back online - retrying ${awaiting} group(s) nobody could answer`
-        );
-        void retryDeferredReconciliations(mls, mls.getLocalGroups(), cb.log);
-      }
       // THE SAME EDGE, THE OTHER RECORD OF THE SAME ANSWER. A group whose base nobody was online to
       // republish is locked out until somebody is, and this is the moment somebody is - see
       // `forgetProvenDeadEnds` for why waiting on the epochs alone rests on the far side's build.
@@ -3821,6 +3834,10 @@ export function tearDownLiveSession(
   // The probe sender closes over this session's storage and device key, so it must not outlive it:
   // a reconciliation from the next login would otherwise describe the previous user's store.
   setHistoryProbeSender(null);
+  setPeerWaitArmer(null);
+  // A pass that stopped in the background armed a rerun for THIS session; it must not fire into the
+  // next sign-in's (or into none).
+  disarmForegroundRerun();
   // Same reason, and the presence poll outlives a logout: an edge arriving afterwards would
   // reconcile history for the user who just signed out.
   unregisterPeerReturn?.();
@@ -3887,40 +3904,6 @@ export function tearDownLiveSession(
 }
 
 /**
- * THE SERVER-SIDE PUSH DEREGISTRATION OF A LIVE SESSION, started while its credential is valid.
- *
- * The first step of a sign-out; the caller hands the returned promise to `clearAuth`, which awaits
- * it BEFORE the revocation (then the socket closes, then the session is revoked and wiped). Run
- * beside the revocation it was refused `HTTP 401` (Mi 9T, `1.6.7-alpha.3`). The device deletes its
- * own push registration at every sign-out regardless (`endPushRegistration`, run by `clearAuth`),
- * and the server ends the device's token when it ends the session, so this call only keeps the
- * server's row from outliving the sign-out by a revocation that fails. NEVER REJECTS.
- */
-function deregisterPushOfLiveSession(ctx: SessionContext, cb: ChatSessionCallbacks): Promise<void> {
-  const token = ctx.getAuthToken();
-  const deviceId = ctx.getMyDeviceId();
-  if (isRefreshCredentialProvenDead()) {
-    // A DEAD SESSION ENDING: the server already refused this session's credential, so this call
-    // would only earn a refusal. The device's own deletion still runs from `clearAuth`.
-    cb.log(
-      '[LOGOUT] Server push deregistration skipped - the session is already dead; the device deletes its token.'
-    );
-    return Promise.resolve();
-  }
-  if (isAccountErasedOnServer()) {
-    // THE ACCOUNT IS ALREADY ERASED: the push-token row goes with the erasure job queued by the 204, and the bearer
-    // names an account that no longer exists - the call could only earn a 401, which `stopPushService`
-    // reports as a failure to deregister. Known from the deletion's own answer, so not asked.
-    cb.log(
-      '[LOGOUT] Server push deregistration skipped - the account is erased, and its device rows with it.'
-    );
-    return Promise.resolve();
-  }
-  if (!token || !deviceId) return Promise.resolve();
-  return stopPushService(ctx.getHistoryBaseUrl(), token, deviceId);
-}
-
-/**
  * Ends the live session on the device because the user signed out - the device half of `clearAuth`.
  *
  * REACHED FROM `clearAuth` ITSELF (through `setSignOutHandler`, wired by the app shell), because
@@ -3938,10 +3921,8 @@ function deregisterPushOfLiveSession(ctx: SessionContext, cb: ChatSessionCallbac
  * because a sign-out keeps the local state (user, "deconnecter seulement, garder l'etat"); the
  * identity and the credentials are `clearAuth`'s own work.
  *
- * Resolves once the server's push deregistration has answered (never rejects): `clearAuth` awaits it
- * before it revokes the session.
  */
-export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): Promise<void> {
+export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): void {
   if (!ctx.isLoggedIn()) {
     // A LOGIN IN FLIGHT HOLDS A CLIENT THAT IS NOW THE SIGNED-OUT ACCOUNT'S. The holder lets go of it
     // now, so the next sign-in cannot be handed it (it waits for this retirement, then builds its
@@ -3955,9 +3936,14 @@ export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): P
         '[LOGOUT] Signed out during a login - its MLS client is retired once that login stops.'
       );
       void ctx.retireMls(stopping);
-      return Promise.resolve();
+      // The login BOUND the notification settings to the leaving account before its first frame
+      // could land (`bind`): unbound here too, or a frame it still decides is taken on that set.
+      notificationPreferences.reset();
+      return;
     }
     cb.log('[LOGOUT] Signed out with no live session on this device - nothing to stop.');
+    // Nothing is bound behind a PIN gate after a cold start, but a reset is free and leaves no doubt.
+    notificationPreferences.reset();
     // AN EXPIRED SESSION ENDED WITH A FINAL CHECKPOINT (`attemptReconnectImpl`) that may still be
     // sealing through this client: it is destroyed only once that write settled.
     // BUT A CLIENT MAY STILL HOLD A STATE THAT WAS OPENED. The PIN gate's recovery opens the state
@@ -3967,14 +3953,12 @@ export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): P
     // the native session ended in the chain the next sign-in waits on. With no client it ends only
     // the native session, which is then already empty.
     void ctx.retireMls(whenEndedSessionStateWritten());
-    return Promise.resolve();
+    return;
   }
   cb.log(`[LOGOUT] Signing out userId=${ctx.getUserId()?.slice(0, 8) ?? 'unknown'}...`);
-  // ORDER OF A SIGN-OUT: (1) the server's push deregistration, started NOW while the credential is
-  // valid and awaited by `clearAuth` before it revokes the session; (2) the socket; (3) the
-  // teardown, the local wipe and, in `clearAuth`, the revocation. Revoking first refused the
-  // deregistration `HTTP 401` and left the socket's native close to run on a dead connection.
-  const pushDeregistered = deregisterPushOfLiveSession(ctx, cb);
+  // ORDER OF A SIGN-OUT: (1) the socket; (2) the teardown, the local wipe and, in `clearAuth`, the
+  // revocation, which is also what ends the device's push rows on the server (`SessionPushEndService`):
+  // the client sends no deregistration of its own, so none can be refused for a credential it lacks.
   // THE SOCKET GOES BEFORE THE FINAL FLUSH. The gateway does not close it when the server revokes the
   // session, and the teardown below unregisters the state persister: left open, it kept decrypting
   // and ACKing the leaving account's frames, and every MLS advance they made after the flush was in
@@ -4004,7 +3988,6 @@ export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): P
   ctx.setStorage(null);
   ctx.setAuthToken('');
   cb.log('[LOGOUT] Live session stopped.');
-  return pushDeregistered;
 }
 
 /**

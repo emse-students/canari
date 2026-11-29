@@ -451,6 +451,18 @@ export class LocalStateNotReadyError extends Error {
   }
 }
 
+/** Where a commit of this device stands for a group ({@link IMlsService.ownCommitState}). */
+export type OwnCommitState = 'none' | 'in-flight' | 'unresolved';
+
+/** What a commit-log catch-up did ({@link IMlsService.catchUpFromCommitLog}). */
+export type CommitLogCatchUp = 'healed' | 'held' | 'still-behind' | 'unreachable';
+
+/**
+ * Where the listing of this device's mailbox stands on the current link
+ * ({@link IMlsService.mailboxListing}).
+ */
+export type MailboxListing = 'listed' | 'pending' | 'unlisted';
+
 /**
  * What a pending {@link IMlsService.whenGroupDrained} rejects with when its service is destroyed
  * (sign-out): the group will never be drained by THIS client, and a waiter left pending would hold
@@ -610,6 +622,29 @@ export function isMlsManagerAbsent(error: unknown): boolean {
  * this device and reopens it at the PIN gate); the type tells the resume sequence to stop rather than
  * run its later steps on a session that is ending.
  */
+/**
+ * True when the native resume reload could not OPEN the saved state with this session's key - the
+ * key does not decode, or `mls.bin` does not decrypt or parse under it (`MLS_RELOAD_UNREADABLE` of
+ * `state.rs`, read as a code like {@link isMlsManagerAbsent}, never the sentence after it). Retrying
+ * cannot change that: the session reopens at the PIN gate, which opens the state as the disk holds it.
+ */
+export function isMlsReloadUnreadable(error: unknown): boolean {
+  return /\bMLS_RELOAD_UNREADABLE:/.test(String(error));
+}
+
+/**
+ * Thrown by {@link IMlsService.reloadStateFromDisk} when the resume reload failed for a reason that
+ * may pass (a lock, a read, the bridge). The state was NOT reloaded: the hand-off stays held, so the
+ * return stops there with its socket paused and is owed again (a touch, the network back) - never
+ * carried on over a warm state the background engines may have overtaken.
+ */
+export class MlsReloadFailedError extends Error {
+  constructor(cause: unknown) {
+    super(`the resume reload failed and may pass: ${String(cause).slice(0, 200)}`, { cause });
+    this.name = 'MlsReloadFailedError';
+  }
+}
+
 export class MlsSessionVacantError extends Error {
   constructor(cause: unknown) {
     super('no native MLS session is installed under the signed-in session', { cause });
@@ -1053,9 +1088,24 @@ export interface IMlsService {
    * `mls.bin`; without reloading on resume the warm in-memory state is stale and its next save
    * would clobber that advance (lost-update -> SecretReuse). No-op where there is no background
    * engine (web/desktop). Rejects with {@link MlsSessionVacantError} - and only with it - when no
-   * native session is installed any more; every other failure is logged and resolved.
+   * native session is installed any more, or the saved state cannot be opened with this session's
+   * key (both reported to `reportMlsSessionLost` first: the session reopens at the PIN gate), and
+   * with {@link MlsReloadFailedError} when the reload failed for a reason that may pass. On success it
+   * ends the hand-off ({@link releaseHandOff}): the state the background engines left is current.
    */
   reloadStateFromDisk(): Promise<void>;
+  /**
+   * Hands the MLS state to the background engines (a mobile app leaving the screen): every MLS
+   * operation in flight settles - a send's encrypt, a frame's decrypt, a commit, a join - and every
+   * later one is PARKED until {@link releaseHandOff}. Idempotent. Taken by the leave BEFORE its
+   * checkpoint, so the export holds every advance this client made and none follows it.
+   */
+  holdForHandOff(): Promise<void>;
+  /**
+   * Ends {@link holdForHandOff}; a no-op when nothing is held. The resume reload ends it once the
+   * state is reloaded, and a destroyed client ends it too. `why` goes to the log line.
+   */
+  releaseHandOff(why: string): void;
   /**
    * Returns the at-rest key this session actually initialised with, base64-encoded, or `null`
    * where the caller already holds it. Only the Tauri biometric path answers: it calls
@@ -1769,6 +1819,19 @@ export interface IMlsService {
    */
   isGroupDrained(groupId: string): boolean;
   /**
+   * {@link isGroupDrained} read SILENTLY - the same evidence without its debug line, for a waiter
+   * that re-reads it on every event (a call's group wait).
+   */
+  groupDrainedNow(groupId: string): boolean;
+  /**
+   * Where the listing of the mailbox stands on the CURRENT link, as a fact read now: `listed` - a
+   * pull listed it whole since the socket opened, and none is running or owed; `pending` - a pull
+   * is running or owed, and its end will say; `unlisted` - nothing listed it on this link and
+   * nothing will (the socket down, or a pull that failed - a refused page, a 502 - with none after
+   * it). For a waiter that must tell "something is coming" from "nothing will".
+   */
+  mailboxListing(): MailboxListing;
+  /**
    * Resolves the first time {@link isGroupDrained} holds for `groupId` - at once when it holds now.
    *
    * AN EVENT, NEVER A POLL: it is re-checked only where a piece of that evidence can change - the
@@ -1780,8 +1843,55 @@ export interface IMlsService {
    *   already was when asked.
    * @throws {MailboxListingIncompleteError} (as a rejection) when a pull ends without listing the
    *   whole mailbox while it waits: the state is unknown, and the caller says what that means for it.
+   * @param signal aborting it REMOVES the waiter and rejects with the signal's reason.
    */
-  whenGroupDrained(groupId: string): Promise<void>;
+  whenGroupDrained(groupId: string, signal?: AbortSignal): Promise<void>;
+  /**
+   * Applies `groupId`'s queued frames ahead of every other group's until the returned release is
+   * called (idempotent). Order within the group is unchanged. For a decision that needs ONE group
+   * current while a catch-up applies everybody's - a call answered on the native ring, whose media
+   * keys are that group's `exportSecret` (calls.md, "The answer joins on its own group").
+   */
+  leadGroup(groupId: string): () => void;
+  /**
+   * Pulls the mailbox for `groupId` ({@link fetchPendingMessages}) and says whether that pull LISTED
+   * it whole on this link: `incomplete` when it could not (the socket down, a page refused, a pull
+   * still owed). For a caller that must tell "nothing more is coming" from "nothing was asked".
+   */
+  pullForGroup(groupId: string): Promise<'listed' | 'incomplete'>;
+  /**
+   * Where a commit of THIS device for `groupId` stands: `in-flight` while it holds the MLS mutex
+   * (staged, sent, being merged - it settles by itself and wakes {@link whenGroupFrameApplied}),
+   * `unresolved` when the state keeps one whose outcome is unknown (settled by
+   * {@link settleUnresolvedCommits}, which nothing runs before the next send or reconnect), `none`
+   * otherwise.
+   */
+  ownCommitState(groupId: string): Promise<OwnCommitState>;
+  /**
+   * Rung 1 for a group KNOWN behind the server with its mailbox listed: the commits it lacks are
+   * read from the server's commit log and applied (`replayAndRecord`, held behind a refused
+   * backlog), under the MLS lock - the same first, non-destructive step a refused commit takes.
+   * Its own books mark the epoch gap and un-mark it on a heal; the caller marks nothing. Never
+   * forgets or rejoins anything.
+   *
+   * `healed`: the group is no longer behind what the log holds; `held`: frames refused for lack of
+   * a row are still queued and bring the epochs - their pull is asked, nothing replayed;
+   * `still-behind`: the log ANSWERED and could not close the gap (holed, pruned below its floor, a
+   * commit that will not apply), which is left to the sync watchdog (rung 2) - the one outcome that
+   * keeps the mark; `unreachable`: the log could not be read (a transport failure) - nothing is
+   * known about the gap, so the mark this call set is taken back.
+   */
+  catchUpFromCommitLog(groupId: string): Promise<CommitLogCatchUp>;
+  /**
+   * Resolves once the NEXT frame of `groupId` has been applied, or the next commit of it settled
+   * (merged or cleared: our own accepted commit is merged outside the queue) - the event at which a
+   * fact only that group's frames and commits can change (its epoch) is worth reading again. AN EVENT, NEVER A POLL, and it
+   * never resolves while nothing of the group arrives, so it is always raced with a wait that does.
+   *
+   * @throws {GroupDrainAbandonedError} (as a rejection) once the service is destroyed.
+   * @param signal aborting it REMOVES the waiter and rejects with the signal's reason.
+   */
+  whenGroupFrameApplied(groupId: string, signal?: AbortSignal): Promise<void>;
   /**
    * Tells the service the local conversation store is now authoritative.
    *

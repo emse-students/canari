@@ -15,6 +15,7 @@ export const ADMIN_QUEUES_CHANGED_EVENT = 'admin.queues.changed';
 /** What changed in which queue - enough to name who may act on it, nothing the frame carries. */
 export type AdminQueueChange =
   | { queue: 'profile-corrections' }
+  | { queue: 'alumni-duplicates' }
   | { queue: 'moderation'; reportIds: readonly string[] }
   | { queue: 'agenda'; associationId: string };
 
@@ -47,6 +48,7 @@ const COMMENT_IN_SCOPE_SQL = `EXISTS (SELECT 1 FROM aqs_cm JOIN posts rp ON rp.i
  */
 const RECIPIENTS_SQL: Record<AdminQueueChange['queue'], string> = {
   'profile-corrections': `SELECT id AS uid FROM users WHERE admin = true`,
+  'alumni-duplicates': `SELECT id AS uid FROM users WHERE admin = true`,
   moderation: `WITH ${REPORTED_COMMENTS_SQL}
     SELECT id AS uid FROM users WHERE admin = true
     UNION SELECT aqs_c.uid FROM ${STAFF_SQL}
@@ -57,14 +59,6 @@ const RECIPIENTS_SQL: Record<AdminQueueChange['queue'], string> = {
     UNION SELECT aqs_c.uid FROM ${STAFF_SQL}
     WHERE ${holdsBdeAgendaRightOverSql('aqs_c.uid', '$1::uuid')}`,
 };
-
-/**
- * The capability a socket declares when its code routes {@link ADMIN_QUEUES_CHANGED_EVENT}: the
- * gateway delivers the frame only to those sessions (`ADMIN_QUEUES_CAPABILITY` in
- * `apps/chat-gateway/src/addressing.rs` and in the client), so a build that predates the badges
- * never meets a frame it cannot route.
- */
-export const ADMIN_QUEUES_CAPABILITY = 'admin-queues-1';
 
 /**
  * THE ADMIN BADGES ARE TOLD, NOT POLLED (lead, 2026-11-18): when an item arrives in an admin queue
@@ -100,12 +94,7 @@ export class AdminQueueSignal {
         this.logger.debug(`[ADMIN_QUEUES] ${change.queue} changed: nobody may act on it`);
         return;
       }
-      await this.redis.publishChannelEvent(
-        ADMIN_QUEUES_CHANGED_EVENT,
-        {},
-        userIds,
-        ADMIN_QUEUES_CAPABILITY
-      );
+      await this.redis.publishChannelEvent(ADMIN_QUEUES_CHANGED_EVENT, {}, userIds);
       // The publish logs its own failure (`RedisService.publish`); this line says what was ASKED.
       this.logger.debug(
         `[ADMIN_QUEUES] ${change.queue} changed: ${userIds.length} account(s) to recount`

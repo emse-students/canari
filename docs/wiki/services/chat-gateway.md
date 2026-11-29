@@ -18,6 +18,7 @@ It does **not** perform encryption, store messages, or make business logic decis
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | GET | `/api/ws` | yes (JWT cookie) | WebSocket upgrade |
+| GET | `/api/mail/relay` | yes (JWT cookie or `?token=`, as `/api/ws`) | The blind mail relay: a WebSocket piped to ONE TCP upstream (`partage.emse.fr:443`), for eligible accounts only, OFF unless `MAIL_RELAY_ENABLED` ([mail-client-transport](../mail-client-transport.md#the-relay)) |
 | POST | `/api/presence` | yes | Online presence of the asked users (`{ users: [...] }`, at most 1000) the caller may see ([audience](#who-may-see-whose-presence-wp-presence-2026-10-18), [why a body](#the-ids-travel-in-a-body-never-in-the-url-2026-10-28)) |
 | GET | `/api/presence?users=` | yes | LEGACY, the same answer for clients installed before the POST ([legacy-compatibility](../legacy-compatibility.md#no-date-yet---the-presence-ids-in-a-url)) |
 | GET | `/api/admin/presence` | yes (global admin) | Counts of connected people and devices by platform and app version - never an id ([census](#the-anonymous-census-and-its-24-hour-series-2026-11-02)) |
@@ -477,14 +478,7 @@ replaced:
 - **Mixed sessions** (one tab on an older build): history is decided exactly as before, and no ask
   frame is published to the device while one session lacks `join-ask-1`.
 
-**An edge-only capability needs no hash (2026-11-18, `admin-queues-1`).** The admin badges' frame
-(`admin.queues.changed`, social-service's `AdminQueueSignal`) travels on `chat:channel_events`, and
-names `requiresCapability: 'admin-queues-1'`. The fan-out by user id applies the same
-`required_capability` / `deliverable_sessions` pair as the control frames, so only the sessions that
-declared it take it; the others are COUNTED in the distribution line (`not declaring
-admin-queues-1=N`), never logged one by one - an older build of an admin's account is expected. No
-publisher checks a device before sending, so nothing is recorded in the shared store. A
-`chat:channel_events` frame naming nothing reaches every session, as before.
+**The edge-only `admin-queues-1` capability is gone (2026-11-29).** The admin badges' frame travelled on `chat:channel_events` naming `requiresCapability: 'admin-queues-1'`, filtered at the gateway's edge with no hash; the floor passed 1.7.1, so every admitted build routes it. The fan-out by user id now delivers to every session of the user, and a socket still declaring the name is read as declaring nothing (an unknown name is not recorded).
 
 ### The key is per DEVICE, the event is per CONNECTION
 
@@ -913,4 +907,7 @@ wrong**, and nothing said so for either.
 | `SOCIAL_SERVICE_URL` | yes | - | social-service base, no `/api` (`http://social-service:3014`); asked for the community half. Unset: same |
 | `INTERNAL_SECRET` | yes | - | Sent as `X-Internal-Secret` on both audience questions. Unset: same |
 | `ALLOW_ORIGIN` | **yes under compose** | `*` (binary only) | CORS allowlist, and the origins a socket upgrade may name (`*` admits none of those). `docker-compose.prod.yml` uses `${ALLOW_ORIGIN:?}` and the deploy stops without it; the binary's own `*` default is for running it by hand and logs a WARN accusing the missing declaration |
+| `MAIL_RELAY_ENABLED` | no | off | The mail relay's switch: unset, empty, `0` or `false` is OFF (`/api/mail/relay` answers 404); `1` or `true` is ON; anything else STOPS the gateway at boot ([mail-client-transport](../mail-client-transport.md#the-relay)) |
+| `MAIL_RELAY_UPSTREAM` | when the relay is on | `partage.emse.fr:443` (compose) | The relay's ONE destination, `host:port`; a list, a URL or a wildcard STOPS the gateway at boot |
+| `CORE_SERVICE_URL` | when the relay is on | - | core-service base, no `/api`; asked, with `INTERNAL_SECRET`, for the mail CLASS of the account opening a relay socket (`GET /api/internal/users/:id/mail-class`, one row read) |
 | `RUST_LOG` | no | `chat_gateway=debug,tower_http=debug` | Log filter |

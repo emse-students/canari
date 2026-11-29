@@ -382,6 +382,15 @@ call invite for as long as it stayed on that network (CALL-WS-V6,
   TLS and the WebSocket handshake are upstream's. The dependency is pinned EXACT, and an unpatched
   version's `Builder::new` takes no argument, so it fails to compile rather than install silently. A
   vendored fork: Dependabot does not move it, an upstream release is rebased by hand.
+- **A leaving page closes its socket with code 1001, and the plugin then forwards nothing more** (2026-11-27,
+  the `LeavingConnections` patch). The reader task outlives the document: after `pagehide` the server's answer
+  to our own close was forwarded into the dead page's channel, `[TAURI] Couldn't find callback id N` once per
+  reload (iPhone 12, `1.8.3-alpha.1`, after the release itself was already sent without awaiting; the earlier
+  fix removed the 15 s repeats, not this last frame). `TauriMlsService.pausePlatformSocket` sends the
+  `disconnect` frame, then a `Close` coded `PAGE_LEAVING_CLOSE_CODE` (1001, "going away"); the plugin marks the
+  connection BEFORE writing it and the reader drops every later frame. An ordinary `disconnect()` (1000) still
+  reports its `Close` to a live page. The number is the contract between `TauriMlsService.ts` and `GOING_AWAY` in
+  the patch.
 - **The line says what the race PROVES, not who won.** The preferred address won: `debug`. Another
   address won while the preferred attempt was still PENDING: `INFO` (`... while the preferred address
   was still pending - lost: ...`) - one lost SYN on a healthy link looks exactly like this, and the
@@ -1541,8 +1550,8 @@ notifications](https://developer.apple.com/documentation/usernotifications/imple
    when there is one -, the image = the face file the attachment used, else the initials disc as PNG
    bytes); `conversationIdentifier` = `c:<groupId>`, the share suggestions' id, so a conversation the
    share sheet offers from these donations reaches the Share Extension in the shape it reads; for a
-   group, `speakableGroupName` = the title the banner uses (an unnamed group's "Conversation de
-   groupe") and ONE recipient standing for "the others" (below); `content` nil. A proven mention of
+   group, `speakableGroupName` = the title the banner uses (an unnamed group's members' first names,
+   else "Conversation de groupe") and ONE recipient standing for "the others" (below); `content` nil. A proven mention of
    the member sets `INSendMessageIntentDonationMetadata.mentionsCurrentUser`.
 3. `INInteraction(intent:)`, direction `.incoming`, group identifier
    `fr.emse.canari.message-notifications`, `donate`. **Only in the donation's completion** is the
@@ -1590,7 +1599,7 @@ carry faces, so they leave with the account: `eraseAccountShortcuts` asks
 `clear_conversation_shortcuts` on iOS too (Android's command for its `chat_<group>` shortcuts),
 which deletes the donation group (`ShareSuggestions.clearMessageNotifications`,
 [sharing](sharing.md#share-suggestions-ios---lot-s5)). Deleting is not enough on its own: a push
-can still arrive after the sign-out (the server's deregistration lags), and its payload alone would
+can still arrive after the sign-out (the server ends the push rows with the session, from an outbox that can lag), and its payload alone would
 donate the leaving account's sender again. So:
 
 - **No donation without a signed-in account.** The proof is `push_context.json` WHOLE in the App
@@ -1633,6 +1642,42 @@ donate the leaving account's sender again. So:
   Blanked BEFORE the delete is asked, so an expiry meanwhile delivers the blank one. **The expiry
   blanks too**: a run that drew a message records whose account it names (`namesContentOf`), and
   `serviceExtensionTimeWillExpire` blanks it when `signedInUserId` no longer names that account.
+- **The extension erases its own donations: the app cannot (2026-11-27).** On `1.8.2` (iPhone 12)
+  the sign-out's group delete and `deleteAll` both answered success from the APP process, the app's
+  five share suggestions left the sheet, and two senders the extension had donated stayed:
+  `INInteraction.delete` reaches what the CALLING bundle donated, and the extension is another
+  bundle ([the entry](../backlog.d/p2-the-share-sheet-still-offers-the-previous-account-s-sender-after-a-sign-out.md)).
+  So the extension keeps a ledger in the App Group store:
+  - `message_donations_owner` names the account whose senders its group holds, written BEFORE
+    every donation (`recordDonationsOwner`). A run donates nothing (no communication style, a
+    `debug` line) while an erase is in flight in the process, while the pre-ledger erase below is
+    not done, while the ledger still names another account, or when the ledger cannot be written
+    (that one says ERROR).
+  - **Every run, before it dispatches anything** (`settleMessageDonations`, from `didReceive`),
+    decides on ids and one file's existence (`donationLedgerStep`): the owner is no longer the
+    account `push_context.json` names (a sign-out stripped it, or another account signed in) ->
+    erase; no owner and no `message_donations_ledger_era` marker (an install from `1.8.2` or older,
+    whose donations name nobody) -> erase once, then write the marker. The erase deletes exactly
+    the extension's own group (never `deleteAll`: the allowlist); on success it removes the ledger
+    only if it still names the account erased, or writes the marker.
+  - **No run waits on another.** The in-flight flag only stops donations; a run that meets it
+    proceeds at once. The flag is reset by the erase's completion on success and failure alike, and
+    the erasing run's own continuation then runs on a global queue. A completion that never comes
+    costs that one run, which the system's expiry delivers.
+  - **A permanent erase failure** (the delete keeps failing) is one ERROR per push, from the settle:
+    `the donations of an account no longer signed in were not erased ... kept owed`. The ledger and
+    the marker stay as they were, so every run tries again, and no run donates meanwhile: the
+    banners stay plain (no face, no communication style) until a delete succeeds. That is the end
+    state, by design - privacy before the style (principle 1).
+  - **An overtaken donation it cannot withdraw** (`INInteraction.delete(with: [id])` failed after a
+    sign-out) names its account in the ledger again (`reassertDonationsOwner`), so the next run
+    erases the group for it.
+  - The share extension does NOT read the ledger: a leftover sender preselects nothing in the page,
+    which preselects only a conversation the signed-in account holds
+    ([sharing](sharing.md#share-suggestions-ios---lot-s5)). **What the ledger cannot do:** run
+    without a push. The senders stay in the sheet until the extension's next run: a push the server
+    sends before its deregistration lands, or the next account's first one, which erases before it
+    donates. Verified by compiling only in CI; the reading is in the entry.
 - **Account deletion goes the same way.** `SettingsDangerZone` ends in `clearAuth('account-deleted')`
   and another tab's deletion in `clearAuthLocally`, both `clearAuthUnderway`: the same strip and the
   same erase.
@@ -3198,7 +3243,11 @@ them. The name never rides the push and is never fetched on the push path (user 
   `removed`; Rust drops it from the stored names, so a banner says "someone" (the web says "deleted
   account"). The phone only learns it when its app next asks for that id; a name stored before
   that stays until then.
-- **The file**: `{"userId": <owner>, "names": {<id>: <name>}}`, merged per owner, capped at 2000
+- **The file**: `{"userId": <owner>, "names": {<id>: <name>}, "firstNames": {<id>: <first name>}}`,
+  `firstNames` only beside a kept name, and dropped when a write changes that name without carrying
+  a first name (2026-11-27: what a dead app's push titles an UNNAMED group
+  by, [chat](modules/chat.md#an-unnamed-group-no-name-stored-the-members-first-names-drawn); the
+  mention readers ignore it), merged per owner, capped at 2000
   names (this write's names kept first, then the stored ones in key order - NOT "the most recent":
   inside one oversized batch, key order decides which stay), written by temp file + rename. On iOS the command also
   writes the App Group copy the extension reads, at the call rather than at the next lifecycle
@@ -3571,7 +3620,10 @@ trigger (`notificationIsGroup`, carried through `notify_native_message` as a nul
 `java.lang.Boolean`), and `true` for every salon push. Absent (an older server, a row it could not
 read, a row with no type, a reaction), the name rule decides as before. Without it, an unnamed
 three-person group took the one-to-one shape on API 30+: no face per speaker, and the top speaker's name
-hidden under a header naming them as if they were the peer. An UNNAMED group is titled **"Conversation
+hidden under a header naming them as if they were the peer. An UNNAMED group is titled by its other
+members' first names on a decrypted push since 2026-11-27, composed on the phone by one Rust call
+both platforms make ([chat](modules/chat.md#an-unnamed-group-no-name-stored-the-members-first-names-drawn));
+when that has no label (an unreadable message, a member the phone never named) it is titled **"Conversation
 de groupe" / "Group conversation"** (`notif_unnamed_group`, `notif.group.unnamed`) on both platforms,
 never with its first speaker - which is what a DM looks like. The failed-reply re-post
 (`repostReplyPending`) now keeps the conversation shortcut (`existing.shortcutId`), so it no longer
@@ -4452,7 +4504,7 @@ An undelivered quick reply is kept in `outbox_pending.ndjson` only, and `store_o
   ([above](#one-notification-delegate-and-a-tap-that-waits-for-the-page-2026-11-01), "Android takes
   the same road")
 - **The ongoing-call foreground service** (`CallForegroundService`, type `microphone`, WP-C-BG-A,
-  2026-10-20): the ONLY foreground service this app declares, declared in the main manifest since the flip of `CALLS_COMPILED` (2026-10-22; it was a gradle-merged overlay on pre-releases before). A backgrounded or locked app lost its call socket and its microphone 5 s in
+  2026-10-20): the ONLY foreground service this app declared until mail lot 4 added `MailWatchService` (`specialUse`, [mail-client-transport](../mail-client-transport.md#as-built---lot-4)); declared in the main manifest since the flip of `CALLS_COMPILED` (2026-10-22; it was a gradle-merged overlay on pre-releases before). A backgrounded or locked app lost its call socket and its microphone 5 s in
   while its JavaScript kept running; the service keeps both for the call's life, draws the
   `CallStyle` notification and owns the audio OUTPUT (the mode is Chromium's when Chromium set it).
   Started by the page through `window.canariCall` (`CallBridge.kt`) with a plain `startService`
@@ -5846,3 +5898,23 @@ The bundle needs Chrome 111 or newer: Vite's default build target, Tailwind 4 an
 **Tests.** `webviewGuard.test.ts` reads the script out of the real `app.html`, parses it with acorn as ECMAScript 5 (ES2015 syntax fails the test), and runs it in a `vm` context standing in for a page: the floor decision on a table of user agents, the SyntaxError triggers, "nothing once mounted", "nothing on desktop or iOS".
 
 **Native side: log only.** `CanariApplication.logWebViewVersion` logs the WebView package and version at startup, at info level (`adb logcat -s CanariApplication`, whatever `TAG` holds). It is not sent with the device registration: that payload is being changed in another pull request, and the page already knows the version from its user agent.
+
+## The background join says WHY it failed (owner's log of 2026-11-27, 1.8.4)
+
+`nativeProcessWelcomeBackground` used to answer a bare boolean, so the push service logged
+`processReceivedWelcomeBackground: join failed group=...` at error with no cause, and the Rust line
+that held it is lost in a killed app (no logger yet,
+[entry](../backlog.d/p2-the-rust-half-of-a-push-in-a-killed-android-app-logs-nowhere.md)). It answers
+a token classified where it is thrown (`BackgroundJoinError`): `joined`, or `failed:<cause>:<prospect>`
+with the cause `write-refused` (foreground active, `mls.bin` moved: NOT_YET, warn - the app's own load
+joins the group), `welcome-refused` or `state-unreadable` (never from this state: error).
+The cause comes from the TYPED `MlsError`, never from the call site (`SendProspect::of_state_load`
+for a load or a re-seal, `of_welcome` for a refused Welcome, the send path's own reading: a stale
+`mls.bin` with no matching key package is the untyped `OpenMls`, so NOT_YET). The answer is a CLOSED
+contract, `libs/contracts/background-join-answer.cases.json`, read by the Rust and the Kotlin tests;
+`BackgroundJoinAnswer.kt` reads it, and a token outside it is `Unreadable`, said at error with the raw
+text (a null from a failed string build included, which Rust logs instead of panicking across the FFI). A Welcome for a group the state already holds is a
+success (`process_welcome` answers it `Ok`), so it never reaches the failure branch. The levels are the same on the send and the join path: NOT_YET is warn, never-from-here is error. The
+send path says ONE warn line (`drainOutboxBackground: batch encrypt failed (<prospect>: <cause>) -> N
+message(s) stay queued`): an info line reaches logcat only, so the cause would vanish from the exported
+log, and NOT_YET also covers untyped OpenMls faults.

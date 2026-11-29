@@ -82,7 +82,7 @@ describe('handleStartAgainWithSamePeople', () => {
     );
     const convs = useConversations();
     convs.conversations.set(CONTACT, unopenable());
-    convs.selectConversation(CONTACT);
+    convs.selectConversation(CONTACT, 'tap');
     const { ctx, log } = makeCtx();
 
     const first = convs.handleStartAgainWithSamePeople(ctx);
@@ -100,7 +100,7 @@ describe('handleStartAgainWithSamePeople', () => {
     createGroup.mockResolvedValue({ ok: false, reason: 'test' });
     const convs = useConversations();
     convs.conversations.set(CONTACT, unopenable());
-    convs.selectConversation(CONTACT);
+    convs.selectConversation(CONTACT, 'tap');
     const { ctx } = makeCtx();
 
     await convs.handleStartAgainWithSamePeople(ctx);
@@ -115,7 +115,7 @@ describe('handleStartAgainWithSamePeople', () => {
     createGroup.mockResolvedValue({ ok: false, reason: 'refused' });
     const convs = useConversations();
     convs.conversations.set(CONTACT, unopenable());
-    convs.selectConversation(CONTACT);
+    convs.selectConversation(CONTACT, 'tap');
 
     await convs.handleStartAgainWithSamePeople(makeCtx().ctx);
 

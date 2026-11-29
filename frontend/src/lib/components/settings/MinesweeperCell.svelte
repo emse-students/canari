@@ -16,10 +16,11 @@
      * Lit by the bulb of an unranked game: `hint` a number to read, `wrong` a misplaced flag
      * (`hint.ts`); by the tutorial, `read` the number its explanation is reading (a dark ring, so the
      * yellow of a group of cells is never confused with it), `far` a cell the picture only suggests (an open
-     * grid's unimportant cells: dotted, faded, not playable). Null otherwise; a primitive, so only the
-     * cells whose value changed re-render.
+     * grid's unimportant cells: dotted, faded, not playable), `unknown` an open cell whose number the picture
+     * hides (drawn "?", so no other reasoning than the pattern's is possible). Null otherwise; a primitive, so
+     * only the cells whose value changed re-render.
      */
-    highlight?: 'hint' | 'wrong' | 'read' | 'far' | null;
+    highlight?: 'hint' | 'wrong' | 'read' | 'far' | 'unknown' | null;
   }
 
   let { cell, index, pending, marked = false, highlight = null }: Props = $props();
@@ -40,21 +41,23 @@
   };
 
   /**
-   * FLAT TONAL (user's pick, 2026-11-04): flat rounded tiles with no border. A hidden cell is the
-   * board colour tinted toward the text colour (so it follows the theme), a revealed one is the plain
-   * surface in light and the plain board in dark, and the only colour on the board is the numbers,
-   * the gold flag and the red mine. The pressed first-dig cell keeps the pulse.
+   * RAISED AND SUNK (owner's mockups, 2026-11-28, after the flat tonal of 2026-11-04): a hidden cell is a RAISED tile - a
+   * face, a lit top edge and a darker bottom edge, the `--ms-*` tokens, one pair of values per theme - and a dug one is
+   * flat and sunk (`--ms-open`). The edge is a border and a gradient, never a box-shadow: the ring (Tailwind draws it
+   * with box-shadow) and the hint's glow keep working, and the cell's box does not change, so the board's geometry is
+   * untouched. The only colour on the board is the numbers, the gold flag and the red mine. The pressed first-dig
+   * cell keeps the pulse.
    */
   const tone = $derived(
     pending
-      ? 'bg-cn-bg ms-pending'
+      ? 'ms-hidden ms-pending'
       : cell.state !== 'revealed'
         ? highlight === 'far'
           ? 'bg-transparent'
           : 'ms-hidden'
         : cell.mine
           ? 'bg-red-600'
-          : 'bg-cn-surface dark:bg-cn-bg'
+          : 'bg-(--ms-open)'
   );
   /**
    * ONE ring per cell: the bulb's highlight wins over the replay's `marked` ring, so a cell lit by both
@@ -66,9 +69,9 @@
       : highlight === 'wrong'
         ? 'ms-hint ms-hint-wrong ring-red-err ring-2 ring-inset'
         : highlight === 'read'
-          ? 'ring-text-main ring-2 ring-inset'
+          ? 'ring-(--ms-ring) ring-2 ring-inset'
           : highlight === 'far'
-            ? 'border-text-muted/60 border border-dashed opacity-60'
+            ? 'border-(--ms-dash) border-2 border-dashed opacity-70'
             : marked
               ? 'ring-accent ring-2 ring-inset'
               : ''
@@ -83,21 +86,29 @@
           ? m.minesweeper_tutorial_read_cell({ n: String(cell.adjacent) })
           : highlight === 'far'
             ? m.minesweeper_tutorial_far_cell()
-            : undefined
+            : highlight === 'unknown'
+              ? m.minesweeper_tutorial_unknown_cell()
+              : undefined
   );
   const numberColor = $derived(
-    cell.state === 'revealed' && !cell.mine && cell.adjacent > 0 ? NUMBER_COLORS[cell.adjacent] : ''
+    highlight === 'unknown'
+      ? 'text-text-muted'
+      : cell.state === 'revealed' && !cell.mine && cell.adjacent > 0
+        ? NUMBER_COLORS[cell.adjacent]
+        : ''
   );
 </script>
 
 <button
   type="button"
   data-cell={index}
-  class="box-border flex h-[length:var(--ms-cell)] w-[length:var(--ms-cell)] shrink-0 touch-manipulation items-center justify-center rounded-md font-mono text-xs font-bold select-none sm:text-sm {tone} {numberColor} {ring}"
+  class="font-display box-border flex h-[length:var(--ms-cell)] w-[length:var(--ms-cell)] shrink-0 touch-manipulation items-center justify-center rounded-lg text-sm font-bold select-none sm:text-base {tone} {numberColor} {ring}"
   data-hint={highlight ?? undefined}
   aria-label={hintLabel}
 >
-  {#if cell.state === 'flagged'}
+  {#if highlight === 'unknown'}
+    ?
+  {:else if cell.state === 'flagged'}
     <Flag size={14} class="dark:text-accent-icon text-accent-text" />
   {:else if cell.state === 'revealed' && cell.mine}
     <Bomb size={14} class="text-white" />
@@ -108,13 +119,15 @@
 
 <style>
   /*
-   * Every `button` gets a 180 ms crossfade of its colours from the base layer of app.css, and a cell is
-   * a button: a dug cell faded from hidden to revealed whatever the player chose. Only the DURATION is
-   * taken here (the properties stay the base layer's), scaled by the animation speed the modal sets in
-   * `--ms-anim`, so "none" makes a dig instant.
+   * NOTHING IN THE PLAY LOOP MOVES (owner, 2026-11-28: the restyle "must never get in the way of play"; before it, the fades
+   * had been taken out of the dig on purpose - the animation setting of 2026-11-18, "instant dig with no animation", #3845).
+   * `app.css` gives every `button` a 180 ms colour crossfade in `@layer base`, and a cell is a button: a dug cell faded from
+   * hidden to revealed and a flag faded in. The cell takes NO transition at any speed now: a dig, a flag, a chord and a
+   * board update paint their final state in the frame they happen, and input is never held back. The relief below is
+   * static paint (a gradient and a border), no filter and no blur per cell.
    */
   button {
-    transition-duration: calc(180ms * var(--ms-anim, 1));
+    transition: none;
   }
 
   /*
@@ -156,19 +169,16 @@
     --ms-glow: color-mix(in srgb, var(--red-err) 70%, transparent);
   }
 
-  /* Hidden tile: the board colour pulled 14% toward the text colour, 22% on hover and 30% pressed. */
+  /* Hidden tile: a raised face - lit top edge, shaded bottom edge. Static: the border sits INSIDE the cell's box (box-border), so the box and the touch area are the cell size, unchanged. */
   .ms-hidden {
-    background: color-mix(in srgb, var(--text-main) 14%, var(--cn-bg));
+    background-color: var(--ms-hidden);
+    background-image: linear-gradient(
+      to bottom,
+      var(--ms-hidden-hi) 0.1875rem,
+      transparent 0.1875rem
+    );
+    border-bottom: 0.25rem solid var(--ms-hidden-edge);
   }
 
-  /* Hover only where a pointer hovers: on a touch screen it would stick to the last tapped cell. */
-  @media (hover: hover) {
-    .ms-hidden:hover {
-      background: color-mix(in srgb, var(--text-main) 22%, var(--cn-bg));
-    }
-  }
-
-  .ms-hidden:active {
-    background: color-mix(in srgb, var(--text-main) 30%, var(--cn-bg));
-  }
+  /* No hover and no pressed state: a state is a repaint of the cell, and a touch screen would stick the hover to the last tap. */
 </style>

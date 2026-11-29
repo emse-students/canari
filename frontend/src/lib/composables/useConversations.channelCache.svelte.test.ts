@@ -123,7 +123,7 @@ describe('salon history cache - stale by event, never by clock', () => {
   it('reloads the OPEN salon when the stream comes back, with nothing re-selected', async () => {
     const convs = useConversations();
     convs.conversations.set(SALON, salon());
-    convs.selectConversation(SALON);
+    convs.selectConversation(SALON, 'tap');
     const ctx = makeCtx();
 
     await convs.loadHistoryForConversation(SALON, SALON, ctx);
@@ -170,7 +170,7 @@ describe('a salon history request issued at the tap', () => {
     const pending = convs.loadHistoryForConversation(SALON, SALON, makeCtx(), { atTap: true });
     await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(1));
     // The pane mounts a frame later: the skeleton is there for the salon it was raised for.
-    convs.selectConversation(SALON);
+    convs.selectConversation(SALON, 'tap');
     expect(convs.isLoadingHistory).toBe(true);
 
     release([{ id: 'm1' }]);
@@ -202,7 +202,7 @@ describe('one salon, one page in flight', () => {
   it('a load whose request left BEFORE the stream came back is not joined: the reconnect asks again', async () => {
     const convs = useConversations();
     convs.conversations.set(SALON, salon());
-    convs.selectConversation(SALON);
+    convs.selectConversation(SALON, 'tap');
     let release!: (rows: unknown[]) => void;
     listMessages.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
     const ctx = makeCtx();
@@ -215,6 +215,33 @@ describe('one salon, one page in flight', () => {
 
     expect(listMessages).toHaveBeenCalledTimes(2);
     expect(convs.conversations.get(SALON)?.messages.map((m) => m.id)).toEqual(['m1']);
+  });
+});
+
+describe('every load that starts says why it did not join (S17: one open, several requests)', () => {
+  it('names the press, and for the next load the stale declaration that made the first unjoinable', async () => {
+    const convs = useConversations();
+    convs.conversations.set(SALON, salon());
+    let release!: (rows: unknown[]) => void;
+    listMessages.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+    const log = vi.fn();
+    const ctx = { ...(makeCtx() as object), log } as never;
+
+    const first = convs.loadHistoryForConversation(SALON, SALON, ctx, { atTap: true });
+    await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(1));
+    convs.invalidateChannelHistoryCache(SALON);
+    const second = convs.loadHistoryForConversation(SALON, SALON, ctx);
+    await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(2));
+    release([{ id: 'old' }]);
+    await Promise.all([first, second]);
+
+    const starts = log.mock.calls
+      .map(([line]) => String(line))
+      .filter((l) => l.includes('starts ('));
+    expect(starts).toHaveLength(2);
+    expect(starts[0]).toContain('at the tap');
+    expect(starts[0]).toContain('none in flight');
+    expect(starts[1]).toContain('the one in flight is not joined');
   });
 });
 
@@ -269,7 +296,7 @@ describe('a press joining a load started in the background', () => {
     expect(convs.isLoadingHistory).toBe(false);
 
     const press = convs.loadHistoryForConversation(SALON, SALON, ctx, { atTap: true });
-    convs.selectConversation(SALON);
+    convs.selectConversation(SALON, 'tap');
     await vi.waitFor(() => expect(convs.isLoadingHistory).toBe(true));
 
     release([{ id: 'm1' }]);
@@ -336,9 +363,9 @@ describe('the skeleton raised at the tap belongs to its salon', () => {
     void convs.loadHistoryForConversation(SALON, SALON, makeCtx(), { atTap: true });
     await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(1));
 
-    convs.selectConversation(SALON);
+    convs.selectConversation(SALON, 'tap');
     expect(convs.isLoadingHistory).toBe(true);
-    convs.selectConversation(OTHER);
+    convs.selectConversation(OTHER, 'tap');
     expect(convs.isLoadingHistory).toBe(false);
   });
 });

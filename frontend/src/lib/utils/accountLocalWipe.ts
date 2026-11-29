@@ -332,6 +332,13 @@ export async function wipeDeletedAccountLocalData(
       });
       console.log(`${tag} native database: ${removed} file(s) removed`);
     });
+    // The new-mail watcher's native state of this account only: its cursor and its sealed copy -
+    // on Android through the ONE ordered native forget (`forgetNativeMailWatch`), elsewhere Rust's.
+    await step('the native mail watch state', async () => {
+      const { forgetNativeMailWatch } = await import('$lib/mail/mailWatchCursor');
+      await forgetNativeMailWatch(userId);
+      console.log(`${tag} native mail watch state removed`);
+    });
     // Every MLS state of the account (`mls_account_state.rs`): its parked directory, and the slot
     // ONLY when the slot's owner record names it - never another account's.
     await step('the parked MLS state', async () => {

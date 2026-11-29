@@ -62,7 +62,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="24/11/2026"
+  updated="27/11/2026"
   {sections}
 >
   <!-- 1 -->
@@ -107,27 +107,50 @@
           MiGallery ou Le Cercle depuis Canari, le serveur de Canari lit aussi chez MiConnect, sans
           le conserver, ce qui décide de votre accès à ces sites (parcours, appartenances, qualité
           de cotisant Alumni de l'année et lien Alumni), pour vous y ouvrir déjà connecté seulement
-          si MiConnect vous y laisserait entrer. Canari ne reçoit pas votre adresse e-mail
-          personnelle et ne connaît pas votre mot de passe. Votre photo de profil est servie par
-          MiGallery. {m.legal_privacy_alumni_duplicate_review()}
+          si MiConnect vous y laisserait entrer. Si votre compte MiConnect a été créé par le CAS de
+          l'École, Canari reçoit aussi, à chaque connexion, votre adresse e-mail de l'École : son
+          serveur n'en garde que la catégorie (élève ou personnel), qui décide si la messagerie de
+          l'École vous est proposée, et l'adresse elle-même n'est gardée que sur votre appareil,
+          pour pré-remplir la connexion à cette messagerie, jusqu'à votre déconnexion. Canari ne
+          reçoit pas l'adresse enregistrée chez les Alumni ni votre adresse e-mail personnelle, et
+          ne connaît pas votre mot de passe. Votre photo de profil est servie par MiGallery. {m.legal_privacy_alumni_duplicate_review()}
+        </dd>
+      </div>
+      <div>
+        <dt>Messagerie de l'École</dt>
+        <dd>
+          Quand l'onglet Mail est ouvert, Canari affiche votre boîte mail de l'École sans en rien
+          garder : votre appareil ouvre lui-même une connexion chiffrée avec le serveur mail de
+          l'École, et le serveur de Canari ne fait que relayer ces octets chiffrés, sans pouvoir les
+          lire (principe 1 de « Nos principes », vos messages sont à vous). Il n'en connaît que
+          l'heure, la durée et le volume de chaque connexion, rattachés à votre compte. Vos mails
+          restent dans la mémoire de l'application le temps de les lire et ne sont jamais copiés
+          ailleurs. Votre mot de passe n'est conservé que si vous cochez « Se souvenir », et
+          seulement sur votre appareil, chiffré avec la clé de cet appareil ; il est effacé à la
+          déconnexion. Les images distantes d'un mail ne sont chargées que si vous le demandez pour
+          ce mail, pour qu'aucun expéditeur ne sache quand et où vous l'avez lu (principe 3, votre
+          attention n'est pas à vendre).
         </dd>
       </div>
       <div>
         <dt>Messages privés et de groupe</dt>
         <dd>
           Chiffrés de bout en bout (protocole MLS, RFC 9420) sur votre appareil avant l'envoi. Le
-          serveur ne détient que des contenus chiffrés qu'il ne peut pas lire. Il connaît en
-          revanche, en clair : les membres de chaque conversation, le nom des groupes, l'expéditeur,
-          l'heure et la taille de chaque message. Pour chaque message envoyé, il garde aussi
-          l'identifiant aléatoire que lui donne l'application, avec l'appareil qui l'a envoyé, 90
-          jours au plus, pour ne pas le remettre deux fois si l'application le renvoie après une
-          réponse perdue. Pour chaque conversation, il garde aussi l'heure de réception de son
-          dernier message visible, sans contenu ni auteur, 90 jours au plus, pour qu'un nouvel
-          appareil affiche vos conversations dans l'ordre avant que leur historique n'arrive ; seuls
-          les membres de la conversation la reçoivent. Un pseudo donné à un membre dans une
-          conversation voyage chiffré comme un message et n'est jamais lu par le serveur : il est
-          gardé sur les appareils des membres, avec qui l'a défini et quand, effacé de l'appareil à
-          la déconnexion, et il n'apparaît jamais dans une notification.
+          serveur ne détient que des contenus chiffrés qu'il ne peut pas lire. « Mes notes », votre
+          conversation avec vous-même, est chiffrée de la même façon ; l'ancien bloc-notes du
+          profil, que le serveur gardait chiffré sous une clé qu'il détenait, y est déplacé par
+          votre appareil puis supprimé du serveur, avec sa clé. Il connaît en revanche, en clair :
+          les membres de chaque conversation, le nom des groupes, l'expéditeur, l'heure et la taille
+          de chaque message. Pour chaque message envoyé, il garde aussi l'identifiant aléatoire que
+          lui donne l'application, avec l'appareil qui l'a envoyé, 90 jours au plus, pour ne pas le
+          remettre deux fois si l'application le renvoie après une réponse perdue. Pour chaque
+          conversation, il garde aussi l'heure de réception de son dernier message visible, sans
+          contenu ni auteur, 90 jours au plus, pour qu'un nouvel appareil affiche vos conversations
+          dans l'ordre avant que leur historique n'arrive ; seuls les membres de la conversation la
+          reçoivent. Un pseudo donné à un membre dans une conversation voyage chiffré comme un
+          message et n'est jamais lu par le serveur : il est gardé sur les appareils des membres,
+          avec qui l'a défini et quand, effacé de l'appareil à la déconnexion, et il n'apparaît
+          jamais dans une notification.
         </dd>
       </div>
       <div>
@@ -621,12 +644,13 @@
         <dt>Aides déjà vues</dt>
         <dd>
           Les aides déjà vues (la visite guidée de bienvenue, les aides au premier usage, la carte
-          qui invite à ajouter une photo de profil et celle qui invite à indiquer son anniversaire),
-          chacune avec son identifiant et la date, enregistrées sur votre compte pour qu'elles ne
-          réapparaissent pas sur un autre appareil. La date de la première carte « photo de profil »
-          sert aussi à ne vous la rappeler qu'une seule fois, 30 jours plus tard, si vous n'avez
-          toujours pas de photo. Une copie est gardée sur l'appareil jusqu'à la suppression du
-          compte ou la réinitialisation de l'appareil.
+          qui invite à ajouter une photo de profil, celle qui invite à indiquer son anniversaire et
+          celle qui invite à lier son compte Alumni à MiConnect), chacune avec son identifiant et la
+          date, enregistrées sur votre compte pour qu'elles ne réapparaissent pas sur un autre
+          appareil. La date de la première carte « photo de profil » sert aussi à ne vous la
+          rappeler qu'une seule fois, 30 jours plus tard, si vous n'avez toujours pas de photo. Une
+          copie est gardée sur l'appareil jusqu'à la suppression du compte ou la réinitialisation de
+          l'appareil.
         </dd>
       </div>
       <div>
@@ -910,8 +934,8 @@
           </tr>
           <tr>
             <td>
-              Aides déjà vues (visite guidée, aides au premier usage, cartes photo de profil et
-              anniversaire)
+              Aides déjà vues (visite guidée, aides au premier usage, cartes photo de profil,
+              anniversaire et lien Alumni)
             </td>
             <td>
               Tant que le compte existe ; supprimée à la suppression du compte. La copie sur

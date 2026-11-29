@@ -18,6 +18,9 @@ import type { ChatSessionCallbacks, SessionContext } from './sessionTypes';
  */
 
 vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => true }));
+// A Tauri shell publishes its platform (tauri-plugin-os); this one is a desktop, so the mail watch's
+// native state goes through Rust's `mail_watch_forget` like the other steps.
+vi.mock('@tauri-apps/plugin-os', () => ({ platform: () => 'linux' }));
 vi.mock('$lib/utils/openExternal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/openExternal')>()),
   isTauriRuntime: () => true,
@@ -69,6 +72,7 @@ const { ACCOUNT_KEY, keystoreAlias } = await import('$lib/utils/accountLocalKeys
 const { pendingDeletedAccountWipes, wipeReasonOf, forgetDeletedAccountOnSignIn } =
   await import('$lib/utils/deletedAccountMarker');
 const { wipeRevokedDevice } = await import('./sessionAuth');
+const { notificationPreferences } = await import('$lib/stores/notificationPreferences.svelte');
 
 function session(): { ctx: SessionContext; cb: ChatSessionCallbacks; logs: () => string } {
   let wiping = false;
@@ -113,9 +117,12 @@ describe('the revoked wipe of ONE account on an install another account uses', (
     keystore.add(keystoreAlias('alice', 'device-a'));
     keystore.add(keystoreAlias('bob', 'device-b'));
     const s = session();
+    notificationPreferences.bind('alice', { offline: true });
 
     await wipeRevokedDevice(s.ctx, s.cb);
 
+    // The settings binding ends with the session: a late save has no account to write a copy for.
+    expect(notificationPreferences.account).toBeNull();
     expect(deleteKeyEntry).toHaveBeenCalledWith(keystoreAlias('alice', 'device-a'));
     expect(keystore.has(keystoreAlias('alice', 'device-a'))).toBe(false);
     expect(keystore.has(keystoreAlias('bob', 'device-b')), "the other account's entry").toBe(true);

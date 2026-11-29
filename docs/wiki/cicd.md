@@ -311,8 +311,9 @@ which is how three chains came to each re-derive the same fact:
    stable APPLIES them before `prod-released` moves. The same runner lives on MiConnect's host, so
    `apply-blueprints.sh` reaches the worker container directly. The fresh-instance gate before both
    is the CI job `test-miconnect-blueprints` ([authentik](infrastructure/authentik.md#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30)),
-   a two-leg matrix since 2026-11-25 - `fresh` (an empty authentik, budget 20 min, measured 8.6-10.1)
-   and `upgraded` (main's blueprints first, budget 35 min, measured 10.1 then over 15) - in parallel,
+   a two-leg matrix since 2026-11-25 - `fresh` (an empty authentik, budget 40 min since 2026-11-29:
+   its last ten runs took 12.8-18.1 min and two were cancelled at the old 20) and `upgraded` (main's
+   blueprints first, budget 35 min, max 21.3 over the same runs) - in parallel,
    each with its own budget: as two steps of one job under 25 min the pair was cancelled at 25 once
    the editor's reach tests joined it. The job id is unchanged, so `CI passed` needs it as before and
    fails when either leg fails.
@@ -747,6 +748,36 @@ Run on the `upstream` lists (2026-11-02), it failed: 7 `transport:ECONNRESET` in
 its 300 reloads. On the targets with an address for the take-out: 0 failures in 33 496 POSTs across
 300. On the targets with a container name and the API switch: 0 failures in 37 018 POSTs across
 300. Case 2 alone crosses four such reloads, which is why the window showed once in 58 runs.
+
+**The new replica is not chosen before it listens (2026-11-29).** Docker's DNS names a container from
+its START, and the list at rest is the service's DNS name, so between `up --scale` and the first healthy
+read a proxy could pick the new replica while its process still booted: `connect() failed (111)`, healed
+by `proxy_next_upstream` (main CI run 46232910456 logged one on the retired frontend at the second the new
+api started; the bridge hands a freed address to the next container, so the refused address was the new
+replica's). `replace_overlap` now pins every proxy of the service by name, BEFORE starting the new
+replica, to the FIRST old replica that is running and healthy (`rotation_take_out <service> <old> pin`,
+logged as `<service>: pinning <proxies> to <name> (<id>) before the new replica starts`), and the take-out
+that follows names the new one. Several old replicas (a deploy that failed in `retire` leaves two) are
+pinned to one of them: all of them are retired after the take-out anyway. No healthy old replica, or one
+whose state moves before the take-out reads it (it answers 2, having written nothing), means no pin and a
+`::warning::` saying the new replica is in the DNS answer before it listens - never a failed repair deploy.
+A failure after the pin puts the lists back at rest (`rotation_restore_in_flight`, whose line now says
+the list named one replica instead of the service, true of a pin and of a take-out alike).
+
+- **The pin costs a second pairing check per overlap service**, as long as the take-out's: an old worker
+  holding a request that has not chosen its upstream (an upload, read in full first) holds the pin as it
+  holds the take-out, up to `ROLLING_ROTATION_READS` each, so the worst case of a deploy is two such waits
+  per service. It cannot be skipped: that request, choosing after `up`, would resolve the service's name
+  and could land on the booting replica.
+- **A stopped replica is removed before the scale** (exited, created or dead, this service and project
+  only): `up --scale N --no-recreate` STARTS the stopped containers it finds, on the image they were
+  created with, so a container a failed deploy left behind came back beside the new one. A `restarting`
+  one is left to `retire`.
+- **The proof.** In `deploy-rolling.test.sh` case 2 the new api listens four seconds after it starts
+  (`LISTEN_DELAY_MS`, its health `starting` meanwhile), and the release asserts both pin lines and zero
+  `connect() failed (111` in the retired frontend's log and in the edge's and the mesh's over the window.
+  Case 5b is its control: the same late-listening replica started beside the running one by hand, with
+  no pin, under the same load, MUST leave refused connects in the frontend's log.
 
 **Read in production (2026-11-14, the `v1.6.12` deploy, read-only).** Across the deploy job
 (about 09:07-09:14Z) and the six minutes after it, the production edge - the one proxy that stays up
@@ -3467,7 +3498,7 @@ exactly what it does not run, so it is listed as `dockerfile:<path>` and `image-
 `adminer` in `build.yml`), so a cached upgrade layer cannot hold an older package than the scan read. A
 build that fails is a FINDING (exit 1), not an outage: the file is ours; exit 2 stays for the registry
 and the database. Two such files: `Dockerfile.adminer` (below), whose `RUN` also checks
-`apk info -e 'libpq>=18.7-r0'` so a repository that hands over no fix fails the build, and
+`apk info -e 'libxml2>=2.13.9-r5'` so a repository that hands over no fix fails the build, and
 `Dockerfile.frontend` since 2026-11-20 (`libxml2`, below). Every one is built `no-cache` by `build.yml`
 too, which `image-scan-targets.test.sh` asserts per file. **The build context is STAGED** (2026-11-20):
 `image-scan.sh` copies exactly the `COPY`/`ADD` sources into a fresh directory. A source the checkout
@@ -3489,7 +3520,7 @@ trailing `\`, `;` or `&&` cut from a word. For each one on which the base report
 HIGH/CRITICAL advisory under that exact package name any more, a
 `::warning title=Image scan, an upgrade is likely a no-op::` annotation says so: it compares the
 package NAME, not the advisory the line was written for, so it asks for a check before the delete
-(adminer's `libpq`/`libxml2`, the frontend's `libxml2`). It fails nothing - the image is right. A base
+(adminer's and the frontend's `libxml2`). It fails nothing - the image is right. A base
 that cannot be read is an outage like any other image (exit 2).
 The build is tied to the release by `build.yml`'s own `[<name>]="./infrastructure/local/Dockerfile.<x>"`
 line, and its `no-cache:` must be one plain OR of `matrix.name == '<name>'` terms naming it: both are
@@ -3553,6 +3584,7 @@ asserted per target, never assumed from the file name.
 - **2026-11-03, the image scan red on `CVE-2026-117610` and `CVE-2026-118370`**, libexpat 2.9.0-r0 (HIGH, fixed in Alpine's 2.10.0-r0), in `nginx:1.31.8-alpine` and `nginx:stable-alpine`. The pinned digest (built 2026-10-28) is still the newest plain `1.31-alpine`; the `-perl` rebuild of 2026-10-31 and the floating heads carry 2.9.0-r0 too, so there was no digest to move to: **allowlisted by purl** (`pkg:apk/alpine/libexpat@2.9.0-r0`), reached only through fontconfig (the optional `image_filter` module), retiring with the pins.
 - **2026-10-28, main's CI red again: `CVE-2026-109383` and `CVE-2026-87018`**, two more advisories on npm's bundled `undici` 6.28.0 (fixed in 6.29.1). `node:24-alpine` was re-pulled that day (24.22.1, npm 11.19.1) and still carries 6.28.0, so there was no digest to move to: **allowlisted by purl** (`pkg:npm/undici@6.28.0`), retiring with the image.
 - **2026-11-20, the image scan red on every pull request from 20:10Z: `CVE-2026-86144`**, libxml2 2.13.9-r2 (HIGH, fixed in Alpine 3.24's 2.13.9-r3), in adminer, `nginx:stable-alpine` (the frontend base), the `nginx:1.31.8-alpine` edge and both `postgres:18-alpine` pins. Read from Docker Hub's layers that evening, no upstream build carried r3: the newest `postgres:18-alpine` (`ff64c9e3`, 2026-11-18), `nginx:1.31.8-alpine` (still `fed7e14b`), `nginx:1.31-alpine` and `stable-alpine` (2026-11-18) all ship r2. **The two images we build ship the fix**: `Dockerfile.adminer` upgrades `libxml2` beside `libpq`, and `Dockerfile.frontend` gained `apk upgrade --no-cache libxml2`, each asserting `libxml2>=2.13.9-r3`, so the scan now builds both (the frontend through the staged context above) and the release builds both uncached. **The upstream pins are allowlisted by purl** (`pkg:apk/alpine/libxml2@2.13.9-r2`): nginx reaches libxml2 only through the unloaded xslt module, and postgres parses XML only for the `xml` type, which no schema or service query uses. The rescan retires the entry when the pins move ([backlog](backlog.d/p3-bump-the-four-alpine-pins-when-upstream-rebuilds-with-brotli-1-2-1-2026-10-24.md)).
+- **2026-11-27, the image scan red on every pull request: `libxml2` 2.13.9-r2 (`CVE-2026-11979`, `CVE-2026-86138..86143`, fixed in Alpine 3.24's 2.13.9-r4/r5) and Debian `libpam-modules 1.5.2-6+deb12u2` (`CVE-2025-6020`, fixed in deb12u3)**. The two Alpine images we build take r5 from the repository (`Dockerfile.frontend`, `Dockerfile.adminer`); the two Rust runtimes (`FROM debian:bookworm-slim`) now run `apt-get upgrade` plus a `dpkg --compare-versions` assertion, and so are built `no-cache` by `build.yml` like the others. Adminer's `libpq` upgrade was deleted: the scan warned it was a no-op, and the base carries 18.7-r0. No upstream `postgres:18-alpine` or `nginx` digest carried r4 or r5 that day (`nginx:1.31-alpine` and `stable-alpine`: r3), so those upstream images are the open half.
 - **2026-11-20, authentik 2026.8.6 (#3877) retired 65 allowlist entries at once**: the Python libraries (aiohttp, dnspython, msgpack, oauthlib, pyasn1), Debian apt, libbrotli1 and libpq5, and 13 entries scoped by id alone. The image-scan retirement check named them from the failed run; they were deleted in the bump's own commit. One entry (`CVE-2025-47273`) still reports and remains.
 - **2026-11-23, the image scan red on every pull request from ~02:00Z: 14 HIGH krb5 advisories on Debian `1.21.3-5+deb13u1`**, each reported on the six binary packages of source krb5 in `goauthentik/server:2026.8.6` (84 findings), fixed by Debian `1.21.3-5+deb13u2`. Read from ghcr.io that day, no authentik tag is newer than 2026.8.6 and its digest is still the 2026-11-20 build, so there was no pin to move to. The libraries are there for authentik's optional Kerberos source (`gssapi`, `python-kadmin-rs`), and no Kerberos source, LDAP source or LDAP provider is configured (counted read-only in both estates' authentik databases that day: 0 each); nine advisories are in kadmind and two in the KDC, neither shipped in the image, one in ticket authdata a Kerberos service verifies, and two in the ASN.1 decoder a client shares, reachable only if authentik speaks Kerberos. **Allowlisted by purl** (14 entries, the six Debian purls each, separate from the Alpine `krb5-libs` entries with the same ids), retiring with the next authentik release that ships deb13u2, or an in-place rebuild of the 2026.8.6 tag (the pin is a tag, not a digest). The pin did not move, so gate 8 and the dev pass are not newly owed.
 - **2026-11-25, the image scan red on main and every pull request from ~08:15Z: `CVE-2026-124851`**, Debian `libzstd1 1.5.7+dfsg-1` (HIGH, fixed by `1.5.7+dfsg-1+deb13u1`, DSA-6657-1) in `goauthentik/server:2026.8.6`; no authentik release is newer (2026.11.0 is an rc) and the tag is still the 2026-11-20 digest. The flaw leaks the decoder's internal buffer into the DECOMPRESSED output, so it needs an attacker who supplies zstd data and reads the result. Measured in the image (ELF `DT_NEEDED`, `ldd`): only `libcrypto.so.3` links libzstd, for TLS certificate decompression (RFC 8879), which authentik's TLS client offers (`compress_certificate: zlib, zstd` in a handshake run in the image) - but a decompressed certificate is parsed locally and never returned to the peer. Python 3.14 is built without `_zstd`, urllib3 and aiohttp advertise `gzip,deflate` only, no `zstandard` package is installed, and the Go binary links no libzstd. **Allowlisted by purl** (`pkg:deb/debian/libzstd1@1.5.7+dfsg-1`), retiring with the next authentik release or an in-place rebuild of the tag that ships deb13u1 ([backlog](backlog.d/p3-bump-authentik-when-a-release-ships-debian-s-libbrotli1-1-1-0-2-deb13u1-2026.md)). A patched authentik image (the adminer route) was not taken: the advisory does not reach us, and it would put a third-party identity provider's rebuild, push and gate-8 preflight on every release. **Owed later, not today:** postgres, nginx and redis (Alpine `zstd-libs 1.5.7-r2`) and `debian:bookworm-slim` (`1.5.4+dfsg2-5`) carry affected versions too; no fix is published for their distribution yet, so `--ignore-unfixed` hides them, and they will go red on their own the day one is.

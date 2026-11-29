@@ -20,7 +20,9 @@
  * {@link isTransportFailure} - the one predicate - instead of testing a type or a sentence of its own.
  */
 
+import { heldWhileLeaving, isPageLeaving } from '$lib/utils/pageUnload';
 import { RequestDeadlineError } from '$lib/utils/requestDeadline';
+import type { ResponseOrigin } from '$lib/utils/apiJson';
 
 /**
  * A request that got NO ANSWER: the transport failed before any status came back.
@@ -162,6 +164,16 @@ export class TransientAnswerError extends RefreshFailedError {
 }
 
 /**
+ * THE ONE RULE for an HTTP answer that is NOT A VERDICT ({@link TransientAnswerError}'s population):
+ * a 5xx whoever wrote it, a 408 or a 429, or any status the EDGE wrote rather than the app. A deploy
+ * hiccup's 502 is a hiccup, never a statement about what was asked. Read from the status and from
+ * WHO answered, never from a sentence.
+ */
+export function isTransientAnswer(status: number, origin: ResponseOrigin): boolean {
+  return status >= 500 || status === 408 || status === 429 || origin === 'edge';
+}
+
+/**
  * True when the session question stays OPEN after `error`: nobody answered
  * ({@link isTransportFailure}) or the answer was not a verdict ({@link TransientAnswerError}). The
  * app's own 401/403 (`SessionExpiredError`) and an app-origin 4xx ({@link RefreshFailedError} itself)
@@ -198,6 +210,13 @@ export function conformNativeFetch(native: typeof fetch): typeof fetch {
     try {
       return tagAnswer(await native(input, init), 'webview');
     } catch (raw) {
+      // THIS DOCUMENT CANCELLED IT BY LEAVING (a reload, a navigation away): the engine rejects with
+      // the transport shape, but nobody failed to answer and nobody is left to read the answer. Known
+      // from `beforeunload` and lifted only by an event proving the page stayed, never read from the rejection's
+      // text - see `pageUnload.ts`. A page that stayed gets the transport failure it was owed.
+      if (raw instanceof TypeError && !abortedSignal(input, init) && isPageLeaving()) {
+        return heldWhileLeaving(raw, (cut) => new TransportFailureError(cut, undefined, 'webview'));
+      }
       if (
         raw instanceof TypeError &&
         !(raw instanceof TransportFailureError) &&

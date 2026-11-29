@@ -22,6 +22,30 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The readings of 2026-11-28 (`1.8.3-alpha.2` on the web, `1.8.3-alpha.3` on both phones): replies, the grant, the replay, the voice note, the preferences
+
+Dev's floor was set to `1.8.3-alpha.1` (the history button needs it) and `/api/version` read it back. The web was read on dev at `1.8.3-alpha.2` with test accounts alpha, beta, gamma and delta (a private group, a 360 px viewport for the layout items); the Mi 9T was read on the `app-universal-release.apk` of the `1.8.3-alpha.3` release (version code `100800303`, sideloaded over the existing install, data kept). The iPhone 12 took the TestFlight build `100800303` (`1.8.3-alpha.3`, listed about 25 minutes after the release run's iOS job ended; the Update button needed a tap by label, a tap by id did nothing). Evidence (screenshots) stays outside the repository.
+
+| Item | Surface | Verdict |
+| --- | --- | --- |
+| A photo sent as a reply: no yellow edge, quote above it, thumbnail in the quote | web (sender, and the receiver after a reload), Mi 9T, light | PASS |
+| An emoji, a link and a GIF sent as a reply: no bubble outline (#4210) | web, Mi 9T, light | PASS |
+| The quote survives a cold start (kill and relaunch with a NEW reply photo) | phones | NOT READ (the web reload held it; the cold start is a phone reading, owed with the dark pass) |
+| The Alumni card | web, Mi 9T | PASS |
+| The tutorial path: two tabs, the zigzag fits 360 px (web) and 436 px (Mi) with no horizontal scroll | web, Mi 9T | PASS |
+| A lesson (reveal one cell): the bubble does not overflow, the 5x4 grid is whole above the lamp bar after one scroll, the bar clears the tab bar, the lamp "Indice" is drawn | Mi 9T | PASS (the solved state, the pulse, reduced motion, the mode modal and the unranked game's lamp are NOT READ) |
+| The replay grid (18x30, 271 moves) fits the width, the controls clear the home bar | web at 360 px, Mi 9T | PASS |
+| Send history, steps 1 to 3 (default holds, the button shows for the adder only, the grant arrives with its notice and "En savoir plus") | web, two contexts | PASS |
+| Send history, step 4 (a date) and step 5 (a Remove still holds), step 6 (the phone as newcomer) | | NOT READ |
+| The Alumni card (English UI) | iPhone 12 | PASS |
+| The tutorial path, and lesson 1 (bubble, 5x4 grid whole above the bar, the bar clear of the home bar, the lamp drawn and glowing) | iPhone 12, light | PASS (digging the green cell was not driven: the hold gesture did nothing, so the solved state is NOT READ) |
+| The replay grid (271 moves) fits, controls clear the home bar | iPhone 12 | PASS |
+| Replies, the voice note, notification preferences, send history, the trend | iPhone 12 | NOT READ (the build landed late in the sitting; a sender seat for the phone was not arranged) |
+| A voice note: a reaction while it plays does not restart it (#4214) | web, Mi 9T | PASS |
+| The waveform seeks by tap, by drag (right and left) and by arrow keys (about 0:05 reached) | web (tap, arrows), Mi 9T (tap, drag) | PASS |
+| Notification preferences (#4207): a conversation at "Aucune" stays silent, a control at "Tous" rings | Mi 9T, push | PASS |
+| A campus trend for a displayed post | | NOT READ: it still needs a dev trend fixture (a post over the threshold, followed likers, a reader under the caps, a control post) |
+
 ## Readings closed on 2026-11-23 - no hand can take them
 
 Owner, 2026-11-23 ([decisions](decisions/owner-decisions-of-2026-11-23.md)): a reading the bench cannot take is closed with its reason and never queued for the owner.
@@ -1082,6 +1106,38 @@ nothing and looks like a dead WebView rather than a wrong name.
   path and passing it proves nothing about the one under test.
 
 ---
+
+## MAIL-N. A new school mail is notified once, and the switch's battery cost is measured - owed on BOTH phones (mail lot 4)
+
+**Proves** what no gate here reaches for D11 ([mail-client-transport](mail-client-transport.md#as-built---lot-4)): the foreground service on Android, and the background refresh on iOS. Partage's answer to a real change was measured on 2026-11-28 (two wakes per mail sent, the fake now speaks that shape); the tests still prove the watcher against a fake Zimbra only.
+
+**Precondition:** a build carrying lot 4. `mail_mode` must be `on` on the estate the phone points at. A test account must have an eligible school mailbox signed in with "remember" ticked. Turn "Notifications de nouveaux mails" on in Settings > Notifications.
+
+1. **Android (Mi 9T).**
+   1. Turn the switch on. The persistent "Réception des mails" notification appears, silent.
+   2. Put the app in the background.
+   3. From another mailbox, send one mail to the account.
+   4. **Pass:** one notification. Its title is the sender, its body the subject. The lock screen shows "Nouveau mail" only. A tap opens the conversation in the Mail tab.
+   5. Kill and reopen the app. The same mail is not notified again.
+   6. Read the mail in the webmail, then send nothing: no notification.
+   7. Turn the switch off: the persistent notification goes.
+   8. **The native watcher (lot 4b).** Switch on, "remember" ticked. Close the app from Recents: the persistent notification stays (`MailWatchService ... HandToNative`). Send a mail: one notification. Reopen the app: `NativeMailWatcher` logs `stopping the native run`, then the page's watcher runs; the same mail is not notified again.
+   9. **Boot.** Reboot, unlock once, send a mail: one notification without opening Canari (`CanariBoot` then `resume (android.intent.action.BOOT_COMPLETED)`).
+   10. **Process killed.** With the native watcher running, `adb shell am kill fr.emse.canari` (or let the system kill it): read whether the service restarts (`Resume in OFF`) or the foreground start is refused on this Android version - write which in [mail-client-transport](mail-client-transport.md#as-built---lot-4b-the-native-android-watcher).
+   10b. **Process killed from PAGE mode.** Open the app (the page watches, "remember" ticked), then `adb shell am kill fr.emse.canari` with the app in the background. **Pass:** the service restarts with a null intent (`Resume in OFF`), the native watcher signs in from the copy, and a mail sent then is notified once (review of #4213, P2: the service is sticky whenever a persistent watch is armed).
+   11. **Forget paths.** Sign out of the mailbox: `MailWatchService` leaves, and `mail_watch/vault_<id>.bin` is gone (`adb shell run-as fr.emse.canari ls files/../mail_watch` - read the real data dir in the log). Same for the switch off.
+   12. **A mail sent during the empty-answer pause.** With the app open on another tab, wait for the page's `empty waits in a row` debug line (the waits answer empty, so each is followed by a pause of up to 30 s, [the rate bound](mail-client-transport.md#an-empty-answer-is-a-rate-bound)). Send a mail inside a pause. **Pass:** the next wait, sent from the stored `seq`, answers AT ONCE with the change (`the mailbox changed - reading the delta` within a second of the pause ending), and one notification follows. A wait that blocks again for its full 60 s before seeing the mail is a FAIL of the rate bound's premise: write it in the wiki section.
+2. **Battery (Mi 9T).** Follow the procedure in [mail-client-transport](mail-client-transport.md#battery-measurement-owed): 1 h switch off, then 1 h switch on, `dumpsys batterystats`. Write both numbers there.
+3. **iOS (iPhone 12).**
+   1. Turn the switch on and background the app.
+   2. Send a mail, then wait for a background refresh. In Xcode you can force one with `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"fr.emse.canari.mailRefresh"]`.
+   3. **Pass:** one notification with the sender and subject; `[CanariMail] refresh ended: done success=1` in the log.
+   4. **Cold launch (unverified until read here):** kill the app, send a mail, force a refresh. Read whether the page loads and answers within the task's budget (`refresh ended` before the expiration line). A FAIL means an iPhone notifies only when the app was still in memory; write it in [mail-client-transport](mail-client-transport.md#as-built---lot-4).
+   5. **What a background cold launch reports as on screen.** In the same cold launch by the system, read what `isAppOnScreen()` and `document.visibilityState` report when the page boots: the line `[MAIL-WATCH] iOS start: on screen <bool>, visibilityState <state>`. **Pass:** off screen (`hidden`), so `loopAllowed` is false and only the one check runs. A page that reports `visible` while the system launched it in the background would start the waiting loop from a frozen app - write the reading in [mail-client-transport](mail-client-transport.md#as-built---lot-4).
+
+**Where to look:**
+- Android: `adb logcat -s MailWatchService MailWatchBridge` and the page's `[MAIL-WATCH]` lines (`the mailbox changed - reading the delta`).
+- iOS: `python -m pymobiledevice3 syslog live`, filtered on `CanariMail`.
 
 ## B. Decrypted push, app killed, screen locked
 
@@ -5095,7 +5151,7 @@ Dev served `1.7.1-alpha.7` (`/api/version` build `dev.a011fe3`). **Builds:** the
 | R1e. Read-only counts | **PASS** | The Mi's `push_token` row reads `wakeVersion = 1`, `wakeCapable` true; the two iOS rows read `wakeVersion = 0`. `SELECT count(*) FROM push_envelope` = 0. No `[PUSH_ENVELOPE]` line and no `register sweep FAILED` |
 | R1f. CFP-W3 step 1 | **MOOT** | Step 1 needs the Mi to be messaged BEFORE its first start after migration 046 deployed; 046 has been live for days and the app has been opened since, so the condition can no longer be produced. Steps 2 and 3 are read by R1e and R1a-R1c |
 | R3. The MiConnect terms stage, Mi half (entry (read and deleted 2026-11-22)) | **PASS** | One new LOCAL test account (label `fifth` in the harness's account file) made through the identity provider's documented admin route, with no `cgu_version`. On the Mi 9T, signed in through Canari Dev: after the password stage the page "Conditions d'utilisation de MiConnect" appeared with its checkbox and "Continuer" (read by a screenshot taken from the phone over adb). Ticked and continued: the app landed signed in. Afterwards the account's `cgu_version` read `2026-10-16` with a `cgu_accepted_at` stamp. A second sign-in went uid, password, then straight to `authorize_application`, no terms page (the identity provider's events: `login` then `authorize_application`, one second apart) |
-| R2. The admission card, Refuser then Accepter (#3850 step 2) | **NOT TAKEN** | Three runs on two groups (`beta` creator, `delta` and `gamma` members) revoked the member's devices and enrolled a new one; every time the device came back WITHOUT a card, either added by an online member's sweep as a further device or by its own external commit. A SQL-made revocation (a `revoked_device` row and the membership rows deleted) with a fault refusing the new device's POSTs to `/api/mls/send`, `/commit` and `/welcome-request` also raised no card on W2 (no `JOIN` or ask line in its console). The two halves (the external commit refused, Accepter bringing the member back) were therefore not reachable |
+| R2. The admission card, Refuser then Accepter (#3850 step 2) | **NOT TAKEN** (taken 2026-11-26 on a built state, PASS: [slice 2's reading](protocols/admission-fix-forward.md#slice-2s-reading-on-a-built-state-2026-11-26)) | Three runs on two groups (`beta` creator, `delta` and `gamma` members) revoked the member's devices and enrolled a new one; every time the device came back WITHOUT a card, either added by an online member's sweep as a further device or by its own external commit. A SQL-made revocation (a `revoked_device` row and the membership rows deleted) with a fault refusing the new device's POSTs to `/api/mls/send`, `/commit` and `/welcome-request` also raised no card on W2 (no `JOIN` or ask line in its console). The two halves (the external commit refused, Accepter bringing the member back) were therefore not reachable |
 
 **Seen on the way:** the Mi's sign-out is reachable only through a header button hidden on mobile (clicked by `aria-label` from the rig), which opens the PIN gate; the authorization redirect of a Mi sign-in stalls while the phone browser is not in the foreground (the rig must bring it forward after the password submit, otherwise the run times out while the identity provider logged the sign-in). Neither is a product defect.
 

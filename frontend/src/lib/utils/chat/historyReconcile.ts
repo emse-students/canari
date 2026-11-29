@@ -1,4 +1,5 @@
 import { GroupDrainAbandonedError, type IMlsService } from '$lib/mls-client/IMlsService';
+import { canonicalIdentity } from '$lib/mls-client/leafIdentity';
 import { appendLog } from '$lib/utils/sessionLog';
 import { forEachBounded, NETWORK_READ_CONCURRENCY } from '$lib/utils/boundedConcurrency';
 import { forgetOwedPulls, owedPullsIn, resetOwedPulls } from '$lib/utils/chat/historyOverheardPull';
@@ -413,6 +414,124 @@ export function noteConnection(
   }
 }
 
+/**
+ * How many passes may find ONE group unreachable (its election never left the device while the pass
+ * itself was not cut) before the sweep stops waiting for it. A counted fact about that group, not a
+ * clock: a group that is always unreachable would otherwise hold the sweep open for ever and make
+ * every later connection sweep again.
+ */
+export const OPEN_SWEEP_UNREACHABLE_ATTEMPTS = 3;
+
+/**
+ * THE GROUPS ASKED WITHIN A SWEEP THAT HAS NOT FINISHED, keyed by the message store AND by the
+ * generation it was owed for. A sweep cut short - the app left the screen, the link dropped - is not
+ * recorded as done, so the next connection sweeps again; restarting from the head every time let the
+ * tail of a long list starve behind a head that is asked first and cut again. The next sweep asks
+ * only the groups this record does not hold, and a sweep that completes closes it.
+ *
+ * `owedFor` is the last-connected value the sweep set out to cover (`null`: there was none): a
+ * connection that has since been recorded is another generation, and nothing in this record is
+ * evidence about it. `openedAt` bounds it by what the server keeps, so a record nobody closed cannot
+ * outlive the frames it was about.
+ */
+type OpenSweep = {
+  store: string | null;
+  owedFor: number | null;
+  openedAt: number;
+  groupIds: string[];
+  /** Passes that found the group unreachable, never cut by a stop. */
+  attempts: Record<string, number>;
+};
+
+function readOpenSweepRecord(
+  userId: string,
+  deviceId: string,
+  store: string | null,
+  now: number
+): OpenSweep | null {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_KEY.openSweep(userId, deviceId));
+    if (!raw) return null;
+    const held = JSON.parse(raw) as Partial<OpenSweep>;
+    // A sweep owed for another store is another sweep: nothing in it is evidence about this one.
+    if (held.store !== store || !Array.isArray(held.groupIds)) return null;
+    // ANOTHER GENERATION: a connection was recorded since, so the sweep this record belonged to is
+    // over (or was never the one now owed).
+    if ((held.owedFor ?? null) !== (readLastConnected(userId, deviceId)?.at ?? null)) return null;
+    if (typeof held.openedAt !== 'number' || now - held.openedAt >= SERVER_RETENTION_MS)
+      return null;
+    return {
+      store,
+      owedFor: held.owedFor ?? null,
+      openedAt: held.openedAt,
+      groupIds: held.groupIds,
+      attempts: held.attempts && typeof held.attempts === 'object' ? held.attempts : {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The groups an unfinished sweep already asked for this store; empty when none is open. */
+export function groupsAskedInOpenSweep(
+  userId: string,
+  deviceId: string,
+  store: string | null,
+  now: number = Date.now()
+): Set<string> {
+  return new Set(readOpenSweepRecord(userId, deviceId, store, now)?.groupIds ?? []);
+}
+
+/**
+ * Adds `groupIds` to the open sweep (opening it, stamped with the generation it is owed for), so the
+ * next one skips them, and counts one more attempt against each of `unreachable`. Returns the groups
+ * whose attempts are now exhausted ({@link OPEN_SWEEP_UNREACHABLE_ATTEMPTS}): the caller closes the
+ * sweep and reports them, so the defect surfaces instead of holding the sweep open.
+ */
+export function noteOpenSweepProgress(
+  userId: string,
+  deviceId: string,
+  store: string | null,
+  groupIds: Iterable<string>,
+  unreachable: Iterable<string> = [],
+  now: number = Date.now()
+): string[] {
+  const exhausted: string[] = [];
+  try {
+    const held = readOpenSweepRecord(userId, deviceId, store, now);
+    const done = new Set(held?.groupIds ?? []);
+    const attempts = { ...held?.attempts };
+    for (const id of groupIds) {
+      done.add(id);
+      delete attempts[id];
+    }
+    for (const id of unreachable) {
+      attempts[id] = (attempts[id] ?? 0) + 1;
+      if (attempts[id] >= OPEN_SWEEP_UNREACHABLE_ATTEMPTS) exhausted.push(id);
+    }
+    const record: OpenSweep = {
+      store,
+      owedFor: held ? held.owedFor : (readLastConnected(userId, deviceId)?.at ?? null),
+      openedAt: held ? held.openedAt : now,
+      groupIds: [...done],
+      attempts,
+    };
+    localStorage.setItem(ACCOUNT_KEY.openSweep(userId, deviceId), JSON.stringify(record));
+  } catch {
+    // Unwritable: the next sweep restarts from the head - the old behaviour, wasteful, never wrong.
+  }
+  return exhausted;
+}
+
+/** Closes the open sweep: a sweep that covered every group needs no memory. */
+export function closeOpenSweep(userId: string, deviceId: string): void {
+  try {
+    localStorage.removeItem(ACCOUNT_KEY.openSweep(userId, deviceId));
+  } catch {
+    /* nothing to close */
+  }
+}
+
 /** Test seam: forgets this device's connection record so a case starts from a known state. */
 export function resetConnectionRecord(userId: string, deviceId: string): void {
   try {
@@ -646,9 +765,9 @@ export function answerAfterMailboxDrained(
  * common case, and the reason this can run for every group on every connection. When they differ the
  * responder asks for a digest and the existing diff exchange takes over from there.
  *
- * @returns `true` when a probe left the device.
+ * @returns what the group came to ({@link ReconcileOutcome}); `reconcileGroup` is `=== 'asked'`.
  */
-export async function reconcileGroup(
+export async function reconcileGroupOutcome(
   mlsService: Pick<
     IMlsService,
     'sendHistoryRequest' | 'waitForMessageQueueIdle' | 'isDistributionGroup' | 'isGroupActive'
@@ -671,8 +790,15 @@ export async function reconcileGroup(
    * reaches. `stayed-silent` is {@link escalateReconciliation}: the excluded member was elected and
    * never replied, which is the opposite kind of fact and must not be read as coverage.
    */
-  excludeReason: 'stated-coverage' | 'stayed-silent' = 'stated-coverage'
-): Promise<boolean> {
+  excludeReason: 'stated-coverage' | 'stayed-silent' = 'stated-coverage',
+  /**
+   * True when {@link reconcileAllGroups} calls: the "no member online" outcome of every group is then
+   * COUNTED in the pass line instead of said once per group (measured on a device, 2026-11-27: 714
+   * identical lines in one session, one per group per pass). The group is still remembered as
+   * deferred; only the line moves. A single-group trigger keeps its own line.
+   */
+  inPass = false
+): Promise<ReconcileOutcome> {
   const short = groupId.slice(0, 8);
 
   // A DISTRIBUTION GROUP HAS NO HISTORY TO RECONCILE, and this is the one door every trigger comes
@@ -701,7 +827,7 @@ export async function reconcileGroup(
   //
   // Silent, because there is nothing here for a reader to act on: not asking is the correct and
   // permanent behaviour for this kind of group, not a degradation of anything.
-  if (mlsService.isDistributionGroup(groupId)) return false;
+  if (mlsService.isDistributionGroup(groupId)) return 'skipped';
 
   // AND A GROUP THIS DEVICE HOLDS NO LEAF IN CANNOT BE PROBED, WHICH THE LOCAL STORE KNOWS AND THE
   // SWEEP USED TO LEARN BY BEING REFUSED. Measured on DEL-1, 2026-09-05: seconds after a peer
@@ -740,7 +866,7 @@ export async function reconcileGroup(
     log(
       `[HISTORY_RECONCILE] ${short}… is held but this device has no leaf in it - nothing to ask until a Welcome arrives`
     );
-    return false;
+    return 'skipped';
   }
 
   // A FRESH ASK STARTS A FRESH WALK. `exclude` is empty for every ordinary trigger, so this is the
@@ -771,7 +897,7 @@ export async function reconcileGroup(
     log(
       `[HISTORY_RECONCILE] ${short}… was asked ${PROBE_COALESCE_MS / 1000}s ago at most - not asking again, that exchange is still the one that repairs this`
     );
-    return false;
+    return 'skipped';
   }
 
   if (!sendProbe) {
@@ -779,7 +905,7 @@ export async function reconcileGroup(
     // that raised it, so this ask is the only remaining trace of the gap - see `no-probe-sender`.
     deferred.set(groupId, 'no-probe-sender');
     log(`[HISTORY_RECONCILE] no probe sender yet - ${short}… deferred until one is installed`);
-    return false;
+    return 'skipped';
   }
 
   // THE WINDOW IS RESERVED BEFORE THE FIRST AWAIT, and released again on every path that does not
@@ -839,7 +965,7 @@ export async function reconcileGroup(
     log(
       `[HISTORY_RECONCILE] could not reach the service for ${short}…: ${String(e).slice(0, 120)}`
     );
-    return false;
+    return 'unreachable';
   }
 
   if (outcome?.refused) {
@@ -852,7 +978,7 @@ export async function reconcileGroup(
     log(
       `[HISTORY_RECONCILE] the service refused the history ask for ${short}… (${outcome.refused}) - no member elected, no probe sent`
     );
-    return false;
+    return 'skipped';
   }
 
   if (outcome?.noPeerOnline) {
@@ -879,7 +1005,7 @@ export async function reconcileGroup(
         log(
           `[HISTORY_RECONCILE] the only member online for ${short}… is the one that answered nothing - putting it back rather than claiming a coverage nobody stated`
         );
-        return false;
+        return 'skipped';
       }
       if (cannotRepair && cannotRepair.size > 0) {
         // THE END OF THE WALK ON AN ANSWER, not on a silence: every member the server could reach
@@ -892,7 +1018,7 @@ export async function reconcileGroup(
         log(
           `[HISTORY_RECONCILE] every reachable member (${outcome.excludedOnline}) holds nothing ${short}… lacks - ${cannotRepair.size} said so; the frames this device cannot read wait for a member that holds them`
         );
-        return false;
+        return 'skipped';
       }
       // THE TERMINATION PROOF, and the reason this walk cannot run away. Every member that was
       // reachable has already stated its coverage, so there is nobody left who could close the gap -
@@ -903,13 +1029,15 @@ export async function reconcileGroup(
       log(
         `[HISTORY_RECONCILE] every reachable member (${outcome.excludedOnline}) has stated its coverage for ${short}… - nothing more to ask`
       );
-      return false;
+      return 'skipped';
     }
     // The server elects the responder, so it already knows there was none. Remembered only so the
     // peer-online edge can pick it up - it is not evidence that anything is missing.
     deferred.set(groupId, 'no-peer-online');
-    log(`[HISTORY_RECONCILE] no member online for ${short}… - will ask when one returns`);
-    return false;
+    waitForAMember(groupId, mlsService, log);
+    if (!inPass)
+      log(`[HISTORY_RECONCILE] no member online for ${short}… - will ask when one returns`);
+    return 'no-peer';
   }
 
   if (excluding.length > 0 && outcome?.target && excludes(excluding, outcome.target)) {
@@ -921,7 +1049,7 @@ export async function reconcileGroup(
     log(
       `[HISTORY_COVERAGE] election for ${short}… returned ${outcome.target}, which we asked it to skip - the coverage walk stops here`
     );
-    return false;
+    return 'skipped';
   }
 
   const sent = await sendProbe(groupId, { incomplete }).catch((e) => {
@@ -932,19 +1060,38 @@ export async function reconcileGroup(
     // The election went out but the probe did not, so the responder is waiting for something that
     // will never arrive. Let the next edge ask again rather than leaving the group coalesced out.
     asked.delete(groupId);
-    return false;
+    return 'skipped';
   }
   // CLEARED ONLY ONCE AN ASK ACTUALLY LEFT THE DEVICE. Clearing it on the election - which is where
   // it used to sit - discharged the deferral on the strength of a round trip that asks nobody
   // anything, so a group whose probe then failed to encrypt was recorded as attended to.
   deferred.delete(groupId);
+  cancelPeerWait(groupId);
   // WHO IT REACHED, recorded only now - on the one path where a probe really left this device. An
   // election that ended in `no_peer_online`, a refused exclusion or a probe that failed to encrypt
   // has nobody waiting on it, and naming a member there would make the next escalation skip a device
   // that was never asked anything.
   if (outcome?.target) electedFor.set(groupId, outcome.target);
   log(`[HISTORY_RECONCILE] asked ${short}… whether we hold the same history`);
-  return true;
+  return 'asked';
+}
+
+/**
+ * What one reconciliation of one group came to, decided where it is thrown (review of #4217: the
+ * pass counted "nobody online" from a deferral record that an earlier call could have left behind):
+ * - `asked`: a probe left the device;
+ * - `no-peer`: the election found nobody online (deferred for the peer-online edge);
+ * - `unreachable`: the election never left the device (transport failure) - nothing was learnt;
+ * - `skipped`: nothing to ask, by a decision (a distribution group, no leaf, coverage stated, a
+ *   probe that failed to encrypt).
+ */
+export type ReconcileOutcome = 'asked' | 'no-peer' | 'unreachable' | 'skipped';
+
+/** {@link reconcileGroupOutcome} read as the boolean every single-group trigger wants. */
+export async function reconcileGroup(
+  ...args: Parameters<typeof reconcileGroupOutcome>
+): Promise<boolean> {
+  return (await reconcileGroupOutcome(...args)) === 'asked';
 }
 
 /**
@@ -1229,8 +1376,17 @@ export async function reconcileAllGroups(
     'sendHistoryRequest' | 'waitForMessageQueueIdle' | 'isDistributionGroup' | 'isGroupActive'
   >,
   groupIds: Iterable<string>,
-  log: (msg: string) => void
-): Promise<string[]> {
+  log: (msg: string) => void,
+  /**
+   * Why the pass must not go on, read BEFORE each group is asked, or `null` to go on. The pass
+   * outlived the connection that started it: measured on a device (2026-11-27) a pass of 157 groups
+   * kept asking for 12 s after the app was paused, and the elections then failed in transport and
+   * were reported as the server being unreachable. A group not asked is simply owed (the audit
+   * discharges only what was asked), so stopping loses nothing; the caller reads
+   * {@link ReconcilePassResult.complete}.
+   */
+  stopReason: () => string | null = () => null
+): Promise<ReconcilePassResult> {
   // A SNAPSHOT handed out in order, each group exactly once (`forEachBounded`).
   const queue = [...groupIds];
   const total = queue.length;
@@ -1244,6 +1400,14 @@ export async function reconcileAllGroups(
   // per-call line in `reconcileGroup` stays for the single-group triggers, where it explains a
   // repair that was announced and did not happen.
   let coalesced = 0;
+  // THE GROUPS NOBODY WAS ONLINE FOR, counted from the durable deferral `reconcileGroup` records, so
+  // the pass line names them once instead of one line each.
+  let noPeer = 0;
+  // The first reason the pass was told to stop, and how many groups it left unasked.
+  let stoppedBecause: string | null = null;
+  let leftUnasked = 0;
+  // Elections that never left the device: the pass did not compare those groups, so it is not whole.
+  const unreachableGroups: string[] = [];
 
   const started = Date.now();
   // At most `NETWORK_READ_CONCURRENCY` elections in flight: the pass is bounded by the slowest
@@ -1252,13 +1416,30 @@ export async function reconcileAllGroups(
     queue,
     NETWORK_READ_CONCURRENCY,
     async (groupId) => {
+      const why = stoppedBecause ?? stopReason();
+      if (why) {
+        stoppedBecause ??= why;
+        leftUnasked++;
+        return;
+      }
       if (recentlyAsked(groupId, Date.now())) {
         // The same fresh-walk reset `reconcileGroup` performs before it reaches the window check.
         chased.delete(groupId);
         coalesced++;
         return;
       }
-      if (await reconcileGroup(mlsService, groupId, log)) askedGroups.push(groupId);
+      const outcome = await reconcileGroupOutcome(
+        mlsService,
+        groupId,
+        log,
+        Date.now(),
+        [],
+        'stated-coverage',
+        true
+      );
+      if (outcome === 'asked') askedGroups.push(groupId);
+      else if (outcome === 'no-peer') noPeer++;
+      else if (outcome === 'unreachable') unreachableGroups.push(groupId);
     },
     (groupId) => groupId.slice(0, 8)
   );
@@ -1276,10 +1457,51 @@ export async function reconcileAllGroups(
     coalesced > 0
       ? `, ${coalesced} already asked within ${PROBE_COALESCE_MS / 1000}s and not asked again`
       : '';
-  log(
-    `[HISTORY_RECONCILE] reconciliation pass complete - ${askedGroups.length}/${total} group(s) asked${swallowed} in ${Date.now() - started} ms`
-  );
-  return askedGroups;
+  const waiting = noPeer > 0 ? `, ${noPeer} with no member online (asked when one returns)` : '';
+  const unreachable = unreachableGroups.length;
+  const unreached =
+    unreachable > 0 ? `, ${unreachable} whose election never left the device (owed again)` : '';
+  // ONE PASS LINE, and it says which end the pass had: a pass that stopped is never also "complete".
+  // The stop is EXPECTED and necessary (the app left the screen, the link is down); naming it keeps a
+  // reader from looking for an outage.
+  if (stoppedBecause) {
+    log(
+      `[HISTORY_RECONCILE] reconciliation pass stopped, ${stoppedBecause} - ${askedGroups.length}/${total} group(s) asked, ${leftUnasked} left unasked and owed again${swallowed}${waiting}${unreached} in ${Date.now() - started} ms`
+    );
+  } else {
+    log(
+      `[HISTORY_RECONCILE] reconciliation pass complete - ${askedGroups.length}/${total} group(s) asked${swallowed}${waiting}${unreached} in ${Date.now() - started} ms`
+    );
+  }
+  return {
+    asked: askedGroups,
+    // A COALESCED GROUP IS NOT COVERED BY THIS PASS: its ask belongs to another trigger, and if that
+    // one failed in transport nothing here would know. It is owed again, never counted as done.
+    complete:
+      stoppedBecause === null && unreachable === 0 && failures.length === 0 && coalesced === 0,
+    stopped: stoppedBecause,
+    unreachable: unreachableGroups,
+    threw: failures.length,
+    coalesced,
+  };
+}
+
+/**
+ * What a {@link reconcileAllGroups} pass settled: the groups a probe left for, and whether it
+ * covered every group it was handed (`false`: it was told to stop, so the connection must not be
+ * recorded as fully compared).
+ */
+export interface ReconcilePassResult {
+  asked: string[];
+  complete: boolean;
+  /** Why the pass was told to stop, or `null` when it ran to its end. */
+  stopped: string | null;
+  /** The groups whose election never left the device. */
+  unreachable: string[];
+  /** The elections that threw. */
+  threw: number;
+  /** The groups left to another trigger's ask inside the coalescing window. */
+  coalesced: number;
 }
 
 /**
@@ -1311,6 +1533,7 @@ export async function retryDeferredReconciliations(
     if (!local.has(groupId)) {
       // The group is gone from this device - nothing to reconcile it against.
       deferred.delete(groupId);
+      cancelPeerWait(groupId);
       continue;
     }
     await reconcileGroup(mlsService, groupId, log);
@@ -1318,17 +1541,136 @@ export async function retryDeferredReconciliations(
 }
 
 /**
- * How many groups wait for a PEER to come back (`no-peer-online`) - the only deferral a presence edge
- * can lift. A `no-probe-sender` group is lifted by the sender's installation, never by presence.
- *
- * The presence edge asks this first: a flap with nothing owed re-runs nothing and says nothing
- * (owner's console export, 2026-11-10: the retry line fired every 30-60 s on a slow link while
- * `deferred` was empty, so each pass sent nothing and only logged).
+ * What a group waiting for a peer (`no-peer-online`) is waiting ON: a presence waiter over the users
+ * of its own tree, and the identities of this account's OTHER devices on that tree - which presence
+ * cannot report (the account is always "online" through this device), so a live frame from one of
+ * them is what wakes the group instead ({@link noteOwnDeviceLive}).
  */
-export function groupsAwaitingAPeer(): number {
-  let count = 0;
-  for (const reason of deferred.values()) if (reason === 'no-peer-online') count += 1;
-  return count;
+interface PeerWait {
+  /** Detaches the presence waiter. */
+  cancel: () => void;
+  /** Canonical `userId:deviceId` of this account's other devices on the group's tree. */
+  ownDevices: ReadonlySet<string>;
+}
+
+/**
+ * Arms the wait of one group: reads who could answer it and watches for them. Installed by the
+ * session, which alone holds the MLS client (`sessionAuth.ts`); `null` when the group cannot be
+ * watched now (it stays deferred, and the next deferral arms it again).
+ *
+ * @param retry What the armer calls when a member comes back: asks the group again.
+ */
+export type PeerWaitArmer = (groupId: string, retry: () => void) => Promise<PeerWait | null>;
+
+let armPeerWait: PeerWaitArmer | null = null;
+
+/** One group's armed wait and the retry it fires. */
+interface ArmedWait {
+  wait: PeerWait;
+  retry: () => void;
+}
+
+/**
+ * A wait being armed, while the armer reads the tree. Its own token: a resolve that comes back after
+ * a teardown, a forget or a re-arm finds a different slot (or none) and cancels what it armed.
+ */
+interface ArmingWait {
+  arming: symbol;
+}
+
+/**
+ * The waits by group. At most one per group: a second deferral finds it and arms nothing, so two
+ * deferrals in a row arm one wait.
+ */
+const peerWaits = new Map<string, ArmedWait | ArmingWait>();
+
+function isArmed(slot: ArmedWait | ArmingWait | undefined): slot is ArmedWait {
+  return slot !== undefined && 'wait' in slot;
+}
+
+/** The client {@link reconcileGroupOutcome} asks through. */
+type ReconcileService = Parameters<typeof reconcileGroupOutcome>[0];
+
+/** Installs the armer for this session, or clears it (and every wait) on teardown. */
+export function setPeerWaitArmer(fn: PeerWaitArmer | null): void {
+  armPeerWait = fn;
+  if (fn === null) cancelPeerWaits();
+}
+
+function cancelPeerWaits(): void {
+  for (const armed of peerWaits.values()) if (isArmed(armed)) armed.wait.cancel();
+  peerWaits.clear();
+}
+
+function cancelPeerWait(groupId: string): void {
+  const armed = peerWaits.get(groupId);
+  if (isArmed(armed)) armed.wait.cancel();
+  peerWaits.delete(groupId);
+}
+
+/**
+ * Waits for a member of `groupId` to come back, then asks it again - ONLY that group.
+ *
+ * WHY PER GROUP. The session's one presence edge names whoever this client watches - almost none of
+ * them members of the group waiting, and only users already watched for another reason. Retrying
+ * every waiting group on that edge re-ran an election the server could only answer `noPeerOnline`
+ * again (57 edges, 114 `no member online`, owner web log `1.8.3`), while a member nobody watched woke
+ * nothing. So the wait watches the group's own tree (`whenAnyComesOnline` through the armer, as
+ * `graine/repair.ts` parks a seed ask), and this account's other devices are woken by their live
+ * frames ({@link noteOwnDeviceLive}).
+ */
+function waitForAMember(
+  groupId: string,
+  mlsService: ReconcileService,
+  log: (msg: string) => void
+): void {
+  const armer = armPeerWait;
+  if (!armer || peerWaits.has(groupId)) return;
+  const slot: ArmingWait = { arming: Symbol(groupId) };
+  peerWaits.set(groupId, slot);
+  const short = groupId.slice(0, 8);
+  const retry = () => {
+    cancelPeerWait(groupId);
+    // Asked again only while it still waits for a peer: another edge may have asked it meanwhile.
+    if (deferred.get(groupId) !== 'no-peer-online') return;
+    log(`[HISTORY_RECONCILE] a member of ${short}… came back online - asking it again`);
+    void reconcileGroup(mlsService, groupId, log);
+  };
+  armer(groupId, retry).then(
+    (wait) => {
+      if (peerWaits.get(groupId) !== slot) {
+        wait?.cancel(); // forgotten, reset, torn down or armed again while this one read the tree
+        return;
+      }
+      if (wait) peerWaits.set(groupId, { wait, retry });
+      else peerWaits.delete(groupId);
+    },
+    (e: unknown) => {
+      if (peerWaits.get(groupId) === slot) peerWaits.delete(groupId);
+      log(
+        `[HISTORY_RECONCILE] the wait for a member of ${short}… could not be armed: ${String(e)}`
+      );
+    }
+  );
+}
+
+/**
+ * A live frame proved `identity` (`userId:deviceId`) online now. Every group waiting for a peer with
+ * that device of OUR OWN account on its tree is asked again: presence cannot say our other device is
+ * back, because our account is always online through this one.
+ */
+export function noteOwnDeviceLive(identity: string): void {
+  const device = canonicalIdentity(identity);
+  if (device === null) return;
+  // A snapshot: each retry removes its own entry.
+  for (const armed of Array.from(peerWaits.values())) {
+    if (isArmed(armed) && armed.wait.ownDevices.has(device)) armed.retry();
+  }
+}
+
+/** Groups with an armed or arming wait. Exposed for tests and diagnostics. */
+export function groupsWaitingForAMember(): string[] {
+  return [...peerWaits.keys()];
 }
 
 /** Groups whose reconciliation could not be attempted, and why. Exposed for tests and diagnostics. */
@@ -1352,6 +1694,7 @@ export function forgetGroupReconciliation(groupId: string): void {
   );
   asked.delete(groupId);
   deferred.delete(groupId);
+  cancelPeerWait(groupId);
   coverageStated.delete(groupId);
   electedFor.delete(groupId);
   chased.delete(groupId);
@@ -1364,6 +1707,7 @@ export function resetHistoryReconciliation(): void {
   asked.clear();
   raised.clear();
   deferred.clear();
+  cancelPeerWaits();
   coverageStated.clear();
   electedFor.clear();
   chased.clear();

@@ -20,12 +20,12 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { flushOwedDmReadMarks, runInSalonTurn } from '$lib/utils/chat/messaging';
   import { getOutbox } from '$lib/utils/chat/outbox';
-  import { holdWhileLeaving } from '$lib/utils/backgroundFlush';
+  import { registerLeavingFlush } from '$lib/utils/backgroundFlush';
   import { recordUnsentSalonText } from '$lib/utils/chat/salonUnsent';
   import { restoreFailedDraft } from '$lib/utils/chat/draftRestore';
   import { holdRestoredText } from '$lib/utils/chat/editSession.svelte';
   import { createHeldSendQueue } from '$lib/utils/chat/heldSends';
-  import { isAppActive, onAppActiveChange, onAppScreenChange } from '$lib/utils/appForeground';
+  import { isAppActive, onAppActiveChange } from '$lib/utils/appForeground';
   import { isMobileTauriRuntime } from '$lib/utils/appVersion';
   import { createResumeReadGate } from '$lib/utils/chat/resumeOpening.svelte';
   import {
@@ -93,7 +93,9 @@
   import { MediaService } from '$lib/media';
   import { signOutGeneration } from '$lib/stores/auth';
   import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
-  import { landPendingChatOpening } from '$lib/utils/chat/pendingChatOpening';
+  import { followPendingChatOpening } from '$lib/utils/chat/followPendingChatOpening.svelte';
+  import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+  import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
   import { conversationRefusalMessage } from '$lib/utils/chat/conversationRefusalMessage';
   import { currentUserId } from '$lib/stores/userState.svelte';
   import { unlockUnattendedFor } from '$lib/stores/unlockPath.svelte';
@@ -463,7 +465,7 @@
         Promise.resolve([]),
       selectConversation: convs.selectConversation,
       ensureMls: async () => session.ensureMls(),
-      startDirectConversation: (targetUserId: string, opts?: { silent?: boolean }) =>
+      startDirectConversation: (targetUserId: string, opts: { silent: true }) =>
         convs.startNewConversation(targetUserId, convCtx(), opts),
       getSelectedConversationId: () => convs.selectedContact,
       addMessageToChat: (
@@ -549,7 +551,6 @@
         origin: MessageBatchOrigin
       ) => messaging.batchAddMessages(msgs, contactName, msgCtx(), origin),
       saveConversation: (name: string) => convs.saveConversation(name, convCtx()),
-      selectConversation: convs.selectConversation,
       onSendError: (msg: string) => {
         convs.sendError = msg;
       },
@@ -590,7 +591,8 @@
         convs.newChannelInput = v;
       },
       // BOTH ANSWER, because the sidebar closes its creation panel on the answer.
-      onAddContact: (contactId: string) => convs.startNewConversation(contactId, convCtx()),
+      onAddContact: (contactId: string) =>
+        convs.startNewConversation(contactId, convCtx(), { from: 'tap' }),
       // A blank name creates an UNNAMED group (owner, 2026-11-17).
       onCreateGroup: (name: string, memberIds: string[]) =>
         convs.createGroupWithMembers(name, memberIds, convCtx()),
@@ -642,18 +644,16 @@
           convs.selectedContact = null;
         }
       },
-      onSelectConversation: handleSelectConversation,
+      onSelectConversation: (name: string) => handleSelectConversation(name, 'tap'),
       // "Mes notes", in the recency-sorted list: opened, or created the first time. A refusal
       // (another device's copy still on its way, a follower tab the leader could not serve) is said.
       // Absent before the session: the logged-out preview has no account to hold notes (F1).
       onOpenSelfConversation: session.isLoggedIn
         ? async () => {
             const outcome = await convs.openSelfConversation(convCtx());
-            if (!outcome.ok) {
-              showToast(conversationRefusalMessage(outcome.reason));
-              return;
-            }
-            if (outcome.key) handleSelectConversation(outcome.key);
+            // Opened by the composable itself, selection and history, unless the reader picked
+            // something else meanwhile - never selected again here (review of #4224).
+            if (!outcome.ok) showToast(conversationRefusalMessage(outcome.reason));
           }
         : undefined,
       onJoinPrivateChannel: (channelId: string, channelName: string) => {
@@ -675,6 +675,9 @@
         // list frozen with no sign the press had been taken. The row's highlight is
         // `selectedChannelId`; the thread follows `selectConversation`, below.
         channels.selectedChannelConversationId = channelId;
+        // THE PRESS IS THE READER'S GESTURE, said now rather than a frame later: what was carried to
+        // the chat page, and any flow still running, give way to it at once (`readerGesture.ts`).
+        noteReaderGesture({ label: `${channelId.slice(0, 8)}...`, from: 'tap' });
         // THE HISTORY REQUEST LEAVES ON THE PRESS, not after the pane is drawn: the pane's mount
         // used to sit in front of it (323 ms at 1x, 1.1 s at 4x on a Mi 9T, 2026-10-14), and nothing
         // the request needs is in the pane. It resolves into the conversation map, which the pane
@@ -690,7 +693,7 @@
             convs.conversations.get(channelId)?.messages ?? [],
             session.userId
           );
-          convs.selectConversation(channelId);
+          convs.selectConversation(channelId, 'tap');
           if (claimChannelReadSignal(channelId, readUpTo)) {
             void channelService.markChannelRead(channelId);
           }
@@ -737,7 +740,7 @@
       `[WORKSPACE-SNAPSHOT] salon ${channelId.slice(0, 16)} tapped before it can open (session ${session.isLoggedIn ? 'up' : 'not up'}) - landing on it once it can`
     );
     channels.selectedChannelConversationId = channelId;
-    notifNav.navigate(channelId);
+    notifNav.navigate(channelId, 'tap');
     return true;
   }
 
@@ -1088,21 +1091,22 @@
     window.addEventListener('keydown', handleKeyDown);
     // The app leaving the screen ends the reading: the pending read mark is delivered now rather
     // than at a window expiry the OS may never let run (a backgrounded phone suspends timers).
-    const offScreenChange = onAppScreenChange((onScreen) => {
-      if (onScreen) return;
-      // ON iOS THE PROCESS IS HELD WHILE IT GOES (`holdWhileLeaving`): the mark handed on here is
-      // then SENT before the app is suspended, not at its next open. The delivery hands it to the
-      // outbox (a DM) or the owed queue (a salon); what is awaited is both drains and the outbox's
-      // flush, so the hold ends when the frame has left - or failed, or iOS's own deadline came.
+    // RUN BY THE LEAVE SEQUENCE, BEFORE ITS OUTBOX HAND-OFF AND CHECKPOINT (`registerLeavingFlush`):
+    // a DM mark is an encrypted send, and one encrypted after the export would share its generation
+    // with the native drain's (review of #4249).
+    const offScreenChange = registerLeavingFlush('read mark on leaving the screen', async () => {
+      // ON iOS THE PROCESS IS HELD WHILE IT GOES - by the leave sequence, from the edge
+      // (`ChatBackgroundService.handleScreenChange`): the mark handed on here is then SENT before the
+      // app is suspended, not at its next open. The delivery hands it to the outbox (a DM) or the
+      // owed queue (a salon); what is awaited is both drains and the outbox's flush, so the leave
+      // goes on once the frame has left - or failed.
       const reader = session.userId;
-      void holdWhileLeaving('read mark on leaving the screen', async () => {
-        readMarks.flush();
-        if (!reader) return;
-        await Promise.all([
-          flushOwedSalonMarks(reader),
-          flushOwedDmReadMarks(reader).then(() => getOutbox()?.flush()),
-        ]);
-      });
+      readMarks.flush();
+      if (!reader) return;
+      await Promise.all([
+        flushOwedSalonMarks(reader),
+        flushOwedDmReadMarks(reader).then(() => getOutbox()?.flush()),
+      ]);
     });
     return () => {
       offScreenChange();
@@ -1114,21 +1118,24 @@
   });
 
   // ─── Apply what another page asked to open (a conversation, or the DM with a person) ────
-  // Once the map is authoritative, never on a clock: `pendingChatOpening.ts`.
-  $effect(() => {
-    if (!session.isLoggedIn || !convs.conversationSourcesSettled) return;
-    untrack(() => {
-      void landPendingChatOpening({
-        storage: sessionStorage,
-        userId: session.userId ?? '',
-        sourcesSettled: () => convs.conversationSourcesSettled,
-        hasConversation: (key) => convs.conversations.has(key),
-        selectConversation: convs.selectConversation,
-        startDirectConversation: (peerUserId) => convs.startNewConversation(peerUserId, convCtx()),
-        onRefused: (reason) => showToast(conversationRefusalMessage(reason)),
-        log,
-      });
-    });
+  // A conversation as soon as its row is in the map, a person once the map is authoritative, never
+  // on a clock: `followPendingChatOpening.svelte.ts`.
+  followPendingChatOpening({
+    storage: sessionStorage,
+    isLoggedIn: () => session.isLoggedIn,
+    userId: () => session.userId ?? '',
+    conversations: convs.conversations,
+    sourcesSettled: () => convs.conversationSourcesSettled,
+    selectedKey: () => convs.selectedContact,
+    // A carried salon is selected as a salon, its row lit, like a notification landing on one.
+    selectConversation: (key, from) => {
+      if (isChannelConversationId(key)) channels.selectedChannelConversationId = key;
+      handleSelectConversation(key, from);
+    },
+    startDirectConversation: (peerUserId) =>
+      convs.startNewConversation(peerUserId, convCtx(), { from: 'pending-open' }),
+    onRefused: (reason) => showToast(conversationRefusalMessage(reason)),
+    log,
   });
 
   // ─── Reset selection when switching between /chat and /communities ─────────
@@ -1166,8 +1173,8 @@
   });
 
   /** Opens a discussion and loads/decrypts its history (same as channel selection). */
-  function handleSelectConversation(name: string) {
-    convs.selectConversation(name);
+  function handleSelectConversation(name: string, from: SelectionCause) {
+    convs.selectConversation(name, from);
     const convo = convs.conversations.get(name);
     if (convo?.id) {
       void convs.loadHistoryForConversation(name, convo.id, convCtx());
@@ -1836,6 +1843,7 @@
           onGroupRename={(name) => void convs.handleRenameGroup(name, convCtx())}
           onGroupSetImage={(mediaId) => void convs.handleSetGroupImage(mediaId, convCtx())}
           onGroupDelete={() => void convs.handleDeleteGroup(convCtx())}
+          onDeleteSelfConversation={() => void convs.handleDeleteSelfConversation(convCtx())}
           onGroupDeleteLocally={() => void convs.handleDeleteGroupLocally(convCtx())}
           onStartAgainWithSamePeople={() => void convs.handleStartAgainWithSamePeople(convCtx())}
           onHideUnopenable={() => convs.handleHideUnopenable(convCtx())}
@@ -1909,6 +1917,11 @@
           pendingFiles={messaging.pendingMediaFilesFor(convs.selectedContact)}
           onRemovePendingFile={(index) =>
             messaging.removePendingMediaFile(convs.selectedContact, index)}
+          photoHd={messaging.photoHdFor(convs.selectedContact)}
+          onTogglePhotoHd={(hd) => {
+            if (convs.selectedContact)
+              void messaging.setPhotoHd(convs.selectedContact, hd, msgCtx());
+          }}
           videoPreparation={messaging.videoPreparation}
           onStartAudioCall={canStartAudioCall
             ? () => {

@@ -1783,6 +1783,7 @@ describe('settleUnresolvedCommits - a kept invitation that did not land', () => 
         abandonGroupDrainedWaiters: vi.fn(),
         messageScheduler: { abandonGroupIdleWaiters: vi.fn() },
         destroyPlatformResources: vi.fn(),
+        releaseHandOff: vi.fn(),
         heartbeatTimer: null,
         heldFrames: [],
       });

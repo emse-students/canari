@@ -7,7 +7,11 @@
   import { ensureMyAssociations, retryFailedMyAssociationsProbe } from '$lib/associations/api';
   import { followAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { afterNavigate, beforeNavigate, goto, onNavigate, preloadData } from '$app/navigation';
-  import { onArrivedAtEntry, onLeavingEntry } from '$lib/navigation/navigationMemory';
+  import {
+    onArrivedAtEntry,
+    onLeavingEntry,
+    onNavigatingToEntry,
+  } from '$lib/navigation/navigationMemory';
   import { cancelRestore } from '$lib/navigation/scrollMemory';
   import { preloadRouteCodeOnce } from '$lib/navigation/routeCodePreload';
   import { onMount, tick } from 'svelte';
@@ -80,7 +84,6 @@
   import ConnectionAnnouncer from '$lib/components/shared/ConnectionAnnouncer.svelte';
   import LeaveInAppBrowser from '$lib/components/shared/LeaveInAppBrowser.svelte';
   import { inAppBrowserGuard } from '$lib/mobile/inAppBrowserGuard';
-  import AlumniLinkBanner from '$lib/components/shared/AlumniLinkBanner.svelte';
   import { getKeyboardViewport, initKeyboardViewport } from '$lib/stores/keyboardViewport.svelte';
   import { syncNativeGround, syncNativeGroundAfterTransitions } from '$lib/stores/nativeGround';
   import {
@@ -367,7 +370,7 @@
   });
   $effect(() => {
     if (!followsAdminCounts) return;
-    return followAdminQueueCounts();
+    return followAdminQueueCounts(() => globalSession.isWsConnected);
   });
 
   // ── Push notification init ───────────────────────────────────────────────────
@@ -708,7 +711,13 @@
     if (navigation.shallow && navigation.type === 'goto') return;
     const slide = swipeNavSlide;
     swipeNavSlide = null;
-    if (!slide) return;
+    // The new page opens at its top BEFORE it mounts, so a scroll the page does itself on mount wins
+    // by construction. In a swipe the view transition has captured the old page before its update
+    // callback below runs, so the old snapshot never shows the jump.
+    if (!slide) {
+      onNavigatingToEntry(navigation, pageScrollWrap);
+      return;
+    }
 
     const wrap = pageScrollWrap;
     const startViewTransition = document.startViewTransition?.bind(document);
@@ -718,6 +727,7 @@
       clearSwipeTransform(wrap);
       swipeEnterClass =
         slide.direction === 'next' ? 'swipe-nav-enter-right' : 'swipe-nav-enter-left';
+      onNavigatingToEntry(navigation, wrap);
       return;
     }
 
@@ -737,6 +747,7 @@
         // purpose and the incoming page must be captured square.
         clearSwipeTransform(wrap);
         wrap.classList.add('swipe-nav-capture-in');
+        onNavigatingToEntry(navigation, wrap);
         resolve();
         await navigation.complete;
       });
@@ -901,10 +912,6 @@
       <!-- A post being sent in the background (owner, 2026-11-06): one discreet row per queued post. -->
       <PublishQueueBanner />
       <ConnectionAnnouncer />
-      <!-- The Alumni link, due mid second year and missing (D44); skippable, it decides itself. -->
-      {#if !isLoginPage}
-        <AlumniLinkBanner />
-      {/if}
     </div>
 
     <!-- THE ROW THAT WAS THE SHELL. It takes what the banners leave, so the height chain
@@ -912,7 +919,7 @@
          the wrapper above owns `h-(--app-viewport-height,100dvh)` and its padding, and this only ever
          divides what is left. `min-h-0` because a flex child's default `min-height:auto` refuses to
          shrink below its content, which is what turns an overflowing chat list into a page scroll. -->
-    <div class="flex min-h-0 w-full flex-1" inert={bootBlocked}>
+    <div class="app-content-row flex min-h-0 w-full flex-1" inert={bootBlocked}>
       <svelte:boundary
         onerror={(e) => console.error('[ChatBackgroundService] crash recovered:', e)}
       >

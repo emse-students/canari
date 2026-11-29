@@ -227,6 +227,12 @@ static NSLock *g_cacheLock = nil;
 @property(nonatomic, copy, nullable) NSString *callId;
 @property(nonatomic, assign) BOOL callEnded;
 @property(nonatomic, assign) BOOL hasVideo;
+// The people in the group's current tree after the push catch-up, as Rust read them after its commit
+// catch-up (`treeMembers`, re-serialised as a JSON array of user ids): what an UNNAMED group's
+// banner is titled by (CanariUnnamedGroupTitle). nil when the answer carried none, with Rust's
+// reason in `treeMembersError` when it could not read the tree.
+@property(nonatomic, copy, nullable) NSString *treeMembersJson;
+@property(nonatomic, copy, nullable) NSString *treeMembersError;
 @end
 
 @implementation CanariDecryptedMessage
@@ -283,6 +289,15 @@ static CanariDecryptedMessage *_Nullable CanariParseDecryptedJson(NSString *json
   msg.callId = [dict[@"callId"] isKindOfClass:[NSString class]] ? dict[@"callId"] : nil;
   msg.callEnded = [dict[@"callEnded"] boolValue];
   msg.hasVideo = [dict[@"hasVideo"] boolValue];
+  id members = dict[@"treeMembers"];
+  if ([members isKindOfClass:[NSArray class]]) {
+    NSData *membersData = [NSJSONSerialization dataWithJSONObject:members options:0 error:nil];
+    msg.treeMembersJson =
+        membersData == nil ? nil
+                           : [[NSString alloc] initWithData:membersData encoding:NSUTF8StringEncoding];
+  }
+  id membersError = dict[@"treeMembersError"];
+  msg.treeMembersError = [membersError isKindOfClass:[NSString class]] ? membersError : nil;
   CanariPopulateMediaFields(msg, dict);
   return msg;
 }
@@ -824,6 +839,7 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     // A new item in a global admin's queue (owner, 2026-11-18): the content-free rule.
     @"social_admin_profile_correction" : @"admin_profile_correction",
     @"social_admin_report" : @"admin_report",
+    @"social_admin_alumni_duplicate" : @"admin_alumni_duplicate",
   };
   NSString *fixedStem = fixedSocial[key];
   if (fixedStem) {
@@ -3453,52 +3469,70 @@ static BOOL CanariIsTrendKey(NSString *_Nullable key) {
          [key isEqualToString:@"social_campus_trend_video"];
 }
 
-static BOOL CanariSeenTrendWithheld(NSDictionary *_Nullable root, NSString *_Nullable me,
-                                    NSString *_Nullable contentKey, NSString *_Nullable postId) {
-  NSString *who = [[me stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
-      lowercaseString];
+// WHICH END OF THE RULE A PUSH REACHES, as the contract's `reason` (1.8.3-alpha.1: a trend reached the
+// Mi 9T with no `postId` and a bare NO said nothing). Twins: Android `SeenTrends.decide`, Swift
+// `NotificationService.seenTrendVerdict`. `root` nil is no record (absent or unreadable).
+static NSString *CanariSeenTrendVerdict(NSDictionary *_Nullable root, NSString *_Nullable me,
+                                        NSString *_Nullable contentKey, NSString *_Nullable postId) {
+  if (!CanariIsTrendKey(contentKey)) return @"not-a-trend";
   NSString *wanted = [[postId stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
       lowercaseString];
-  if (![root isKindOfClass:[NSDictionary class]] || who.length == 0 || wanted.length == 0 ||
-      !CanariIsTrendKey(contentKey)) {
-    return NO;
-  }
+  if (wanted.length == 0) return @"no-post-id";
+  if (![root isKindOfClass:[NSDictionary class]]) return @"no-record";
+  NSString *who = [[me stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
+      lowercaseString];
+  if (who.length == 0) return @"signed-out";
   id owner = root[@"userId"];
   if (![owner isKindOfClass:[NSString class]] || ![[owner lowercaseString] isEqualToString:who]) {
-    return NO;
+    return @"other-account";
   }
   id posts = root[@"posts"];
-  if (![posts isKindOfClass:[NSDictionary class]]) return NO;
-  for (NSString *known in (NSDictionary *)posts) {
-    if ([[known lowercaseString] isEqualToString:wanted]) return YES;
+  if ([posts isKindOfClass:[NSDictionary class]]) {
+    for (NSString *known in (NSDictionary *)posts) {
+      if ([[known lowercaseString] isEqualToString:wanted]) return @"withheld";
+    }
   }
-  return NO;
+  return @"not-displayed";
 }
 
-// Whether this push is withheld on this device; a withheld trend is logged WITHOUT the post id.
+// Whether this push is withheld on this device. The file is read only for a trend that names a post.
+// EVERY END OF A TREND'S DECISION IS LOGGED ONCE, with no post id: the withheld one, each shown one by
+// its reason (no record by the read below, which says why), and a trend naming no post as an ERROR
+// that accuses the server, as this file's other server-defect lines do.
 static BOOL CanariWithholdsSeenTrend(NSDictionary *data) {
   NSString *key = [data[@"contentKey"] isKindOfClass:[NSString class]] ? data[@"contentKey"] : nil;
   if (!CanariIsTrendKey(key)) return NO;
   NSString *postId = [data[@"postId"] isKindOfClass:[NSString class]] ? data[@"postId"] : nil;
-  NSString *dir = CanariTauriDataDir();
-  NSData *file = dir == nil ? nil
-                            : [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:
-                                                                      @"seen_posts.json"]];
-  if (file == nil) {
-    NSLog(@"[CanariPush] [SEEN_TREND] no seen_posts.json - no trend is withheld");
-    return NO;
-  }
-  id root = [NSJSONSerialization JSONObjectWithData:file options:0 error:nil];
-  if (![root isKindOfClass:[NSDictionary class]]) {
-    NSLog(@"[CanariPush] [SEEN_TREND] WARN seen_posts.json unreadable");
-    return NO;
+  BOOL named = [postId stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
+                   .length > 0;
+  id root = nil;
+  if (named) {
+    NSString *dir = CanariTauriDataDir();
+    NSData *file = dir == nil ? nil
+                              : [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:
+                                                                        @"seen_posts.json"]];
+    if (file == nil) {
+      NSLog(@"[CanariPush] [SEEN_TREND] no seen_posts.json - no trend is withheld");
+    } else {
+      root = [NSJSONSerialization JSONObjectWithData:file options:0 error:nil];
+      if (![root isKindOfClass:[NSDictionary class]]) {
+        NSLog(@"[CanariPush] [SEEN_TREND] WARN seen_posts.json unreadable");
+        root = nil;
+      }
+    }
   }
   CanariPushContext *ctx = CanariLoadPushContext();
-  BOOL withheld = CanariSeenTrendWithheld(root, ctx.userId, key, postId);
-  if (withheld) {
+  NSString *verdict = CanariSeenTrendVerdict(root, ctx.userId, key, postId);
+  if ([verdict isEqualToString:@"withheld"]) {
     NSLog(@"[CanariPush] [SEEN_TREND] a campus trend withheld - its post was already displayed on this device");
+    return YES;
   }
-  return withheld;
+  if ([verdict isEqualToString:@"no-post-id"]) {
+    NSLog(@"[CanariPush] [SEEN_TREND] ERROR a campus trend names no postId - shown, the device cannot tell a displayed post (server defect)");
+  } else if (![verdict isEqualToString:@"no-record"]) {  // no record: said once, by the read above
+    NSLog(@"[CanariPush] [SEEN_TREND] a campus trend shown: %@", verdict);
+  }
+  return NO;
 }
 
 // The notification extension cannot DROP an alert push (that needs the filtering entitlement,
@@ -4722,6 +4756,71 @@ static void CanariCallKitSetup(void) {
   NSLog(@"[CanariCallKit] PushKit registry + CallKit provider installed");
 }
 
+// The title of a push for an UNNAMED group - its other members' first names, the app's label - or
+// nil, when the banner keeps "Conversation de groupe". Composed by Rust
+// (`canari_native_unnamed_group_title`, the one native copy of the app's rule, the extension's too)
+// from the current tree the decrypt of `decrypted` caught up to and the name copies in the app's data directory, the ones
+// CanariReadDisplayNames and CanariReadConversationNicknames read; nothing about it rode the push.
+// Every reason there is none is said here: Rust's own log reaches no logger on this path. Twin of
+// the extension's `unnamedGroupTitle` and Android's `CanariFirebaseMessagingService.unnamedGroupTitle`.
+static NSString *_Nullable CanariUnnamedGroupTitle(NSString *groupId,
+                                                   CanariDecryptedMessage *_Nullable decrypted) {
+  if (decrypted == nil) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ unreadable message - no tree to name, the generic title",
+          groupId);
+    return nil;
+  }
+  if (decrypted.treeMembersJson == nil) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR the decrypt answer named no tree members (%@) - the generic title",
+          groupId, decrypted.treeMembersError ?: @"absent"); // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
+    return nil;
+  }
+  CanariPushContext *ctx = CanariLoadPushContext();
+  if (ctx == nil) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ WARN no push context - the generic title", groupId);
+    return nil;
+  }
+  NSString *dir = CanariTauriDataDir();
+  if (dir == nil) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR no data directory - the generic title", groupId);
+    return nil;
+  }
+  char *raw = canari_native_unnamed_group_title(dir.UTF8String, ctx.userId.UTF8String,
+                                                groupId.UTF8String,
+                                                decrypted.treeMembersJson.UTF8String,
+                                                (ctx.locale ?: @"").UTF8String);
+  if (raw == NULL) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR the title call returned nothing - the generic title",
+          groupId);
+    return nil;
+  }
+  NSString *json = [NSString stringWithUTF8String:raw];
+  canari_free_string(raw);
+  NSData *jsonData = [json dataUsingEncoding:NSUTF8StringEncoding];
+  id parsed = jsonData == nil ? nil : [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
+  NSDictionary *answer = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
+  id label = answer[@"label"];
+  if ([label isKindOfClass:[NSString class]] && [(NSString *)label length] > 0) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ titled by its members' first names", groupId);
+    return label;
+  }
+  NSString *reason = [answer[@"reason"] isKindOfClass:[NSString class]] ? answer[@"reason"]
+                                                                        : @"unreadable-answer";
+  long unknown = [answer[@"unknown"] respondsToSelector:@selector(longValue)]
+                     ? [answer[@"unknown"] longValue]
+                     : 0;
+  // A group of one, a member the phone has never named (added while the app was away), or a phone
+  // that never resolved a name: ordinary states. Anything else is a fault.
+  if ([@[ @"alone", @"name-unknown", @"no-name-file", @"other-account" ] containsObject:reason]) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ no label (%@ unknown=%ld) - the generic title",
+          groupId, reason, unknown);
+  } else {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR no label (%@) - the generic title", groupId,
+          reason);
+  }
+  return nil;
+}
+
 static void CanariHandleMlsMessage(NSDictionary *data) {
   NSString *groupId = [data[@"groupId"] isKindOfClass:[NSString class]] ? data[@"groupId"] : @"";
   NSString *groupName = [data[@"groupName"] isKindOfClass:[NSString class]] ? data[@"groupName"] : @"";
@@ -4788,10 +4887,18 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
       CanariWriteFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted);
     }
 
+    // AN UNNAMED GROUP IS TITLED BY ITS MEMBERS' FIRST NAMES, as the app's list draws it (owner,
+    // 2026-11-17) - composed here, on the phone, from the group's current tree after the push catch-up; nothing
+    // about it rode the push. The cache row above keeps the push's empty name.
+    NSString *titleName = groupName;
+    if (groupName.length == 0 && isGroup != nil && isGroup.boolValue) {
+      titleName = CanariUnnamedGroupTitle(groupId, decrypted) ?: groupName;
+    }
+
     dispatch_async(dispatch_get_main_queue(), ^{
       // MLS: the server cannot know who is mentioned, so the body scan inside decides. The
       // payload's `isGroup` decides the shape: an unnamed group is still a group.
-      CanariShowMessageNotification(shownName, groupName, body, groupId, senderId, decrypted, NO,
+      CanariShowMessageNotification(shownName, titleName, body, groupId, senderId, decrypted, NO,
                                     shownName, NO, YES, nil, isGroup);
     });
 

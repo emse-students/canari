@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, LessThan, QueryFailedError, Repository } from 'typeorm';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -86,20 +86,6 @@ const LOGGED_ORIGIN_MAX = 100;
 export function loggableOrigin(origin: string): string {
   const quoted = JSON.stringify(origin);
   return quoted.length > LOGGED_ORIGIN_MAX ? `${quoted.slice(0, LOGGED_ORIGIN_MAX)}...` : quoted;
-}
-
-/**
- * A digest of the origins an estate accepts - ORDER-FREE, so the same set always reads the same.
- * Builds before `1.8.0` keep it beside a `RESTORE_ORIGIN_NOT_ALLOWED` they were given (the refusal
- * was a verdict on the PAIR: their signer, these origins); `1.8.0` compares the origins themselves.
- * Kept for those builds only (docs/wiki/legacy-compatibility.md).
- * Not a secret: the same fingerprints are published in `/.well-known/assetlinks.json`.
- */
-export function originsDigest(origins: readonly string[]): string {
-  return createHash('sha256')
-    .update([...new Set(origins)].sort().join(' '))
-    .digest('hex')
-    .slice(0, 16);
 }
 
 /** Outcome of {@link RestoreCredentialsService.verifyAssertion}: a verdict, and NOTHING written. */
@@ -216,11 +202,6 @@ export class RestoreCredentialsService implements OnModuleInit, OnModuleDestroy 
    */
   allowedOrigins(): string[] {
     return [...this.requireConfig().origins];
-  }
-
-  /** The {@link originsDigest} of the origins this estate accepts now. */
-  allowedOriginsDigest(): string {
-    return originsDigest(this.requireConfig().origins);
   }
 
   private requireConfig(): { rpId: string; origins: string[] } {

@@ -1,10 +1,12 @@
 ## P2 - Reading owed - a member sends their history to a new group member (owner, 2026-11-25)
 
-target: 1.8.3
+target: 1.8.4
+
+_2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
 **Built, covered by unit tests, never read across two devices** ([history-reconciliation](../protocols/history-reconciliation.md#a-member-may-send-their-history-to-a-newcomer-owner-2026-11-25); owner decision of 2026-11-25, item 5, [decisions](../decisions/owner-decisions-of-2026-11-25.md); charter principle 1). The cross-client rig drives only a DEPLOYED build, so it reads this once a pre-release carrying it serves dev.
 
-**Precondition:** the button shows only while the served `minClientVersion` is at or above `1.8.3` (`HISTORY_GRANT_NOTICE_FIRST_VERSION`, principle 1 - [the floor](../protocols/history-reconciliation.md#a-member-may-send-their-history-to-a-newcomer-owner-2026-11-25)), so read it on dev once dev's floor is `1.8.3`; below it, step 2 reads "no button".
+**Precondition:** the button shows only while the served `minClientVersion` is at or above `1.8.3-alpha.1` (`HISTORY_GRANT_NOTICE_FIRST_VERSION`, principle 1 - [the floor](../protocols/history-reconciliation.md#a-member-may-send-their-history-to-a-newcomer-owner-2026-11-25)), so read it on dev once dev's floor is `1.8.3-alpha.1` (a pre-release orders below its stable: a dev floor of `1.8.3` would lock out the 1.8.3 alphas and never draw the button for them, so the floor accepts `x.y.z-alpha.N`; production keeps `1.8.3`); below it, step 2 reads "no button".
 
 **What to read** (dev, two browser contexts, W1 `owner` and W2 `peer`; then once on a phone as the newcomer):
 
@@ -14,3 +16,5 @@ target: 1.8.3
 4. **A date.** A second grant from "7 derniers jours" (or a date after some of the five) delivers only what lies after it - nothing older appears.
 5. **A Remove still holds.** W1 removes `peer`, sends two messages, re-adds `peer`, grants "everything": the two messages sent while `peer` was out never reach W2.
 6. **The phone.** The same grant with the phone as the newcomer's second device: it receives the history too, its own ask answered.
+
+**2026-11-28, `1.8.3-alpha.2`, web (dev floor `1.8.3-alpha.1`):** steps 1 to 3 PASS (the default holds, the button shows for the adder only, the grant arrives with its notice). Owed: step 4 (a date), step 5 (a Remove still holds) and step 6 (the phone as the newcomer).

@@ -35,6 +35,9 @@ const SERVER_HOSTS = [
   // A new item in a global admin's queue (2026-11-18): the queue itself.
   'admin-profile-corrections',
   'admin-moderation',
+  'admin-alumni-duplicates',
+  // A new mail (lot 4): `MailWatchBridge.kt` posts fr.emse.canari://mail/<conversation>.
+  'mail',
 ];
 
 /** The checkout return. */

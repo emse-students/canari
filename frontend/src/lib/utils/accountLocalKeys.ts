@@ -68,6 +68,12 @@ export const ACCOUNT_KEY = {
    * Called with `''` it is the prefix every sign-out erases.
    */
   workspaceSnapshot: (userId: string) => `canari_workspace_snapshot:v1:${userId}`,
+  /**
+   * `notificationPreferences.svelte.ts`: the last notification settings the server ANSWERED for the
+   * account, in the read's wire shape - decided on when a later read fails or the session is offline.
+   * Called with `''` it is the prefix every sign-out erases.
+   */
+  notificationPreferences: (userId: string) => `canari_notification_preferences:v1:${userId}`,
   /** `deviceKeyGate.ts`: the device-key change epoch. */
   deviceKeyEpoch: (userId: string) => `canari-device-key-epoch:${userId}`,
   /** `conversations.ts`: the archived conversation ids (lower-cased, as it always was). */
@@ -92,6 +98,11 @@ export const ACCOUNT_KEY = {
    * register, pins, floor, read marks) it has not received yet - it asks for it until it has.
    */
   registerOwed: (userId: string) => `mls_register_owed:v1:${userId}`,
+  /**
+   * `chat/notepadMigration.ts`: the server has said this account holds no notepad (moved, or never
+   * written), so later sessions ask nothing. Wiped with the account: the next sign-in asks once more.
+   */
+  notepadMoved: (userId: string) => `canari.notepad-moved.${userId}`,
   /**
    * `chat/historyGrant.ts`: the history grants this device ISSUED to a newcomer (owner, 2026-11-25) -
    * what it answers the newcomer's grant ask from, so a reload between the press and the ask still
@@ -188,6 +199,23 @@ export const ACCOUNT_KEY = {
    */
   backupOwedAfterKeyMove: (userId: string) => `canari_backup_owed_after_key_move:v1:${userId}`,
   /**
+   * `mail/sealedMailPassword.ts`: the school mailbox's password, SEALED under the device key, kept
+   * only when the user ticked "remember" (docs/wiki/mail-client.md D6). Erased with the mail data
+   * when the mailbox is closed (D8, `mail/mailLocalData.ts`).
+   */
+  mailSealedPassword: (userId: string) => `canari_mail_sealed_password:v1:${userId}`,
+  /**
+   * `mail/mailWatchCursor.ts`: the new-mail watcher's high-water mark - the mailbox address and the
+   * highest inbox item id already considered, never a subject or a sender - so a message is notified
+   * once across restarts (lot 4). Erased with the mail data (D8).
+   */
+  mailWatchCursor: (userId: string) => `canari_mail_watch_cursor:v1:${userId}`,
+  /**
+   * `mail/mailWatchSwitch.svelte.ts`: whether this account wants new-mail notifications on THIS
+   * device ("Notifications de nouveaux mails", off by default). Erased with the mail data (D8).
+   */
+  mailNotifications: (userId: string) => `canari_mail_notifications:v1:${userId}`,
+  /**
    * `guidance/seenHelps.svelte.ts`: the first-time helps this account has seen, and those whose
    * record the server has not acknowledged yet - help ids only. The server's `help_seen` is the
    * truth; this is the optimistic copy that keeps a help from replaying offline.
@@ -230,6 +258,8 @@ export const ACCOUNT_KEY = {
     `history_last_connected:${userId}:${deviceId}`,
   /** `historyReconcile.ts`: the history audit generation of this device. */
   historyAudit: (userId: string, deviceId: string) => `history_audit:${userId}:${deviceId}`,
+  /** `historyReconcile.ts`: the groups asked within a sweep that was cut short. */
+  openSweep: (userId: string, deviceId: string) => `history_open_sweep:${userId}:${deviceId}`,
   /** `notReadyRegistry.ts`: since when one group has been not-ready-and-recoverable. */
   notReadySince: (userId: string, groupId: string) => `mls_not_ready_since:${userId}:${groupId}`,
   /** `WebMlsService` / `TauriMlsService`: the name this device announces for the account. */
@@ -281,9 +311,11 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.agendaSpaceFilter(userId),
     ACCOUNT_KEY.postComposerDraft(userId),
     ACCOUNT_KEY.workspaceSnapshot(userId),
+    ACCOUNT_KEY.notificationPreferences(userId),
     ACCOUNT_KEY.historyHeldNothing(userId),
     ACCOUNT_KEY.joinPushesSent(userId),
     ACCOUNT_KEY.registerOwed(userId),
+    ACCOUNT_KEY.notepadMoved(userId),
     ACCOUNT_KEY.historyGrantsIssued(userId),
     ACCOUNT_KEY.admissionLedger(userId),
     ACCOUNT_KEY.historyClosedSeen(userId),
@@ -306,6 +338,9 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.restoreKeyRegistered(userId),
     ACCOUNT_KEY.backupRecoveryCode(userId),
     ACCOUNT_KEY.backupOwedAfterKeyMove(userId),
+    ACCOUNT_KEY.mailSealedPassword(userId),
+    ACCOUNT_KEY.mailWatchCursor(userId),
+    ACCOUNT_KEY.mailNotifications(userId),
   ];
 }
 
@@ -319,6 +354,7 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.retryCipher(userId, ''),
     ACCOUNT_KEY.lastConnected(userId, ''),
     ACCOUNT_KEY.historyAudit(userId, ''),
+    ACCOUNT_KEY.openSweep(userId, ''),
     ACCOUNT_KEY.notReadySince(userId, ''),
     ACCOUNT_KEY.deviceName(userId, ''),
     ACCOUNT_KEY.leafRefresh(userId, ''),

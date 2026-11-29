@@ -114,6 +114,9 @@ import type {
   DeliveredWelcome,
   IncomingDeliveryMeta,
   OneDeviceAddResult,
+  OwnCommitState,
+  CommitLogCatchUp,
+  MailboxListing,
 } from '$lib/mls-client/IMlsService';
 import type { ExternalJoinStanding } from '$lib/mls-client/externalJoinStanding';
 import type { SkippedDevice, SkippedKeyPackage } from '$lib/mls-client/skippedKeyPackage';
@@ -218,6 +221,7 @@ import {
 } from '$lib/mls-client/refusedRotationReloads';
 import {
   isTransportFailure,
+  isTransientAnswer,
   TransportFailureError,
   transportFailureEvidence,
 } from '$lib/utils/transportFailure';
@@ -326,6 +330,11 @@ import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 /** How a catch-up that holds the MLS mutex names itself to the scheduler - see `catchUpMutexHolder`. */
 const CATCH_UP_MUTEX_HOLDER = 'catch-up of';
+/**
+ * The session name the hand-off to the background engines holds the catch-up gate and the MLS mutex
+ * under ({@link BaseMlsService.holdForHandOff}) - eight characters, as a group id is cut to.
+ */
+const HAND_OFF_SESSION = 'hand-off';
 
 /**
  * How many times {@link BaseMlsService.externalJoin} may re-read the base and resubmit.
@@ -1278,6 +1287,8 @@ export abstract class BaseMlsService implements IMlsService {
     // sign-out) is owed the app's own log. The pause sends `disconnect`: the presence goes at once.
     this.socketRetired = true;
     console.log('[WS] MLS client destroyed - its socket is released and no open may follow');
+    // Nothing parked behind a hand-off waits on a client that will never reload.
+    this.releaseHandOff('the client is destroyed');
     this.pauseSocket();
     // NOTHING PARKED OUTLIVES THE CLIENT: a join waiting on a round that will never settle here
     // would hold its group's flight for ever and hand every later caller the same hung promise.
@@ -2474,6 +2485,105 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /**
+   * The hand-off of the MLS state to the background engines, while it holds: the release of the
+   * mutex and of the catch-up gate it closed, and the promise every parked caller waits on.
+   */
+  private handOff: { release: () => void; takenBack: Promise<void> } | null = null;
+
+  /** The acquisition in progress, so two leaves share one ({@link holdForHandOff} is idempotent). */
+  private handOffAcquiring: Promise<void> | null = null;
+
+  /** Whether the state is handed to the background engines now (read by the resume reload). */
+  protected get isHandedOff(): boolean {
+    return this.handOff !== null;
+  }
+
+  /**
+   * THE MLS STATE IS HANDED TO THE BACKGROUND ENGINES: this client advances no ratchet until
+   * {@link releaseHandOff}, and this resolves once every operation in flight has settled.
+   *
+   * IT REUSES THE TWO SERIALISATIONS THIS CLIENT ALREADY HAS, AND ADDS NONE (review of #4249). The
+   * MLS MUTEX is taken - so a frame being decrypted, a commit, an external join or anything else
+   * under {@link runUnderMlsLock} settles first, and every later acquirer (the drain's frames, a
+   * commit, a join) is PARKED behind it. Then the CATCH-UP GATE is closed, exactly as a catch-up
+   * closes it ({@link beginCatchUpAfterSends}: lock, gate, sends) - every send already past it
+   * finishes its encrypt, and every later one, whoever raises it (the outbox, a group action, a
+   * history answer, a seed distribution, a frame relayed from another tab), waits at the gate.
+   * Nothing is refused: parked work resumes after the reload, against the state it reloaded.
+   *
+   * A catch-up session already open is waited for BEFORE the mutex is taken, never while holding it
+   * (a sequential one takes no mutex, and may need it to settle); one opened meanwhile releases it
+   * again and the wait starts over - each round ends when a session ends, never on a clock.
+   *
+   * WHY THE LEAVE NEEDS IT. Its checkpoint exports the state the native drain (`OutboxRetryWorker`,
+   * the push engine) starts from. Any ratchet advance this client makes after that export - a send,
+   * a decrypt, a commit - spends a generation the native side may spend too (`SecretReuseError` at
+   * the peer), and turns the return's reload into `live-ahead`, whose persist erases the native
+   * side's advance. With every operation parked from the export to the reload, there is none.
+   */
+  async holdForHandOff(): Promise<void> {
+    // The acquisition first: `handOff` is set before it has finished, and a second leave must wait
+    // for the sends past the gate as the first one does.
+    if (this.handOffAcquiring) return this.handOffAcquiring;
+    if (this.handOff) return;
+    this.handOffAcquiring = (async () => {
+      for (;;) {
+        await this.waitForCatchUpIdle();
+        const releaseMutex = await this.messageScheduler.acquireMlsLock(
+          this.catchUpMutexHolder(HAND_OFF_SESSION)
+        );
+        if (this.catchUpGate !== null) {
+          releaseMutex();
+          continue;
+        }
+        // A CLIENT DESTROYED WHILE THIS WAITED holds nothing: its `destroy` found no hold to end,
+        // and one taken now would land on a dead client for good.
+        if (this.isDestroyed()) {
+          releaseMutex();
+          return;
+        }
+        // THE HOLD EXISTS BEFORE THE GATE'S WAIT, IN THE SAME TURN AS THE CHECK ABOVE (review of
+        // #4249): a sequential decrypt session reads `handOff` to decide whether to wait, and does
+        // not wait at the gate itself - set only after the sends past the gate had finished, it let
+        // one open in between and advance a receive ratchet after the checkpoint.
+        let resolveTakenBack!: () => void;
+        const takenBack = new Promise<void>((resolve) => (resolveTakenBack = resolve));
+        this.handOff = {
+          takenBack,
+          release: () => {
+            this.endCatchUp(HAND_OFF_SESSION);
+            releaseMutex();
+            resolveTakenBack();
+          },
+        };
+        await this.beginCatchUpAfterSends(HAND_OFF_SESSION, true);
+        // Ended meanwhile (the client destroyed): nothing is handed off, and nothing is said.
+        if (this.handOff?.takenBack !== takenBack) return;
+        console.log(
+          '[MLS] state handed off to the background engines - every MLS operation waits for the return reload'
+        );
+        return;
+      }
+    })().finally(() => {
+      this.handOffAcquiring = null;
+    });
+    return this.handOffAcquiring;
+  }
+
+  /**
+   * Ends {@link holdForHandOff}: the parked operations run, against the state the caller has just
+   * made current (the resume reload), or because this client is going away. A no-op when nothing is
+   * held, so every path that may end it calls it.
+   */
+  releaseHandOff(why: string): void {
+    const held = this.handOff;
+    if (!held) return;
+    this.handOff = null;
+    held.release();
+    console.log(`[MLS] state taken back from the background engines (${why})`);
+  }
+
+  /**
    * Resolves when this device's mailbox is EMPTY - nothing left to fetch, and nothing left to apply.
    *
    * BOTH HALVES, because either one alone answers a different question. `waitUntilIdle` says "I have
@@ -2769,8 +2879,14 @@ export abstract class BaseMlsService implements IMlsService {
     return drained;
   }
 
-  /** {@link isGroupDrained}'s evidence, read silently - the waiters re-read it on every event. */
-  private groupDrainedNow(groupId: string): boolean {
+  /** @inheritdoc */
+  mailboxListing(): MailboxListing {
+    if (this.pendingPullInFlight || this.owedPull) return 'pending';
+    return this.mailboxEmptiedByAPull && this.isWsOpen() ? 'listed' : 'unlisted';
+  }
+
+  /** @inheritdoc */
+  groupDrainedNow(groupId: string): boolean {
     return this.mailboxListedOnThisLink() && this.messageScheduler.isGroupIdle(groupId);
   }
 
@@ -2838,17 +2954,116 @@ export abstract class BaseMlsService implements IMlsService {
   private readonly groupDrainedArmed = new Set<string>();
 
   /** @inheritdoc */
-  whenGroupDrained(groupId: string): Promise<void> {
+  whenGroupDrained(groupId: string, signal?: AbortSignal): Promise<void> {
     // A DESTROYED CLIENT DRAINS NOTHING MORE, so a waiter registered after `destroy` would wait for
     // ever: `abandonGroupDrainedWaiters` ran once, at the destroy, and never again.
     if (this.isDestroyed()) return Promise.reject(new GroupDrainAbandonedError(groupId));
     if (this.groupDrainedNow(groupId)) return Promise.resolve();
+    if (signal?.aborted) return Promise.reject(signal.reason);
     return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject };
       const waiters = this.groupDrainedWaiters.get(groupId) ?? [];
-      waiters.push({ resolve, reject });
+      waiters.push(waiter);
       this.groupDrainedWaiters.set(groupId, waiters);
       this.armGroupDrained(groupId);
+      // A WAITER WHOSE CALLER STOPPED IS REMOVED, never left for the next pull to wake.
+      signal?.addEventListener(
+        'abort',
+        () => {
+          const left = (this.groupDrainedWaiters.get(groupId) ?? []).filter((w) => w !== waiter);
+          if (left.length > 0) this.groupDrainedWaiters.set(groupId, left);
+          else this.groupDrainedWaiters.delete(groupId);
+          reject(signal.reason);
+        },
+        { once: true }
+      );
     });
+  }
+
+  /** @inheritdoc */
+  leadGroup(groupId: string): () => void {
+    return this.messageScheduler.leadGroup(groupId);
+  }
+
+  /** @inheritdoc */
+  async pullForGroup(groupId: string): Promise<'listed' | 'incomplete'> {
+    await this.fetchPendingMessages([groupId]);
+    return this.mailboxListedOnThisLink() ? 'listed' : 'incomplete';
+  }
+
+  /** @inheritdoc */
+  async ownCommitState(groupId: string): Promise<OwnCommitState> {
+    if (this.messageScheduler.committingGroupId === groupId) return 'in-flight';
+    return (await this.knownUnresolvedGroups()).has(groupId) ? 'unresolved' : 'none';
+  }
+
+  /** @inheritdoc */
+  catchUpFromCommitLog(groupId: string): Promise<CommitLogCatchUp> {
+    const short = groupId.slice(0, 8);
+    const log = (msg: string) => console.log(msg);
+    return this.runUnderMlsLock(async () => {
+      // THE SAME FIRST STEP AS A REFUSED COMMIT (`catchUpOnRefusedCommit`): the gap is marked, then
+      // rung 1 runs with its books - persisted on any applied commit, un-marked on a heal, held
+      // behind a refused backlog.
+      const markedBefore = isInEpochGap(groupId);
+      log(`[GAP] ${short} behind the server with its mailbox listed - rung 1 (commit-log replay)`);
+      markEpochGap(groupId);
+      try {
+        const replay = await replayAndRecord(this, groupId, this.userId, log, {
+          persist: scheduleOutboundMlsPersist,
+          refusedBacklog: 'hold',
+        });
+        if (replay.healed) return 'healed';
+        if (replay.heldBehindRefusedBacklog) {
+          log(
+            `[GAP] ${short} not replayed: frames refused for lack of a row are still queued and bring the missing epochs - their pull is asked`
+          );
+          return 'held';
+        }
+        // Read under the lock: a frame applied before it took the lock left nothing to replay.
+        // The mark this call set answered a gap that is not there - taken back, never left to
+        // freeze the outbox; one another path set stays its own.
+        if (replay.activeEpoch !== undefined && this.getEpoch(groupId) >= replay.activeEpoch) {
+          if (!markedBefore) clearEpochGap(groupId);
+          return 'healed';
+        }
+        log(
+          `[GAP] ${short} still behind after rung 1${replay.belowFloor ? ' - the commits are pruned below the log floor' : replay.gapAt !== undefined ? ` - the commit log is HOLED at epoch ${replay.gapAt}` : ''} - left to the sync watchdog for rung 2`
+        );
+        return 'still-behind';
+      } catch (e) {
+        // CLASSIFIED AT THE THROW, BY TYPE. A request that got NO ANSWER, or an answer that is not
+        // a verdict (a 5xx, 408, 429, or a page the edge wrote: `isTransientAnswer`, the session's
+        // one rule), says nothing about the gap: the mark this call set is taken back - left on a
+        // deploy hiccup, it would have the sync watchdog FORGET the group - and one another path
+        // set stays its own.
+        if (
+          isTransportFailure(e) ||
+          (e instanceof ApiRefusalError && isTransientAnswer(e.status, e.origin))
+        ) {
+          if (!markedBefore) clearEpochGap(groupId);
+          console.warn(
+            `[GAP] ${short} the commit log got no answer or no verdict - nothing known about the gap${markedBefore ? '' : ', its mark taken back'}:`,
+            e
+          );
+          return 'unreachable';
+        }
+        // Anything else is a VERDICT or a LOCAL fault - the gateway refused the log (a 403, 404,
+        // 410), a commit could not be settled, merged or persisted, the log could not be parsed:
+        // the group is really not caught up, and the mark stays for rung 2.
+        console.error(
+          `[GAP] ${short} rung 1 failed (${e instanceof Error ? e.name : typeof e}) - the mark stays, left to the sync watchdog for rung 2:`,
+          e
+        );
+        return 'still-behind';
+      }
+    });
+  }
+
+  /** @inheritdoc */
+  whenGroupFrameApplied(groupId: string, signal?: AbortSignal): Promise<void> {
+    if (this.isDestroyed()) return Promise.reject(new GroupDrainAbandonedError(groupId));
+    return this.messageScheduler.whenGroupFrameApplied(groupId, signal);
   }
 
   /**
@@ -3976,6 +4191,10 @@ export abstract class BaseMlsService implements IMlsService {
       // there, so that row is never listed again before it is acknowledged.
       if (!this.messageScheduler.draining) this.issueOwedPull('pull ended');
     }
+    // THE LISTING LANDING IS AN EVENT FOR `whenGroupDrained` TOO: a group with nothing queued reads
+    // drained from here, not from the end of the whole drain below - which is every OTHER group's
+    // work (a call answered on the ring waits for its own group only, calls.md).
+    this.wakeGroupDrainedWaiters('mailbox listed');
     await this.settleMailbox();
     // THE PULL'S END IS AN EVENT FOR `whenGroupDrained`: a group that went idle before the mailbox
     // was listed whole reads drained only now (the start-up sync runs before the first full pull).
@@ -5671,6 +5890,10 @@ export abstract class BaseMlsService implements IMlsService {
     // The sequential path decrypts in place, so it cannot be UNDONE by a swap the way the worker
     // path can - but a send during it is still a send racing a catch-up, and the ordering rule is
     // about the sequence, not about which platform happens to survive breaking it.
+    // NOR WHILE THE STATE IS HANDED OFF: a page decrypted in place after the leave's export would
+    // advance a ratchet the native side starts from (`holdForHandOff`). Checked and opened with no
+    // await between them.
+    while (this.handOff) await this.handOff.takenBack;
     await this.beginCatchUpAfterSends(groupId);
     let session: MlsDecryptSession;
     try {
@@ -5696,7 +5919,10 @@ export abstract class BaseMlsService implements IMlsService {
    * while the app is backgrounded, so only TauriMlsService overrides this to reload (C2). On
    * web/desktop the in-memory engine is the sole writer; there is nothing to reload.
    */
-  async reloadStateFromDisk(): Promise<void> {}
+  async reloadStateFromDisk(): Promise<void> {
+    // No background engine here, so nothing to reload - and nothing handed off to keep parked.
+    this.releaseHandOff('no reload on this platform');
+  }
 
   /**
    * Default null: every path but the Tauri biometric one derives the device key in the frontend

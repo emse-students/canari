@@ -6,6 +6,7 @@ import { coreUrl } from '$lib/utils/apiUrl';
 import { refusalOrigin, type ResponseOrigin } from '$lib/utils/apiJson';
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
 import { clearWorkspaceSnapshots } from '$lib/utils/chat/workspaceSnapshot';
+import { eraseNotificationPreferenceCopies } from '$lib/notifications/preferencesSnapshot';
 import { forgetStoredFeeds } from '$lib/posts/feedStoreEpoch';
 import { endPeerNames } from '$lib/utils/users/peerNameDirectory';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
@@ -15,7 +16,6 @@ import { currentUserId as signedInUserId } from '$lib/stores/userState.svelte';
 // The notepad envelope is the same on both sides (AES-256-GCM under a hex key
 // held by its owner), so the association vault's implementation is reused rather
 // than copied - one envelope, one place to get right.
-import { encryptVaultNote, decryptVaultNote } from '$lib/associations/vaultCrypto';
 
 export {
   currentUserId,
@@ -98,6 +98,9 @@ export function saveUserLocally(user: { id: string; displayName?: string; admin?
     forgetReaderCaches();
     // The previous account's community list is not drawn under this one's name (F1).
     clearWorkspaceSnapshots();
+    // Nor are its notification settings left on the device (`notificationPreferences`); the new
+    // account's own copy, if it signed in here before, is the one kept.
+    eraseNotificationPreferenceCopies(user.id);
     // Nor is any stored feed page written before the switch (`$lib/posts/feedStoreEpoch`).
     forgetStoredFeeds('change of account');
     // Nor the names the previous account's device had resolved (`peerNameDirectory.ts`).
@@ -122,6 +125,9 @@ export function clearUserLocally(): void {
   // device key, which costs a PIN to rebuild, while this list costs nothing but the first listing
   // after the next sign-in - a moment that needs the network anyway (wiki: community-open-budget).
   clearWorkspaceSnapshots();
+  // And the device copies of the notification settings, every account's - by prefix, so a sign-out
+  // the store never saw bound (during a sign-in, behind the PIN gate) still erases them.
+  eraseNotificationPreferenceCopies();
   // The stored feed pages end with it, by the same rule and in the same call: their epoch goes now,
   // their sealed bytes at the next read or write of the account's store (`feedStoreEpoch.ts`).
   forgetStoredFeeds('sign-out');
@@ -466,66 +472,6 @@ export async function updateMyProfile(data: {
   invalidateMyProfile(profile);
   noteReaderSpaces(profile);
   return profile;
-}
-
-/** Fetches the caller's private personal notepad (markdown). Returns "" when unset. */
-/**
- * Fetches the caller's notepad key, generated server-side on first use. Cached
- * for the session: it is stable, and every save would otherwise pay a round trip.
- */
-let notesKeyPromise: Promise<string> | null = null;
-
-async function getMyNotesKey(): Promise<string> {
-  if (!notesKeyPromise) {
-    notesKeyPromise = (async () => {
-      const res = await apiFetch(`${coreUrl()}/api/users/me/notes-key`);
-      if (!res.ok) throw new Error(`Failed to fetch notes key (${res.status})`);
-      const data = (await res.json()) as { key: string };
-      if (!data.key) throw new Error('Notes key is empty');
-      return data.key;
-    })().catch((err) => {
-      // Never cache a failure: the next attempt must be able to succeed.
-      notesKeyPromise = null;
-      throw err;
-    });
-  }
-  return notesKeyPromise;
-}
-
-/**
- * Loads and decrypts the caller's personal notepad.
- *
- * A note written before the notepad was encrypted comes back as `legacyNotes`;
- * it is re-saved encrypted straight away, which is what clears the plaintext
- * column server-side. That one-shot conversion is why the previous format still
- * has a reader here.
- */
-export async function fetchMyNotes(): Promise<string> {
-  const res = await apiFetch(`${coreUrl()}/api/users/me/notes`);
-  if (!res.ok) throw new Error(`Failed to fetch notes (${res.status})`);
-  const data = (await res.json()) as { ciphertext?: string; legacyNotes?: string };
-
-  if (data.ciphertext) {
-    return decryptVaultNote(await getMyNotesKey(), data.ciphertext);
-  }
-
-  const legacy = data.legacyNotes ?? '';
-  if (legacy) {
-    console.log('[notes] converting a plaintext notepad to its encrypted form');
-    await saveMyNotes(legacy);
-  }
-  return legacy;
-}
-
-/** Encrypts and persists the caller's private personal notepad. */
-export async function saveMyNotes(notes: string): Promise<void> {
-  const ciphertext = notes ? await encryptVaultNote(await getMyNotesKey(), notes) : '';
-  const res = await apiFetch(`${coreUrl()}/api/users/me/notes`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ciphertext }),
-  });
-  if (!res.ok) throw new Error(`Failed to save notes (${res.status})`);
 }
 
 /**

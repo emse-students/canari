@@ -38,6 +38,7 @@
 ### Backend services
 
 - [chat-gateway](services/chat-gateway.md) — Rust/Axum WebSocket gateway, Redis pub/sub
+- [Mail client transport, as built (lot 1)](mail-client-transport.md) - the pipe to the school mailbox: rustls in WASM, the blind relay on chat-gateway (one upstream, eligible accounts only, off by default), the native Tauri socket, HTTP/1.1 and Zimbra JSON SOAP on bytes
 - [Usage dashboard](usage-dashboard.md) - who uses Canari, anonymously: distinct people per day, week and month by platform category and version (HyperLogLogs, no id stored), the week-by-hour map, the daily activity totals, and where each is counted
 - [call-service](services/call-service.md) — Rust/Axum WebRTC SFU, Cloudflare TURN
 - [chat-delivery-service](services/chat-delivery.md) — NestJS MLS API, message queue, sync engine, push
@@ -52,6 +53,7 @@
 - [Account erasure](account-erasure.md) — `DELETE /users/me` as a durable, retried, journalled queue; every service's delete set asserted against its schema; what is NOT covered
 - [Moderation authority](moderation-authority.md) — the ONE grid of who may do what to whom: every role, every content kind, the owner's target of 2026-11-15 and the gaps with their work packages
 - [Reporting and blocking](moderation-and-blocking.md) — the one report store, and what a block does and does not close
+- [The mail client](mail-client.md) — the school mailbox (RENATER Partage) inside Canari: TLS in the client, a blind relay for the web, the twelve decisions and the measurements (2026-11-27)
 - [Read receipt privacy](read-receipt-privacy.md) — every path that can move a salon's "Lu par", its evidence, and the closed chantier (2026-10-14)
 
 ### Frontend
@@ -121,7 +123,7 @@
 - [MiConnect sign-in paths](infrastructure/miconnect-sign-in-paths.md) - every way into MiConnect (CAS, Alumni, the routing page, the link step, Settings) on one diagram, what each asks before and after the 2026-11-25 fix, why each change is safe, and what remains
 - [Identity sources](infrastructure/identity-sources.md) — what the CAS (OIDC) and the Alumni SSO (SAML) send, measured, what MiConnect keeps, and the claims applications receive
 - [CAS callback without state](infrastructure/cas-callback-state.md) — school CAS sign-ins that return with no code: pinned cookie, setting, measurements
-- [Mino access](infrastructure/mino-access.md) — Wiki.js and Omeka permissions driven by Authentik groups, the three archive levels
+- [Mino access](infrastructure/mino-access.md) — who may enter Wiki.js (the D43 gate since 2026-11-27) and its permissions, driven by Authentik groups; Archives MINO (Omeka) retired, and the removal order
 - [MiConnect profiles and access](profiles-and-access.md) — the reform decided 2026-09-29: affiliations, spaces, who reaches which app, and the production state it was measured against
 - [What Canari serves without an account](anonymous-surface.md) — the owner's rule of 2026-11-02 (the public showcase is the ceiling) and every anonymous route, page head and sitemap entry with its verdict: closed, stripped or kept, and why
 - [Spaces, audiences and dependencies (proposal)](spaces-and-audiences-reform.md) — PROPOSAL 2026-11-02, for the owner to decide: audience and dependencies as two independent axes with two admin panels, a two-level dependency (an association or list under at most one BDE) and one governor per space, institution-only item narrowing, events and partnerships validated per governor slice, associations vs lists vs institutions compared, the work packages and the owner's open questions

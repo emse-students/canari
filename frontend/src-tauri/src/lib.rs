@@ -46,6 +46,9 @@ use crate::commands::conversation_nicknames::{
 use crate::commands::cookies::flush_webview_cookies;
 use crate::commands::display_names::store_display_names;
 use crate::commands::handoff::{advance_share_epoch, read_and_clear_pending_share};
+use crate::commands::mail_socket::{
+    mail_socket_close, mail_socket_close_all, mail_socket_open, mail_socket_write,
+};
 use crate::commands::mls::{
     actualiser_cle_keystore_avec_devicekey, ajouter_membres_bulk, annuler_commit, cle_feuille,
     cles_signature_epinglees, confirmer_commit, confirmer_commit_welcome_du,
@@ -537,6 +540,47 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
     });
     env.new_string(&claimed)
         .unwrap_or_else(|_| env.new_string(r#"{"claimed":[],"held":0}"#).unwrap())
+}
+
+/// The title of a push for an UNNAMED group, from its members' first names as the app draws it
+/// (`mobile::unnamed_group_label`): `dataDir` holds `display_names.json` and
+/// `conversation_nicknames.json`, `membersJson` is the decrypt answer's `treeMembers` array,
+/// `locale` the tag in `push_context.json`. Answers `{"label": ...}` or `{"label": null, "reason":
+/// ...}`. JNI mirror of the iOS `canari_native_unnamed_group_title`.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeUnnamedGroupTitle<
+    'a,
+>(
+    mut env: jni::JNIEnv<'a>,
+    _service: jni::objects::JObject<'a>,
+    data_dir: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+    group_id: jni::objects::JString<'a>,
+    members_json: jni::objects::JString<'a>,
+    locale: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
+    let unreadable = r#"{"label":null,"reason":"jni-arguments"}"#;
+    let answer = (|| -> Option<String> {
+        let dir: String = env.get_string(&data_dir).ok()?.into();
+        let user: String = env.get_string(&user_id).ok()?.into();
+        let group: String = env.get_string(&group_id).ok()?.into();
+        let members: String = env.get_string(&members_json).ok()?.into();
+        let tag: String = env.get_string(&locale).ok()?.into();
+        Some(
+            mobile::unnamed_group_label::unnamed_group_title_from_json(
+                std::path::Path::new(&dir),
+                &user,
+                &group,
+                &members,
+                &tag,
+            )
+            .to_string(),
+        )
+    })()
+    .unwrap_or_else(|| unreadable.to_string());
+    env.new_string(&answer)
+        .unwrap_or_else(|_| env.new_string(unreadable).unwrap())
 }
 
 /// Opens a salon push against the seed mirror under `dataDir` - every v1 and v2 rule, in the one
@@ -1068,29 +1112,18 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeProce
     device_id: jni::objects::JString,
     welcome_b64: jni::objects::JString,
     ratchet_tree_b64: jni::objects::JString,
-) -> jni::sys::jboolean {
-    let result = (|| -> Result<(), String> {
-        let files_dir_str: String = env
-            .get_string(&files_dir)
-            .map_err(|e| e.to_string())?
-            .into();
-        let state_vec = env
-            .convert_byte_array(&state_bytes)
-            .map_err(|e| e.to_string())?;
-        let key_b64_str: String = env.get_string(&key_b64).map_err(|e| e.to_string())?.into();
-        let user_id_str: String = env.get_string(&user_id).map_err(|e| e.to_string())?.into();
-        let device_id_str: String = env
-            .get_string(&device_id)
-            .map_err(|e| e.to_string())?
-            .into();
-        let welcome_b64_str: String = env
-            .get_string(&welcome_b64)
-            .map_err(|e| e.to_string())?
-            .into();
-        let rt_b64_str: String = env
-            .get_string(&ratchet_tree_b64)
-            .map_err(|e| e.to_string())?
-            .into();
+) -> jni::sys::jstring {
+    use mobile::background::BackgroundJoinError::Jni;
+    // A marshalling fault is thrown as `Jni`: nothing the Welcome says can be judged (NOT_YET).
+    let result = (|| -> Result<(), mobile::background::BackgroundJoinError> {
+        let jni = |e: jni::errors::Error| Jni(e.to_string());
+        let files_dir_str: String = env.get_string(&files_dir).map_err(jni)?.into();
+        let state_vec = env.convert_byte_array(&state_bytes).map_err(jni)?;
+        let key_b64_str: String = env.get_string(&key_b64).map_err(jni)?.into();
+        let user_id_str: String = env.get_string(&user_id).map_err(jni)?.into();
+        let device_id_str: String = env.get_string(&device_id).map_err(jni)?.into();
+        let welcome_b64_str: String = env.get_string(&welcome_b64).map_err(jni)?.into();
+        let rt_b64_str: String = env.get_string(&ratchet_tree_b64).map_err(jni)?.into();
 
         mobile::background::process_welcome_background_with_key(
             std::path::Path::new(&files_dir_str),
@@ -1103,11 +1136,22 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeProce
         )
     })();
 
-    match result {
-        Ok(()) => 1,
+    // The answer is the token `joined`, or `failed:<cause>:<prospect>`: the Kotlin log carries the
+    // typed cause, which this Rust line (lost in a killed app, no logger yet) could not.
+    let token = match result {
+        Ok(()) => mobile::background::JOINED_TOKEN.to_string(),
         Err(e) => {
-            log::error!("[BG_JOIN] nativeProcessWelcomeBackground failed: {e}");
-            0
+            e.log("nativeProcessWelcomeBackground");
+            e.token()
+        }
+    };
+    // A string that cannot be built is logged and answered null (read as unreadable by Kotlin): an
+    // `unwrap` here would panic across the FFI boundary.
+    match env.new_string(token) {
+        Ok(s) => s.into_raw(),
+        Err(e) => {
+            log::error!("[BG_JOIN] nativeProcessWelcomeBackground: answer string not built: {e}");
+            std::ptr::null_mut()
         }
     }
 }
@@ -1607,6 +1651,7 @@ pub fn run() {
             mls_manager: Arc::new(Mutex::new(None)),
             device_key: Arc::new(Mutex::new(None)),
         })
+        .manage(Arc::new(commands::mail_socket::MailSockets::default()))
         .setup(move |app| {
             let data_dir = app.path().app_data_dir().map_err(|e| format!("{e}"))?;
             log::info!("[Path] app_data_dir = {}", data_dir.display());
@@ -1961,6 +2006,15 @@ pub fn run() {
             flush_webview_cookies,
             take_picked_file,
             discard_picked_file,
+            mail_socket_open,
+            mail_socket_write,
+            mail_socket_close,
+            mail_socket_close_all,
+            commands::mail_watch::mail_watch_flag,
+            commands::mail_watch::mail_watch_cursor_read,
+            commands::mail_watch::mail_watch_cursor_write,
+            commands::mail_watch::mail_watch_forget,
+            commands::mail_watch::mail_watch_vault_erase,
             notify_native_message,
             record_read_elsewhere,
             cancel_conversation_notifications,

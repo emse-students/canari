@@ -46,6 +46,7 @@ import { frameFingerprint, hasFrameBeenProcessed, noteFrameProcessed } from '../
 import {
   answerAfterMailboxDrained,
   isReconcileRaised,
+  noteOwnDeviceLive,
   raiseReconcile,
 } from '$lib/utils/chat/historyReconcile';
 import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
@@ -68,6 +69,7 @@ import { receiveSkipBudgetFromServer } from '../receiveCheckpointSkip';
 import { installMlsStatePersisterLifecycle } from '../mlsStatePersisterLifecycle';
 import { registerMlsStatePersister } from '../mlsStatePersisterRegistry';
 import { applyReactionFrame } from './reactionFrame';
+import { createCatchupWrites } from './catchupWrites';
 import { isLiveDelivery } from '$lib/utils/chat/reactionNotification';
 import type { MessageHandlerDeps } from './deps';
 import {
@@ -186,7 +188,21 @@ function forgetLegacyAdmissionFreeze(log: (msg: string) => void): void {
   }
 }
 
-export function setupMessageHandler(deps: MessageHandlerDeps): void {
+export function setupMessageHandler(handlerDeps: MessageHandlerDeps): void {
+  // THE CATCH-UP'S BATCHED STORE WRITES (`catchupWrites.ts`): registered here, BEFORE the UI render
+  // buffer's observer (sessionAuth), so on a close and on a hold they land first. One handed in
+  // (a test) is registered all the same, never replaced.
+  const catchupWrites =
+    handlerDeps.catchupWrites ??
+    createCatchupWrites({
+      storage: handlerDeps.storage,
+      deviceKey: handlerDeps.deviceKey,
+      conversations: handlerDeps.conversations,
+      saveConversation: handlerDeps.saveConversation,
+      log: handlerDeps.log,
+    });
+  const deps: MessageHandlerDeps = { ...handlerDeps, catchupWrites };
+  deps.mlsService.addBulkIngestObserver(catchupWrites);
   // No `userId` here any more: its only consumer at this scope was the state persister's config, and
   // the platform now owns where a checkpoint lands (`IMlsService.persistCheckpoint`). The handlers
   // further down re-destructure their own from `deps`.
@@ -1201,6 +1217,9 @@ interface KnownGroupArgs {
 export const SYSTEM_EVENTS_OWING_THEIR_ROW: ReadonlySet<string> = new Set([
   'edit_message',
   'delete_message',
+  // The legacy reaction removal: `applyReactionFrame` awaits the store (a point read, a merge, the
+  // pending-mutation park) and nothing else, so a checkpoint must not land inside it.
+  'remove_reaction',
 ]);
 
 /**
@@ -1492,7 +1511,12 @@ async function handleKnownGroup({
     // now, and the author's own digest supersedes the entry rather than spending it (see
     // `historyOverheardPull`). Silent when nothing is owed - which is nearly every frame.
     const liveAuthor = liveProofOfAuthor(sender, deliveryMeta, msg.system?.event);
-    if (liveAuthor) retryPullsOwedTo(liveAuthor, deps);
+    if (liveAuthor) {
+      retryPullsOwedTo(liveAuthor, deps);
+      // The same proof wakes a history reconciliation waiting on this device when it is one of OUR
+      // OWN other devices, which presence cannot report (`noteOwnDeviceLive`).
+      noteOwnDeviceLive(liveAuthor);
+    }
 
     // THE AUTHOR'S SIGNATURE, KEPT WITH WHAT IT PROVES - and only on mls-core's `verified`, which
     // checked it against this frame's MLS sender. A history bundle this device writes later can then
@@ -1539,15 +1563,19 @@ async function handleKnownGroup({
               conversations,
               messageReactions,
               log,
+              catchupWrites: deps.catchupWrites,
             },
             convoKey,
             sender,
             msg.reaction,
             authorship,
-            deliveryMeta?.queuedCreatedAt
+            deliveryMeta?.queuedCreatedAt,
+            deliveryMeta?.queuedMessageId
           );
         } finally {
-          // A reaction is what this frame leaves on disk: stored (or kept pending) by now.
+          // A reaction is what this frame owes the disk: stored, kept pending, or - inside a catch-up
+          // window - held by the catch-up ledger, which every checkpoint's hold writes first (and
+          // refuses the checkpoint when it cannot), so the row is covered either way.
           settleRow();
         }
         // The frame trigger of a reaction notification: the decision is the caller's

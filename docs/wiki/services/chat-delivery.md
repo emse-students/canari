@@ -2371,7 +2371,7 @@ spare it one word.
   FCM token was unchanged - and `changeLocale` reloads the document while `sessionStorage` survives a
   reload, so the one registration that exists to record a language change is exactly the one that
   would have been skipped. The stored value is now `<token>|<locale>`: a skip key, not a token, and
-  `stopPushService` reads it for presence only. Adding a second discriminator means re-visiting every
+  the sign-out's native end reads it for presence only. Adding a second discriminator means re-visiting every
   predicate that tested the first.
 - **The inline-ciphertext budget is one number for devices that may read different languages.** It is
   computed once per message, the ciphertext it admits is chosen once, and only then is the payload
@@ -2975,20 +2975,48 @@ parity row.
 
 One rule, decided on 2026-08-17: **an image is public and needs no key, a metadata read does.**
 
-`fetchMiGalleryPreview` calls `/api/albums/:id/info` with `MIGALLERY_API_KEY`, because that
-endpoint stays gated for private albums - it is the only credentialed call to MiGallery in this
-service. Cover images are not: MiGallery serves `/cover` (square) and `/og-cover` (wide) publicly
-for every visibility, since an external site embeds one from an `<img>` tag, which carries no key.
-They go through the ordinary `/api/mls/link-preview/image` proxy like any other preview image -
-which is also the only path with the SSRF guard and the content-type check.
+`fetchMiGalleryPreview` calls MiGallery's `GET /api/albums/:id/preview` with `MIGALLERY_API_KEY` (a
+READ-scoped key) - the only credentialed call to MiGallery in this service. That route answers the four
+fields a card needs (name, date, location, visibility) for EVERY visibility, private included, and never
+an album's grant lists. Cover images are not credentialed: MiGallery serves `/cover` (square) and
+`/og-cover` (wide) publicly for every visibility, since an external site embeds one from an `<img>` tag,
+which carries no key. They go through the ordinary `/api/mls/link-preview/image` proxy like any other
+preview image - which is also the only path with the SSRF guard and the content-type check.
 
-**Which cover a card draws (2026-11-26).** The tile takes the square (400x400, built from the URL alone).
-The hero banner, about 640 CSS px wide, takes the wide one (1200x630) from the payload's `image`: it used to
-stretch the square about three times, which is what made the card look pixelated. `/info` states the album's
-visibility, and `galleryWideCoverFor` returns `''` for a private album (or an unstated one), so a private
-album's card keeps exactly the square it always had; the client proves the wide cover decodes before drawing it
-and falls back to the square otherwise. MiGallery's own `og:image` is already the same 1200x630 WebP, declared
-with its width and height, so nothing was lost on that side.
+**Why not `/info` (2026-11-27).** It used to read `/api/albums/:id/info`. MiGallery v2.23.1 (2026-11-12)
+made that route the staff's because it also returns the grant lists, so the read key got
+`403 Write or Admin scope required`, the function returned `null` WITHOUT A LOG LINE, and every album link
+fell to the HTML of a page that sends an anonymous reader to sign in: the generic MiGallery card, for
+every album, for two weeks, until the owner saw it (*"la dernière mise à jour de MiGallery a supprimé les
+aperçus ! Il faut que les albums privés puissent aussi afficher leurs aperçus"*). Reading the page is still
+what happens when MiGallery does not give the card - it is a FALLBACK, so every branch reaching it now
+accuses, at a level and with the status:
+
+| MiGallery answered | Logged |
+| --- | --- |
+| `401`/`403` | ERROR, `refused the album preview (<status>): MIGALLERY_API_KEY must hold the read scope` |
+| `404` carrying `code: album_not_found` | WARN, `MiGallery knows no such album` - never the id: for an unlisted album the id IS the link |
+| `404` without that code | WARN, `MiGallery has no preview route yet` - a MiGallery older than the route (it 404s the ROUTE, not the album; the code is the discriminator, never the message) |
+| any other status, a body with no name, or nothing at all | WARN, with the status or the transport cause |
+| no `MIGALLERY_API_KEY` in the environment | WARN, once per process |
+
+**Which cover a card draws (2026-11-26, widened 2026-11-27).** The tile takes the square (400x400, built from
+the URL alone). The hero banner, about 640 CSS px wide, takes the wide one (1200x630) from the payload's
+`image`: it used to stretch the square about three times, which is what made the card look pixelated.
+`galleryWideCoverFor` returned `''` for a private album until 2026-11-27, to keep its reach unchanged - but
+both covers were ALREADY public for every album at MiGallery, so it protected nothing and left exactly the
+cards the owner asked for pixelated. It now names the wide cover for every album. The client still proves
+the wide cover decodes before drawing it and falls back to the square otherwise (a payload read from the
+page may carry none). MiGallery's own `og:image` stays off for a private album - that one is read by any
+crawler the link reaches, which is MiGallery's decision ([its seo page](https://github.com/emse-students/MiGallery/blob/main/docs/wiki/seo.md)).
+
+**After a deploy that fixes a card.** The preview cache is per process (`TtlCache`, 6 h), so the
+container a deploy recreates starts empty: no stale card is served by the server. The reader's own
+HTTP cache keeps an answer it already holds for at most `max-age` = 6 h - the endpoint cannot recall it,
+and a cache-busting parameter would reach the native apps only with a store update, later than the 6 h
+expire. Deploying MiGallery's route BEFORE this service means no degraded card is produced at all; the
+other order logs `no preview route yet` per album, and the page-read card it then caches lasts up to
+12 h past MiGallery's deploy (6 h here, then up to 6 h more in a browser that read it last).
 
 A second, key-carrying `/api/mls/gallery-cover/:albumId` proxy existed until then, from when covers
 were gated. Deleting it is what makes the rule true rather than aspirational: with two doors to one
@@ -3077,8 +3105,10 @@ that actually fired (`ConnectTimeoutError ... timeout: 10000ms`). A stated budge
 that fires is a comment, not a rule. `fetchYouTubeOEmbed` was outside both - no signal reached it at
 all, on the FIRST outbound request the preview path makes - and it now takes the same signal.
 
-The endpoint answers cached entries with a matching `Cache-Control: public, max-age=`, which is the
-only way to stop the browser asking at all. Before this, every render of every message re-downloaded
+The endpoint answers cached entries with a matching `Cache-Control: private, max-age=`, which is the
+only way to stop the browser asking at all. PRIVATE since 2026-11-27, public before: the request is
+authenticated and a MiGallery card names a private album's title and place, so only the reader's own
+browser may keep it, never a shared cache on the way. Before this, every render of every message re-downloaded
 the remote page: a conversation scrolled back through hammered a site that never agreed to any of
 it, and each of those requests announced that somebody was reading.
 
@@ -3483,6 +3513,51 @@ The three decisions are asserted against ONE contract, `libs/contracts/mention-d
 `canari_NSETests/MentionDecisionContractTests.swift` (iOS - written, NOT compiled and not wired to a
 target yet: there is no Xcode on the workstation that wrote it).
 
+**What a decision reads before the server has answered (2026-11-27).** Read on the iPhone 12
+(`1.8.3-alpha.1`): the server sent the frames of a group at `none` silent (`[PUSH_SEND] level=none
+... sent silent`), iOS woke the terminated app in the background for that silent push, the app
+pulled and decrypted the frame and `notifyInbound` raised it 140 ms BEFORE the sign-in
+`GET /mls/notification-preferences` answered - under the all-on default. "Aucune" rang. Decided
+with the fix (coordinator's review of #4207):
+
+- **The device keeps the last answered set, per account** (`ACCOUNT_KEY.notificationPreferences`,
+  in the read's wire shape and validated by the same parser, `preferencesSnapshot.ts`), written at
+  each answer and each successful save of the session that is still signed in. EVERY sign-out erases
+  every account's copy BY PREFIX (`eraseNotificationPreferenceCopies` in `clearUserLocally`), so a
+  sign-out during a sign-in, or behind the PIN gate after a cold start, where nothing was bound,
+  still leaves none; a change of account (`saveUserLocally`) erases all but the new account's. Every
+  branch of `endSessionImpl` also unbinds the store. The sign-in applies the copy
+  (`notificationPreferences.bind`, before the first frame can be handled) - `source` is `answered`,
+  `persisted` or `default`, and only an account with no copy is ever decided on the default, said
+  at WARN.
+- **A frame decision waits for the answer, not for the network.** `settingsReadyFor` (one rule for
+  messages and reactions) decides at once on an answered set; otherwise it parks behind
+  `notificationPreferences.answered()` - one shared read, the sign-in one when it is in flight - and
+  re-enters. The answer is TYPED where it is known: `answered`, `unanswered` (then the copy or the
+  default decides, and the line says which), or `superseded`.
+- **Superseded means another account's set, or none.** A parked decision is keyed on the ACCOUNT it
+  was parked under: another account signed in, or none, and it is DROPPED with one line naming the
+  sign-out, never taken on the next account's settings (charter principle 1). The same account
+  signed out and in again is still the frame's recipient: it is answered by the new session's read.
+  With no account bound nothing is read at all (`load` and `answered` refuse at once). A salon frame
+  waits twice (the sign-in set, then the salon's own level) and captures the account BEFORE the
+  second read; a salon read SUPERSEDED by a sign-in or sign-out (`loadChannelLevel` resolves
+  `superseded`, never a bare false) re-enters the frame as it first came, so the same account reads
+  the level again under its new session instead of raising as "all". A revoked-device wipe unbinds
+  the store too, and every sign-in starts with no salon level cached. Separately, every sign-in (`bind`) and sign-out (`reset`) moves the store's
+  GENERATION, and a read (the sign-in set, a salon level) or a save answering under an older one
+  writes nothing - not into the set, not into a copy, and a refused save reverts nothing of the
+  next session's.
+- **A failed read is latched.** No new read per frame: the next one waits for connectivity to return
+  (`connectivity.onReconnect`), the app coming back on screen (`onAppScreenChange` - an HTTP 5xx is
+  an answer, not a disconnection, so connectivity alone would hold it until the next sign-in), the
+  next sign-in, or an explicit load (the settings screen). Events, never a clock. An OFFLINE session
+  starts no read at all until `promoteOfflineSession` loads.
+- **A call ring never waits on the network.** `CallService`'s in-app ring and the call record of
+  `handleCallSignalForChat` read the set in memory synchronously - the answer, else the copy, else
+  the default, which rings: a missed call is worse than an unwanted ring, and the two reads stay one
+  predicate.
+
 **When this device's copy of the levels refreshes, and why that is enough.** The store is read at
 sign-in, at every visit to the notification settings, and at every opening of a conversation's
 panel (a salon's: its settings panel, which also writes the cache on save). No socket event announces a level changed on ANOTHER device, so until one of those three, a
@@ -3556,6 +3631,8 @@ nobody for it - the same as it never rang for the typed word. It is text, never 
 |---|---|---|---|
 | Private conversation (MLS group or DM) | every member - everyone in a group is equal | nobody needs to: there is no role to check | the device reads the decrypted text: a picked `@tous` (`@[everyone]`) counts as a mention of the reader (`mentionsUser(..., 'honoured')`, `NotificationLevelGate.EVERYONE`, `everyoneMention`) |
 | Community salon | holders of the moderation grant (`channel.moderate`: admins and moderators by default) | **the server**, `ChannelService.sendMessage` (`vouchedEveryoneMention`) | the server says so: the row's `metadata.mentionsEveryone`, the live frame's `mentionsEveryone`, and the push's per-recipient `mentioned` |
+
+**The bubble follows the same word (2026-11-27).** The salon history row (`listMessages`) carries `mentionsEveryone`, the decode keeps it as `ChatMessage.everyoneVouched`, and `ChatMessageGroups` hands each bubble `everyoneHonoured` (`everyoneMentionOf`): an unvouched `@tous` is drawn as the plain word, never as the accent chip.
 
 A private conversation needs no authority, so a device decides from the plaintext alone, exactly as
 it does for `@[<own id>]`. A SALON is different, and that is what makes this sound: a salon message

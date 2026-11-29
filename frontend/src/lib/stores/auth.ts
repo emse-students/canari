@@ -35,6 +35,7 @@ import {
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { discardSharedOut } from '$lib/sharing/shareOutCleanup';
 import { eraseAccountShortcuts } from '$lib/sharing/shareTargetsNative';
+import { endMailOnSignOut } from '$lib/mail/mailSignOut';
 import { eraseFormDraftCopies } from '$lib/forms/draftCopies';
 import { eraseIncomingShare } from '$lib/mobile/incomingShareSignOut';
 import { endPushRegistration } from '$lib/services/PushNotificationService';
@@ -54,6 +55,7 @@ import {
   isTransportFailure,
   RefreshFailedError,
   TransientAnswerError,
+  isTransientAnswer,
   TransportFailureError,
 } from '$lib/utils/transportFailure';
 import { DEADLINE_MS, RequestDeadlineError } from '$lib/utils/requestDeadline';
@@ -63,6 +65,7 @@ import { onAppForegroundChange } from '$lib/utils/appForeground';
 import { readApiJson, refusalOrigin, responseOrigin } from '$lib/utils/apiJson';
 import { revokedDeviceOfRefusal, type RevokedDeviceIdentity } from '$lib/utils/refusalCodes';
 import { setAvatarToken } from '$lib/utils/avatarUrl';
+import { mailClassOf } from '$lib/mail/eligibility';
 import type { TokenVerdict } from '$lib/utils/tokenVerdict';
 import {
   REFRESH_HEADER,
@@ -94,6 +97,8 @@ const OIDC_VERIFIER_KEY = 'canari_oidc_verifier';
 const OIDC_CHALLENGED_KEY = 'canari_oidc_challenged';
 /** MiConnect's id_token for the session this device signed in with - see {@link leaveSignedOut}. */
 const OIDC_ID_TOKEN_KEY = 'canari_oidc_id_token';
+/** The account's SCHOOL address, for the mail sign-in's prefill - see {@link schoolMailAddress}. */
+const SCHOOL_MAIL_KEY = 'canari_school_mail';
 const OIDC_STORE_FILE = 'oidc-state.json';
 
 /**
@@ -418,28 +423,8 @@ export function revokedDeviceOfEndedSession(): RevokedDeviceIdentity | null {
   return _sessionEndedByDeviceRevocation;
 }
 
-/**
- * Latched when the server ANSWERED 204 to this account's deletion: the account is gone, so the
- * sign-out that follows can only have its bearer refused, whatever state the device's push-token row
- * is in (chat-delivery's erasure job, queued with the 204, deletes it). Read by {@link isAccountErasedOnServer} to SKIP the push deregistration - the fact is
- * carried from where it is known (the deletion's answer) to where the decision is made, instead of
- * sending a call certain to earn a 401 and reading the refusal. In memory only, cleared with the
- * credential verdicts when a new credential arrives.
- */
-let _accountErasedOnServer = false;
-
-/** Records that the server erased the signed-in account; see {@link isAccountErasedOnServer}. */
-export function noteAccountErasedOnServer(): void {
-  _accountErasedOnServer = true;
-}
-
-/** True once the server answered this account's deletion and no new credential has arrived. */
-export function isAccountErasedOnServer(): boolean {
-  return _accountErasedOnServer;
-}
-
 /** The app's reaction to a sign-out, registered by the app shell; see {@link setSignOutHandler}. */
-let _signOutHandler: (() => void | Promise<void>) | null = null;
+let _signOutHandler: (() => void) | null = null;
 
 /**
  * Registers what the app must stop when the session is ended on purpose - the live chat session.
@@ -453,15 +438,15 @@ let _signOutHandler: (() => void | Promise<void>) | null = null;
  * sign-in was never unlocked ("Connexion en cours..." for 4 minutes). Announced from here because
  * this is the one function every sign-out already calls, so no exit can forget it.
  *
- * Called FIRST in {@link clearAuth}, synchronously, while the access token still exists: the
- * teardown deregisters a live session's push token with it. The DEVICE's half of ending the push
- * registration is not the handler's - `clearAuth` runs it itself, so it holds with no handler.
- *
- * It may return a promise (the server's push deregistration, which must answer while the credential
- * is still valid): `clearAuth` awaits it AFTER the local identity is dropped and BEFORE the
- * revocation, so the deregistration is never refused for a session it raced.
+ * Called FIRST in {@link clearAuth}, synchronously, before the local identity is dropped. It sends
+ * NOTHING to the server: THE SERVER ENDS THE DEVICE'S PUSH ROWS ITSELF when the revocation deletes
+ * the session (`SessionPushEndService`, a durable outbox written in the same transaction), so a
+ * client-side deregistration was a second owner of the same fact - and it earned `HTTP 401` at
+ * every sign-out past the first access token's 15 minutes, because it carried the token the session
+ * was opened with (iPhone 12, `1.8.4-alpha.1`). The DEVICE's half of ending the push registration is
+ * not the handler's either - `clearAuth` runs it itself, so it holds with no handler.
  */
-export function setSignOutHandler(fn: (() => void | Promise<void>) | null): void {
+export function setSignOutHandler(fn: (() => void) | null): void {
   _signOutHandler = fn;
 }
 
@@ -469,7 +454,6 @@ export function setSignOutHandler(fn: (() => void | Promise<void>) | null): void
 function noteRefreshCredentialAlive(): void {
   _refreshCredentialProvenDead = false;
   _sessionEndedByDeviceRevocation = null;
-  _accountErasedOnServer = false;
   _sessionExpiredNotified = false;
   _sessionExpiredTarget = null;
 }
@@ -634,7 +618,9 @@ export async function startOidcLogin(
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: 'openid profile promo name formation',
+    // `school_mail`: the school address, for CAS accounts only (mail-client-transport.md#eligibility).
+    // A MiConnect whose blueprint does not define the scope yet ignores it, and sends no claim.
+    scope: 'openid profile promo name formation school_mail',
     state,
   });
   if (pkce) {
@@ -854,6 +840,11 @@ export interface SignedInSession {
   avatar_token?: string;
   /** MiConnect's id_token, kept for ONE use: the `id_token_hint` of the sign-out. */
   id_token?: string;
+  /**
+   * The account's school address (MiConnect claim `school_mail`), handed to this device ONCE and
+   * stored nowhere on the server, which keeps only its class - see {@link schoolMailAddress}.
+   */
+  school_mail?: string;
   user: {
     id: string;
     email: string;
@@ -918,12 +909,70 @@ async function adoptSignedInSession(
   markRestoreAttempted();
   if (via === 'miconnect') {
     await rememberMiconnectIdToken(data.id_token);
+    await rememberSchoolMail(data.school_mail);
   } else {
     await removeOidcEntry(OIDC_ID_TOKEN_KEY);
+    await removeOidcEntry(SCHOOL_MAIL_KEY);
     alog(
-      'restored session: no MiConnect id_token, by construction - the sign-out will not end one'
+      'restored session: no MiConnect id_token nor school address, by construction - the sign-out will not end MiConnect, and the mail sign-in will not be prefilled'
     );
   }
+}
+
+/**
+ * Keeps the school address this sign-in carried, or forgets the previous one when it carried none.
+ *
+ * ABSENT IS AN ANSWER, NOT A FAULT: an Alumni-created account, an address off the school domains,
+ * and - until the stable that applies the blueprint - every account, since MiConnect does not emit
+ * the claim yet (the expected rollout state, docs/wiki/mail-client-transport.md#eligibility). The
+ * line names the class, never the address.
+ */
+async function rememberSchoolMail(address: string | undefined): Promise<void> {
+  const mailClass = mailClassOf(address);
+  if (address && mailClass) {
+    await setOidcEntry(SCHOOL_MAIL_KEY, address.trim().toLowerCase());
+    alog(`login: school address kept for the mail sign-in (class ${mailClass})`);
+    return;
+  }
+  await removeOidcEntry(SCHOOL_MAIL_KEY);
+  if (address) {
+    // core-service validates the claim against the same contract: reaching this is a server that
+    // disagrees with the client about the school domains.
+    awarn('login: school_mail is not on a school domain - not kept, mail not offered');
+  } else {
+    alog('login: no school address in this sign-in - mail not offered');
+  }
+}
+
+/**
+ * Re-runs the MiConnect sign-in to fetch the school address and refresh the mail class - the
+ * "Activer le mail" button lot 3 shows when {@link schoolMailAddress} is `null` (lead's decision,
+ * 2026-11-27, docs/wiki/mail-client-transport.md#eligibility).
+ *
+ * WHY A SIGN-IN. The class is written only by a MiConnect sign-in GRANTED `school_mail`, and an
+ * account signed in before the client asked for that scope, or before MiConnect's blueprint emitted
+ * it, has none yet. MiConnect's session is usually still alive, so this is one tap: authorize answers
+ * at once, and the callback (`handleOidcCallback` -> `adoptSignedInSession`) stores the class on the
+ * server and the address on this device, then returns to `returnTo`. It is the ordinary sign-in
+ * entry point, {@link startOidcLogin}, and nothing else: one path writes the class.
+ * @public called by the mail tab's activation button (lot 3)
+ */
+export function startSchoolMailActivation(returnTo: string): Promise<OidcLoginStart> {
+  alog(`mail activation: re-running the MiConnect sign-in (return ${returnTo})`);
+  return startOidcLogin(returnTo);
+}
+
+/**
+ * The signed-in account's SCHOOL address on this device, or `null` when it has none (mail not
+ * offered). For the mail client's sign-in (lot 2): it PREFILLS the address, and the person still
+ * types their password - Canari holds no mail credential.
+ *
+ * Written by every MiConnect sign-in (set, or removed when the claim is absent), removed by a
+ * restore and by every sign-out; lives in the same store as the OIDC state, on this device only.
+ * @public consumed by the mail client's sign-in (lot 2)
+ */
+export async function schoolMailAddress(): Promise<string | null> {
+  return getOidcEntry(SCHOOL_MAIL_KEY);
 }
 
 /**
@@ -961,9 +1010,12 @@ export async function getOidcReturnTo(): Promise<string> {
  * after the sign-in, across reloads, so it is persisted in the same store as the OIDC state.
  *
  * WHY THAT IS NOT AN ACCESS TOKEN IN STORAGE. No Canari service accepts it (they verify their own
- * HS256 JWT) and Authentik reads it only as a logout HINT, expiry ignored. Its claims (sub, name,
- * promo) are what `saveUserLocally` already keeps. What it can do in other hands is sign this user
- * out of MiConnect, which any page can already do by navigating to end-session without a hint.
+ * HS256 JWT) and Authentik reads it only as a logout HINT, expiry ignored. It carries the protocol
+ * claims ONLY (iss, sub, aud, times): Canari's providers copy no scope claim into it
+ * (`include_claims_in_id_token: false`, 50-providers.yaml), so no profile and no school address is
+ * kept here - this client reads `iss` alone (`planMiconnectSignOut`). What it can do in other hands
+ * is sign this user out of MiConnect, which any page can already do by navigating to end-session
+ * without a hint.
  */
 async function rememberMiconnectIdToken(idToken: string | undefined): Promise<void> {
   if (idToken) {
@@ -1297,7 +1349,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     // `MAINTENANCE` among them, its code carried), a 408 or 429, or any answer the edge wrote. An
     // app-origin 4xx left is a verdict on the REQUEST (a 404 or 410 in Nest's envelope) that no retry
     // changes: the plain base, which closes the boot's session question.
-    if (res.status >= 500 || res.status === 408 || res.status === 429 || origin === 'edge') {
+    if (isTransientAnswer(res.status, origin)) {
       // The code is read for the boot screen's WORDING only, so the JSON content type suffices: the
       // 503 `MAINTENANCE` body (`{ code, message }`) is outside the shared contract, and
       // `refusalOrigin` - built for destructive readings - calls it the edge's.
@@ -1499,10 +1551,9 @@ async function clearAuthUnderway(options: {
 }): Promise<void> {
   // THE LIVE SESSION ENDS BEFORE ANYTHING IT USES IS GONE - see `setSignOutHandler`. A throw here is
   // a session left running for a signed-out user, so it is accused by name, and the sign-out goes on.
-  let handlerSettled: void | Promise<void> = undefined;
   if (_signOutHandler) {
     try {
-      handlerSettled = _signOutHandler();
+      _signOutHandler();
     } catch (e) {
       console.error(`[A] sign-out handler failed - the live session may still be running: ${e}`);
     }
@@ -1512,8 +1563,7 @@ async function clearAuthUnderway(options: {
   // THE DEVICE STOPS BEING A PUSH DESTINATION FOR THE ACCOUNT THAT LEFT, at EVERY sign-out: with a
   // live session or none, a dead credential, no network, or no registration marker in this tab. Not
   // awaited - it never rejects and logs its own failures, and a deletion it cannot finish stays owed
-  // on disk until it does. AFTER the handler, which reads the registration marker synchronously for
-  // the server-side deregistration of a live session.
+  // on disk until it does.
   const pushEnded = endPushRegistration(options.cause);
   // Whose account is leaving, read before the identity below is forgotten.
   const leavingUserId = currentUserId();
@@ -1549,9 +1599,23 @@ async function clearAuthUnderway(options: {
   // And the forms' edits this device kept for a save that has not landed: the next account must
   // neither see nor send them (owner, 2026-11-08).
   void eraseFormDraftCopies(leavingUserId, 'signed out');
+  // And the school mailbox's session: its token dropped, the server told, and the leaving account's
+  // remembered password forgotten whether or not a mail client was built (`mail/mailSignOut.ts`).
+  // Not awaited - it never rejects and logs its own failures.
+  void endMailOnSignOut('signed out', leavingUserId);
   if (!options.revokeServerSession) {
     alog('clear✓ local only - the shared cookie and credential are left to the tab that owns them');
     return;
+  }
+  // THE SCHOOL ADDRESS GOES WITH THE ACCOUNT: the next account on this device must not see it
+  // prefilled. Not in the local-only branch above: it is one per origin, like the cookie. A store
+  // that cannot be written never holds the sign-out: it is accused, and the sign-out goes on.
+  try {
+    await removeOidcEntry(SCHOOL_MAIL_KEY);
+  } catch (err) {
+    console.error(
+      `[A] could not forget the school address at sign-out - it stays prefilled: ${err}`
+    );
   }
   // THE RESTORE KEY GOES WITH THE SESSION (WP-RESTORE-1). The server's copy dies with the session
   // row the logout below revokes; this is the platform's copy, so no later backup carries it. And
@@ -1570,14 +1634,6 @@ async function clearAuthUnderway(options: {
   // bounded because on a stalled link it used to hold the sign-out, with no feedback, for as long as
   // the engine tolerates. Past the deadline the local sign-out goes on - that is what signing out
   // IS - and the line says the server did not revoke, because the session row then lives on.
-  //
-  // BUT NOT BEFORE THE HANDLER'S OWN WORK has answered: the push deregistration it started needs the
-  // session alive, so the revocation waits for it (bounded by its own deadline, never rejecting).
-  try {
-    await handlerSettled;
-  } catch (e) {
-    console.error(`[A] sign-out handler's async work failed - going on to the revocation: ${e}`);
-  }
   const carried = usesBodyRefreshTransport() ? await readNativeRefreshToken() : null;
   const t0 = Date.now();
   try {

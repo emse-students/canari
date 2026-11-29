@@ -17,6 +17,7 @@ import android.util.Base64
 // THE SERVICE'S `Log` ALSO FEEDS THE IN-APP LOG: every WARN and ERROR line reaches the file the page
 // takes (`NativePushLog`, 2026-11-04) - a member's exported log can say why a banner went up blind.
 import fr.emse.canari.FcmLog as Log
+import fr.emse.canari.mail.MAIL_NOTICE_TAGS
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
@@ -41,6 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import fr.emse.canari.call.RingClosed
 import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.AwaitedReplies
+import fr.emse.canari.push.BackgroundJoinAnswer
 import fr.emse.canari.push.BackgroundWelcomeAnswer
 import fr.emse.canari.push.BlindBannerReport
 import fr.emse.canari.push.CallSoundHold
@@ -1664,7 +1666,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             synchronized(GENERIC_BANNERS_LOCK) { GENERIC_BANNERS.allCleared() }
             manager.cancel(GROUP_SUMMARY_ID)
-            Log.i(TAG, "clearAccountNotifications: every message, mention and reaction notification and the summary removed - the account signed out")
+            // The school mail's notices too (mail lot 4): a subject and a sender of the account that
+            // left must not stay in the shade for the next one, nor open its Mail tab.
+            var mailCancelledCount = 0
+            for (sbn in manager.activeNotifications) {
+                if (sbn.tag in MAIL_NOTICE_TAGS) {
+                    manager.cancel(sbn.tag, sbn.id)
+                    mailCancelledCount++
+                }
+            }
+            Log.i(TAG, "clearAccountNotifications: every message, mention and reaction notification, the summary and $mailCancelledCount mail notice(s) removed - the account signed out")
         }
 
         /** The WebView's hand-over of an ENDED conversation, on [WS_NOTIF_LANE] (`end_conversation_notifications`). */
@@ -2070,7 +2081,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         internal fun readSeenPosts(context: Context, label: String): SeenTrends.Book? {
             val file = File(MlsContextLoader.tauriDataDir(context), "seen_posts.json")
             if (!file.exists()) {
-                Log.d(TAG, "$label no seen_posts.json yet - no trend is withheld")
+                // RECORDED: the one line a trend shown for want of a record leaves ([isSeenTrend] adds none).
+                Log.iRecorded(TAG, "$label no seen_posts.json yet - no trend is withheld")
                 return null
             }
             return try {
@@ -2089,17 +2101,33 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         /**
          * Whether this push is a campus trend for a post the device already displayed, and so shows
          * nothing (owner, 2026-11-24, "Verif sur l'appareil"). The file is read only for a trend, so
-         * every other push pays nothing. A withheld trend is a RECORDED info line (kept by the exported
-         * log) with no post id; a trend that is shown is logged by nobody - it is the ordinary case.
+         * every other push pays nothing and says nothing (it is not a trend: no decision is taken).
+         *
+         * EVERY END OF A TREND'S DECISION IS ONE RECORDED LINE ([SeenTrends.Verdict]), with no post id:
+         * a trend shown because its post was never displayed is the ordinary case, but the reading of
+         * 1.8.3-alpha.1 showed a bare `false` hides a server push that named no post - so the shown
+         * cases say which they are, and that one ACCUSES at WARN.
          */
         internal fun isSeenTrend(context: Context, data: Map<String, String>): Boolean {
             val key = data["contentKey"]
             if (key == null || key !in SeenTrends.TREND_KEYS) return false
+            val postId = data["postId"]
+            // No post named: nothing to look up, so the file is not read (the verdict is the same).
+            val book = if (postId.isNullOrBlank()) null else readSeenPosts(context, "[SEEN_TREND]")
             val me = MlsContextLoader.loadPushContext(context)?.userId
-            val withheld = SeenTrends.withholds(readSeenPosts(context, "[SEEN_TREND]"), me, key, data["postId"])
-            // A RECORDED outcome like every other end of a push ([PushShowOutcome]): no post id, no text.
-            if (withheld) context.recordShowOutcome(PushShowOutcome.Outcome.SUPPRESSED_SEEN_TREND, null, null, detail = "seen-trend")
-            return withheld
+            val verdict = SeenTrends.decide(book, me, key, postId)
+            when (verdict) {
+                // THE withheld line is the RECORDED outcome, like every other end of a push
+                // ([PushShowOutcome], `outcome=suppressed-seen-trend`): no post id, no text.
+                SeenTrends.Verdict.WITHHELD ->
+                    context.recordShowOutcome(PushShowOutcome.Outcome.SUPPRESSED_SEEN_TREND, null, null, detail = "seen-trend")
+                SeenTrends.Verdict.NO_POST_ID ->
+                    Log.w(TAG, "[SEEN_TREND] a campus trend names no postId - shown, the device cannot tell a displayed post (server payload)")
+                // Said once, by [readSeenPosts] (absent, unreadable): one line, not two.
+                SeenTrends.Verdict.NO_RECORD -> Unit
+                else -> Log.iRecorded(TAG, "[SEEN_TREND] a campus trend shown: ${verdict.reason}")
+            }
+            return verdict.withheld
         }
 
         /**
@@ -2649,7 +2677,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             ) : EncryptBatch
 
             /** The whole batch failed; [prospect] says whether a later drain can do better. */
-            data class Failed(val prospect: OutboxRetry.Prospect) : EncryptBatch
+            data class Failed(val prospect: OutboxRetry.Prospect, val why: String = "") : EncryptBatch
         }
 
         /**
@@ -2758,7 +2786,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val ciphertextsOf = when (val batch = encryptQueuedMessages(context, service, ctx, entries)) {
                 is EncryptBatch.Encrypted -> batch
                 is EncryptBatch.Failed -> {
-                    Log.w(TAG, "drainOutboxBackground: batch encrypt failed -> ${entries.size} message(s) stay queued")
+                    // THE ONE LINE of a failed batch: the prospect and the native cause ride here (at warn,
+                    // which the exported log keeps; an info line reaches logcat only), so a NOT_YET that
+                    // hides an untyped OpenMls fault still names it.
+                    Log.w(TAG, "drainOutboxBackground: batch encrypt failed (${batch.prospect}${if (batch.why.isEmpty()) "" else ": ${batch.why}"}) -> ${entries.size} message(s) stay queued")
                     return List(entries.size) { batch.prospect }
                 }
             }
@@ -2900,8 +2931,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // CLASSIFIED WHERE IT WAS THROWN (Rust `SendBatchError`): a key that does not
                     // open the state is BLOCKED, a refused write or a passing failure NOT_YET.
                     val prospect = OutboxRetry.Prospect.of(json.optString("prospect").takeIf { it.isNotEmpty() }, batch = true)
-                    Log.e(TAG, "encryptQueuedMessages: ok=false, $prospect (${json.optString("error").take(120)})")
-                    return EncryptBatch.Failed(prospect)
+                    // No line here: the drain's single warn line carries the prospect AND this cause.
+                    return EncryptBatch.Failed(prospect, json.optString("error").take(120))
                 }
                 val results = json.optJSONArray("results") ?: JSONArray()
                 val out = mutableMapOf<String, String>()
@@ -4715,6 +4746,21 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      */
     external fun nativeClaimDeviceNotices(dataDir: String, keysJson: String): String
 
+    /**
+     * The title of a push for an UNNAMED group: its other members' first names, the app's rule, in
+     * the one native copy both platforms call (`mobile/unnamed_group_label.rs`). [membersJson] is the
+     * decrypt answer's `treeMembers` array; the names are read from `display_names.json` and
+     * `conversation_nicknames.json` under [dataDir]. Answers `{"label": ...}` or
+     * `{"label": null, "reason": ...}` - see [unnamedGroupTitle].
+     */
+    external fun nativeUnnamedGroupTitle(
+        dataDir: String,
+        userId: String,
+        groupId: String,
+        membersJson: String,
+        locale: String
+    ): String
+
     // Opens a community-channel push sealed under a Graine session (AES-256-GCM, not MLS) against
     // the seed mirror in `dataDir`, sealed under `cacheKeyB64`. Rust reads the session itself and
     // applies every rule the app applies to a row - the floor, and under a v2 session the author,
@@ -4857,7 +4903,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * Applies a received MLS Welcome (RECEIVER side): joins the group and writes
      * {filesDir}/mls.bin. Lets a device join a new group while the app is closed, so the
      * 1st message of a conversation is decryptable by FCM without opening the app.
-     * Returns true on success.
+     * Returns the typed answer [fr.emse.canari.push.BackgroundJoinAnswer] reads: `joined`, or
+     * `failed:<cause>:<prospect>`.
      */
     external fun nativeProcessWelcomeBackground(
         filesDir: String,
@@ -4867,7 +4914,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         deviceId: String,
         welcomeB64: String,
         ratchetTreeB64: String,
-    ): Boolean
+    ): String?
 
     /**
      * Encrypts a BATCH of pending outgoing messages (text/reply) against the live epoch, loading
@@ -4961,6 +5008,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // Every user id the WHOLE plaintext mentions, read before `text` is cut to its preview, so a
         // mention past character 200 still counts (`NotificationLevelGate`).
         val mentionedUserIds: Set<String> = emptySet(),
+        // The people in the group's current tree after the push catch-up, as Rust read them after its
+        // commit catch-up (`treeMembers`, a JSON array of user ids) - what an UNNAMED group's banner
+        // is titled by ([unnamedGroupTitle]). Null when the answer carried none, with the reason Rust
+        // gave in [treeMembersError] when it could not read the tree.
+        val treeMembersJson: String? = null,
+        val treeMembersError: String? = null,
     )
 
     override fun onNewToken(token: String) {
@@ -5601,6 +5654,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             writeFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, pushServerAt)
         }
 
+        // AN UNNAMED GROUP IS TITLED BY ITS MEMBERS' FIRST NAMES, as the app's list draws it (owner,
+        // 2026-11-17) - composed here, on the phone, from the group's current tree after the push catch-up;
+        // nothing about it rode the push. The cache row above keeps the push's empty name: the app
+        // resolves its own label.
+        val titleName = if (groupName.isEmpty() && isGroup == true) {
+            unnamedGroupTitle(groupId, decrypted) ?: groupName
+        } else {
+            groupName
+        }
+
         val avatarBitmap = if (senderId.isNotEmpty()) fetchAvatar(senderId) else null
         val largeIcon    = avatarBitmap ?: generateInitialsBitmap(shownName)
         // Rich media thumbnail (WP-XP-3): for an image/GIF message, download + decrypt the blob and
@@ -5624,7 +5687,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 recordShowOutcome(PushShowOutcome.Outcome.REFUSED_COVERED, groupId, channel)
             } else {
                 val stamp = showMessageNotification(
-                    shownName, groupName, body, largeIcon, groupId, media?.first, media?.second,
+                    shownName, titleName, body, largeIcon, groupId, media?.first, media?.second,
                     channel, sentAt = decrypted?.sentAt ?: 0L, serverAt = pushServerAt,
                     senderId = senderId,
                     // A replay names the generic lines it stands for, by the instants their posts
@@ -6843,7 +6906,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             Log.w(TAG, "processReceivedWelcomeBackground: MlsStateLock not acquired -> abort")
             return
         }
-        val joined: Boolean
+        val joinAnswer: BackgroundJoinAnswer.Outcome
         try {
             val stateBytes = MlsContextLoader.loadMlsState(this)
             if (stateBytes == null) {
@@ -6851,14 +6914,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 return
             }
             val filesDir = MlsContextLoader.tauriDataDir(this).also { it.mkdirs() }.absolutePath
-            joined = nativeProcessWelcomeBackground(
-                filesDir, stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId, welcomeB64!!, ratchetTreeB64,
+            joinAnswer = BackgroundJoinAnswer.parse(
+                nativeProcessWelcomeBackground(
+                    filesDir, stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId, welcomeB64!!, ratchetTreeB64,
+                ),
             )
         } finally {
             MlsStateLock.LOCK.unlock()
         }
 
-        if (joined) {
+        if (joinAnswer is BackgroundJoinAnswer.Outcome.Joined) {
             Log.d(TAG, "processReceivedWelcomeBackground: ✓ group joined group=$groupId")
             // FCM1: promote the membership to 'active' server-side. The JNI join does not go through
             // the foreground path (updateInvitationStatus), so without this call the device stays
@@ -6871,8 +6936,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, WorkRequest.MIN_BACKOFF_MILLIS, TimeUnit.MILLISECONDS)
                 .build()
             enqueueWorkerIfHealthy(workRequest)
-        } else {
-            Log.e(TAG, "processReceivedWelcomeBackground: join failed group=${ConversationRef.of(groupId)}")
+        } else if (joinAnswer is BackgroundJoinAnswer.Outcome.Failed) {
+            // The cause is CLASSIFIED WHERE IT WAS THROWN, from the typed MlsError (Rust
+            // `BackgroundJoinError`). SAME LEVELS AS THE SEND PATH: NOT_YET is warn (the app's own
+            // load takes the join, the entries stay queued), anything that never installs is error.
+            val line = "processReceivedWelcomeBackground: join failed group=${ConversationRef.of(groupId)} " +
+                "cause=${joinAnswer.cause} prospect=${joinAnswer.prospect}"
+            if (joinAnswer.prospect == OutboxRetry.Prospect.NOT_YET) Log.w(TAG, line) else Log.e(TAG, line)
+        } else if (joinAnswer is BackgroundJoinAnswer.Outcome.Unreadable) {
+            // An answer outside the contract (a newer native build, a null): never guessed at.
+            Log.e(TAG, "processReceivedWelcomeBackground: join answer unreadable group=${ConversationRef.of(groupId)} raw=${joinAnswer.raw?.take(60)}")
         }
 
         // The group may have just been joined: try to send the pending outgoing messages,
@@ -7093,6 +7166,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             callEnded = json.optBoolean("callEnded", false),
             hasVideo  = json.optBoolean("hasVideo", false),
             mentionedUserIds = NotificationLevelGate.mentionedUserIds(text),
+            treeMembersJson = json.optJSONArray("treeMembers")?.toString(),
+            treeMembersError = json.optString("treeMembersError").takeIf { it.isNotEmpty() },
         ))
     }
 
@@ -7804,6 +7879,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             "social_admin_report" -> Pair(
                 res.getString(R.string.notif_social_admin_report_title),
                 res.getString(R.string.notif_social_admin_report_body)
+            )
+            "social_admin_alumni_duplicate" -> Pair(
+                res.getString(R.string.notif_social_admin_alumni_duplicate_title),
+                res.getString(R.string.notif_social_admin_alumni_duplicate_body)
             )
             // The bookings' notices (WP-N): who acted names the title - a person, or the
             // association of the space - and the body is the place, the organiser's word for a
@@ -8871,6 +8950,56 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
     private fun buildChannelFallbackText(res: Context, channelName: String): String =
         res.getString(R.string.notif_channel_new_message, channelName)
+
+    /**
+     * The title of a push for an UNNAMED group - its other members' first names, the app's label -
+     * or null, when the banner keeps "Conversation de groupe" ([ConversationShape.groupTitle]).
+     *
+     * Composed by Rust (`nativeUnnamedGroupTitle`, the one native copy of the app's rule) from the
+     * current tree the decrypt of [decrypted] caught up to and the phone's own name copies; nothing about it rode the push.
+     * A message this device could not open has no tree to read, so its banner keeps the generic
+     * title. Every reason there is none is said here, at the level it deserves: Rust's own log
+     * reaches no logger in this process.
+     */
+    private fun unnamedGroupTitle(groupId: String, decrypted: DecryptedMessage?): String? {
+        if (decrypted == null) {
+            Log.d(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} unreadable message - no tree to name, the generic title")
+            return null
+        }
+        val members = decrypted.treeMembersJson
+        if (members == null) {
+            Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the decrypt answer named no tree members (${decrypted.treeMembersError ?: "absent"}) - the generic title") // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
+            return null
+        }
+        val ctx = MlsContextLoader.loadPushContext(this)
+        if (ctx == null) {
+            Log.w(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} no push context - the generic title")
+            return null
+        }
+        val answer = try {
+            JSONObject(nativeUnnamedGroupTitle(
+                MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, members, ctx.locale,
+            ))
+        } catch (e: Exception) {
+            Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the title answer is unreadable: ${e.javaClass.simpleName} - the generic title")
+            return null
+        }
+        val label = answer.optString("label").takeIf { !answer.isNull("label") && it.isNotEmpty() }
+        if (label != null) {
+            Log.d(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} titled by its members' first names (chars=${label.length})")
+            return label
+        }
+        val reason = answer.optString("reason")
+        when (reason) {
+            // A group of one, and a member the phone has never named (added while the app was away),
+            // or a phone that never resolved a name: ordinary states.
+            "alone", "name-unknown", "no-name-file", "other-account" ->
+                Log.i(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} no label ($reason unknown=${answer.optInt("unknown")}) - the generic title")
+            else ->
+                Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR no label ($reason) - the generic title")
+        }
+        return null
+    }
 
     /**
      * Fallback text used when MLS decryption fails (group not yet initialized). A direct message

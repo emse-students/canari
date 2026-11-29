@@ -14,6 +14,7 @@ import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { movedKeyOf, forgetConversationMoves } from '$lib/utils/chat/conversationMoves';
 import { SvelteMap, SvelteDate, SvelteSet } from 'svelte/reactivity';
 import { getToken, signOutGeneration } from '$lib/stores/auth';
+import { appendLog } from '$lib/utils/sessionLog';
 import { systemNotificationsBlockedAnnounceOnce } from '$lib/utils/systemNotificationsBlocked';
 import {
   sendChatMessage,
@@ -150,6 +151,7 @@ import {
 } from '$lib/utils/chat/messageWrittenError';
 import { beginOutboxEnqueue } from '$lib/utils/chat/outboxActivity.svelte';
 import { ownPickedFile, PickedFileUnreadableError } from '$lib/utils/chat/ownPickedFile';
+import { pickCopy } from '$lib/utils/chat/pickCopyState.svelte';
 import { unregisterDeviceNotices } from '$lib/utils/chat/deviceNoticeWiring';
 import { resetJoinRequests } from '$lib/utils/chat/joinRequests.svelte';
 import { resetAnswerDecisionsSaid } from '$lib/utils/graine/frameHandler';
@@ -370,6 +372,70 @@ function notificationGroupTitle(
 }
 
 /** Creates and returns the reactive messaging store covering send, receive, reactions, edit, delete, replies, and media uploads. */
+/**
+ * Whether a notification decision may read the account's notification settings NOW - the ONE rule
+ * for every decision the client takes itself from a frame (a message, a reaction).
+ *
+ * - The server has answered this session: decide now.
+ * - It has not: the decision is PARKED behind `notificationPreferences.answered()` (one shared read,
+ *   or none at all when the session is offline or a failed read is latched) and `resume` re-enters it
+ *   with the account it was parked under. A phone the server's SILENT push woke in the background
+ *   (its answer to `none`) decrypts the frame before the sign-in read answers, and raised a group at
+ *   "Aucune" under the default (iPhone 12, 1.8.3-alpha.1, 2026-11-27).
+ * - On the re-entry: another account in memory, or none, means the account signed out meanwhile -
+ *   the decision is DROPPED, never taken on someone else's set. The ACCOUNT is the token, not the
+ *   session: the same account signed out and in again is still the frame's recipient, and the store
+ *   answers it from the new session's read. Otherwise it is taken on what is in memory, and said: the
+ *   device copy of the last answer, or - nothing else - the account default, at a level that accuses.
+ *
+ * @param what - The decision, as its lines name it.
+ * @param parkedAccount - The account a re-entry was parked under; undefined on the first entry.
+ * @param resume - Re-enters the decision with the account it was parked under.
+ */
+function settingsReadyFor(
+  what: string,
+  parkedAccount: string | undefined,
+  resume: (account: string) => void
+): boolean {
+  if (parkedAccount !== undefined) {
+    if (notificationPreferences.account !== parkedAccount) {
+      appendLog(
+        `[NOTIF] ${what} - its account signed out while its settings were read; nothing raised.`
+      );
+      return false;
+    }
+    if (notificationPreferences.source === 'persisted') {
+      appendLog(
+        `[NOTIF] ${what} - no settings answered this session; decided on the device copy of the last answer.`
+      );
+    } else if (notificationPreferences.source === 'default') {
+      appendLog(
+        `[NOTIF] WARN ${what} - no settings answered and no device copy; decided under the account default.`
+      );
+    }
+    return true;
+  }
+  const account = notificationPreferences.account;
+  if (account !== null && notificationPreferences.source === 'answered') return true;
+  void notificationPreferences.answered().then((answer) => {
+    if (answer.kind === 'superseded' || account === null) {
+      appendLog(
+        `[NOTIF] ${what} - its account signed out while its settings were read; nothing raised.`
+      );
+      return;
+    }
+    try {
+      resume(account);
+    } catch (e) {
+      console.error(
+        `[NOTIF] ${what} - the decision after the settings read threw; nothing raised:`,
+        e
+      );
+    }
+  });
+  return false;
+}
+
 export function useMessaging() {
   const messageReactions = new ReactionsByConversation();
   /**
@@ -385,6 +451,12 @@ export function useMessaging() {
    * review, 2026-10-15: the in-app camera made staging a photo and walking away an ordinary act).
    */
   const pendingByConversation = new SvelteMap<string, import('$lib/media').PendingMediaFile[]>();
+  /**
+   * Conversations whose staged photos are sent in the large format (the composer HD toggle,
+   * owner, 2026-11-29). Off by default and scoped to the staging: forgotten when the staging
+   * empties, so the next send starts at the default size again.
+   */
+  const photoHdByConversation = new SvelteMap<string, boolean>();
   /**
    * The TEXT typed in each conversation's composer, keyed by conversation id - the same rule as
    * {@link pendingByConversation}. It was one field for every conversation, so a draft left in A
@@ -449,6 +521,109 @@ export function useMessaging() {
     };
   }
 
+  /** Whether `conversationKey`'s staged photos are set to the large format. */
+  function photoHdFor(conversationKey: string | null | undefined): boolean {
+    return conversationKey ? (photoHdByConversation.get(conversationKey) ?? false) : false;
+  }
+
+  /**
+   * The re-encodes of each conversation's staged photos, ONE AT A TIME: a second toggle (or a pick
+   * that finished while the switch moved) queues behind the first, and each pass reads the switch
+   * as it stands WHEN IT RUNS, so the last requested state always wins and the staged bytes end up
+   * matching it. A pass encodes only what is out of line (`entry.hd` against the switch), so a
+   * pass with nothing to do costs nothing.
+   */
+  const photoSyncByConversation = new SvelteMap<string, Promise<void>>();
+
+  /** Re-encodes `conversationKey`'s staged photos whose preset differs from the switch. */
+  async function syncStagedPhotos(
+    conversationKey: string,
+    ctx: Pick<MessagingContext, 'log'>
+  ): Promise<{ reencoded: number; skipped: number }> {
+    const hd = photoHdFor(conversationKey);
+    const { compressImage, chatPhotoPreset } = await import('$lib/media');
+    const { maxWidth, maxHeight, quality } = chatPhotoPreset(hd);
+    type Staged = import('$lib/media').PendingMediaFile;
+    const redo = new WeakMap<Staged, Staged>();
+    let reencoded = 0;
+    let skipped = 0;
+    for (const entry of pendingMediaFilesFor(conversationKey)) {
+      if (!entry.source || Boolean(entry.hd) === hd) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        const out = await compressImage(entry.source, maxWidth, maxHeight, quality);
+        if (out.file === entry.source) {
+          ctx.log(
+            `[MEDIA] re-encode for hd=${hd} handed the original back (${entry.source.size} bytes): it is not smaller or cannot be decoded`
+          );
+        }
+        redo.set(entry, {
+          ...entry,
+          file: out.file,
+          hd,
+          width: out.width > 0 ? out.width : undefined,
+          height: out.height > 0 ? out.height : undefined,
+        });
+        reencoded += 1;
+      } catch (e) {
+        skipped += 1;
+        ctx.log(`[MEDIA] re-encode for hd=${hd} failed, the staged copy is kept: ${String(e)}`);
+      }
+    }
+    // Re-read the staging: it may have changed during the awaits; only entries still there swap.
+    const current = pendingMediaFilesFor(conversationKey);
+    if (current.length > 0) {
+      setPendingMediaFiles(
+        conversationKey,
+        current.map((entry) => {
+          const next = redo.get(entry);
+          if (!next) return entry;
+          const rank = stagingRank.get(entry);
+          if (rank !== undefined) stagingRank.set(next, rank);
+          return next;
+        })
+      );
+    }
+    return { reencoded, skipped };
+  }
+
+  /** Queues a {@link syncStagedPhotos} pass behind the ones already running for the conversation. */
+  function queuePhotoSync(
+    conversationKey: string,
+    ctx: Pick<MessagingContext, 'log'>
+  ): Promise<void> {
+    const run = (photoSyncByConversation.get(conversationKey) ?? Promise.resolve())
+      .then(() => syncStagedPhotos(conversationKey, ctx))
+      .then(
+        ({ reencoded, skipped }) =>
+          ctx.log(
+            `[MEDIA] photo sync ${conversationKey.slice(0, 8)} hd=${photoHdFor(conversationKey)}: ${reencoded} re-encoded, ${skipped} skipped`
+          ),
+        (e) => ctx.log(`[MEDIA] photo sync failed: ${String(e)}`)
+      );
+    photoSyncByConversation.set(conversationKey, run);
+    return run;
+  }
+
+  /**
+   * Sets the HD toggle of `conversationKey` and re-encodes its staged photos from their kept
+   * originals at the matching preset, so the tile and the sent bytes agree. With nothing staged
+   * there is nothing to switch, and no flag is kept (it would outlive the send it belongs to).
+   */
+  async function setPhotoHd(
+    conversationKey: string,
+    hd: boolean,
+    ctx: Pick<MessagingContext, 'log'>
+  ): Promise<void> {
+    const staged = pendingMediaFilesFor(conversationKey).length;
+    ctx.log(`[MEDIA] setPhotoHd ${conversationKey.slice(0, 8)} hd=${hd} staged=${staged}`);
+    if (staged === 0) return;
+    photoHdByConversation.set(conversationKey, hd);
+    await queuePhotoSync(conversationKey, ctx);
+  }
+
   /** The staged files of `conversationKey`, oldest first ([] when none or no conversation). */
   function pendingMediaFilesFor(
     conversationKey: string | null | undefined
@@ -467,6 +642,8 @@ export function useMessaging() {
     const replies = replyByConversation.size;
     const drafts = draftByConversation.size;
     pendingByConversation.clear();
+    photoHdByConversation.clear();
+    photoSyncByConversation.clear();
     replyByConversation.clear();
     draftByConversation.clear();
     log(
@@ -522,8 +699,10 @@ export function useMessaging() {
     for (const file of files) {
       if (!stagingRank.has(file)) stagingRank.set(file, nextStagingRank++);
     }
-    if (files.length === 0) pendingByConversation.delete(conversationKey);
-    else pendingByConversation.set(conversationKey, files);
+    if (files.length === 0) {
+      pendingByConversation.delete(conversationKey);
+      photoHdByConversation.delete(conversationKey);
+    } else pendingByConversation.set(conversationKey, files);
   }
 
   /**
@@ -1511,10 +1690,47 @@ export function useMessaging() {
      */
     arrivalSeen: boolean,
     /** True on the re-entry that follows the read of a salon's level - see the salon branch below. */
-    salonLevelRead = false
+    salonLevelRead = false,
+    /**
+     * On a re-entry, the account (`notificationPreferences.account`) the decision was parked under -
+     * see {@link settingsReadyFor}. Undefined on the first entry.
+     */
+    parkedAccount?: string
   ): void {
     if (isOwn || isSystem) return;
     if (typeof document === 'undefined') return;
+    /**
+     * Decides again once a read this decision needs has answered, with what it learnt. Caught here:
+     * the re-entry runs outside the caller's `afterTheRow`, and a throw must still cost the message
+     * nothing and be said.
+     */
+    const decideAgain = (salon: boolean, account: string) => {
+      try {
+        notifyInbound(
+          ctx,
+          conversationKey,
+          convo,
+          senderId,
+          content,
+          mentionsMe,
+          isSystem,
+          isOwn,
+          sentAt,
+          serverAt,
+          covers,
+          announced,
+          authorProven,
+          arrivalSeen,
+          salon,
+          account
+        );
+      } catch (e) {
+        console.error(
+          `[NOTIF] Inbound in ${conversationKey} - the decision after a read threw; nothing raised:`,
+          e
+        );
+      }
+    };
     const mine = countingReadPoint(convo, ctx.userId.toLowerCase());
     // A MESSAGE THIS ACCOUNT HAS ALREADY READ IS NOT NEWS, asked with the predicate the unread badge
     // uses. It is reachable: a reply or "mark as read" from the shade answers a message whose row is
@@ -1530,6 +1746,15 @@ export function useMessaging() {
       console.log(
         `[NOTIF] Inbound in ${conversationKey} at ${sentAt} is already read here - nothing raised.`
       );
+      return;
+    }
+
+    // NOTHING BELOW IS DECIDED ON A SET THAT IS NOT THIS ACCOUNT'S BEST - see `settingsReadyFor`.
+    if (
+      !settingsReadyFor(`Inbound in ${conversationKey}`, parkedAccount, (account) =>
+        decideAgain(salonLevelRead, account)
+      )
+    ) {
       return;
     }
 
@@ -1569,30 +1794,22 @@ export function useMessaging() {
     } else {
       level = notificationPreferences.channelLevel(conversationKey);
       if (level === undefined && !salonLevelRead) {
-        void notificationPreferences.loadChannelLevel(conversationKey).then(() => {
-          notifyInbound(
-            ctx,
-            conversationKey,
-            convo,
-            senderId,
-            content,
-            mentionsMe,
-            isSystem,
-            isOwn,
-            sentAt,
-            serverAt,
-            covers,
-            announced,
-            authorProven,
-            arrivalSeen,
-            true
-          );
-        });
+        // The account is captured BEFORE the read: read after it, it would be whoever signed in
+        // meanwhile, and A's frame would be decided on B's set. `settingsReadyFor` passed above, so
+        // an account is bound here.
+        const account = parkedAccount ?? notificationPreferences.account;
+        if (account === null) return;
+        // A read SUPERSEDED by a sign-in or sign-out cached nothing: the frame re-enters as it first
+        // came - dropped by `settingsReadyFor` under another account, and read again under the new
+        // session for the same one - never raised as "all" for want of a level it never asked for.
+        void notificationPreferences
+          .loadChannelLevel(conversationKey)
+          .then((outcome) => decideAgain(outcome !== 'superseded', account));
         return;
       }
       if (level === undefined) {
         console.warn(
-          `[NOTIF] Inbound in ${conversationKey} - the salon's level is unreadable; raised as "all".`
+          `[NOTIF] Inbound in ${conversationKey} - the salon's level read failed; raised as "all".`
         );
       }
     }
@@ -1732,7 +1949,12 @@ export function useMessaging() {
   /** Whether the once-per-session line of an `unattributed` reaction has been said. */
   let unattributedSaid = false;
 
-  function notifyInboundReaction(reaction: InboundReaction, ctx: MessagingContext): void {
+  function notifyInboundReaction(
+    reaction: InboundReaction,
+    ctx: MessagingContext,
+    /** On a re-entry, the account the decision was parked under (`settingsReadyFor`). */
+    parkedAccount?: string
+  ): void {
     const key = reaction.conversationKey;
     const tag = `${reaction.messageId.slice(0, 8)} in ${key.slice(0, 16)}`;
     const verdict = inboundReactionVerdict(reaction, ctx.userId);
@@ -1763,6 +1985,14 @@ export function useMessaging() {
       return;
     }
     if (typeof document === 'undefined') return;
+    // The switch and the level below are read on this account's best set (`settingsReadyFor`).
+    if (
+      !settingsReadyFor(`Reaction to my message ${tag}`, parkedAccount, (account) =>
+        notifyInboundReaction(reaction, ctx, account)
+      )
+    ) {
+      return;
+    }
     const convo = ctx.conversations.get(key);
     const isSalon = key.startsWith('channel_');
     const refusal = reactionTriggerRefusal({
@@ -2286,6 +2516,7 @@ export function useMessaging() {
       serverTimestamp: options.serverTimestamp,
       ...(options.salonEcho ? { awaitingServerId: true } : {}),
       ...(options.restoredUnverified ? { restoredUnverified: true } : {}),
+      ...(options.everyoneVouched === true ? { everyoneVouched: true } : {}),
     };
     // The author's signature and the unverified marker live in the STORED row only (sealed), so
     // every write of this message below carries them.
@@ -3174,6 +3405,7 @@ export function useMessaging() {
           isSystem,
           ingestSequence: pm.ingestSequence,
           ...(pm.restoredUnverified ? { restoredUnverified: true } : {}),
+          ...(pm.everyoneVouched === true ? { everyoneVouched: true } : {}),
         },
         waiting.get(id) ?? []
       );
@@ -4087,12 +4319,15 @@ export function useMessaging() {
    * same refusal message. Two call sites, one rule: a second copy of the size check is a thing
    * that can disagree with the first.
    *
-   * A file over the limit is REFUSED, not shrunk: the caller gets a shorter array than it passed.
+   * A file over the limit is REFUSED, not shrunk: the caller gets a shorter array than it passed, and
+   * `refused` says so (a file dropped, whether refused or cancelled, has already been said on the banner
+   * where it was a refusal) - the caller never infers it from what the banner shows.
    */
   async function prepareMediaFiles(
     files: File[],
-    ctx: MessagingContext
-  ): Promise<import('$lib/media').PendingMediaFile[]> {
+    ctx: MessagingContext,
+    hd = false
+  ): Promise<{ ready: import('$lib/media').PendingMediaFile[]; refused: boolean }> {
     const readyFiles: import('$lib/media').PendingMediaFile[] = [];
     // THE CEILING IS THE SERVER'S, ASKED FOR RATHER THAN BUILT IN, and `null` means it could not be
     // asked - in which case nothing is refused here and the server's 413 decides, as it always did.
@@ -4140,6 +4375,17 @@ export function useMessaging() {
         file = await ownPickedFile(picked);
       } catch (e) {
         if (!(e instanceof PickedFileUnreadableError)) throw e;
+        // A SIZE REFUSAL IS SAID AS ONE: the Android copy handed over an empty file because the
+        // pick was over its ceiling, and told the page by name (`pickCopyState`) - "could not be
+        // read" would send the member to a file that is perfectly readable.
+        const limitMb = e.reason === 'empty' ? pickCopy.takeRefusal(picked.name) : null;
+        if (limitMb !== null) {
+          ctx.log(
+            `[MEDIA] refused a picked ${picked.type || 'typeless'} file: over the ${limitMb} Mo the phone's copy takes`
+          );
+          ctx.setSendError(m.chat_media_pick_too_large({ limit: limitMb }));
+          continue;
+        }
         console.error(
           `[MEDIA] refused a picked ${picked.type || 'typeless'} file at the pick (${e.reason}, reported ${e.reportedSize} bytes): ${String(e.cause ?? e.message)}`
         );
@@ -4156,20 +4402,29 @@ export function useMessaging() {
         if (refusedAsTooLarge(file)) continue;
       }
       let entry: import('$lib/media').PendingMediaFile = { file };
-      // Never re-encode GIFs: canvas compression renders a single frame and would drop the
-      // animation (matters for both picked GIFs and keyboard-committed GIFs). They are already
-      // small and optimized, so they are sent as-is.
-      if (file.type.startsWith('image/') && file.type !== 'image/gif') {
+      // EVERY PICTURE GOES THROUGH `compressImage`, which re-encodes it (no metadata survives: no
+      // GPS, no device) and hands a GIF back as it is, with its size, after SNIFFING its bytes -
+      // the label `file.type` is only the picker's guess. One that cannot be re-encoded here is
+      // REFUSED and never sent whole (owner, 2026-11-29; wiki chat, "A picture is always re-encoded").
+      const { compressImage, chatPhotoPreset, looksLikeImage } = await import('$lib/media');
+      if (await looksLikeImage(file)) {
         try {
-          const { compressImage, IMAGE_COMPRESS_PRESETS } = await import('$lib/media');
           const originalSize = file.size;
-          const { maxWidth, maxHeight, quality } = IMAGE_COMPRESS_PRESETS.chat;
+          const { maxWidth, maxHeight, quality } = chatPhotoPreset(hd);
           const compressed = await compressImage(file, maxWidth, maxHeight, quality);
           entry = {
             file: compressed.file,
+            hd,
+            // Kept when the encode changed the bytes, so the HD switch can go back to them.
+            ...(compressed.reencoded ? { source: file } : {}),
             width: compressed.width > 0 ? compressed.width : undefined,
             height: compressed.height > 0 ? compressed.height : undefined,
           };
+          if (compressed.file === file && compressed.width === 0) {
+            ctx.log(
+              `[MEDIA] a ${file.type} of ${file.size} bytes has no readable size - sent without one`
+            );
+          }
           if (compressed.file.size < originalSize) {
             const savedPercent = ((1 - compressed.file.size / originalSize) * 100).toFixed(0);
             ctx.log(
@@ -4177,16 +4432,12 @@ export function useMessaging() {
             );
           }
         } catch (e) {
-          console.warn('Compression failed, using original:', e);
+          // NO FALLBACK TO THE ORIGINAL: it carries its metadata. The refusal is said and logged.
+          console.warn('[MEDIA] picture refused, not staged:', e);
+          ctx.log(`[MEDIA] a ${file.type} of ${file.size} bytes was refused: ${String(e)}`);
+          ctx.setSendError(m.image_not_cleanable());
+          continue;
         }
-      } else if (file.type === 'image/gif') {
-        // A GIF IS SENT AS IT IS - but not without its size (2026-10-02). It skipped the compressor,
-        // which is the only thing that measured a picture, so every GIF file reached the receiver
-        // with no `width` / `height` and its box was a guess until the bytes landed.
-        const { readImageDimensions } = await import('$lib/media');
-        const dims = await readImageDimensions(file);
-        if (dims) entry = { file, width: dims.width, height: dims.height };
-        else ctx.log(`[MEDIA] a GIF of ${file.size} bytes has no readable size - sent without one`);
       }
       if (entry.file.type.startsWith('image/')) {
         // The receiver's box shows this while the blob downloads (`MediaMsg.placeholder`).
@@ -4196,7 +4447,7 @@ export function useMessaging() {
       }
       readyFiles.push(entry);
     }
-    return readyFiles;
+    return { ready: readyFiles, refused: readyFiles.length < files.length };
   }
 
   /**
@@ -4273,8 +4524,12 @@ export function useMessaging() {
     for (const take of takes) await sendChatReelTake(take, ctx);
     const others = files.filter((f) => !takes.includes(f));
     if (others.length === 0) return;
-    const readyFiles = await prepareMediaFiles(others, ctx);
+    const photoHdAtPick = photoHdFor(stagedIn);
+    const { ready: readyFiles, refused } = await prepareMediaFiles(others, ctx, photoHdAtPick);
     if (readyFiles.length === 0) return;
+    // A SUCCESSFUL PICK CLEARS THE PREVIOUS REFUSAL (1.8.4-alpha.1, Mi 9T: the HEIC notice stayed up over the GIF
+    // picked next). Only a notice that is showing is cleared, and never one this very pick raised.
+    if (!refused && ctx.getSendError()) ctx.setSendError('');
     // ASKED AFTER THE PREPARATION, which can take seconds: a sign-out during it has already emptied
     // the queues (`forgetAccount`), and staging now would hand this account's file to the next one.
     if (opts?.stillWanted && !opts.stillWanted()) {
@@ -4283,6 +4538,9 @@ export function useMessaging() {
     }
     ctx.log(`[MEDIA] ${readyFiles.length} file(s) staged in ${stagedIn}`);
     setPendingMediaFiles(stagedIn, [...pendingMediaFilesFor(stagedIn), ...readyFiles]);
+    // The switch may have moved while these were prepared (a video or a big photo takes seconds):
+    // a pass re-encodes whatever now disagrees with it.
+    if (photoHdFor(stagedIn) !== photoHdAtPick) await queuePhotoSync(stagedIn, ctx);
   }
 
   /**
@@ -4307,7 +4565,7 @@ export function useMessaging() {
     // the send waits for nothing more. Carried in `MediaRef.loudness` to every reader's player, DM,
     // group and salon alike - all three leave through `buildMediaMessage`. Null (not measured, or
     // silence) sends the note unmeasured, as every note before this was.
-    const ready = await prepareMediaFiles([file], ctx);
+    const { ready } = await prepareMediaFiles([file], ctx);
     // Empty means the ceiling refused it - `prepareMediaFiles` has already said so on both surfaces.
     if (ready.length === 0) return;
     // THIS IS THE ONLY PLACE IN THE APPLICATION THAT KNOWS. Past it, a recording and an imported
@@ -4474,7 +4732,7 @@ export function useMessaging() {
     ctx.log(`[MEDIA] a camera photo to ${keys.length} of ${targetKeys.length} conversation(s)`);
     if (keys.length === 0) return null;
     const tapGeneration = signOutGeneration();
-    const ready = await prepareMediaFiles([file], ctx);
+    const { ready } = await prepareMediaFiles([file], ctx);
     if (ready.length === 0) return null;
     let handed = 0;
     for (const key of keys) {
@@ -5489,6 +5747,9 @@ export function useMessaging() {
     sendVoiceNote,
     /** Removes a staged file from the pending media queue by index. */
     removePendingMediaFile,
+    /** Whether a conversation's staged photos are set to HD, and the toggle itself. */
+    photoHdFor,
+    setPhotoHd,
     /** Toggles an emoji reaction on a message (add if absent, remove if present). */
     handleAddReaction,
     /** Sends a delete_message MLS event and marks the message as deleted locally. */

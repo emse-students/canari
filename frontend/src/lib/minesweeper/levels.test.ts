@@ -80,7 +80,7 @@ describe('the modes and their stored choices', () => {
   });
 
   it('plays a newcomer unranked, and keeps what a player chose, ranked included', () => {
-    // No stored choice: the ranked board is the barrier to entry, so the newcomer starts in Libre.
+    // No stored choice: the ranked board is the barrier to entry, so the newcomer starts in Entrainement.
     expect(loadMinesweeperUnranked()).toBe(true);
     expect(localStorage.getItem('canari.minesweeper.unranked')).toBeNull();
     saveMinesweeperUnranked(false);

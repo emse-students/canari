@@ -16,6 +16,8 @@ import {
   VaultOwnerUnprovenError,
   LocalStateNotReadyError,
   isMlsManagerAbsent,
+  isMlsReloadUnreadable,
+  MlsReloadFailedError,
   MlsSessionVacantError,
   type MlsInitOptions,
 } from '$lib/mls-client';
@@ -142,6 +144,13 @@ type SealOutcome =
 
 /** What `recharger_mls_au_resume` did - mirrors `ReloadOutcome` in `src-tauri/src/commands/storage.rs`. */
 type ReloadOutcome = 'reloaded' | 'nothing-on-disk' | 'epoch-regression' | 'live-ahead';
+
+/**
+ * The close code a LEAVING page sends (RFC 6455 "going away"). The patched websocket plugin
+ * (`src-tauri/patches/tauri-plugin-websocket`, `GOING_AWAY`) stops forwarding frames on a connection
+ * closed with it: the number is the contract between the two, change both or neither.
+ */
+export const PAGE_LEAVING_CLOSE_CODE = 1001;
 
 /**
  * MLS service implementation for Tauri (mobile/desktop).
@@ -680,10 +689,19 @@ export class TauriMlsService extends BaseMlsService {
       // that continuation: the plugin's reader then kept the connection and answered every gateway
       // frame into the dead page's channel, `[TAURI] Couldn't find callback id N` every ~15 s
       // after a reload (iPhone 12, 1.8.2-alpha.8, a language switch: 7 lines in 90 s). The two
-      // invocations leave in order, the frame first; no watcher is registered, since nobody
+      // invocations are not awaited (the page is gone once this returns), so their order at the plugin is
+      // not guaranteed: an answer to the frame that beat the close would still be forwarded, but it needs a
+      // server round trip against two local IPC calls issued back to back. No watcher is registered, since nobody
       // is left to read what it would learn.
       const frame = ws.send(JSON.stringify({ type: 'disconnect' }));
-      const release = ws.disconnect();
+      // A CLOSE CODED 1001 ("going away"), NOT `disconnect()`'s 1000: the plugin's reader mutes the
+      // connection on it, so the server's answer to this very close - which arrives after the page is
+      // gone - is not forwarded into the dead page's channel (`Couldn't find callback id`, one line
+      // per reload on the iPhone 12, 1.8.3-alpha.1). Closing with 1000 still left one.
+      const release = ws.send({
+        type: 'Close',
+        data: { code: PAGE_LEAVING_CLOSE_CODE, reason: 'page leaving' },
+      });
       void frame.catch((e: unknown) =>
         console.log(`[WS] page leaving: the disconnect frame was not accepted (${String(e)})`)
       );
@@ -1151,8 +1169,14 @@ export class TauriMlsService extends BaseMlsService {
    * active first, so background engines stop writing before it reads, and refuses any reload
    * that would regress a live group's epoch.
    *
-   * A missing device key means there is nothing to decrypt with -- skip rather than throw, since
-   * this runs on every resume and a failure here must not break the resume sequence.
+   * A FAILURE IS CLASSIFIED AT ITS THROW, AND NEVER SWALLOWED (review of #4249). Until then every
+   * failure but a vacant slot was logged and resolved, so the resume carried on over a warm state the
+   * background engines may have overtaken. Now: a missing device key (once the native cache has been
+   * asked for it) and a saved state this key cannot open (`MLS_RELOAD_UNREADABLE`) cannot pass by
+   * retrying - reported to `reportMlsSessionLost`, the session reopens at the PIN gate, and this
+   * rejects with {@link MlsSessionVacantError}; anything else rejects with
+   * {@link MlsReloadFailedError}, and the resume stops with the hand-off still held, owed again.
+   * Only a reload that answered ends the hand-off ({@link releaseHandOff}).
    *
    * THE REFUSAL IS DECIDED IN RUST, UNDER THE MANAGER LOCK, AND THIS METHOD ONLY ACTS ON IT.
    * `reload_is_monotonic` grades group EPOCHS, and what a send or a decrypted frame moves is a
@@ -1171,8 +1195,14 @@ export class TauriMlsService extends BaseMlsService {
    */
   override async reloadStateFromDisk(): Promise<void> {
     if (!this._deviceKeyB64) {
-      console.warn('[MLS][Tauri] reloadStateFromDisk skipped - no device key in session.');
-      return;
+      // Biometric mode holds no key in the WebView: the native cache is asked first.
+      const resolved = await this.resolveSessionDeviceKey().catch((e: unknown) => {
+        throw new MlsReloadFailedError(e);
+      });
+      if (!resolved) {
+        reportMlsSessionLost('resume found no device key');
+        throw new MlsSessionVacantError(new Error('no device key in this session'));
+      }
     }
     // THE INDEX GOES BEFORE THE SWAP: a send racing the reload re-reads the state (or is refused by
     // it natively) instead of trusting an index of the state being replaced.
@@ -1192,15 +1222,25 @@ export class TauriMlsService extends BaseMlsService {
         // background Welcome whose answer it never read): settled like this session's own.
         this.settleAfterStateReplaced();
       } else if (outcome === 'live-ahead') {
-        console.warn(
-          '[MLS][Tauri] Resume reload SKIPPED: the live manager holds a send or a decrypted frame that mls.bin does not - reloading would put the ratchet back. Persisting the live state instead.'
-        );
+        // AFTER A HAND-OFF THIS IS AN ACCUSATION, NOT A SKIP: every MLS operation was parked from the
+        // leave's export to this reload (`holdForHandOff`), so an advance here came through a path
+        // the hand-off does not gate - and the persist below erases whatever the background engines
+        // did meanwhile. Without a hand-off (none was taken) it is the known skip.
+        const line =
+          '[MLS][Tauri] Resume reload SKIPPED: the live manager holds a send or a decrypted frame that mls.bin does not - reloading would put the ratchet back. Persisting the live state instead.';
+        if (this.isHandedOff) {
+          console.error(
+            `${line} The state was handed off at the leave, so an UNGATED path advanced the ratchet after its export.`
+          );
+        } else console.warn(line);
         await this.persistState(this._deviceKeyB64).catch((e) => {
           console.error('[MLS][Tauri] Persist of the live state after a skipped reload failed:', e);
         });
       } else {
         console.log(`[MLS][Tauri] Resume reload not applied (${outcome}) - live state kept.`);
       }
+      // The reload answered: the state the background engines left is the current one.
+      this.releaseHandOff(`resume reload: ${outcome}`);
     } catch (e) {
       if (isMlsManagerAbsent(e)) {
         // NO NATIVE SESSION UNDER A RESUMING ONE: a teardown ran (a sign-out, a failed install or
@@ -1211,9 +1251,13 @@ export class TauriMlsService extends BaseMlsService {
         reportMlsSessionLost('resume found no native session');
         throw new MlsSessionVacantError(e);
       }
-      // Non-fatal: the warm state stays in place. Losing the reload risks clobbering a background
-      // advance, so this must be loud even though it does not abort the resume.
-      console.error('[MLS][Tauri] reloadStateFromDisk failed:', e);
+      if (isMlsReloadUnreadable(e)) {
+        // The saved state does not open with this session's key: no retry changes that.
+        reportMlsSessionLost('resume could not open the saved state');
+        throw new MlsSessionVacantError(e);
+      }
+      console.error('[MLS][Tauri] reloadStateFromDisk failed - the resume stops and is owed:', e);
+      throw new MlsReloadFailedError(e);
     }
   }
 

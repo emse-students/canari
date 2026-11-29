@@ -42,7 +42,13 @@ vi.mock('$lib/media', async (importOriginal) => {
     }
   }
   // No decoder in a unit test: the picture's size is given.
-  return { ...actual, MediaService, readImageDimensions: async () => ({ width: 4, height: 4 }) };
+  return {
+    ...actual,
+    MediaService,
+    readImageDimensions: async () => ({ width: 4, height: 4 }),
+    // The compressor keeps a GIF as it is and reads its size with the engine's decoder, absent here.
+    compressImage: async (file: File) => ({ file, width: 4, height: 4 }),
+  };
 });
 vi.mock('$lib/utils/mediaPlaceholder', () => ({ placeholderForImageFile: async () => null }));
 

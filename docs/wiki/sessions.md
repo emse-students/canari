@@ -510,9 +510,7 @@ rotated device id, another account, a transport failure, a plain expiry),
 
 ## A session that ends takes its device's push registration with it (2026-10-22)
 
-**Order of a sign-out (2026-11-08).** The server's push deregistration is started by `endSessionImpl` while the credential is valid and AWAITED by `clearAuth` (through the sign-out handler's promise, bounded by the write deadline) before the revocation `POST /api/auth/logout`; then the teardown and the wipe. Run beside the revocation it came back `HTTP 401` (Mi 9T, `1.6.7-alpha.3`). A transport failure is a `[Push]` warning naming what stayed registered and never blocks the sign-out.
-
-**An account deletion skips that deregistration (2026-11-18).** `DELETE /api/users/me` answers 204 once core's own transaction is done; chat-delivery's rows, push tokens included (`PushToken.userId` is `delete` in the erasure coverage), go later by the erasure job queued with it ([account-erasure](account-erasure.md)). Either way the bearer names an account that no longer exists, so the sign-out's call could only earn a 401, which `stopPushService` reported at error level as "the server still lists device ... as a push destination" - false, the job owns that row. The fact travels from where it is known: the danger zone latches `noteAccountErasedOnServer()` on the 204, and `deregisterPushOfLiveSession` reads `isAccountErasedOnServer()` and logs `[LOGOUT] Server push deregistration skipped` (the latch clears with the credential verdicts when a new credential arrives). The cause label stays a label, never a branch.
+**Order of a sign-out, and ONE owner of the push deregistration (2026-11-29).** The sign-out handler (`endSessionImpl`) releases the socket and tears the live session down; `clearAuth` drops the identity and sends ONE request, `POST /api/auth/logout`. The client sends NO `DELETE /api/mls/push/unregister/:deviceId`: the revocation deletes the session in a transaction that also writes a `session_push_endings` row, and `SessionPushEndService` drains it against chat-delivery (the session's row, and the device's row when no live session is bound to it). History: the client call was first refused `HTTP 401` because it raced the revocation (Mi 9T, `1.6.7-alpha.3`; fixed 2026-11-08 by awaiting it before the revocation), then still `E [Push] FCM token deregistration refused: HTTP 401` at EVERY sign-out on the iPhone 12 (`1.8.4-alpha.1`, dev): the call carried the session context's `authToken`, set at login and never refreshed, while the 15-minute access token had rotated in `auth.ts` (edge log: the 401 came 11 minutes after the last refresh, the two sign-outs 1 and 3 minutes after a login answered 200). Two owners of one fact, one of them with a credential that can be stale - so the client's was removed rather than patched with a token read: a refresh at sign-out is refused by design (`_signOutGeneration`). The same applies on Android and desktop (the call was Tauri-only; the web never sent it). The server route stays for clients older than `1.8.4`. The latch `noteAccountErasedOnServer` that spared an account deletion the call went with it. Pinned by `signOutTimeline.test.ts` (socket, then exactly one request, no `/push/` call) and `auth.test.ts`.
 
 **A reader that loses its session to a revocation stands down (2026-11-18).** `SeenHelps.#load` classifies by TYPE: `SessionExpiredError` (its subclass for a revoked device included) and `SignOutInProgressError` end the read at info level; the end has its own announcement and reaction (the logout or the full reset). Any other failure still logs `[seenHelps] reading the seen set failed` at error level.
 
@@ -1077,3 +1075,20 @@ container with forged headers, and the forged call is the one the 401 must answe
 two remaining `UnauthorizedException`s are authentication (no user on a feed that needs one, no user
 on a manage action); its authorization refusals are 403s (`refuseModeration`).
 
+
+### One tap is one open: the handoff has an in-flight guard (owner's log of 2026-11-27, 1.8.4)
+
+A link to a MiGallery album in a message reaches `openEcosystemSite` through `openEcosystemSiteLink`.
+The mint takes seconds on a slow link and nothing on screen answered the tap meanwhile, so the same
+link was tapped three times in four seconds: three `POST /api/auth/handoff` and three system-browser
+launches, and the app then ended (the next start logged `the previous session ended while on screen`).
+**What killed the app is NOT established**: the marker says the process died IN FRONT, which does not
+fit Android reclaiming a backgrounded app, and the log cannot say more. The tap-triple is the proven
+defect and is removed; whether it was the trigger is for the next log to say - the cause is owed by
+[the exit-reason entry](backlog.d/p3-the-next-start-logs-why-the-last-process-died.md).
+
+The opener keeps the opens whose mint has not settled (`opening`, keyed site + destination): a second
+tap on the SAME open is dropped with one info line, and the key is released only when the open has
+settled - the mint AND the system opener's promise - success or failure. State, never a clock: nothing
+expires, so a retry after a failed mint is immediate. The tap is acknowledged by a toast
+(`ecosystem_site_opening`) driven by the same set, so the reader sees it was taken.
