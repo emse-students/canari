@@ -51,6 +51,18 @@ measured backfill.
 | The `X-Canari-Client-Version` floor of `/api/lives`, the `join-ask-1` gate, the send ledger's no-epoch parse, the plaintext native cache reader, the device-notice marker, the `klipy_cid` drop | floor (older state on a device) | **KEPT**: they touch MLS state, native code, the lives rig or data at rest on a device, which a floor does not retire; each stays regardless, as the `1.6.6` pass already ruled |
 | A group invite link with no name in its fragment, the carte directory line with no roster, a `notepad` row, live segments, the historical Lydia account, the old-format salon rows | step 3 of sealed names, a roster backfill, a drain count, rows | **KEPT**: conditions beyond the floor, or a shape at rest |
 
+### Removal once `minClientVersion` passes `1.8.4` - `DELETE /api/mls/push/unregister/:deviceId` (2026-11-29)
+
+- **What.** The route (`unregisterPushToken` in `push.controller.ts`) deletes one device's push row.
+  A client from `1.8.3` or before sent it at every sign-out, with the access token its session was
+  opened with - stale past 15 minutes, so it answered `HTTP 401` on most sign-outs. From `1.8.4` the
+  client sends nothing: the revocation ends the device's push rows on the server (`SessionPushEndService`,
+  [sessions](sessions.md)). The route stays, harmless and idempotent, for builds that still call it.
+- **Removal condition.** The floor alone: `minClientVersion` >= `1.8.4` on both estates. Then delete the
+  route, its spec, and the `api-surface.md` line. Nothing at rest depends on it.
+- **Measured by.** Nothing needed; the floor is enforced by the update gate. Optionally the
+  `[PUSH_UNREGISTER]` line count, which falls to zero as clients update.
+
 ### A legacy shape at rest: a carte directory line with no roster (2026-11-14)
 
 - **What.** A carte published before the structured roster stores each directory entry as

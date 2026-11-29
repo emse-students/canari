@@ -450,22 +450,51 @@ export class PushController {
     // Atomic upsert - avoids a race condition where two concurrent requests
     // (e.g. app restart) both find no row then both try to INSERT, with the
     // second hitting the unique(userId, deviceId) constraint.
-    await this.pushTokenRepo.upsert(
-      {
-        userId,
-        deviceId,
-        token,
-        platform,
-        pushSecret,
-        sessionId,
-        wakeCapable,
-        wakeVersion,
-        groupCallVersion,
-        ...(voipToken !== undefined ? { voipToken } : {}),
-        ...(locale ? { locale } : {}),
-      },
-      { conflictPaths: ['userId', 'deviceId'] }
-    );
+    //
+    // ONE DESTINATION, ONE OWNER, IN THE SAME TRANSACTION: a token (and a PushKit VoIP token) names ONE
+    // install, so once THIS account registers it, any OTHER account's row naming it is stale - an
+    // account that signed out offline on a shared phone, whose session lapsed without the row ever
+    // ending. Left, the next call for that account rang on THIS account's screen (the ids alone say
+    // who is being called: principle 1). The eviction is of other USERS' rows only; this user's other
+    // devices are never reached.
+    const evicted = await this.pushTokenRepo.manager.transaction(async (manager) => {
+      const rows = manager.getRepository(PushToken);
+      await rows.upsert(
+        {
+          userId,
+          deviceId,
+          token,
+          platform,
+          pushSecret,
+          sessionId,
+          wakeCapable,
+          wakeVersion,
+          groupCallVersion,
+          ...(voipToken !== undefined ? { voipToken } : {}),
+          ...(locale ? { locale } : {}),
+        },
+        { conflictPaths: ['userId', 'deviceId'] }
+      );
+      const qb = rows
+        .createQueryBuilder()
+        .delete()
+        .from(PushToken)
+        .where('"userId" <> :userId', { userId });
+      if (typeof voipToken === 'string') {
+        qb.andWhere('(token = :token OR "voipToken" = :voipToken)', { token, voipToken });
+      } else {
+        qb.andWhere('token = :token', { token });
+      }
+      const res = await qb.returning(['userId', 'deviceId']).execute();
+      return (res.raw ?? []) as Array<{ userId: string; deviceId: string }>;
+    });
+    for (const row of evicted) {
+      this.logger.warn(
+        `[PUSH_REGISTER] user=${userId} device=${deviceId} took over a destination still listed for ` +
+          `user=${row.userId} device=${cutDeviceId(row.deviceId)} - that row is deleted (the account left ` +
+          `this install without its registration ending)`
+      );
+    }
     this.logger.log(
       `[PUSH_REGISTER] user=${userId} device=${deviceId} platform=${platform} ` +
         `locale=${locale ?? 'unstated'} voip=${voipToken === undefined ? 'unstated' : voipToken === null ? 'none' : 'set'} ` +

@@ -43,8 +43,22 @@ describe('PushController - the wake-up push', () => {
     upsert: jest.fn().mockResolvedValue(undefined),
     findOne: jest.fn(),
     update: jest.fn(),
+    createQueryBuilder: jest.fn(() => {
+      const qb = {
+        delete: () => qb,
+        from: () => qb,
+        where: () => qb,
+        andWhere: () => qb,
+        returning: () => qb,
+        execute: () => Promise.resolve({ raw: [] }),
+      };
+      return qb;
+    }),
     manager: {
       tag: 'the chat-delivery manager',
+      transaction: jest.fn((work: (m: unknown) => Promise<unknown>) =>
+        work({ getRepository: () => pushTokenRepo })
+      ),
       /** The `lastPushFetchedAt` stamp (migration 054); answered empty unless a test says otherwise. */
       query: jest.fn().mockResolvedValue([]),
     },

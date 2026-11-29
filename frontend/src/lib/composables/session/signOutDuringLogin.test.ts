@@ -189,7 +189,6 @@ function session(clients: IMlsService[], pin = '') {
     getStorage: () => held,
     setStorage: (v) => (held = v),
     getHistoryBaseUrl: () => '',
-    getAuthToken: () => '',
     getMyDeviceId: () => 'device-1',
     setLoginError: vi.fn(),
     timers: { reconnect: null, health: null, syncWatchdog: null, connectionWatchdog: null },

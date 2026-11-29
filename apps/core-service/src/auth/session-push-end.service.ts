@@ -30,13 +30,15 @@ export interface EndedSession {
 
 /**
  * Why a session ended - for the log line only. `restored`: a restore key consumed on a new phone
- * ended the session it was bound to (`RestoreCredentialsService.consume`).
+ * ended the session it was bound to (`RestoreCredentialsService.consume`). `expired`: the idle-deadline
+ * sweep (`AuthSessionsService.deleteExpired`) - a session that lapsed offline owes its push ending too.
  */
 export type SessionEndCause =
   | 'logout'
   | 'revoked-by-owner'
   | 'revoked-others'
   | 'replay'
+  | 'expired'
   | 'restored';
 
 interface ClaimedEnding {
