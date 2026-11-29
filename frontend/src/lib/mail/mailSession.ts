@@ -54,9 +54,10 @@ export interface MailContext {
   /** The device key (base64), or `null` while the Canari session is locked. */
   deviceKey(): string | null;
   /**
-   * The account's own address from its MiConnect identity, read client-side (owner, 2026-11-27:
-   * the sign-in asks ONLY the password - the address is never typed). `null` when the identity
-   * carries none.
+   * The account's own school address from its MiConnect identity, read client-side: what the
+   * sign-in PREFILLS and what D1 is read from before any sign-in (owner, 2026-11-29: the sign-in is
+   * an address and a password, the address prefilled when known). `null` when the identity carries
+   * none - the member then types it.
    */
   mailAddress(): Promise<string | null>;
 }
@@ -165,24 +166,20 @@ export class MailSession {
   }
 
   /**
-   * Signs in to the account's OWN mailbox - its address comes from {@link MailContext.mailAddress},
-   * never from what a user typed - with `password`, and remembers the password sealed under the
+   * Signs in to the mailbox `address` - the one the sign-in screen holds: prefilled from
+   * {@link MailContext.mailAddress} when the identity carries it, typed otherwise (owner,
+   * 2026-11-29) - with `password`, and remembers the address and the password sealed under the
    * device key when `remember` is set (forgets any remembered one otherwise). An address off the
-   * eligible domains is refused before a byte is sent (D1). A session already open is ended on the
-   * server once the new one is in place.
+   * eligible domains is refused before a byte is sent (D1); Partage still demands the mailbox's own
+   * password, and the relay admits on the Canari account's class. A session already open is ended
+   * on the server once the new one is in place.
    *
-   * @throws {MailError} `address_unknown`, `not_eligible`, `bad_credentials`, `not_signed_in` (a
-   * sign-out overtook it), ...
+   * @throws {MailError} `not_eligible`, `bad_credentials`, `not_signed_in` (a sign-out overtook it),
+   * ...
    */
-  async signIn(password: string, remember: boolean): Promise<MailAccount> {
+  async signIn(address: string, password: string, remember: boolean): Promise<MailAccount> {
     const epoch = ++this.epoch;
     Log.d('MAIL', `sign-in requested (remember: ${remember})`);
-    const address = await this.context.mailAddress();
-    if (epoch !== this.epoch) throw superseded();
-    if (address === null) {
-      Log.w('MAIL', 'sign-in refused: the account identity carries no address');
-      throw new MailError('address_unknown', 'no-identity-address');
-    }
     const name = normalized(address);
     if (mailClassOf(name) === null) {
       Log.d('MAIL', 'sign-in refused: the address is not on an eligible domain');
@@ -457,8 +454,9 @@ export class MailSession {
 
   /**
    * Signs in again from the remembered password, or sets the state that asks for it. The address is
-   * the account's own (never the one stored beside the password): an entry for another address is
-   * removed, and an ineligible address is refused before a byte is sent.
+   * the one stored beside the password - the mailbox the member signed in to - and, while a session
+   * names its mailbox, it must be that one: an entry for another address is removed. An ineligible
+   * address is refused before a byte is sent.
    */
   private async renewFromRemembered(): Promise<void> {
     const epoch = this.epoch;
@@ -473,38 +471,34 @@ export class MailSession {
       this.dropToken('device_locked', known);
       throw new MailError('session_expired', 'device-locked');
     }
-    const address = await this.context.mailAddress();
-    if (epoch !== this.epoch) throw superseded();
-    if (address === null) {
-      Log.w('MAIL', 'renewal refused: the account identity carries no address');
-      throw new MailError('address_unknown', 'no-identity-address');
-    }
-    const name = normalized(address);
-    if (mailClassOf(name) === null) {
-      Log.w('MAIL', 'renewal refused: the account address is not on an eligible domain');
-      throw new MailError('not_eligible', 'domain');
-    }
     const read = await readRememberedMailPassword(this.context.userId, key, this.store);
     if (epoch !== this.epoch) throw superseded();
     if (read.kind === 'none') {
       if (this.authName === null && this.current.kind === 'signed_out') {
         Log.d('MAIL', 'nothing is remembered: the mailbox stays signed out');
       } else {
-        this.dropToken('not_remembered', known ?? name);
+        this.dropToken('not_remembered', known);
       }
       throw new MailError('session_expired', 'not-remembered');
     }
     if (read.kind === 'unopenable') {
       forgetMailPassword(this.context.userId, this.store);
-      this.dropToken('remembered_unopenable', known ?? name);
+      this.dropToken('remembered_unopenable', known);
       throw new MailError('session_expired', 'remembered-unopenable');
     }
     const { remembered } = read;
-    if (normalized(remembered.account) !== name) {
+    const name = normalized(remembered.account);
+    if (this.authName !== null && name !== this.authName) {
       Log.w('MAIL', 'ERROR: the remembered password is for another mailbox - removed');
       forgetMailPassword(this.context.userId, this.store);
-      this.dropToken('not_remembered', name);
+      this.dropToken('not_remembered', known);
       throw new MailError('session_expired', 'remembered-other-account');
+    }
+    if (mailClassOf(name) === null) {
+      Log.w('MAIL', 'ERROR: the remembered address is not on an eligible domain - removed');
+      forgetMailPassword(this.context.userId, this.store);
+      this.dropToken('not_remembered', known);
+      throw new MailError('not_eligible', 'domain');
     }
     let signedIn: { token: string; account: MailAccount };
     try {

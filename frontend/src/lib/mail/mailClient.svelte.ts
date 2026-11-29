@@ -58,16 +58,7 @@ export class MailClient {
     this.eligibilityRead = true;
   }
 
-  /**
-   * Whether the account has no school address on this device yet: an existing account gets it only
-   * at its next full MiConnect sign-in (the `school_mail` claim, lot 1), so this is the ordinary
-   * state before that - the screen offers "Activer le mail", never an error.
-   */
-  needsActivation(): boolean {
-    return this.eligibilityRead && this.store.eligibility === 'unknown';
-  }
-
-  /** The account's own school address, as the sign-in screen shows it (`null`: not handed yet). */
+  /** The account's own school address, as the sign-in screen prefills it (`null`: not handed yet). */
   ownAddress(): Promise<string | null> {
     return this.context.mailAddress();
   }
@@ -153,8 +144,8 @@ export function currentMailClient(): MailClient | null {
 
 /**
  * Whether the Mail tab is shown (D10): the server's switch is on (D12) AND the account's eligibility
- * has been read and is not a refusal (D1) - an eligible address, or no address yet (the screen then
- * offers "Activer le mail", the decided product rule). An address off the school domains hides it.
+ * has been read and is not a refusal (D1) - an eligible address, or no address yet (the sign-in then
+ * asks for it, owner 2026-11-29). An address off the school domains hides it.
  * Reactive: a bar that reads it follows both.
  */
 export function mailTabVisible(): boolean {

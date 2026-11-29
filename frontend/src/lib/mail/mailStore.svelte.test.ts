@@ -114,7 +114,7 @@ describe('MailStore', () => {
     await store.loadEligibility();
     expect(store.identityEligibility).toBe('eligible');
     expect(store.eligibility).toBe('eligible');
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     expect(store.sessionState.kind).toBe('ready');
     expect(store.eligibility).toBe('eligible');
     expect(
@@ -124,7 +124,7 @@ describe('MailStore', () => {
 
   it('loads the folders, the inbox badge, and the list page by page without duplicates', async () => {
     const { session, store } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await store.refreshFolders();
     expect(store.inboxUnread).toBe(3);
     await store.openFolder('2');
@@ -140,7 +140,7 @@ describe('MailStore', () => {
 
   it('an answer for a list opened before the current one is dropped', async () => {
     const { session, store } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     const first = store.openFolder('2');
     const second = store.openFolder('300');
     await Promise.all([first, second]);
@@ -150,7 +150,7 @@ describe('MailStore', () => {
 
   it('a bulk action on the selection is ONE call, applied in place, then the badge reloads', async () => {
     const { zimbra, session, store } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await store.refreshFolders();
     await store.openFolder('2');
     store.selectAll();
@@ -181,7 +181,7 @@ describe('MailStore', () => {
 
   it('the folder tree is loaded ONCE when the warm-up and the screen both ask; a reset loads it again (review of #4211, P3-11)', async () => {
     const { zimbra, session, store } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     const folderLoads = () => zimbra.soapNames.filter((n) => n === 'GetFolderRequest').length;
     await Promise.all([store.ensureFolders(), store.ensureFolders()]);
     await store.ensureFolders();
@@ -191,14 +191,14 @@ describe('MailStore', () => {
     await store.refreshFolders();
     expect(folderLoads()).toBe(2);
     await session.signOut();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await store.ensureFolders();
     expect(folderLoads()).toBe(3);
   });
 
   it('every applied action is told to its listeners, and a failed one is said by the press, not kept as the store error (review of #4211, P2-2, P3-7)', async () => {
     const { session, store, close } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await store.openFolder('2');
     const told: string[] = [];
     const stop = store.onActed((op, ids) => told.push(`${op}:${ids.join(',')}`));
@@ -237,7 +237,7 @@ describe('MailStore', () => {
 
   it('a closed account empties the store (D8), and the failed action is typed', async () => {
     const { session, store, close } = setup();
-    await session.signIn('pw', true);
+    await session.signIn(ADDRESS, 'pw', true);
     await store.refreshFolders();
     await store.openFolder('2');
     close();
@@ -250,7 +250,7 @@ describe('MailStore', () => {
 
   it('an action answered after the list changed, or a folder load after a reset, lands nothing (M11)', async () => {
     const { session, api, store } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await store.openFolder('2');
     let fail!: (err: unknown) => void;
     const folders = vi
@@ -264,7 +264,7 @@ describe('MailStore', () => {
     expect(store.folders).toEqual([]);
     expect(store.error).toBeNull();
 
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await store.openFolder('2');
     const trashing = store.act('trash', ['c1']);
     await store.openFolder('300');
@@ -274,7 +274,7 @@ describe('MailStore', () => {
 
   it('"Archiver" creates the Archives folder once, at the root, then moves into it', async () => {
     const { zimbra, session, store } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await store.refreshFolders();
     await store.openFolder('2');
     await store.archive(['c1']);
@@ -298,7 +298,7 @@ describe('MailStore', () => {
 
   it('"Archiver" reuses an Archives folder the mailbox already has', async () => {
     const { zimbra, session, store } = setup({ archiveExists: true });
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await store.refreshFolders();
     await store.openFolder('2');
     await store.archive(['c1']);
@@ -315,7 +315,7 @@ describe('MailStore', () => {
 
   it('the whole mailbox lists with no folder constraint, and loadMore waits for a list to be opened', async () => {
     const { zimbra, session, store } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await store.loadMore();
     expect(zimbra.soapNames).not.toContain('SearchRequest');
     expect(store.opened).toBe(false);
@@ -327,7 +327,7 @@ describe('MailStore', () => {
 
   it('a sign-out empties it too', async () => {
     const { session, store } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await store.openFolder('2');
     await session.signOut();
     expect(store.conversations).toEqual([]);

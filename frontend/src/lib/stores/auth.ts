@@ -946,8 +946,8 @@ async function rememberSchoolMail(address: string | undefined): Promise<void> {
 
 /**
  * Re-runs the MiConnect sign-in to fetch the school address and refresh the mail class - the
- * "Activer le mail" button lot 3 shows when {@link schoolMailAddress} is `null` (lead's decision,
- * 2026-11-27, docs/wiki/mail-client-transport.md#eligibility).
+ * MiConnect link the mail sign-in shows after the relay refused the account (4005; owner,
+ * 2026-11-29, docs/wiki/mail-client-transport.md#the-sign-in-screen).
  *
  * WHY A SIGN-IN. The class is written only by a MiConnect sign-in GRANTED `school_mail`, and an
  * account signed in before the client asked for that scope, or before MiConnect's blueprint emitted

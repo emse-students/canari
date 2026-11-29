@@ -538,7 +538,7 @@ export function watchMailNotifications(): void {
     // MAIL-N 3.5): `hidden` there keeps the loop off and lets only the one check run.
     Log.i(
       'MAIL-WATCH',
-      `iOS start: on screen ${appOnScreen}, visibilityState ${typeof document === 'undefined' ? 'none' : document.visibilityState}`
+      `iOS start: on screen ${untrack(() => appOnScreen)}, visibilityState ${typeof document === 'undefined' ? 'none' : document.visibilityState}`
     );
     onAppScreenChange((onScreen) => (appOnScreen = onScreen));
   }

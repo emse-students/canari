@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 /**
- * THE MAIL SIGN-IN: the password and nothing else to type (owner, 2026-11-27). The address is shown,
- * never a field; before the school address reached Canari the screen explains, with no field at all;
- * a refused password is said in the reader's words, under the field.
+ * THE MAIL SIGN-IN: an address and a password (owner, 2026-11-29). The address is PREFILLED when the
+ * device knows it and typed otherwise - never a forced MiConnect sign-in; an address off the school
+ * domains is refused before the session is asked; a refused password is said under its field; the
+ * MiConnect link appears only after the relay refused the account.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
@@ -42,50 +43,93 @@ function textFields(root: HTMLElement): HTMLInputElement[] {
 }
 
 describe('MailSignIn', () => {
-  it('shows the address and asks only for the password, "remember" ticked by default', () => {
-    const root = render({ address: 'camille.martin@etu.example.test' });
-    expect(root.querySelector('[data-mail-address]')?.textContent).toBe(
-      'camille.martin@etu.example.test'
+  /** The two text fields, in order. */
+  function fields(root: HTMLElement) {
+    const [mail, password] = textFields(root);
+    return { mail, password };
+  }
+
+  function type(field: HTMLInputElement, value: string) {
+    field.value = value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  }
+
+  async function submit(root: HTMLElement) {
+    root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await tick();
+    await tick();
+    flushSync();
+  }
+
+  it('two fields, the address PREFILLED from MiConnect and editable, wired for a password manager', () => {
+    const root = render({ address: 'camille.martin@etu.emse.fr' });
+    const { mail, password } = fields(root);
+    expect(textFields(root).map((i) => i.type)).toEqual(['email', 'password']);
+    expect(mail.value).toBe('camille.martin@etu.emse.fr');
+    expect(mail.disabled).toBe(false);
+    expect(mail.getAttribute('autocomplete')).toBe('username');
+    expect(password.getAttribute('autocomplete')).toBe('current-password');
+    expect(root.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
+    expect(root.querySelector('[data-mail-activate]')).toBeNull();
+    expect(root.querySelector('[data-mail-privacy]')?.textContent?.trim()).toBe(
+      m.mail_privacy_line()
     );
-    expect(textFields(root).map((i) => i.type)).toEqual(['password']);
-    const remember = root.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    expect(remember.checked).toBe(true);
   });
 
-  it('before the address reached Canari: an explanation, and no field at all', () => {
-    const root = render({ address: null });
-    expect(root.querySelector('form')).toBeNull();
-    expect(root.querySelectorAll('input')).toHaveLength(0);
-    const status = root.querySelector('[role="status"]');
-    expect(status?.textContent).toBe(mailErrorText('address_unknown'));
-    expect(root.textContent).toContain(m.mail_signin_intro_pending());
-    expect(root.querySelector('[role="alert"]')).toBeNull();
-  });
-
-  it('"Activer le mail" runs the MiConnect sign-in again (the decided product rule)', () => {
+  it('no address known: an EMPTY field to type, and no MiConnect sign-in forced', async () => {
+    const onSignIn = vi.fn(async () => {});
     const onActivate = vi.fn(async () => {});
-    const root = render({ address: null, onActivate });
-    const button = root.querySelector<HTMLButtonElement>('[data-mail-activate]')!;
-    expect(button.textContent?.trim()).toBe(m.mail_activate());
-    button.click();
-    expect(onActivate).toHaveBeenCalledOnce();
+    const root = render({ address: null, onSignIn, onActivate });
+    const { mail, password } = fields(root);
+    expect(mail.value).toBe('');
+    expect(root.querySelector('[data-mail-activate]')).toBeNull();
+    type(mail, 'camille.martin@etu.emse.fr');
+    type(password, 'secret');
+    await submit(root);
+    expect(onSignIn).toHaveBeenCalledWith('camille.martin@etu.emse.fr', 'secret', true);
+    expect(onActivate).not.toHaveBeenCalled();
+  });
+
+  it('an address off the school domains is said under the address, and the session is not asked', async () => {
+    const onSignIn = vi.fn(async () => {});
+    const root = render({ address: null, onSignIn });
+    const { mail, password } = fields(root);
+    type(mail, 'camille@gmail.com');
+    type(password, 'secret');
+    await submit(root);
+    expect(onSignIn).not.toHaveBeenCalled();
+    expect(root.textContent).toContain(
+      m.mail_signin_address_invalid({ domains: '@etu.emse.fr, @emse.fr' })
+    );
   });
 
   it('a refused password is said under the field, and the password is passed with the choice', async () => {
     const onSignIn = vi.fn(async () => {
       throw new MailError('bad_credentials', 'account.AUTH_FAILED');
     });
-    const root = render({ address: 'camille.martin@etu.example.test', onSignIn });
-    const field = textFields(root)[0];
-    field.value = 'not-it';
-    field.dispatchEvent(new Event('input', { bubbles: true }));
+    const root = render({ address: 'camille.martin@etu.emse.fr', onSignIn });
+    type(fields(root).password, 'not-it');
     root.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
     flushSync();
-    root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-    await tick();
-    await tick();
-    flushSync();
-    expect(onSignIn).toHaveBeenCalledWith('not-it', false);
+    await submit(root);
+    expect(onSignIn).toHaveBeenCalledWith('camille.martin@etu.emse.fr', 'not-it', false);
     expect(root.textContent).toContain(mailErrorText('bad_credentials'));
+    expect(root.querySelector('[data-mail-activate]')).toBeNull();
+  });
+
+  it('after the relay refused the account (4005), the MiConnect sign-in is offered, and runs on press', async () => {
+    const onSignIn = vi.fn(async () => {
+      throw new MailError('relay_not_eligible', 'relay-4005');
+    });
+    const onActivate = vi.fn(async () => {});
+    const root = render({ address: 'camille.martin@etu.emse.fr', onSignIn, onActivate });
+    type(fields(root).password, 'secret');
+    await submit(root);
+    expect(root.textContent).toContain(mailErrorText('relay_not_eligible'));
+    const button = root.querySelector<HTMLButtonElement>('[data-mail-activate]')!;
+    expect(button.textContent?.trim()).toBe(m.mail_activate_miconnect());
+    button.click();
+    expect(onActivate).toHaveBeenCalledOnce();
   });
 });

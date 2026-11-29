@@ -126,11 +126,11 @@ function holding(name: string) {
 beforeEach(() => localStorage.clear());
 
 describe('MailSession.signIn', () => {
-  it('signs in to the identity address, holds the token in memory only, remembers nothing unticked', async () => {
+  it('signs in to the address given, normalised, holds the token in memory only, remembers nothing unticked', async () => {
     const server = mailbox();
-    const { s } = session(server, { address: ' Ada.Lovelace@ETU.emse.fr ' });
+    const { s } = session(server);
     expect(await s.eligibility()).toBe('eligible');
-    const account = await s.signIn(GOOD, false);
+    const account = await s.signIn(' Ada.Lovelace@ETU.emse.fr ', GOOD, false);
     expect(account).toEqual({ address: ADDRESS, displayName: 'Ada', aliases: ['ada@emse.fr'] });
     expect(s.state).toMatchObject({ kind: 'ready', remembered: false });
     expect(server.zimbra.soapNames).toEqual(['AuthRequest', 'GetInfoRequest']);
@@ -143,22 +143,25 @@ describe('MailSession.signIn', () => {
     const server = mailbox();
     const { s } = session(server, { address: 'ada@gmail.com' });
     expect(await s.eligibility()).toBe('not_eligible');
-    await expect(s.signIn(GOOD, true)).rejects.toMatchObject({ kind: 'not_eligible' });
+    await expect(s.signIn('ada@gmail.com', GOOD, true)).rejects.toMatchObject({
+      kind: 'not_eligible',
+    });
     expect(server.zimbra.requests).toHaveLength(0);
   });
 
-  it('an identity with no address has no mailbox to sign in to', async () => {
+  it('an identity with no address: D1 is unknown, and a TYPED school address signs in (owner, 2026-11-29)', async () => {
     const server = mailbox();
     const { s } = session(server, { address: null });
     expect(await s.eligibility()).toBe('unknown');
-    await expect(s.signIn(GOOD, true)).rejects.toMatchObject({ kind: 'address_unknown' });
-    expect(server.zimbra.requests).toHaveLength(0);
+    await expect(s.signIn(ADDRESS, GOOD, true)).resolves.toMatchObject({ address: ADDRESS });
+    const auth = server.zimbra.requests[0].soap!.element as { account: { _content: string } };
+    expect(auth.account._content).toBe(ADDRESS);
   });
 
   it('types a wrong password as bad_credentials, and keeps nothing', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await expect(s.signIn('wrong', true)).rejects.toMatchObject({
+    await expect(s.signIn(ADDRESS, 'wrong', true)).rejects.toMatchObject({
       name: 'MailError',
       kind: 'bad_credentials',
       code: 'account.AUTH_FAILED',
@@ -170,7 +173,7 @@ describe('MailSession.signIn', () => {
   it('remembers the password SEALED under the device key, never in the clear (D6)', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     const raw = localStorage.getItem(ACCOUNT_KEY.mailSealedPassword(USER))!;
     expect(raw).toBeTruthy();
     expect(raw).not.toContain(GOOD);
@@ -185,16 +188,16 @@ describe('MailSession.signIn', () => {
   it('an unticked sign-in forgets a password remembered before', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, true);
-    await s.signIn(GOOD, false);
+    await s.signIn(ADDRESS, GOOD, true);
+    await s.signIn(ADDRESS, GOOD, false);
     expect(localStorage.getItem(ACCOUNT_KEY.mailSealedPassword(USER))).toBeNull();
   });
 
   it('a sign-in over a live session ends the session it replaces on the server', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, false);
-    await s.signIn(GOOD, false);
+    await s.signIn(ADDRESS, GOOD, false);
+    await s.signIn(ADDRESS, GOOD, false);
     await vi.waitFor(() => expect(server.ended()).toEqual(['token-1']));
     await s.call(getFolderRequest());
     expect(server.zimbra.requests.at(-1)!.soap!.token).toBe('token-2');
@@ -203,7 +206,7 @@ describe('MailSession.signIn', () => {
   it('does not remember while the device key is not held, and says so in the state', async () => {
     const server = mailbox();
     const { s } = session(server, { key: null });
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     expect(s.state).toMatchObject({ kind: 'ready', remembered: false });
     expect(localStorage.length).toBe(0);
   });
@@ -224,7 +227,7 @@ describe('MailSession.signIn', () => {
     };
     const { s } = session(server, { store: failing });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(s.signIn(GOOD, true)).resolves.toMatchObject({ address: ADDRESS });
+    await expect(s.signIn(ADDRESS, GOOD, true)).resolves.toMatchObject({ address: ADDRESS });
     warn.mockRestore();
     expect(s.state).toMatchObject({ kind: 'ready', remembered: false });
     await s.call(getFolderRequest());
@@ -237,7 +240,7 @@ describe('MailSession and a sign-out in flight (the epoch)', () => {
     const hold = holding('AuthRequest');
     const { s } = session(server, { soap: hold.wrap });
     // The first sign-in also goes through the wrapper: let it pass.
-    const signingIn = s.signIn(GOOD, true);
+    const signingIn = s.signIn(ADDRESS, GOOD, true);
     await hold.arrived;
     hold.release();
     await signingIn;
@@ -263,7 +266,7 @@ describe('MailSession and a sign-out in flight (the epoch)', () => {
     const server = mailbox();
     const hold = holding('AuthRequest');
     const { s } = session(server, { soap: hold.wrap });
-    const signingIn = s.signIn(GOOD, true);
+    const signingIn = s.signIn(ADDRESS, GOOD, true);
     await hold.arrived;
     await s.signOut();
     hold.release();
@@ -296,7 +299,7 @@ describe('MailSession and a sign-out in flight (the epoch)', () => {
     const { s } = session(server);
     const restore = signOutRightAfterAuthenticate(s);
     try {
-      await expect(s.signIn(GOOD, false)).rejects.toMatchObject({ kind: 'not_signed_in' });
+      await expect(s.signIn(ADDRESS, GOOD, false)).rejects.toMatchObject({ kind: 'not_signed_in' });
     } finally {
       restore();
     }
@@ -330,7 +333,7 @@ describe('MailSession and a sign-out in flight (the epoch)', () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const change = holdStorageForKeyChange(gated, keyA, keyB, () => held);
-    const signingIn = s.signIn(GOOD, true);
+    const signingIn = s.signIn(ADDRESS, GOOD, true);
     await vi.waitFor(() => expect(server.zimbra.soapNames).toContain('GetInfoRequest'));
     await new Promise((resolve) => setTimeout(resolve, 0));
     await s.signOut();
@@ -346,7 +349,7 @@ describe('MailSession renewal (driven by the answer, never a clock)', () => {
   it('renews ONCE from the remembered password for every call that saw the token end', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     server.expireAll();
     const results = await Promise.all([
       s.call(getFolderRequest()),
@@ -371,7 +374,7 @@ describe('MailSession renewal (driven by the answer, never a clock)', () => {
   it('with nothing remembered, asks for the password and renews nothing more', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, false);
+    await s.signIn(ADDRESS, GOOD, false);
     server.expireAll();
     await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'session_expired' });
     expect(s.state).toEqual({ kind: 'needs_password', account: ADDRESS, reason: 'not_remembered' });
@@ -384,7 +387,7 @@ describe('MailSession renewal (driven by the answer, never a clock)', () => {
   it('forgets a remembered password the server refuses, and never replays it', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     server.expireAll();
     server.authFaults.push('account.AUTH_FAILED');
     await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'session_expired' });
@@ -400,7 +403,7 @@ describe('MailSession renewal (driven by the answer, never a clock)', () => {
   it('a renewal the server failed keeps the old token, so the next call renews again', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     server.expireAll();
     server.authFaults.push('service.FAILURE');
     await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'server' });
@@ -412,7 +415,7 @@ describe('MailSession renewal (driven by the answer, never a clock)', () => {
   it('a session refused again right after its renewal asks for the password, said as such', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     server.failCallsWith('service.AUTH_EXPIRED');
     await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'session_expired' });
     expect(s.state).toEqual({
@@ -426,7 +429,7 @@ describe('MailSession renewal (driven by the answer, never a clock)', () => {
   it('a locked device asks for the password rather than renewing', async () => {
     const server = mailbox();
     const { s, lock } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     lock();
     server.expireAll();
     await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'session_expired' });
@@ -462,21 +465,35 @@ describe('MailSession renewal (driven by the answer, never a clock)', () => {
     expect(server.zimbra.requests).toHaveLength(0);
   });
 
-  it('a remembered password for another address than the identity is removed, no byte sent', async () => {
+  it('a cold resume signs in to the address stored beside the password, whatever the identity says', async () => {
     const server = mailbox();
-    await rememberMailPassword(USER, KEY, { account: 'someone@etu.emse.fr', password: GOOD });
-    const { s } = session(server);
-    expect(await s.resume()).toBe(false);
-    expect(localStorage.getItem(ACCOUNT_KEY.mailSealedPassword(USER))).toBeNull();
-    expect(server.zimbra.requests).toHaveLength(0);
+    await rememberMailPassword(USER, KEY, { account: ADDRESS, password: GOOD });
+    const { s } = session(server, { address: null });
+    expect(await s.resume()).toBe(true);
+    const auth = server.zimbra.requests[0].soap!.element as { account: { _content: string } };
+    expect(auth.account._content).toBe(ADDRESS);
   });
 
-  it('resume checks the identity address is eligible before any byte', async () => {
+  it('a remembered password for another mailbox than the open session is removed, no byte sent', async () => {
+    const server = mailbox();
+    const { s } = session(server);
+    await s.signIn(ADDRESS, GOOD, true);
+    await rememberMailPassword(USER, KEY, { account: 'someone@etu.emse.fr', password: GOOD });
+    server.expireAll();
+    const before = server.authCount();
+    await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'session_expired' });
+    expect(server.authCount()).toBe(before);
+    expect(localStorage.getItem(ACCOUNT_KEY.mailSealedPassword(USER))).toBeNull();
+    expect(s.state).toMatchObject({ kind: 'needs_password', reason: 'not_remembered' });
+  });
+
+  it('resume checks the remembered address is eligible before any byte, and removes it', async () => {
     const server = mailbox();
     await rememberMailPassword(USER, KEY, { account: 'ada@gmail.com', password: GOOD });
-    const { s } = session(server, { address: 'ada@gmail.com' });
+    const { s } = session(server);
     await expect(s.resume()).rejects.toMatchObject({ kind: 'not_eligible' });
     expect(server.zimbra.requests).toHaveLength(0);
+    expect(localStorage.getItem(ACCOUNT_KEY.mailSealedPassword(USER))).toBeNull();
   });
 });
 
@@ -486,7 +503,7 @@ describe('MailSession and an account the school ended (D8)', () => {
     const { s } = session(server);
     localStorage.setItem(ACCOUNT_KEY.backupRecoveryCode(USER), 'kept');
     localStorage.setItem('unrelated', 'kept');
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     server.expireAll();
     server.failInfoWith('account.NO_SUCH_ACCOUNT');
     await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'account_closed' });
@@ -501,7 +518,7 @@ describe('MailSession and an account the school ended (D8)', () => {
   it('NO_SUCH_ACCOUNT on any other call names another account: not_found, nothing erased', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     server.failCallsWith('account.NO_SUCH_ACCOUNT');
     await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'not_found' });
     expect(s.state.kind).toBe('ready');
@@ -511,7 +528,7 @@ describe('MailSession and an account the school ended (D8)', () => {
   it('ACCOUNT_INACTIVE (also locked or pending) is unavailable: nothing erased', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     server.failCallsWith('account.ACCOUNT_INACTIVE');
     await expect(s.call(getFolderRequest())).rejects.toMatchObject({
       kind: 'account_unavailable',
@@ -526,7 +543,7 @@ describe('MailSession and an account the school ended (D8)', () => {
   it('maintenance is temporary: nothing is erased', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     server.failCallsWith('account.MAINTENANCE_MODE');
     await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'maintenance' });
     expect(s.state.kind).toBe('ready');
@@ -539,9 +556,9 @@ describe('MailSession.rememberedForNativeWatch (lot 4b)', () => {
     const server = mailbox();
     const { s, lock } = session(server);
     expect(await s.rememberedForNativeWatch()).toBeNull();
-    await s.signIn(GOOD, false);
+    await s.signIn(ADDRESS, GOOD, false);
     expect(await s.rememberedForNativeWatch()).toBeNull();
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     expect(await s.rememberedForNativeWatch()).toEqual({ account: ADDRESS, password: GOOD });
     lock();
     expect(await s.rememberedForNativeWatch()).toBeNull();
@@ -550,8 +567,8 @@ describe('MailSession.rememberedForNativeWatch (lot 4b)', () => {
   it('hands over the canonical address of the open mailbox, never the spelling stored beside the password', async () => {
     const server = mailbox();
     // The address the password was typed for, in another spelling than the server's.
-    const { s } = session(server, { address: 'Ada.Lovelace@ETU.emse.fr' });
-    await s.signIn(GOOD, true);
+    const { s } = session(server);
+    await s.signIn('Ada.Lovelace@ETU.emse.fr', GOOD, true);
     expect(await s.rememberedForNativeWatch()).toEqual({ account: ADDRESS, password: GOOD });
   });
 });
@@ -560,7 +577,7 @@ describe('MailSession.signOut', () => {
   it('forgets the password and the token before telling the server, then closes', async () => {
     const server = mailbox();
     const { s, states } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     const signedOut = s.signOut();
     // Before the first await: nothing left to renew with.
     expect(localStorage.getItem(ACCOUNT_KEY.mailSealedPassword(USER))).toBeNull();
@@ -575,7 +592,7 @@ describe('MailSession.signOut', () => {
   it('keeps the remembered password when asked - the server switch turned off (review M-5)', async () => {
     const server = mailbox();
     const { s } = session(server);
-    await s.signIn(GOOD, true);
+    await s.signIn(ADDRESS, GOOD, true);
     await s.signOut({ keepRemembered: true });
     expect(s.state.kind).toBe('signed_out');
     expect(server.zimbra.soapNames.at(-1)).toBe('EndSessionRequest');

@@ -3,7 +3,7 @@
    * THE MAIL TAB (docs/wiki/mail-client-transport.md#as-built---lot-3; mockups validated by the owner,
    * 2026-11-27).
    *
-   * It renders what the session's state says: the sign-in (password only), a closed or unavailable
+   * It renders what the session's state says: the sign-in (an address, prefilled when known, and a password), a closed or unavailable
    * account, or the mailbox. The mailbox is ONE column below `xl` - the list, the open conversation in
    * its place, the folders in a drawer, "Écrire" as a floating button - and THREE from `xl` up:
    * folders, list, conversation. The layout is chosen by the viewport (`overlayLayout`), not hidden
@@ -265,13 +265,21 @@
     compose = { initial, title: m.mail_compose_new() };
   }
 
-  async function signIn(password: string, remember: boolean) {
-    await client.session.signIn(password, remember);
+  async function signIn(mailbox: string, password: string, remember: boolean) {
+    await client.session.signIn(mailbox, password, remember);
   }
 
   /**
-   * "Activer le mail": lot 1's re-run of the MiConnect sign-in, which brings the school address and
-   * comes back here. It leaves the page.
+   * The address the sign-in prefills: the mailbox whose password is asked again, else the account's
+   * own school address (MiConnect's claim), else none - the member types it (owner, 2026-11-29).
+   */
+  const prefill = $derived(
+    session.kind === 'needs_password' && session.account ? session.account : address
+  );
+
+  /**
+   * After the relay refused the account (4005): lot 1's re-run of the MiConnect sign-in, which
+   * writes the account's mail class and comes back here. It leaves the page.
    */
   async function activate() {
     await startSchoolMailActivation('/mail');
@@ -475,7 +483,7 @@
     </MailStatePanel>
   {:else if addressRead}
     <MailSignIn
-      {address}
+      address={prefill}
       reason={session.kind === 'needs_password' ? session.reason : null}
       onSignIn={signIn}
       onActivate={activate}
@@ -502,7 +510,8 @@
     else compose = null;
   }}
   label={compose?.title ?? m.mail_compose_new()}
-  panelClass="h-full w-full max-w-3xl overflow-hidden rounded-2xl sm:h-[min(85vh,100%)]"
+  phoneFullScreen
+  panelClass="bg-cn-surface h-full w-full max-w-3xl overflow-hidden sm:h-[min(85vh,100%)] sm:rounded-2xl"
 >
   {#if compose}
     <MailCompose
