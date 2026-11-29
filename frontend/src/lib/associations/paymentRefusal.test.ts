@@ -26,6 +26,13 @@ describe('providerRefusalMessage', () => {
     expect(providerRefusalMessage(err)).toBe(m.form_previous_payment_open());
   });
 
+  it('words an earlier payment that could not be verified without promising a wait', () => {
+    const err = new SocialApiError('unverified', 'PREVIOUS_PAYMENT_UNVERIFIED', 409);
+    expect(providerRefusalMessage(err)).toBe(m.form_previous_payment_unverified());
+    expect(m.form_previous_payment_unverified()).not.toBe(m.form_previous_payment_open());
+    expect(m.form_previous_payment_unverified()).not.toContain('30');
+  });
+
   it('words a submit whose answer moved during its payment from its code', () => {
     const err = new SocialApiError('changed', 'PAYMENT_ISSUE_WITHDRAWN', 409);
     expect(providerRefusalMessage(err)).toBe(m.form_payment_issue_withdrawn());
