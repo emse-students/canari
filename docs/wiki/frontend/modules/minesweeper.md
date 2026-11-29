@@ -198,12 +198,15 @@ The catalogue's old route `/games/tutorial/patterns` is gone: it is the Motifs t
 the lamp (his mood: thinking at the start, pointing while he explains, glad on the last step, worried after a mine),
 the existing playable mini-grid and its marks (unchanged), the legend of the three colours (always shown), and a bottom
 bar - **Recommencer, the lamp, Passer** ("Passer" goes to the next lesson without recording). Solving it (the mini-grid
-says so once) records it and shows **the solved screen**: Le Pic with the flag, "Motif maîtrisé !" ("Leçon réussie !"
-for a basics lesson), one line restating the pattern (the last step of its hint, in its own words: no second text to
-keep true), the family progress, **"Motif suivant · <name>"** and "Retour au parcours". The lessons, their proofs and
+says so once) records it and shows **the solved panel UNDER THE GRID** (owner, 2026-11-29, relayed from a player: the old
+full-screen card appeared the instant the answer was found and hid the grid): the grid, its revealed cells and the
+last step's marks stay on screen (locked), Le Pic holds the flag, the bubble shows the last step, and the panel
+(`data-testid="tutorial-solved"`) takes the place of the bottom bar: "Motif maîtrisé !" ("Leçon réussie !" for a
+basics lesson), the family progress, **"Motif suivant · <name>"** and "Retour au parcours". No timer: the player leaves
+by tapping. The lessons, their proofs and
 `lessons.test.ts` are untouched.
 
-**The solved screen's actions are a PINNED BAR** (`data-testid="tutorial-solved-actions"`, 1.8.4-alpha.1; iPhone: "Retour au parcours" sat partly under the tab bar and scrolled with the page). Same `sticky bottom-0` convention as the bottom bar below, in a sibling of the celebration card: the card is `overflow-hidden`, which would make it the sticky scrollport.
+**The solved panel is PINNED** like the bottom bar it replaces (1.8.4-alpha.1; iPhone: "Retour au parcours" sat partly under the tab bar and scrolled with the page): the same `sticky bottom-0` convention below.
 
 **The bottom bar stays clear of the tab bar** (iPhone reading, 2026-11-27: the old lesson buttons sat under the floating bar until the page was scrolled; review of #4222, 2026-11-28: the first fix, `fixed` at `--bottom-nav-reserve`, did not pin). **It is `sticky bottom-0`, never `fixed`**: the shell's scroll wrapper `.page-scroll-wrap` carries `will-change: transform`, which makes it the containing block of every `fixed` child, so a fixed bar scrolled away with the page and `md:left-24` counted the rail twice. A sticky `bottom-0` stops at the wrapper's PADDING edge, and the wrapper reserves `--bottom-nav-reserve` exactly where the app has a tab bar (`pageScrollPaddingClass`): the bar rests flush on the tab bar and, with none, on the screen edge, on every platform (the native bar overwrites the reserve). **Measured in the real shell at 390 x 844** (a temporary route inside `routes/+layout`, the tab bar visible, 49 px): the lesson's bar and the path's sheet both end at y = 795, the tab bar's top, at scroll 0 and at the end. The negative margins bring it to the page gutter (`-mx-4 md:-mx-8`) and `-mb-(--page-column-top)` lets it rest on the tab bar at the END of the page too (without it the column's bottom padding stopped it 24 px above); no spacer is needed. **One convention for both** (the bar and the path's sheet): a bottom `reserve` offset on top of the wrapper's padding would count the tab bar twice (`PlanningList` does it that way; it is not the convention here). Pinned in `MinesweeperLessonRunner.svelte.test.ts` and the path's page test as the mechanism (sticky, no fixed, no spacer, no reserve offset).
 

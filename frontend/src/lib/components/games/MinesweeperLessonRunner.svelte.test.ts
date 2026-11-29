@@ -165,6 +165,10 @@ describe('a lesson screen', () => {
     open('flag');
     await flag(cell(8));
     expect(testId('tutorial-solved')).not.toBeNull();
+    // The grid stays on screen under the panel, locked, with the last step's marks and no bottom bar.
+    expect(cell(8)).not.toBeNull();
+    expect(testId('tutorial-bottom-bar')).toBeNull();
+    expect(testId('tutorial-hint')).not.toBeNull();
     expect(loadTutorialProgress().done).toEqual(['flag']);
     expect(pic().dataset.pose).toBe('flag');
     expect(testId('tutorial-solved')?.textContent).toContain('Leçon réussie !');
