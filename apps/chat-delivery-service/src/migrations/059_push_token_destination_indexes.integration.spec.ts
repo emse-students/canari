@@ -90,7 +90,9 @@ maybe('migration 059 and the one-owner rule against PostgreSQL', () => {
       {} as never,
       {} as never
     );
-    jest.spyOn(controller as never, 'verifyPushSecretAuth' as never).mockResolvedValue(undefined);
+    jest
+      .spyOn(controller as never, 'verifyPushSecretAuth' as never)
+      .mockResolvedValue(undefined as never);
   });
 
   afterAll(async () => {
