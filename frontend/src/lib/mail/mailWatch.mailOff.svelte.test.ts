@@ -10,10 +10,16 @@ import { flushSync } from 'svelte';
  */
 
 const bridge = vi.hoisted(() => ({
-  forget: vi.fn((..._args: unknown[]) => true),
-  page: vi.fn(),
   leave: vi.fn(async (..._args: unknown[]) => 'left' as const),
   eraseSecret: vi.fn(async (..._args: unknown[]) => {}),
+  order: [] as string[],
+  forget: vi.fn((..._args: unknown[]) => {
+    bridge.order.push('forget');
+    return true;
+  }),
+  page: vi.fn(() => {
+    bridge.order.push('page');
+  }),
 }));
 vi.mock('./mailAlert', async (importActual) => ({
   ...(await importActual<typeof import('./mailAlert')>()),
@@ -40,6 +46,7 @@ vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   serverMailMode: () => 'off',
   serverMailModeKnown: () => true,
   serverMailPush: () => 'cloudflare',
+  isVersionVerdictSettled: () => true,
 }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({ globalSession: { deviceKeyB64: '' } }));
 vi.mock('$lib/utils/appForeground', () => ({
@@ -80,5 +87,7 @@ describe('the server turns the mail off, with no mail client built (Android)', (
     await vi.waitFor(() => expect(bridge.eraseSecret).toHaveBeenCalledTimes(1));
     expect(bridge.leave).toHaveBeenCalledTimes(1);
     expect(bridge.leave.mock.calls[0]?.[1]).toBe('mail_off');
+    // Re-review P3-1: the forget is sent BEFORE the watch is handed on, so native finds no copy.
+    expect(bridge.order).toEqual(['forget', 'page']);
   });
 });

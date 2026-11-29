@@ -12,6 +12,7 @@ vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   serverMailMode: () => 'on',
   serverMailModeKnown: () => true,
   serverMailPush: () => 'none',
+  isVersionVerdictSettled: () => true,
 }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({ globalSession: { deviceKeyB64: '' } }));
 vi.mock('$lib/utils/apiFetch', () => ({ apiFetch: vi.fn() }));
@@ -74,6 +75,7 @@ const facts = (over: Partial<Parameters<typeof watcherShouldRun>[0]> = {}) => ({
   client,
   mailOn: true,
   mailKnown: true,
+  versionSettled: true,
   wanted: true,
   state: 'ready' as MailSessionState['kind'],
   eligible: true,
@@ -453,12 +455,17 @@ describe('CursorEraseOrder (review P3-8: off then on at once)', () => {
 describe('pageFactsSettled (review of #4213, P3-5: a reload costs no native sign-in)', () => {
   it('waits while a run may still come: the server unread, no client yet, a mailbox resuming', () => {
     expect(pageFactsSettled(facts({ mailKnown: false }))).toBe(false);
+    expect(pageFactsSettled(facts({ mailKnown: false, versionSettled: false, client: null }))).toBe(
+      false
+    );
     expect(pageFactsSettled(facts({ client: null }))).toBe(false);
     expect(pageFactsSettled(facts({ state: 'signed_out' }))).toBe(false);
   });
 
   it('settles once no run can come: the mail off, no account, the switch off, a read mailbox', () => {
     expect(pageFactsSettled(facts({ mailOn: false, client: null }))).toBe(true);
+    // Re-review P3-2: /api/version unreachable, the check settled with no answer and no client.
+    expect(pageFactsSettled(facts({ mailKnown: false, client: null }))).toBe(true);
     expect(pageFactsSettled(facts({ signedIn: false, client: null }))).toBe(true);
     expect(pageFactsSettled(facts({ wanted: false }))).toBe(true);
     expect(pageFactsSettled(facts({ eligible: false }))).toBe(true);

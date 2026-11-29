@@ -10,6 +10,7 @@ import {
 } from '$lib/mobile/androidMailWatch';
 import { m } from '$lib/paraglide/messages';
 import {
+  isVersionVerdictSettled,
   serverMailMode,
   serverMailModeKnown,
   serverMailPush,
@@ -109,6 +110,12 @@ export interface WatchFacts {
   mailOn: boolean;
   /** Whether {@link mailOn} is a READ answer of the server rather than its default. */
   mailKnown: boolean;
+  /**
+   * Whether this process's first version check has SETTLED (`isVersionVerdictSettled`): with
+   * {@link mailKnown} still false, it settled WITHOUT an answer (`/api/version` unreachable, or
+   * offline) - an answer, not a timer.
+   */
+  versionSettled: boolean;
   wanted: boolean;
   state: MailSessionState['kind'];
   eligible: boolean;
@@ -215,25 +222,28 @@ export function backgroundRefreshWanted(
 }
 
 /**
- * Whether Android's native watcher should hold a sealed copy of the password (lot 4b): the iOS flag's
- * rule ({@link backgroundRefreshWanted}: only READ facts decide, an unknown one leaves it), plus the
- * user's own "remember" - an open mailbox whose password is not remembered is a fact read false.
- */
-/**
  * Whether the facts a NEW document reads are settled enough to say its watcher will NOT run, so the
  * watch the document before it held is handed on (`page`, Android) - or `false` while they may still
  * turn to a run (the server's answer not read, a mailbox still resuming). A run that starts CLAIMS
  * the watch instead, so a reload with the copy armed costs no native sign-in (review of #4213, P3-5).
- * Pure.
+ * A first version check that settled with no answer and no client built is settled too (re-review,
+ * P3-2): else the old document's notification stayed up with no watcher, and the native run stayed
+ * blocked behind the page's hold for as long as `/api/version` was unreachable. A later answer that
+ * starts a run claims the watch as usual. Pure.
  */
 export function pageFactsSettled(facts: WatchFacts): boolean {
-  if (!facts.mailKnown) return false;
+  if (!facts.mailKnown) return facts.versionSettled && !facts.client;
   if (!facts.mailOn || !facts.signedIn) return true;
   if (!facts.client) return false;
   if (!facts.wanted || !facts.eligible) return true;
   return facts.state !== 'signed_out';
 }
 
+/**
+ * Whether Android's native watcher should hold a sealed copy of the password (lot 4b): the iOS flag's
+ * rule ({@link backgroundRefreshWanted}: only READ facts decide, an unknown one leaves it), plus the
+ * user's own "remember" - an open mailbox whose password is not remembered is a fact read false.
+ */
 export function nativeWatchWanted(
   facts: WatchFacts,
   previous: MailSessionState['kind'] | null
@@ -544,23 +554,25 @@ export function watchMailNotifications(): void {
       forgetMailNotificationsSwitch(facts.client.userId);
     }
     if (isAndroidTauriRuntime()) {
-      if (!pageSettled && (run || pageFactsSettled(facts))) {
-        pageSettled = true;
-        // A run claims the watch itself (`runExclusive`); with none, the watch is handed on.
-        if (!run) announceAndroidPageReplaced();
-      }
       if (facts.mailKnown && !facts.mailOn) {
         // THE KILL SWITCH REACHES THE NATIVE WATCHER WHATEVER THE CLIENT (review of #4213, P1): with
         // the mail off no client is built, yet a copy sealed earlier would keep a native run signing
-        // in to Partage at every boot. Every copy is forgotten, once per decision.
+        // in to Partage at every boot. Every copy is forgotten, once per decision - and BEFORE the
+        // watch is handed on below (re-review, P3-1): the forget and the `page` are one ordered
+        // queue, so a hand-off to native finds no stale copy to sign in with.
         if (lastNativeKey !== MAIL_OFF_NATIVE_KEY) {
           lastNativeKey = MAIL_OFF_NATIVE_KEY;
           Log.i('MAIL-WATCH', 'the server turned the mail off - every native copy is forgotten');
           forgetEveryNativeMailCopy();
         }
-      } else if (facts.client) {
-        applyNativeCopy(facts, previous, facts.client);
       }
+      if (!pageSettled && (run || pageFactsSettled(facts))) {
+        pageSettled = true;
+        // A run claims the watch itself (`runExclusive`); with none, the watch is handed on.
+        if (!run) announceAndroidPageReplaced();
+      }
+      const mailOff = facts.mailKnown && !facts.mailOn;
+      if (!mailOff && facts.client) applyNativeCopy(facts, previous, facts.client);
     }
     if (isIosTauriRuntime()) {
       const flag = backgroundRefreshWanted(facts, previous);
@@ -643,6 +655,7 @@ export function watchMailNotifications(): void {
         client,
         mailOn: serverMailMode() === 'on',
         mailKnown: serverMailModeKnown(),
+        versionSettled: isVersionVerdictSettled(),
         wanted: client ? mailNotificationsWanted(client.userId) : false,
         state: client ? client.store.sessionState.kind : 'signed_out',
         eligible: client ? client.store.eligibility === 'eligible' : false,

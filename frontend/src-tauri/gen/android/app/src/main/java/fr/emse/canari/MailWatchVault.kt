@@ -203,24 +203,34 @@ object MailWatchVault {
      * `null` (a remote revocation does not know the account) - and then the Keystore key too, so
      * nothing sealed under it can ever open again. [alsoCursor]: the account is gone (D8), its cursor
      * goes too. [seen]: the run's own erase, skipped when a copy was written after the one it opened
-     * (`null`: a forget, which erases whatever is there). `false` when skipped. Idempotent.
+     * (`null`: a forget, which erases whatever is there). Returns how many copy files were removed,
+     * or `null` when skipped. Idempotent; nothing to erase is said at debug (the mail-off forget runs
+     * at every launch).
      */
-    fun erase(context: Context, userId: String?, alsoCursor: Boolean, seen: Long?): Boolean = order.eraseIf(seen) {
-        val files = dir(context).listFiles().orEmpty().filter { f ->
-            val owner = nativeCopyFileUserOf(f.name)
-            owner != null && (userId == null || owner == userId)
+    fun erase(context: Context, userId: String?, alsoCursor: Boolean, seen: Long?): Int? {
+        var removed = 0
+        val done = order.eraseIf(seen) {
+            val files = dir(context).listFiles().orEmpty().filter { f ->
+                val owner = nativeCopyFileUserOf(f.name)
+                owner != null && (userId == null || owner == userId)
+            }
+            for (f in files) {
+                if (f.delete()) removed++ else Log.e(TAG, "a sealed copy file was NOT erased")
+            }
+            if (alsoCursor && userId != null) {
+                val c = cursorFile(context, userId)
+                if (c.exists() && !c.delete()) Log.e(TAG, "the closed account's cursor was NOT erased")
+            }
+            // Every copy (a forget that names no account): the key goes too, so a copy missed anywhere
+            // can never be opened - only when there was a copy to shred (the mail-off forget runs
+            // at every launch).
+            if (userId == null && files.isNotEmpty()) deleteKey()
+            if (files.isEmpty()) Log.d(TAG, "erase: no sealed copy to erase")
+            else Log.i(TAG, "erase done: $removed of ${files.size} files, cursor too: $alsoCursor") // log-safe: counts and a boolean
         }
-        for (f in files) {
-            if (f.delete()) Log.i(TAG, "a sealed copy file is erased")
-            else Log.e(TAG, "a sealed copy file was NOT erased")
-        }
-        if (alsoCursor && userId != null) {
-            val c = cursorFile(context, userId)
-            if (c.exists() && !c.delete()) Log.e(TAG, "the closed account's cursor was NOT erased")
-        }
-        if (userId == null) deleteKey()
-        Log.i(TAG, "erase done: ${files.size} files, cursor too: $alsoCursor") // log-safe: a count and a boolean
-    }.also { if (!it) Log.i(TAG, "erase skipped: a newer copy was written since it was opened") }
+        if (!done) Log.i(TAG, "erase skipped: a newer copy was written since it was opened")
+        return if (done) removed else null
+    }
 
     /**
      * Erases [userId]'s cursor (and a write in flight). Called by [NativeMailWatcher.forget] once the

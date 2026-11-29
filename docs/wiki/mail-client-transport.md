@@ -549,6 +549,15 @@ sent earlier is ordered before it and an `arm` racing it seals nothing.
 the copy yet**: the server push that will (`{type:'mail-forget'}`, mail lot 5, calling the same
 `NativeMailWatcher.forget` from the FCM service) is not landed, so until it is, **the copy outlives a
 remote revocation until the app is next opened** on that phone (its first fact read false erases it).
+**The kill switch has the same leftover (re-review of #4213, P3-3).** The `mail_mode` off reaches
+the copy through the PAGE: a phone that reboots after the server turned the mail off and whose user
+never opens Canari resumes the native watch from the copy at boot, and that watcher signs in to
+Partage until the app is next opened. The fix - a native run reads `/api/version`'s `mail.mode`
+before its first sign-in - is [planned with the rollout](backlog.d/p2-the-native-mail-watcher-reads-mail-mode-before-signing-in.md).
+A forget that finds nothing (the mail-off forget of EVERY launch on a phone that never armed a copy)
+is said at debug and starts no service; one that erased or stopped something tells the service only
+when it runs (`forgetTellsService`, re-review P2). The page's forget is sent BEFORE its `page`
+hand-off on the same ordered queue, so a hand-off never finds a stale copy (re-review P3-1).
 
 **Offered everywhere, with no warning (owner, 2026-11-27, confirmed 2026-11-28, the review's I2).**
 The exposure - a weak PIN leaves the sealed password open to an OFFLINE guess on the web and the
@@ -1303,7 +1312,9 @@ table, over three modes: `OFF`, `PAGE`, `NATIVE`.
 bridge stops the native run and JOINS its thread, and only then answers `handed`
 (`claimAndroidMailWatch`). So the two never write the cursor or notify at once: the overlap is
 removed, not reconciled afterwards. A new document (a reload) settles the watch the page before it
-held ONCE its facts are read (`pageFactsSettled`): a run that starts CLAIMS it, and only when no run
+held ONCE its facts are read (`pageFactsSettled`; a first version check that settled with no
+answer and no client counts as read, so an unreachable `/api/version` does not leave the old
+document's watch held, re-review P3-2): a run that starts CLAIMS it, and only when no run
 will come does it send `page`, so an armed watch goes native; a reload with the copy armed therefore
 costs no native sign-in to Partage (review of #4213, P3-5). An old activity's WebView going after a new one
 attached is NOT the page's going (`MailWatchBridge.detach` answers whether it was the page). When the

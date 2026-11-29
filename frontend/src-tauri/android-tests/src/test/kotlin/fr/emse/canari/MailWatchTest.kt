@@ -7,6 +7,7 @@ import fr.emse.canari.mail.MailWatchEffect
 import fr.emse.canari.mail.MailWatchMode
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.decideMailWatch
+import fr.emse.canari.mail.forgetTellsService
 import fr.emse.canari.mail.stopReachesService
 import fr.emse.canari.mail.MAIL_NOTICE_TAGS
 import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
@@ -18,6 +19,7 @@ import fr.emse.canari.mail.mailBridgeOrigins
 import fr.emse.canari.mail.mailNoticeOf
 import fr.emse.canari.mail.mailSummaryOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -189,6 +191,18 @@ class MailWatchTest {
         assertEquals(MailBridgeOp.STOP, MailBridgeOp.of("stop"))
         assertEquals(MailBridgeOp.SUMMARY, MailBridgeOp.of("summary"))
         assertEquals(null, MailBridgeOp.of("eval"))
+    }
+
+    @Test
+    fun `a forget with nothing armed starts no service`() {
+        // The mail-off forget of every launch (re-review of #4213, P2): nothing erased, nothing stopped.
+        assertFalse(forgetTellsService(erased = 0, stopped = false, serviceRunning = false))
+        assertFalse(forgetTellsService(erased = 0, stopped = false, serviceRunning = true))
+        // Something forgotten, but no service running: none holds a watch to leave.
+        assertFalse(forgetTellsService(erased = 1, stopped = false, serviceRunning = false))
+        // A running service is told when a copy went or a run stopped.
+        assertTrue(forgetTellsService(erased = 1, stopped = false, serviceRunning = true))
+        assertTrue(forgetTellsService(erased = 0, stopped = true, serviceRunning = true))
     }
 
     private fun refusal(result: Result<*>): MailNoticeRefusal? = (result.exceptionOrNull() as? MailNoticeError)?.refusal
