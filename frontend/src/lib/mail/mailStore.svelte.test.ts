@@ -4,7 +4,14 @@ import { FakeZimbra, zimbraBody, zimbraFault } from '../../test/mailFakes';
 import { MailApi } from './mailApi';
 import { MailError } from './mailErrors';
 import { MailSession } from './mailSession';
-import { ARCHIVE_FOLDER_NAME, eligibilityOf, isArchiveFolder, MailStore } from './mailStore.svelte';
+import {
+  ARCHIVE_FOLDER_NAME,
+  conversationAfter,
+  eligibilityOf,
+  isArchiveFolder,
+  MailStore,
+} from './mailStore.svelte';
+import type { MailConversation } from './mailTypes';
 import { ZimbraSoapClient } from './soapClient';
 
 /**
@@ -170,6 +177,62 @@ describe('MailStore', () => {
     expect(store.conversations[0].flags.flagged).toBe(true);
     await store.act('move', ['c2'], '300');
     expect(store.conversations).toEqual([]);
+  });
+
+  it('the folder tree is loaded ONCE when the warm-up and the screen both ask; a reset loads it again (review of #4211, P3-11)', async () => {
+    const { zimbra, session, store } = setup();
+    await session.signIn('pw', false);
+    const folderLoads = () => zimbra.soapNames.filter((n) => n === 'GetFolderRequest').length;
+    await Promise.all([store.ensureFolders(), store.ensureFolders()]);
+    await store.ensureFolders();
+    expect(folderLoads()).toBe(1);
+    expect(store.inboxUnread).toBe(3);
+    // A refresh always asks.
+    await store.refreshFolders();
+    expect(folderLoads()).toBe(2);
+    await session.signOut();
+    await session.signIn('pw', false);
+    await store.ensureFolders();
+    expect(folderLoads()).toBe(3);
+  });
+
+  it('every applied action is told to its listeners, and a failed one is said by the press, not kept as the store error (review of #4211, P2-2, P3-7)', async () => {
+    const { session, store, close } = setup();
+    await session.signIn('pw', false);
+    await store.openFolder('2');
+    const told: string[] = [];
+    const stop = store.onActed((op, ids) => told.push(`${op}:${ids.join(',')}`));
+    await store.act('flag', ['c1']);
+    await store.act('unflag', ['c1']);
+    expect(told).toEqual(['flag:c1', 'unflag:c1']);
+    stop();
+    await store.act('flag', ['c1']);
+    expect(told).toHaveLength(2);
+
+    store.onActed((op) => told.push(op));
+    close();
+    await expect(store.act('trash', ['c2'])).rejects.toBeInstanceOf(MailError);
+    expect(told).toHaveLength(2);
+    // The screen toasts it once; nothing persistent is left to say it a second time.
+    expect(store.error).toBeNull();
+  });
+
+  it('conversationAfter: an open thread takes the read and flag state of an action on it', () => {
+    const message = (id: string, unread: boolean, flagged: boolean) =>
+      ({ id, flags: { unread, flagged } }) as unknown as MailConversation['messages'][number];
+    const open: MailConversation = {
+      id: 'c1',
+      subject: 's',
+      messages: [message('m1', true, false), message('m2', false, false)],
+    };
+    const flagged = conversationAfter(open, 'flag');
+    expect(flagged.messages.every((msg) => msg.flags.flagged)).toBe(true);
+    expect(conversationAfter(flagged, 'unflag').messages.some((msg) => msg.flags.flagged)).toBe(
+      false
+    );
+    expect(conversationAfter(open, 'read').messages.some((msg) => msg.flags.unread)).toBe(false);
+    expect(conversationAfter(open, 'unread').messages.every((msg) => msg.flags.unread)).toBe(true);
+    expect(conversationAfter(open, 'trash')).toBe(open);
   });
 
   it('a closed account empties the store (D8), and the failed action is typed', async () => {

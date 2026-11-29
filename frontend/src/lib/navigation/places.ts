@@ -29,7 +29,7 @@ export interface AppPlace {
 }
 
 /** The gates a place may wait on. */
-export type PlaceGate = 'mail';
+type PlaceGate = 'mail';
 
 /** The answer of every gate, as the bars read it at render time. */
 export type PlaceGates = Readonly<Record<PlaceGate, boolean>>;

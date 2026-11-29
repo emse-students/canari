@@ -36,6 +36,27 @@ export function emptyMessage(): OutgoingMessage {
   };
 }
 
+/** The addresses of a recipient field, in order, compared case-insensitively. */
+function addressesOf(recipients: readonly MailAddress[]): string {
+  return recipients.map((r) => r.address.trim().toLowerCase()).join(',');
+}
+
+/**
+ * Whether the composer holds something the reader wrote, against what it OPENED with: recipients,
+ * subject, body or a file the reader changed. A reply's or a `mailto:`'s prefilled recipients are
+ * not the reader's writing, so closing one untouched saves no draft.
+ */
+export function composeDirty(draft: OutgoingMessage, initial: OutgoingMessage): boolean {
+  return (
+    (['to', 'cc', 'bcc'] as const).some(
+      (field) => addressesOf(draft[field]) !== addressesOf(initial[field])
+    ) ||
+    draft.subject.trim() !== initial.subject.trim() ||
+    draft.text.trim() !== initial.text.trim() ||
+    draft.attachments.length > 0
+  );
+}
+
 /** `Name <address>`, or the address alone. */
 export function formatAddress(address: MailAddress): string {
   return address.name ? `${address.name} <${address.address}>` : address.address;

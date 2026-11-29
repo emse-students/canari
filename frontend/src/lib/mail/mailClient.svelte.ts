@@ -79,7 +79,7 @@ export class MailClient {
   async warmUp(): Promise<void> {
     Log.d('MAIL', 'warm up');
     try {
-      if (await this.session.resume()) await this.store.refreshFolders();
+      if (await this.session.resume()) await this.store.ensureFolders();
     } catch (err) {
       const failure = classifyMailFailure(err);
       this.store.error = failure;
@@ -93,8 +93,10 @@ export class MailClient {
    */
   async end(reason: string, options: { keepRemembered?: boolean } = {}): Promise<void> {
     Log.d('MAIL', `mail client ended (${reason})`);
-    this.store.dispose();
+    // Signed out FIRST: the store still follows the session, so the sign-out empties it (its
+    // `signed_out` reset) before it stops listening.
     await this.session.signOut(options);
+    this.store.dispose();
   }
 }
 
@@ -127,7 +129,7 @@ async function endCurrent(
  * The client of `userId`, built on first use; the client of a previous account is ended first.
  * `build` is the production client unless a caller (the dev preview, a test) hands its own.
  */
-export function mailClientFor(
+function mailClientFor(
   userId: string,
   build: (userId: string) => MailClient = buildClient
 ): MailClient {
@@ -220,6 +222,12 @@ function openTabOf(userId: string, build: (userId: string) => MailClient): void 
   const client = mailClientFor(userId, build);
   void (async () => {
     await client.readEligibility();
+    // The switch turned off, or the account changed, while eligibility was read: this client was
+    // ended, and opening its mailbox now would sign in a session nothing will ever end.
+    if (current !== client) {
+      Log.d('MAIL', 'the mail client was ended while its eligibility was read - not opened');
+      return;
+    }
     const eligibility = client.store.eligibility;
     if (eligibility === 'not_eligible') {
       Log.d('MAIL', 'the mail tab stays hidden (not an eligible address)');

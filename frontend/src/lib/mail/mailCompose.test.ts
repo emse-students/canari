@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { setLocale } from '$lib/paraglide/runtime';
 import {
+  composeDirty,
   emptyMessage,
   escapeHtml,
   formatAddress,
@@ -184,6 +185,37 @@ describe('forwardMessage', () => {
       messageId: '40',
       messageIdHeader: '<abc@x>',
     });
+  });
+});
+
+describe('composeDirty (review of #4211, P2-4)', () => {
+  const reply = {
+    ...emptyMessage(),
+    to: [{ address: 'bde@etu.emse.fr', name: 'BDE' }],
+    subject: 'Re: Gala',
+    text: '> quote',
+  };
+
+  it('prefilled recipients are not writing: an untouched reply or mailto is clean', () => {
+    expect(composeDirty({ ...reply }, reply)).toBe(false);
+    // The same addresses, another case: still what it opened with.
+    expect(
+      composeDirty({ ...reply, to: [{ address: 'BDE@etu.emse.fr', name: null }] }, reply)
+    ).toBe(false);
+  });
+
+  it('a recipient added or removed, a subject, a body or a file the reader changed is dirty', () => {
+    expect(
+      composeDirty({ ...reply, to: [...reply.to, { address: 'a@emse.fr', name: null }] }, reply)
+    ).toBe(true);
+    expect(composeDirty({ ...reply, to: [] }, reply)).toBe(true);
+    expect(composeDirty({ ...reply, cc: [{ address: 'a@emse.fr', name: null }] }, reply)).toBe(
+      true
+    );
+    expect(composeDirty({ ...reply, subject: 'Re: Gala (2)' }, reply)).toBe(true);
+    expect(composeDirty({ ...reply, text: 'Merci, à samedi' }, reply)).toBe(true);
+    const blank = emptyMessage();
+    expect(composeDirty({ ...blank }, blank)).toBe(false);
   });
 });
 

@@ -105,6 +105,22 @@ describe('mailFrameDocument', () => {
     expect(mailFramePolicy(true)).toContain('img-src data: https:');
   });
 
+  it('counts what else loads a remote image - CSS url(), a picture source, a video poster - and drops a source srcset (review of #4211, P3-8)', () => {
+    const html = `<style>.h{background:url("https://img.test/h.png")} li{list-style:url(//img.test/dot.png)}</style>
+      <div style="background-image: url( https://img.test/d.png )">d</div>
+      <picture><source srcset="https://img.test/w.webp 1x"><img src="cid:local"></picture>
+      <video poster="https://img.test/v.jpg"></video>
+      <div style="background: url(data:image/png;base64,AAAA)">local</div>`;
+    expect(remoteImageCount(html)).toBe(5);
+
+    const blocked = frame(html);
+    expect(blocked.querySelector('source')?.hasAttribute('srcset')).toBe(false);
+    expect(blocked.querySelector('video')?.hasAttribute('poster')).toBe(false);
+    const allowed = frame(html, { ...NONE, showRemoteImages: true });
+    expect(allowed.querySelector('source')?.hasAttribute('srcset')).toBe(false);
+    expect(allowed.querySelector('video')?.getAttribute('poster')).toBe('https://img.test/v.jpg');
+  });
+
   it('the policy allows OUR script by hash and nothing else, and blocks every other load', () => {
     for (const show of [false, true]) {
       const policy = mailFramePolicy(show);

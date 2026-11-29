@@ -52,7 +52,7 @@
   import { isArchiveFolder } from '$lib/mail/mailStore.svelte';
   import type { MailMessage, MailActionOp, OutgoingMessage } from '$lib/mail/mailTypes';
   import {
-    viewScope,
+    viewSearch,
     type MailComposeState,
     type MailUiAction,
     type MailView,
@@ -97,6 +97,8 @@
   let sheet = $state<{ kind: 'more' | 'move'; ids: string[]; flagged: boolean } | null>(null);
   /** "Se reconnecter" pressed on a closed or unavailable account: the sign-in form is drawn. */
   let signInAsked = $state(false);
+  /** The composer drawn, so every way of closing it goes through its own `close` (the draft). */
+  let composer = $state<ReturnType<typeof MailCompose> | null>(null);
 
   $effect(() => {
     const c = client;
@@ -141,17 +143,17 @@
   /** Lists `next` with the current search and filter. */
   async function openView(next: MailView) {
     view = next;
-    const { folderId, term } = viewScope(next);
-    await store.openFolder(
-      folderId,
-      [mailListQuery(search, filter), term].filter(Boolean).join(' ')
-    );
+    const { folderId, query } = viewSearch(next, mailListQuery(search, filter));
+    await store.openFolder(folderId, query);
   }
 
-  /** The mailbox just opened (a sign-in, a resume): folders, then the inbox. */
+  /**
+   * The mailbox just opened (a sign-in, a resume): folders, then the inbox. The tree is the one the
+   * badge's warm-up already loaded, or is loading (`ensureFolders`) - asked once, not twice.
+   */
   async function openMailbox() {
     Log.d('MAIL-UI', 'mailbox opened - folders and inbox');
-    await store.refreshFolders();
+    await store.ensureFolders();
     const inbox = store.folders.find((f) => f.role === 'inbox');
     if (inbox) await openView({ kind: 'folder', folderId: inbox.id });
   }
@@ -485,12 +487,17 @@
 
 <ModalOverlay
   open={compose !== null}
-  onClose={() => (compose = null)}
+  onClose={() => {
+    // The scrim, Escape and system Back close it like its X: what was written is saved first.
+    if (composer) void composer.close();
+    else compose = null;
+  }}
   label={compose?.title ?? m.mail_compose_new()}
   panelClass="h-full w-full max-w-3xl overflow-hidden rounded-2xl sm:h-[min(85vh,100%)]"
 >
   {#if compose}
     <MailCompose
+      bind:this={composer}
       api={client.api}
       initial={compose.initial}
       from={account?.address ?? address ?? ''}

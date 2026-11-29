@@ -15,6 +15,7 @@
   import MailRecipientField from './MailRecipientField.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailApi } from '$lib/mail/mailApi';
+  import { composeDirty } from '$lib/mail/mailCompose';
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import type { OutgoingMessage, UploadedAttachment } from '$lib/mail/mailTypes';
@@ -47,12 +48,7 @@
   let fileInput = $state<HTMLInputElement | null>(null);
 
   const recipientCount = $derived(draft.to.length + draft.cc.length + draft.bcc.length);
-  const dirty = $derived(
-    recipientCount > 0 ||
-      draft.subject.trim() !== initial.subject.trim() ||
-      draft.text.trim() !== initial.text.trim() ||
-      draft.attachments.length > 0
-  );
+  const dirty = $derived(composeDirty(draft, initial));
 
   async function attach(event: Event & { currentTarget: HTMLInputElement }) {
     const files = [...(event.currentTarget.files ?? [])];
@@ -104,7 +100,12 @@
     }
   }
 
-  async function close() {
+  /**
+   * Closes the composer, saving what the reader wrote as a draft first. EVERY way out goes through
+   * this - the X, and the overlay's scrim, Escape and system Back (the screen calls it) - so no
+   * close loses the text.
+   */
+  export async function close() {
     if (!dirty || sending) {
       onClose();
       return;
