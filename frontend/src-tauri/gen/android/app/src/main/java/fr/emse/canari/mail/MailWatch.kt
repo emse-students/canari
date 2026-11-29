@@ -36,11 +36,11 @@ sealed interface MailWatchCommand {
     /** The page's watch is not wanted (the switch off, a sign-out, D8, `mail_mode` off): ALL of it ends. */
     data class Stop(val reason: String) : MailWatchCommand
 
-    /** The page is gone (the activity destroyed, or a new document replaced it). */
+    /**
+     * The page is gone - the activity destroyed, a new document replaced it, or the task swiped away
+     * from Recents (it arrives as `onTaskRemoved`, which logs which).
+     */
     data object PageGone : MailWatchCommand
-
-    /** The user swiped the app away: the page goes with the task. */
-    data object TaskRemoved : MailWatchCommand
 
     /** No page, and a reason to watch again: the phone booted, the app was updated, or the system
      *  restarted the service after killing the process. [spec] is the native resources' text. */
@@ -102,8 +102,8 @@ fun decideMailWatch(
     }
     is MailWatchCommand.Stop ->
         if (mode != MailWatchMode.OFF) MailWatchEffect.Leave(command.reason) else MailWatchEffect.Ignore("stop with no watch held (${command.reason})")
-    MailWatchCommand.PageGone, MailWatchCommand.TaskRemoved -> {
-        val what = if (command == MailWatchCommand.PageGone) "the page is gone" else "the task was removed from Recents"
+    MailWatchCommand.PageGone -> {
+        val what = "the page is gone"
         when (mode) {
             MailWatchMode.PAGE -> when {
                 !armed -> MailWatchEffect.Leave("$what, nothing sealed")
@@ -133,6 +133,13 @@ fun decideMailWatch(
         if (mode == MailWatchMode.NATIVE) MailWatchEffect.Leave("the sealed copy is forgotten")
         else MailWatchEffect.Ignore("forgotten - the page's watch (if any) is the page's to stop")
 }
+
+/**
+ * Whether a stop must reach the service: only when it holds the foreground, or a start it has not
+ * read yet is queued (a stop dropped then would leave that start holding a foreground nobody runs).
+ * Otherwise the stop is answered in process - no service started at every launch for nothing.
+ */
+fun stopReachesService(running: Boolean, startsQueued: Int): Boolean = running || startsQueued > 0
 
 /** The tag every new-mail notification is posted under: its id is the message's, in its own space. */
 const val MAIL_NOTIFICATION_TAG = "canari_mail"
@@ -177,6 +184,9 @@ const val MAIL_SUMMARY_TAG = "canari_mail_summary"
 
 /** The tag of the shade's group summary that bundles the single notices (Android draws it as a stack). */
 const val MAIL_GROUP_SUMMARY_TAG = "canari_mail_group"
+
+/** Every tag a mail notice is posted under: what a Canari sign-out takes down (`clearAccountNotifications`). */
+val MAIL_NOTICE_TAGS: Set<String> = setOf(MAIL_NOTIFICATION_TAG, MAIL_SUMMARY_TAG, MAIL_GROUP_SUMMARY_TAG)
 
 /** The summary of [count] new mails: it opens the inbox. */
 data class MailSummary(val count: Int, val title: String, val body: String, val publicTitle: String, val link: String)

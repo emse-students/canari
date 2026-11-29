@@ -44,6 +44,8 @@
   let showCopies = $state(initial.cc.length > 0 || initial.bcc.length > 0);
   let uploading = $state<{ name: string; size: number }[]>([]);
   let sending = $state(false);
+  /** A close is saving the draft: another close waits on it instead of saving a second one. */
+  let closing = false;
   let failure = $state<MailErrorKind | null>(null);
   let fileInput = $state<HTMLInputElement | null>(null);
 
@@ -106,10 +108,16 @@
    * close loses the text.
    */
   export async function close() {
+    // A second Escape or Back while the draft is being saved is the same close, not a second draft.
+    if (closing) {
+      Log.d('MAIL-UI', 'composer already closing - the second close is the first');
+      return;
+    }
     if (!dirty || sending) {
       onClose();
       return;
     }
+    closing = true;
     Log.d('MAIL-UI', 'composer closed with content - saved as a draft');
     try {
       draft.draftId = await api.saveDraft(outgoing());
@@ -118,6 +126,8 @@
       const kind = classifyMailFailure(err).kind;
       Log.w('MAIL-UI', `the draft was not saved (${kind})`);
       showToast(mailErrorText(kind));
+      // Still open: the reader may close it again, which tries the save again.
+      closing = false;
       return;
     }
     onClose();

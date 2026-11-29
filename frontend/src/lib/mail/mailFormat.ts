@@ -1,6 +1,8 @@
 import { m } from '$lib/paraglide/messages';
 import { getLocale } from '$lib/paraglide/runtime';
+import { MailError } from './mailErrors';
 import type { MailAddress } from './mailTypes';
+import { parenthesesBalanced } from './zimbraRequests';
 
 /**
  * HOW THE MAIL SCREENS WRITE A DATE, A SENDER AND A LIST'S SEARCH
@@ -94,11 +96,15 @@ const FILTER_TERMS: Readonly<Record<MailListFilter, string>> = {
 /**
  * `words` ANDed with `term`: the words in THEIR OWN parentheses, so an `or` among them binds inside
  * them and cannot reach past the term - `a or b is:flagged` is `a or (b and is:flagged)` to Zimbra,
- * which lists every `a` whether flagged or not.
+ * which lists every `a` whether flagged or not. Words whose parentheses do not balance throw a
+ * typed `invalid_query`.
  */
 export function andSearchTerm(words: string, term: string): string {
   const own = words.trim();
   if (!own) return term;
+  // An unbalanced `)` would close the parentheses put around the words and let the rest escape the
+  // term (`a ) or ( b`): refused, typed, as the request builder refuses it (`parenthesesBalanced`).
+  if (!parenthesesBalanced(own)) throw new MailError('invalid_query', 'unbalanced-parentheses');
   if (!term) return own;
   return `(${own}) ${term}`;
 }

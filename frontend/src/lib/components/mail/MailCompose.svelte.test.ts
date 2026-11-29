@@ -67,4 +67,20 @@ describe('MailCompose close', () => {
     });
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it('a second close while the draft is saving saves no second draft (review P3-b)', async () => {
+    const { app, api, onClose, target } = render(prefilledReply());
+    let saved!: (id: string) => void;
+    api.saveDraft.mockImplementationOnce(() => new Promise<string>((resolve) => (saved = resolve)));
+    const body = target.querySelector('textarea')!;
+    body.value = 'Merci !';
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    const first = app.close();
+    const second = app.close();
+    saved('draft-1');
+    await Promise.all([first, second]);
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });

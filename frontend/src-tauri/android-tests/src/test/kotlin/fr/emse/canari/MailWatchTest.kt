@@ -7,6 +7,11 @@ import fr.emse.canari.mail.MailWatchEffect
 import fr.emse.canari.mail.MailWatchMode
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.decideMailWatch
+import fr.emse.canari.mail.stopReachesService
+import fr.emse.canari.mail.MAIL_NOTICE_TAGS
+import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
+import fr.emse.canari.mail.MAIL_SUMMARY_TAG
+import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_TAG
 import fr.emse.canari.mail.MailBridgeOp
 import fr.emse.canari.mail.mailBridgeMessageAccepted
 import fr.emse.canari.mail.mailBridgeOrigins
@@ -46,12 +51,11 @@ class MailWatchTest {
 
     @Test
     fun `a page that goes hands the watch to native when armed, else leaves`() {
-        for (gone in listOf(MailWatchCommand.PageGone, MailWatchCommand.TaskRemoved)) {
-            assertEquals(MailWatchEffect.HandToNative, decideMailWatch(page, gone, armed = true))
-            assertTrue(decideMailWatch(page, gone, armed = false) is MailWatchEffect.Leave)
-            assertTrue(decideMailWatch(native, gone, armed = true) is MailWatchEffect.Ignore)
-            assertTrue(decideMailWatch(off, gone, armed = true) is MailWatchEffect.Ignore)
-        }
+        val gone = MailWatchCommand.PageGone
+        assertEquals(MailWatchEffect.HandToNative, decideMailWatch(page, gone, armed = true))
+        assertTrue(decideMailWatch(page, gone, armed = false) is MailWatchEffect.Leave)
+        assertTrue(decideMailWatch(native, gone, armed = true) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, gone, armed = true) is MailWatchEffect.Ignore)
     }
 
     @Test
@@ -86,7 +90,6 @@ class MailWatchTest {
         assertEquals(MailWatchEffect.HandToNative, decideMailWatch(native, gone, armed = true, nativeAlive = false))
         assertTrue(decideMailWatch(native, gone, armed = false, nativeAlive = false) is MailWatchEffect.Leave)
         assertTrue(decideMailWatch(native, gone, armed = true, nativeAlive = true) is MailWatchEffect.Ignore)
-        assertEquals(MailWatchEffect.HandToNative, decideMailWatch(native, MailWatchCommand.TaskRemoved, armed = true, nativeAlive = false))
     }
 
     @Test
@@ -97,6 +100,18 @@ class MailWatchTest {
         assertEquals(MailWatchEffect.EnterForeground(spec, native), decideMailWatch(off, resume, armed = true, persistent = true))
         assertTrue(decideMailWatch(page, MailWatchCommand.PageGone, armed = true, persistent = false) is MailWatchEffect.Leave)
         assertTrue(decideMailWatch(native, MailWatchCommand.PageGone, armed = true, nativeAlive = false, persistent = false) is MailWatchEffect.Leave)
+    }
+
+    @Test
+    fun `a stop reaches the service only when a watch is held or a start is queued`() {
+        assertTrue(!stopReachesService(running = false, startsQueued = 0))
+        assertTrue(stopReachesService(running = true, startsQueued = 0))
+        assertTrue(stopReachesService(running = false, startsQueued = 1))
+    }
+
+    @Test
+    fun `every mail notice tag is cleared at sign-out`() {
+        assertTrue(MAIL_NOTICE_TAGS.containsAll(listOf(MAIL_NOTIFICATION_TAG, MAIL_SUMMARY_TAG, MAIL_GROUP_SUMMARY_TAG)))
     }
 
     @Test

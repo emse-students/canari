@@ -27,6 +27,7 @@ import fr.emse.canari.mail.nativeAddress
 import fr.emse.canari.mail.mailBridgeMessageAccepted
 import fr.emse.canari.mail.mailNoticeOf
 import fr.emse.canari.mail.mailSummaryOf
+import fr.emse.canari.mail.stopReachesService
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -326,17 +327,27 @@ object MailWatchBridge {
             emit("failed", StartRefusal.OFF_SCREEN.code)
             return
         }
+        MailWatchService.startsQueued.incrementAndGet()
         try {
             context.startService(MailWatchService.intentFor(context, MailWatchCommand.Start(spec)))
             Log.i(TAG, "start sent")
         } catch (e: IllegalStateException) {
+            MailWatchService.startsQueued.updateAndGet { maxOf(0, it - 1) }
             Log.e(TAG, "start refused: ${e.javaClass.simpleName}")
             emit("failed", StartRefusal.REFUSED.code)
         }
     }
 
-    /** ALWAYS sent to the service, which ignores a stop with nothing held: no in-process guess decides. */
+    /**
+     * Sent to the service only when [stopReachesService] says it holds the foreground or has a start
+     * queued: the page stops at every launch with the switch off, and a service started then only to
+     * ignore the stop is work for nothing (review of #4212, P3-6).
+     */
     private fun stop(context: Context, reason: String) {
+        if (!stopReachesService(MailWatchService.running, MailWatchService.startsQueued.get())) {
+            Log.d(TAG, "stop answered in process: no watch held, no start queued")
+            return
+        }
         try {
             context.startService(MailWatchService.intentFor(context, MailWatchCommand.Stop(reason)))
             Log.i(TAG, "stop sent (held=${MailWatchService.running})") // log-safe: a boolean, never content

@@ -10,6 +10,7 @@ import { classifyMailFailure } from './mailErrors';
 import { canariMailContext } from './mailContext';
 import { MailSession, type MailContext, type MailSoap } from './mailSession';
 import { registerMailSignOut } from './mailSignOut';
+import { forgetMailNoticeTaps } from './mailNotify';
 import { MailStore } from './mailStore.svelte';
 import { ZimbraSoapClient } from './soapClient';
 
@@ -122,6 +123,7 @@ async function endCurrent(
   current = null;
   unregister?.();
   unregister = null;
+  void forgetMailNoticeTaps();
   await client.end(reason, options);
 }
 

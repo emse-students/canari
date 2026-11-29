@@ -57,6 +57,10 @@ describe('mailListQuery', () => {
     expect(mailListQuery('from:bde', 'flagged')).toBe('(from:bde) is:flagged');
     // An `or` among the reader's words stays inside them (review of #4211, P3-6).
     expect(mailListQuery('gala or soiree', 'unread')).toBe('(gala or soiree) is:unread');
+    // Unbalanced words would close the parentheses and escape the term: refused, typed (review P3-a).
+    expect(() => mailListQuery('a ) or ( b', 'unread')).toThrow(
+      expect.objectContaining({ kind: 'invalid_query' })
+    );
     expect(mailListQuery('', 'attachment')).toBe('has:attachment');
   });
 });

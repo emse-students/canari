@@ -141,7 +141,7 @@ anything but the one written down is an open door. Nothing a client sends names 
 | connections held per account | 8 (lot 4: the screens' connection and the watcher's, two clients, a reconnect each) | closed with code 4006 at once |
 | NEW connections per account | 20 per rolling minute | closed with code 4006 at once |
 | bytes per account, both ways, all its connections | 512 MiB per rolling hour | closed with code 4006, mid-connection or at once |
-| connections in all | 400 | closed with code 4006 at once |
+| connections in all | 400 (about 200 web clients with notices on: screens and watchers are not told apart, so no place is reserved for a screen; reaching it is said once per episode at warn) | closed with code 4006 at once |
 | bytes per connection, both ways | 256 MiB | closed with code 4001 |
 | one client frame | 1 MiB | refused by the WebSocket layer |
 | nothing crossing, either way | 90 s | closed with code 4004 |
@@ -1030,7 +1030,7 @@ list), ONE summary says "N nouveaux mails" and opens the inbox; a second flood r
 (`mailTabOnScreen`), the list shows the mail arriving; the cursor still moves, nothing is posted.
 
 **What the timers mean.** `WAIT_TIMEOUT_SECONDS = 60` is not a decision. It only keeps an idle
-connection under the web relay's `IDLE_DEADLINE` (100 s, `mail_relay.rs`), with the measured 3 s
+connection under the web relay's `IDLE_DEADLINE` (90 s, `mail_relay.rs`), with the measured 3 s
 of overshoot; `mailWatcher.test.ts` reads both numbers. If the value were wrong:
 
 - a wait would end with nothing, which costs one more empty round trip;
@@ -1044,6 +1044,22 @@ screen. A lapsed or cancelled wait set (`admin.NO_SUCH_WAITSET`, the typed `wait
 `canceled` answer) is recreated at once **only after a wait that blocked normally**; one lost
 before any such wait counts as a failure of the ladder, so a server that cancels every new wait set
 is retried at the ladder's rate, never in a free loop.
+
+#### An empty answer is a rate bound
+
+A wait that answers with no change listed and the SAME `seq` is "empty". The watcher cannot tell an
+ordinary idle wait from a `block="1"` the server did not honour: both answer exactly alike, and the
+idle one was measured at 63 s on Partage every time (twenty empty waits in a row, 63.0 to 63.4 s,
+table above). So empty answers in a row get their OWN short ladder (`emptyWaitDelayMs`): a pause of
+2 s, doubling, capped at `EMPTY_WAIT_CAP_MS` = 30 s, before the next wait. Any answer that lists a
+change (`a`) or moves `seq` resets it. The streak is logged ONCE, at debug, when it reaches the
+cap - never per answer.
+
+**This is a rate bound, not a heal.** It does not decide anything about mail; it only keeps a server
+that never blocks from being asked in a free loop (at most about one wait per 30 s). Wrong for an
+idle mailbox, it costs at most 30 s of extra latency and misses no mail: the next wait starts from
+the stored `seq`, and a wait set answers at once with any change made since that `seq`. The failure
+ladder above is untouched: an empty answer is a healthy answer, and resets it.
 
 **The wait has its own connection** (`MailSession.callOver`), because lot 1's client serialises
 calls on one connection. **The delta is read over it too**, so stopping the watcher closes that
@@ -1152,9 +1168,14 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
 3. Run `adb shell dumpsys batterystats --charged fr.emse.canari`. Note the estimated power use
    (mAh), wakelocks, mobile/Wi-Fi radio active time and network bytes.
 4. Reset again, turn the switch **on**, and repeat for 1 h.
-5. Write both readings here. The hint's "battery" line is believed only once they exist.
+5. **Doze**: with the switch on and the screen off, run `adb shell dumpsys deviceidle force-idle`,
+   wait 15 min, then send one mail to the account. Read whether the notice came, and how late
+   (`adb logcat -s MailWatchService MAIL-WATCH`), then `adb shell dumpsys deviceidle unforce`.
+   The foreground service keeps its network in Doze by design; this reading is what proves it.
+   Note the same battery figures for the Doze window.
 6. Lot 4b: repeat step 4 with the app closed from Recents (the NATIVE watcher, 300 s waits) and
-   compare it with the page's 60 s waits.
+   compare it with the page's 60 s waits; repeat step 5 for it too.
+7. Write every reading here. The hint's "battery" line is believed only once they exist.
 
 **The numbers are owed.** No reading has been taken yet.
 
@@ -1175,7 +1196,10 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
     that moved during the read;
   - a connection closed while it opens;
   - D8 clears the cursor;
-  - the timeout against `IDLE_DEADLINE`.
+  - the timeout against `IDLE_DEADLINE`;
+  - a server that never blocks is bounded to about one wait per 30 s, and a change resets the
+    streak (the empty-answer ladder);
+  - the switch turned off while a delta is read posts nothing.
 - **`mailNotify.test.ts`:** the payload, the public version, the fallbacks, Android through the
   native builder, the web, and the summary beyond five (web and Android).
 - **`mailWatch.svelte.test.ts`:**
@@ -1184,9 +1208,14 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
   - `mailTabOnScreen`;
   - the background check (`off`, `not_ready`);
   - the pause ends on `online`;
-  - the switch: off by default, persisted, forgotten after D8.
+  - the switch: off by default, persisted, forgotten after D8;
+  - the iOS flag is false with no Canari account, a mailbox needing its password or unavailable,
+    and the loop never runs off screen on iOS.
+- **`MailNotificationsSetting.svelte.test.ts`:** the settings row reads the switch without writing
+  state from a derived.
 - **Kotlin `MailWatchTest.kt`:** the service lifecycle, the link allowlist, the summary, the
-  bridge's ops and its top-frame rule.
+  bridge's ops and its top-frame rule, a stop answered in process with no watch held and no start
+  queued (`stopReachesService`), and the mail notice tags a Canari sign-out clears.
 - **Rust `mail_watch.rs`:** the flag file, the cursor file per account, its erasure and its
   refusals. **`mail_relay` tests:** the per-account cap holds two clients each with a watcher and a
   reconnect.
