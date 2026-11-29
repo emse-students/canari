@@ -26,6 +26,7 @@ vi.mock('$lib/utils/appVersion', () => ({
 }));
 vi.mock('./connect', () => ({ mailStreamOpener: vi.fn(), platformTransport: vi.fn() }));
 vi.mock('./mailClient.svelte', () => ({ currentMailClient: () => null }));
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u1' }));
 vi.mock('./mailNotify', () => ({ postMailNotices: vi.fn() }));
 vi.mock('./soapClient', () => ({ ZimbraSoapClient: vi.fn() }));
 vi.mock('$lib/services/PushNotificationService', () => ({
@@ -80,6 +81,8 @@ const facts = (over: Partial<Parameters<typeof watcherShouldRun>[0]> = {}) => ({
   needsPersistent: false,
   persistent: false,
   remembered: true,
+  signedIn: true,
+  loopAllowed: true,
   ...over,
 });
 
@@ -103,6 +106,8 @@ describe('watcherShouldRun', () => {
     expect(watcherShouldRun(facts({ mailOn: false }))).toBe(false);
     expect(watcherShouldRun(facts({ wanted: false }))).toBe(false);
     expect(watcherShouldRun(facts({ eligible: false }))).toBe(false);
+    // iOS off screen: the system's background check, never the waiting loop (review P3-7).
+    expect(watcherShouldRun(facts({ loopAllowed: false }))).toBe(false);
     for (const state of ['signed_out', 'closed', 'needs_password', 'unavailable'] as const)
       expect(watcherShouldRun(facts({ state }))).toBe(false);
   });
@@ -142,6 +147,11 @@ describe('backgroundRefreshWanted (the iOS flag)', () => {
     expect(backgroundRefreshWanted(facts({ mailOn: false }), 'ready')).toBe(false);
     expect(backgroundRefreshWanted(facts({ state: 'signed_out' }), 'ready')).toBe(false);
     expect(backgroundRefreshWanted(facts({ state: 'closed' }), 'ready')).toBe(false);
+    // A check cannot read a mailbox that needs its password or is unavailable (review P2-2).
+    expect(backgroundRefreshWanted(facts({ state: 'needs_password' }), 'ready')).toBe(false);
+    expect(backgroundRefreshWanted(facts({ state: 'unavailable' }), 'ready')).toBe(false);
+    // No Canari account signed in: a read fact, never left as it was.
+    expect(backgroundRefreshWanted(facts({ signedIn: false, client: null }), null)).toBe(false);
   });
 
   it('left alone (null) while a fact is still UNKNOWN: no server answer yet, no client yet', () => {

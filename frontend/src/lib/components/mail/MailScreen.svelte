@@ -143,8 +143,17 @@
   /** Lists `next` with the current search and filter. */
   async function openView(next: MailView) {
     view = next;
-    const { folderId, query } = viewSearch(next, mailListQuery(search, filter));
-    await store.openFolder(folderId, query);
+    let scope: { folderId: string | null; query: string };
+    try {
+      scope = viewSearch(next, mailListQuery(search, filter));
+    } catch (err) {
+      // A search the mailbox cannot run (unbalanced parentheses): said, and the list stays as it is.
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `the search was refused (${kind})`);
+      showToast(mailErrorText(kind));
+      return;
+    }
+    await store.openFolder(scope.folderId, scope.query);
   }
 
   /**

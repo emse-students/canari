@@ -99,6 +99,12 @@ class MailWatchService : Service() {
             }
         }
 
+        /**
+         * Starts sent ([MailWatchBridge]) and not yet read by [onStartCommand]: with [running], what
+         * [stopReachesService] reads to decide whether a stop must reach the service.
+         */
+        val startsQueued = java.util.concurrent.atomic.AtomicInteger(0)
+
         /** The intent carrying [command] - the ONE encoding of a command, read back by [commandFrom]. */
         fun intentFor(context: Context, command: MailWatchCommand): Intent {
             val intent = Intent(context, MailWatchService::class.java)
@@ -115,8 +121,6 @@ class MailWatchService : Service() {
                     .putExtra(EXTRA_REASON, command.reason)
                     .putExtra(EXTRA_RUN, command.run)
                 MailWatchCommand.Forgotten -> intent.setAction(ACTION_FORGOTTEN)
-                // Never sent as an intent: it arrives as `onTaskRemoved`.
-                MailWatchCommand.TaskRemoved -> intent.setAction(ACTION_PAGE_GONE)
             }
             return intent
         }
@@ -173,6 +177,7 @@ class MailWatchService : Service() {
             if (!running) stopSelf(startId)
             return stickiness()
         }
+        if (command is MailWatchCommand.Start) startsQueued.updateAndGet { maxOf(0, it - 1) }
         val armed = MailWatchVault.armed(this) != null
         val persistent = MailWatchVault.persistentArmed(this)
         val effect = decideMailWatch(mode, command, armed, currentRun, NativeMailWatcher.running, persistent)
@@ -271,7 +276,7 @@ class MailWatchService : Service() {
     /**
      * The user swiped the app away: the page - and so the watcher - went with the task. Routed like
      * a gone page ([stopForPageGone]): on the ops thread, the page's hold released first, then the
-     * table decides (`TaskRemoved` and `PageGone` are one row).
+     * table decides (a removed task IS a gone page: one command, `PageGone`).
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)

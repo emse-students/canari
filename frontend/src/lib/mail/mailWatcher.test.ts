@@ -17,8 +17,10 @@ import { MailSession } from './mailSession';
 import { readMailWatchCursor, webCursorStore, type MailCursorStore } from './mailWatchCursor';
 import {
   DELTA_PAGE_SIZE,
+  EMPTY_WAIT_CAP_MS,
   MailWatcher,
   WAIT_TIMEOUT_SECONDS,
+  emptyWaitDelayMs,
   readNewInboxMail,
   retryDelayFor,
   retryDelayMs,
@@ -60,6 +62,10 @@ class Box {
   seq = 0;
   /** When set, a new wait set's FIRST wait is answered `canceled`. */
   cancelFirstWait = false;
+  /** When set, every wait answers AT ONCE, empty, on the same seq (a `block="1"` not honoured). */
+  neverBlock = false;
+  /** With {@link neverBlock}: the next wait answers a change instead (once). */
+  changeOnNextWait = false;
   private firstWaitOf = new Set<string>();
   private held: ((answer: FakeZimbraAnswer) => void) | null = null;
 
@@ -112,6 +118,20 @@ class Box {
         if (first && this.cancelFirstWait) {
           this.waitSets.delete(ws);
           return zimbraBody({ WaitSetResponse: { waitSet: ws, seq: '0', canceled: true } });
+        }
+        if (this.neverBlock) {
+          if (this.changeOnNextWait) {
+            this.changeOnNextWait = false;
+            this.seq++;
+            return zimbraBody({
+              WaitSetResponse: {
+                waitSet: ws,
+                seq: String(this.seq),
+                a: [{ id: 'acc', changeid: '1' }],
+              },
+            });
+          }
+          return zimbraBody({ WaitSetResponse: { waitSet: ws, seq: String(this.seq) } });
         }
         return new Promise((answer) => (this.held = answer));
       }
@@ -169,6 +189,8 @@ async function setup(store: MailCursorStore = webCursorStore(localStorage)) {
   /** Runs at each pause: a test that ends a failure streak does it HERE, since every fake answers
    *  in a microtask and a loop of failures would otherwise never yield to `vi.waitFor`. */
   const hooks: { onPause: ((count: number) => void) | null } = { onPause: null };
+  /** The account's switch, as the controller reads it. */
+  const switchOn = { on: true };
   const watcher = (): MailWatcher =>
     new MailWatcher({
       userId: USER,
@@ -177,6 +199,7 @@ async function setup(store: MailCursorStore = webCursorStore(localStorage)) {
       notify: async (fresh) => {
         notified.push(fresh);
       },
+      wanted: () => switchOn.on,
       pause: async (ms) => {
         pauses.push(ms);
         hooks.onPause?.(pauses.length);
@@ -185,7 +208,7 @@ async function setup(store: MailCursorStore = webCursorStore(localStorage)) {
       store,
     });
   const call: MailCall = (body) => session.call(body);
-  return { box, zimbra, session, watcher, notified, pauses, ended, call, store, hooks };
+  return { box, zimbra, session, watcher, notified, pauses, ended, call, store, hooks, switchOn };
 }
 
 const ids = (batches: NewMail[][]) => batches.map((b) => b.map((m) => m.id));
@@ -325,8 +348,53 @@ describe('the new-mail watcher', () => {
     await vi.waitFor(() => expect(box.created).toBe(2));
     await vi.waitFor(() => expect(box.waiting).toBe(true));
     expect(ids(notified)).toEqual([['11']]);
-    expect(pauses).toEqual([]);
+    // The idle answer's own short pause (emptyWaitDelayMs), and no rung of the failure ladder.
+    expect(pauses).toEqual([2000]);
     await w.stop('test');
+  });
+
+  it('the switch turned off while a delta is read posts nothing (review P3-9)', async () => {
+    const { box, watcher, notified, switchOn } = await setup();
+    box.items = [{ id: 10, unread: false }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    box.items.push({ id: 11, unread: true });
+    switchOn.on = false;
+    box.change();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    expect(notified).toEqual([]);
+    await w.stop('test');
+  });
+
+  it('a server that never blocks is bounded to about one wait per 30 s, and a change resets the streak', async () => {
+    const { box, zimbra, watcher, pauses, hooks } = await setup();
+    const debug = vi.spyOn(Log, 'd');
+    box.items = [{ id: 10, unread: false }];
+    // A `block="1"` not honoured: every wait answers at once, empty, on the same seq.
+    box.neverBlock = true;
+    hooks.onPause = (count) => {
+      // After seven empty answers in a row, the mailbox changes once, then is empty again.
+      if (count === 7) box.changeOnNextWait = true;
+      // Every fake answers in a microtask: blocking again is what lets the test take its reading.
+      if (count === 10) box.neverBlock = false;
+    };
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    await w.stop('test');
+    expect(pauses).toHaveLength(10);
+    expect(pauses.slice(0, 7)).toEqual([2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+    // The change (an `a`, a new seq) resets the streak: the next empty answer pauses 2 s again.
+    expect(pauses.slice(7, 9)).toEqual([2000, 4000]);
+    expect(pauses.every((ms) => ms <= EMPTY_WAIT_CAP_MS)).toBe(true);
+    const waits = zimbra.soapNames.filter((n) => n === 'WaitSetRequest').length;
+    expect(waits).toBeLessThanOrEqual(pauses.length + 2);
+    // Said once per streak at the cap, never per answer.
+    const capped = debug.mock.calls.filter((c) => String(c[1]).includes('empty waits in a row'));
+    expect(capped).toHaveLength(1);
+    expect(emptyWaitDelayMs(1)).toBe(2000);
+    expect(emptyWaitDelayMs(50)).toBe(EMPTY_WAIT_CAP_MS);
   });
 
   it('a wait set cancelled BEFORE any wait blocked is a failure of the ladder, never a free loop', async () => {

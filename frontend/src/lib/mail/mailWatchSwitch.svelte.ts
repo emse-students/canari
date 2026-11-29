@@ -14,18 +14,21 @@ import { Log } from '$lib/utils/Log';
 
 const values = new SvelteMap<string, boolean>();
 
-/** Whether `userId` wants new-mail notifications on this device. */
+/**
+ * Whether `userId` wants new-mail notifications on this device. A PURE read - it writes nothing, so a
+ * `$derived` may call it: the value this document set ({@link setMailNotificationsWanted}), else the
+ * storage's. Reactive through the map: a later set (or {@link forgetMailNotificationsSwitch}) re-runs
+ * every reader.
+ */
 export function mailNotificationsWanted(userId: string, store: Storage = localStorage): boolean {
   const known = values.get(userId);
   if (known !== undefined) return known;
-  let on = false;
   try {
-    on = store.getItem(ACCOUNT_KEY.mailNotifications(userId)) === '1';
+    return store.getItem(ACCOUNT_KEY.mailNotifications(userId)) === '1';
   } catch (err) {
     Log.w('MAIL-WATCH', `ERROR: the switch could not be read - treated as off (${String(err)})`);
+    return false;
   }
-  values.set(userId, on);
-  return on;
 }
 
 /** Turns `userId`'s switch on or off on this device. */
@@ -50,22 +53,23 @@ export function setMailNotificationsWanted(
  */
 const webmailOptOut = new SvelteMap<string, boolean>();
 
-/** Whether the switch of `userId` is off because the rule was disabled in the webmail. */
+/**
+ * Whether the switch of `userId` is off because the rule was disabled in the webmail. A PURE read,
+ * like {@link mailNotificationsWanted}: a `$derived` calls it (review of #4212, P2-3).
+ */
 export function mailWebmailOptOut(userId: string, store: Storage = localStorage): boolean {
   const known = webmailOptOut.get(userId);
   if (known !== undefined) return known;
-  let seen = false;
   try {
     const raw = store.getItem(ACCOUNT_KEY.mailAlert(userId));
-    seen = raw !== null && (JSON.parse(raw) as { optedOut?: unknown }).optedOut === true;
+    return raw !== null && (JSON.parse(raw) as { optedOut?: unknown }).optedOut === true;
   } catch (err) {
     Log.w(
       'MAIL-WATCH',
       `ERROR: the alert record could not be read for the opt-out (${String(err)})`
     );
+    return false;
   }
-  webmailOptOut.set(userId, seen);
-  return seen;
 }
 
 /** Notes the webmail opt-out of `userId` and turns the switch off. */
@@ -93,21 +97,22 @@ export function forgetMailNotificationsSwitch(userId: string): void {
  */
 const persistent = new SvelteMap<string, boolean>();
 
-/** Whether `userId` keeps the persistent connection on this device beside the fast path. */
+/**
+ * Whether `userId` keeps the persistent connection on this device beside the fast path. A PURE read,
+ * like {@link mailNotificationsWanted}: a `$derived` calls it (review of #4212, P2-3).
+ */
 export function mailPersistentWanted(userId: string, store: Storage = localStorage): boolean {
   const known = persistent.get(userId);
   if (known !== undefined) return known;
-  let on = false;
   try {
-    on = store.getItem(ACCOUNT_KEY.mailPersistentConnection(userId)) === '1';
+    return store.getItem(ACCOUNT_KEY.mailPersistentConnection(userId)) === '1';
   } catch (err) {
     Log.w(
       'MAIL-WATCH',
       `ERROR: the persistent switch could not be read - treated as off (${String(err)})`
     );
+    return false;
   }
-  persistent.set(userId, on);
-  return on;
 }
 
 /** Turns `userId`'s persistent connection on or off on this device. */

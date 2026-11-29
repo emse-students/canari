@@ -192,6 +192,21 @@ export async function readNewInboxMail(
   return { baseline: false, fresh, cursor: next };
 }
 
+/** The cap of {@link emptyWaitDelayMs}: the longest an idle mailbox's next wait is held back. */
+export const EMPTY_WAIT_CAP_MS = 30_000;
+
+/**
+ * The pause after the `streak`-th EMPTY wait answer in a row (no change listed, the same `seq`):
+ * 2 s, doubling, at most {@link EMPTY_WAIT_CAP_MS}. A RATE bound, never a heal: an ordinary idle
+ * wait (63 s on Partage) and a `block="1"` the server did not honour answer exactly alike, so the
+ * answer cannot tell them apart - and if this bound were wrong for an idle mailbox, the cost is at
+ * most 30 s of latency and no mail missed, since the next wait from the stored `seq` returns any
+ * change made meanwhile at once (docs/wiki/mail-client-transport.md#an-empty-answer-is-a-rate-bound).
+ */
+export function emptyWaitDelayMs(streak: number): number {
+  return Math.min(EMPTY_WAIT_CAP_MS, 2_000 * 2 ** Math.max(0, streak - 1));
+}
+
 /** The pause before the `failures`-th retry: 2 s, doubling, at most 5 min. A RATE bound only. */
 export function retryDelayMs(failures: number): number {
   return Math.min(300_000, 2_000 * 2 ** Math.max(0, failures - 1));
@@ -239,6 +254,11 @@ export interface MailWatcherDeps {
   openWaitChannel(): Pick<MailSoap, 'call' | 'close'>;
   /** Posts the notifications of new unread messages. Never throws (it logs its own failures). */
   notify(fresh: NewMail[]): Promise<void>;
+  /**
+   * Whether the account still wants new-mail notifications (its switch, read now): asked again right
+   * before a notice is posted, so a switch turned off while a delta was read posts nothing.
+   */
+  wanted(): boolean;
   /** Resolves after `ms`, or earlier when `signal` aborts or the controller's events say "retry now". */
   pause(ms: number, signal: AbortSignal): Promise<void>;
   /**
@@ -357,6 +377,10 @@ export class MailWatcher {
         Log.i('MAIL-WATCH', 'the session moved after the read - nothing notified');
         return;
       }
+      if (!this.deps.wanted()) {
+        Log.i('MAIL-WATCH', 'the switch was turned off during the read - nothing notified');
+        return;
+      }
       await this.deps.notify(read.fresh);
     });
     this.delta = next.catch(() => undefined);
@@ -374,6 +398,8 @@ export class MailWatcher {
     // cancelled before that is a failure of the ladder, never a free re-creation (a server that
     // cancels every new wait set would otherwise be asked again with no bound on the rate).
     let healthy = false;
+    // Empty answers in a row (no change, the same `seq`): their own short ladder, see emptyWaitDelayMs.
+    let emptyStreak = 0;
     try {
       while (!signal.aborted) {
         const account = readyAccount(session);
@@ -405,11 +431,29 @@ export class MailWatcher {
           }
           failures = 0;
           healthy = true;
+          const empty = !answer.changed && answer.seq === handle.seq;
           handle = { waitSet: handle.waitSet, seq: answer.seq };
           if (answer.changed) {
             Log.d('MAIL-WATCH', 'the mailbox changed - reading the delta');
             readDelta = true;
           }
+          if (!empty) {
+            emptyStreak = 0;
+            continue;
+          }
+          emptyStreak++;
+          const delay = emptyWaitDelayMs(emptyStreak);
+          // Said ONCE per streak, when it reaches the cap - never per empty answer.
+          if (
+            delay === EMPTY_WAIT_CAP_MS &&
+            emptyWaitDelayMs(emptyStreak - 1) < EMPTY_WAIT_CAP_MS
+          ) {
+            Log.d(
+              'MAIL-WATCH',
+              `${emptyStreak} empty waits in a row - the next ones are ${delay} ms apart`
+            );
+          }
+          await this.deps.pause(delay, signal);
         } catch (err) {
           if (signal.aborted) break;
           const failure = classifyMailFailure(err);

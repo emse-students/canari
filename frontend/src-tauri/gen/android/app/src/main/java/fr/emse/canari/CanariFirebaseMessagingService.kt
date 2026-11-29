@@ -17,6 +17,7 @@ import android.util.Base64
 // THE SERVICE'S `Log` ALSO FEEDS THE IN-APP LOG: every WARN and ERROR line reaches the file the page
 // takes (`NativePushLog`, 2026-11-04) - a member's exported log can say why a banner went up blind.
 import fr.emse.canari.FcmLog as Log
+import fr.emse.canari.mail.MAIL_NOTICE_TAGS
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
@@ -1665,7 +1666,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             synchronized(GENERIC_BANNERS_LOCK) { GENERIC_BANNERS.allCleared() }
             manager.cancel(GROUP_SUMMARY_ID)
-            Log.i(TAG, "clearAccountNotifications: every message, mention and reaction notification and the summary removed - the account signed out")
+            // The school mail's notices too (mail lot 4): a subject and a sender of the account that
+            // left must not stay in the shade for the next one, nor open its Mail tab.
+            var mailCancelledCount = 0
+            for (sbn in manager.activeNotifications) {
+                if (sbn.tag in MAIL_NOTICE_TAGS) {
+                    manager.cancel(sbn.tag, sbn.id)
+                    mailCancelledCount++
+                }
+            }
+            Log.i(TAG, "clearAccountNotifications: every message, mention and reaction notification, the summary and $mailCancelledCount mail notice(s) removed - the account signed out")
         }
 
         /** The WebView's hand-over of an ENDED conversation, on [WS_NOTIF_LANE] (`end_conversation_notifications`). */

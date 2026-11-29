@@ -96,7 +96,7 @@ export function htmlToText(html: string): string {
   for (const el of doc.querySelectorAll(LINE_ENDS)) el.append('\n');
   // A non-breaking space is a plain one in a text mail.
   return (doc.body?.textContent ?? '')
-    .replace(/ /g, ' ')
+    .replace(/\u00a0/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

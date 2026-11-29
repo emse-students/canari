@@ -1,5 +1,4 @@
 import { untrack } from 'svelte';
-import { invoke } from '@tauri-apps/api/core';
 import {
   NATIVE_MAIL_EVENT,
   announceAndroidPageReplaced,
@@ -19,6 +18,7 @@ import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { deliveryUrl } from '$lib/utils/apiUrl';
+import { currentUserId } from '$lib/stores/userState.svelte';
 import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
 import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
 import { appPathFromPathname } from '$lib/utils/internalPath';
@@ -43,6 +43,7 @@ import {
   platformCursorStore,
   type MailCursorStore,
 } from './mailWatchCursor';
+import { writeMailRefreshFlag } from './mailWatchFlag';
 import {
   forgetMailNotificationsSwitch,
   mailNotificationsWanted,
@@ -129,6 +130,17 @@ export interface WatchFacts {
    * the account closed (D8), the mail tab off. `null` (or absent): it may open again by itself.
    */
   leave?: AlertLeaveCause | null;
+  /**
+   * Whether a Canari account is signed in on this device. READ at once at launch (`currentUserId`
+   * is filled from storage before any page code runs), so its absence is a fact, never a wait.
+   */
+  signedIn: boolean;
+  /**
+   * Whether the WAITING loop may run: always, except on iOS off screen - there the system's
+   * background refresh asks for ONE check (`backgroundRefresh`), and a loop holding a wait set open
+   * from a frozen app is work the system will kill, not a watch.
+   */
+  loopAllowed: boolean;
 }
 
 /** The leave cause of a mailbox in `state`, the mail tab `mailOn` (read: `mailKnown`). Pure. */
@@ -152,6 +164,7 @@ export function watcherShouldRun(facts: WatchFacts): boolean {
     facts.mailOn &&
     facts.wanted &&
     facts.eligible &&
+    facts.loopAllowed &&
     facts.state === 'ready' &&
     (!facts.needsPersistent || facts.persistent)
   );
@@ -175,18 +188,25 @@ export function mailAlertWanted(facts: WatchFacts): boolean {
 
 /**
  * Whether the system should keep asking for background checks (iOS), or `null` to LEAVE THE FLAG AS
- * IT IS. Only READ facts change it: the server's answer once it arrived, the account's switch once
- * its client exists, and a mailbox that ENDED (signed out or closed). A launch that has not read
- * them yet - no client, no server answer, a mailbox not yet resumed - is not a reason to stop asking.
+ * IT IS. Only READ facts change it: the server's answer once it arrived, no Canari account signed
+ * in, the account's switch once its client exists, a mailbox that ENDED (signed out or closed) or
+ * that a check cannot read (its password needed, the school's server unavailable). A launch that has
+ * not read them yet - no client, no server answer, a mailbox not yet resumed - is not a reason to
+ * stop asking.
  */
 export function backgroundRefreshWanted(
   facts: WatchFacts,
   previous: MailSessionState['kind'] | null
 ): boolean | null {
   if (facts.mailKnown && !facts.mailOn) return false;
+  // No Canari account: no check can run, and the wake would only wait for a client never built.
+  if (!facts.signedIn) return false;
   if (!facts.client) return null;
   if (!facts.wanted) return false;
   if (facts.state === 'closed') return false;
+  // A mailbox that needs its password, or that the school says is unavailable, cannot be read by a
+  // background check: asked for again once it is ready.
+  if (facts.state === 'needs_password' || facts.state === 'unavailable') return false;
   if (facts.state === 'signed_out')
     return previous !== null && previous !== 'signed_out' ? false : null;
   return facts.mailKnown ? true : null;
@@ -237,6 +257,7 @@ function watcherOf(client: MailClient): MailWatcher {
     session: client.session,
     openWaitChannel: () => new ZimbraSoapClient(mailStreamOpener(platformTransport(gatewayUrl()))),
     notify: notifyUnlessOnScreen,
+    wanted: () => mailNotificationsWanted(client.userId),
     pause: pauseUntilRetry,
     onRunEnded: (reason) => runEndedListener?.(client, reason),
   });
@@ -348,16 +369,6 @@ export async function armNativeCopyIfCurrent(
   return armAndroidMailWatch(client.userId, remembered.account, remembered.password, persistent);
 }
 
-/** Writes the iOS flag the background refresh reads. Logged; a failure is said, never thrown. */
-async function writeIosFlag(on: boolean): Promise<void> {
-  try {
-    await invoke('mail_watch_flag', { on });
-    Log.i('MAIL-WATCH', `background refresh ${on ? 'asked for' : 'no longer asked for'}`);
-  } catch (err) {
-    Log.w('MAIL-WATCH', `ERROR: the background refresh flag was not written (${String(err)})`);
-  }
-}
-
 /**
  * The switch turned OFF: erases the account's cursor once `stopped` (the run's stop) settled, so a
  * run still reading cannot write it back - turned on again, the watch takes a new baseline and
@@ -388,7 +399,12 @@ export function watchMailNotifications(): void {
   let endedBy: { client: MailClient; key: string } | null = null;
   let serviceHeld = false;
   let serviceRefusedOffScreen = false;
-  let lastIosFlag: boolean | null = null;
+  /**
+   * The cursor erase a switch-off started, per account, until it settled: a run turned on again
+   * meanwhile starts AFTER it, so the erase can never remove the new run's baseline (review P3-8).
+   */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read by the controller only, never rendered
+  const erasing = new Map<string, Promise<void>>();
   let lastState: { client: MailClient; kind: MailSessionState['kind'] } | null = null;
   let lastWanted: { client: MailClient; wanted: boolean } | null = null;
   let lastFacts: WatchFacts | null = null;
@@ -440,8 +456,17 @@ export function watchMailNotifications(): void {
     if (run && !running && facts.client) {
       const watcher = watcherOf(facts.client);
       const lock = new AbortController();
+      const { userId } = facts.client;
       running = { client: facts.client, watcher, lock };
-      runExclusive(facts.client.userId, watcher, lock.signal);
+      const erase = erasing.get(userId);
+      if (erase) {
+        Log.d('MAIL-WATCH', 'the run starts once the cursor erase of the switch-off has settled');
+        void erase.then(() => {
+          if (!lock.signal.aborted) runExclusive(userId, watcher, lock.signal);
+        });
+      } else {
+        runExclusive(userId, watcher, lock.signal);
+      }
     }
     holdService(running !== null);
 
@@ -451,7 +476,17 @@ export function watchMailNotifications(): void {
       const before = lastWanted && lastWanted.client === facts.client ? lastWanted.wanted : null;
       lastWanted = { client: facts.client, wanted: facts.wanted };
       if (before === true && !facts.wanted) {
-        void eraseCursorOnceStopped(stopped, facts.client.userId);
+        const { userId } = facts.client;
+        const erase = eraseCursorOnceStopped(stopped, userId).catch((err: unknown) => {
+          Log.w(
+            'MAIL-WATCH',
+            `ERROR: the cursor was not erased at the switch-off (${String(err)})`
+          );
+        });
+        erasing.set(userId, erase);
+        void erase.then(() => {
+          if (erasing.get(userId) === erase) erasing.delete(userId);
+        });
       }
     }
 
@@ -464,10 +499,7 @@ export function watchMailNotifications(): void {
     if (isAndroidTauriRuntime() && facts.client) applyNativeCopy(facts, previous, facts.client);
     if (isIosTauriRuntime()) {
       const flag = backgroundRefreshWanted(facts, previous);
-      if (flag !== null && flag !== lastIosFlag) {
-        lastIosFlag = flag;
-        void writeIosFlag(flag);
-      }
+      if (flag !== null) void writeMailRefreshFlag(flag, 'a fact changed');
       announceIosRefreshReady(facts);
     }
     if (facts.client) {
@@ -510,6 +542,10 @@ export function watchMailNotifications(): void {
     if (isAndroidTauriRuntime()) releaseAndroidMailWatch();
   };
 
+  // iOS: the waiting loop runs on screen only (see WatchFacts.loopAllowed) - told by the event.
+  let appOnScreen = $state(isAppOnScreen());
+  if (isIosTauriRuntime()) onAppScreenChange((onScreen) => (appOnScreen = onScreen));
+
   $effect.root(() => {
     $effect(() => {
       const client = currentMailClient();
@@ -536,6 +572,8 @@ export function watchMailNotifications(): void {
               serverMailModeKnown()
             )
           : null,
+        signedIn: currentUserId() !== null,
+        loopAllowed: !isIosTauriRuntime() || appOnScreen,
       };
       untrack(() => apply(facts));
     });
@@ -676,11 +714,17 @@ async function writeExtensionSecret(userId: string): Promise<void> {
 
 /**
  * Tells the native background refresh the hook can answer: once the facts it reads are READ (the
- * server's answer arrived and the account's client exists, or the server said off). Idempotent.
+ * server's answer arrived and the account's client exists, the server said off, or no Canari account
+ * is signed in). Idempotent.
  */
 function announceIosRefreshReady(facts: WatchFacts): void {
   if (typeof window === 'undefined') return;
-  const decided = (facts.mailKnown && !facts.mailOn) || (facts.mailKnown && facts.client !== null);
+  // Decided when the hook can answer: the server said off, no Canari account is signed in (the
+  // check answers "off" at once, never waiting for a client nobody will build), or the client exists.
+  const decided =
+    (facts.mailKnown && !facts.mailOn) ||
+    !facts.signedIn ||
+    (facts.mailKnown && facts.client !== null);
   const w = window as unknown as Record<string, unknown>;
   if (!decided || w[IOS_REFRESH_READY] === true) return;
   w[IOS_REFRESH_READY] = true;
@@ -712,6 +756,8 @@ export async function backgroundRefresh(
       return 'not_ready';
     }
   }
+  // ONE check, never the waiting loop: off screen, `loopAllowed` keeps the controller from starting
+  // it when the session below turns ready, so no wait set is created for a frozen app.
   const outcome = await watcherOf(client).checkOnce();
   Log.i('MAIL-WATCH', `background refresh: ${outcome}`);
   return outcome;

@@ -13,6 +13,7 @@ import { canariMailContext } from './mailContext';
 import { MailSession, type MailContext, type MailSoap } from './mailSession';
 import { registerMailSignOut, type AlertFetcher } from './mailSignOut';
 import { quiesceMailAlertSync } from './mailAlertSync';
+import { forgetMailNoticeTaps } from './mailNotify';
 import { MailStore } from './mailStore.svelte';
 import { ZimbraSoapClient } from './soapClient';
 
@@ -157,6 +158,7 @@ async function endCurrent(
   current = null;
   unregister?.();
   unregister = null;
+  void forgetMailNoticeTaps();
   await client.end(reason, options);
 }
 
