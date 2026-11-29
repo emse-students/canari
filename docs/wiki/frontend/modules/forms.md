@@ -2948,6 +2948,13 @@ answer paid (settled by the order_ref, origin cleared) and issues nothing (`alre
 request is never cancelled here (the read names no request id), it dies within
 `PAYMENT_REQUEST_LIFETIME_SECONDS`, shorter than the hold.
 
+**The switch to cash reads it too.** `switchToCash` and the guest receipt's "Payer en direct" offer load
+the stored order_ref (`select: false` otherwise) and, on a row naming no request but holding one,
+read Lydia first (`settleIssueUnknown` / `readByOrderRef`): `free` switches, `paid` is recorded and
+answered `alreadyPaid`, anything else is `PREVIOUS_PAYMENT_OPEN` (the guest offer is simply not
+shown). A switch over a request that may be paid would double-charge the day a callback is lost.
+The age in the `[ISSUE-UNKNOWN-STUCK]` WARN is computed on the database clock.
+
 **The confirm callback finds a payment the member never resumes.** On a row naming no request, in a
 status the confirmation settles, `confirmPaymentFromCallback` reads the stored order_ref the same way
 (`readByOrderRef`) and records a payment found made. A payment Lydia says was made that this service

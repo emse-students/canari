@@ -4066,17 +4066,37 @@ export class FormsService {
       });
     }
 
-    // Whether the request the row names can be settled: its Business is never read by default.
+    // Whether the request the row names can be settled: its Business and order_ref are never read
+    // by default.
     const business = await this.submissionRepo.findOne({
       where: { id: submissionId },
-      select: { id: true, lydiaVendorToken: true },
+      select: { id: true, lydiaVendorToken: true, lydiaOrderRef: true },
     });
     const settleable = oldRequestSettleable(
-      { ...row, lydiaVendorToken: business?.lydiaVendorToken ?? null },
+      {
+        ...row,
+        lydiaVendorToken: business?.lydiaVendorToken ?? null,
+        lydiaOrderRef: business?.lydiaOrderRef ?? null,
+      },
       !!form.associationId
     );
     if (cashSwitchRowRefusal(row, settleable)) {
       throw this.cashSwitchRefused(submissionId, `${row.paymentStatus} (settleable=${settleable})`);
+    }
+    // A row naming NO request but holding an order_ref (a failed or crashed issue, `intend`) may have
+    // a payable request at Lydia: READ it before anything moves - found paid it is recorded and the
+    // answer is "already paid"; still open or unreadable, the switch is refused. Never a switch to
+    // cash over a request that may be paid (a lost callback would then charge twice).
+    if (!row.paymentRequestId && !row.stripeSessionId && business?.lydiaOrderRef) {
+      if (
+        (await this.settleIssueUnknown(
+          row,
+          business.lydiaOrderRef,
+          business.lydiaVendorToken ?? ''
+        )) === 'paid'
+      ) {
+        return { submissionId, alreadyPaid: true };
+      }
     }
     const userId = guest ? undefined : caller.userId;
     // One answer per person, before anything is cancelled at Lydia. Repeated under the lock.
@@ -5296,9 +5316,14 @@ export class FormsService {
   ): Promise<'free' | 'paid'> {
     const read = await this.readByOrderRef(row.id, orderRef, connectAccountId, 'resume');
     if (read === 'free' || read === 'paid') return read;
-    const stuckMinutes = row.paymentRequestedAt
-      ? Math.max(0, Math.round((Date.now() - new Date(row.paymentRequestedAt).getTime()) / 60000))
-      : null;
+    // The age on the DATABASE clock, the one that wrote `paymentRequestedAt`.
+    const [aged] = (await this.submissionRepo.manager
+      .query(
+        `SELECT round(EXTRACT(EPOCH FROM (now() - "paymentRequestedAt")) / 60) AS "ageMinutes" FROM submissions WHERE id = $1`,
+        [row.id]
+      )
+      .catch(() => [])) as Array<{ ageMinutes: string | number | null }>;
+    const stuckMinutes = aged?.ageMinutes == null ? null : Math.max(0, Number(aged.ageMinutes));
     this.logger.warn(
       `${ISSUE_UNKNOWN_STUCK_TAG} submission ${row.id}: the request ${orderRef} still reads ` +
         `${read.reason} at Lydia, ${stuckMinutes ?? 'an unknown number of'} minutes after its ` +
@@ -6081,13 +6106,33 @@ export class FormsService {
     }
     const business = await this.submissionRepo.findOne({
       where: { id: submissionId },
-      select: { id: true, lydiaVendorToken: true },
+      select: { id: true, lydiaVendorToken: true, lydiaOrderRef: true },
     });
     const settleable = oldRequestSettleable(
-      { ...row, lydiaVendorToken: business?.lydiaVendorToken ?? null },
+      {
+        ...row,
+        lydiaVendorToken: business?.lydiaVendorToken ?? null,
+        lydiaOrderRef: business?.lydiaOrderRef ?? null,
+      },
       !!form.associationId
     );
     if (cashSwitchRowRefusal(row, settleable)) return false;
+    // A row naming no request but holding an order_ref is offered only once Lydia says nothing can
+    // be paid on it (`readByOrderRef`); found paid it is recorded and no longer offered.
+    if (!row.paymentRequestId && !row.stripeSessionId && business?.lydiaOrderRef) {
+      try {
+        const read = await this.readByOrderRef(
+          submissionId,
+          business.lydiaOrderRef,
+          business.lydiaVendorToken ?? '',
+          'guest receipt'
+        );
+        if (read !== 'free') return false;
+      } catch {
+        // `readByOrderRef` accused a payment it could not record at ERROR already.
+        return false;
+      }
+    }
     try {
       await this.assertResumeQuote(form, row, undefined, 'check');
     } catch (err: unknown) {
