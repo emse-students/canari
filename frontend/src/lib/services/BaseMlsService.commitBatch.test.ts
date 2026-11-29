@@ -68,6 +68,10 @@ function setup(initial?: Map<string, PendingSubmissionRead>) {
   const failStage = new Set<string>();
   /** Runs right after `groupId`'s stage - a slow stage, for the budget. */
   const afterStage = new Map<string, () => void>();
+  /** Groups whose stage writes no record beside its commit, as a defective platform would. */
+  const noRecord = new Set<string>();
+  /** Groups whose clear throws. */
+  const failClear = new Set<string>();
   const ackMessages = vi.fn(async (_ids: string[]) => undefined);
   Object.assign(svc, {
     userId: 'user-a',
@@ -93,6 +97,7 @@ function setup(initial?: Map<string, PendingSubmissionRead>) {
       state.delete(g);
     }),
     clearPendingCommit: vi.fn(async (g: string) => {
+      if (failClear.has(g)) throw new Error(`clear refused in ${g}`);
       order.push(`clear ${g}`);
       state.delete(g);
     }),
@@ -107,16 +112,18 @@ function setup(initial?: Map<string, PendingSubmissionRead>) {
       opts?: { batchable?: boolean }
     ): Promise<unknown>;
   };
-  /** A batchable commit of `groupId`, staged as the crate does: ONE call stages and records. */
-  const add = (groupId: string) =>
+  /** A commit of `groupId`, staged as the crate does: ONE call stages and records. */
+  const commit = (groupId: string, label: string, batchable: boolean) =>
     inner.runCommitTransaction(
       groupId,
       async (intent) => {
         if (state.has(groupId))
           throw new Error(`a second stage in ${groupId} while one is pending`);
         if (failStage.has(groupId)) throw new Error(`stage refused in ${groupId}`);
-        order.push(`stage ${groupId}`);
+        order.push(`${label} ${groupId}`);
         afterStage.get(groupId)?.();
+        if (noRecord.has(groupId))
+          return { commit: new Uint8Array([1]), groupInfo: new Uint8Array([2]) };
         state.set(groupId, {
           status: 'recorded',
           record: {
@@ -129,8 +136,12 @@ function setup(initial?: Map<string, PendingSubmissionRead>) {
         });
         return { commit: new Uint8Array([1]), groupInfo: new Uint8Array([2]) };
       },
-      { batchable: true }
+      { batchable }
     );
+  /** A batchable commit of `groupId` - a one-device Add. */
+  const add = (groupId: string) => commit(groupId, 'stage', true);
+  /** A commit of `groupId` run ALONE - a Remove, a leaf refresh. */
+  const lone = (groupId: string) => commit(groupId, 'stage-alone', false);
   /** Holds the mutex until the returned function is called, so commits queue behind it. */
   const holdMutex = () => {
     const d = deferred<void>();
@@ -162,11 +173,14 @@ function setup(initial?: Map<string, PendingSubmissionRead>) {
     state,
     submitCommit,
     add,
+    lone,
     holdMutex,
     answer,
     script,
     failStage,
     afterStage,
+    noRecord,
+    failClear,
     deliver,
     ackMessages,
     inner,
@@ -343,11 +357,12 @@ describe('each member of a batch ends as a lone commit would', () => {
       'request g-a',
       'request g-b',
       'clear g-a',
+      // g-b's answer was in hand: resolved before g-a's rebuild.
+      'merge g-b',
       'stage g-a',
       'checkpoint',
       'request g-a',
       'merge g-a',
-      'merge g-b',
       'decrypt g-a',
     ]);
   });
@@ -535,5 +550,137 @@ describe('each member of a batch ends as a lone commit would', () => {
       'merge g-b',
     ]);
     expect(after.state.size).toBe(0);
+  });
+
+  it('every answer in hand is resolved before any rebuild: a rebuild never spends the budget a resubmission needed', async () => {
+    const t = setup();
+    orderRef = t.order;
+    let clock = 1_000_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    // g-a's REBUILT stage is slow: 70 s of the 90 s budget, so no request may start after it.
+    let stagesOfA = 0;
+    t.afterStage.set('g-a', () => {
+      if (++stagesOfA === 2) clock += 70_000;
+    });
+    t.script('g-a', overtaken, accepted);
+    t.script('g-b', lost, accepted);
+    const release = await t.holdMutex();
+    const a = t.add('g-a').catch((e: unknown) => e);
+    const b = t.add('g-b');
+    await release();
+
+    // g-b's answer was in hand (none): its resubmission left before g-a's rebuild spent the budget.
+    await b;
+    expect(await a).toBeInstanceOf(CommitRefusedError);
+    expect(t.order).toEqual([
+      'stage g-a',
+      'stage g-b',
+      'checkpoint',
+      'request g-a',
+      'request g-b',
+      'clear g-a',
+      'request g-b',
+      'merge g-b',
+      'stage g-a',
+      'checkpoint',
+      'clear g-a',
+    ]);
+    expect(t.inner.unresolvedGroups.has('g-b')).toBe(false);
+  });
+
+  it("a group's commit run alone that asked first is not overtaken by a later Add of that group batched into an earlier hold", async () => {
+    const t = setup();
+    orderRef = t.order;
+    t.script('g-b', accepted);
+    t.script('g-a', accepted, accepted);
+    const release = await t.holdMutex();
+    const b = t.add('g-b'); // the batch asks for the mutex
+    const removal = t.lone('g-a'); // a Remove of g-a asks alone, behind it
+    const a = t.add('g-a'); // an Add of g-a joins the batch that asked first - after the Remove
+    await release();
+    await Promise.all([b, removal, a]);
+
+    expect(t.order).toEqual([
+      'stage g-b',
+      'checkpoint',
+      'request g-b',
+      'merge g-b',
+      'stage-alone g-a',
+      'checkpoint',
+      'request g-a',
+      'merge g-a',
+      'stage g-a',
+      'checkpoint',
+      'request g-a',
+      'merge g-a',
+    ]);
+  });
+
+  it('a commit run alone that asked AFTER a batched Add of its group keeps its place behind it', async () => {
+    const t = setup();
+    orderRef = t.order;
+    t.script('g-a', accepted, accepted);
+    const release = await t.holdMutex();
+    const a = t.add('g-a');
+    const removal = t.lone('g-a');
+    await release();
+    await Promise.all([a, removal]);
+
+    expect(t.order).toEqual([
+      'stage g-a',
+      'checkpoint',
+      'request g-a',
+      'merge g-a',
+      'stage-alone g-a',
+      'checkpoint',
+      'request g-a',
+      'merge g-a',
+    ]);
+  });
+
+  it('a stage left with no record is cleared and said as a defect; the others merge', async () => {
+    const t = setup();
+    orderRef = t.order;
+    t.noRecord.add('g-b');
+    t.script('g-a', accepted);
+    const release = await t.holdMutex();
+    const a = t.add('g-a');
+    const b = t.add('g-b').catch((e: unknown) => e);
+    await release();
+
+    await a;
+    expect(String(await b)).toContain('has no usable record');
+    expect(t.order).toEqual([
+      'stage g-a',
+      'stage g-b',
+      'clear g-b',
+      'checkpoint',
+      'request g-a',
+      'merge g-a',
+    ]);
+    expect(t.inner.unresolvedGroups.has('g-b')).toBe(false);
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining('cleared before sending anything')
+    );
+  });
+
+  it('a stage left with no record whose clear FAILS is said as a defect and indexed for the next settlement', async () => {
+    const t = setup();
+    orderRef = t.order;
+    t.noRecord.add('g-b');
+    t.failClear.add('g-b');
+    t.script('g-a', accepted);
+    const release = await t.holdMutex();
+    const a = t.add('g-a');
+    const b = t.add('g-b').catch((e: unknown) => e);
+    await release();
+
+    await a;
+    expect(String(await b)).toContain('has no usable record');
+    // The shared checkpoint may have written the stray stage: the group is indexed, so the next
+    // settlement reads it rather than nothing knowing it is there.
+    expect(t.inner.unresolvedGroups.has('g-b')).toBe(true);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('its clear failed'));
+    expect(t.order).toEqual(['stage g-a', 'stage g-b', 'checkpoint', 'request g-a', 'merge g-a']);
   });
 });

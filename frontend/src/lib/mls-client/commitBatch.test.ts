@@ -55,4 +55,24 @@ describe('CommitBatchQueue', () => {
     expect(taken).toEqual(ids);
     expect(q.size).toBe(0);
   });
+
+  it('leaves a group named by `waitsForEarlier` - and its later commits - for the next batch, in order', () => {
+    const q = new CommitBatchQueue<ReturnType<typeof c>>();
+    q.enqueue(c('a', 'a1'));
+    q.enqueue(c('b'));
+    q.enqueue(c('a', 'a2'));
+
+    // A commit of 'a' run alone asked first: neither Add of 'a' may go ahead of it.
+    const first = q.takeAtGrant((x) => x.groupId === 'a');
+    expect(first.batch.map((x) => x.tag)).toEqual(['b']);
+    expect(first.heldBack.map((x) => x.tag)).toEqual(['a1']);
+    expect(first.more).toBe(true);
+
+    // That commit has run: the next batch takes 'a' in the order it was asked.
+    const second = q.takeAtGrant();
+    expect(second.batch.map((x) => x.tag)).toEqual(['a1']);
+    const third = q.takeAtGrant();
+    expect(third.batch.map((x) => x.tag)).toEqual(['a2']);
+    expect(third.more).toBe(false);
+  });
 });
