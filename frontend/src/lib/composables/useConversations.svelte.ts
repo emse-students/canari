@@ -678,6 +678,37 @@ export function useConversations() {
       return;
     }
 
+    // ONE OPEN IS ONE LOAD, FOR A DISCUSSION TOO. The press, a notification landing and the
+    // reconnect catch-up each start this load, and only the salon path used to join one in flight:
+    // every opener of a discussion ran its own probe and replay of the same stream. A load in flight
+    // answers a second non-forced one unless the live stream changed state after it started
+    // (`staleEverywhere`): then the gap it may have missed is this call's to cover, so it runs.
+    const running = discussionLoadsInFlight.get(id);
+    if (!options?.force && running && running.staleAt === staleEverywhere) {
+      ctx.log(
+        `[HISTORY] ${id.slice(0, 8)}... load joins the one in flight (no stream change since it started)`
+      );
+      await running.done;
+      return;
+    }
+    const entry = { staleAt: staleEverywhere, done: Promise.resolve() };
+    discussionLoadsInFlight.set(id, entry);
+    entry.done = loadDiscussionHistory(contactName, id, ctx, options).finally(() => {
+      if (discussionLoadsInFlight.get(id) === entry) discussionLoadsInFlight.delete(id);
+    });
+    await entry.done;
+  }
+
+  /** The load of each discussion (by group id) still in flight, and the stream state it started in. */
+  const discussionLoadsInFlight = new SvelteMap<string, { staleAt: number; done: Promise<void> }>();
+
+  /** The probe, replay and redraw of one discussion; the single owner behind `loadHistoryForConversation`. */
+  async function loadDiscussionHistory(
+    contactName: string,
+    id: string,
+    ctx: ConversationContext,
+    options?: { force?: boolean; atTap?: boolean }
+  ) {
     // A CONVERSATION WHOSE GROUP IS GONE HAS NO SERVER HISTORY, AND ASKING FOR IT COSTS A 403.
     //
     // The row is kept at `lifecycle: 'removed'` on purpose, so the UI can explain the absence
