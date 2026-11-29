@@ -3154,16 +3154,99 @@ describe('FormsService - the seat a pending payment holds', () => {
           expect(rows[0].paymentStatus).toBe('pending_cash');
         });
 
+        // The receipt page POLLS the offer: it must never ask Lydia, so it is not shown for such a row.
         it.each(shapes)(
-          'does not offer %s to a guest while the request is open',
+          'does not offer %s to a guest, and asks Lydia nothing',
           async (_l, over) => {
             const { service, rows, core } = await cash(over);
             rows[0].userId = null;
-            core.stateAnswer = 'open';
             await expect((service as any).guestCashSwitchOffered('ans')).resolves.toBe(false);
-            expect(core.calls[0].route).toBe('request-state');
+            expect(core.calls).toEqual([]);
           }
         );
+
+        // A `pending` row within its hold is a payment being issued: never reported as stuck.
+        it('reads a pending row within its hold for a payment made, without a stuck WARN', async () => {
+          const { rows, core, toCash } = await cash({ paymentCancelOrigin: null });
+          rows[0].paymentRequestedAt = T0;
+          core.stateAnswer = 'open';
+          const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+          await expect(toCash()).rejects.toMatchObject({
+            response: { code: PREVIOUS_PAYMENT_OPEN },
+          });
+          expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('ISSUE-UNKNOWN-STUCK'));
+        });
+
+        it('still records a pending row within its hold that was paid', async () => {
+          const { rows, core, toCash } = await cash({ paymentCancelOrigin: null });
+          rows[0].paymentRequestedAt = T0;
+          core.stateAnswer = 'paid';
+          await expect(toCash()).resolves.toEqual({ submissionId: 'ans', alreadyPaid: true });
+          expect(rows[0].paymentStatus).toBe('paid');
+        });
+      });
+
+      // A FRESH SUBMIT reads the person's older row first (follow-up of #4267).
+      describe('a fresh submit with an older row holding an order_ref', () => {
+        const older = async () => {
+          const st = await unknownThenLapsed();
+          // The member cancelled it past its hold: it no longer counts as an answer.
+          st.rows[0].paymentStatus = 'cancelled';
+          st.rows[0].paymentCancelOrigin = 'member';
+          st.core.calls.length = 0;
+          const submit = () =>
+            st.service.submit('f1', {
+              userId: 'u1',
+              answers: {},
+              payerEmail: 'p@example.org',
+            } as any);
+          return { ...st, submit };
+        };
+
+        it('records the older payment and answers alreadyPaid when Lydia says paid', async () => {
+          const { rows, core, submit } = await older();
+          core.stateAnswer = 'paid';
+          await expect(submit()).resolves.toEqual({ submissionId: 'ans', alreadyPaid: true });
+          expect(rows).toHaveLength(1);
+          expect(rows[0].paymentStatus).toBe('paid');
+          expect(core.calls.map((c) => c.route)).toEqual(['request-state']);
+        });
+
+        it('refuses PREVIOUS_PAYMENT_OPEN while the older request is open, creating nothing', async () => {
+          const { rows, core, submit } = await older();
+          core.stateAnswer = 'open';
+          await expect(submit()).rejects.toMatchObject({
+            response: { code: PREVIOUS_PAYMENT_OPEN },
+          });
+          expect(rows).toHaveLength(1);
+          expect(core.calls.map((c) => c.route)).toEqual(['request-state']);
+        });
+
+        it('refuses PREVIOUS_PAYMENT_OPEN when the read fails', async () => {
+          const { core, submit } = await older();
+          core.stateAnswer = new Error('socket hang up');
+          await expect(submit()).rejects.toMatchObject({
+            response: { code: PREVIOUS_PAYMENT_OPEN },
+          });
+        });
+
+        it('lets the submit proceed once Lydia says nothing can be paid', async () => {
+          const { core, submit } = await older();
+          core.stateAnswer = 'not-found';
+          await expect(submit()).resolves.toMatchObject({ checkoutUrl: expect.any(String) });
+          expect(core.calls[0].route).toBe('request-state');
+        });
+      });
+
+      it('accuses at ERROR when the age of a stuck request cannot be read', async () => {
+        const { service, core } = await unknownThenLapsed();
+        core.stateAnswer = 'open';
+        (service as any).submissionRepo.manager.query.mockRejectedValueOnce(new Error('db gone'));
+        const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        await expect(resume(service)).rejects.toMatchObject({
+          response: { code: PREVIOUS_PAYMENT_OPEN },
+        });
+        expect(error).toHaveBeenCalledWith(expect.stringContaining('age of the stuck request'));
       });
 
       it('is read the same once the expiry job has expired it', async () => {

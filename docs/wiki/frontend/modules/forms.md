@@ -2955,6 +2955,16 @@ answered `alreadyPaid`, anything else is `PREVIOUS_PAYMENT_OPEN` (the guest offe
 shown). A switch over a request that may be paid would double-charge the day a callback is lost.
 The age in the `[ISSUE-UNKNOWN-STUCK]` WARN is computed on the database clock.
 
+**A fresh submit reads the person's older row first.** On a one-answer form, before a submit opens
+another payment (`unnamedOlderRowOf`), an older row of the same person naming no request but holding
+an order_ref (`pending` past its hold, `expired`, `cancelled`) is read at Lydia by the same rules:
+paid is recorded and the submit is answered `alreadyPaid`; open or unreadable is
+`PREVIOUS_PAYMENT_OPEN`; free lets it proceed. This closes the lost-callback double payment from the
+rows, not from a sweep. The switch to cash reads a `pending` row still within its hold only for a
+payment made and never logs it as stuck. The guest receipt page POLLS `cashSwitchOffered`, so for a
+row holding an order_ref the offer is simply not shown and Lydia is not asked there; the switch route
+reads it.
+
 **The confirm callback finds a payment the member never resumes.** On a row naming no request, in a
 status the confirmation settles, `confirmPaymentFromCallback` reads the stored order_ref the same way
 (`readByOrderRef`) and records a payment found made. A payment Lydia says was made that this service
