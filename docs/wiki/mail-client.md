@@ -31,8 +31,9 @@ D1 says how it is known.
     model of every web page that takes a password. The Tauri apps ship their code in the
     store-signed package, so a server compromise does not change what they run;
   - on the web and the desktop the device key is derived from the Canari PIN, so a remembered
-    password taken with the device's storage can be guessed OFFLINE against a weak PIN. On a phone it
-    sits in the hardware-backed vault (Keystore, Keychain), which offers no such guess.
+    password taken with the device's storage can be guessed OFFLINE against a weak PIN. On a phone the
+    ciphertext is in the same storage, but its key is held only by the hardware keystore (Keystore,
+    Keychain), which offers no such guess.
 - **2 - the essential is not lost.** The school's announcements, the administration and the teaching
   staff live in this mailbox. Having them in the same place as the rest is the point of the feature.
 - **3 - your attention is not for sale.** Remote images are blocked by default (tracking pixels).
@@ -50,7 +51,7 @@ D1 says how it is known.
 | D3  | **TLS in the client: rustls, ONE crate (`frontend/mail-tls`), compiled to WASM and run by the page on EVERY platform**, the Tauri apps included: their native side carries ciphertext bytes only. **Deviation from the first design ("natively in Tauri"), decided 2026-11-27**: one TLS code path means the same bytes, the same certificate judgement and the same typed errors everywhere; the crate still builds natively, as a library, for its tests. TLS 1.3 only, the ring provider, Mozilla's roots compiled in | production-grade TLS; the prototype's `subtls` is "not ready for production" in its own words |
 | D4  | **Two transports, one client**: web = a WebSocket to a blind relay in `chat-gateway`; apps and desktop = a native TCP socket opened by Tauri. The TLS bytes are the same | the relay never terminates TLS, and the apps put no load on our server |
 | D5  | **The relay, as built**: exactly ONE destination (`MAIL_RELAY_UPSTREAM`, one `host:port`; anything else stops the gateway at boot); signed-in ELIGIBLE accounts only (D1, asked of core-service per connection); the `/api/ws` origin and token checks; **per account** at most 4 connections held, 20 NEW connections per rolling minute and 512 MiB over a rolling hour, both ways and all its connections together; 400 connections in all; 256 MiB per connection; nginx's 10 opens per second per address in front; an idle close at 90 s, below every hop. An ACCOUNT is refused after the upgrade with a typed close code (4005 not eligible, 4006 a cap, 4007 eligibility unknown), because a browser cannot read the status of a refused upgrade. One line per connection end, naming the account by the first 8 characters of its id, with byte and TLS record counts, never content. **Deviations, decided**: the per-user byte cap became a per-CONNECTION cap plus a per-account budget over a window (lead, 2026-11-28: a per-connection cap alone let an account reopen and pull without end through the one egress address), the rate per account was added for the same address, and the refusals became close codes (lead, 2026-11-28) ([the relay](mail-client-transport.md#the-relay)) | a destructive or open proxy needs an allowlist, never a denylist; ONE egress address carries every student towards RENATER |
-| D6  | **"Retenir le mot de passe" seals the PASSWORD on the device**, on every platform and with no warning (owner, 2026-11-27 *"Partout, sans rien dire"*, confirmed 2026-11-28). On the phones it goes into the native vault (Keystore on Android, Keychain on iOS); on the web and the desktop it is sealed with `sealBytes` under the Canari device key (PIN-derived). The Zimbra token (about 48 h, measured) lives in memory and is re-obtained from the sealed password when it lapses. Unticked: the token lives in memory only, and the password is asked again | owner, 2026-11-28 ([below](#d6---the-remembered-password-owner-2026-11-28)): the token alone would ask the password every two days and leave no background path |
+| D6  | **"Retenir le mot de passe" seals the PASSWORD on the device**, on every platform and with no warning (owner, 2026-11-27 *"Partout, sans rien dire"*, confirmed 2026-11-28). On EVERY platform it is sealed with `sealBytes` (AES-256-GCM) under the Canari device key, and the ciphertext is kept in `localStorage`; what differs is the key: on the phones a random key that only the hardware keystore holds (Keystore on Android, Keychain on iOS), on the web and the desktop the key derived from the Canari PIN. The Zimbra token (about 48 h, measured) lives in memory and is re-obtained from the sealed password when it lapses. Unticked: the token lives in memory only, and the password is asked again | owner, 2026-11-28 ([below](#d6---the-remembered-password-owner-2026-11-28)): the token alone would ask the password every two days and leave no background path |
 | D7  | Errors are TYPED where they are thrown, from the Zimbra fault code: bad password, account closed or inactive, transport, server fault; the relay's refusals from its close code (D5) | never branch on a message |
 | D8  | An account closed (D7) erases the mail store and the sealed password on the device, and says why, using an allowlist of what it may delete | staff and students leave the school; nothing is kept on our side anyway |
 | D9  | HTML mail is shown in a sandboxed frame (no scripts, no remote loads). Remote images are blocked until the reader allows them for that message | principle 3; Zimbra's defanging is a first layer only |
@@ -73,12 +74,13 @@ end every BACKGROUND path, which must sign in again with nobody at the screen: l
 lot 5's iOS notification service extension and Android's `checkOnce`.
 
 **The trade-off, against principle 1.** Principle 1 keeps the password away from every Canari
-SERVER, and D6 does not move it there: it is sealed on the device only, in the phone's hardware
-vault or under the device key. What the owner accepts is the residual risk stated as a fact in the
-charter paragraph above - on the web our server serves the code that handles the password, and a
-weak PIN leaves the sealed value open to an offline guess on the web and the desktop - in exchange
-for a mailbox that stays signed in and can notify. Reversible: a device forgets the password when
-"Retenir" is unticked, at sign-out, and when Partage refuses it.
+SERVER, and D6 does not move it there: it is sealed on the device only, under the device key (held
+by the phone's hardware keystore, or derived from the PIN on the web and the desktop). What the owner
+accepts is the residual risk stated as a fact in the charter paragraph above - on the web our server
+serves the code that handles the password, and a weak PIN leaves the sealed value open to an offline
+guess on the web and the desktop - in exchange for a mailbox that stays signed in and can notify.
+Reversible: a device forgets the password when "Retenir" is unticked, at the mail sign-out AND at the
+Canari sign-out (lot 2), and when Partage refuses it.
 
 ## The lead's decisions of the review (lead, 2026-11-28)
 
@@ -102,7 +104,7 @@ reversible, written here). The review's finding is in brackets.
 - **D2 is re-measured on the migration target host [F0-4]**: an open item of the precondition entry.
 - **The MiConnect terms version moves [F1-2]**: the school address to Canari is a NEW PURPOSE, a
   material change, so `acceptedVersion` and the version literal of `45-consent.yaml` move together
-  (2026-11-28) and every account is asked once more.
+  (2026-11-29, the merge day) and every account is asked once more.
 - **The idle close at 90 s [F1-4]**: clearly below the Cloudflare edge's 100 s and nginx's 120 s,
   both held by `mail-relay-route.test.mjs`.
 - **The refusals are close codes [F1-5]**: 4005, 4006, 4007, read by `relayTransport.ts` as a type
