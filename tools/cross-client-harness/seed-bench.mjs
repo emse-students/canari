@@ -10,7 +10,7 @@
  *
  * IDEMPOTENT, BECAUSE EVERY COUNT IS A TARGET. Each part reads the TABLE first and creates only the
  * difference, so a second run is reads alone. Everything it makes carries `[bench-seed]` (posts,
- * events) or lives in containers it owns (the `banc-essai` association, the `banc-defilement` salon),
+ * events) or lives in containers it owns (the "Banc d'essai" association, the `banc-defilement` salon),
  * which is what a reader of the estate - or a later sweep - can tell it by.
  *
  * THROUGH THE PRODUCT, NEVER THE DATABASE. Posts, the video's encrypted upload and the events go
@@ -35,7 +35,18 @@ import { OWNER_NAME, PEER_NAME, PORTS, VENUE } from './names.mjs';
 import { parseSeedArgs } from './seedargs.mjs';
 
 const MARK = '[bench-seed]';
-const ASSOCIATION = { name: "Banc d'essai", slug: 'banc-essai' };
+const ASSOCIATION = { name: "Banc d'essai" };
+/**
+ * The bench association's id, or '' when none exists. Found by NAME: the server derives the slug from
+ * the name (`banc-d-essai`, `-2`, ...) and ignores one sent, and a row created before that is still
+ * named the same under its old slug. The shortest slug wins, so the first one made is the one used.
+ */
+function benchAssociationId() {
+  const name = ASSOCIATION.name.replace(/'/g, "''");
+  return psql(
+    `SELECT id FROM associations WHERE name = '${name}' ORDER BY length(slug), slug LIMIT 1`
+  ).trim();
+}
 const SALON = 'banc-defilement';
 const VIDEO = join(import.meta.dirname, 'fixtures', 'bench-video.mp4');
 
@@ -177,7 +188,7 @@ await part('video', async () => {
 });
 
 await part('events', async () => {
-  let assoc = psql(`SELECT id FROM associations WHERE slug = '${ASSOCIATION.slug}'`).trim();
+  let assoc = benchAssociationId();
   const upcoming = assoc
     ? count(
         `SELECT count(*) FROM association_calendar_events WHERE "associationId" = '${assoc}' AND title LIKE '${MARK}%' AND status = 'validated' AND "startsAt" > now()`
@@ -190,7 +201,7 @@ await part('events', async () => {
   const made = await inPage(
     await W2(),
     `var id = ARGS.assoc;
-     if (!id) id = (await api('POST', '/api/associations', { name: ARGS.name, slug: ARGS.slug,
+     if (!id) id = (await api('POST', '/api/associations', { name: ARGS.name,
        description: 'Association du banc de test local. ' + ARGS.mark })).id;
      var day = 24 * 3600 * 1000, made = 0;
      for (var i = 0; i < ARGS.owed; i++) {
@@ -211,13 +222,12 @@ await part('events', async () => {
     {
       assoc: assoc || null,
       name: ASSOCIATION.name,
-      slug: ASSOCIATION.slug,
       owed,
       upcoming,
       mark: MARK,
     }
   );
-  assoc = psql(`SELECT id FROM associations WHERE slug = '${ASSOCIATION.slug}'`).trim();
+  assoc = benchAssociationId();
   return `association ${assoc.slice(0, 8)}, ${upcoming} upcoming held, ${made} created and validated`;
 });
 

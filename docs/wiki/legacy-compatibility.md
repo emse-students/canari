@@ -631,7 +631,7 @@ absent from production for a week. Then make `announcedFields` required on the m
 `assertJoinAnnounced`, the branch above, `predatesAnonymousCursusJoin`, the constant, their tests and this
 entry.
 
-### Removal once `minClientVersion` passes `1.8.4` - the client still declaring `admin-queues-1` (2026-11-29)
+### Removal once both estates serve 1.8.4 - the client still declaring `admin-queues-1` (2026-11-29)
 
 **Site:** `ADMIN_QUEUES_CAPABILITY` and its place in `SOCKET_CAPABILITIES`
 (`frontend/src/lib/mls-client/frameDelivery.ts`), pinned by `frameDelivery.socketUrl.test.ts`.
@@ -641,8 +641,9 @@ or a store build live before the production deploy carrying the removal, still f
 without the declaration an admin would lose the live badge refresh (the next refetch still corrects the
 counts).
 **The cost while it stands:** one constant and 15 bytes of `caps=` on every socket.
-**Removal condition:** `minClientVersion` on both estates passes `1.8.4` (so no server older than the
-removal can meet a client that does not declare it). Then delete the constant, its list entry and the
+**Removal condition:** both estates serve the release carrying the gate removal (`1.8.4`), and no
+rollback can go below it (so no server older than the removal can meet a client that does not declare
+it). Then delete the constant, its list entry and the
 test's expectation.
 
 ### Removal with step 3 of sealed names, behind the floor - a group invite link with no name in its fragment (2026-11-21)
