@@ -12,8 +12,12 @@ import fr.emse.canari.mail.NativeMailFault
 import fr.emse.canari.mail.NativeMailUnreadable
 import fr.emse.canari.mail.NativeNoticeTexts
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.armMailOp
 import fr.emse.canari.mail.authTokenOf
+import fr.emse.canari.mail.claimMailOp
 import fr.emse.canari.mail.faultCodeOf
+import fr.emse.canari.mail.forgetMailOp
+import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.mail.inboxPageOf
 import fr.emse.canari.mail.nativeAuthRequest
 import fr.emse.canari.mail.nativeBaselineOf
@@ -40,6 +44,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -257,4 +262,68 @@ class NativeMailWatchTest {
         assertNull(nativeVaultRecordOf("{}".toByteArray()))
         assertNull(nativeVaultRecordOf("x".toByteArray()))
     }
+
+    @Test
+    fun `a mail watch op that throws reaches its failure handler, never the thread`() {
+        // An exception uncaught on any Android thread kills the whole app process (salvaged review of lot 5).
+        val failures = mutableListOf<String>()
+        guardedMailOp({ failures.add(it.javaClass.simpleName) }) { throw IllegalStateException("x") }.run()
+        guardedMailOp({ failures.add(it.javaClass.simpleName) }) { throw StackOverflowError() }.run()
+        var ran = false
+        guardedMailOp({ failures.add("unexpected") }) { ran = true }.run()
+        assertEquals(listOf("IllegalStateException", "StackOverflowError"), failures)
+        assertTrue(ran)
+    }
+
+    @Test
+    fun `an OutOfMemoryError is rethrown, and an interrupt is put back`() {
+        val failures = mutableListOf<String>()
+        assertThrows(OutOfMemoryError::class.java) {
+            guardedMailOp({ failures.add("swallowed") }) { throw OutOfMemoryError() }.run()
+        }
+        assertTrue(failures.isEmpty())
+        guardedMailOp({ failures.add(it.javaClass.simpleName) }) { throw InterruptedException() }.run()
+        assertTrue(Thread.interrupted()) // read AND cleared: the flag was put back for the thread
+        assertEquals(listOf("InterruptedException"), failures)
+    }
+
+    @Test
+    fun `a claim answers handed, and a claim that throws answers claim-failed with the hold let go`() {
+        val replies = mutableListOf<Pair<String, String>>()
+        var holds = false
+        claimMailOp("claim-1", { holds = it }, { assertTrue(holds) }, { k, c -> replies.add(k to c) }, {}).run()
+        assertEquals(listOf("handed" to "claim-1"), replies)
+        assertTrue(holds)
+
+        replies.clear()
+        holds = false
+        val threw = mutableListOf<Throwable>()
+        claimMailOp("claim-2", { holds = it }, { throw IllegalStateException("join") }, { k, c -> replies.add(k to c) }, { threw.add(it) }).run()
+        assertEquals(listOf("claim-failed" to "claim-2"), replies)
+        assertFalse(holds)
+        assertEquals(1, threw.size)
+    }
+
+    @Test
+    fun `an arm answers ok or failed, and an arm that throws answers failed`() {
+        val replies = mutableListOf<Pair<String, String>>()
+        armMailOp({ true }, { k, c -> replies.add(k to c) }, {}).run()
+        armMailOp({ false }, { k, c -> replies.add(k to c) }, {}).run()
+        val threw = mutableListOf<Throwable>()
+        armMailOp({ throw IllegalStateException("keystore") }, { k, c -> replies.add(k to c) }, { threw.add(it) }).run()
+        assertEquals(listOf("armed" to "ok", "armed" to "failed", "armed" to "failed"), replies)
+        assertEquals(1, threw.size)
+    }
+
+    @Test
+    fun `a forget that throws still tells the service, and one that returns leaves it to its body`() {
+        var told = 0
+        forgetMailOp({}, { told++ }, {}).run()
+        assertEquals(0, told)
+        val threw = mutableListOf<Throwable>()
+        forgetMailOp({ throw IllegalStateException("erase") }, { told++ }, { threw.add(it) }).run()
+        assertEquals(1, told)
+        assertEquals(1, threw.size)
+    }
+
 }

@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Log
 import fr.emse.canari.mail.NativeVaultOrder
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.mail.nativeCopyFileUserOf
 import fr.emse.canari.mail.nativeVaultAad
 import fr.emse.canari.mail.nativeVaultFileName
@@ -15,7 +16,7 @@ import fr.emse.canari.mail.nativeVaultUserOf
 import java.io.File
 import java.io.IOException
 import java.security.KeyStore
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -64,8 +65,17 @@ object MailWatchVault {
 
     private fun dir(context: Context): File = File(MlsContextLoader.tauriDataDir(context), DIR)
 
-    /** The ONE thread arms, forgets, claims and releases run on, in the order they arrived. */
-    val ops: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "canari-mail-vault") }
+    private val opsThread = Executors.newSingleThreadExecutor { Thread(it, "canari-mail-vault") }
+
+    /**
+     * The ONE thread arms, forgets, claims and releases run on, in the order they arrived. Each op runs
+     * guarded ([guardedMailOp]): one that throws is logged at error and the process lives on. An op
+     * the page waits on answers it from its own guard first ([fr.emse.canari.mail.claimMailOp],
+     * [fr.emse.canari.mail.armMailOp], [fr.emse.canari.mail.forgetMailOp]); this one is the floor.
+     */
+    val ops: Executor = Executor { op ->
+        opsThread.execute(guardedMailOp(NativeMailWatcher.threw("an ops body")) { op.run() })
+    }
 
     /** The order of the copy's writes; every file write and erase runs inside it. */
     val order = NativeVaultOrder()
