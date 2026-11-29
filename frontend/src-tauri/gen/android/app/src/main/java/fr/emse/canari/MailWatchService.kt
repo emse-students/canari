@@ -42,7 +42,7 @@ import fr.emse.canari.mail.decideMailWatch
  * service keeps the foreground and runs [NativeMailWatcher] ([MailWatchMode.NATIVE]). It is RESUMED
  * by [CanariBootReceiver] at boot (after the first unlock: `BOOT_COMPLETED` only, never
  * `LOCKED_BOOT_COMPLETED` - the sealed copy is in credential-encrypted storage) and after an update,
- * and the system restarts it after killing the process (`START_STICKY` while native; a restart's null
+ * and the system restarts it after killing the process (`START_STICKY` whenever a copy is armed; a restart's null
  * intent is a [MailWatchCommand.Resume]). The page takes the watch back the moment its own watcher
  * runs (the bridge's `claim`, then `start`). [decideMailWatch] is the whole table.
  */
@@ -170,7 +170,7 @@ class MailWatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // A NULL intent is the system restarting this service after it killed the process: only a
-        // START_STICKY return asks for that, and only a native run returns it.
+        // START_STICKY return asks for that, returned whenever a copy is armed.
         val command = if (intent == null) MailWatchCommand.Resume(resumeSpec(this)) else commandFrom(intent)
         if (command == null) {
             Log.e(TAG, "unreadable command (action=${intent?.action}) - ignored")
