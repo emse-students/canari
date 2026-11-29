@@ -212,6 +212,8 @@
   import { forgetSeedsHandedToLeader, seedRepairExecutors } from '$lib/utils/graine/repair';
   import { onLeaderTabChanged } from '$lib/mls-client/tabLeader';
   import { flushActiveMlsStateEncrypted } from '$lib/mls-client/mlsStatePersisterRegistry';
+  import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
+  import { Log } from '$lib/utils/Log';
   import { insertMessageOrdered } from '$lib/utils/chat/messageOrder';
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
@@ -2172,6 +2174,19 @@
         // state already behind and re-issues generations this device has spent, which the peer
         // refuses as `SecretReuseError`. The guard would expire on its own after ~30s, so nothing
         // here is load-bearing on a clock: it only makes the handoff immediate AND ordered.
+        //
+        // A TAB THAT DOES NOT OWN THE MLS STATE HAS NOTHING TO CHECKPOINT (a follower, or a leader
+        // promoted in place whose reload is owed): `persistCheckpoint` refuses it on that same fact,
+        // so asking would only learn by failing what `refusesCommitsHere` already says. Only the
+        // release is owed (owner web log `1.8.3`, 2026-11-28: three E lines from a follower tab).
+        if (refusesCommitsHere()) {
+          Log.d(
+            'MLS',
+            'checkpoint before backgrounding skipped: this tab does not own the MLS state'
+          );
+          invokeNative('pause_mls_foreground');
+          return;
+        }
         void flushActiveMlsStateEncrypted()
           .catch((e) => {
             // Loud, and the release still happens: holding the guard on a failed flush would

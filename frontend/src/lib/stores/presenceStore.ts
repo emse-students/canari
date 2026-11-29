@@ -57,8 +57,10 @@ export function onPeersCameOnline(fn: (userIds: string[]) => void): () => void {
  * value up to one poll stale, contradicting the caller's own fresher read - must be seen offline
  * first, so a stale `true` can never fire a retry that finds them offline again and re-registers.
  *
- * Starts polling them, and never stops: the watchlist is shared with the UI and not reference
- * counted, so unwatching here could silence a presence dot a component still shows.
+ * Polls them while it waits, through a HOLD of its own on the shared watchlist, released when it
+ * fires or is cancelled. The watchlist is reference counted ({@link unwatchUsers}), so a dot a
+ * component still shows keeps its own hold. It used to start polling and never stop (review of
+ * #4223): each armed wait left a permanent 10 s poll behind, and it outlived an account switch.
  */
 export function whenAnyComesOnline(userIds: string[], fn: (userIds: string[]) => void): () => void {
   const ids = [...new Set(userIds.filter(Boolean))];
@@ -68,8 +70,10 @@ export function whenAnyComesOnline(userIds: string[], fn: (userIds: string[]) =>
   let done = false;
   let unsubscribe: (() => void) | null = null;
   const detach = () => {
+    if (done) return;
     done = true;
     unsubscribe?.();
+    unwatchUsers(ids);
   };
   unsubscribe = presenceMap.subscribe((map) => {
     if (done) return;

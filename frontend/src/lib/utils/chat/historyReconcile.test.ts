@@ -18,8 +18,10 @@ import {
   escalateReconciliation,
   reconcileAllGroups,
   retryDeferredReconciliations,
+  setPeerWaitArmer,
+  noteOwnDeviceLive,
+  groupsWaitingForAMember,
   deferredReconciliations,
-  groupsAwaitingAPeer,
   forgetGroupReconciliation,
   noteCoverageShortfall,
   noteCannotRepair,
@@ -265,16 +267,16 @@ describe('reconcileGroup', () => {
     expect(deferredGroups()).toEqual([]);
   });
 
-  it('counts only the groups a returning PEER can lift (the presence edge asks this first)', async () => {
-    expect(groupsAwaitingAPeer()).toBe(0);
-
+  it('records which deferrals a returning PEER can lift, and which only a sender can', async () => {
     setHistoryProbeSender(null);
     await reconcileGroup(service(), GROUP, log);
-    expect(groupsAwaitingAPeer()).toBe(0); // waiting for a sender, which presence cannot install
-
     setHistoryProbeSender(probe);
     await reconcileGroup(service({ noPeerOnline: true }), 'other-group', log);
-    expect(groupsAwaitingAPeer()).toBe(1);
+
+    expect(deferredReconciliations()).toEqual([
+      [GROUP, 'no-probe-sender'], // waiting for a sender, which presence cannot install
+      ['other-group', 'no-peer-online'],
+    ]);
   });
 
   it('stays deferred while the sender is still missing, so a later edge still finds it', async () => {
@@ -832,6 +834,134 @@ describe('retryDeferredReconciliations', () => {
 
     expect(mls.sendHistoryRequest).not.toHaveBeenCalled();
     expect(deferredGroups()).toEqual([]);
+  });
+});
+
+/**
+ * A GROUP WAITING FOR A PEER WAITS ON ITS OWN TREE (owner web log `1.8.3`, 2026-11-27/28): the
+ * session's presence edge retried every waiting group for whoever it watched - 57 edges, 114 `no
+ * member online` - and woke nothing for a member nobody watched. Each group now arms one wait, over
+ * its own members, and a live frame of our own other device wakes it too.
+ */
+describe('the wait for a member of the group', () => {
+  afterEach(() => setPeerWaitArmer(null));
+
+  /** An armer whose waits are fired by hand, recording what each was armed over. */
+  function manualArmer(ownDevices: string[] = []) {
+    const armed = new Map<string, () => void>();
+    const cancels = new Map<string, Mock>();
+    const armer = vi.fn(async (groupId: string, retry: () => void) => {
+      armed.set(groupId, retry);
+      const cancel = vi.fn();
+      cancels.set(groupId, cancel);
+      return { cancel, ownDevices: new Set(ownDevices) };
+    });
+    setPeerWaitArmer(armer);
+    return { armer, fire: (groupId: string) => armed.get(groupId)?.(), cancels };
+  }
+
+  it('arms ONE wait per group, however many times it is deferred', async () => {
+    const { armer } = manualArmer();
+    await reconcileGroup(service({ noPeerOnline: true }), GROUP, log);
+    await reconcileGroup(service({ noPeerOnline: true }), GROUP, log);
+    await flushMacrotask();
+
+    expect(armer).toHaveBeenCalledTimes(1);
+    expect(groupsWaitingForAMember()).toEqual([GROUP]);
+  });
+
+  it('asks exactly that group again when one of its members comes back', async () => {
+    const { fire } = manualArmer();
+    const mls = service({ noPeerOnline: true });
+    await reconcileGroup(mls, GROUP, log);
+    await reconcileGroup(mls, OTHER, log);
+    await flushMacrotask();
+    probe.mockClear();
+    mls.sendHistoryRequest.mockResolvedValue({}); // the member is back: the server elects it
+
+    fire(GROUP);
+    await flushMacrotask();
+
+    expect(probe.mock.calls.map(([g]) => g)).toEqual([GROUP]);
+    expect(deferredGroups()).toEqual([OTHER]);
+  });
+
+  it('is woken by a live frame of our own other device on the tree, never by another device', async () => {
+    manualArmer(['me:phone']);
+    const mls = service({ noPeerOnline: true });
+    await reconcileGroup(mls, GROUP, log);
+    await flushMacrotask();
+    probe.mockClear();
+    mls.sendHistoryRequest.mockResolvedValue({});
+
+    noteOwnDeviceLive('me:laptop');
+    await flushMacrotask();
+    expect(probe).not.toHaveBeenCalled();
+
+    noteOwnDeviceLive('me:phone');
+    await flushMacrotask();
+    expect(probe.mock.calls.map(([g]) => g)).toEqual([GROUP]);
+  });
+
+  it('keeps the group deferred when its wait cannot be armed (a failed tree read)', async () => {
+    setPeerWaitArmer(vi.fn().mockRejectedValue(new Error('engine busy')));
+    await reconcileGroup(service({ noPeerOnline: true }), GROUP, log);
+    await flushMacrotask();
+
+    expect(deferredGroups()).toEqual([GROUP]);
+    expect(groupsWaitingForAMember()).toEqual([]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('could not be armed'));
+  });
+
+  it('cancels the wait of a group that is forgotten', async () => {
+    const { cancels } = manualArmer();
+    await reconcileGroup(service({ noPeerOnline: true }), GROUP, log);
+    await flushMacrotask();
+
+    forgetGroupReconciliation(GROUP);
+
+    expect(cancels.get(GROUP)).toHaveBeenCalled();
+    expect(groupsWaitingForAMember()).toEqual([]);
+  });
+
+  it('cancels every wait on teardown, which releases its presence hold', async () => {
+    const { cancels } = manualArmer();
+    const mls = service({ noPeerOnline: true });
+    await reconcileGroup(mls, GROUP, log);
+    await reconcileGroup(mls, OTHER, log);
+    await flushMacrotask();
+
+    setPeerWaitArmer(null);
+
+    expect(cancels.get(GROUP)).toHaveBeenCalledOnce();
+    expect(cancels.get(OTHER)).toHaveBeenCalledOnce();
+    expect(groupsWaitingForAMember()).toEqual([]);
+  });
+
+  it('cancels a wait armed across a teardown, and keeps the one the next session armed', async () => {
+    // The first session's armer is still reading the tree when the session ends and a new one
+    // defers the group again: the late resolve must not take the new session's slot.
+    let resolveFirst!: (wait: { cancel: () => void; ownDevices: Set<string> }) => void;
+    setPeerWaitArmer(() => new Promise((resolve) => (resolveFirst = resolve)));
+    await reconcileGroup(service({ noPeerOnline: true }), GROUP, log);
+    setPeerWaitArmer(null);
+    const { fire, cancels } = manualArmer();
+    const mls = service({ noPeerOnline: true });
+    await reconcileGroup(mls, GROUP, log);
+    await flushMacrotask();
+
+    const lateCancel = vi.fn();
+    resolveFirst({ cancel: lateCancel, ownDevices: new Set() });
+    await flushMacrotask();
+
+    expect(lateCancel).toHaveBeenCalledOnce();
+    expect(cancels.get(GROUP)).not.toHaveBeenCalled();
+    expect(groupsWaitingForAMember()).toEqual([GROUP]);
+    probe.mockClear();
+    mls.sendHistoryRequest.mockResolvedValue({});
+    fire(GROUP);
+    await flushMacrotask();
+    expect(probe.mock.calls.map(([g]) => g)).toEqual([GROUP]);
   });
 });
 
