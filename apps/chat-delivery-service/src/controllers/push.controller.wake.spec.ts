@@ -57,7 +57,10 @@ describe('PushController - the wake-up push', () => {
     manager: {
       tag: 'the chat-delivery manager',
       transaction: jest.fn((work: (m: unknown) => Promise<unknown>) =>
-        work({ getRepository: () => pushTokenRepo })
+        work({
+          getRepository: () => pushTokenRepo,
+          query: (...a: unknown[]) => (pushTokenRepo.manager.query as jest.Mock)(...a),
+        })
       ),
       /** The `lastPushFetchedAt` stamp (migration 054); answered empty unless a test says otherwise. */
       query: jest.fn().mockResolvedValue([]),

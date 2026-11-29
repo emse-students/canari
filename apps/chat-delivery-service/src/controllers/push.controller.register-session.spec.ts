@@ -30,7 +30,10 @@ describe('PushController - POST mls/push/register binds the registration to its 
     manager: {
       query: jest.fn().mockResolvedValue([{ n: 0 }]),
       transaction: jest.fn((work: (m: unknown) => Promise<unknown>) =>
-        work({ getRepository: () => pushTokenRepo })
+        work({
+          getRepository: () => pushTokenRepo,
+          query: (...a: unknown[]) => (pushTokenRepo.manager.query as jest.Mock)(...a),
+        })
       ),
     },
   };
@@ -166,6 +169,22 @@ describe('PushController - POST mls/push/register binds the registration to its 
         ['"userId" <> :userId', { userId: 'user-B' }],
         ['"voipToken" = :voipToken', { voipToken: 'voip-V' }],
       ]);
+    });
+
+    it('locks every row it may touch, in id order, BEFORE it writes (no register/refresh deadlock)', async () => {
+      const order: string[] = [];
+      pushTokenRepo.manager.query.mockImplementation((sql: string) => {
+        if (/FOR UPDATE/.test(sql)) {
+          order.push(sql.includes('ORDER BY id FOR UPDATE') ? 'lock' : '?');
+        }
+        return Promise.resolve([{ n: 0 }]);
+      });
+      pushTokenRepo.upsert.mockImplementationOnce(() => {
+        order.push('write');
+        return Promise.resolve(undefined);
+      });
+      await controller.registerPushToken(body, 'user-B', SID);
+      expect(order).toEqual(['lock', 'write']);
     });
 
     it('matches on the token alone when the registration carries no VoIP token', async () => {

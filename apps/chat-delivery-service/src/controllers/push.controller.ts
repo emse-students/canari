@@ -155,19 +155,48 @@ const QUEUED_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 type AvatarPushOutcome = 'served' | 'absent' | 'unavailable' | 'unreachable' | 'rejected';
 
 /**
- * ONE DESTINATION, ONE OWNER: deletes the rows of every OTHER account naming the FCM/APNs `token` or
- * the PushKit `voipToken` that `userId`'s device now holds (they name one install). Runs in the
- * caller's transaction; the caller's own account is never reached, so its other devices stay. Answers
- * the (userId, deviceId) of each deleted row. Served by migration 059's indexes.
+ * ONE DESTINATION, ONE OWNER: runs `write` (the caller's own row: an upsert or an update) and removes
+ * the rows of every OTHER account naming the FCM/APNs `token` or the PushKit `voipToken` that
+ * `userId`'s device now holds (they name one install). Runs in the caller's transaction; the caller's
+ * own account is never evicted, so its other devices stay. Answers the (userId, deviceId) of each
+ * removed row. Served by migration 059's indexes.
+ *
+ * NO DEADLOCK BETWEEN TWO OF THEM: a register and a refresh-token on the same install, for two
+ * accounts, each wrote its own row and then removed the other's - each holding the lock the other
+ * wanted. So EVERY row the transaction is about to touch (its own, and every row it may evict) is
+ * locked FIRST, in `id` order, in one statement; two such transactions then queue behind one another
+ * instead of crossing. A row inserted after that statement is the caller's own, which only the
+ * unique (userId, deviceId) index can contest, and that contest is the same row, not a cycle.
  */
-async function evictOtherOwners(
+async function claimDestination(
   manager: EntityManager,
   userId: string,
-  held: { token?: string; voipToken?: string | null }
+  deviceId: string,
+  held: { token?: string; voipToken?: string | null },
+  write: () => Promise<unknown>
 ): Promise<Array<{ userId: string; deviceId: string }>> {
   const token = held.token;
   const voipToken = typeof held.voipToken === 'string' ? held.voipToken : undefined;
-  if (!token && !voipToken) return [];
+  const others: string[] = [];
+  const params: unknown[] = [userId, deviceId];
+  if (token) {
+    params.push(token);
+    others.push(`token = $${params.length}`);
+  }
+  if (voipToken) {
+    params.push(voipToken);
+    others.push(`"voipToken" = $${params.length}`);
+  }
+  await manager.query(
+    `SELECT id FROM push_token
+      WHERE ("userId" = $1 AND "deviceId" = $2)${
+        others.length ? ` OR ("userId" <> $1 AND (${others.join(' OR ')}))` : ''
+      }
+      ORDER BY id FOR UPDATE`,
+    params
+  );
+  await write();
+  if (!others.length) return [];
   const qb = manager
     .getRepository(PushToken)
     .createQueryBuilder()
@@ -488,26 +517,26 @@ export class PushController {
     // its row. Left, the next call for that account rang on THIS account's screen (the ids alone say
     // who is being called: principle 1). The eviction is of other USERS' rows only; this user's other
     // devices are never reached.
-    const evicted = await this.pushTokenRepo.manager.transaction(async (manager) => {
-      const rows = manager.getRepository(PushToken);
-      await rows.upsert(
-        {
-          userId,
-          deviceId,
-          token,
-          platform,
-          pushSecret,
-          sessionId,
-          wakeCapable,
-          wakeVersion,
-          groupCallVersion,
-          ...(voipToken !== undefined ? { voipToken } : {}),
-          ...(locale ? { locale } : {}),
-        },
-        { conflictPaths: ['userId', 'deviceId'] }
-      );
-      return evictOtherOwners(manager, userId, { token, voipToken });
-    });
+    const evicted = await this.pushTokenRepo.manager.transaction((manager) =>
+      claimDestination(manager, userId, deviceId, { token, voipToken }, () =>
+        manager.getRepository(PushToken).upsert(
+          {
+            userId,
+            deviceId,
+            token,
+            platform,
+            pushSecret,
+            sessionId,
+            wakeCapable,
+            wakeVersion,
+            groupCallVersion,
+            ...(voipToken !== undefined ? { voipToken } : {}),
+            ...(locale ? { locale } : {}),
+          },
+          { conflictPaths: ['userId', 'deviceId'] }
+        )
+      )
+    );
     await this.afterEviction(userId, deviceId, evicted);
     this.logger.log(
       `[PUSH_REGISTER] user=${userId} device=${deviceId} platform=${platform} ` +
@@ -896,7 +925,7 @@ export class PushController {
   }
 
   /**
-   * What follows an eviction (`evictOtherOwners`): one WARN per row, naming it, and the evicted
+   * What follows an eviction (`claimDestination`): one WARN per row, naming it, and the evicted
    * device's push envelopes swept - a row deleted without its envelopes would leave woken-for
    * messages that no registration will ever collect (`utils/push-envelope.ts`). A sweep failure costs
    * storage, never the registration that evicted.
@@ -973,10 +1002,11 @@ export class PushController {
     }
     // THE SAME ONE-OWNER RULE as a registration: the rotated token (or the VoIP token the native
     // registry just delivered) is this install's now, whoever else's row still names it.
-    const evicted = await this.pushTokenRepo.manager.transaction(async (manager) => {
-      await manager.getRepository(PushToken).update({ userId, deviceId }, update);
-      return evictOtherOwners(manager, userId, update);
-    });
+    const evicted = await this.pushTokenRepo.manager.transaction((manager) =>
+      claimDestination(manager, userId, deviceId, update, () =>
+        manager.getRepository(PushToken).update({ userId, deviceId }, update)
+      )
+    );
     await this.afterEviction(userId, deviceId, evicted);
     this.logger.log(
       `[PUSH_REFRESH] user=${userId} device=${deviceId} fcm=${!!update.token} voip=${!!update.voipToken}`
