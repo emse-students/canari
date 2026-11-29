@@ -72,6 +72,7 @@ import {
   PENDING_HOLD_CUTOFF_SQL,
   PAYMENT_REQUEST_LIFETIME_SECONDS,
   PREVIOUS_PAYMENT_OPEN,
+  PREVIOUS_PAYMENT_UNVERIFIED,
   ALREADY_ANSWERED,
   answerHoldingWhere,
   pickShownAnswer,
@@ -3335,19 +3336,12 @@ export class FormsService {
     // AN OLDER ROW OF THIS PERSON THAT MAY HOLD AN UNNAMED REQUEST (past its hold, naming none, an
     // order_ref recorded before its call - a failed or crashed issue): READ at Lydia before this
     // submit opens a second payment for the same person. Found paid it is recorded and this is
-    // answered `alreadyPaid`; open or unreadable, `PREVIOUS_PAYMENT_OPEN`; free, the submit goes on.
+    // answered `alreadyPaid`; open or unreadable, `PREVIOUS_PAYMENT_UNVERIFIED`; free, the order_ref is
+    // dropped and the submit goes on.
     // Deterministic from the rows, never from a callback that may have been lost.
     if (reuses && input.userId) {
-      const older = await this.unnamedOlderRowOf(id, input.userId, previous?.id);
-      if (older) {
-        if (
-          (await this.settleIssueUnknown(older.row, older.orderRef, older.account, {
-            withinHold: false,
-          })) === 'paid'
-        ) {
-          return { submissionId: older.row.id, alreadyPaid: true };
-        }
-      }
+      const paidId = await this.settleOlderUnnamedRows(id, input.userId, previous?.id);
+      if (paidId) return { submissionId: paidId, alreadyPaid: true };
     }
     // ONE ANSWER PER PERSON, checked FIRST, before any side effect: an answer that already counts
     // refuses here, before the settle below cancels anything at Lydia. Repeated under the lock.
@@ -5316,16 +5310,19 @@ export class FormsService {
   }
 
   /**
-   * The person's OLDER row on a form that names no request but holds an order_ref (`intend`) - the
-   * one a fresh submit must read at Lydia before opening another payment - or null. Only the rows
-   * `pending` (past its hold, as the live one is the caller's `exceptId`), `expired` or `cancelled`
-   * of an online answer; the Business it was sent to rides with it. Rows are few per person.
+   * Reads EVERY older row of the person on a form that names no request but holds an order_ref
+   * (`intend`) - `pending` past its hold (the live one is the caller's `exceptId`), `expired` or
+   * `cancelled` - before a fresh submit opens another payment. All are read, so one cannot hide
+   * another: a payment found made is recorded (the id of the first is answered `alreadyPaid`), a row
+   * still open or unreadable refuses the submit, and a row read `free` (dead, never payable again)
+   * has its order_ref and Business dropped, so it stops being a candidate and is not read again by
+   * every later submit. Answers the id of the paid row, or null when the submit may proceed.
    */
-  private async unnamedOlderRowOf(
+  private async settleOlderUnnamedRows(
     formId: string,
     userId: string,
     exceptId: string | undefined
-  ): Promise<{ row: Submission; orderRef: string; account: string } | null> {
+  ): Promise<string | null> {
     const rows = await this.submissionRepo.find({
       where: {
         formId,
@@ -5344,18 +5341,71 @@ export class FormsService {
         lydiaVendorToken: true,
       },
     });
-    const held = rows.find(
+    const held = rows.filter(
       (r) =>
         r.id !== exceptId &&
         !!r.lydiaOrderRef &&
         !!r.lydiaVendorToken &&
         ['pending', 'expired', 'cancelled'].includes(r.paymentStatus)
     );
-    if (!held) return null;
-    this.logger.debug(
-      `[Forms] submit: an older answer ${held.id} may hold an unnamed request - read at Lydia first`
+    let paidId: string | null = null;
+    let blocked: { row: Submission; reason: string } | null = null;
+    for (const row of held) {
+      this.logger.debug(
+        `[Forms] submit: an older answer ${row.id} may hold an unnamed request - read at Lydia first`
+      );
+      const read = await this.readByOrderRef(
+        row.id,
+        row.lydiaOrderRef!,
+        row.lydiaVendorToken!,
+        'submit',
+        { clearWhenFree: true }
+      );
+      if (read === 'paid') paidId ??= row.id;
+      else if (read !== 'free') blocked ??= { row, reason: read.reason };
+    }
+    if (paidId) return paidId;
+    if (blocked) {
+      throw await this.paymentUnverified(blocked.row, blocked.row.lydiaOrderRef!, blocked.reason);
+    }
+    return null;
+  }
+
+  /**
+   * An EARLIER request past its hold that still reads open, unknown or unreadable: a counted WARN
+   * naming the row and how long it has been stuck (`ISSUE_UNKNOWN_STUCK_TAG`, the age on the
+   * DATABASE clock) and the typed 409 `PREVIOUS_PAYMENT_UNVERIFIED`, which promises no wait. The way
+   * out is the form's organisers (they may delete the row once it is `expired`); there is no manager
+   * notice for it - the only organiser notice of forms is the over-capacity alert, whose type and
+   * wording mean "a refund is owed", and a new type would be a new channel.
+   */
+  private async paymentUnverified(
+    row: Submission,
+    orderRef: string,
+    reason: string
+  ): Promise<ConflictException> {
+    let stuckMinutes: number | null = null;
+    try {
+      const [aged] = (await this.submissionRepo.manager.query(
+        `SELECT round(EXTRACT(EPOCH FROM (now() - "paymentRequestedAt")) / 60) AS "ageMinutes" FROM submissions WHERE id = $1`,
+        [row.id]
+      )) as Array<{ ageMinutes: string | number | null }>;
+      stuckMinutes = aged?.ageMinutes == null ? null : Math.max(0, Number(aged.ageMinutes));
+    } catch (err: unknown) {
+      // The age is only a figure for the report, but a failing database read is a defect: accused.
+      this.logger.error(
+        `${ISSUE_UNKNOWN_STUCK_TAG} submission ${row.id}: the age of the stuck request could not be read (${err instanceof Error ? err.message : String(err)})`
+      );
+    }
+    this.logger.warn(
+      `${ISSUE_UNKNOWN_STUCK_TAG} submission ${row.id}: the request ${orderRef} still reads ` +
+        `${reason} at Lydia, ${stuckMinutes ?? 'an unknown number of'} minutes after its ` +
+        `payment was started - refused until it ends or a manager deletes the row`
     );
-    return { row: held, orderRef: held.lydiaOrderRef!, account: held.lydiaVendorToken! };
+    return new ConflictException({
+      code: PREVIOUS_PAYMENT_UNVERIFIED,
+      message: 'A previous payment of this answer could not be verified with Lydia.',
+    });
   }
 
   /**
@@ -5387,32 +5437,43 @@ export class FormsService {
     if (read === 'free' || read === 'paid') return read;
     if (opts.withinHold) {
       // Still within its hold, an open request is the payment IN PROGRESS, not a stuck one: only a
-      // payment found made matters here, and nothing is accused.
+      // payment found made matters here, and nothing is accused - and the member is told to wait.
       this.logger.debug(
         `[Forms] submission ${row.id}: the request ${orderRef} reads ${read.reason} within the hold - refused, not stuck`
       );
       throw this.previousPaymentOpen(row.id, `the request ${orderRef} is ${read.reason}`);
     }
-    // The age on the DATABASE clock, the one that wrote `paymentRequestedAt`.
-    let stuckMinutes: number | null = null;
-    try {
-      const [aged] = (await this.submissionRepo.manager.query(
-        `SELECT round(EXTRACT(EPOCH FROM (now() - "paymentRequestedAt")) / 60) AS "ageMinutes" FROM submissions WHERE id = $1`,
-        [row.id]
-      )) as Array<{ ageMinutes: string | number | null }>;
-      stuckMinutes = aged?.ageMinutes == null ? null : Math.max(0, Number(aged.ageMinutes));
-    } catch (err: unknown) {
-      // The age is only a figure for the report, but a failing database read is a defect: accused.
-      this.logger.error(
-        `${ISSUE_UNKNOWN_STUCK_TAG} submission ${row.id}: the age of the stuck request could not be read (${err instanceof Error ? err.message : String(err)})`
+    throw await this.paymentUnverified(row, orderRef, read.reason);
+  }
+
+  /**
+   * A request read dead can never be paid: its order_ref and Business are dropped, so the row stops
+   * being read, and an `issue-unknown` origin - what that request made unknown - goes with it.
+   * CONDITIONAL on the row still naming no request and still holding THIS order_ref (a newer attempt's
+   * is never dropped). Only a caller whose row is past its hold asks for it (`clearWhenFree`): on a
+   * row still being issued, a read before the call lands would find nothing and drop the very ref the
+   * call needs.
+   */
+  private async dropSettledOrderRef(submissionId: string, orderRef: string): Promise<void> {
+    const named = {
+      id: submissionId,
+      paymentRequestId: IsNull(),
+      stripeSessionId: IsNull(),
+      lydiaOrderRef: orderRef,
+    };
+    const dropped = await this.submissionRepo.update(named, {
+      lydiaOrderRef: null,
+      lydiaVendorToken: null,
+    });
+    if (dropped?.affected) {
+      await this.submissionRepo.update(
+        { id: submissionId, paymentCancelOrigin: 'issue-unknown' },
+        { paymentCancelOrigin: null }
+      );
+      this.logger.log(
+        `[Forms] submission ${submissionId}: ${orderRef} read dead - dropped, the row is no longer read`
       );
     }
-    this.logger.warn(
-      `${ISSUE_UNKNOWN_STUCK_TAG} submission ${row.id}: the request ${orderRef} still reads ` +
-        `${read.reason} at Lydia, ${stuckMinutes ?? 'an unknown number of'} minutes after its ` +
-        `payment was started - resume refused until it ends`
-    );
-    throw this.previousPaymentOpen(row.id, `the request ${orderRef} is ${read.reason}`);
   }
 
   /**
@@ -5427,7 +5488,8 @@ export class FormsService {
     submissionId: string,
     orderRef: string,
     connectAccountId: string,
-    by: string
+    by: string,
+    opts: { clearWhenFree: boolean } = { clearWhenFree: false }
   ): Promise<'free' | 'paid' | { reason: string }> {
     this.logger.debug(`[Forms] ${by} ${submissionId}: reading the unnamed request by ${orderRef}`);
     let state: RequestState | 'not-found';
@@ -5448,11 +5510,13 @@ export class FormsService {
     }
     if (state === 'not-found') {
       this.logger.log(`[Forms] ${by} ${submissionId}: Lydia holds no request with ${orderRef}`);
+      if (opts.clearWhenFree) await this.dropSettledOrderRef(submissionId, orderRef);
       return 'free';
     }
     if (state !== 'paid') {
       if (SETTLED_REFUSED_REQUEST_STATES.has(state)) {
         this.logger.log(`[Forms] ${by} ${submissionId}: the unnamed request is already ${state}`);
+        if (opts.clearWhenFree) await this.dropSettledOrderRef(submissionId, orderRef);
         return 'free';
       }
       return { reason: `${state} (code ${raw})` };

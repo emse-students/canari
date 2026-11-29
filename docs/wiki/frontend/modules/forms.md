@@ -2955,15 +2955,30 @@ answered `alreadyPaid`, anything else is `PREVIOUS_PAYMENT_OPEN` (the guest offe
 shown). A switch over a request that may be paid would double-charge the day a callback is lost.
 The age in the `[ISSUE-UNKNOWN-STUCK]` WARN is computed on the database clock.
 
-**A fresh submit reads the person's older row first.** On a one-answer form, before a submit opens
-another payment (`unnamedOlderRowOf`), an older row of the same person naming no request but holding
-an order_ref (`pending` past its hold, `expired`, `cancelled`) is read at Lydia by the same rules:
-paid is recorded and the submit is answered `alreadyPaid`; open or unreadable is
-`PREVIOUS_PAYMENT_OPEN`; free lets it proceed. This closes the lost-callback double payment from the
-rows, not from a sweep. The switch to cash reads a `pending` row still within its hold only for a
-payment made and never logs it as stuck. The guest receipt page POLLS `cashSwitchOffered`, so for a
-row holding an order_ref the offer is simply not shown and Lydia is not asked there; the switch route
-reads it.
+**A fresh submit reads the person's older rows first.** On a one-answer form, before a submit opens
+another payment (`settleOlderUnnamedRows`), EVERY older row of the same person naming no request but
+holding an order_ref (`pending` past its hold, `expired`, `cancelled`) is read at Lydia - one cannot
+hide another. A payment found made is recorded and the submit answered `alreadyPaid` (it wins over an
+open sibling); a row still open, unknown or unreadable refuses the submit with
+**`PREVIOUS_PAYMENT_UNVERIFIED`**; a row read dead has its order_ref and Business dropped (and an
+`issue-unknown` origin with them), conditionally on the row still holding THAT ref, so it is never
+read again. Only submit-time reads drop: a callback or a switch on a row still within its hold must
+not, since a read before the call lands finds nothing.
+
+**Blocking forever, and the way out.** Past its hold, a request that still cannot be verified is not
+a wait of "at most 30 minutes": the member is told, through `form_previous_payment_unverified`
+(fr + en), that a previous payment could not be verified and to contact the form's organisers, and a
+counted WARN `[ISSUE-UNKNOWN-STUCK]` names the row and its age (database clock). **There is no manager
+notice for it**: the only organiser notice of forms is the over-capacity alert (`form_paid_over_capacity`),
+whose type and wording mean "a refund is owed" and which is claimed on its own flag; a new type would
+be a new channel (client floors, [legacy-compatibility](../../legacy-compatibility.md)) and was not
+invented. The manager's way out is the responses table: once the row is `expired` (the expiry job
+moves a `pending` one past its hold) they check at Lydia and delete it, which ends the block. The
+switch to cash reads a `pending` row still within its hold only for a payment made and says
+`PREVIOUS_PAYMENT_OPEN` (wait), never the stuck report. **Not covered by the submit-time read:**
+multi-answer forms and guests - only the confirm callback reports a payment found there. The guest
+receipt page POLLS `cashSwitchOffered`, so for a row holding an order_ref the offer is simply not
+shown and Lydia is not asked there; the switch route reads it.
 
 **The confirm callback finds a payment the member never resumes.** On a row naming no request, in a
 status the confirmation settles, `confirmPaymentFromCallback` reads the stored order_ref the same way
