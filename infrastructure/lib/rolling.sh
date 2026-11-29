@@ -672,13 +672,15 @@ rotation_seed() {
 ROTATION_IN_FLIGHT=""
 
 # rotation_restore_in_flight <why> - puts the list of the service in flight back at rest, if any, and
-# says so at a level that accuses: a deploy that ends between a take-out and its restore is a deploy
-# that did not end the way it was written to. For the caller's EXIT trap (deploy-environment.sh). The
-# proxy is ALWAYS reloaded: the file may already be at rest from a restore whose reload failed.
+# says so at a level that accuses: a deploy that ends between a pin or a take-out and its restore is a
+# deploy that did not end the way it was written to. For the caller's EXIT trap (deploy-environment.sh).
+# The proxy is ALWAYS reloaded: the file may already be at rest from a restore whose reload failed.
+# The line says what is true in both windows: the PIN names the running replica before the new one
+# starts, the TAKE-OUT names the new one - either way the list names ONE replica, not the service.
 rotation_restore_in_flight() {
   local service="$ROTATION_IN_FLIGHT"
   [ -n "$service" ] || return 0
-  printf '::error::%s with %s out of rotation - putting its list back at rest\n' "$1" "$service" >&2
+  printf '::error::%s while the proxies of %s named one of its replicas instead of the service - putting its list back at rest\n' "$1" "$service" >&2
   if rotation_restore "$service" force; then
     ROTATION_IN_FLIGHT=""
     return 0
@@ -700,17 +702,27 @@ rotation_restore_in_flight() {
 # EVERY PROXY ROUTING TO THE SERVICE, in turn, each proven before the next (2026-11-07): the frontend
 # for what members send, the mesh for what the other services call. The replica is stopped only once
 # all of them hold - one proxy still choosing it is a reset, whoever its caller.
+#
+# RETURNS 2, having written nothing, when the replica is not running and healthy: a distinct status
+# (classified where it is known, never read back from the message) so the PIN - replace_overlap,
+# `pin` as the third argument - tells "that replica's state moved", which goes on unpinned with a
+# warning, from a reload that failed (1), which stops the deploy. A take-out refuses with an error.
 rotation_take_out() {
-  local service="$1" cid="$2" routes route proxy state
+  local service="$1" cid="$2" why="${3:-}" routes route proxy state
   routes="$(rotation_route "$service")"
   [ -n "$routes" ] || return 0
   state="$($DOCKER_CLI inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.Name}}' "$cid" 2>/dev/null)" || state=gone
   case "$state" in
   'running healthy '* | 'running none '*) ;;
   *)
-    printf '::error::%s: the replica meant to stay (%s) is %s - taking the others out would leave %s nothing to choose\n' \
-      "$service" "${cid:0:12}" "${state% *}" "$(printf '%s' "$routes" | sed 's/:.*//' | tr '\n' ' ' | sed 's/ $//')" >&2
-    return 1
+    if [ "$why" = pin ]; then
+      printf '::warning::%s: the replica to pin the proxies to (%s) is now %s - the proxies are NOT pinned, so the new replica is in their DNS answer before it listens\n' \
+        "$service" "${cid:0:12}" "${state% *}" >&2
+    else
+      printf '::error::%s: the replica meant to stay (%s) is %s - taking the others out would leave %s nothing to choose\n' \
+        "$service" "${cid:0:12}" "${state% *}" "$(printf '%s' "$routes" | sed 's/:.*//' | tr '\n' ' ' | sed 's/ $//')" >&2
+    fi
+    return 2
     ;;
   esac
   for route in $routes; do
@@ -915,7 +927,23 @@ retire() {
 # replace_overlap <service> - the new replica beside the old, then the old one out of rotation, then
 # out, then the list back at rest.
 replace_overlap() {
-  local service="$1" old new count cid
+  local service="$1" old new count cid stale proxies pin="" pin_name="" state rc
+  # A STOPPED REPLICA IS NOT AN OLD ONE (2026-11-29 review). A deploy that failed half-way can leave
+  # one behind - `docker rm` refused after `docker stop`, a `dc up` that created a container and did not
+  # start it - and `up --scale N --no-recreate` STARTS the stopped containers it finds, on the image they
+  # were created with: an older release would come back into the DNS answer beside the new one. Only
+  # this service's own replicas of this project, and only in a state that serves nothing (the
+  # allowlist: exited, created, dead) are removed; a `restarting` one is a crash loop this release may
+  # be repairing, and is left to `retire` like any other old replica.
+  stale="$($DOCKER_CLI ps -q -a --filter "label=com.docker.compose.project=$PROJECT" \
+    --filter "label=com.docker.compose.service=$service" --filter "label=com.docker.compose.oneoff=False" \
+    --filter status=exited --filter status=created --filter status=dead)" || return 1
+  if [ -n "$stale" ]; then
+    printf '::warning::%s: removing %s stopped replica(s) a previous deploy left behind (%s) - up --scale would start them again on their old image\n' \
+      "$service" "$(printf '%s\n' "$stale" | grep -c .)" "$(printf '%s' "$stale" | cut -c1-12 | tr '\n' ' ' | sed 's/ $//')" >&2
+    # shellcheck disable=SC2086 # deliberate word splitting: one id per word
+    $DOCKER_CLI rm $stale >/dev/null || return 1
+  fi
   old="$(containers_of "$service")"
   count="$(printf '%s' "$old" | grep -c . || true)"
 
@@ -929,10 +957,60 @@ replace_overlap() {
     return
   fi
 
+  # THE NEW REPLICA IS NOT CHOSEN BEFORE IT LISTENS (2026-11-29, main CI run 46232910456). Docker's DNS
+  # names a container the moment it STARTS, and the list at rest is the service's DNS name, so every
+  # proxy resolving it could pick the new replica while its process still booted: `connect() failed (111:
+  # Connection refused)`, healed only by nginx's `proxy_next_upstream` retry - a race that heals is still
+  # a defect (a request the retry cannot replay is a 502). So the proxies are pinned by name, BEFORE the
+  # new one starts, to the first old replica that is running and healthy; the take-out below then names
+  # the new one once it is healthy. With several old replicas (a deploy that failed in `retire` leaves
+  # two) pinning to ONE is still right: every one of them is retired after the take-out anyway, so the
+  # others only lose the traffic of the window. With none healthy there is nothing to pin to (the
+  # deploy may be repairing it), and that is said: the new replica is then chosen before it listens.
+  # A replica whose state moves between this read and the take-out's own (rotation_take_out answers 2,
+  # having written nothing) is the same case, and goes on unpinned with the same accusation.
+  # THE PIN COSTS A SECOND PAIRING CHECK per overlap service, as long as the take-out's: an old worker
+  # holding a request that has not chosen its upstream (an upload is read in full first) holds the pin
+  # as it holds the take-out, up to ROLLING_ROTATION_READS each. It is not optional: that request,
+  # choosing after `up`, would resolve the service's name and could land on the booting replica.
+  proxies="$(rotation_route "$service" | sed 's/:.*//' | tr '\n' ' ' | sed 's/ $//')"
+  if [ -n "$proxies" ]; then
+    for cid in $old; do
+      state="$($DOCKER_CLI inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.Name}}' "$cid" 2>/dev/null)" || continue
+      case "$state" in
+      'running healthy '* | 'running none '*)
+        pin="$cid"
+        pin_name="${state##* /}"
+        break
+        ;;
+      esac
+    done
+    if [ -z "$pin" ]; then
+      printf '::warning::%s: none of its %s running replica(s) is healthy - %s are NOT pinned, so the new replica is in their DNS answer before it listens\n' \
+        "$service" "$count" "$proxies" >&2
+    else
+      printf '%s: pinning %s to %s (%s) before the new replica starts\n' "$service" "$proxies" "$pin_name" "${pin:0:12}"
+      ROTATION_IN_FLIGHT="$service"
+      rc=0
+      rotation_take_out "$service" "$pin" pin || rc=$?
+      case "$rc" in
+      0) ;;
+      2) ROTATION_IN_FLIGHT="" ;;
+      *)
+        rotation_restore_in_flight "pinning the proxies to the running replica failed" || true
+        return 1
+        ;;
+      esac
+    fi
+  fi
+
   printf '%s: starting a new replica beside %s running one(s)\n' "$service" "$count"
   # `--no-recreate` is what keeps the old replica serving: without it compose RECREATES a replica
   # whose definition moved - which, for a release, is every one - and that recreate is the outage.
-  dc up -d --no-deps --no-recreate --scale "$service=$((count + 1))" "$service" || return 1
+  dc up -d --no-deps --no-recreate --scale "$service=$((count + 1))" "$service" || {
+    rotation_restore_in_flight "the new replica could not be started" || true
+    return 1
+  }
 
   new=""
   for cid in $(containers_of "$service"); do
@@ -943,6 +1021,7 @@ replace_overlap() {
   '' | *' '*)
     printf '::error::%s: expected exactly one new replica beside %s, found "%s"\n' \
       "$service" "$(printf '%s' "$old" | tr '\n' ' ')" "$new" >&2
+    rotation_restore_in_flight "the new replica could not be told apart" || true
     return 1
     ;;
   esac
@@ -952,6 +1031,7 @@ replace_overlap() {
     # failed and stop the deploy; nothing a member sees has changed.
     printf '::error::%s: the new replica never became healthy - removing it; the old replica is still serving\n' "$service" >&2
     $DOCKER_CLI rm -f "$new" >/dev/null || true
+    rotation_restore_in_flight "the new replica never became healthy" || true
     return 1
   fi
 
