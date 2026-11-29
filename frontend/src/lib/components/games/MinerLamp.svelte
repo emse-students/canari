@@ -33,12 +33,15 @@
   <rect style="fill: var(--color-pic-pupil)" x="18.5" y="13" width="3" height="3.5" rx="1"></rect>
   <rect style="fill: var(--color-pic-pupil)" x="23.5" y="13" width="3" height="3.5" rx="1"></rect>
   <rect style="fill: var(--color-pic-gold-dark)" x="9" y="32" width="22" height="3" rx="1"></rect>
+  <!-- BOTH token names are spelled out in full: Tailwind emits a theme variable only when it finds its name written
+       out in a source file, and a name assembled by a template string is never found, so
+       the variable did not exist, the glass fell back to black and the flame burned on a black pane (owner, 2026-11-28). -->
   <rect
     x="11"
     y="35"
     width="18"
     height="15"
-    style={`fill: var(--color-pic-${lit ? 'glass-lit' : 'glass'})`}
+    style={lit ? 'fill: var(--color-pic-glass-lit)' : 'fill: var(--color-pic-glass)'}
   ></rect>
   <path
     style="fill: var(--color-pic-flame)"

@@ -22,7 +22,7 @@
    * THE GAME MODE MODAL, "Nouvelle partie" (owner, 2026-11-27): ONE centered chooser, replacing the bottom sheet
    * of the four modes. Two big cards - "Classé" (timed and ranked, no hint) and "Entraînement" (hints allowed,
    * nothing counted) - the three levels under Entraînement, a "Jouer" button that commits, and the way to the
-   * tutorial. It opens by itself ONLY at the first game on a device (no mode stored yet); afterwards the pastille
+   * tutorial. It opens by itself when a game is launched (`askMode`, set by the `/games/play` route); afterwards, and any time, the pastille
    * of the bottom bar opens this same modal. The game's own stored settings are written by the caller, exactly
    * as before (`canari.minesweeper.unranked` and `.level`): this component only chooses.
    * docs/wiki/frontend/modules/minesweeper.md, "The game mode modal"
@@ -103,7 +103,7 @@
   }}
 />
 
-<div class="absolute inset-0 z-30 flex items-center justify-center p-4" data-testid="mode-modal">
+<div class="absolute inset-0 z-30 flex items-center justify-center p-3" data-testid="mode-modal">
   <!-- The scrim is a way out for a pointer; the keyboard has Escape and the close button. -->
   <div
     role="presentation"
@@ -117,11 +117,11 @@
     aria-modal="true"
     aria-label={m.minesweeper_modal_title()}
     use:focusTrap={{ initial: '[role="radio"][aria-checked="true"]' }}
-    class="bg-cn-surface relative flex max-h-full w-full max-w-sm flex-col gap-4 overflow-y-auto rounded-3xl p-4 shadow-2xl"
+    class="relative flex max-h-full w-full max-w-sm flex-col gap-3 overflow-y-auto rounded-3xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) p-3 shadow-2xl"
     transition:scale={{ start: 0.96, duration: durationMs }}
   >
     <div class="flex items-center gap-3">
-      <LePic size={56} mood="happy" pose="rest" />
+      <LePic size={44} mood="happy" pose="rest" />
       <div class="min-w-0 flex-1">
         <h2 class="font-display text-text-main text-xl font-bold">{m.minesweeper_modal_title()}</h2>
         <p class="text-text-muted text-sm">{m.minesweeper_modal_subtitle()}</p>
@@ -150,12 +150,12 @@
         onkeydown={roving}
         data-mode="ranked"
         onclick={() => pickKind('ranked')}
-        class="flex flex-col items-center gap-1.5 rounded-2xl border-2 px-2.5 py-3.5 text-center {kind ===
+        class="flex flex-col items-center gap-1.5 rounded-2xl border-(length:--ms-border-w) px-2.5 py-3 text-center {kind ===
         'ranked'
           ? 'border-accent bg-accent/15'
-          : 'border-cn-border bg-cn-surface'}"
+          : 'border-(--ms-panel-edge) bg-(--ms-panel)'}"
       >
-        <Trophy size={34} strokeWidth={2} class="text-accent-icon" />
+        <Trophy size={28} strokeWidth={2} class="text-accent-icon" />
         <span class="font-display text-text-main text-lg font-bold">{m.minesweeper_ranked()}</span>
         <span class="text-text-muted text-xs">{m.minesweeper_mode_ranked_desc()}</span>
       </Button>
@@ -167,12 +167,12 @@
         onkeydown={roving}
         data-mode="training"
         onclick={() => pickKind('training')}
-        class="flex flex-col items-center gap-1.5 rounded-2xl border-2 px-2.5 py-3.5 text-center {kind ===
+        class="flex flex-col items-center gap-1.5 rounded-2xl border-(length:--ms-border-w) px-2.5 py-3 text-center {kind ===
         'training'
           ? 'border-accent bg-accent/15'
-          : 'border-cn-border bg-cn-surface'}"
+          : 'border-(--ms-panel-edge) bg-(--ms-panel)'}"
       >
-        <MinerLamp lit size={34} />
+        <MinerLamp lit size={28} />
         <span class="font-display text-text-main text-lg font-bold">
           {m.minesweeper_training()}
         </span>
@@ -219,9 +219,13 @@
       </p>
     {/if}
 
-    <Button onclick={play} class="w-full" data-testid="mode-play"
-      >{m.minesweeper_modal_play()}</Button
+    <Button
+      onclick={play}
+      class="font-display min-h-12 w-full text-xl font-bold"
+      data-testid="mode-play"
     >
+      {m.minesweeper_modal_play()}
+    </Button>
     <p class="text-text-muted text-center text-xs">{m.minesweeper_modal_change_later()}</p>
     <a
       href={resolve('/games/tutorial')}

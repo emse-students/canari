@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import { setLocale } from '$lib/paraglide/runtime';
 import {
+  composeDirty,
   emptyMessage,
   escapeHtml,
   formatAddress,
@@ -186,6 +188,37 @@ describe('forwardMessage', () => {
   });
 });
 
+describe('composeDirty (review of #4211, P2-4)', () => {
+  const reply = {
+    ...emptyMessage(),
+    to: [{ address: 'bde@etu.emse.fr', name: 'BDE' }],
+    subject: 'Re: Gala',
+    text: '> quote',
+  };
+
+  it('prefilled recipients are not writing: an untouched reply or mailto is clean', () => {
+    expect(composeDirty({ ...reply }, reply)).toBe(false);
+    // The same addresses, another case: still what it opened with.
+    expect(
+      composeDirty({ ...reply, to: [{ address: 'BDE@etu.emse.fr', name: null }] }, reply)
+    ).toBe(false);
+  });
+
+  it('a recipient added or removed, a subject, a body or a file the reader changed is dirty', () => {
+    expect(
+      composeDirty({ ...reply, to: [...reply.to, { address: 'a@emse.fr', name: null }] }, reply)
+    ).toBe(true);
+    expect(composeDirty({ ...reply, to: [] }, reply)).toBe(true);
+    expect(composeDirty({ ...reply, cc: [{ address: 'a@emse.fr', name: null }] }, reply)).toBe(
+      true
+    );
+    expect(composeDirty({ ...reply, subject: 'Re: Gala (2)' }, reply)).toBe(true);
+    expect(composeDirty({ ...reply, text: 'Merci, à samedi' }, reply)).toBe(true);
+    const blank = emptyMessage();
+    expect(composeDirty({ ...blank }, blank)).toBe(false);
+  });
+});
+
 describe('helpers', () => {
   it('formatAddress, escapeHtml, quoteLines, htmlToText', () => {
     expect(formatAddress({ address: 'a@b', name: null })).toBe('a@b');
@@ -195,6 +228,15 @@ describe('helpers', () => {
     expect(quoteLines('a\r\n>b')).toBe('> a\n>>b');
     expect(htmlToText('a<br>b&#233;&#x41;&unknown;')).toBe('a\nbéA&unknown;');
     expect(emptyMessage()).toMatchObject({ to: [], html: null, origin: null, draftId: null });
+  });
+
+  it('htmlToText reads the text from a parsed document: no tag survives, nested or not (CodeQL js/incomplete-multi-character-sanitization)', () => {
+    expect(htmlToText('<p>Bonjour</p><div>le <b>gala</b></div>')).toBe('Bonjour\nle gala');
+    expect(htmlToText('<style>p{color:red}</style><script>alert(1)</script>texte')).toBe('texte');
+    // A tag split around another one: a pattern that strips `<script>` once leaves one behind.
+    const nested = htmlToText('<scr<script>x</script>ipt>alert(1)</scr</script>ipt>fin');
+    expect(nested).not.toMatch(/<script/i);
+    expect(htmlToText('a &lt;script&gt; b')).toBe('a <script> b');
   });
 });
 

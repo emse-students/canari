@@ -61,7 +61,7 @@ interface CanariMailBridge {
 }
 
 /** The bridge, or `null` off Android (or in a build that registers none). */
-export function androidMailBridge(): CanariMailBridge | null {
+function androidMailBridge(): CanariMailBridge | null {
   if (typeof window === 'undefined') return null;
   const bridge = (window as unknown as { canariMail?: CanariMailBridge }).canariMail;
   return bridge && typeof bridge.postMessage === 'function' ? bridge : null;

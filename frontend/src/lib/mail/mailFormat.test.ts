@@ -54,7 +54,9 @@ describe('mailListQuery', () => {
     expect(MAIL_LIST_FILTERS).toEqual(['all', 'unread', 'flagged', 'attachment']);
     expect(mailListQuery('  gala ', 'all')).toBe('gala');
     expect(mailListQuery('', 'unread')).toBe('is:unread');
-    expect(mailListQuery('from:bde', 'flagged')).toBe('from:bde is:flagged');
+    expect(mailListQuery('from:bde', 'flagged')).toBe('(from:bde) is:flagged');
+    // An `or` among the reader's words stays inside them (review of #4211, P3-6).
+    expect(mailListQuery('gala or soiree', 'unread')).toBe('(gala or soiree) is:unread');
     expect(mailListQuery('', 'attachment')).toBe('has:attachment');
   });
 });

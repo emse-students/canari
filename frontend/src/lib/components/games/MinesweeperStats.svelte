@@ -6,7 +6,7 @@
     type MinesweeperStats,
   } from '$lib/minesweeper/api';
   import { m } from '$lib/paraglide/messages';
-  import { exactDate, shortDate } from '$lib/utils/time';
+  import { exactDate, shortDateTime } from '$lib/utils/time';
   import { Log } from '$lib/utils/Log';
 
   /**
@@ -33,7 +33,7 @@
 
   /** The visible date of a win; nothing for a date the server did not send, never "Invalid Date". */
   function dateOf(iso: string): string {
-    return Number.isNaN(new Date(iso).getTime()) ? '' : shortDate(iso);
+    return Number.isNaN(new Date(iso).getTime()) ? '' : shortDateTime(iso);
   }
 
   /** The bars of the sparkline: oldest win first, each as a share of the slowest shown. */
