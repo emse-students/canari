@@ -19,12 +19,12 @@
  * proves nothing either, because the old document keeps running - and booting - until the new one
  * commits. So the model is three states, each moved by an event only:
  * - `beforeunload`: MAYBE LEAVING - a request the engine cuts is held, not reported;
- * - `pagehide` without `persisted`: LEFT - nothing can lift it any more, and the held requests stay
- *   held: settling them would run every caller's error branch in a dying document, which is the
- *   very noise this removes;
- * - a pointer or a key, the page becoming visible, or the back/forward cache restoring it: STAYED -
- *   each held rejection settles (the caller's transport failure; `PageUnloadAbortError` from the
- *   bfcache).
+ * - `pagehide` without `persisted`, from MAYBE LEAVING only: LEFT - the held requests stay held:
+ *   settling them would run every caller's error branch in a dying document, which is the very noise
+ *   this removes. A `pagehide` with no `beforeunload` before it moves nothing (one debug line);
+ * - a pointer or a key, the page becoming visible, or ANY `pageshow`: STAYED - each held rejection
+ *   settles (the caller's transport failure; `PageUnloadAbortError` from the bfcache). A `pageshow`
+ *   lifts even LEFT, so no state is one nothing can leave.
  * The bound, with no clock: a navigation abandoned without a `pagehide` holds its cut requests until
  * the member next acts on the page or shows it again. A single-flight token refresh or a serialized
  * MLS step behind such a hold waits as long - accepted, and why, on the wiki page below.
@@ -79,10 +79,17 @@ function watch(): void {
     if (state === 'here') state = 'maybe-leaving';
   });
   window.addEventListener('pagehide', (ev) => {
-    if (!ev.persisted) state = 'left';
+    if (ev.persisted) return;
+    // Only a departure announced by `beforeunload` is confirmed: a `pagehide` with none before it
+    // moves nothing, so `left` is never reached from `here`.
+    if (state === 'maybe-leaving') state = 'left';
+    else if (state === 'here')
+      Log.d('PAGE', 'pagehide with no beforeunload before it - still here');
   });
+  // ANY `pageshow` proves the document alive, so nothing stays `left` once one is seen.
   window.addEventListener('pageshow', (ev) => {
     if (ev.persisted) stayed('shown again from the back/forward cache', 'restored');
+    else stayed('shown again', 'stayed');
   });
   const acted = () => {
     if (state === 'maybe-leaving') stayed('the member acted on the page', 'stayed');

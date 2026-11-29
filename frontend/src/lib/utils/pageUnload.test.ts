@@ -120,6 +120,33 @@ describe('a request the page cancelled by leaving', () => {
     expect(req.outcome()).toBe('pending');
   });
 
+  it('changes nothing on a pagehide that no beforeunload announced', async () => {
+    expect(isPageLeaving()).toBe(false);
+    pageHide();
+    expect(isPageLeaving()).toBe(false);
+
+    const failure = await conformNativeFetch(vi.fn().mockRejectedValue(new TypeError('x')))(
+      'https://x/api'
+    ).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(TransportFailureError);
+  });
+
+  it('is lifted from LEFT by any pageshow, persisted or not', async () => {
+    beforeUnload();
+    const req = cutRequest();
+    pageHide();
+    await settle();
+    expect(req.outcome()).toBe('pending');
+
+    const shown = new Event('pageshow');
+    Object.defineProperty(shown, 'persisted', { value: false });
+    window.dispatchEvent(shown);
+    await settle();
+
+    expect(isPageLeaving()).toBe(false);
+    expect(req.outcome()).toBeInstanceOf(TransportFailureError);
+  });
+
   it('lifts the fact when the page becomes visible again', () => {
     beforeUnload();
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });

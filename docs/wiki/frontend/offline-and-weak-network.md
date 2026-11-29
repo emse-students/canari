@@ -947,9 +947,10 @@ states, each moved only by an event:
 | Event | State | What a cut request does |
 | --- | --- | --- |
 | `beforeunload` | maybe leaving | held, one `[PAGE]` debug line |
-| `pagehide`, not `persisted` | left | stays held: settling it would run every caller's error branch in a dying document, the very noise this removes |
+| `pagehide`, not `persisted`, from maybe leaving only | left | stays held: settling it would run every caller's error branch in a dying document, the very noise this removes. A `pagehide` no `beforeunload` announced moves nothing (one `[PAGE]` debug line) |
 | a pointer or a key (capture phase), `visibilitychange` to visible | stayed | each held rejection settles as the caller's `TransportFailureError` - it really got no answer |
 | `pageshow` with `persisted` (the bfcache) | stayed | each settles as `PageUnloadAbortError`, which `isTransportFailure` does not read |
+| `pageshow` without `persisted` | stayed | each settles as the caller's `TransportFailureError`: any `pageshow` proves the document alive, so no state is one nothing can leave |
 
 Nothing about the rejection's text is read, and nothing here runs on a clock.
 
