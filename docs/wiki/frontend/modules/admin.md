@@ -227,15 +227,7 @@ reports about the erased account or a requester's pending correction, a report w
 deleted (it leaves every scoped moderator's count, and its scope can no longer be read to name them),
 and a change of who governs what (an audience edit, a permission bit granted or revoked).
 
-**Only builds that route it receive it** (`requiresCapability: 'admin-queues-1'`): the client
-declares `admin-queues-1` in `caps=` on its socket, and the chat gateway delivers a
-`chat:channel_events` frame naming a capability only to the sessions that declared it
-(`ADMIN_QUEUES_CAPABILITY`, `apps/chat-gateway/src/addressing.rs`, edge-only - no hash in the shared
-store, since no publisher checks a device first). A build older than 1.7.1 never meets the frame,
-so it never logs `reached no handler` for it. An older gateway ignores the field and delivers to
-every session, which is what it did before; a gateway that does not know a capability named to it
-delivers to none and says so at ERROR, so the gateway ships with or before the social-service that
-names it - both are in the same release.
+**Every build above the floor routes it** (the `admin-queues-1` capability gate, which kept a build older than 1.7.1 from a frame it could not route, was removed once the floor read `1.8.3`, 2026-11-29): the frame goes to every session of the account, like any `chat:channel_events` frame.
 
 **Content-free**: the push carries the key only (`social_admin_profile_correction`,
 `social_admin_report`, `social_admin_alumni_duplicate`), composed on the device from fixed sentences; the `full` mode's legacy title
@@ -257,8 +249,7 @@ reader's associations, including those they cannot validate. Asked:
   (`ensureMyAssociations`, memoized and shared by every page that needs it) so a BDE moderator's
   tiers are published without visiting a page. Asked at once, then through ONE entry,
   `adminQueuesChanged`, on every `admin.queues.changed` frame (above; routed by
-  `isChannelEventFrame`'s `admin.` family to `handleChannelEvent`; the socket declares
-  `admin-queues-1` in `caps=`) and on every socket (re)open (`syncConnectionAfterWsOpen`: a frame
+  `isChannelEventFrame`'s `admin.` family to `handleChannelEvent`) and on every socket (re)open (`syncConnectionAfterWsOpen`: a frame
   sent while the socket was down is never replayed - the gateway restarting, an idle socket killed).
   On the web only the leader tab holds the socket (`tabLeader.ts`), so that entry passes the word
   on over a `BroadcastChannel` (`canari-admin-queues`, content-free) and every other tab that

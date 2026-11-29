@@ -255,12 +255,11 @@ own `columns`. `columns` stays the grid's full copy: **every reader keeps readin
 | Duplicate a question (`withFreshProductGridIds`) | row and column ids | a copy of a grid in a set keeps the set's column ids (fresh rows), so it stays in the set |
 | Older app | `columns` | renders the grids and takes the order exactly as before; the unknown `columnSet` is ignored |
 
-**Older clients: they render the new shape correctly, they do not refuse it.** The columns are in
-every grid, so an app older than this change draws every grid and sends the same answer keys. An
-OLDER EDITOR opening such a form keeps working: if it edits a column of one grid and keeps the
-`columnSet` it round-tripped, the save is refused with `PRODUCT_GRID_COLUMN_SET_DIVERGED` (an old
-editor prints the server's English sentence); if it drops the field the grid simply leaves the set
-(`normaliseProductGridItems` stores what it is sent). Neither writes a wrong price or answer.
+**Older clients (the floor passed `1.8.0` on 2026-11-29, so none is admitted any more).** The columns are
+in every grid, so an app older than this change drew every grid and sent the same answer keys. An older
+editor that edited one grid's column and kept the `columnSet` it round-tripped was refused with
+`PRODUCT_GRID_COLUMN_SET_DIVERGED` (printed as the server's English sentence); one that dropped the
+field left the set (`normaliseProductGridItems` stores what it is sent).
 
 **The editor** (`ProductGridEditor.svelte`, model in `forms/productGridColumnSets.ts`; the section is
 not drawn in the add wizard):
@@ -1112,9 +1111,8 @@ person answered was a "group of one" the manager could read beside the answer an
   16 nov." (`answerWeek.ts`, which computes the Monday itself so the label means a week whatever the
   value); the XLSX export heads it "Semaine du" (`exportLabels({ anonymous })`) above the Monday's
   date. The export cuts the date to its week itself (`anonymousAnswerWeekOf`), so it never trusts the
-  stored value. A store build older than this shows the Monday as "16/11/2026" under "Date & heure":
-  no more is shown, only a less exact header, so no shim is owed
-  ([legacy-compatibility](../../legacy-compatibility.md#a-tolerated-degradation-an-older-build-heads-an-anonymous-answers-week-date--heure-owner-2026-11-22)).
+  stored value. (A store build older than `1.8.0` showed the Monday as "16/11/2026" under "Date & heure":
+  no more was shown, only a less exact header; the floor passed `1.8.0` on 2026-11-29.)
 - **Every row is rewritten**: migration 181 rewrites EVERY anonymous answer, a Monday 00:00 one
   included. One left as it was would keep the `xmin` of its older write, which still says "answered
   on a Monday".

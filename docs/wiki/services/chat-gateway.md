@@ -478,14 +478,7 @@ replaced:
 - **Mixed sessions** (one tab on an older build): history is decided exactly as before, and no ask
   frame is published to the device while one session lacks `join-ask-1`.
 
-**An edge-only capability needs no hash (2026-11-18, `admin-queues-1`).** The admin badges' frame
-(`admin.queues.changed`, social-service's `AdminQueueSignal`) travels on `chat:channel_events`, and
-names `requiresCapability: 'admin-queues-1'`. The fan-out by user id applies the same
-`required_capability` / `deliverable_sessions` pair as the control frames, so only the sessions that
-declared it take it; the others are COUNTED in the distribution line (`not declaring
-admin-queues-1=N`), never logged one by one - an older build of an admin's account is expected. No
-publisher checks a device before sending, so nothing is recorded in the shared store. A
-`chat:channel_events` frame naming nothing reaches every session, as before.
+**The edge-only `admin-queues-1` capability is gone (2026-11-29).** The admin badges' frame travelled on `chat:channel_events` naming `requiresCapability: 'admin-queues-1'`, filtered at the gateway's edge with no hash; the floor passed 1.7.1, so every admitted build routes it. The fan-out by user id now delivers to every session of the user, and a socket still declaring the name is read as declaring nothing (an unknown name is not recorded).
 
 ### The key is per DEVICE, the event is per CONNECTION
 
