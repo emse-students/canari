@@ -204,7 +204,6 @@ export function useChatSession() {
     setDeviceKey: (v) => {
       deviceKeyB64 = v;
     },
-    getAuthToken: () => authToken,
     setAuthToken: (v) => {
       authToken = v;
     },

@@ -17,7 +17,7 @@ import {
   HttpException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import Redis from 'ioredis';
 import { PushToken } from '../entities/push-token.entity';
@@ -27,7 +27,7 @@ import { GroupMember } from '../entities/group-member.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { Throttle } from '@nestjs/throttler';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
-import { PushSecretGuard, verifyPushSecret } from '../guards/push-secret.guard';
+import { PushSecretGuard, pushSecretRefusal, verifyPushSecret } from '../guards/push-secret.guard';
 import { PushSecretThrottlerGuard } from '../guards/push-secret-throttler.guard';
 import type { Response } from 'express';
 import {
@@ -153,6 +153,94 @@ const QUEUED_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 /** Outcome vocabulary of the `[PUSH_AVATAR]` line. */
 type AvatarPushOutcome = 'served' | 'absent' | 'unavailable' | 'unreachable' | 'rejected';
+
+/** The refresh's own row vanished between its authentication and its lock - see `claimDestination`. */
+class RefreshOwnRowGone extends Error {
+  constructor(
+    readonly userId: string,
+    readonly deviceId: string
+  ) {
+    super('the refreshing device row is gone');
+  }
+}
+
+/**
+ * ONE DESTINATION, ONE OWNER: runs `write` (the caller's own row: an upsert or an update) and removes
+ * the rows of every OTHER account naming the FCM/APNs `token` or the PushKit `voipToken` that
+ * `userId`'s device now holds (they name one install). Runs in the caller's transaction; the caller's
+ * own account is never evicted, so its other devices stay. Answers the (userId, deviceId) of each
+ * removed row. Served by migration 059's indexes.
+ *
+ * NO DEADLOCK BETWEEN TWO OF THEM: a register and a refresh-token on the same install, for two
+ * accounts, each wrote its own row and then removed the other's - each holding the lock the other
+ * wanted. So EVERY row the transaction is about to touch (its own, and every row it may evict) is
+ * locked FIRST, in `id` order, in one statement; two such transactions then queue behind one another
+ * instead of crossing. A row inserted after that statement is the caller's own, which only the
+ * unique (userId, deviceId) index can contest, and that contest is the same row, not a cycle.
+ *
+ * `requireOwnRow` (the refresh-token door, which only UPDATES a row it authenticated BEFORE this
+ * transaction): when the caller's own row is not among the rows just locked - a concurrent
+ * registration of another account evicted it and committed in between - NOTHING is written or
+ * evicted and the caller is refused as `verifyPushSecret` refuses a missing row. Evicting anyway
+ * would delete the new owner's row and leave the install with none. A registration needs no such
+ * guard: its upsert creates the row.
+ *
+ * KNOWN LIMITS, accepted: (1) THREE OR MORE claims on one install at the same instant can still
+ * deadlock under READ COMMITTED (each locks a different subset before the others' rows exist);
+ * PostgreSQL aborts one, which surfaces as a 500 the device retries. (2) Two accounts inserting
+ * brand-new rows on one token at the same instant both survive, as neither lock set contained the
+ * other's row; unrealistic, since one install holds one account, and the next registration of
+ * either evicts the other.
+ */
+async function claimDestination(
+  manager: EntityManager,
+  userId: string,
+  deviceId: string,
+  held: { token?: string; voipToken?: string | null },
+  write: () => Promise<unknown>,
+  requireOwnRow = false
+): Promise<Array<{ userId: string; deviceId: string }>> {
+  const token = held.token;
+  const voipToken = typeof held.voipToken === 'string' ? held.voipToken : undefined;
+  const others: string[] = [];
+  const params: unknown[] = [userId, deviceId];
+  if (token) {
+    params.push(token);
+    others.push(`token = $${params.length}`);
+  }
+  if (voipToken) {
+    params.push(voipToken);
+    others.push(`"voipToken" = $${params.length}`);
+  }
+  const locked = (await manager.query(
+    `SELECT id, "userId", "deviceId" FROM push_token
+      WHERE ("userId" = $1 AND "deviceId" = $2)${
+        others.length ? ` OR ("userId" <> $1 AND (${others.join(' OR ')}))` : ''
+      }
+      ORDER BY id FOR UPDATE`,
+    params
+  )) as Array<{ userId: string; deviceId: string }> | undefined;
+  if (requireOwnRow && !locked?.some((r) => r.userId === userId && r.deviceId === deviceId)) {
+    throw new RefreshOwnRowGone(userId, deviceId);
+  }
+  await write();
+  if (!others.length) return [];
+  const qb = manager
+    .getRepository(PushToken)
+    .createQueryBuilder()
+    .delete()
+    .from(PushToken)
+    .where('"userId" <> :userId', { userId });
+  if (token && voipToken) {
+    qb.andWhere('(token = :token OR "voipToken" = :voipToken)', { token, voipToken });
+  } else if (token) {
+    qb.andWhere('token = :token', { token });
+  } else {
+    qb.andWhere('"voipToken" = :voipToken', { voipToken });
+  }
+  const res = await qb.returning(['userId', 'deviceId']).execute();
+  return (res.raw ?? []) as Array<{ userId: string; deviceId: string }>;
+}
 
 /** Push notification token management and Firebase Cloud Messaging dispatch. */
 @RouteParams({ targetUserId: 'opaque', mediaId: 'opaque', deviceId: 'opaque' })
@@ -450,22 +538,34 @@ export class PushController {
     // Atomic upsert - avoids a race condition where two concurrent requests
     // (e.g. app restart) both find no row then both try to INSERT, with the
     // second hitting the unique(userId, deviceId) constraint.
-    await this.pushTokenRepo.upsert(
-      {
-        userId,
-        deviceId,
-        token,
-        platform,
-        pushSecret,
-        sessionId,
-        wakeCapable,
-        wakeVersion,
-        groupCallVersion,
-        ...(voipToken !== undefined ? { voipToken } : {}),
-        ...(locale ? { locale } : {}),
-      },
-      { conflictPaths: ['userId', 'deviceId'] }
+    //
+    // ONE DESTINATION, ONE OWNER, IN THE SAME TRANSACTION: a token (and a PushKit VoIP token) names ONE
+    // install, so once THIS account registers it, any OTHER account's row naming it is stale - an
+    // account that signed out offline on a shared phone, so the server never ended its session nor
+    // its row. Left, the next call for that account rang on THIS account's screen (the ids alone say
+    // who is being called: principle 1). The eviction is of other USERS' rows only; this user's other
+    // devices are never reached.
+    const evicted = await this.pushTokenRepo.manager.transaction((manager) =>
+      claimDestination(manager, userId, deviceId, { token, voipToken }, () =>
+        manager.getRepository(PushToken).upsert(
+          {
+            userId,
+            deviceId,
+            token,
+            platform,
+            pushSecret,
+            sessionId,
+            wakeCapable,
+            wakeVersion,
+            groupCallVersion,
+            ...(voipToken !== undefined ? { voipToken } : {}),
+            ...(locale ? { locale } : {}),
+          },
+          { conflictPaths: ['userId', 'deviceId'] }
+        )
+      )
     );
+    await this.afterEviction(userId, deviceId, evicted);
     this.logger.log(
       `[PUSH_REGISTER] user=${userId} device=${deviceId} platform=${platform} ` +
         `locale=${locale ?? 'unstated'} voip=${voipToken === undefined ? 'unstated' : voipToken === null ? 'none' : 'set'} ` +
@@ -853,6 +953,34 @@ export class PushController {
   }
 
   /**
+   * What follows an eviction (`claimDestination`): one WARN per row, naming it, and the evicted
+   * device's push envelopes swept - a row deleted without its envelopes would leave woken-for
+   * messages that no registration will ever collect (`utils/push-envelope.ts`). A sweep failure costs
+   * storage, never the registration that evicted.
+   */
+  private async afterEviction(
+    userId: string,
+    deviceId: string,
+    evicted: ReadonlyArray<{ userId: string; deviceId: string }>
+  ): Promise<void> {
+    for (const row of evicted) {
+      this.logger.warn(
+        `[PUSH_REGISTER] user=${userId} device=${deviceId} took over a destination still listed for ` +
+          `user=${row.userId} device=${cutDeviceId(row.deviceId)} - that row is deleted (the account left ` +
+          `this install without its registration ending)`
+      );
+      try {
+        await sweepDeviceEnvelopes(this.pushTokenRepo.manager, row.userId, row.deviceId);
+      } catch (e) {
+        this.logger.error(
+          `[PUSH_ENVELOPE] eviction sweep FAILED user=${row.userId} device=${cutDeviceId(row.deviceId)} - ` +
+            `its envelopes wait for the cap: ${String(e)}`
+        );
+      }
+    }
+  }
+
+  /**
    * Unregister the push token of a specific device (e.g. on logout).
    */
   @UseGuards(HeaderAuthGuard)
@@ -900,7 +1028,31 @@ export class PushController {
     if (!update.token && !update.voipToken) {
       throw new BadRequestException('token or voipToken is required');
     }
-    await this.pushTokenRepo.update({ userId, deviceId }, update);
+    // THE SAME ONE-OWNER RULE as a registration: the rotated token (or the VoIP token the native
+    // registry just delivered) is this install's now, whoever else's row still names it.
+    let evicted: Array<{ userId: string; deviceId: string }>;
+    try {
+      evicted = await this.pushTokenRepo.manager.transaction((manager) =>
+        claimDestination(
+          manager,
+          userId,
+          deviceId,
+          update,
+          () => manager.getRepository(PushToken).update({ userId, deviceId }, update),
+          true
+        )
+      );
+    } catch (e) {
+      if (!(e instanceof RefreshOwnRowGone)) throw e;
+      // The row this PushSecret named was evicted by another account's registration of the same
+      // install while this request ran: nothing was written, and the refusal is the one a missing
+      // row earns at the guard (`no_stored_secret`), typed, so the device registers afresh.
+      this.logger.warn(
+        `[PUSH_SECRET] rejected user=${userId} device=${deviceId} reason=row_evicted_during_refresh`
+      );
+      throw pushSecretRefusal('Invalid push secret');
+    }
+    await this.afterEviction(userId, deviceId, evicted);
     this.logger.log(
       `[PUSH_REFRESH] user=${userId} device=${deviceId} fcm=${!!update.token} voip=${!!update.voipToken}`
     );

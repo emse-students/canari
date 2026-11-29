@@ -3426,7 +3426,7 @@ their MLS client from ONE snapshot and a send from the tab whose ratchet is behi
 generation the peer has already consumed, then dropped silently (WP-MULTITAB-1).
 
 **The Web Locks API is the path every real browser takes**: one exclusive `canari-tab-leader` lock,
-held until `beforeunload` - or until it is HIDDEN and a visible tab asks for it (the asker steals it), or FROZEN by Chromium (released at `freeze`) ([chat](../frontend/modules/chat.md#the-lead-goes-to-a-tab-that-can-serve-a-hidden-leader-hands-it-over-2026-11-10)) - with mutual exclusion guaranteed by the browser rather than by a
+held until the page LEAVES (the `pagehide` after a `beforeunload`, never the `beforeunload` alone: [chat](../frontend/modules/chat.md#the-lead-is-released-when-the-page-leaves-never-at-beforeunload-2026-11-29)) - or until it is HIDDEN and a visible tab asks for it (the asker steals it), or FROZEN by Chromium (released at `freeze`) ([chat](../frontend/modules/chat.md#the-lead-goes-to-a-tab-that-can-serve-a-hidden-leader-hands-it-over-2026-11-10)) - with mutual exclusion guaranteed by the browser rather than by a
 read-modify-write on `localStorage`. The `BroadcastChannel` + heartbeat implementation is the
 fallback for engines without `navigator.locks` (Tauri WebKitGTK, very old browsers), and
 `canari-mls-tab` still carries the promotion messages on both paths (the take-over request was removed on 2026-11-08, with the follower banner).
@@ -3599,7 +3599,7 @@ later record waits while an earlier one runs in another document), `channelSeal.
 **held** by client `BCDAE226...` and **pending** for client `BCDAE226...` - the same client id on
 both sides, in a browser profile with exactly one page. A Web Locks `clientId` names a document, so
 that document was waiting for a lock it already held, and the only thing that releases that hold is
-its own `beforeunload`. On screen: *"Messagerie chiffree active dans un autre onglet"*, a
+its own unload. On screen: *"Messagerie chiffree active dans un autre onglet"*, a
 *Hors-ligne* header, and not one community ever listed - permanently, with no other tab in
 existence.
 

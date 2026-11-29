@@ -18,6 +18,9 @@ export type PushPlatform = 'android' | 'ios';
  */
 @Entity()
 @Index(['userId', 'deviceId'], { unique: true })
+// Migration 059's two indexes, which the one-owner eviction reads by (names must match it exactly).
+@Index('IDX_push_token_token', ['token'])
+@Index('IDX_push_token_voip_token', ['voipToken'], { where: '"voipToken" IS NOT NULL' })
 export class PushToken {
   @PrimaryGeneratedColumn('uuid')
   id: string;

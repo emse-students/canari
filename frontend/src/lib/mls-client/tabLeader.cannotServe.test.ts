@@ -15,6 +15,7 @@ import {
   deliverBroadcasts,
   FakeBroadcastChannel,
   fakeLockManager,
+  leavePage,
   openDocument,
   settle,
 } from './tabLeaderDocuments.test-helper';
@@ -103,7 +104,7 @@ describe('tabLeader - a tab whose session cannot serve gives the lead up', () =>
 
     // The leader closes: before, the locked follower was granted the lead and kept it while it
     // could serve nothing - the same dead end, reached from the other side.
-    leader.fire('beforeunload');
+    leavePage(leader);
     await settle();
     expect(locked.mod.getTabLeadership()).toBe('follower');
     expect(locked.promoted).toBe(0);
