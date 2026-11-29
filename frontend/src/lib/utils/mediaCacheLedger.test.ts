@@ -11,6 +11,7 @@ import {
   recordServerConfirmed,
 } from './mediaCacheLedger';
 import { writeMediaCacheCap } from './mediaCacheCap';
+import { appendLog } from './sessionLog';
 
 vi.mock('./sessionLog', () => ({ appendLog: vi.fn() }));
 
@@ -76,6 +77,33 @@ describe('the media cache ledger and its cap', () => {
     expect(held.filter((k) => /\/(middle|new)$/.test(k))).toHaveLength(2);
     // The evicted copy's record left with it.
     expect(buckets.get(LEDGER_CACHE_NAME)!.size).toBe(2);
+  });
+
+  /**
+   * ONE LINE PER CHANGE OF STATE, NOT PER DOWNLOAD (owner web log `1.8.3`: 110 identical lines, a
+   * device whose possibly-sole copies alone outweigh the cap, each download evicted by the next pass).
+   */
+  it('says the cap state when it changes, never once per eviction', async () => {
+    const buckets = installCaches();
+    writeMediaCacheCap(250 * MB);
+    const legacy = cipherCacheKey(BASE, 'legacy');
+    buckets.set(CIPHER_CACHE_NAME, new Map([[abs(legacy), weighing(300 * MB)]]));
+    vi.mocked(appendLog).mockClear();
+    const now = Date.now();
+    for (let i = 0; i < 5; i++) {
+      await download(buckets, `fresh-${i}`, 10, now + i);
+      await enforceMediaCacheCap(now + i);
+    }
+    const capLines = () =>
+      vi.mocked(appendLog).mock.calls.filter(([line]) => String(line).startsWith('[MEDIA_CAP]'));
+    expect(capLines()).toHaveLength(1);
+    expect(capLines()[0][0]).toContain('over the cap, 1 kept as possibly sole');
+
+    // The sole copy confirmed and evicted: back under the cap, said once, with the evictions counted.
+    await recordServerConfirmed(BASE, ['legacy'], null, now + 10);
+    await enforceMediaCacheCap(now + 10);
+    expect(capLines()).toHaveLength(2);
+    expect(capLines()[1][0]).toMatch(/under the cap - \d+ cached media evicted/);
   });
 
   it('keeps a copy it never saw the server confirm, and weighs it once', async () => {

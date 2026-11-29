@@ -26,7 +26,7 @@ function openWithNeighbours(neighbours: number) {
   const convs = useConversations();
   convs.conversations.set(OPEN, row(OPEN));
   for (let i = 0; i < neighbours; i += 1) convs.conversations.set(`other-${i}`, row(`other-${i}`));
-  convs.selectConversation(OPEN);
+  convs.selectConversation(OPEN, 'tap');
   const seen: unknown[] = [];
   const stop = $effect.root(() => {
     $effect(() => {

@@ -12,6 +12,7 @@
   import { canShareOut, runShareOut, shareTextOut } from '$lib/sharing/shareOut';
   import { getSavedUserId } from '$lib/stores/user';
   import { requestDirectConversationWith } from '$lib/utils/chat/pendingChatOpening';
+  import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
 
@@ -55,6 +56,8 @@
       return;
     }
     Log.d('BOOKINGS', `"Contact": asking the chat page for the DM with the space's responsible`);
+    // The reader's gesture first: anything older that could still open on its own gives way.
+    noteReaderGesture({ label: 'a DM', from: 'pending-open', releaseLanding: true });
     requestDirectConversationWith(owner, contact.userId, sessionStorage);
     goto(resolve('/chat'));
   }
