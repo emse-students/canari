@@ -934,18 +934,38 @@ navigation cancels anything. From that event, `conformNativeFetch` - the one wra
 rejection is HELD (`heldWhileLeaving`, one `[PAGE]` debug line per hold), because a leaving document
 has no reader for it, and the connectivity store never sees it.
 
-**A `beforeunload` is not a departure** (review of #4223): `navigation/unsavedChanges.ts` cancels one
-through SvelteKit's `nav.cancel`, the map and space editors prompt, and a `mailto:` or `tel:` link
-fires it without leaving. So the fact is lifted on the first proof that the page stayed: the event was
-prevented (or given a prompting `returnValue`, read when the fact is asked, so a later handler counts);
-a request STARTED after the event got an answer (one begun before proves nothing: an answer can land
-between the event and the cut); a pointer or a key; the page becoming visible; or the back/forward
-cache restoring it. Each held rejection then settles: as the caller's `TransportFailureError` when
-the page stayed (it really got no answer), as `PageUnloadAbortError` - which `isTransportFailure`
-does not read - when the bfcache restored it. The error left is the safe one: a request cut by a real
-departure read as a transport failure is a noisy line, never a request held for ever. Nothing about
-the rejection's text is read. Tests: `pageUnload.test.ts` (a cancelled unload, then a failure, is
-reported). The leader election reads the same event as final:
+**A `beforeunload` is not a departure, and nothing it carries says which** (reviews of #4223).
+`navigation/unsavedChanges.ts` cancels one through SvelteKit's `nav.cancel`, the map and space editors
+prompt, a `mailto:` or `tel:` link fires it without leaving, and a navigation can be abandoned (the
+stop button, a `204`, a download, an external protocol). Two proofs a first version read were wrong
+and were dropped: a PREVENTED event (a prompt the member answers "Leave" still leaves with
+`defaultPrevented` set, and an engine with no sticky user activation skips the prompt and leaves), and
+an ANSWER to a request started after the event (the old document keeps running, and booting, until the
+new one commits, so its requests are answered during a real navigation). So the model is three
+states, each moved only by an event:
+
+| Event | State | What a cut request does |
+| --- | --- | --- |
+| `beforeunload` | maybe leaving | held, one `[PAGE]` debug line |
+| `pagehide`, not `persisted` | left | stays held: settling it would run every caller's error branch in a dying document, the very noise this removes |
+| a pointer or a key (capture phase), `visibilitychange` to visible | stayed | each held rejection settles as the caller's `TransportFailureError` - it really got no answer |
+| `pageshow` with `persisted` (the bfcache) | stayed | each settles as `PageUnloadAbortError`, which `isTransportFailure` does not read |
+
+Nothing about the rejection's text is read, and nothing here runs on a clock.
+
+**The bound** (review of #4223, P3-3): a navigation abandoned without a `pagehide` holds its cut
+requests until the member next acts on the page or shows it again. What can sit behind such a hold,
+and why it is accepted: a single-flight token refresh (every `getToken` caller waits on it) and a
+serialized MLS step (the per-group scheduler waits on its delivery fetch). An abandoned navigation is
+almost always the member's own gesture on a visible page (a link to a download, the stop button), so
+their next pointer or key - the first thing they do to the page - lifts it; in a hidden tab the
+browser throttles everything anyway and showing the tab lifts it. A visible page left untouched after
+the stop button can trip `[QUEUE] STUCK` on the on-screen clock: that alarm is then TRUE (the queue
+waits), and it names the cause in the `[PAGE]` hold line beside it. A timer that settled the hold
+would trade this for a clock whose wrong guess is a false `server unreachable`, which is what this
+section exists to remove. Tests: `pageUnload.test.ts` (prevented then left: held; answered during a
+real navigation: held; input, visibility and bfcache lift it). The leader election reads the same
+event as final:
 [its own entry](../backlog.d/p1-the-tab-leader-lets-go-of-the-lead-on-a-beforeunload-that-may-be-cancelled.md).
 
 ## 15. An offline cold start sends nothing it knows will fail (2026-10-15)

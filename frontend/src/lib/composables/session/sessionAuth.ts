@@ -143,7 +143,7 @@ import {
 } from '$lib/utils/chat/historyReconcile';
 import { resetWelcomeSent } from '$lib/utils/chat/welcomeSent';
 import { onPeersCameOnline, whenAnyComesOnline } from '$lib/stores/presenceStore';
-import { canonicalIdentity, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
+import { memberWaitArmer } from '$lib/utils/chat/memberWaitArmer';
 import { sendHistoryProbe } from '$lib/utils/chat/groupActions';
 import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
 import { canSendInGroup, holdsGroupState } from '$lib/utils/chat/groupUsability';
@@ -2784,30 +2784,15 @@ export async function loginImpl(
     // session's presence edge named only users already watched, mostly outside the group (owner web
     // log `1.8.3`: 57 edges, 114 `no member online`). MEMBERSHIP IS WHAT THIS DEVICE HOLDS
     // (`getLocalGroups`): a tree read that fails for another reason leaves the group deferred.
-    setPeerWaitArmer(async (groupId, retry) => {
-      // Never build an MLS client for a session that has ended (see the edge below).
-      if (!ctx.getStorage()) return null;
-      const mls = ctx.ensureMls();
-      if (!mls.getLocalGroups().includes(groupId)) {
-        cb.log(
-          `[HISTORY_RECONCILE] ${groupId.slice(0, 8)}… is not held here - no member to wait for`
-        );
-        return null;
-      }
-      const self = userIdOfLeaf(ctx.getUserId());
-      const thisDevice = canonicalIdentity(`${self}:${mls.getDeviceId()}`);
-      const users = new Set<string>();
-      const ownDevices = new Set<string>();
-      for (const identity of await mls.getGroupMemberIdentities(groupId)) {
-        const device = canonicalIdentity(identity);
-        if (device === null) continue;
-        const user = userIdOfLeaf(device);
-        if (user !== self) users.add(user);
-        else if (device !== thisDevice) ownDevices.add(device);
-      }
-      const cancel = users.size > 0 ? whenAnyComesOnline([...users], retry) : () => {};
-      return { cancel, ownDevices };
-    });
+    setPeerWaitArmer(
+      memberWaitArmer({
+        // Never build an MLS client for a session that has ended (see the edge below).
+        mls: () => (ctx.getStorage() ? ctx.ensureMls() : null),
+        userId: () => ctx.getUserId(),
+        watch: (users, retry) => whenAnyComesOnline(users, retry),
+        log: cb.log,
+      })
+    );
 
     void retryDeferredReconciliations(mlsService, mlsService.getLocalGroups(), cb.log);
 

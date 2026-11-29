@@ -1546,7 +1546,7 @@ export async function retryDeferredReconciliations(
  * cannot report (the account is always "online" through this device), so a live frame from one of
  * them is what wakes the group instead ({@link noteOwnDeviceLive}).
  */
-export interface PeerWait {
+interface PeerWait {
   /** Detaches the presence waiter. */
   cancel: () => void;
   /** Canonical `userId:deviceId` of this account's other devices on the group's tree. */
@@ -1571,10 +1571,22 @@ interface ArmedWait {
 }
 
 /**
- * The waits by group. At most one per group: a second deferral finds it and arms nothing. `arming`
- * while the armer reads the tree, so two deferrals in a row arm one wait.
+ * A wait being armed, while the armer reads the tree. Its own token: a resolve that comes back after
+ * a teardown, a forget or a re-arm finds a different slot (or none) and cancels what it armed.
  */
-const peerWaits = new Map<string, ArmedWait | 'arming'>();
+interface ArmingWait {
+  arming: symbol;
+}
+
+/**
+ * The waits by group. At most one per group: a second deferral finds it and arms nothing, so two
+ * deferrals in a row arm one wait.
+ */
+const peerWaits = new Map<string, ArmedWait | ArmingWait>();
+
+function isArmed(slot: ArmedWait | ArmingWait | undefined): slot is ArmedWait {
+  return slot !== undefined && 'wait' in slot;
+}
 
 /** The client {@link reconcileGroupOutcome} asks through. */
 type ReconcileService = Parameters<typeof reconcileGroupOutcome>[0];
@@ -1586,13 +1598,13 @@ export function setPeerWaitArmer(fn: PeerWaitArmer | null): void {
 }
 
 function cancelPeerWaits(): void {
-  for (const armed of peerWaits.values()) if (armed !== 'arming') armed.wait.cancel();
+  for (const armed of peerWaits.values()) if (isArmed(armed)) armed.wait.cancel();
   peerWaits.clear();
 }
 
 function cancelPeerWait(groupId: string): void {
   const armed = peerWaits.get(groupId);
-  if (armed && armed !== 'arming') armed.wait.cancel();
+  if (isArmed(armed)) armed.wait.cancel();
   peerWaits.delete(groupId);
 }
 
@@ -1614,7 +1626,8 @@ function waitForAMember(
 ): void {
   const armer = armPeerWait;
   if (!armer || peerWaits.has(groupId)) return;
-  peerWaits.set(groupId, 'arming');
+  const slot: ArmingWait = { arming: Symbol(groupId) };
+  peerWaits.set(groupId, slot);
   const short = groupId.slice(0, 8);
   const retry = () => {
     cancelPeerWait(groupId);
@@ -1625,15 +1638,15 @@ function waitForAMember(
   };
   armer(groupId, retry).then(
     (wait) => {
-      if (peerWaits.get(groupId) !== 'arming') {
-        wait?.cancel(); // forgotten, reset or already fired while arming
+      if (peerWaits.get(groupId) !== slot) {
+        wait?.cancel(); // forgotten, reset, torn down or armed again while this one read the tree
         return;
       }
       if (wait) peerWaits.set(groupId, { wait, retry });
       else peerWaits.delete(groupId);
     },
     (e: unknown) => {
-      if (peerWaits.get(groupId) === 'arming') peerWaits.delete(groupId);
+      if (peerWaits.get(groupId) === slot) peerWaits.delete(groupId);
       log(
         `[HISTORY_RECONCILE] the wait for a member of ${short}… could not be armed: ${String(e)}`
       );
@@ -1651,27 +1664,13 @@ export function noteOwnDeviceLive(identity: string): void {
   if (device === null) return;
   // A snapshot: each retry removes its own entry.
   for (const armed of Array.from(peerWaits.values())) {
-    if (armed !== 'arming' && armed.wait.ownDevices.has(device)) armed.retry();
+    if (isArmed(armed) && armed.wait.ownDevices.has(device)) armed.retry();
   }
 }
 
 /** Groups with an armed or arming wait. Exposed for tests and diagnostics. */
 export function groupsWaitingForAMember(): string[] {
   return [...peerWaits.keys()];
-}
-
-/**
- * How many groups wait for a PEER to come back (`no-peer-online`) - the only deferral a presence edge
- * can lift. A `no-probe-sender` group is lifted by the sender's installation, never by presence.
- *
- * The presence edge asks this first: a flap with nothing owed re-runs nothing and says nothing
- * (owner's console export, 2026-11-10: the retry line fired every 30-60 s on a slow link while
- * `deferred` was empty, so each pass sent nothing and only logged).
- */
-export function groupsAwaitingAPeer(): number {
-  let count = 0;
-  for (const reason of deferred.values()) if (reason === 'no-peer-online') count += 1;
-  return count;
 }
 
 /** Groups whose reconciliation could not be attempted, and why. Exposed for tests and diagnostics. */

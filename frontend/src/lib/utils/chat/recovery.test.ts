@@ -2232,8 +2232,8 @@ describe('a peer coming back online discharges the proof that nobody could repai
 
     // One answer, two records. The history reconciliations wait on their own trees
     // (`setPeerWaitArmer`, over `whenAnyComesOnline`); the dead ends are discharged by this edge.
-    expect(src).toContain('setPeerWaitArmer(async (groupId, retry) => {');
-    expect(src).toContain('whenAnyComesOnline([...users], retry)');
+    expect(src).toContain('setPeerWaitArmer(\n      memberWaitArmer({');
+    expect(src).toContain('watch: (users, retry) => whenAnyComesOnline(users, retry)');
     expect(body).toContain('forgetProvenDeadEnds(');
   });
 });

@@ -22,7 +22,6 @@ import {
   noteOwnDeviceLive,
   groupsWaitingForAMember,
   deferredReconciliations,
-  groupsAwaitingAPeer,
   forgetGroupReconciliation,
   noteCoverageShortfall,
   noteCannotRepair,
@@ -268,16 +267,16 @@ describe('reconcileGroup', () => {
     expect(deferredGroups()).toEqual([]);
   });
 
-  it('counts only the groups a returning PEER can lift (the presence edge asks this first)', async () => {
-    expect(groupsAwaitingAPeer()).toBe(0);
-
+  it('records which deferrals a returning PEER can lift, and which only a sender can', async () => {
     setHistoryProbeSender(null);
     await reconcileGroup(service(), GROUP, log);
-    expect(groupsAwaitingAPeer()).toBe(0); // waiting for a sender, which presence cannot install
-
     setHistoryProbeSender(probe);
     await reconcileGroup(service({ noPeerOnline: true }), 'other-group', log);
-    expect(groupsAwaitingAPeer()).toBe(1);
+
+    expect(deferredReconciliations()).toEqual([
+      [GROUP, 'no-probe-sender'], // waiting for a sender, which presence cannot install
+      ['other-group', 'no-peer-online'],
+    ]);
   });
 
   it('stays deferred while the sender is still missing, so a later edge still finds it', async () => {
@@ -923,6 +922,46 @@ describe('the wait for a member of the group', () => {
 
     expect(cancels.get(GROUP)).toHaveBeenCalled();
     expect(groupsWaitingForAMember()).toEqual([]);
+  });
+
+  it('cancels every wait on teardown, which releases its presence hold', async () => {
+    const { cancels } = manualArmer();
+    const mls = service({ noPeerOnline: true });
+    await reconcileGroup(mls, GROUP, log);
+    await reconcileGroup(mls, OTHER, log);
+    await flushMacrotask();
+
+    setPeerWaitArmer(null);
+
+    expect(cancels.get(GROUP)).toHaveBeenCalledOnce();
+    expect(cancels.get(OTHER)).toHaveBeenCalledOnce();
+    expect(groupsWaitingForAMember()).toEqual([]);
+  });
+
+  it('cancels a wait armed across a teardown, and keeps the one the next session armed', async () => {
+    // The first session's armer is still reading the tree when the session ends and a new one
+    // defers the group again: the late resolve must not take the new session's slot.
+    let resolveFirst!: (wait: { cancel: () => void; ownDevices: Set<string> }) => void;
+    setPeerWaitArmer(() => new Promise((resolve) => (resolveFirst = resolve)));
+    await reconcileGroup(service({ noPeerOnline: true }), GROUP, log);
+    setPeerWaitArmer(null);
+    const { fire, cancels } = manualArmer();
+    const mls = service({ noPeerOnline: true });
+    await reconcileGroup(mls, GROUP, log);
+    await flushMacrotask();
+
+    const lateCancel = vi.fn();
+    resolveFirst({ cancel: lateCancel, ownDevices: new Set() });
+    await flushMacrotask();
+
+    expect(lateCancel).toHaveBeenCalledOnce();
+    expect(cancels.get(GROUP)).not.toHaveBeenCalled();
+    expect(groupsWaitingForAMember()).toEqual([GROUP]);
+    probe.mockClear();
+    mls.sendHistoryRequest.mockResolvedValue({});
+    fire(GROUP);
+    await flushMacrotask();
+    expect(probe.mock.calls.map(([g]) => g)).toEqual([GROUP]);
   });
 });
 

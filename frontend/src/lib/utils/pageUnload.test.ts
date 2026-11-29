@@ -23,6 +23,13 @@ function beforeUnload(cancel: 'none' | 'prevent' | 'returnValue' = 'none'): void
   window.dispatchEvent(ev);
 }
 
+/** Fires the `pagehide` of a document that is discarded (not kept in the back/forward cache). */
+function pageHide(): void {
+  const ev = new Event('pagehide');
+  Object.defineProperty(ev, 'persisted', { value: false });
+  window.dispatchEvent(ev);
+}
+
 /** Starts a request the engine cuts with the transport shape, and records how it ends. */
 function cutRequest(): { outcome: () => unknown } {
   let outcome: unknown = 'pending';
@@ -66,17 +73,28 @@ describe('a request the page cancelled by leaving', () => {
     expect(failure).toBeInstanceOf(TransportFailureError);
   });
 
-  it.each(['prevent', 'returnValue'] as const)(
-    'reports a later failure after a CANCELLED unload (%s)',
-    async (cancel) => {
-      beforeUnload(cancel);
-      expect(isPageLeaving()).toBe(false);
-      const failure = await conformNativeFetch(vi.fn().mockRejectedValue(new TypeError('x')))(
-        'https://x/api'
-      ).catch((e: unknown) => e);
-      expect(failure).toBeInstanceOf(TransportFailureError);
-    }
-  );
+  it('keeps holding when the unload was prevented and the page left anyway (pagehide)', async () => {
+    // The member answered "Leave" to the prompt, or the engine skipped it without user activation:
+    // the event carries `defaultPrevented` and the document goes all the same.
+    beforeUnload('prevent');
+    expect(isPageLeaving()).toBe(true);
+    const req = cutRequest();
+    pageHide();
+    window.dispatchEvent(new Event('pointerdown')); // a dying document hears nothing that lifts
+    await settle();
+
+    expect(req.outcome()).toBe('pending');
+    expect(isPageLeaving()).toBe(true);
+  });
+
+  it('reports a failure once a cancelled unload is followed by the member acting on the page', async () => {
+    beforeUnload('returnValue');
+    window.dispatchEvent(new Event('keydown'));
+    const failure = await conformNativeFetch(vi.fn().mockRejectedValue(new TypeError('x')))(
+      'https://x/api'
+    ).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(TransportFailureError);
+  });
 
   it('lets a held request go as a transport failure once the member acts on the page (mailto)', async () => {
     beforeUnload();
@@ -90,18 +108,16 @@ describe('a request the page cancelled by leaving', () => {
     expect(isPageLeaving()).toBe(false);
   });
 
-  it('reads an answer to a request STARTED after the event as proof of staying, never one begun before', async () => {
-    let answerEarly: (r: Response) => void = () => {};
-    const early = conformNativeFetch(vi.fn(() => new Promise<Response>((r) => (answerEarly = r))))(
-      'https://x/early'
-    );
+  it('stays held when a request started during a real navigation is answered', async () => {
+    // The old document keeps running - and booting - until the new one commits: an answer in that
+    // window says nothing about staying (the leader-promotion reload of the 1.8.3 log).
     beforeUnload();
-    answerEarly(new Response('ok'));
-    await early;
-    expect(isPageLeaving()).toBe(true);
-
+    const req = cutRequest();
     await conformNativeFetch(vi.fn().mockResolvedValue(new Response('ok')))('https://x/late');
-    expect(isPageLeaving()).toBe(false);
+    await settle();
+
+    expect(isPageLeaving()).toBe(true);
+    expect(req.outcome()).toBe('pending');
   });
 
   it('lifts the fact when the page becomes visible again', () => {

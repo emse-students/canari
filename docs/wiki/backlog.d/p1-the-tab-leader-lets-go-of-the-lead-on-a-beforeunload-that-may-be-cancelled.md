@@ -18,8 +18,10 @@ kill.
 
 **Owed:** release the lead on the departure that cannot be cancelled (`pagehide` without
 `persisted`), or keep the `beforeunload` release and re-queue for the lock on the first proof that the
-page stayed - the same proofs `utils/pageUnload.ts` lifts on (a prevented event, an answer to a
-request started since, input, visibility). A test: a cancelled `beforeunload` on a sole tab leaves it
-the leader, or makes it leader again. See [chat](../frontend/modules/chat.md) for the election and
+page stayed - the same events `utils/pageUnload.ts` lifts on: a pointer or a key, the page becoming
+visible, a bfcache `pageshow`. Neither a prevented event (a prompt answered "Leave" leaves with it set)
+nor an answer to a request started since (the old document runs until the new one commits) is such a
+proof. Tests: a cancelled `beforeunload` on a sole tab, then input, makes it leader again; a prevented
+`beforeunload` followed by `pagehide` stays released. See [chat](../frontend/modules/chat.md) for the election and
 [offline](../frontend/offline-and-weak-network.md#a-request-the-page-cancelled-by-leaving-is-not-a-transport-failure-2026-11-28)
 for the proofs.

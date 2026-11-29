@@ -9,29 +9,33 @@
  * `[followState]`, `[FORMS]`, `[POSTS]`: owner web log `1.8.3`, 2026-11-28 21:03:12, 70 ms after
  * "Leader promoted - reloading"). The server had answered everything around them.
  *
- * The browser says when the document starts leaving: `beforeunload`, which fires before the
- * navigation cancels anything. BUT A `beforeunload` IS NOT A DEPARTURE (review of #4223): a handler
- * may cancel it (`unsavedChanges.ts` through SvelteKit's `nav.cancel`, the space editor's prompt),
- * and a `mailto:` or `tel:` link fires it without the page going anywhere. So the fact is held only
- * while nothing contradicts it, and it is lifted on the first PROOF THAT THE PAGE STAYED:
- * - the event itself was prevented (`defaultPrevented`, or a `returnValue` set to prompt) - read
- *   when the fact is asked, so a handler that runs after ours still counts;
- * - a request STARTED after the event got an answer ({@link noteAnswerSince});
- * - the member acted on the page (a pointer or a key);
- * - the page became visible again;
- * - the back/forward cache restored it (`pageshow`, `persisted`).
- * The error the lift guards against is the safe one: a request cut by a real departure that is
- * then read as a transport failure is a noisy line, never a request held for ever.
+ * The browser says when the document MAY be leaving: `beforeunload`, which fires before the
+ * navigation cancels anything. It is not a departure (reviews of #4223): a handler may cancel it
+ * (`unsavedChanges.ts` through SvelteKit's `nav.cancel`, the map and space editors' prompts), a
+ * `mailto:` or `tel:` link fires it without leaving, and a navigation may be abandoned (the stop
+ * button, a `204`, a download). Nor is anything the event carries a proof either way: a prompt the
+ * member answers "Leave" still leaves with `defaultPrevented` set, and an engine with no sticky user
+ * activation skips the prompt and leaves anyway; an answer to a request started after the event
+ * proves nothing either, because the old document keeps running - and booting - until the new one
+ * commits. So the model is three states, each moved by an event only:
+ * - `beforeunload`: MAYBE LEAVING - a request the engine cuts is held, not reported;
+ * - `pagehide` without `persisted`: LEFT - nothing can lift it any more, and the held requests stay
+ *   held: settling them would run every caller's error branch in a dying document, which is the
+ *   very noise this removes;
+ * - a pointer or a key, the page becoming visible, or the back/forward cache restoring it: STAYED -
+ *   each held rejection settles (the caller's transport failure; `PageUnloadAbortError` from the
+ *   bfcache).
+ * The bound, with no clock: a navigation abandoned without a `pagehide` holds its cut requests until
+ * the member next acts on the page or shows it again. A single-flight token refresh or a serialized
+ * MLS step behind such a hold waits as long - accepted, and why, on the wiki page below.
  *
  * @see docs/wiki/frontend/offline-and-weak-network.md ("A request the page cancelled by leaving is not a transport failure")
  */
 
 import { Log } from '$lib/utils/Log';
 
-/** The `beforeunload` this document is leaving on, or `null` when it is not leaving. */
-let leavingOn: BeforeUnloadEvent | null = null;
-/** Counts the `beforeunload` events heard, so a request knows whether it began after the current one. */
-let departures = 0;
+/** Where this document stands: not leaving, maybe leaving (`beforeunload`), or left (`pagehide`). */
+let state: 'here' | 'maybe-leaving' | 'left' = 'here';
 
 /** A held rejection, settled one way or the other when the fact is lifted. */
 interface Held {
@@ -59,17 +63,10 @@ export class PageUnloadAbortError extends Error {
   }
 }
 
-/** Whether a `beforeunload` was cancelled: prevented, or given a `returnValue` that prompts. */
-function wasCancelled(ev: BeforeUnloadEvent): boolean {
-  // `returnValue` is deprecated, but it is still how a legacy handler asks for the prompt.
-  const asked: unknown = ev.returnValue;
-  return ev.defaultPrevented || (typeof asked === 'string' ? asked !== '' : asked === false);
-}
-
-/** Lifts the fact and settles every held rejection, `how` the proof says. */
-function lift(proof: string, how: 'stayed' | 'restored'): void {
-  if (leavingOn === null) return;
-  leavingOn = null;
+/** The page stayed: lifts the fact and settles every held rejection, `how` the proof says. */
+function stayed(proof: string, how: 'stayed' | 'restored'): void {
+  if (state === 'here') return;
+  state = 'here';
   const settle = held.splice(0);
   Log.d('PAGE', `not leaving after all (${proof}) - ${settle.length} held rejection(s) settled`);
   for (const h of settle) h[how]();
@@ -78,41 +75,31 @@ function lift(proof: string, how: 'stayed' | 'restored'): void {
 function watch(): void {
   if (watched || typeof window === 'undefined') return;
   watched = true;
-  window.addEventListener('beforeunload', (ev) => {
-    departures += 1;
-    leavingOn = ev;
+  window.addEventListener('beforeunload', () => {
+    if (state === 'here') state = 'maybe-leaving';
+  });
+  window.addEventListener('pagehide', (ev) => {
+    if (!ev.persisted) state = 'left';
   });
   window.addEventListener('pageshow', (ev) => {
-    if (ev.persisted) lift('shown again from the back/forward cache', 'restored');
+    if (ev.persisted) stayed('shown again from the back/forward cache', 'restored');
   });
-  const acted = () => lift('the member acted on the page', 'stayed');
+  const acted = () => {
+    if (state === 'maybe-leaving') stayed('the member acted on the page', 'stayed');
+  };
   window.addEventListener('pointerdown', acted, { capture: true });
   window.addEventListener('keydown', acted, { capture: true });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') lift('the page became visible', 'stayed');
+    if (document.visibilityState === 'visible' && state === 'maybe-leaving') {
+      stayed('the page became visible', 'stayed');
+    }
   });
 }
 
-/** Whether this document has started leaving (reload, navigation away, close) and nothing says it stayed. */
+/** Whether this document may be leaving (reload, navigation away, close) and nothing says it stayed. */
 export function isPageLeaving(): boolean {
   watch();
-  if (leavingOn !== null && wasCancelled(leavingOn)) lift('the unload was cancelled', 'stayed');
-  return leavingOn !== null;
-}
-
-/** A mark to take when a request starts, for {@link noteAnswerSince}. */
-export function departureMark(): number {
-  return departures;
-}
-
-/**
- * A request started at `mark` got an answer. When it began AFTER the current `beforeunload`, the
- * page is still running requests to completion: proof that it stayed. One that began before proves
- * nothing - an answer can land in the window between the event and the cut.
- */
-export function noteAnswerSince(mark: number): void {
-  if (leavingOn !== null && mark === departures)
-    lift('a request started since was answered', 'stayed');
+  return state !== 'here';
 }
 
 /**
@@ -137,7 +124,7 @@ export function heldWhileLeaving(raw: unknown, asStayed: (raw: unknown) => Error
 
 /** Test seam: forget the fact and every held rejection. */
 export function resetPageLeavingForTests(): void {
-  leavingOn = null;
+  state = 'here';
   held.length = 0;
 }
 
