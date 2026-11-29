@@ -233,6 +233,20 @@ describe('whenAnyComesOnline', () => {
     whenAnyComesOnline(['bob'], vi.fn());
     expect(idsOfCall(fetchMock.mock.calls[0] ?? [])).toEqual(['bob']);
   });
+
+  it('stops polling them once it fires or is cancelled, and leaves a hold someone else has', async () => {
+    const cancel = whenAnyComesOnline(['bob', 'carol'], vi.fn());
+    whenAnyComesOnline(['dave'], vi.fn());
+    watchUsers(['carol']); // a presence dot on screen
+    cancel();
+    presenceMap.set({ dave: true }); // the second waiter fires
+    await checkPresenceNow(); // the poll the first watch started, coalesced
+
+    fetchMock.mockClear();
+    await checkPresenceNow();
+
+    expect(fetchMock.mock.calls.flatMap((call) => idsOfCall(call))).toEqual(['carol']);
+  });
 });
 
 describe('the presence audience (WP-PRESENCE, 2026-10-18)', () => {

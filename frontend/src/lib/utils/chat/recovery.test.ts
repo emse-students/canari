@@ -2217,7 +2217,7 @@ describe('a peer coming back online discharges the proof that nobody could repai
     expect(lines.join(' | ')).toContain('a peer came back online - 1 group(s)');
   });
 
-  it('sessionAuth discharges BOTH records of "nobody was online" on the one edge', async () => {
+  it('sessionAuth discharges BOTH records of "nobody was online"', async () => {
     // WHY A SOURCE TEST (WP-T5: keep). Both discharges are driven above; that the session's one
     // peers-online edge calls BOTH is a wiring statement in `sessionAuth`, which runs only over a
     // live MLS client, store and gateway - a harness for it would assert its own mocks.
@@ -2230,9 +2230,10 @@ describe('a peer coming back online discharges the proof that nobody could repai
     const edge = src.slice(src.indexOf('onPeersCameOnline(() => {'));
     const body = edge.slice(0, edge.indexOf('\n    });'));
 
-    // One answer, one edge. A record of it that this callback does not name is a session-long dead
-    // end waiting for a state change nothing on this device can cause.
-    expect(body).toContain('retryDeferredReconciliations(');
+    // One answer, two records. The history reconciliations wait on their own trees
+    // (`setPeerWaitArmer`, over `whenAnyComesOnline`); the dead ends are discharged by this edge.
+    expect(src).toContain('setPeerWaitArmer(\n      memberWaitArmer({');
+    expect(src).toContain('watch: (users, retry) => whenAnyComesOnline(users, retry)');
     expect(body).toContain('forgetProvenDeadEnds(');
   });
 });
