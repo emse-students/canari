@@ -1337,7 +1337,12 @@ no op to trust) and puts an `InterruptedException`'s interrupt flag back. **An o
 answers it even when it throws**: a claim answers `claim-failed` with its id and lets the page's hold
 go (`claimAndroidMailWatch` rejects on it, and the page watch does not start), an arm answers `armed`
 `failed`, a forget still tells the service `Forgotten` (`claimMailOp`, `armMailOp`, `forgetMailOp`,
-JVM-tested). A run's end the service could not be sent is read by the service on its own main thread,
+JVM-tested). A refused claim - failed, or never sent - ends the page's run as a run that ended by
+itself does: no run, the service and its "watching" notification released, and none again until a
+fact changes (`mailWatch.claimRefused.svelte.test.ts`). A forget that throws before it decided which
+run it concerns still says `Forgotten`, so a NATIVE service leaves even when its run watched another
+account; that is accepted, because one sealed copy is armed at a time and stopping is the direction
+the user asked for. A run's end the service could not be sent is read by the service on its own main thread,
 through the same table, so it never stays NATIVE with its notification up for a run that is gone. The cursor is written BEFORE the notice is posted: a process killed between
 the two loses that one notice, never shows it twice - lot 4's documented "never twice" trade-off.
 

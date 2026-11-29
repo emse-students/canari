@@ -248,9 +248,15 @@ export function pauseUntilRetry(ms: number, signal: AbortSignal): Promise<void> 
 
 /**
  * Runs `watcher` under the account's Web Lock where the engine has one (the web: one tab watches,
- * the others wait for the lock), or directly.
+ * the others wait for the lock), or directly. On Android a claim that was not sent or that the
+ * native side failed calls `refused`: the run never started, and the caller ends it.
  */
-function runExclusive(userId: string, watcher: MailWatcher, signal: AbortSignal): void {
+function runExclusive(
+  userId: string,
+  watcher: MailWatcher,
+  signal: AbortSignal,
+  refused: (reason: string) => void
+): void {
   if (isAndroidTauriRuntime()) {
     // One watcher at a time over the one cursor: the native run is stopped and JOINED first.
     void claimAndroidMailWatch().then(
@@ -263,6 +269,7 @@ function runExclusive(userId: string, watcher: MailWatcher, signal: AbortSignal)
           'MAIL-WATCH',
           `ERROR: the claim was not sent or failed - the page watch does not start (${String(err)})`
         );
+        if (!signal.aborted) refused('the claim was refused');
       }
     );
     return;
@@ -428,11 +435,14 @@ export function watchMailNotifications(): void {
       if (isAndroidTauriRuntime()) releaseOnceStopped(stopped);
     }
     if (run && !running && facts.client) {
-      const watcher = watcherOf(facts.client);
+      const client = facts.client;
+      const watcher = watcherOf(client);
       const lock = new AbortController();
-      const { userId } = facts.client;
-      running = { client: facts.client, watcher, lock };
-      eraseOrder.startAfter(userId, lock.signal, () => runExclusive(userId, watcher, lock.signal));
+      const { userId } = client;
+      running = { client, watcher, lock };
+      eraseOrder.startAfter(userId, lock.signal, () =>
+        runExclusive(userId, watcher, lock.signal, (reason) => endRun(client, reason))
+      );
     }
     holdService(running !== null);
 
@@ -505,7 +515,11 @@ export function watchMailNotifications(): void {
     void armNativeCopyIfCurrent(client, () => lastNativeKey === key);
   };
 
-  runEndedListener = (client, reason) => {
+  /**
+   * The run of `client` ended by itself, or its claim was refused before it started: no run, no
+   * service notification, and none again until one of its facts changes.
+   */
+  const endRun = (client: MailClient, reason: string) => {
     if (!running || running.client !== client || !lastFacts) return;
     Log.i('MAIL-WATCH', `the run ended by itself (${reason}) - released until a fact changes`);
     const ended = running;
@@ -515,6 +529,7 @@ export function watchMailNotifications(): void {
     holdService(false);
     if (isAndroidTauriRuntime()) releaseAndroidMailWatch();
   };
+  runEndedListener = endRun;
 
   // iOS: the waiting loop runs on screen only (see WatchFacts.loopAllowed) - told by the event.
   let appOnScreen = $state(isAppOnScreen());
