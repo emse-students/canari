@@ -749,6 +749,16 @@ its 300 reloads. On the targets with an address for the take-out: 0 failures in 
 300. On the targets with a container name and the API switch: 0 failures in 37 018 POSTs across
 300. Case 2 alone crosses four such reloads, which is why the window showed once in 58 runs.
 
+**The new replica is not chosen before it listens (2026-11-29).** Docker's DNS names a container from
+its START, and the list at rest is the service's DNS name, so between `up --scale` and the first healthy
+read a proxy could pick the new replica while its process still booted: `connect() failed (111)`, healed
+by `proxy_next_upstream` (main CI run 46232910456 logged one on the retired frontend at the second the new
+api started; the bridge hands a freed address to the next container, so the refused address was the new
+replica's). `replace_overlap` now pins the proxies to the one running replica by name BEFORE starting the
+new one (`rotation_take_out <service> <old>`, only when that replica is healthy), and the take-out that
+follows names the new one. `deploy-rolling.test.sh` asserts zero `connect() failed (111` on any retired
+replica. With several running replicas the pin is not made (one name cannot stand for all of them).
+
 **Read in production (2026-11-14, the `v1.6.12` deploy, read-only).** Across the deploy job
 (about 09:07-09:14Z) and the six minutes after it, the production edge - the one proxy that stays up
 through a release - logged 0 `no live upstreams`, 0 `connect() failed`, 0 resets and 0 lines of

@@ -929,10 +929,33 @@ replace_overlap() {
     return
   fi
 
+  # THE NEW REPLICA IS NOT CHOSEN BEFORE IT LISTENS (2026-11-29, main CI run 46232910456). Docker's DNS
+  # names a container the moment it STARTS, and the list at rest is the service's DNS name, so every
+  # proxy resolving it could pick the new replica while its process still booted: `connect() failed (111:
+  # Connection refused)`, healed only by nginx's `proxy_next_upstream` retry - a race that heals is still
+  # a defect (a request the retry cannot replay is a 502). With ONE running replica, the proxies are
+  # pinned to it by name BEFORE the new one starts; the take-out below then names the new one once it is
+  # healthy. A replica that is not healthy is not pinned to (it is what this deploy may be repairing).
+  if [ "$count" -eq 1 ]; then
+    case "$($DOCKER_CLI inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$old" 2>/dev/null)" in
+    'running healthy' | 'running none')
+      ROTATION_IN_FLIGHT="$service"
+      if ! rotation_take_out "$service" "$old"; then
+        rotation_restore_in_flight "pinning the proxies to the running replica failed" || true
+        return 1
+      fi
+      ;;
+    *) printf '::warning::%s: the running replica %s is not healthy - the proxies are not pinned to it before the new one starts\n' "$service" "${old:0:12}" >&2 ;;
+    esac
+  fi
+
   printf '%s: starting a new replica beside %s running one(s)\n' "$service" "$count"
   # `--no-recreate` is what keeps the old replica serving: without it compose RECREATES a replica
   # whose definition moved - which, for a release, is every one - and that recreate is the outage.
-  dc up -d --no-deps --no-recreate --scale "$service=$((count + 1))" "$service" || return 1
+  dc up -d --no-deps --no-recreate --scale "$service=$((count + 1))" "$service" || {
+    rotation_restore_in_flight "the new replica could not be started" || true
+    return 1
+  }
 
   new=""
   for cid in $(containers_of "$service"); do
@@ -943,6 +966,7 @@ replace_overlap() {
   '' | *' '*)
     printf '::error::%s: expected exactly one new replica beside %s, found "%s"\n' \
       "$service" "$(printf '%s' "$old" | tr '\n' ' ')" "$new" >&2
+    rotation_restore_in_flight "the new replica could not be told apart" || true
     return 1
     ;;
   esac
@@ -952,6 +976,7 @@ replace_overlap() {
     # failed and stop the deploy; nothing a member sees has changed.
     printf '::error::%s: the new replica never became healthy - removing it; the old replica is still serving\n' "$service" >&2
     $DOCKER_CLI rm -f "$new" >/dev/null || true
+    rotation_restore_in_flight "the new replica never became healthy" || true
     return 1
   fi
 
