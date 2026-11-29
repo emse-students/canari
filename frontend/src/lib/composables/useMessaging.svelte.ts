@@ -4319,13 +4319,15 @@ export function useMessaging() {
    * same refusal message. Two call sites, one rule: a second copy of the size check is a thing
    * that can disagree with the first.
    *
-   * A file over the limit is REFUSED, not shrunk: the caller gets a shorter array than it passed.
+   * A file over the limit is REFUSED, not shrunk: the caller gets a shorter array than it passed, and
+   * `refused` says so (a file dropped, whether refused or cancelled, has already been said on the banner
+   * where it was a refusal) - the caller never infers it from what the banner shows.
    */
   async function prepareMediaFiles(
     files: File[],
     ctx: MessagingContext,
     hd = false
-  ): Promise<import('$lib/media').PendingMediaFile[]> {
+  ): Promise<{ ready: import('$lib/media').PendingMediaFile[]; refused: boolean }> {
     const readyFiles: import('$lib/media').PendingMediaFile[] = [];
     // THE CEILING IS THE SERVER'S, ASKED FOR RATHER THAN BUILT IN, and `null` means it could not be
     // asked - in which case nothing is refused here and the server's 413 decides, as it always did.
@@ -4445,7 +4447,7 @@ export function useMessaging() {
       }
       readyFiles.push(entry);
     }
-    return readyFiles;
+    return { ready: readyFiles, refused: readyFiles.length < files.length };
   }
 
   /**
@@ -4523,8 +4525,11 @@ export function useMessaging() {
     const others = files.filter((f) => !takes.includes(f));
     if (others.length === 0) return;
     const photoHdAtPick = photoHdFor(stagedIn);
-    const readyFiles = await prepareMediaFiles(others, ctx, photoHdAtPick);
+    const { ready: readyFiles, refused } = await prepareMediaFiles(others, ctx, photoHdAtPick);
     if (readyFiles.length === 0) return;
+    // A SUCCESSFUL PICK CLEARS THE PREVIOUS REFUSAL (1.8.4-alpha.1, Mi 9T: the HEIC notice stayed up over the GIF
+    // picked next). Only a notice that is showing is cleared, and never one this very pick raised.
+    if (!refused && ctx.getSendError()) ctx.setSendError('');
     // ASKED AFTER THE PREPARATION, which can take seconds: a sign-out during it has already emptied
     // the queues (`forgetAccount`), and staging now would hand this account's file to the next one.
     if (opts?.stillWanted && !opts.stillWanted()) {
@@ -4560,7 +4565,7 @@ export function useMessaging() {
     // the send waits for nothing more. Carried in `MediaRef.loudness` to every reader's player, DM,
     // group and salon alike - all three leave through `buildMediaMessage`. Null (not measured, or
     // silence) sends the note unmeasured, as every note before this was.
-    const ready = await prepareMediaFiles([file], ctx);
+    const { ready } = await prepareMediaFiles([file], ctx);
     // Empty means the ceiling refused it - `prepareMediaFiles` has already said so on both surfaces.
     if (ready.length === 0) return;
     // THIS IS THE ONLY PLACE IN THE APPLICATION THAT KNOWS. Past it, a recording and an imported
@@ -4727,7 +4732,7 @@ export function useMessaging() {
     ctx.log(`[MEDIA] a camera photo to ${keys.length} of ${targetKeys.length} conversation(s)`);
     if (keys.length === 0) return null;
     const tapGeneration = signOutGeneration();
-    const ready = await prepareMediaFiles([file], ctx);
+    const { ready } = await prepareMediaFiles([file], ctx);
     if (ready.length === 0) return null;
     let handed = 0;
     for (const key of keys) {

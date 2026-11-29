@@ -95,6 +95,7 @@ function dmContext(): MessagingContext {
     selectedNow(this: { selectedContact: string | null }) {
       return this.selectedContact;
     },
+    getSendError: vi.fn(() => ''),
     setSendError: vi.fn(),
     log: vi.fn(),
   } as unknown as MessagingContext;
