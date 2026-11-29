@@ -2689,7 +2689,10 @@ export async function loginImpl(
           // Welcome handler has already written the joined group's row by the time this callback
           // runs. A redelivered Welcome of a group already held joins nothing and asks nothing.
           if (installed) await reconcileGroup(mlsService, groupId, cb.log);
-          cb.onLoadHistoryForConversation(groupId, groupId).catch((e) =>
+          // FORCED, NEVER JOINED: a load of this group already in flight started before the Welcome
+          // installed it (a press in the gap), so it asked for a state this device did not hold yet
+          // and its answer cannot cover the fresh join this call exists for.
+          cb.onLoadHistoryForConversation(groupId, groupId, { force: true }).catch((e) =>
             cb.log(`[WARN] Error refreshing conv ${groupId}: ${e}`)
           );
         } else {

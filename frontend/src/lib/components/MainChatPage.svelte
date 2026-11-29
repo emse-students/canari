@@ -569,8 +569,11 @@
       setSelectedContact: (v: string | null) => {
         convs.selectedContact = v;
       },
-      onLoadHistoryForConversation: (contactName: string, groupId: string) =>
-        convs.loadHistoryForConversation(contactName, groupId, convCtx()),
+      onLoadHistoryForConversation: (
+        contactName: string,
+        groupId: string,
+        options?: { force?: boolean }
+      ) => convs.loadHistoryForConversation(contactName, groupId, convCtx(), options),
     };
   }
 
