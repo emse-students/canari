@@ -27,6 +27,7 @@ const KINDS = {
   internal: true,
   not_sent: true,
   incompatible: false,
+  wait_lost: true,
   relay_not_eligible: false,
   relay_cap: false,
   relay_unavailable: false,

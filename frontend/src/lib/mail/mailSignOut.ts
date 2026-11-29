@@ -1,4 +1,5 @@
 import { Log } from '$lib/utils/Log';
+import { writeMailRefreshFlag } from './mailWatchFlag';
 import { forgetMailPassword } from './sealedMailPassword';
 
 /**
@@ -51,6 +52,9 @@ export async function endMailOnSignOut(
       Log.w('MAIL', `ERROR: the remembered mail password was not forgotten (${reason})`, err);
     }
   }
+  // iOS: the system stops waking the app for mail checks - with no account, a wake would only
+  // wait for a client nobody will build (review of #4212, P2-2). Before any mail call.
+  await writeMailRefreshFlag(false, `canari sign-out: ${reason}`);
   const signOut = registered;
   if (!signOut) {
     Log.d('MAIL', `canari sign-out (${reason}): no mail client to end`);
