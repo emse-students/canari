@@ -29,7 +29,12 @@ address as a whole may do is RENATER's to say.
 3. **The egress address to exempt is the migration target's** if the move happens first: item 1 is
    asked for the address the relay will actually leave from.
 
-### Before `MAIL_RELAY_ENABLED` goes on on DEV
+### Dev: switched on 2026-11-29, with the register line in the same pull request
+
+Dev is switched on by `compute_mail_relay_enabled` in `render-env.sh` (production renders `false`,
+asserted by `deploy-env.test.sh`). The register line (C33) declares the relay's connection log and
+the privacy policy (`legal/privacy`, "Messagerie de l'École") already carries the wording from lot 3.
+The precondition that bound it is kept below for the record.
 
 - **The register declares the relay's connection log, in the SAME pull request that flips the switch
   on dev** ([register](../compliance/register-of-processing.md)): one line per relay connection end,
