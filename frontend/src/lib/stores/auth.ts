@@ -54,6 +54,7 @@ import {
   isTransportFailure,
   RefreshFailedError,
   TransientAnswerError,
+  isTransientAnswer,
   TransportFailureError,
 } from '$lib/utils/transportFailure';
 import { DEADLINE_MS, RequestDeadlineError } from '$lib/utils/requestDeadline';
@@ -1368,7 +1369,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     // `MAINTENANCE` among them, its code carried), a 408 or 429, or any answer the edge wrote. An
     // app-origin 4xx left is a verdict on the REQUEST (a 404 or 410 in Nest's envelope) that no retry
     // changes: the plain base, which closes the boot's session question.
-    if (res.status >= 500 || res.status === 408 || res.status === 429 || origin === 'edge') {
+    if (isTransientAnswer(res.status, origin)) {
       // The code is read for the boot screen's WORDING only, so the JSON content type suffices: the
       // 503 `MAINTENANCE` body (`{ code, message }`) is outside the shared contract, and
       // `refusalOrigin` - built for destructive readings - calls it the edge's.
