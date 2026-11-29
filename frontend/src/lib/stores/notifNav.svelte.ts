@@ -19,8 +19,13 @@
  * It is released when the user picks another conversation, leaves the target's route, or the
  * landing is abandoned (channel revoked, unknown conversation once the map has settled).
  */
+import type { LandingCause } from '$lib/utils/chat/selectionCause';
+import { dropCarriedConversation } from '$lib/utils/chat/selectionAcrossReload';
+import { advanceSelectionTurn } from '$lib/utils/chat/selectionTurn';
 
 let pendingConvoId = $state<string | null>(null);
+/** What published the current landing: the cause its selection is logged with. */
+let landingFrom = $state<LandingCause>('tap');
 /**
  * Identity of the CURRENT landing: bumped by every `navigate`, never reset. Two taps on the same
  * conversation publish the same id, so the id cannot tell the landing the app already routed for
@@ -41,10 +46,21 @@ export const notifNav = {
   /**
    * Publishes the target to land on. That is all a caller does: the landing effect routes, and a
    * caller's own navigation to the route already shown would drain the overlay the landing opens.
+   *
+   * A LANDING IS THE READER'S PICK BEFORE IT SELECTS: it ends what was carried to the chat page
+   * (`selectionAcrossReload.ts`) and any flow's pending selection (`selectionTurn.ts`) now, or
+   * either could select first and the selection would end this landing.
    */
-  navigate(id: string) {
+  navigate(id: string, from: LandingCause) {
     landingSeq += 1;
     pendingConvoId = id;
+    landingFrom = from;
+    advanceSelectionTurn();
+    dropCarriedConversation({ label: `${id.slice(0, 8)}...`, from, how: 'landing' });
+  },
+  /** What published the current landing - a notification click, a deep link, a share, a tap. */
+  get from(): LandingCause {
+    return landingFrom;
   },
   /**
    * True while a landing is pending AND has not yet reached the route that displays its target.

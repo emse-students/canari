@@ -14,6 +14,8 @@ vi.mock('./appVersion', () => ({
   getClientAppVersion: () => '1.2.7',
   currentUpdatePlatform: () => ({ android: true, ios: false, native: true }),
 }));
+// The Android app's WebView: one page, no tab tag.
+vi.mock('./tabIdentity', () => ({ tabLogTag: () => '' }));
 
 const snapshot: AppLogSnapshot = {
   text: '2026-10-13 09:11:51.157 W [SELECT] 67fde7aa… dropped',

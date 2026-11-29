@@ -23,5 +23,5 @@ import { appendLog } from '$lib/utils/sessionLog';
  */
 export function landShareOn(conversationId: string): void {
   appendLog(`[SHARE] landing on ${conversationId.slice(0, 16)}`);
-  notifNav.navigate(conversationId);
+  notifNav.navigate(conversationId, 'share');
 }

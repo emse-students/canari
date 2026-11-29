@@ -58,7 +58,7 @@ function setup(matches: string[]) {
     lifecycle: 'active',
     messages: [message('m1', 1, 'hello'), message('m2', 2, 'hello again'), message('m3', 3, 'x')],
   } as never);
-  convs.selectConversation('alice');
+  convs.selectConversation('alice', 'tap');
   const onSearchAll = vi.fn(async () => matches);
   const target = document.createElement('div');
   document.body.appendChild(target);

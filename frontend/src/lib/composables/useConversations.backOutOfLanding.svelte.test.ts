@@ -71,8 +71,8 @@ function withConversation() {
 describe('backing out of a notification landing', () => {
   it('ends the landing when the HARDWARE Back press closes the conversation', () => {
     const convs = withConversation();
-    notifNav.navigate(GROUP_ID);
-    convs.selectConversation(KEY);
+    notifNav.navigate(GROUP_ID, 'tap');
+    convs.selectConversation(KEY, 'tap');
 
     // The landing is still pending while the conversation is displayed: the target is held until it
     // has been SEEN, not until it has been selected once.
@@ -92,15 +92,15 @@ describe('backing out of a notification landing', () => {
     // rather than pinning each one's behaviour separately, so a change to one that forgets the
     // other fails here.
     const viaOverlay = withConversation();
-    notifNav.navigate(GROUP_ID);
-    viaOverlay.selectConversation(KEY);
+    notifNav.navigate(GROUP_ID, 'tap');
+    viaOverlay.selectConversation(KEY, 'tap');
     pushed[0]();
     const afterOverlay = { selected: viaOverlay.selectedContact, pending: notifNav.pending };
 
     pushed.length = 0;
     const viaControl = withConversation();
-    notifNav.navigate(GROUP_ID);
-    viaControl.selectConversation(KEY);
+    notifNav.navigate(GROUP_ID, 'tap');
+    viaControl.selectConversation(KEY, 'tap');
     viaControl.goBackToMenu();
 
     expect(afterOverlay).toEqual({
@@ -114,14 +114,14 @@ describe('backing out of a notification landing', () => {
     const viaOverlay = withConversation();
     const leftByOverlay = vi.fn();
     viaOverlay.onThreadLeft(leftByOverlay);
-    viaOverlay.selectConversation(KEY);
+    viaOverlay.selectConversation(KEY, 'tap');
     pushed[0]();
     expect(leftByOverlay).toHaveBeenCalledTimes(1);
 
     const viaControl = withConversation();
     const leftByControl = vi.fn();
     viaControl.onThreadLeft(leftByControl);
-    viaControl.selectConversation(KEY);
+    viaControl.selectConversation(KEY, 'tap');
     viaControl.goBackToMenu();
     expect(leftByControl).toHaveBeenCalledTimes(1);
   });
@@ -132,8 +132,8 @@ describe('backing out of a notification landing', () => {
     // one on screen, or a tap arriving mid-gesture would be swallowed.
     const convs = withConversation();
     const other = 'b1b1b1b1-0000-4000-8000-000000000002';
-    convs.selectConversation(KEY);
-    notifNav.navigate(other);
+    convs.selectConversation(KEY, 'tap');
+    notifNav.navigate(other, 'tap');
 
     pushed[0]();
 
