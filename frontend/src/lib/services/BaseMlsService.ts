@@ -2522,8 +2522,10 @@ export abstract class BaseMlsService implements IMlsService {
    * side's advance. With every operation parked from the export to the reload, there is none.
    */
   async holdForHandOff(): Promise<void> {
-    if (this.handOff) return;
+    // The acquisition first: `handOff` is set before it has finished, and a second leave must wait
+    // for the sends past the gate as the first one does.
     if (this.handOffAcquiring) return this.handOffAcquiring;
+    if (this.handOff) return;
     this.handOffAcquiring = (async () => {
       for (;;) {
         await this.waitForCatchUpIdle();
@@ -2534,7 +2536,16 @@ export abstract class BaseMlsService implements IMlsService {
           releaseMutex();
           continue;
         }
-        await this.beginCatchUpAfterSends(HAND_OFF_SESSION, true);
+        // A CLIENT DESTROYED WHILE THIS WAITED holds nothing: its `destroy` found no hold to end,
+        // and one taken now would land on a dead client for good.
+        if (this.isDestroyed()) {
+          releaseMutex();
+          return;
+        }
+        // THE HOLD EXISTS BEFORE THE GATE'S WAIT, IN THE SAME TURN AS THE CHECK ABOVE (review of
+        // #4249): a sequential decrypt session reads `handOff` to decide whether to wait, and does
+        // not wait at the gate itself - set only after the sends past the gate had finished, it let
+        // one open in between and advance a receive ratchet after the checkpoint.
         let resolveTakenBack!: () => void;
         const takenBack = new Promise<void>((resolve) => (resolveTakenBack = resolve));
         this.handOff = {
@@ -2545,6 +2556,9 @@ export abstract class BaseMlsService implements IMlsService {
             resolveTakenBack();
           },
         };
+        await this.beginCatchUpAfterSends(HAND_OFF_SESSION, true);
+        // Ended meanwhile (the client destroyed): nothing is handed off, and nothing is said.
+        if (this.handOff?.takenBack !== takenBack) return;
         console.log(
           '[MLS] state handed off to the background engines - every MLS operation waits for the return reload'
         );

@@ -29,7 +29,7 @@ describe('ChatBackgroundService - every lifecycle decision reads the screen, not
   // REVIEW OF #4249: a DM read mark or any send encrypted AFTER the checkpoint's export spends the
   // generation the native drain spends from that export (`SecretReuseError` at the peer).
   it('the leave delivers, hands the outbox off, checkpoints, then releases - in that order', () => {
-    const start = source.indexOf('leave: async () => {');
+    const start = source.indexOf('leave: async (isLatestEdge) => {');
     const leave = source.slice(start, source.indexOf('\n      },', start));
     // The release is the LAST one: the one in the `finally` after the checkpoint.
     const order = [
@@ -51,21 +51,25 @@ describe('ChatBackgroundService - every lifecycle decision reads the screen, not
   // REVIEW OF #4249, P2-A: stopped at the edge, the heartbeat let the guard lapse on its own 30 s
   // clock while the leave still awaited a POST, and the native drain sent from a state the warm lane
   // was still advancing. It stops once the leave has settled - its release is the last thing in it.
-  it('the foreground heartbeat survives the leave and stops only after its release', () => {
+  it('the foreground heartbeat survives the leave and stops only after the NEWEST leave released', () => {
     expect(source).not.toMatch(
       /createPausableInterval\(\s*\(\) => invokeNative\('mls_foreground_heartbeat'\)/
     );
+    const start = source.indexOf('leave: async (isLatestEdge) => {');
+    const leave = source.slice(start, source.indexOf('onReturnOwed:', start));
+    const release = leave.lastIndexOf("invokeNative('pause_mls_foreground');");
+    const stop = leave.lastIndexOf('if (isLatestEdge()) stopForegroundHeartbeat();');
+    expect(release).toBeGreaterThan(-1);
+    expect(stop).toBeGreaterThan(release);
     const handler = source.slice(
       source.indexOf('const handleScreenChange = (onScreen: boolean) => {'),
       source.indexOf('const handleOnlineResume')
     );
-    expect(handler).toContain('const leaving = screenLifecycle.onScreenChange(false);');
-    expect(handler).toMatch(
-      /void leaving\.then\(\(\) => \{\s+if \(!isAppOnScreen\(\)\) stopForegroundHeartbeat\(\);\s+\}\);/
-    );
     expect(handler).toContain('startForegroundHeartbeat();');
-    // Stopped there and at teardown, nowhere else - in particular not at the leave edge.
-    expect(source.match(/stopForegroundHeartbeat\(\);/g)).toHaveLength(2);
+    // In the leave (twice: the follower branch and the finally), signed out at the edge, and at
+    // teardown - never keyed on a chain tail an earlier leave owns.
+    expect(handler).not.toMatch(/leaving\.then/);
+    expect(source.match(/stopForegroundHeartbeat\(\);/g)).toHaveLength(4);
   });
 
   it('a reload that failed and may pass fails the step (owed); only a lost session stops it', () => {

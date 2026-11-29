@@ -1529,13 +1529,18 @@ The leave runs, in order:
    the **catch-up gate** the way a catch-up does (`beginCatchUpAfterSends`: every send past it finishes
    its encrypt, every later one waits at it, whoever raises it). An open catch-up session is waited for
    before the mutex is taken, never while holding it, and a sequential session waits for the take-back
-   before it opens. Nothing is refused - parked work runs after the reload, against the state it
+   before it opens - the hold is published in the same turn as the gate closes, BEFORE the wait for the
+   sends past it, since a sequential session decides on the hold and does not wait at the gate. A client
+   destroyed while the hold was being acquired is left holding nothing. Nothing is refused - parked work runs after the reload, against the state it
    reloaded;
 3. the checkpoint;
-4. the release - and only then does the **foreground heartbeat** stop. It used to stop at the leave
-   edge, so while step 1 or 2 awaited a POST (30 s or more) the guard lapsed on its own 30 s clock and
-   the native drain could send from a state the warm lane was still advancing. Now the ordered release
-   is the only hand-over, and the heartbeat starts again at the return edge.
+4. the release - and only then, inside the leave and only if it is still the NEWEST edge, does the
+   **foreground heartbeat** stop. It used to stop at the leave edge, so while step 1 or 2 awaited a
+   POST (30 s or more) the guard lapsed on its own 30 s clock and the native drain could send from a
+   state the warm lane was still advancing. Keying the stop on the first leave's chain tail was wrong
+   too: in a quick L1 -> R2 -> L3, L1's end stopped it while L3 still flushed and checkpointed. Now the
+   ordered release of the newest leave is the only hand-over, and the heartbeat starts again at the
+   return edge.
 
 The return's reload ends the hold (`reloadStateFromDisk` -> `releaseHandOff`) once it has answered;
 the outbox's `takeBack()` comes after the reconcile of what the background sent (the `outbox` step) and
@@ -1549,11 +1554,15 @@ engine exists there, and a hidden tab keeps sending. **On iOS the whole leave ru
 return carried on - and `takeBack` followed - over a warm state the background may have overtaken.
 Now `reloadStateFromDisk` rejects with `MlsReloadFailedError` when the failure may pass (a lock, a
 read, the bridge): the `reload` step fails, the hold stays, the socket stays paused, and the return is
-owed (touch, network back). A failure no retry changes - no native session, no device key once the
+owed (touch, network back) - and while it is owed the connection ring is grey and announced as
+reconnecting (`resumeOwed`, `deriveConnectionState`), so the member sees why nothing moves. A failure no retry changes - no native session, no device key once the
 native cache has been asked (`recuperer_cle_session_mls`), or a saved state the key does not open
 (`MLS_RELOAD_UNREADABLE`, a code `state.rs` puts on the key-decode and decrypt failures of the reload)
 - is reported to `reportMlsSessionLost` and rejects with `MlsSessionVacantError`: the return stops and
-the session reopens at the PIN gate. `reloadStateFromDisk` has one caller, the `reload` step.
+the session reopens at the PIN gate. `reloadStateFromDisk` has one caller, the `reload` step, which runs
+it on mobile only: desktop Tauri has no background engine, takes no hand-off, and a key-cache miss there
+must not open the PIN gate. A re-seal under a new key (a PIN change, the hardware-held key) moves the
+key the reload opens the file with (`TauriMlsService.resumeReload.test.ts`).
 
 Guards: `BaseMlsService.handOff.test.ts` (an operation raised after the hand-off waits for the
 take-back; one in flight settles before it), `TauriMlsService.resumeReload.test.ts` (the typed

@@ -35,6 +35,7 @@ function harness(
       events.push('release-guard');
     },
     returnSignedOut: () => events.push('signed-out-return'),
+    onReturnOwed: (owed) => events.push(`owed ${owed}`),
     resumeSteps: steps,
     resumeConnection: () => events.push('resume-connection'),
     log: (line) => events.push(`log ${line}`),
@@ -156,6 +157,32 @@ describe('createScreenLifecycle', () => {
     expect(h.events).not.toContain('resume-connection');
   });
 
+  // REVIEW OF #4249: a quick L1 -> R2 -> L3 stopped the heartbeat when L1's work ended, while L3 still
+  // flushed and checkpointed - the guard then lapsed on its clock. Only the newest leave may stop it.
+  it('L -> R -> L with the second leave held: only that leave, after its release, is the newest', async () => {
+    const secondHeld = deferred();
+    let leaves = 0;
+    const h = harness(() => [{ name: 'reload', run: () => undefined }], {
+      leave: async (isLatestEdge) => {
+        const n = ++leaves;
+        if (n === 2) await secondHeld.promise;
+        h.events.push(`release ${n}`);
+        if (isLatestEdge()) h.events.push(`heartbeat stopped after release ${n}`);
+      },
+    });
+    const a = h.edge(false);
+    const b = h.edge(true);
+    const c = h.edge(false);
+    await a;
+    expect(h.events).toContain('release 1');
+    expect(h.events.some((e) => e.startsWith('heartbeat stopped'))).toBe(false);
+    secondHeld.resolve();
+    await Promise.all([b, c]);
+    expect(h.events.filter((e) => e.startsWith('heartbeat stopped'))).toEqual([
+      'heartbeat stopped after release 2',
+    ]);
+  });
+
   it('a return stopped on a failed step runs again at the retry trigger, and only then', async () => {
     let fail = true;
     const h = harness(() => [
@@ -169,8 +196,11 @@ describe('createScreenLifecycle', () => {
     await h.edge(false);
     await h.edge(true);
     expect(h.events).not.toContain('resume-connection');
+    // The member is shown it reconnects while the return is owed, and no longer once it ran.
+    expect(h.events.filter((e) => e.startsWith('owed'))).toEqual(['owed true']);
     fail = false;
     await h.retry('touch');
+    expect(h.events.filter((e) => e.startsWith('owed'))).toEqual(['owed true', 'owed false']);
     expect(h.events).toContain(
       'log [RESUME] Running the return again (touch) - the last one stopped on a failed step.'
     );

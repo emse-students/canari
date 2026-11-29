@@ -20,6 +20,15 @@ vi.mock('$lib/mls-client/sendRatchetLedger', () => ({
   stagePersisted: vi.fn(),
 }));
 
+const sequentialOpened = vi.fn();
+vi.mock('$lib/mls-client/mlsDecryptSession', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/mls-client/mlsDecryptSession')>()),
+  createSequentialDecryptSession: async () => {
+    sequentialOpened();
+    return { decryptPage: async () => [], finish: async () => {} };
+  },
+}));
+
 import { BaseMlsService } from './BaseMlsService';
 import { sealedFrame } from '$lib/mls-client/test/sealedFrame';
 import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
@@ -35,6 +44,8 @@ import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
  */
 abstract class HandOffHarness extends BaseMlsService {
   encryptCalls = 0;
+  /** Set by a test to hold an encrypt in flight - a send past the gate when a hand-off begins. */
+  encryptHeld: Promise<void> | null = null;
 
   constructor() {
     super('web');
@@ -51,6 +62,7 @@ abstract class HandOffHarness extends BaseMlsService {
     _messageBytes: Uint8Array
   ): Promise<AuthoredFrame> {
     this.encryptCalls++;
+    if (this.encryptHeld) await this.encryptHeld;
     return { sealed: sealedFrame(0), authorProof: new Uint8Array([4]) };
   }
   async isGroupActive(): Promise<boolean> {
@@ -114,6 +126,47 @@ describe('BaseMlsService.holdForHandOff - nothing advances the ratchet between t
     await Promise.all([op, handing]);
     expect(order).toEqual(['operation settled', 'handed off']);
     svc.releaseHandOff('test');
+  });
+
+  // REVIEW OF #4249: the hold was published only after the sends past the gate had finished, and a
+  // sequential session (which decides on `handOff`, not at the gate) could open in between.
+  it('a sequential decrypt session opened while the hand-off still acquires waits for the take-back', async () => {
+    const svc = new FakeMlsService();
+    let finishEncrypt!: () => void;
+    svc.encryptHeld = new Promise<void>((resolve) => (finishEncrypt = resolve));
+    sequentialOpened.mockClear();
+    const sending = svc.sendMessage('g1', new Uint8Array([9]));
+    await turns();
+    expect(svc.encryptCalls).toBe(1);
+    let handedOff = false;
+    const handing = svc.holdForHandOff().then(() => (handedOff = true));
+    await turns();
+    // Still acquiring: the send past the gate has not finished its encrypt.
+    expect(handedOff).toBe(false);
+    const opening = svc.createDecryptSession('g2');
+    finishEncrypt();
+    await Promise.all([sending, handing]);
+    await turns();
+    expect(sequentialOpened).not.toHaveBeenCalled();
+    svc.releaseHandOff('test');
+    const session = await opening;
+    expect(sequentialOpened).toHaveBeenCalledTimes(1);
+    await session.finish();
+  });
+
+  it('a client destroyed while the hand-off acquires is left holding nothing', async () => {
+    const svc = new FakeMlsService();
+    let finish!: () => void;
+    const op = svc.runUnderMlsLock(() => new Promise<void>((resolve) => (finish = resolve)));
+    await turns();
+    const handing = svc.holdForHandOff();
+    await turns();
+    (svc as unknown as { socketRetired: boolean }).socketRetired = true;
+    finish();
+    await Promise.all([op, handing]);
+    expect(svc.handedOff).toBe(false);
+    // Nothing parked: the mutex is free.
+    await svc.runUnderMlsLock(async () => {});
   });
 
   it('is idempotent: two leaves share one hold, and one take-back ends it', async () => {

@@ -36,7 +36,12 @@ export interface ScreenLifecycleDeps {
   /** Synchronous: the socket's pause, at the leave edge (a no-op where the runtime keeps it). */
   pauseSocket(): void;
   /** Chained: the leaving flushes, the outbox hand-off, the checkpoint, then the guard's release. */
-  leave(): Promise<void>;
+  leave(isLatestEdge: () => boolean): Promise<void>;
+  /**
+   * A return stopped on a failed step is owed (`true`), or no longer is (`false`): the app is then
+   * on screen with its MLS work parked, and the member must be shown it is reconnecting.
+   */
+  onReturnOwed(owed: boolean): void;
   /** A return while signed out (the PIN gate): what is owed there. */
   returnSignedOut(): void;
   /** The return's ordered preparation, built when the chain reaches that return (not at its edge). */
@@ -71,6 +76,12 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
   let busyWith: string | null = null;
   /** A return stopped on a failed step, with its socket still paused: owed at `retryOwedReturn`. */
   let returnOwed = false;
+  /** Every change of {@link returnOwed} goes through here, so the notice follows it exactly. */
+  const setReturnOwed = (owed: boolean): void => {
+    if (owed === returnOwed) return;
+    returnOwed = owed;
+    deps.onReturnOwed(owed);
+  };
 
   const chain = (label: string, work: () => Promise<void>): Promise<void> => {
     if (busyWith) deps.log(`[LIFECYCLE] ${label} queued behind ${busyWith}.`);
@@ -105,7 +116,7 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
       try {
         outcome = await step.run();
       } catch (e) {
-        returnOwed = true;
+        setReturnOwed(true);
         deps.error(
           `[RESUME] Stopped - the ${step.name} step failed; the socket stays paused, and the return runs again at the next touch, when the network comes back, or at the next return.`,
           e
@@ -132,14 +143,18 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
     onScreenChange(onScreen: boolean): Promise<void> {
       const edge = ++latest;
       // Any edge supersedes an owed retry: a leave pauses, and the next return is the retry.
-      returnOwed = false;
+      setReturnOwed(false);
       if (!onScreen) {
         if (!deps.isLoggedIn()) return tail;
         deps.pauseSocket();
         return chain(`the leave (edge ${edge})`, () =>
-          deps.leave().catch((e) => {
-            deps.error('[LIFECYCLE] The leave sequence failed:', e);
-          })
+          // Whether this leave is still the newest edge when it ends: what it may stop (the
+          // foreground heartbeat) belongs to the LAST leave, never to one a return superseded.
+          deps
+            .leave(() => edge === latest)
+            .catch((e) => {
+              deps.error('[LIFECYCLE] The leave sequence failed:', e);
+            })
         );
       }
       if (!deps.isLoggedIn()) {
@@ -152,7 +167,7 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
 
     retryOwedReturn(trigger: string): Promise<void> | null {
       if (!returnOwed || !deps.isLoggedIn() || !deps.isOnScreen()) return null;
-      returnOwed = false;
+      setReturnOwed(false);
       deps.log(
         `[RESUME] Running the return again (${trigger}) - the last one stopped on a failed step.`
       );

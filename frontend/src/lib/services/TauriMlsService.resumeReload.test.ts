@@ -174,6 +174,28 @@ describe('TauriMlsService.reloadStateFromDisk - the resume that must not rewind 
     await expect(svc.reloadStateFromDisk()).resolves.toBeUndefined();
   });
 
+  // A RE-SEAL UNDER A NEW KEY (a PIN change, the move to the hardware-held key) moves the key the
+  // reload opens the file with: a resume after it must never land on the PIN gate because of it.
+  it('reloads with the key a re-seal moved to, never the one before it', async () => {
+    const svc = makeService();
+    const resealed = 'c'.repeat(44);
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'recharger_mls_au_resume' ? 'nothing-on-disk' : 0
+    );
+    // The push context the re-seal also refreshes is another seam, and reaches the network.
+    vi.spyOn(
+      svc as unknown as { storeSessionPushContext(): void },
+      'storeSessionPushContext'
+    ).mockImplementation(() => {});
+    await (svc as unknown as { changeDeviceKey(k: string): Promise<void> }).changeDeviceKey(
+      resealed
+    );
+    await svc.reloadStateFromDisk();
+    const reload = invoke.mock.calls.find((c) => c[0] === 'recharger_mls_au_resume');
+    expect(reload?.[1]).toMatchObject({ deviceKeyB64: resealed });
+    expect(reportMlsSessionLost).not.toHaveBeenCalled();
+  });
+
   it('asks the native cache for a missing key, and reloads with it', async () => {
     const svc = makeService();
     svc._deviceKeyB64 = '';

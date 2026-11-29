@@ -144,6 +144,7 @@
     getOutbox,
   } from '$lib/utils/chat/outbox';
   import { holdWhileLeaving, runLeavingFlushes } from '$lib/utils/backgroundFlush';
+  import { resumeOwed } from '$lib/stores/resumeOwed.svelte';
   import { MlsSessionVacantError } from '$lib/mls-client';
   import type { IStorage, StoredMessage } from '$lib/db';
   import { deliveryUrl } from '$lib/utils/apiUrl';
@@ -2218,7 +2219,7 @@
       // promoted in place whose reload is owed): `persistCheckpoint` refuses it on that same fact,
       // so asking would only learn by failing what `refusesCommitsHere` already says. Only the
       // release is owed (owner web log `1.8.3`, 2026-11-28: three E lines from a follower tab).
-      leave: async () => {
+      leave: async (isLatestEdge) => {
         await runLeavingFlushes();
         if (isMobileTauriRuntime()) await getOutbox()?.handOff();
         if (refusesCommitsHere()) {
@@ -2227,6 +2228,7 @@
             'checkpoint before backgrounding skipped: this tab does not own the MLS state'
           );
           invokeNative('pause_mls_foreground');
+          if (isLatestEdge()) stopForegroundHeartbeat();
           return;
         }
         try {
@@ -2237,8 +2239,13 @@
           console.error('[MLS] Checkpoint before backgrounding failed:', e);
         } finally {
           invokeNative('pause_mls_foreground');
+          // RIGHT AFTER THE RELEASE, and only by the newest leave: one a return superseded (L1 in a
+          // quick L1 -> R2 -> L3) would stop it while L3 still flushes and checkpoints, and the
+          // guard would lapse on its clock - the newest one stops it after ITS release.
+          if (isLatestEdge()) stopForegroundHeartbeat();
         }
       },
+      onReturnOwed: (owed) => resumeOwed.set(owed),
       // A warm app still at its PIN gate: an answer given on the native ring meanwhile is held
       // now, and joined once the login's socket has caught up (`pendingCallAccept.ts`).
       returnSignedOut: () => void drainNativePendingCallAccept(),
@@ -2261,6 +2268,9 @@
             // overtaken. One that CANNOT pass (no native session, no key, a state the key does not
             // open) was reported and reopens at the PIN gate: the return stops.
             run: async () => {
+              // No background engine off mobile (desktop Tauri, web): nothing advanced the file, and
+              // no hand-off was taken - a cache miss there must not open the PIN gate.
+              if (!isMobileTauriRuntime()) return;
               try {
                 await globalSession.ensureMls().reloadStateFromDisk();
               } catch (e) {
@@ -2358,13 +2368,11 @@
         void screenLifecycle.onScreenChange(true);
         return;
       }
-      // The edge is recorded (and the socket paused) NOW; what it queued settles later.
+      // The edge is recorded (and the socket paused) NOW; what it queued settles later. The heartbeat
+      // is stopped by the leave itself, after its release; signed out, no leave runs, and no guard
+      // is held (`heartbeat_foreground_guard` holds it only under a loaded manager).
+      if (!globalSession.isLoggedIn) stopForegroundHeartbeat();
       const leaving = screenLifecycle.onScreenChange(false);
-      // The heartbeat stops once the leave has released the guard - and only if the app did not
-      // come back meanwhile (the return then owns the guard again).
-      void leaving.then(() => {
-        if (!isAppOnScreen()) stopForegroundHeartbeat();
-      });
       // ON iOS THE PROCESS IS HELD FROM THE EDGE until the leave has settled - its deliveries, the
       // hand-off, the checkpoint and the release - rather than from when the chain reaches it.
       // Signed out, the edge queued nothing: no hold to ask for.
