@@ -13,4 +13,6 @@ Recorded so no question answered here is asked again.
 
 4. **A rotation is owed on the mail-alert Cloudflare token** (2026-11-28): it appeared in a chat transcript. The value and its
    location are deliberately not written here; the rotation is on the owner's table in
-   [backlog](../backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks).
+   [backlog](../backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks). **Superseded** by
+   [item 7 of 2026-11-29](owner-decisions-of-2026-11-29.md): lot 5 was refused, so the token was deleted rather than
+   rotated, and that deletion is done.

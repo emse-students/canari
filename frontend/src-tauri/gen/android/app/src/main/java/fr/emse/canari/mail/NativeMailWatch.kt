@@ -443,3 +443,69 @@ class NativeVaultOrder {
         return true
     }
 }
+
+/**
+ * [op] under ONE catch: what it throws reaches [onFailure] (which logs it at error, and answers
+ * whoever waits on [op]) and never the thread. On Android an exception uncaught on ANY thread kills
+ * the whole app process - the chat, a call, everything - so the mail watcher's own threads (its ops
+ * executor, a run's end, a stop's join, a connection's cut, the network callback it registers) run
+ * their bodies through this, and the next op still runs.
+ *
+ * Two throwables are NOT swallowed: a [VirtualMachineError] other than [StackOverflowError] (an
+ * `OutOfMemoryError` leaves a VM no op can trust) is rethrown, and an [InterruptedException] puts
+ * the interrupt flag back for whoever runs the thread after this body.
+ */
+fun guardedMailOp(onFailure: (Throwable) -> Unit, op: () -> Unit): Runnable = Runnable {
+    try {
+        op()
+    } catch (t: Throwable) {
+        if (t is VirtualMachineError && t !is StackOverflowError) throw t
+        if (t is InterruptedException) Thread.currentThread().interrupt()
+        onFailure(t)
+    }
+}
+
+/**
+ * The page's claim of the watch: [hold] is taken, [stopNative] stops and JOINS every native run,
+ * then `handed` answers the claim [id]. When any of it throws, the hold is let go (a native run is
+ * never refused for a claim that did not happen) and `claim-failed` answers [id]: the page, which
+ * waits on that id with no timer, is never left waiting on a reply that will not come.
+ */
+fun claimMailOp(
+    id: String,
+    hold: (Boolean) -> Unit,
+    stopNative: () -> Unit,
+    reply: (String, String) -> Unit,
+    threw: (Throwable) -> Unit,
+): Runnable = guardedMailOp({ t ->
+    threw(t)
+    hold(false)
+    reply("claim-failed", id)
+}) {
+    hold(true)
+    stopNative()
+    reply("handed", id)
+}
+
+/** Sealing the copy ([arm] says whether it sealed): `armed` answers `ok` or `failed`, a throw included. */
+fun armMailOp(arm: () -> Boolean, reply: (String, String) -> Unit, threw: (Throwable) -> Unit): Runnable =
+    guardedMailOp({ t ->
+        threw(t)
+        reply("armed", "failed")
+    }) {
+        reply("armed", if (arm()) "ok" else "failed")
+    }
+
+/**
+ * A forget: [forget] erases the copy, joins the runs and tells the service itself when it should.
+ * When it throws half-way, what it did is unknown, so [tellService] says `Forgotten` anyway - the
+ * service leaves a NATIVE watch, the direction the user asked for - rather than keep a watch up
+ * for a copy that may be gone.
+ */
+fun forgetMailOp(forget: () -> Unit, tellService: () -> Unit, threw: (Throwable) -> Unit): Runnable =
+    guardedMailOp({ t ->
+        threw(t)
+        tellService()
+    }) {
+        forget()
+    }
