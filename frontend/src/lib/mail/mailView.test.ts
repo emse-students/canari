@@ -25,4 +25,10 @@ describe('viewSearch', () => {
       query: '((gala or soiree) is:unread) is:flagged',
     });
   });
+
+  it('a search whose parentheses do not balance is refused, never sent past the flagged term (review P3-a)', () => {
+    expect(() => viewSearch({ kind: 'flagged' }, 'a ) or ( b')).toThrow(
+      expect.objectContaining({ kind: 'invalid_query' })
+    );
+  });
 });
