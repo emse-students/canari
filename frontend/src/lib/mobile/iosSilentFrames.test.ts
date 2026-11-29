@@ -138,6 +138,22 @@ describe('iOS silent frames', () => {
     );
   });
 
+  it('no budget granted answers the push at once; an expiry abandons the page check it asked', () => {
+    const check = body('static void CanariHandleMailCheckFrame(');
+    // UIBackgroundTaskInvalid: nothing would bound a check, so none starts and the push is answered.
+    expect(check).toMatch(
+      /if \(task == UIBackgroundTaskInvalid\) \{[^}]*finish\(UIBackgroundFetchResultNoData\);\s*return;/
+    );
+    expect(check.indexOf('UIBackgroundTaskInvalid) {')).toBeLessThan(
+      check.indexOf('CanariRunMailCheck(')
+    );
+    // The expiry of a check the page was asked for ends it there too (`abortBackgroundRefresh`),
+    // so a read frozen across the suspension never holds the next wake's check.
+    const run = body('CanariMailCheckExpire CanariRunMailCheck(', iosMm);
+    expect(run).toContain('evaluateJavaScript:kCanariMailRefreshAbortScript');
+    expect(iosMm).toContain('@"window.__canariMailRefreshAbort?.();"');
+  });
+
   it('channel_read has ONE handler, the background one', () => {
     expect(body('static void CanariHandleFcmData(')).not.toContain('@"channel_read"');
   });

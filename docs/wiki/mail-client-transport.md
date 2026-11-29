@@ -716,7 +716,7 @@ the phone, swipes, long-press selection, a folder drawer, three panes on a deskt
 `apps/core-service/src/migrations/033_platform_config_mail_mode.sql`), set from the admin's platform
 page and served by `/api/version` as `mail.mode`, like `calls_mode`
 ([core-service](services/core-service.md)). The client reads it through `serverMailMode()`
-(`stores/appVersionCheck.svelte.ts`); `utils/mailModesAgree.test.ts` holds the two lists of modes
+(`stores/appVersionCheck.svelte.ts`); `utils/mailModesAgree.test.ts` holds every copy of the modes
 equal. **Off, nothing of the mail runs**: no client is built, no socket opened, the tab is not drawn,
 and `/mail` says the mailbox is not open yet.
 
@@ -1464,11 +1464,21 @@ and this push. It:
   may both wait), and asks the page `window.__canariMailRefresh` once its facts are read;
 - completes **exactly once**, whatever ends it: the page's answer, or the caller's budget. The push's
   budget ends with the background task's expiration handler - the system saying the time is up, not a
-  clock of ours - which drops a check still waiting.
+  clock of ours - which drops a check still waiting. **No budget granted** (`beginBackgroundTask`
+  answers `UIBackgroundTaskInvalid`): no check starts, and the push is answered `NoData` at once;
+- on an expiry while the page has been asked, also **abandons the page's check**
+  (`window.__canariMailRefreshAbort`, below).
 
 **On the page, one check at a time.** `joinBackgroundRefresh` makes a second wake JOIN a check in
 flight (two checks would read the same mail above the same cursor). And while the page's waiting loop
 runs (the app on screen), a wake reads nothing: the loop is the watch.
+
+**Its termination is proved, not hoped.** The shared check is tied to an `AbortController` that the
+native expiry fires (`abortBackgroundRefresh`, through `__canariMailRefreshAbort`, from the push's
+background task and from the `BGAppRefreshTask`'s expiration handler alike): the joined answer settles
+when the check does OR when its budget ended. A read frozen across a suspension therefore holds the
+slot only until the budget that started it ends - never for the life of the process. The abandoned
+read cannot race the next check: the watcher serialises its reads (`readAndNotify`'s delta chain).
 
 ### The server: rounds, not timers
 
@@ -1481,7 +1491,10 @@ floored - one clock for every replica. So:
 - **two replicas never double-send**: a deploy's overlap (`canari.deploy.replace: overlap`) runs two
   ticks in one round, the row lock serialises them, and the second finds the round written;
 - a process restarted inside a round does not send it again;
-- a tick never overlaps the previous one in its process (a skipped tick says so at WARN).
+- a tick never overlaps the previous one in its process (a skipped tick says so at WARN);
+- **a replica crashing between the claim and the sends loses that one round** - at most once per
+  round, since the claim is written first - and the next round, ten minutes later, recovers. The cost
+  is one round of latency, never a lost or a doubled notice (the cursor is the device's).
 
 The claimant reads `platform_config.mail_mode` (`readMailMode`, as `push-mode.ts` reads `push_mode`):
 `off` wakes nobody, so the mail feature's kill switch reaches this push. **No new admin switch**: the
@@ -1489,13 +1502,19 @@ repository's pattern for a new background mechanism gates it on the switch of th
 and `mail_mode` is that switch (on on dev, off on production). An unknown value throws, never guessed.
 
 Then ONE silent push per subscribed iPhone (`findMailCheckDestinations`, migration 060's partial
-index), **one `try` per device**:
+index), sent `MAIL_CHECK_SEND_CHUNK` (500, `sendEach`'s ceiling) per FCM call - one request per device
+would make a round of a few hundred phones outlast its tick - and **one answer handled per token**:
 
 - a refusal is logged per device (`[MAIL_CHECK] round=<n> FCM failed user=... device=... code=...`,
   the one classifier `describeFcmFailure`);
 - **`Unregistered`** (FCM's `messaging/registration-token-not-registered`, or an invalid token - the
   allowlist `isTerminalPushTokenError`) deletes the registration row, as every push path does, and the
-  subscription goes with it; any other failure deletes nothing;
+  subscription goes with it; any other failure deletes nothing. **The delete names the id AND the
+  token**: an iPhone re-registering during the round keeps its row id under a new token, which the
+  refusal of the old one must not delete (the same predicate on every `Unregistered` prune of
+  `messaging.service.ts`);
+- a call the provider refuses WHOLE (transport, credentials) is one line for the batch, a failure
+  counted per device, and prunes nothing;
 - the round's counts go to `push_delivery_daily` under kind `mail_check`, and **never stamp
   `lastPushSentAt`**: that column answers "when was this device last sent something it shows or acts
   on", and a push every ten minutes would overwrite that answer with a cadence;
@@ -1528,7 +1547,8 @@ the answer is "more or less latency", which is exactly what it was chosen for.
 - `mail-check-push.service.spec.ts`: one silent push per subscribed iPhone carrying only its type; a
   round another replica claimed sends nothing; `mail_mode` off wakes nobody; an unknown mode is never
   guessed; no Firebase claims nothing, said once; a refusal logged per device and costing the others
-  nothing; `Unregistered` deletes the row; an overlapping tick claims nothing; the claim's SQL on the
+  nothing; `Unregistered` deletes the row by id AND token, and never a token registered since;
+  batches of the FCM ceiling; a batch refused whole prunes nothing; an overlapping tick claims nothing; the claim's SQL on the
   database clock; the expiry; no `lastPushSentAt` stamp.
 - `push.controller.mail-check.spec.ts`: the boolean on the caller's own iOS row only, the typed 404,
   a non-boolean refused.
@@ -1539,13 +1559,19 @@ the answer is "more or less latency", which is exactly what it was chosen for.
   and the failure re-sent at the next registration, serialisation, the sign-out, a stale answer; the
   request's shape and its typed answers.
 - `iosSilentFrames.test.ts`: `mail_check` on the allowlist, handed to the shared check, writing no MLS
-  state; the completion called once, the budget ended by the system, no timer.
-- `mailWatch.svelte.test.ts`: a second wake joins the check in flight.
+  state; the completion called once, the budget ended by the system, no timer; no budget granted
+  answered at once; an expiry abandons the page's check.
+- `mailWatch.svelte.test.ts`: a second wake joins the check in flight; a check that never settles is
+  ended by the expiry, its wakes settle, and the next wake runs its own.
+- `mailModesAgree.test.ts`: chat-delivery's `MAIL_MODES` is one of the copies - a mode added in core
+  and not here would fail every round.
 
 **Owed on the iPhone 12 bench (MAIL-N):** the switch on, the app backgrounded, then suspended by the
 system (not swiped): a mail sent to the account notified within a round, with `[CanariPush] onMessage
 background frame type=mail_check` and `[CanariMail] push check ended: page-done` in the syslog; and
-`[MAIL_CHECK] round=... sent=1` on dev's chat-delivery.
+`[MAIL_CHECK] round=... sent=1` on dev's chat-delivery. Then the SHARE of rounds that wake the phone
+over about two hours (Apple advises two or three background pushes an hour; we send six), and the
+server's `mailCheck` still `true` after a cold launch woken by a push.
 
 ### Path B - the notification filter (designed, not built)
 

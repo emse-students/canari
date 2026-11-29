@@ -1,13 +1,15 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { getApps } from 'firebase-admin/app';
-import { getMessaging } from 'firebase-admin/messaging';
+import { SendResponse, getMessaging } from 'firebase-admin/messaging';
 import { Repository } from 'typeorm';
 import { PushToken } from '../entities/push-token.entity';
 import { describeFcmFailure, isTerminalPushTokenError } from '../utils/fcm-errors';
 import { cutDeviceId } from '../utils/log-repeat';
 import {
+  MAIL_CHECK_SEND_CHUNK,
   MAIL_CHECK_TICK_MS,
+  MailCheckDestination,
   buildMailCheckMessage,
   claimMailCheckRound,
   findMailCheckDestinations,
@@ -121,7 +123,10 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
     return this.sendRound(round);
   }
 
-  /** Sends round `round` to every subscribed iPhone, one device at a time. */
+  /**
+   * Sends round `round` to every subscribed iPhone, {@link MAIL_CHECK_SEND_CHUNK} per FCM call, and
+   * handles ONE answer per token: a device that fails never costs the others their check.
+   */
   private async sendRound(round: number): Promise<MailCheckRoundReport> {
     const destinations = await findMailCheckDestinations(this.pushTokenRepo.manager);
     const report: MailCheckRoundReport = {
@@ -135,25 +140,26 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
     const traceId = `mail-check-${round}`;
     const now = Date.now() / 1000;
     try {
-      for (const pt of destinations) {
-        // ONE try PER DEVICE: a device that fails never costs the others their check.
+      for (let start = 0; start < destinations.length; start += MAIL_CHECK_SEND_CHUNK) {
+        const chunk = destinations.slice(start, start + MAIL_CHECK_SEND_CHUNK);
+        for (const pt of chunk) tally.attempted(pt);
+        let answers: SendResponse[];
         try {
-          tally.attempted(pt);
-          await getMessaging().send(buildMailCheckMessage(pt.token, now));
-          tally.accepted(pt);
-          report.sent++;
+          answers = (
+            await getMessaging().sendEach(chunk.map((pt) => buildMailCheckMessage(pt.token, now)))
+          ).responses;
         } catch (e) {
-          report.failed++;
-          tally.failed(pt, pushFailureCode(e));
-          const failure = describeFcmFailure(e);
-          this.logger[failure.level](
-            `[MAIL_CHECK] round=${round} FCM failed user=${pt.userId} device=${cutDeviceId(pt.deviceId)} ${failure.text}`
+          // The CALL was refused (transport, credentials): no device got an answer of its own, so
+          // none is pruned - one line for the chunk, a failure counted per device.
+          this.logger.warn(
+            `[MAIL_CHECK] round=${round} FCM batch of ${chunk.length} refused: ${describeFcmFailure(e).text}`
           );
-          if (isTerminalPushTokenError(e)) {
-            await this.prune(pt, round);
-            tally.pruned(pt);
-            report.pruned++;
-          }
+          for (const pt of chunk) tally.failed(pt, pushFailureCode(e));
+          report.failed += chunk.length;
+          continue;
+        }
+        for (const [index, pt] of chunk.entries()) {
+          await this.settle(pt, answers[index], round, tally, report);
         }
       }
     } finally {
@@ -170,13 +176,42 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
     return report;
   }
 
+  /** One device's answer: counted, and a refusal logged PER DEVICE (pruned when it proves the token gone). */
+  private async settle(
+    pt: MailCheckDestination,
+    answer: SendResponse,
+    round: number,
+    tally: PushDeliveryTally,
+    report: MailCheckRoundReport
+  ): Promise<void> {
+    if (answer.success) {
+      tally.accepted(pt);
+      report.sent++;
+      return;
+    }
+    const e = answer.error;
+    report.failed++;
+    tally.failed(pt, pushFailureCode(e));
+    const failure = describeFcmFailure(e);
+    this.logger[failure.level](
+      `[MAIL_CHECK] round=${round} FCM failed user=${pt.userId} device=${cutDeviceId(pt.deviceId)} ${failure.text}`
+    );
+    if (isTerminalPushTokenError(e)) {
+      await this.prune(pt, round);
+      tally.pruned(pt);
+      report.pruned++;
+    }
+  }
+
   /**
    * Deletes a registration the provider called gone - the subscription goes with its row. Logged;
    * a delete that fails is an ERROR and the next round meets the same refusal and tries again.
    */
-  private async prune(pt: { id: string; userId: string; deviceId: string }, round: number) {
+  private async prune(pt: MailCheckDestination, round: number) {
     try {
-      await this.pushTokenRepo.delete({ id: pt.id });
+      // By id AND token: an iPhone re-registering during the round keeps its row id under a NEW
+      // token, which the refusal of the old one must not delete.
+      await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
       this.logger.warn(
         `[MAIL_CHECK] round=${round} token gone - registration and subscription deleted user=${pt.userId} device=${cutDeviceId(pt.deviceId)}`
       );

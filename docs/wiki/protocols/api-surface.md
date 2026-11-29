@@ -193,6 +193,7 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 |---|---|---|---|
 | POST | `/api/mls/push/register` | JWT | Register FCM push token |
 | DELETE | `/api/mls/push/unregister/:deviceId` | JWT | Unregister push token |
+| POST | `/api/mls/push/mail-check` | JWT, `UserThrottlerGuard` | `{deviceId, subscribed}`: this iPhone's periodic mail-check push on or off - one boolean on its own iOS registration (`push_token."mailCheck"`). 400 `MAIL_CHECK_UNREADABLE`, 404 `MAIL_CHECK_NOT_REGISTERED` (register first), [lot 4c](../mail-client-transport.md#as-built---lot-4c-the-iphones-periodic-mail-check-ios-path-a) |
 | POST | `/api/mls/push/broadcast-test` | JWT | Test push to all devices |
 | GET | `/api/mls/push/fetch-proto` | PushSecret | Fetch proto for background service |
 | GET | `/api/mls/push/wake` | PushSecret (`PushSecretGuard` on the query, then 600/min per user) | The data map a content-free wake-up push left on the server (`{status: frame, fields}` or `{status: gone}`), [design](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md) |

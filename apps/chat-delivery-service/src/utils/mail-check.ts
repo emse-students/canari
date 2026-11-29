@@ -32,6 +32,12 @@ export const MAIL_CHECK_PERIOD_SECONDS = 600;
  */
 export const MAIL_CHECK_TICK_MS = 60_000;
 
+/**
+ * How many iPhones one FCM call carries - `sendEach`'s own ceiling. One request per device would
+ * make a round of a few hundred phones outlast its tick; a batch keeps a round to a few calls.
+ */
+export const MAIL_CHECK_SEND_CHUNK = 500;
+
 /** The one field the push carries: `CanariHandleBackgroundFrame`'s allowlist reads it (`canari_push.mm`). */
 export const MAIL_CHECK_TYPE = 'mail_check';
 

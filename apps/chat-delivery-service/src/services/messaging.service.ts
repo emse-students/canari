@@ -1659,7 +1659,9 @@ export class MessagingService {
         } catch (e) {
           delivery.failed(pt, pushFailureCode(e));
           if (isTerminalPushTokenError(e)) {
-            await this.pushTokenRepo.delete({ id: pt.id });
+            // By id AND token: a device re-registering meanwhile keeps its row id under a NEW token, which
+            // the refusal of the old one must not delete.
+            await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
             delivery.pruned(pt);
             this.logger.warn(
               `[PUSH_SEND][${traceId}] Deleted invalid push token user=${queued.recipientId} device=${pt.deviceId}`
@@ -8667,7 +8669,9 @@ export class MessagingService {
           } catch (e) {
             delivery.failed(pt, pushFailureCode(e));
             if (isTerminalPushTokenError(e)) {
-              await this.pushTokenRepo.delete({ id: pt.id });
+              // By id AND token: a device re-registering meanwhile keeps its row id under a NEW token, which
+              // the refusal of the old one must not delete.
+              await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
               delivery.pruned(pt);
               this.logger.warn(
                 `[WELCOME_REQ][${traceId}] Deleted invalid push token user=${pt.userId} device=${pt.deviceId}`
@@ -9009,7 +9013,9 @@ export class MessagingService {
           failed++;
           delivery.failed(pt, pushFailureCode(e));
           if (isTerminalPushTokenError(e)) {
-            await this.pushTokenRepo.delete({ id: pt.id });
+            // By id AND token: a device re-registering meanwhile keeps its row id under a NEW token, which
+            // the refusal of the old one must not delete.
+            await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
             delivery.pruned(pt);
             this.logger.warn(
               `[SOCIAL_PUSH][${traceId}] deleted invalid token user=${userId} device=${pt.deviceId}`

@@ -36,6 +36,7 @@ import { armAndroidMailWatch } from '$lib/mobile/androidMailWatch';
 import {
   armNativeCopyIfCurrent,
   backgroundRefresh,
+  abortBackgroundRefresh,
   backgroundRefreshWanted,
   CursorEraseOrder,
   eraseCursorOnceStopped,
@@ -227,6 +228,30 @@ describe('joinBackgroundRefresh (one check at a time)', () => {
     await joinBackgroundRefresh(null, run);
     await joinBackgroundRefresh(null, run);
     expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('a check that never settles is ended by the native expiry: its wakes settle, the next runs its own', async () => {
+    let signal: AbortSignal | null = null;
+    const frozen = vi.fn((_f: unknown, s: AbortSignal) => {
+      signal = s;
+      return new Promise<'done'>(() => undefined);
+    });
+    const first = joinBackgroundRefresh(null, frozen);
+    const joined = joinBackgroundRefresh(null, frozen);
+    abortBackgroundRefresh('the native budget expired');
+    expect(signal!.aborted).toBe(true);
+    expect(await first).toBe('failed');
+    expect(await joined).toBe('failed');
+
+    const run = vi.fn(async () => 'done' as const);
+    expect(await joinBackgroundRefresh(null, run)).toBe('done');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('an expiry with no check in flight changes nothing', async () => {
+    abortBackgroundRefresh('the native budget expired');
+    const run = vi.fn(async () => 'done' as const);
+    expect(await joinBackgroundRefresh(null, run)).toBe('done');
   });
 });
 

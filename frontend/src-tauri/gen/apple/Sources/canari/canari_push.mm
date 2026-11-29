@@ -5431,6 +5431,13 @@ static void CanariHandleMailCheckFrame(void (^done)(UIBackgroundFetchResult)) {
                             }
                             finish(UIBackgroundFetchResultFailed);
                           }];
+    if (task == UIBackgroundTaskInvalid) {
+      // No budget granted (the system is out of background time): no check is started that nothing
+      // would bound, and the push is answered at once - `done` is still called exactly once.
+      NSLog(@"[CanariPush] mail_check - no background task granted, nothing checked");
+      finish(UIBackgroundFetchResultNoData);
+      return;
+    }
     expire = CanariRunMailCheck(@"push", ^(BOOL success, NSString *why) {
       finish(!success ? UIBackgroundFetchResultFailed
                       : ([why isEqualToString:@"page-done"] ? UIBackgroundFetchResultNewData

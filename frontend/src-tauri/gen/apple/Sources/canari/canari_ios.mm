@@ -2314,6 +2314,9 @@ static NSString *const kCanariMailRefreshScript =
      "}"
      "return await window.__canariMailRefresh();";
 
+/// Ends the page's check in flight when the budget that asked for it expires (`abortBackgroundRefresh`).
+static NSString *const kCanariMailRefreshAbortScript = @"window.__canariMailRefreshAbort?.();";
+
 CanariMailCheckExpire CanariRunMailCheck(NSString *origin, CanariMailCheckDone done) {
   __block BOOL completed = NO;
   void (^complete)(BOOL, NSString *) = ^(BOOL success, NSString *why) {
@@ -2355,7 +2358,14 @@ CanariMailCheckExpire CanariRunMailCheck(NSString *origin, CanariMailCheckDone d
     ask();
   }
   return ^(NSString *why) {
+    BOOL waiting = [g_pendingMailChecks indexOfObjectIdenticalTo:ask] != NSNotFound;
     [g_pendingMailChecks removeObjectIdenticalTo:ask];
+    if (!completed && !waiting) {
+      // The page was asked and has not answered: its check is abandoned there too
+      // (`abortBackgroundRefresh`, mailWatch.svelte.ts), so a read frozen across this suspension
+      // never holds the next wake's check.
+      [CanariFindWebView() evaluateJavaScript:kCanariMailRefreshAbortScript completionHandler:nil];
+    }
     complete(NO, why);
   };
 }

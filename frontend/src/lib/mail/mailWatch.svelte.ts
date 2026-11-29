@@ -74,6 +74,8 @@ const IOS_REFRESH_HOOK = '__canariMailRefresh';
 const IOS_REFRESH_READY = '__canariMailRefreshReady';
 /** The event `canari_ios.mm`'s script awaits on a cold background launch. */
 const IOS_REFRESH_READY_EVENT = 'canari:mail-refresh-ready';
+/** The DOM hook the native side calls when a check's budget expired ({@link abortBackgroundRefresh}). */
+const IOS_REFRESH_ABORT_HOOK = '__canariMailRefreshAbort';
 
 /** What the background refresh is answered: the check's outcome, or `off` when it should not run. */
 export type BackgroundRefreshAnswer = CheckOutcome | 'off';
@@ -523,13 +525,14 @@ export function watchMailNotifications(): void {
   };
 
   // iOS: the waiting loop runs on screen only (see WatchFacts.loopAllowed) - told by the event.
-  let appOnScreen = $state(isAppOnScreen());
+  const onScreenAtStart = isAppOnScreen();
+  let appOnScreen = $state(onScreenAtStart);
   if (isIosTauriRuntime()) {
     // What a launch reports - read on a COLD background launch by the system (device-verification
     // MAIL-N 3.5): `hidden` there keeps the loop off and lets only the one check run.
     Log.i(
       'MAIL-WATCH',
-      `iOS start: on screen ${appOnScreen}, visibilityState ${typeof document === 'undefined' ? 'none' : document.visibilityState}`
+      `iOS start: on screen ${onScreenAtStart}, visibilityState ${typeof document === 'undefined' ? 'none' : document.visibilityState}`
     );
     onAppScreenChange((onScreen) => (appOnScreen = onScreen));
   }
@@ -603,31 +606,64 @@ export function watchMailNotifications(): void {
       }
       return joinBackgroundRefresh(lastFacts);
     };
+    (window as unknown as Record<string, unknown>)[IOS_REFRESH_ABORT_HOOK] = () =>
+      abortBackgroundRefresh('the native budget expired');
   }
 }
 
-/** The background check in flight, which a second wake joins. */
-let backgroundCheck: Promise<BackgroundRefreshAnswer> | null = null;
+/** The background check in flight, which a second wake joins, and what ends it. */
+let backgroundCheck: { answer: Promise<BackgroundRefreshAnswer>; abort: AbortController } | null =
+  null;
 
 /**
  * ONE background check at a time: a second wake while one runs (the system's refresh and a
  * mail-check push landing together, two pushes on a cold launch) JOINS it instead of reading the
  * delta beside it - two checks would read the same mail above the same cursor. Its answer is the
  * running check's.
+ *
+ * TERMINATION: the joined answer settles when the check does OR when it is aborted
+ * ({@link abortBackgroundRefresh}, fired by the native budget's expiry) - whichever comes first. A
+ * check that never settles (a read frozen across a suspension) therefore holds the slot only until
+ * the budget that started it ends, never for the life of the process. An abandoned read cannot race
+ * the next check: the watcher serialises its reads (`MailWatcher.readAndNotify`'s delta chain).
  */
 export function joinBackgroundRefresh(
   facts: WatchFacts | null,
-  run: (facts: WatchFacts | null) => Promise<BackgroundRefreshAnswer> = backgroundRefresh
+  run: (
+    facts: WatchFacts | null,
+    signal: AbortSignal
+  ) => Promise<BackgroundRefreshAnswer> = backgroundRefresh
 ): Promise<BackgroundRefreshAnswer> {
   if (backgroundCheck) {
     Log.d('MAIL-WATCH', 'background refresh: a check is running - this wake joins it');
-    return backgroundCheck;
+    return backgroundCheck.answer;
   }
-  const check = run(facts).finally(() => {
-    if (backgroundCheck === check) backgroundCheck = null;
+  const abort = new AbortController();
+  const aborted = new Promise<BackgroundRefreshAnswer>((resolve) =>
+    abort.signal.addEventListener('abort', () => resolve('failed'), { once: true })
+  );
+  const answer: Promise<BackgroundRefreshAnswer> = Promise.race([
+    run(facts, abort.signal),
+    aborted,
+  ]).finally(() => {
+    if (backgroundCheck?.answer === answer) backgroundCheck = null;
   });
-  backgroundCheck = check;
-  return check;
+  backgroundCheck = { answer, abort };
+  return answer;
+}
+
+/**
+ * Ends the background check in flight: its joined answer settles `failed` at once and the next wake
+ * runs a check of its own. Called by the native side when the budget of the wake that asked expired
+ * (`CanariRunMailCheck`'s expiry, `canari_ios.mm`). Idempotent.
+ */
+export function abortBackgroundRefresh(why: string): void {
+  if (!backgroundCheck || backgroundCheck.abort.signal.aborted) {
+    Log.d('MAIL-WATCH', `background refresh: ${why} - no check in flight`);
+    return;
+  }
+  Log.w('MAIL-WATCH', `background refresh: ${why} before the check settled - it is abandoned`);
+  backgroundCheck.abort.abort();
 }
 
 /**
@@ -656,7 +692,8 @@ function announceIosRefreshReady(facts: WatchFacts): void {
  * starts signed out), then the delta is read and notified.
  */
 export async function backgroundRefresh(
-  facts: WatchFacts | null
+  facts: WatchFacts | null,
+  signal?: AbortSignal
 ): Promise<BackgroundRefreshAnswer> {
   if (!facts?.client || !facts.mailOn || !facts.wanted) {
     Log.i('MAIL-WATCH', 'background refresh: not wanted - nothing read');
@@ -673,6 +710,10 @@ export async function backgroundRefresh(
       Log.w('MAIL-WATCH', `background refresh: the mailbox did not open (${String(err)})`);
       return 'not_ready';
     }
+  }
+  if (signal?.aborted) {
+    Log.i('MAIL-WATCH', 'background refresh: abandoned while the mailbox opened - nothing read');
+    return 'failed';
   }
   // ONE check, never the waiting loop: off screen, `loopAllowed` keeps the controller from starting
   // it when the session below turns ready, so no wait set is created for a frozen app.

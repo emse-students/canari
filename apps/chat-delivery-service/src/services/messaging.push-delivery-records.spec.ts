@@ -125,6 +125,8 @@ describe('MessagingService - the push delivery record', () => {
         [1, 1, 1, 1, 1],
       ]);
       expect(writes(/"lastPushSentAt"/).map(([, p]) => p)).toEqual([[['t-and']]]);
+      // The prune names the refused TOKEN too: a re-registration since the read keeps the row id.
+      expect(pushTokenRepo.delete).toHaveBeenCalledWith({ id: 't-ios', token: 'tok-iphone' });
     });
 
     it('a record that cannot be written is a WARN, and the send answers exactly the same', async () => {

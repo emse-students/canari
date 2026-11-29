@@ -1,20 +1,36 @@
 /// <reference types="jest" />
 
 import { Logger } from '@nestjs/common';
+import type { TokenMessage } from 'firebase-admin/messaging';
 import { MailCheckPushService } from './mail-check-push.service';
 import {
   MAIL_CHECK_COLLAPSE_ID,
   MAIL_CHECK_PERIOD_SECONDS,
+  MAIL_CHECK_SEND_CHUNK,
   buildMailCheckMessage,
   claimMailCheckRound,
 } from '../utils/mail-check';
 import { PUSH_DELIVERY_RECORDER, PushDeliveryTally } from '../utils/push-delivery-records';
 
+/** One device's FCM answer, by token: resolves (accepted) or rejects (that device refused). */
 const fcmSend = jest.fn();
+/** `sendEach` as the Admin SDK answers it: one response per message, in order. */
+const fcmSendEach = jest.fn(async (messages: { token: string }[]) => ({
+  responses: await Promise.all(
+    messages.map((m) =>
+      Promise.resolve()
+        .then(() => fcmSend(m))
+        .then(
+          (messageId: unknown) => ({ success: true, messageId }),
+          (error: unknown) => ({ success: false, error })
+        )
+    )
+  ),
+}));
 let firebaseApps: unknown[] = [{}];
 jest.mock('firebase-admin/app', () => ({ getApps: jest.fn(() => firebaseApps) }));
 jest.mock('firebase-admin/messaging', () => ({
-  getMessaging: jest.fn(() => ({ send: fcmSend })),
+  getMessaging: jest.fn(() => ({ sendEach: fcmSendEach })),
 }));
 
 /** An FCM refusal as the Admin SDK throws it: the structured code is what decides. */
@@ -74,7 +90,7 @@ describe('MailCheckPushService - the periodic silent mail-check push', () => {
 
     expect(report).toEqual({ round: 2950000, subscribed: 2, sent: 2, failed: 0, pruned: 0 });
     expect(fcmSend).toHaveBeenCalledTimes(2);
-    const message = fcmSend.mock.calls[0][0];
+    const message = fcmSendEach.mock.calls[0][0][0] as TokenMessage;
     expect(message.token).toBe('token-1');
     expect(message.data).toBeUndefined();
     expect(message.android).toBeUndefined();
@@ -137,8 +153,42 @@ describe('MailCheckPushService - the periodic silent mail-check push', () => {
     const report = await service.tick();
 
     expect(report).toMatchObject({ sent: 1, failed: 1, pruned: 1 });
-    expect(pushTokenRepo.delete).toHaveBeenCalledWith({ id: 'row-1' });
+    // By id AND token: the row's id alone would also name a token registered since the read.
+    expect(pushTokenRepo.delete).toHaveBeenCalledWith({ id: 'row-1', token: 'token-1' });
     expect(pushTokenRepo.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it('an Unregistered answer for an OLD token never deletes the token the iPhone registered since', async () => {
+    // The phone rotated its token during the round: same row id, new token. The delete names the
+    // old token, so it matches no row - the new registration and its subscription stay.
+    pushTokenRepo.delete.mockResolvedValueOnce({ affected: 0 });
+    fcmSend.mockRejectedValueOnce(fcmError('messaging/registration-token-not-registered'));
+    await service.tick();
+    expect(pushTokenRepo.delete).toHaveBeenCalledWith({ id: 'row-1', token: 'token-1' });
+    expect(pushTokenRepo.delete.mock.calls[0][0]).not.toEqual({ id: 'row-1' });
+  });
+
+  it('a round sends in batches of the FCM ceiling, and answers every token once', async () => {
+    destinations = Array.from({ length: MAIL_CHECK_SEND_CHUNK + 3 }, (_, n) => phone(n));
+    const report = await service.tick();
+
+    expect(fcmSendEach).toHaveBeenCalledTimes(2);
+    expect(fcmSendEach.mock.calls[0][0]).toHaveLength(MAIL_CHECK_SEND_CHUNK);
+    expect(fcmSendEach.mock.calls[1][0]).toHaveLength(3);
+    expect(report).toMatchObject({
+      subscribed: MAIL_CHECK_SEND_CHUNK + 3,
+      sent: MAIL_CHECK_SEND_CHUNK + 3,
+    });
+  });
+
+  it('a batch the provider refuses whole counts every device failed and prunes none', async () => {
+    fcmSendEach.mockRejectedValueOnce(fcmError('app/invalid-credential'));
+    const report = await service.tick();
+    expect(report).toMatchObject({ sent: 0, failed: 2, pruned: 0 });
+    expect(pushTokenRepo.delete).not.toHaveBeenCalled();
+    expect(warn.mock.calls.map((c) => String(c[0])).some((l) => /batch of 2 refused/.test(l))).toBe(
+      true
+    );
   });
 
   it('a tick while the previous round is still sending claims nothing', async () => {
