@@ -5829,6 +5829,8 @@
   "post_request_dialog_hint": "L'auteur de la publication décidera. Rien ne sera visible avant son accord.",
   "post_request_submit": "Envoyer la demande",
   "post_request_done": "Demande envoyée",
+  "post_republish_own_action": "Republier en tant que...",
+  "post_republish_own_dialog_hint": "Votre publication atteindra aussi le public de l'association choisie, tout de suite. Vous pourrez la retirer à tout moment.",
   "post_students_only_label": "Entre étudiants uniquement",
   "post_students_only_chip": "Entre étudiants",
   "post_students_only_chip_title": "Réservé aux étudiants et aux membres de l'association qui l'a publié",
