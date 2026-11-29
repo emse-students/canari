@@ -170,20 +170,6 @@ export function resetRestoreSigningForTests(): void {
   signingRead = null;
 }
 
-/**
- * The per-install record of a `RESTORE_ORIGIN_NOT_ALLOWED` verdict that builds before `1.8.0` kept
- * (`canari_restore_origin_refused`). This build reads the signer as a fact instead, so the record is
- * dropped at the first registration check (docs/wiki/legacy-compatibility.md).
- */
-export const LEGACY_RESTORE_ORIGIN_REFUSED_KEY = 'canari_restore_origin_refused';
-
-/** Drops {@link LEGACY_RESTORE_ORIGIN_REFUSED_KEY} if an older build left it. */
-export function dropLegacyOriginRefusal(): void {
-  if (readStorage(LEGACY_RESTORE_ORIGIN_REFUSED_KEY) === null) return;
-  writeStorage(LEGACY_RESTORE_ORIGIN_REFUSED_KEY, null);
-  rlog('legacy origin refusal record dropped - the signer is read as a fact now');
-}
-
 /** Creates (or replaces) this install's key from the server's registration options. */
 export async function createRestoreKey(options: unknown): Promise<CreatedRestoreKey> {
   return invoke<CreatedRestoreKey>(restoreCommand('create'), {

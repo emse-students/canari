@@ -5,7 +5,6 @@ import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } fr
 import { isoCBOR } from '@simplewebauthn/server/helpers';
 import {
   loggableOrigin,
-  originsDigest,
   registrationOrigin,
   RestoreCredentialsService,
 } from './restore-credentials.service';
@@ -537,13 +536,6 @@ describe('RestoreCredentialsService', () => {
       ).status
     ).toBe('invalid');
     expect(credentials.size).toBe(0);
-  });
-
-  it('digests the accepted origins order-free, and a changed set reads differently', () => {
-    const other = `android:apk-key-hash:${Buffer.alloc(32, 0xcd).toString('base64url')}`;
-    expect(originsDigest([ORIGIN, other])).toBe(originsDigest([other, ORIGIN, other]));
-    expect(originsDigest([ORIGIN])).not.toBe(originsDigest([ORIGIN, other]));
-    expect(originsDigest([ORIGIN])).toMatch(/^[0-9a-f]{16}$/);
   });
 
   it('hands out exactly the origin the verifier accepts, so a client can compare its own', () => {

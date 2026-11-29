@@ -61,14 +61,6 @@ const RECIPIENTS_SQL: Record<AdminQueueChange['queue'], string> = {
 };
 
 /**
- * The capability a socket declares when its code routes {@link ADMIN_QUEUES_CHANGED_EVENT}: the
- * gateway delivers the frame only to those sessions (`ADMIN_QUEUES_CAPABILITY` in
- * `apps/chat-gateway/src/addressing.rs` and in the client), so a build that predates the badges
- * never meets a frame it cannot route.
- */
-export const ADMIN_QUEUES_CAPABILITY = 'admin-queues-1';
-
-/**
  * THE ADMIN BADGES ARE TOLD, NOT POLLED (lead, 2026-11-18): when an item arrives in an admin queue
  * or leaves it, the accounts that may act on it get one content-free `admin.queues.changed` frame
  * over the socket the app already holds (`RedisService.publishChannelEvent`, the gateway's
@@ -102,12 +94,7 @@ export class AdminQueueSignal {
         this.logger.debug(`[ADMIN_QUEUES] ${change.queue} changed: nobody may act on it`);
         return;
       }
-      await this.redis.publishChannelEvent(
-        ADMIN_QUEUES_CHANGED_EVENT,
-        {},
-        userIds,
-        ADMIN_QUEUES_CAPABILITY
-      );
+      await this.redis.publishChannelEvent(ADMIN_QUEUES_CHANGED_EVENT, {}, userIds);
       // The publish logs its own failure (`RedisService.publish`); this line says what was ASKED.
       this.logger.debug(
         `[ADMIN_QUEUES] ${change.queue} changed: ${userIds.length} account(s) to recount`

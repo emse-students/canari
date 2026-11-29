@@ -1046,8 +1046,7 @@ export class AuthController {
    * now. The client asks at EVERY start and re-registers unless that id is the one it registered
    * itself, so a key planted by anybody else is evicted at the owner's next start. The accepted
    * origins ride along (`origins`): the client compares its own signing origin with them and mints
-   * no key this estate would refuse. `originsDigest` is for builds before `1.8.0`
-   * (docs/wiki/legacy-compatibility.md).
+   * no key this estate would refuse.
    */
   @Post('restore/registration/options')
   @HttpCode(200)
@@ -1057,7 +1056,6 @@ export class AuthController {
     options: unknown;
     registeredCredentialId: string | null;
     origins: string[];
-    originsDigest: string;
   }> {
     this.requireRestoreAvailable();
     const { sessionId } = await this.restoreRegistrationCaller(req);
@@ -1065,9 +1063,6 @@ export class AuthController {
       options: await this.restoreCredentials.registrationOptions(sessionId, new Date()),
       registeredCredentialId: await this.restoreCredentials.registeredKeyOf(sessionId),
       origins: this.restoreCredentials.allowedOrigins(),
-      // LEGACY (builds before 1.8.0): what their recorded `RESTORE_ORIGIN_NOT_ALLOWED` was a verdict
-      // against. Removed once the floor passes 1.8.0 (docs/wiki/legacy-compatibility.md).
-      originsDigest: this.restoreCredentials.allowedOriginsDigest(),
     };
   }
 
