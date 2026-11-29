@@ -1,0 +1,16 @@
+## Reading owed - an Android pause whose page stays visible pauses the socket, and its return leaves no zombie line
+
+target: 1.8.4
+
+Built 2026-11-29 (PR #4249): the socket pause, the return sequence and every pausable interval follow
+the screen edge (`onAppScreenChange`) rather than `visibilitychange`, and a return interrupted by a new
+leave stops at its next step and never lifts the pause
+([offline-and-weak-network](../frontend/offline-and-weak-network.md#the-pause-follows-the-screen-not-the-visibility-api-184-alpha1-2026-11-29)).
+
+**Closing reading.** On the Mi 9T, on the build carrying it: (1) a spell whose `onPause` keeps the page
+`visible` (or the activity's own `canari:foreground {foreground:false}` dispatched over CDP) writes
+`[LIFECYCLE] App in background - connection paused` at once, no `[API] -> POST /api/presence` follows
+until the return, and the return writes one `[LIFECYCLE] App in foreground ... resume prepared` and no
+`pings without server response`; (2) a permission dialog opened from a call or the camera pauses and
+resumes the socket the same way, and the call or the capture goes on; (3) HOME pressed twice within
+half a second of a return writes `[RESUME] Stopped after the <step> step` and no reconnect off screen.

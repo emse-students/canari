@@ -167,6 +167,7 @@
   } from '$lib/mobile/quickReplyDrain';
   import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
   import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
+  import { createScreenLifecycle } from './screenLifecycle';
   import { buildConversationRow } from '$lib/utils/chat/conversations';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
   import {
@@ -1761,13 +1762,12 @@
       globalChannels.retryFailedListing(channelsCtx(), trigger);
     }
 
-    function handleVisibility() {
-      if (document.visibilityState !== 'visible') return;
-      handleReconnect('foreground');
-    }
-
     const stopReconnect = connectivity.onReconnect(() => handleReconnect('reconnect'));
-    document.addEventListener('visibilitychange', handleVisibility);
+    // The return to the SCREEN, not the visibility API: an Android activity paused with its page
+    // `visible` never fires `visibilitychange` (see `handleScreenChange`).
+    const stopListingOnScreen = onAppScreenChange((onScreen) => {
+      if (onScreen) handleReconnect('foreground');
+    });
 
     // The refresh endpoint is the only place that learns a session is dead, and it can learn it
     // from any caller - a background poll, a socket reconnect, a native auto-login. Wiring the
@@ -1803,7 +1803,7 @@
     return () => {
       stopReelSendHost();
       stopReconnect();
-      document.removeEventListener('visibilitychange', handleVisibility);
+      stopListingOnScreen();
       setSessionExpiredHandler(null);
       setMlsSessionLostHandler(null);
       setSignOutHandler(null);
@@ -2174,22 +2174,25 @@
     // running meanwhile and its starved request was read as `server unreachable`. `onAppScreenChange`
     // reports the edge either signal gives, once (`utils/appForeground.ts`); on web and desktop it is
     // exactly `visibilitychange`.
-    const handleScreenChange = (onScreen: boolean) => {
-      if (!onScreen && globalSession.isLoggedIn) {
-        if (isTauriRuntime()) {
-          globalSession.pauseConnection();
-        }
-        // CHECKPOINT FIRST, THEN RELEASE THE GUARD - the order is the whole point, not a nicety.
-        // Releasing it is what lets a background JNI engine load `mls.bin` and advance the ratchet
-        // from it; if the foreground's own advances have not landed yet, that engine starts from a
-        // state already behind and re-issues generations this device has spent, which the peer
-        // refuses as `SecretReuseError`. The guard would expire on its own after ~30s, so nothing
-        // here is load-bearing on a clock: it only makes the handoff immediate AND ordered.
-        //
-        // A TAB THAT DOES NOT OWN THE MLS STATE HAS NOTHING TO CHECKPOINT (a follower, or a leader
-        // promoted in place whose reload is owed): `persistCheckpoint` refuses it on that same fact,
-        // so asking would only learn by failing what `refusesCommitsHere` already says. Only the
-        // release is owed (owner web log `1.8.3`, 2026-11-28: three E lines from a follower tab).
+    const screenLifecycle = createScreenLifecycle({
+      isLoggedIn: () => globalSession.isLoggedIn,
+      isOnScreen: isAppOnScreen,
+      pauseSocket: () => {
+        if (isTauriRuntime()) globalSession.pauseConnection();
+      },
+      // CHECKPOINT FIRST, THEN RELEASE THE GUARD - the order is the whole point, not a nicety.
+      // Releasing it is what lets a background JNI engine load `mls.bin` and advance the ratchet
+      // from it; if the foreground's own advances have not landed yet, that engine starts from a
+      // state already behind and re-issues generations this device has spent, which the peer
+      // refuses as `SecretReuseError`. The guard would expire on its own after ~30s, so nothing
+      // here is load-bearing on a clock: it only makes the handoff immediate AND ordered. Chained
+      // behind any return in flight (`screenLifecycle.ts`), so this release is the last word.
+      //
+      // A TAB THAT DOES NOT OWN THE MLS STATE HAS NOTHING TO CHECKPOINT (a follower, or a leader
+      // promoted in place whose reload is owed): `persistCheckpoint` refuses it on that same fact,
+      // so asking would only learn by failing what `refusesCommitsHere` already says. Only the
+      // release is owed (owner web log `1.8.3`, 2026-11-28: three E lines from a follower tab).
+      leave: async () => {
         if (refusesCommitsHere()) {
           Log.d(
             'MLS',
@@ -2198,107 +2201,122 @@
           invokeNative('pause_mls_foreground');
           return;
         }
-        void flushActiveMlsStateEncrypted()
-          .catch((e) => {
-            // Loud, and the release still happens: holding the guard on a failed flush would
-            // strand background delivery entirely, which is a worse failure than the one above.
-            console.error('[MLS] Checkpoint before backgrounding failed:', e);
-          })
-          .finally(() => invokeNative('pause_mls_foreground'));
-        return;
-      }
-      if (onScreen && !globalSession.isLoggedIn) {
-        // A warm app still at its PIN gate: an answer given on the native ring meanwhile is held
-        // now, and joined once the login's socket has caught up (`pendingCallAccept.ts`).
-        void drainNativePendingCallAccept();
-      }
-      if (onScreen && globalSession.isLoggedIn) {
+        try {
+          await flushActiveMlsStateEncrypted();
+        } catch (e) {
+          // Loud, and the release still happens: holding the guard on a failed flush would
+          // strand background delivery entirely, which is a worse failure than the one above.
+          console.error('[MLS] Checkpoint before backgrounding failed:', e);
+        } finally {
+          invokeNative('pause_mls_foreground');
+        }
+      },
+      // A warm app still at its PIN gate: an answer given on the native ring meanwhile is held
+      // now, and joined once the login's socket has caught up (`pendingCallAccept.ts`).
+      returnSignedOut: () => void drainNativePendingCallAccept(),
+      // Ordered resume sequence. C2 first: reload mls.bin into the warm engine BEFORE anything
+      // processes, because a background join/send may have advanced it while we were away; the
+      // stale warm state would otherwise clobber that advance on the next save (SecretReuse).
+      // No-op off Android. Then reconcile outbox_sent BEFORE the flusher re-reads the queue (so
+      // we don't re-send a message the background already delivered), then reconnect/flush.
+      // WHAT THE SOCKET WAITS FOR ON A RESUME, step by step: a warm notification tap's reply is
+      // held until this sequence reaches `resumeConnection` (~0.5 s on the Mi 9T, 2026-10-11),
+      // and the total alone cannot say which step holds it - the timings ride on its line.
+      resumeSteps: () => {
         const { deviceKeyB64, storage } = globalSession;
-        // Ordered resume sequence. C2 first: reload mls.bin into the warm engine BEFORE anything
-        // processes, because a background join/send may have advanced it while we were away; the
-        // stale warm state would otherwise clobber that advance on the next save (SecretReuse).
-        // No-op off Android. Then reconcile outbox_sent BEFORE the flusher re-reads the queue (so
-        // we don't re-send a message the background already delivered), then reconnect/flush.
-        void (async () => {
-          // WHAT THE SOCKET WAITS FOR ON A RESUME, step by step: a warm notification tap's reply is
-          // held until this sequence reaches `resumeConnection` (~0.5 s on the Mi 9T, 2026-10-11),
-          // and the total alone cannot say which step holds it.
-          const resumeStart = performance.now();
-          const steps: string[] = [];
-          let stepStart = resumeStart;
-          const stepDone = (name: string) => {
-            const now = performance.now();
-            steps.push(`${name} ${Math.round(now - stepStart)}`);
-            stepStart = now;
-          };
-          try {
-            await globalSession.ensureMls().reloadStateFromDisk();
-          } catch (e) {
-            if (!(e instanceof MlsSessionVacantError)) throw e;
-            // The loss was reported and the session is reopening at the PIN gate: no later step of
-            // this resume may run on it.
-            appendLog(
-              '[RESUME] Stopped - no native MLS session under this session; it reopens at the PIN gate.'
-            );
-            return;
-          }
-          stepDone('reload');
-          // The push-join ledger is the warm process's too (channel-encryption section 26): taken
-          // right after the reload, so a group joined while away is registered before the drain.
-          await takeKeyGroupPushJoins(globalSession.ensureMls(), (line) => console.log(line));
-          stepDone('key-group-joins');
-          // The notification extension's outcomes while away (`nseOutcomes.ts`), not awaited.
-          void drainNseOutcomes(appendLog);
-          // The Android push service's warnings and errors while away (`nativePushLog.ts`).
-          void drainNativePushLog(appendLog);
-          if (storage) {
-            await reconcileOutboxSent(storage, {
-              deviceKeyB64: globalSession.deviceKeyB64,
-              userId: globalSession.userId,
-              onDated: (id, receivedAt) =>
-                dateBackgroundSentRow(globalConvs.conversations, id, receivedAt),
-            }).catch((e) => appendLog(`[OUTBOX_MIRROR] Resume reconcile failed: ${String(e)}`));
-            // What the native side queued while we were away - a reply typed in the shade, an entry
-            // its drain gave up on - becomes the page's now, not at the next cold start: after the
-            // reconcile, so a delivered one is gone first (`adoptNativeOutboxEntries`).
-            await adoptNativeOutboxEntries().catch((e) =>
-              console.error(`[OUTBOX_MIRROR] Resume adoption failed: ${String(e)}`)
-            );
-          }
-          stepDone('outbox');
-          // WP-XP-5: the user may have answered the native ring while we were away. Held BEFORE the
-          // reconnect, it is joined once that socket has caught up (`pendingCallAccept.ts`).
-          await drainNativePendingCallAccept();
-          stepDone('call');
-          // WHAT THE SHADE DID WHILE WE WERE AWAY IS MERGED BEFORE THE SOCKET OPENS, in the order
-          // login uses: the FCM cache first, then the shade's read watermarks recomputed over it.
-          // The reconnect pulls every row still queued for this device, including one a reply from
-          // the shade has already answered; `notifyInbound` can only leave that one silent if the
-          // conversation row already says it was read. Until 2026-10-01 the watermarks were merged
-          // at login only, so a resumed app re-announced it (Mi 9T).
-          if (deviceKeyB64 && storage) await flushFcmCache(deviceKeyB64, storage);
-          stepDone('fcm');
-          const selfId = globalSession.userId;
-          if (selfId) {
-            await consumeNativeReadWatermarks(globalConvs.conversations, selfId, (key) =>
-              globalConvs.saveConversation(key, convCtx())
-            ).catch((e) => appendLog(`[READ_WATERMARK] Resume merge failed: ${String(e)}`));
-          }
-          stepDone('watermarks');
-          // resumeConnection, NOT attemptReconnect: `pauseConnection` stopped the connection and
-          // sync watchdogs on the way out, and only this seam re-arms them - so it must run even
-          // when the socket survived the background, hence no isWsConnected guard here. Calling
-          // attemptReconnect directly left a mobile client with no timer able to notice a later
-          // dead socket, which is exactly what was measured on hardware (see resumeConnectionImpl).
-          // The step timings ride on its `[LIFECYCLE] App in foreground` line.
-          void globalSession.resumeConnection(
-            sessionCb(),
-            `resume prepared in ${Math.round(performance.now() - resumeStart)} ms: ${steps.join(', ')} ms`
-          );
-          void checkSiblingCallWarning();
-        })();
-      }
-    };
+        return [
+          {
+            name: 'reload',
+            run: async () => {
+              try {
+                await globalSession.ensureMls().reloadStateFromDisk();
+              } catch (e) {
+                if (!(e instanceof MlsSessionVacantError)) throw e;
+                // The loss was reported and the session is reopening at the PIN gate: no later step
+                // of this resume may run on it.
+                appendLog(
+                  '[RESUME] Stopped - no native MLS session under this session; it reopens at the PIN gate.'
+                );
+                return 'stop' as const;
+              }
+            },
+          },
+          {
+            // The push-join ledger is the warm process's too (channel-encryption section 26): taken
+            // right after the reload, so a group joined while away is registered before the drain.
+            name: 'key-group-joins',
+            run: async () => {
+              await takeKeyGroupPushJoins(globalSession.ensureMls(), (line) => console.log(line));
+              // The notification extension's outcomes while away (`nseOutcomes.ts`), not awaited.
+              void drainNseOutcomes(appendLog);
+              // The Android push service's warnings and errors while away (`nativePushLog.ts`).
+              void drainNativePushLog(appendLog);
+            },
+          },
+          {
+            name: 'outbox',
+            run: async () => {
+              if (!storage) return;
+              await reconcileOutboxSent(storage, {
+                deviceKeyB64: globalSession.deviceKeyB64,
+                userId: globalSession.userId,
+                onDated: (id, receivedAt) =>
+                  dateBackgroundSentRow(globalConvs.conversations, id, receivedAt),
+              }).catch((e) => appendLog(`[OUTBOX_MIRROR] Resume reconcile failed: ${String(e)}`));
+              // What the native side queued while we were away - a reply typed in the shade, an
+              // entry its drain gave up on - becomes the page's now, not at the next cold start:
+              // after the reconcile, so a delivered one is gone first (`adoptNativeOutboxEntries`).
+              await adoptNativeOutboxEntries().catch((e) =>
+                console.error(`[OUTBOX_MIRROR] Resume adoption failed: ${String(e)}`)
+              );
+            },
+          },
+          {
+            // WP-XP-5: the user may have answered the native ring while we were away. Held BEFORE
+            // the reconnect, it is joined once that socket has caught up (`pendingCallAccept.ts`).
+            name: 'call',
+            run: () => drainNativePendingCallAccept(),
+          },
+          {
+            // WHAT THE SHADE DID WHILE WE WERE AWAY IS MERGED BEFORE THE SOCKET OPENS, in the order
+            // login uses: the FCM cache first, then the shade's read watermarks recomputed over it.
+            // The reconnect pulls every row still queued for this device, including one a reply
+            // from the shade has already answered; `notifyInbound` can only leave that one silent
+            // if the conversation row already says it was read. Until 2026-10-01 the watermarks
+            // were merged at login only, so a resumed app re-announced it (Mi 9T).
+            name: 'fcm',
+            run: async () => {
+              if (deviceKeyB64 && storage) await flushFcmCache(deviceKeyB64, storage);
+            },
+          },
+          {
+            name: 'watermarks',
+            run: async () => {
+              const selfId = globalSession.userId;
+              if (!selfId) return;
+              await consumeNativeReadWatermarks(globalConvs.conversations, selfId, (key) =>
+                globalConvs.saveConversation(key, convCtx())
+              ).catch((e) => appendLog(`[READ_WATERMARK] Resume merge failed: ${String(e)}`));
+            },
+          },
+        ];
+      },
+      // resumeConnection, NOT attemptReconnect: `pauseConnection` stopped the connection and
+      // sync watchdogs on the way out, and only this seam re-arms them - so it must run even
+      // when the socket survived the background, hence no isWsConnected guard here. Calling
+      // attemptReconnect directly left a mobile client with no timer able to notice a later
+      // dead socket, which is exactly what was measured on hardware (see resumeConnectionImpl).
+      // Reached only by a return still current (`screenLifecycle.ts`): a leave that came during
+      // the preparation keeps the pause.
+      resumeConnection: (prepared) => {
+        void globalSession.resumeConnection(sessionCb(), prepared);
+        void checkSiblingCallWarning();
+      },
+      log: appendLog,
+      error: (line, cause) => console.error(line, cause),
+      now: () => performance.now(),
+    });
+    const handleScreenChange = (onScreen: boolean) => void screenLifecycle.onScreenChange(onScreen);
 
     /**
      * The network coming back is evidence conditions changed, exactly like a foreground
@@ -2379,7 +2397,7 @@
     // 90 days in a browser (owner, 2026-11-11) - the coverage the history protocol promises.
     const GC_INTERVAL = 6 * 60 * 60 * 1000; // 6 hours
     const gcTimer = setInterval(() => {
-      if (document.hidden) return;
+      if (!isAppOnScreen()) return;
       const storage = globalSession.storage;
       if (storage) {
         storage

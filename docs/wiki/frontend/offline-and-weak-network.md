@@ -1457,14 +1457,52 @@ together: `ChatBackgroundService`'s pause/resume handler and `createPausableInte
 and desktop exactly `visibilitychange`), and the FCM cache poll checks `isAppOnScreen()`. So an
 `onPause` with a `visible` page now pauses the socket, flushes the checkpoint and releases the native
 guard, stops the foreground heartbeat and the presence poll, and its return runs the resume sequence
-(the `mls.bin` reload first). Guards: `backgroundPausableInterval.test.ts`, `screenPauseWiring.test.ts`.
+(the `mls.bin` reload first). Guards: `backgroundPausableInterval.test.ts`, `screenLifecycle.test.ts`, `screenPauseWiring.test.ts`, and the Android return order in `appForeground.test.ts`. The channel-listing retry on return and the 6-hourly GC read the same screen fact.
 
 **Accepted cost.** An Android permission dialog pauses the activity (as `CallService` already notes), so
 it now pauses the socket and the return reconnects through the resume sequence - the same path as a
-HOME press, about 0.4-0.7 s on the Mi 9T.
+HOME press, about 0.4-0.7 s on the Mi 9T. **And Android 9's split screen:** there the activity that does
+not hold the focus is PAUSED while still drawn (Android 10 made every visible activity resumed), so on
+an Android 9 phone in split screen the half without the focus pauses its socket and is reached by push
+only, until it is touched.
+
+**A return interrupted by a leave stops; the leave's release is the last word (review of #4249).** The
+return's preparation takes ~0.5 s, and a dialog makes "back, then away again inside that" routine. Run as
+a free-standing async block, the return would have finished after the leave: `resumeConnectionImpl`
+lifts the pause unconditionally, so the socket reopened off screen, and the reload
+(`recharger_mls_au_resume`) marked the native foreground active after the leave's
+`pause_mls_foreground`. The sequence now lives in ONE place, `components/layout/screenLifecycle.ts`:
+every edge takes a number; a return checks after each awaited step that its number is still the latest
+and the app still on screen, so the step in flight finishes and nothing after it starts -
+`resumeConnection` is never reached; and every edge's work joins one chain, so the leave's checkpoint
+and guard release run after the interrupted return has stopped. The socket's pause is not chained: it
+is synchronous at the leave edge. `screenLifecycle.test.ts` drives off -> on -> off with a step held
+at its await.
+
+**The MLS guard during a pause whose page stays alive - why releasing it is safe, and what is not new.**
+Before this change such a spell kept the heartbeat (the page was `visible`), so the guard stayed held
+while `onPause` handed the outbox to `OutboxRetryWorker`. It is now released, exactly as on HOME, whose
+page also stays alive (its JS runs on, measured 2026-09-05). What makes the hand-off safe is the same
+three facts the HOME path rests on, none of them a clock: (1) the checkpoint is written BEFORE the
+release, and a warm advance after it is persisted by the state persister's own write (`Asked by:
+applied`), which moves the file; (2) the ONE background writer, `background_write_mls_bin_if_unchanged`
+(`src-tauri/src/concurrency.rs`), writes only over the bytes it loaded, so a background engine that
+loaded a file the warm engine has since rewritten is refused; (3) the return's reload refuses a file
+behind the live manager (`live-ahead`) and persists the live state instead, and `live_manager_in_process`
+keeps the push join from landing under a warm manager at all. With the socket paused the warm engine
+receives nothing off screen; what it may still SEND is the leave edge's own read-mark flush
+(`MainChatPage`), started on the same edge as the checkpoint - the same window HOME has had since the
+read-mark flush moved to `onAppScreenChange`, not a new one. A dialog makes it more frequent, not
+different in kind.
+
+**A lost foreground edge.** `MainActivity.pushForeground` already says a failed `evaluateJavascript` at
+warn (`pushForeground(...) failed`), and a page created later is handed the flag when the WebView
+exists. A `foreground:true` that never reaches the page would leave it believing it is off screen - the
+socket paused, the intervals stopped - until the next edge; no page-side guess replaces it, since on
+Android the `true` edge measured ~85 ms BEFORE the page's `visible` one, so the page cannot tell a lost
+edge from a late one.
 
 **Still open, unchanged:** a request that STRADDLES the edge (left before it, starved after it) still
 reports `server unreachable`; that is the design entry
 [p3-a-suspension-is-logged-as-the-server-being-unreachable](../backlog.d/p3-a-suspension-is-logged-as-the-server-being-unreachable.md).
-The reading owed: on the Mi 9T, a spell whose `onPause` keeps the page `visible` writes
-`[LIFECYCLE] App in background - connection paused` at once, and its return no zombie line.
+The reading owed is [its backlog entry](../backlog.d/reading-off-screen-pause-follows-the-screen.md).
