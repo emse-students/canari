@@ -4,6 +4,7 @@ import { FakeZimbra, zimbraBody, zimbraFault, type FakeZimbraRequest } from '../
 import { gateStorage, holdStorageForKeyChange } from '$lib/db/deviceKeyGate';
 import type { IStorage } from '$lib/db/types';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { Log } from '$lib/utils/Log';
 import { MailError } from './mailErrors';
 import { MailSession, type MailContext, type MailSessionState, type MailSoap } from './mailSession';
 import { readRememberedMailPassword, rememberMailPassword } from './sealedMailPassword';
@@ -269,6 +270,54 @@ describe('MailSession and a sign-out in flight (the epoch)', () => {
     await expect(signingIn).rejects.toMatchObject({ kind: 'not_signed_in' });
     expect(s.state.kind).toBe('signed_out');
     expect(server.ended()).toEqual(['token-1']);
+    expect(localStorage.getItem(ACCOUNT_KEY.mailSealedPassword(USER))).toBeNull();
+  });
+
+  /**
+   * Signs `s` out the moment `authenticate` logs its success - AFTER its own last epoch check and
+   * BEFORE the caller's continuation, which runs a microtask later: the exact window the caller's
+   * own re-check closes. Deterministic: driven by the log line, never by a timer.
+   */
+  function signOutRightAfterAuthenticate(s: MailSession): () => void {
+    let armed = true;
+    const real = Log.d;
+    const spy = vi.spyOn(Log, 'd').mockImplementation((tag, message, ...rest) => {
+      real(tag, message, ...rest);
+      if (armed && message === 'authenticated') {
+        armed = false;
+        void s.signOut();
+      }
+    });
+    return () => spy.mockRestore();
+  }
+
+  it('a sign-out between authenticate and the sign-in installing its token: ended, never installed', async () => {
+    const server = mailbox();
+    const { s } = session(server);
+    const restore = signOutRightAfterAuthenticate(s);
+    try {
+      await expect(s.signIn(GOOD, false)).rejects.toMatchObject({ kind: 'not_signed_in' });
+    } finally {
+      restore();
+    }
+    expect(s.state.kind).toBe('signed_out');
+    expect(server.ended()).toContain('token-1');
+    await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'not_signed_in' });
+  });
+
+  it('a sign-out between authenticate and the renewal installing its token: ended, never installed', async () => {
+    const server = mailbox();
+    const { s } = session(server);
+    await rememberMailPassword(USER, KEY, { account: ADDRESS, password: GOOD });
+    const restore = signOutRightAfterAuthenticate(s);
+    try {
+      await expect(s.resume()).rejects.toMatchObject({ kind: 'not_signed_in' });
+    } finally {
+      restore();
+    }
+    expect(s.state.kind).toBe('signed_out');
+    expect(server.ended()).toContain('token-1');
+    await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'not_signed_in' });
     expect(localStorage.getItem(ACCOUNT_KEY.mailSealedPassword(USER))).toBeNull();
   });
 

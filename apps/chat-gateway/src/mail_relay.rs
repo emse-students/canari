@@ -413,6 +413,10 @@ pub struct MailRelay {
     pub byte_budget_window: Duration,
     accounts: Mutex<HashMap<String, AccountUse>>,
     refusals: crate::log_repeat::RepeatCounter,
+    /// Signalled each time a [`Place`] is given back. Nothing in the relay waits on it: it is how a
+    /// test learns that a connection's task ENDED (a proof), instead of polling for a free place
+    /// against a clock. `notify_one` keeps a permit when nobody waits yet, so no signal is lost.
+    freed: tokio::sync::Notify,
 }
 
 /// A held place: given back when dropped, whether the socket ran or was never upgraded.
@@ -431,6 +435,8 @@ impl Drop for Place {
         if let Some(usage) = accounts.get_mut(&self.account) {
             usage.held = usage.held.saturating_sub(1);
         }
+        drop(accounts);
+        self.relay.freed.notify_one();
     }
 }
 
@@ -450,6 +456,7 @@ impl MailRelay {
             byte_budget_window: BYTE_BUDGET_WINDOW,
             accounts: Mutex::new(HashMap::new()),
             refusals: crate::log_repeat::RepeatCounter::new(4_096),
+            freed: tokio::sync::Notify::new(),
         }
     }
 

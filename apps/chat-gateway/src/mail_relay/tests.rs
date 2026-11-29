@@ -347,13 +347,18 @@ async fn echo_upstream() -> String {
 /// Serves `/api/mail/relay` over a state whose relay is `relay` (none = off); returns the URL of
 /// `user`'s socket.
 async fn serve(relay: Option<MailRelay>) -> impl Fn(&str) -> String {
+    serve_shared(relay.map(Arc::new)).await
+}
+
+/// [`serve`] over a relay the test keeps a handle on (to await [`MailRelay::freed`]).
+async fn serve_shared(relay: Option<Arc<MailRelay>>) -> impl Fn(&str) -> String {
     let mut state = AppState::new(
         redis::Client::open("redis://127.0.0.1:1/").unwrap(),
         SECRET.to_string(),
         PresenceAudience::new(String::new(), String::new(), String::new()),
     );
     state.upgrade_origins = crate::origin::UpgradeOrigins::parse("https://app.example");
-    state.mail_relay = relay.map(Arc::new);
+    state.mail_relay = relay;
     let app = Router::new()
         .route("/api/mail/relay", get(mail_relay_handler))
         .with_state(Arc::new(state));
@@ -521,24 +526,20 @@ async fn an_account_past_its_cap_is_closed_with_its_code_and_a_closed_socket_fre
     let core = fake_core(&[("student", Some("student"))]).await;
     let mut relay = relay_to(&echo_upstream().await, core);
     relay.max_per_account = 2;
-    let url = serve(Some(relay)).await;
+    let relay = Arc::new(relay);
+    let url = serve_shared(Some(relay.clone())).await;
     let mut first = open(&url("student")).await.unwrap();
     let _second = open(&url("student")).await.unwrap();
     assert_eq!(refused_with(&url("student")).await, Some(close_code::CAP));
     first.close(None).await.unwrap();
     while first.next().await.is_some() {}
-    // The place is given back when the relay's task ends, right after the close handshake: the
-    // loop waits for that task, a refused attempt is not counted against the rate.
-    let mut reopened = false;
-    for _ in 0..50 {
-        if admitted(&url("student")).await {
-            reopened = true;
-            break;
-        }
-        tokio::task::yield_now().await;
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(reopened, "the closed socket's place was given back");
+    // The place is given back when the relay's task for `first` ENDS: awaited, never polled. The
+    // refusal above held no place, so this is the first place given back in this test.
+    relay.freed.notified().await;
+    assert!(
+        admitted(&url("student")).await,
+        "the closed socket's place was given back"
+    );
 }
 
 #[tokio::test]

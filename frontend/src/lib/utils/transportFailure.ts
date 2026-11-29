@@ -21,6 +21,7 @@
  */
 
 import { RequestDeadlineError } from '$lib/utils/requestDeadline';
+import type { ResponseOrigin } from '$lib/utils/apiJson';
 
 /**
  * A request that got NO ANSWER: the transport failed before any status came back.
@@ -159,6 +160,16 @@ export class TransientAnswerError extends RefreshFailedError {
     super(status, `Token refresh answered ${status}${code ? ` (${code})` : ''} - not a verdict`);
     this.name = 'TransientAnswerError';
   }
+}
+
+/**
+ * THE ONE RULE for an HTTP answer that is NOT A VERDICT ({@link TransientAnswerError}'s population):
+ * a 5xx whoever wrote it, a 408 or a 429, or any status the EDGE wrote rather than the app. A deploy
+ * hiccup's 502 is a hiccup, never a statement about what was asked. Read from the status and from
+ * WHO answered, never from a sentence.
+ */
+export function isTransientAnswer(status: number, origin: ResponseOrigin): boolean {
+  return status >= 500 || status === 408 || status === 429 || origin === 'edge';
 }
 
 /**
