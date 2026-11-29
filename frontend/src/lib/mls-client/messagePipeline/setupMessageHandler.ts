@@ -46,6 +46,7 @@ import { frameFingerprint, hasFrameBeenProcessed, noteFrameProcessed } from '../
 import {
   answerAfterMailboxDrained,
   isReconcileRaised,
+  noteOwnDeviceLive,
   raiseReconcile,
 } from '$lib/utils/chat/historyReconcile';
 import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
@@ -1510,7 +1511,12 @@ async function handleKnownGroup({
     // now, and the author's own digest supersedes the entry rather than spending it (see
     // `historyOverheardPull`). Silent when nothing is owed - which is nearly every frame.
     const liveAuthor = liveProofOfAuthor(sender, deliveryMeta, msg.system?.event);
-    if (liveAuthor) retryPullsOwedTo(liveAuthor, deps);
+    if (liveAuthor) {
+      retryPullsOwedTo(liveAuthor, deps);
+      // The same proof wakes a history reconciliation waiting on this device when it is one of OUR
+      // OWN other devices, which presence cannot report (`noteOwnDeviceLive`).
+      noteOwnDeviceLive(liveAuthor);
+    }
 
     // THE AUTHOR'S SIGNATURE, KEPT WITH WHAT IT PROVES - and only on mls-core's `verified`, which
     // checked it against this frame's MLS sender. A history bundle this device writes later can then
