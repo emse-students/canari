@@ -39,7 +39,7 @@ D1 says how it is known.
 - **3 - your attention is not for sale.** Remote images are blocked by default (tracking pixels).
   Mail notifications are their own type and are switched off in one gesture.
 - **4 - independent.** No third party is added: Partage is the school's provider, and the relay is
-  ours. Cloudflare Email Routing was weighed for notifications and NOT taken (D11).
+  ours. Cloudflare Email Routing was weighed for notifications and REFUSED (D11, owner 2026-11-29).
 - **7 - simple.** One account, the school's, with no IMAP-generic multi-account client.
 
 ## The decisions
@@ -56,7 +56,7 @@ D1 says how it is known.
 | D8  | An account closed (D7) erases the mail store and the sealed password on the device, and says why, using an allowlist of what it may delete | staff and students leave the school; nothing is kept on our side anyway |
 | D9  | HTML mail is shown in a sandboxed frame (no scripts, no remote loads). Remote images are blocked until the reader allows them for that message | principle 3; Zimbra's defanging is a first layer only |
 | D10 | A tab "Mail" in the navigation, with the inbox unread count as its badge. **During the rollout, an account that can NEVER have a school address (non-CAS, Alumni-created) does not see it** (lead, 2026-11-29, reversible). The client cannot yet tell "never" from "not yet known", so until [that entry](backlog.d/p2-the-mail-tab-hidden-for-an-account-that-can-never-have-a-school-address.md) ships (1.8.5), such an account is shown the tab with "Activer le mail" | owner; the hiding rule is the lead's |
-| D11 | **Notifications, first version**: Android keeps one persistent connection from the phone (the Thunderbird / K-9 model), behind a settings switch and after a battery measurement on the bench Mi 9T; iOS refreshes when the system allows; desktop is live while the tray app runs. **Parked**: a server-side signal (Zimbra's new-mail alert sent to a service mailbox the school would create, read by our backend over 443, turned into an empty push) | no third party, no password on a server; the service mailbox needs the school's IT |
+| D11 | **Notifications, first version**: Android keeps one persistent connection from the phone (the Thunderbird / K-9 model), behind a settings switch and after a battery measurement on the bench Mi 9T; iOS refreshes when the system allows; desktop is live while the tray app runs. **Refused** (owner, 2026-11-29, *"On ne modifie pas Partage, jamais."*, [decision 7](decisions/owner-decisions-of-2026-11-29.md)): any server-side signal - a filter rule, an alert address or any other setting written to the member's mailbox, Cloudflare Email Routing (lot 5, #4219, closed unmerged) or a service mailbox. Canari never writes to the member's Partage mailbox, and no third party sits in the mail path; the device-only path above is the only one | Canari never writes to the member's mailbox and no third party sits in the mail path (decision 7, charter principles 1 and 4); no password on a server |
 | D12 | **Two switches, both off by default.** The RELAY's is an environment variable of chat-gateway, `MAIL_RELAY_ENABLED` (read at boot; an unreadable value stops the gateway): off, `/api/mail/relay` answers 404. The TAB's is a server mode published to clients like the others, lot 3's `mail_mode`. Dev first, then production: **ON on dev since 2026-11-29** (the Android new-mail watch is recorded there for Google Play's `FOREGROUND_SERVICE_SPECIAL_USE` declaration), OFF on production; the value is COMPUTED per estate by `render-env.sh` (`compute_mail_relay_enabled`, a row of `env-manifest.tsv`), so a stable release cannot carry dev's `true` to production. **Deviation from the first design ("a server switch published to clients"), decided 2026-11-27**: the relay is a route of a gateway that has no platform-config reader, and a switch read at boot cannot be flipped half-way through a connection; the tab's switch is the published one | the usual path for a feature |
 
 ## D6 - the remembered password (owner, 2026-11-28)
@@ -71,7 +71,7 @@ une fois, si le mdp est stocké dans le navigateur, c'est pas plus sécurisé"* 
 **The measured reason.** The Zimbra auth token lives about 48 hours (measured 2026-11-27). Sealing
 the token alone would make every user type the school password again every two days, and would
 end every BACKGROUND path, which must sign in again with nobody at the screen: lot 4b's native watch,
-lot 5's iOS notification service extension and Android's `checkOnce`.
+and iOS's background refresh.
 
 **The trade-off, against principle 1.** Principle 1 keeps the password away from every Canari
 SERVER, and D6 does not move it there: it is sealed on the device only, under the device key (held
@@ -140,7 +140,7 @@ token was used; the password never entered a transcript.
   alert to an address is enabled (`zimbraFeatureNewMailNotificationEnabled`); app-specific passwords
   are enabled but two-factor is unavailable, so they are probably unusable; ActiveSync and the Zextras
   mobile push are disabled. Zimbra does not send its alert when the alert address is the account
-  itself, so the alert's content is still unknown (measure it when D11's server path is taken up).
+  itself. None of these is used: Canari writes no setting to the mailbox (D11, refused server path).
 - **The prototype** (local, nothing deployed):
   - a ~60-line bun relay, WebSocket to TCP to `partage.emse.fr:443` only;
   - TLS 1.3 done in the client by `subtls` (pure JS on WebCrypto);
@@ -174,8 +174,6 @@ there is nothing to host. Framing the school's webmail is blocked by its own hea
 
 ## Open
 
-- The content of Zimbra's new-mail alert, and whether the school would create a service mailbox
-  (D11's server path).
 - The date a student's or staff member's mailbox closes after they leave, to warn before D8 fires.
 - Before production: RENATER's per-IP limits and the egress exemption, D2 on the migration target, and
   the register line ([precondition](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md)).

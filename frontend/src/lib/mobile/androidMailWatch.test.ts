@@ -68,6 +68,18 @@ describe('the native watcher bridge (lot 4b)', () => {
     await expect(claimAndroidMailWatch()).rejects.toThrow('the port is closed');
   });
 
+  it('a claim the native side failed rejects on ITS OWN claim-failed - never left waiting', async () => {
+    bridge();
+    let settled = false;
+    const claimed = claimAndroidMailWatch().finally(() => (settled = true));
+    const { id } = sent[0] as { id: string };
+    answer('claim-failed', 'claim-0');
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    answer('claim-failed', id);
+    await expect(claimed).rejects.toThrow('could not hand the watch over');
+  });
+
   it('with no bridge, nothing native can run: the claim resolves at once', async () => {
     await expect(claimAndroidMailWatch()).resolves.toBeUndefined();
   });

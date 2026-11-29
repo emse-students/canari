@@ -261,7 +261,7 @@ function runExclusive(userId: string, watcher: MailWatcher, signal: AbortSignal)
         // Not started: a page run beside a native one would be two writers of one cursor.
         Log.w(
           'MAIL-WATCH',
-          `ERROR: the claim was not sent - the page watch does not start (${String(err)})`
+          `ERROR: the claim was not sent or failed - the page watch does not start (${String(err)})`
         );
       }
     );
