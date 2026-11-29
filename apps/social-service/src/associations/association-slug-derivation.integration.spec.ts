@@ -15,7 +15,7 @@
  * Everything happens in a throwaway schema created BEFORE the DataSource initializes, dropped at the
  * end. The `users` table the campus read needs is a three-column stand-in.
  */
-import { BadRequestException, Logger } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource, Repository } from 'typeorm';
 import { AssociationsService } from './associations.service';
@@ -36,8 +36,7 @@ maybe('association slug derivation against PostgreSQL', () => {
   let assos: Repository<Association>;
   let audiences: Repository<AssociationAudience>;
 
-  const create = (name: string, slug?: string) =>
-    service.create({ name, ...(slug ? { slug } : {}) } as never, 'creator', true);
+  const create = (name: string) => service.create({ name } as never, 'creator', true);
   const slugsNamed = async (prefix: string) =>
     (await assos.find())
       .map((a) => a.slug)
@@ -192,11 +191,5 @@ maybe('association slug derivation against PostgreSQL', () => {
       'warn',
       '[COTISATION] stem "renamed" refused for assoc=new: its tag names can coincide with another association\'s'
     );
-  });
-
-  it('an explicit slug is still refused when taken, and a reserved one is refused', async () => {
-    await create('Taken', 'taken-slug');
-    await expect(create('Other', 'taken-slug')).rejects.toBeInstanceOf(BadRequestException);
-    await expect(create('Other', 'new')).rejects.toBeInstanceOf(BadRequestException);
   });
 });

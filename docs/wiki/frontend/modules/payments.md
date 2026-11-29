@@ -946,10 +946,8 @@ token fields) at ANY depth of a Lydia answer before logging it. The screen never
 is gone (its link answered 404 to anyone not signed in to Lydia's console).
 
 **The paste field is gone** (production has no linked Business without a stored key, counted
-2026-10-30). Old store builds still embed it, so `PUT lydia-business-key` stays as a shim: a typed
-`410 LYDIA_KEY_PASTE_RETIRED`, nothing written, a WARN per hit - behind the old route's throttle and
-`MANAGE_PAYOUT_ACCOUNT` check, so the WARN counts managers on an old build and not anonymous noise; the `GET` status those builds read stays
-too ([legacy-compatibility](../../legacy-compatibility.md#no-date-yet---the-lydia-key-paste-field-of-a-build-older-than-enrolment-lot-1)).
+2026-10-30). The `PUT lydia-business-key` shim (a typed `410 LYDIA_KEY_PASTE_RETIRED`) and the `GET` status
+old store builds read were removed with the `1.8.3` floor (2026-11-29); both routes now answer `404`.
 
 **No key: no longer a reachable state** for a Business linked by the onboarding (lot 1 links it with
 its key or not at all). Were one keyless anyway, every callback of that association is refused (400)

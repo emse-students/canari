@@ -15,7 +15,6 @@ import {
   Patch,
   Post,
   Put,
-  GoneException,
   Query,
   Res,
   SetMetadata,
@@ -109,18 +108,6 @@ import {
 import type { AgendaSubscriptionRow } from './associations.service';
 
 const LOGO_UPLOAD_MB = 2;
-
-/**
- * The `code` of the 410 the retired key-paste route answers to the old store builds that still
- * show the field (docs/wiki/legacy-compatibility.md).
- */
-export const LYDIA_KEY_PASTE_RETIRED = 'LYDIA_KEY_PASTE_RETIRED';
-
-/**
- * Per user and association, the retired paste route's throttle - the one the live route had, so a
- * stuck old screen retrying cannot flood the WARN its hits are counted by.
- */
-export const LYDIA_KEY_PASTE_SHIM_PER_MINUTE = 5;
 
 /**
  * The cache policy of an answer to a subscription token: the feed is ONE holder's agenda, so no shared
@@ -815,66 +802,6 @@ export class AssociationsController {
     }
     // A global admin also reads a bridge's both states (lydia-account-bridge.ts).
     return this.service.getPayoutAccount(id, { isGlobalAdmin });
-  }
-
-  /**
-   * Whether the association's Lydia Business private token is stored - `{ set }` and NOTHING else,
-   * ever: the key is write-only. MANAGE_PAYOUT_ACCOUNT only, like the payout account it belongs to.
-   * Read by the paste field of the old store builds alone since enrolment lot 1; it goes with the
-   * paste shim below (legacy-compatibility.md).
-   */
-  @UseGuards(NginxAuthGuard)
-  @Get(':id/lydia-business-key')
-  async lydiaBusinessKeyStatus(
-    @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga: string | undefined,
-    @Param('id') id: string
-  ): Promise<{ set: boolean }> {
-    await this.assertPayoutAccountManager(userId, ga, id, 'Business key status read');
-    return { set: await this.service.isLydiaBusinessKeySet(id) };
-  }
-
-  /**
-   * RETIRED (enrolment lot 1): the key is captured at `business/create` and a pasted one is no
-   * longer stored. A SHIM kept for the store builds that still show the paste field
-   * (legacy-compatibility.md): it reads no body, writes nothing and answers the typed 410
-   * `LYDIA_KEY_PASTE_RETIRED`, which those screens show as their own "could not save" line. The
-   * hit is logged at WARN - an old client in use - with the association and never a value. It keeps
-   * the old route's throttle and MANAGE_PAYOUT_ACCOUNT check, so the WARN counts the managers still on
-   * an old build and not anonymous noise: anyone else gets the 403 they always got.
-   */
-  @UseGuards(NginxAuthGuard, UserResourceThrottlerGuard)
-  @Throttle({ default: { limit: LYDIA_KEY_PASTE_SHIM_PER_MINUTE, ttl: 60_000 } })
-  @Put(':id/lydia-business-key')
-  async retiredLydiaBusinessKeyPaste(
-    @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga: string | undefined,
-    @Param('id') id: string
-  ): Promise<never> {
-    await this.assertPayoutAccountManager(userId, ga, id, 'retired Business key paste');
-    this.logger.warn(
-      `[LYDIA] retired key paste refused on association ${sanitizeLog(id)} by ${sanitizeLog(userId)} - an old client in use`
-    );
-    throw new GoneException({
-      code: LYDIA_KEY_PASTE_RETIRED,
-      message: 'The Lydia Business key is captured at enrolment; pasting one is retired',
-    });
-  }
-
-  /** Refuses anyone but a MANAGE_PAYOUT_ACCOUNT holder of the association (403). */
-  private async assertPayoutAccountManager(
-    userId: string,
-    ga: string | undefined,
-    id: string,
-    what: string
-  ): Promise<void> {
-    const allowed = await this.service.canManagePayoutAccount(userId, id, {
-      isGlobalAdmin: ga === 'true',
-    });
-    if (!allowed) {
-      this.logger.debug(`[PERM] ${what} refused on ${sanitizeLog(id)}`);
-      throw new ForbiddenException('MANAGE_PAYOUT_ACCOUNT permission required');
-    }
   }
 
   /** Recent posts and forms for this association (picker when linking calendar ↔ content). */
