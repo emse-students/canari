@@ -156,6 +156,22 @@ export async function runAsEpochAdvance<T>(groupId: string, fn: () => Promise<T>
   }
 }
 
+/**
+ * {@link runAsEpochAdvance} for EVERY group of a batch of commits (`commitBatch.ts`): each barrier is
+ * raised, its group's in-flight sends awaited, then `fn` runs with all of them up, and they fall in
+ * reverse order. Nested rather than raised in parallel so each group's single pass keeps the
+ * argument above: a send of group B either encrypted before B's barrier went up, or it waits.
+ */
+export function runAsEpochAdvances<T>(
+  groupIds: readonly string[],
+  fn: () => Promise<T>
+): Promise<T> {
+  return groupIds.reduceRight<() => Promise<T>>(
+    (inner, groupId) => () => runAsEpochAdvance(groupId, inner),
+    fn
+  )();
+}
+
 /** True while a local commit holds `groupId`'s epoch open. Diagnostics and tests only. */
 export function isEpochAdvanceInFlight(groupId: string): boolean {
   return barriers.has(groupId);

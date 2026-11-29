@@ -2095,8 +2095,9 @@ resubmission and a settlement's request all lend). The rules, each enforced by t
 by its callers:
 
 - **Only the commit holding the mutex for that group lends** (`runCommitUnderMlsLock(groupId)` names
-  the group as the mutex is granted, synchronously); any other loan is refused before the request
-  starts.
+  the group as the mutex is granted, synchronously; `runCommitsUnderMlsLock` names a batch's groups
+  the same way, [the batch](#adds-waiting-for-the-mutex-share-one-hold-2026-11-29)); any other loan,
+  or one naming a group the hold did not, is refused before the request starts.
 - **Only the drain borrows, one frame at a time, never for the committing group nor for an
   unaddressed frame** (`acquireMlsLockForFrame`). Every other acquirer - a catch-up that swaps the whole
   client, a Welcome, a settlement, another commit, a key-package worker - stays exclusive of the commit
@@ -2174,10 +2175,13 @@ three loans).
 
 **Every accepted commit says where its hold went** (2026-11-26, `commitHoldTiming.ts`):
 `[COMMIT] <group>... accepted at epoch N - waited W ms for the MLS mutex, held H ms (checkpoint C ms,
-request R ms, A attempts)`. A commit is never lent to another COMMIT, so commits of different groups
-queue: W is that queue, C the whole-state checkpoint before the first request (it grows with the
-number of groups the device holds), R the gate's round trip. It is the line that measures a new
-device's restore on the answering side ([the entry](../backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md)).
+request R ms, A attempts)`, ending `, shared by a batch of K commits)` when the hold was shared. A
+commit is never lent to another COMMIT, so holds queue: W is that queue, C the whole-state
+checkpoint before the first request (it grows with the number of groups the device holds), R the
+gate's round trip - both SHARED by a batch, so each member's line carries the whole of each. It is
+the line that measures a new device's restore on the answering side
+([the entry](../backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md),
+[the batch](#adds-waiting-for-the-mutex-share-one-hold-2026-11-29)).
 
 **The server's commit lock lives 5 s; the client waits 30 s - so a resubmission can overlap its own
 first request.** The Redis lock (`EX 5`, `messaging.service.ts`) expires while a first request
@@ -2314,6 +2318,60 @@ Welcome itself carries (`a_welcome_opens_without_an_external_ratchet_tree`) - ne
 owing nothing. The connection drain clears every recipient of its pass and schedules ONE persist
 after it; a recipient that names no device is a defect of the record, dropped unsent and said as
 one, never reported as a server refusal.
+
+#### Adds waiting for the mutex share one hold (2026-11-29)
+
+**The cause.** A member device answers a new device's restore with one Add per group
+(`handleWelcomeRequest` -> `addMember` / `replaceMember`), and each Add held the global MLS mutex
+alone: stage, a checkpoint of the WHOLE state, the round trip to the gate, the merge. Measured on
+2026-11-24 (153 groups): ~2 Welcomes a second, 75 s of Adds in a row, and the restore's history
+waited behind them ([the entry](../backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md)).
+Nothing in MLS serialised those Adds: each group has its own epoch, its own gate and its own add
+lock. Only this device's mutex did.
+
+**The mechanism** (`commitBatch.ts`, `BaseMlsService.runCommitBatch`,
+`MlsPerGroupScheduler.runCommitsUnderMlsLock`). A commit run with `batchable` - today exactly the
+one-device Adds - joins a queue instead of asking for the mutex alone. When no batch is waiting, one
+is started; **its members are read AT THE GRANT**: every batchable commit that waited, oldest first,
+at most `COMMIT_BATCH_MAX_GROUPS` (16), never two of one group. What it leaves starts the next batch
+at once. Inside one hold, under every member's epoch-send barrier and with every member's frames held
+back:
+
+1. each stage in turn - rate limit, settle of a kept commit, budget, stage, record - a member refused
+   here is refused alone;
+2. ONE checkpoint, which exports the whole state and so holds every stage: each member's invariant
+   (on disk before its first request) is met by the same write, and a failure of it is read for each
+   member exactly as a lone commit reads its own (`refuseUnsentStage`);
+3. the FIRST requests together, under ONE loan of the mutex to other groups' frames
+   (`lendMlsLockWhile` with the batch's groups);
+4. each answer alone, in the batch's order, by the same code a lone commit runs
+   (`resolveFirstRequest`, `finishAcceptedCommit`): merge, or clear and catch up, or resubmit, or keep
+   it unknown. The callers' promises settle after the hold ends, as a lone commit's do.
+
+**Why no race is created, rather than healed.** RFC 9420 lets one commit win per epoch; two commits
+of the SAME group in one hold would have the second staged on an epoch the first is about to change,
+and the queue never takes them (`takeAtGrant`). Commits of different groups share no epoch, no gate
+row, no add lock and no staged state - a request of group A changes nothing a member of group B
+reads. The batch boundary is an EVENT (the grant), never a window on a clock: a lone Add is a batch
+of one, granted as soon as the mutex is free, and nothing waits for company. The bound is a COUNT,
+so a burst of 153 Adds is ten holds, each far inside `COMMIT_LOCK_HOLD_BUDGET_MS`, and a frame of a
+batched group waits for at most 16 merges.
+
+**What changed for a seat-claim rebuild.** A lone commit refused `SEAT_CLAIM_OVERTAKEN` is rebuilt
+inside its hold; a batched one has its stage cleared in the batch and its attempt 2 runs as a lone
+commit, in a hold of its own with its own budget (`rebuildBatchedCommit`). Nothing of it is in flight
+in between.
+
+**Not batched:** every other commit - bulk Adds of a creation, Removes, leaf refreshes, external
+joins, settlements - runs alone exactly as before. Widening `batchable` to one is a review of that
+commit's caller, not of this mechanism.
+
+**Pinned by** `commitBatch.test.ts` (the queue's rules), `mlsPerGroupScheduler.test.ts` (a batch
+holds back every member's frames and lends only to the others'), and
+`BaseMlsService.commitBatch.test.ts` (the real transaction: stages, ONE checkpoint, every first
+request before any answer, each merge; a refused member cleared alone; a checkpoint that stored
+nothing clears every stage and sends nothing; two Adds of one group in two holds; a lone Add granted
+at once). **The reading that closes it** is the entry's: the same restore on dev, both sides logged.
 
 #### A device the gate did not admit is owed no Welcome - the commit's answer says so (2026-10-25)
 
