@@ -74,15 +74,19 @@ describe('tabLeader - the lead is released at the departure, not at beforeunload
     expect(manager.queued()).toBe(1);
   });
 
-  it('a real unload hands the lead over: beforeunload, then pagehide - prevented or not', async () => {
+  it('a prevented beforeunload moves nothing; the pagehide after it hands the lead over', async () => {
     const leader = await openDocument();
     const follower = await openDocument();
 
-    // A prompt the member answered "Leave" leaves with the event prevented: the `pagehide` decides.
+    // A prompt is up: nothing is decided yet, whatever the member answers.
     leader.fire('beforeunload', { defaultPrevented: true });
+    await deliverBroadcasts();
+    expect(leader.mod.getTabLeadership()).toBe('leader');
+    expect(follower.promoted).toBe(0);
+
+    // Answered "Leave": the event stays prevented, and the `pagehide` decides.
     leader.fire('pagehide', { persisted: false });
     await deliverBroadcasts();
-
     expect(leader.mod.getTabLeadership()).toBe('follower');
     expect(leader.mod.leaderLockReleasedForUnload()).toBe(true);
     expect(follower.mod.getTabLeadership()).toBe('leader');
@@ -91,18 +95,51 @@ describe('tabLeader - the lead is released at the departure, not at beforeunload
     expect(leader.demoted).toBe(0);
   });
 
-  it('a reload hands the lead to the new document, which serves at once', async () => {
-    const before = await openDocument();
-    leavePage(before);
-    await settle();
-    expect(manager.isHeld()).toBe(false);
+  /** The Navigation Timing record of the document opened next says how it was started. */
+  function nextDocumentStartedBy(type: 'reload' | 'navigate'): void {
+    vi.spyOn(performance, 'getEntriesByType').mockReturnValue([
+      { type } as unknown as PerformanceEntry,
+    ]);
+  }
 
-    // The reload's page runs its election at its login, after the old document's `pagehide`.
-    const after = await openDocument();
+  it("a reload whose login runs BEFORE the old page's pagehide waits for its predecessor and leads - no promotion, no second reload", async () => {
+    const before = await openDocument();
+    // Its own client id is read from the browser's record once it serves (answered on a later task).
+    await deliverBroadcasts();
+
+    // CHROMIUM'S ORDER: the new document commits and logs in while the old one has only had its
+    // `beforeunload` - its unload runs later, in its own process.
+    before.fire('beforeunload');
+    nextDocumentStartedBy('reload');
+    const after = await openDocument({ pending: true });
+    await deliverBroadcasts();
+    expect(after.mod.getTabLeadership()).toBe('undecided');
+    expect(before.mod.getTabLeadership()).toBe('leader');
+
+    before.fire('pagehide', { persisted: false });
+    await deliverBroadcasts();
+    expect(await after.elected).toBe(true);
     expect(after.mod.getTabLeadership()).toBe('leader');
+    // THE DEFECT: it followed, was granted the lock from the queue, and reloaded once more.
     expect(after.promoted).toBe(0);
     expect(manager.serving()).toBe(true);
-    expect(manager.queued()).toBe(0);
+    expect(sessionStorage.getItem('canari_tab_leader_predecessor')).toBeNull();
+  });
+
+  it('a page that stays after its beforeunload removes the mark, and a page not started by a reload takes the ordinary path', async () => {
+    const leader = await openDocument();
+    await deliverBroadcasts();
+    leader.fire('beforeunload');
+    expect(sessionStorage.getItem('canari_tab_leader_predecessor')).not.toBeNull();
+    leader.fire('pointerdown');
+    expect(sessionStorage.getItem('canari_tab_leader_predecessor')).toBeNull();
+
+    // Marked again, but the next document was a navigation, not a reload: it probes, and follows.
+    leader.fire('beforeunload');
+    nextDocumentStartedBy('navigate');
+    const other = await openDocument();
+    expect(other.mod.getTabLeadership()).toBe('follower');
+    expect(sessionStorage.getItem('canari_tab_leader_predecessor')).toBeNull();
   });
 
   it('a follower that leaves withdraws its request: the lock is never granted to a dying page', async () => {
@@ -127,8 +164,13 @@ describe('tabLeader - the lead is released at the departure, not at beforeunload
     expect(manager.isHeld()).toBe(false);
 
     // Any `pageshow` proves the document alive: its session hears the lead moved, and it queues again.
+    // No engine should deliver one after a non-persisted `pagehide`: it is said as an accusation.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     alone.fire('pageshow', { persisted: false });
     await settle();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('a pageshow followed a non-persisted pagehide')
+    );
     expect(alone.demotions).toEqual(['lead-moved']);
     expect(alone.mod.leaderLockReleasedForUnload()).toBe(false);
     // The lock was free: granted at once, promoted in place - its copy reloads before it serves.

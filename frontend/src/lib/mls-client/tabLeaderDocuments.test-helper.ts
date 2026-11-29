@@ -116,7 +116,10 @@ export function fakeLockManager(onGrant?: () => void) {
   let heldQueries: Array<() => void> | null = null;
   const query = () => {
     const state = {
-      held: [...locks].filter(([, lock]) => lock.holder !== null).map(([name]) => ({ name })),
+      // `clientId` names the holding DOCUMENT, as the browser's record does.
+      held: [...locks].flatMap(([name, lock]) =>
+        lock.holder ? [{ name, clientId: `client-${lock.holder.owner}` }] : []
+      ),
       pending: [...locks].flatMap(([name, lock]) => lock.queue.map(() => ({ name }))),
     };
     return new Promise<typeof state>((resolve) => {

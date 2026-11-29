@@ -1777,29 +1777,43 @@ is one (`leaveTheElection`, `rejoinAfterDeparture`):
 | --- | --- |
 | `beforeunload`, then input or `visible` (the prompt answered "Stay", a `mailto:`) | nothing: the lead, the lock and the serving lock stay |
 | `pagehide` (not `persisted`) after `beforeunload` | a leader decides `follower` FIRST, then releases the lock (`leaderLockReleasedForUnload` becomes true, so a `pagehide` flush that settles after it is refused as the unload's); a follower withdraws its queued request; a lead handed over and not taken is released. The localStorage leader says `leader_closing` and clears its keys here |
-| `pageshow` after that | a released lead is handed over as a lost one (`handOver`: the session hears `lead-moved` and reloads, or queues again); a withdrawn request is queued again |
+| `pageshow` after that (no engine should deliver one: said at warn) | a released lead is handed over as a lost one (`handOver`: the session hears `lead-moved` and reloads, or queues again); a withdrawn request is queued again |
 
 A prevented `beforeunload` followed by `pagehide` still releases: a prompt answered "Leave" leaves
 with the event prevented.
 
-**What the `beforeunload` release protected, and why it still holds.** It let a reload's page take
-the lead at once. The reload's page runs its election at its login. By then the old document's
-`pagehide` has run in every engine that unloads the old document before the new one runs script,
-so the new page finds the lock free and serves without a promotion (test: "a reload hands the lead
-to the new document"). The browser also releases a dying document's locks by itself, so a document
-that dies with no `beforeunload` (a crash, a mobile tab closed) needs no release of its own. **The
-remaining gap, stated:** an engine that runs the old document's `pagehide` AFTER the new page's
-login (Chromium's cross-process unload can lag the commit) makes the new page find the lock held. It
-then follows, queues, and is granted the lock when the old document goes; promoted in place, it
-reloads once (the path of `queueForPromotion`). That costs one reload, never two leaders. It needs a
-page whose login finishes before the old document's unload handlers run, and no reading has shown
-it. The reading owed is in [its entry](../../backlog.d/p3-reading-a-reload-hands-the-lead-to-its-new-page.md).
+**What the `beforeunload` release protected, and how it still holds.** It let a reload's page take
+the lead at once. A reload's page whose login runs after the old document's `pagehide` finds the lock
+free. One whose login runs BEFORE it - Chromium unloads the old document in its own process after the
+new one committed - found the lock held by its own predecessor, followed, was granted the lock from
+the queue, and reloaded once more as promoted in place. So, from facts and with no clock (review of
+#4251):
+- a document that wins the lock and serves reads its own Web Locks `clientId` from
+  `navigator.locks.query()` (the held `canari-tab-leader` entry is necessarily its own);
+- at `beforeunload` a serving leader writes it to `sessionStorage` (`canari_tab_leader_predecessor`),
+  and removes it when the page proves it stayed;
+- the next document of the tab reads and removes the mark before its `ifAvailable` probe. When the
+  lock's holder is that client AND its navigation type is `reload`, it waits in the queue
+  (`waitForTheLead`), without `aTabServes()` (the predecessor still holds `canari-tab-serving`). It
+  terminates because the predecessor's navigation has committed: the browser releases its locks at its
+  `pagehide` or when it is destroyed. Another tab's follower queued first is the `leader_serving` case
+  `waitForTheLead` already covers. No mark, another holder or another navigation type takes the
+  ordinary path.
+
+A document that dies with no `beforeunload` (a crash, a mobile tab closed) needs no release of its
+own: the browser's release is the same fact. **The socket follows the same model**: its `disconnect`
+frame is said at `left`, and a close after a `beforeunload` the page stayed after is reconnected
+([auth](auth.md#and-what-is-not-a-reconnect-the-page-leaving)).
 
 Tests: `tabLeader.departure.test.ts` (a cancelled `beforeunload` on a sole tab, then input, keeps
-the lead and the lock; a cancelled one promotes no other tab; `beforeunload` prevented then
-`pagehide` hands over; a reload's page leads at once; a leaving follower withdraws its request; a
-`pageshow` after leaving hands over as a lost lead), the localStorage case in `tabLeader.test.ts`,
-and `pageUnload.test.ts` (the listeners are told `left` only after a `beforeunload`, and isolated).
+the lead and the lock; a cancelled one promotes no other tab; a prevented `beforeunload` moves nothing
+and the `pagehide` after it hands over; a reload whose election runs BETWEEN the old page's
+`beforeunload` and its `pagehide` leads with no promotion; the mark is removed when the page stays and
+ignored for a navigation that is not a reload; a leaving follower withdraws its request; a `pageshow`
+after leaving hands over and accuses), the localStorage case in `tabLeader.test.ts`,
+`pageUnload.test.ts` (the transitions told, and isolated), `WebMlsService.pageLifecycle.test.ts` (a
+close after a cancelled `beforeunload` is reconnected at input) and `initializeConnection.test.ts`
+(`disconnect` only at the departure).
 The election's documents now record their listeners from before the module's import
 (`tabLeaderDocuments.test-helper.ts`), so each one's own `pageUnload` instance hears its own events;
 `leavePage` delivers a real unload (`beforeunload` then `pagehide`).

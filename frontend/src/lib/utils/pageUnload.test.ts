@@ -158,32 +158,34 @@ describe('a request the page cancelled by leaving', () => {
 
 /**
  * WHAT ONLY A LIVING DOCUMENT MAY HOLD (the tab leader's lock) is told the departure from this one
- * model: never at `beforeunload`, which may be cancelled; at the `pagehide` after it; and a `pageshow`
- * after that says the document came back.
+ * model: `beforeunload` is only maybe-leaving; `left` is the `pagehide` after it; and any proof the page
+ * stayed is told, saying whether it lifted a departure that was certain.
  */
 describe('the page departure told to its listeners', () => {
   beforeEach(() => resetPageLeavingForTests());
 
-  it('says nothing at a beforeunload the page stays after, says left at the pagehide, and came back at a pageshow', () => {
+  it('tells maybe-leaving at beforeunload, stayed at input, left only at the pagehide after it, and stayed-from-left at a pageshow', () => {
     const told: string[] = [];
     const stop = onPageDeparture({
+      maybeLeaving: () => told.push('maybeLeaving'),
       left: () => told.push('left'),
-      cameBack: () => told.push('cameBack'),
+      stayed: (fromLeft) => told.push(fromLeft ? 'stayed-from-left' : 'stayed'),
     });
     try {
       beforeUnload('prevent');
       window.dispatchEvent(new Event('pointerdown'));
-      expect(told).toEqual([]);
+      expect(told).toEqual(['maybeLeaving', 'stayed']);
 
+      // A `pagehide` no `beforeunload` announced is no departure.
       pageHide();
-      expect(told).toEqual([]);
+      expect(told).toEqual(['maybeLeaving', 'stayed']);
 
       beforeUnload();
       pageHide();
-      expect(told).toEqual(['left']);
+      expect(told.slice(2)).toEqual(['maybeLeaving', 'left']);
 
       window.dispatchEvent(new Event('pageshow'));
-      expect(told).toEqual(['left', 'cameBack']);
+      expect(told.slice(4)).toEqual(['stayed-from-left']);
     } finally {
       stop();
     }
@@ -195,9 +197,8 @@ describe('the page departure told to its listeners', () => {
       left: () => {
         throw new Error('boom');
       },
-      cameBack: () => {},
     });
-    const stopB = onPageDeparture({ left: () => told.push('left'), cameBack: () => {} });
+    const stopB = onPageDeparture({ left: () => told.push('left') });
     try {
       beforeUnload();
       pageHide();

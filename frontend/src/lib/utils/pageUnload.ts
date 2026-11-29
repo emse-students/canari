@@ -29,9 +29,9 @@
  * the member next acts on the page or shows it again. A single-flight token refresh or a serialized
  * MLS step behind such a hold waits as long - accepted, and why, on the wiki page below.
  *
- * The same two transitions are told to what only a LIVING document may hold ({@link onPageDeparture}):
- * the tab leader's Web Lock is released at LEFT, never at `beforeunload`, and taken back in line if a
- * `pageshow` proves the document alive after all.
+ * The same transitions are told to what only a LIVING document may hold ({@link onPageDeparture}):
+ * the tab leader's Web Lock is released at LEFT, never at `beforeunload`; the gateway socket says
+ * `disconnect` at LEFT and is reconnected when the page STAYED after closing while it might leave.
  *
  * @see docs/wiki/frontend/offline-and-weak-network.md ("A request the page cancelled by leaving is not a transport failure")
  */
@@ -50,22 +50,28 @@ interface Held {
 }
 
 /**
- * What a holder of something only a LIVING document may hold is told (see {@link onPageDeparture}):
- * `left` at the departure that cannot be cancelled, `cameBack` if a `pageshow` lifts that departure.
+ * What a holder of something only a LIVING document may hold is told (see {@link onPageDeparture}),
+ * each transition of the three-state model once, as it happens. Every member is optional.
  */
 export interface PageDepartureListener {
+  /** `beforeunload`: this document MAY be leaving - a question, never a departure. */
+  maybeLeaving?: () => void;
   /** `pagehide` (not `persisted`) after `beforeunload`: this document is going, for certain. */
-  left: () => void;
-  /** A `pageshow` after `left`: the document is alive after all, and takes back what it let go. */
-  cameBack: () => void;
+  left?: () => void;
+  /**
+   * The page STAYED: a pointer, a key, `visible` or a `pageshow` lifted MAYBE LEAVING or LEFT.
+   * `fromLeft` is true when it lifted LEFT - a `pageshow` after a departure that was certain.
+   */
+  stayed?: (fromLeft: boolean) => void;
 }
 
 const departureListeners = new Set<PageDepartureListener>();
 
 /**
- * Registers `listener` for the departure this module decides, so no second model of "is this page
+ * Registers `listener` for the transitions this module decides, so no second model of "is this page
  * leaving" is written elsewhere: `beforeunload` alone is never a departure (a prompt, a `mailto:`, an
- * abandoned navigation), so nothing is told at it. Returns the removal.
+ * abandoned navigation) - only `maybeLeaving` is told at it, and only `left` releases anything.
+ * Returns the removal.
  */
 export function onPageDeparture(listener: PageDepartureListener): () => void {
   watch();
@@ -74,10 +80,13 @@ export function onPageDeparture(listener: PageDepartureListener): () => void {
 }
 
 /** Tells every departure listener, each isolated: one that throws must not keep the others from hearing it. */
-function tellDeparture(which: keyof PageDepartureListener): void {
+function tellDeparture(
+  which: keyof PageDepartureListener,
+  tell: (listener: PageDepartureListener) => void
+): void {
   for (const listener of departureListeners) {
     try {
-      listener[which]();
+      tell(listener);
     } catch (e) {
       Log.w('PAGE', `a page-departure listener threw on ${which}: ${String(e)}`);
     }
@@ -110,14 +119,16 @@ function stayed(proof: string, how: 'stayed' | 'restored'): void {
   const settle = held.splice(0);
   Log.d('PAGE', `not leaving after all (${proof}) - ${settle.length} held rejection(s) settled`);
   for (const h of settle) h[how]();
-  if (wasLeft) tellDeparture('cameBack');
+  tellDeparture('stayed', (l) => l.stayed?.(wasLeft));
 }
 
 function watch(): void {
   if (watched || typeof window === 'undefined') return;
   watched = true;
   window.addEventListener('beforeunload', () => {
-    if (state === 'here') state = 'maybe-leaving';
+    if (state !== 'here') return;
+    state = 'maybe-leaving';
+    tellDeparture('maybeLeaving', (l) => l.maybeLeaving?.());
   });
   window.addEventListener('pagehide', (ev) => {
     if (ev.persisted) return;
@@ -125,7 +136,7 @@ function watch(): void {
     // moves nothing, so `left` is never reached from `here`.
     if (state === 'maybe-leaving') {
       state = 'left';
-      tellDeparture('left');
+      tellDeparture('left', (l) => l.left?.());
     } else if (state === 'here')
       Log.d('PAGE', 'pagehide with no beforeunload before it - still here');
   });
