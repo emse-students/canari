@@ -1424,3 +1424,47 @@ On a Tauri phone two HTTP stacks reach the same server: the WebView's own (Chrom
 **What it deliberately does not do.** `isOffline` is still ONE flag: a feed read the WebView could serve stays refused while a plugin verdict stands, exactly as it was refused before. Splitting the flag per consumer (the outbox depends on the plugin's stack, a feed read on the WebView's) is the larger model the 2026-11-25 entry weighed; this change takes the part that ends the flap (a verdict is lifted only by the stack that earned it) without touching every `isOffline` reader. A failure that carries no stack (an XHR upload, `trackedFetch` over a non-routed `fetch`) behaves as before.
 
 Tests: `connectivity.test.ts` ("two HTTP stacks, one verdict": a WebView answer never lifts a plugin verdict and no flush follows, ONE `server unreachable` line, the plugin's answer lifts it once, the probe runs through the plugin, a stack-less answer lifts as always), `transportFailure.test.ts` (the tags). Reading owed on the Mi 9T: [reading entry](../backlog.d/reading-owed-a-plugin-verdict-is-lifted-by-the-plugin-alone.md).
+
+## The pause follows the screen, not the visibility API (1.8.4-alpha.1, 2026-11-29)
+
+**What the reading wrote** (Mi 9T, a warm notification tap after a spell off screen):
+`[WS] 4 pings without server response - closing zombie connection` twice, 10 s and 17 s after the
+return, and `[CONNECTIVITY] server unreachable (transport failure: string, plugin stack)` once, 6 s
+into a spell off screen.
+
+**Which of the two causes it was, from the log ring.** Three spells of 17-36 s each began with
+`[FOREGROUND] app in the background` (the activity's `onPause`, the `canari:foreground` edge) and
+carried NO page-hidden edge: no `[CHAT_VIEW] page hidden`, no `[LIFECYCLE] App in background -
+connection paused`. The fourth spell's `hidden` came 36 s after its `onPause`. So the socket pause,
+keyed on `visibilitychange` in `ChatBackgroundService`, never ran: the socket stayed open and kept
+pinging while the OS starved the app's link, and it was really dead - the pings sent AFTER the return
+(one in the first spell, two in the second, at the 8 s heartbeat) went unanswered too, so the watchdog's count was honest. The presence poll
+(`createPausableInterval`, also keyed on `visibilitychange`) kept polling off screen, and its starved
+request was the `server unreachable`. Not a counter defect, not a resume probing too early: the
+upstream cause is that two pause paths read the one signal that does not move on that Android path.
+
+**Reproduced and not reproduced.** On the bench Mi 9T (1.8.4-alpha.1) HOME, the power button, Back at
+a root tab and a cold start from a deep link all hid the page at once, and the pause ran
+(`[WS] Paused`, then a clean `[LIFECYCLE] App in foreground ... resume prepared in ~400 ms`, no zombie,
+no unreachable line). The notification shade, the app switcher and a uiautomator dump did not pause the
+activity at all. The reading's own gesture was not identified. Dispatching the activity's own edge
+(`canari:foreground`, `foreground:false`) on the installed build with the page `visible` reproduces the
+state exactly: `[FOREGROUND] app in the background`, no pause, presence polled every 10 s.
+
+**The fix** - the plan `campaign-measured-defects.md` wrote in 2026-09 ("what must move together"), moved
+together: `ChatBackgroundService`'s pause/resume handler and `createPausableInterval` both subscribe to
+`onAppScreenChange` (`utils/appForeground.ts`: either signal's edge, reported once per change; on web
+and desktop exactly `visibilitychange`), and the FCM cache poll checks `isAppOnScreen()`. So an
+`onPause` with a `visible` page now pauses the socket, flushes the checkpoint and releases the native
+guard, stops the foreground heartbeat and the presence poll, and its return runs the resume sequence
+(the `mls.bin` reload first). Guards: `backgroundPausableInterval.test.ts`, `screenPauseWiring.test.ts`.
+
+**Accepted cost.** An Android permission dialog pauses the activity (as `CallService` already notes), so
+it now pauses the socket and the return reconnects through the resume sequence - the same path as a
+HOME press, about 0.4-0.7 s on the Mi 9T.
+
+**Still open, unchanged:** a request that STRADDLES the edge (left before it, starved after it) still
+reports `server unreachable`; that is the design entry
+[p3-a-suspension-is-logged-as-the-server-being-unreachable](../backlog.d/p3-a-suspension-is-logged-as-the-server-being-unreachable.md).
+The reading owed: on the Mi 9T, a spell whose `onPause` keeps the page `visible` writes
+`[LIFECYCLE] App in background - connection paused` at once, and its return no zombie line.

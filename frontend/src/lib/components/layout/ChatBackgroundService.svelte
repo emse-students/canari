@@ -166,6 +166,7 @@
     settleNativeQuickRepliesAtSignOut,
   } from '$lib/mobile/quickReplyDrain';
   import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
+  import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
   import { buildConversationRow } from '$lib/utils/chat/conversations';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
   import {
@@ -2153,18 +2154,28 @@
     // native mls_foreground_heartbeat command is platform-agnostic, and holds the guard only while a
     // foreground manager is loaded (`heartbeat_foreground_guard`): at the PIN gate there is nothing
     // to protect, and a page iOS launched in the background believes itself visible.
-    // createPausableInterval auto-pauses on hidden, so the guard expires shortly after backgrounding
-    // even without a clean `hidden` event.
+    // createPausableInterval pauses when the app leaves the screen (`onAppScreenChange`), so the
+    // guard expires shortly after backgrounding even without a `hidden` event.
     const stopForegroundHeartbeat = isMobileTauriRuntime()
       ? createPausableInterval(() => invokeNative('mls_foreground_heartbeat'), 10_000)
       : null;
 
-    // Pause/resume WebSocket based on app visibility.
+    // Pause/resume WebSocket based on whether the app is ON SCREEN.
     // On mobile/Tauri, pause immediately when backgrounded (OS will kill the process soon).
     // On desktop web, don't pause: browsers keep WebSocket connections alive in background
     // tabs, and pausing breaks recovery timers and causes unnecessary reconnects.
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && globalSession.isLoggedIn) {
+    //
+    // THE SCREEN FACT, NOT THE VISIBILITY API (1.8.4-alpha.1 reading, Mi 9T, 2026-11-29). On Android
+    // the activity can be paused - `[FOREGROUND] app in the background`, the OS already starving its
+    // network - while the WebView keeps reporting `visible`: three such spells of 17-36 s in one log,
+    // with no `hidden` edge, so this handler never ran. The socket stayed open and pinged into the
+    // starved link, died in silence, and the watchdog only found it 10-17 s after the return
+    // (`4 pings without server response - closing zombie connection`); the presence poll kept
+    // running meanwhile and its starved request was read as `server unreachable`. `onAppScreenChange`
+    // reports the edge either signal gives, once (`utils/appForeground.ts`); on web and desktop it is
+    // exactly `visibilitychange`.
+    const handleScreenChange = (onScreen: boolean) => {
+      if (!onScreen && globalSession.isLoggedIn) {
         if (isTauriRuntime()) {
           globalSession.pauseConnection();
         }
@@ -2196,12 +2207,12 @@
           .finally(() => invokeNative('pause_mls_foreground'));
         return;
       }
-      if (document.visibilityState === 'visible' && !globalSession.isLoggedIn) {
+      if (onScreen && !globalSession.isLoggedIn) {
         // A warm app still at its PIN gate: an answer given on the native ring meanwhile is held
         // now, and joined once the login's socket has caught up (`pendingCallAccept.ts`).
         void drainNativePendingCallAccept();
       }
-      if (document.visibilityState === 'visible' && globalSession.isLoggedIn) {
+      if (onScreen && globalSession.isLoggedIn) {
         const { deviceKeyB64, storage } = globalSession;
         // Ordered resume sequence. C2 first: reload mls.bin into the warm engine BEFORE anything
         // processes, because a background join/send may have advanced it while we were away; the
@@ -2317,7 +2328,7 @@
       void globalSession.resumeConnection(sessionCb());
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const stopScreenChange = onAppScreenChange(handleScreenChange);
     window.addEventListener('online', handleOnlineResume);
     // The native side says an answer waits (`canari:call-accept`): a page that sees no
     // visibilitychange - iOS launched it in the background `visible` (1.5.2-alpha.2, K7/K8), or a
@@ -2347,14 +2358,16 @@
 
     // ── FCM cache polling (Tauri/Android only) ────────────────────────────
     // Messages received via FCM while the app is in the foreground are written
-    // to fcm_message_cache.ndjson by the Kotlin service but the visibility-change
+    // to fcm_message_cache.ndjson by the Kotlin service but the screen-change
     // handler above only fires on background→foreground transitions, so those
-    // messages would only appear after a restart. Poll every 5 s while visible.
+    // messages would only appear after a restart. Poll every 5 s while ON SCREEN: the
+    // return's resume sequence flushes the cache in its own order, and an Android WebView
+    // paused off screen still reports `visible` (see `handleScreenChange`).
     const FCM_POLL_INTERVAL = 5_000;
     const isTauri = isTauriRuntime();
     const fcmPollTimer = isTauri
       ? setInterval(() => {
-          if (document.hidden || globalMessaging.isMessageCatchupActive) return;
+          if (!isAppOnScreen() || globalMessaging.isMessageCatchupActive) return;
           const { deviceKeyB64, storage } = globalSession;
           if (!deviceKeyB64 || !storage) return;
           void flushFcmCache(deviceKeyB64, storage);
@@ -2379,7 +2392,7 @@
     }, GC_INTERVAL);
 
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      stopScreenChange();
       window.removeEventListener('online', handleOnlineResume);
       stopNativeCallAccept();
       stopNativeQuickReply();

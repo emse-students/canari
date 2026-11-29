@@ -1,0 +1,3 @@
+### Fixed - an Android app paused off screen closes its socket and stops polling, even while its page still says `visible`
+
+The socket pause, the resume sequence and every pausable interval (the presence poll, the native foreground heartbeat) now follow the app's screen fact rather than `visibilitychange`, so a paused activity whose WebView stays `visible` no longer leaves a socket to die in silence (`4 pings without server response`) or a starved poll read as `server unreachable` ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#the-pause-follows-the-screen-not-the-visibility-api-184-alpha1-2026-11-29)).
