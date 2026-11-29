@@ -248,6 +248,8 @@ describe('BaseMlsService.replaceMember - one commit, vetted first', () => {
     expect(ctx.runCommitTransaction.mock.calls[0][2]).toEqual({
       excludeDeviceIds: ['Bob:web-1'],
       exportTree: true,
+      // A one-device Add shares the MLS hold with the others waiting for it (`commitBatch.ts`).
+      batchable: true,
     });
     expect(out.welcome).toEqual(new Uint8Array([2]));
     // As every own Add: the device events this commit recorded go to the notices.
