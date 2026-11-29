@@ -224,6 +224,15 @@ describe('MailAlertService', () => {
     expect(send.mock.calls[0][0].data ?? send.mock.calls[0][0].apns.payload.type).toBeTruthy();
   });
 
+  it('an estate that cannot push answers 503, never a delivered-looking 200', async () => {
+    const db = fakeDb();
+    db.push.push({ id: 'p1', userId: 'u1', deviceId: 'd1', token: 'fcm1', platform: 'android' });
+    await db.service.subscribe('u1', 'd1', TOKEN);
+    firebaseApps = [];
+    await expect(db.service.alert(TOKEN)).rejects.toMatchObject({ status: 503 });
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('one refused device does not stop the others', async () => {
     const db = fakeDb();
     db.push.push(

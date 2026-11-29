@@ -25,6 +25,7 @@ import {
   MAIL_ALERT_SECRET_HEADER,
   mailAlertSecretMatches,
 } from '../utils/mail-alert';
+import { RepeatCounter } from '../utils/log-repeat';
 import { sanitizeQueryValue } from '../utils/sanitize';
 
 /** Alerts one token may trigger per minute: far above one person's mail, far below a flood. */
@@ -59,6 +60,8 @@ function refusalAnswer(e: unknown): never {
 @Controller()
 export class MailAlertController {
   private readonly logger = new Logger(MailAlertController.name);
+  /** The hook's refused secrets, counted so a retrying caller is said at 1, 10, 100... */
+  private readonly badSecretRepeats = new RepeatCounter();
 
   constructor(private readonly mailAlert: MailAlertService) {}
 
@@ -124,7 +127,14 @@ export class MailAlertController {
           '[MAIL_ALERT] alert refused: MAIL_ALERT_HOOK_SECRET is unset on this estate'
         );
       } else {
-        this.logger.warn('[MAIL_ALERT] alert refused: the secret does not match');
+        // Said at 1, 10, 100...: a misconfigured or hostile caller retries, and its count is the
+        // signal - one line per request would be a rate read one line at a time (review of #4219).
+        const nth = this.badSecretRepeats.hit('hook');
+        if (nth !== null) {
+          this.logger.warn(
+            `[MAIL_ALERT] alert refused: the secret does not match (repeat=${nth}, said at 1, 10, 100...)`
+          );
+        }
       }
       throw new UnauthorizedException();
     }

@@ -93,6 +93,16 @@ class MailWatchTest {
     }
 
     @Test
+    fun `with the persistent watch off, the copy resumes nothing and a gone page ends the watch`() {
+        // Mail lot 5: the copy stays for the push path's check, but no persistent native watch runs.
+        val resume = MailWatchCommand.Resume(spec)
+        assertTrue(decideMailWatch(off, resume, armed = true, persistent = false) is MailWatchEffect.Ignore)
+        assertEquals(MailWatchEffect.EnterForeground(spec, native), decideMailWatch(off, resume, armed = true, persistent = true))
+        assertTrue(decideMailWatch(page, MailWatchCommand.PageGone, armed = true, persistent = false) is MailWatchEffect.Leave)
+        assertTrue(decideMailWatch(native, MailWatchCommand.PageGone, armed = true, nativeAlive = false, persistent = false) is MailWatchEffect.Leave)
+    }
+
+    @Test
     fun `a stop reaches the service only when a watch is held or a start is queued`() {
         assertTrue(!stopReachesService(running = false, startsQueued = 0))
         assertTrue(stopReachesService(running = true, startsQueued = 0))

@@ -32,15 +32,22 @@ export interface MailWatchCursor {
   highest: number;
 }
 
+/**
+ * How one cursor write ended (review of #4219): `moved` (another process - the iOS extension -
+ * moved it since the read: expected, nothing to accuse) and `failed` (not durably written: a fault)
+ * are two answers, so a caller never logs both at one level.
+ */
+type MailCursorWrite = 'written' | 'moved' | 'failed';
+
 /** Where the cursor's text is kept. Every method logs its own failure; `read` and `erase` never throw. */
 export interface MailCursorStore {
   read(userId: string): Promise<string | null>;
   /**
    * Writes `raw` ONLY over the cursor the writer read - `expectedHighest`, `null` for none (mail lot
    * 5: the iOS notification extension writes the same file, and whoever moves it first announces).
-   * Resolves `true` when written, `false` (logged) when it was not or the cursor moved meanwhile.
+   * Resolves `written`, `moved` when the cursor moved meanwhile, `failed` (logged) when not written.
    */
-  write(userId: string, raw: string, expectedHighest: number | null): Promise<boolean>;
+  write(userId: string, raw: string, expectedHighest: number | null): Promise<MailCursorWrite>;
   erase(userId: string): Promise<void>;
 }
 
@@ -60,13 +67,13 @@ export function webCursorStore(store: Storage = localStorage): MailCursorStore {
         const now = store.getItem(ACCOUNT_KEY.mailWatchCursor(userId));
         if (highestAsRead(now, accountOf(raw)) !== expectedHighest) {
           Log.i('MAIL-WATCH', 'the cursor moved since it was read - not written');
-          return false;
+          return 'moved';
         }
         store.setItem(ACCOUNT_KEY.mailWatchCursor(userId), raw);
-        return true;
+        return 'written';
       } catch (err) {
         Log.w('MAIL-WATCH', `ERROR: the cursor could not be written (${String(err)})`);
-        return false;
+        return 'failed';
       }
     },
     async erase(userId) {
@@ -99,10 +106,10 @@ const nativeCursorStore: MailCursorStore = {
         expectedHighest,
       });
       if (!written) Log.i('MAIL-WATCH', 'the cursor moved since it was read - not written');
-      return written;
+      return written ? 'written' : 'moved';
     } catch (err) {
       Log.w('MAIL-WATCH', `ERROR: the native cursor could not be written (${String(err)})`);
-      return false;
+      return 'failed';
     }
   },
   async erase(userId) {
@@ -223,16 +230,15 @@ export async function readMailWatchCursor(
 }
 
 /**
- * Writes `cursor` for `userId` over the one read (`read`, `null` for none). `false` (logged by the
- * store) when it was not durably written, or another process moved it since - nothing is then
- * announced.
+ * Writes `cursor` for `userId` over the one read (`read`, `null` for none). Anything but `written`
+ * (logged by the store) means nothing is announced.
  */
 export function writeMailWatchCursor(
   userId: string,
   cursor: MailWatchCursor,
   read: MailWatchCursor | null,
   store: MailCursorStore
-): Promise<boolean> {
+): Promise<MailCursorWrite> {
   return store.write(
     userId,
     JSON.stringify({

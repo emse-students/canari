@@ -1,5 +1,6 @@
 package fr.emse.canari
 
+import fr.emse.canari.mail.NativeCheckEnd
 import fr.emse.canari.mail.NativeEraseReason
 import fr.emse.canari.mail.NativeInboxItem
 import fr.emse.canari.mail.NativeMailPorts
@@ -197,6 +198,25 @@ class NativeMailRunTest {
     }
 
     @Test
+    fun `a delta page that does not advance ends the read instead of asking for ever`() {
+        // Review minor 10: the server hands back the same page after its own last id.
+        val fake = Fake()
+        fake.search = { page(105, 104, more = true) }
+        assertEquals(NativeCheckEnd.DONE, NativeMailRun(fake).checkOnce())
+        assertEquals(2, fake.requests.count { it == "SearchRequest" })
+        assertEquals("""{"v":1,"account":"ada@etu.emse.fr","highest":105}""", fake.cursor)
+        assertEquals(1, fake.notified.size)
+    }
+
+    @Test
+    fun `a check with nothing sealed reads nothing`() {
+        val fake = Fake()
+        fake.armed = false
+        assertEquals(NativeCheckEnd.NOTHING_SEALED, NativeMailRun(fake).checkOnce())
+        assertTrue(fake.requests.isEmpty())
+    }
+
+    @Test
     fun `a stopped run releases its wait set on a connection the stop does not refuse`() {
         val fake = Fake()
         fake.wait = { n ->
@@ -249,5 +269,19 @@ class NativeMailRunTest {
         assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
         assertTrue(fake.pauses.isEmpty())
         assertEquals(1, fake.notified.size)
+    }
+
+    @Test
+    fun `a delta read that cycles between page cursors ends`() {
+        // Second round, minor 8: not only an immediate repeat - A, B, A.
+        val fake = Fake()
+        fake.search = { after ->
+            when (after) {
+                null, "104" -> page(106, 105, more = true)
+                else -> page(105, 104, more = true)
+            }
+        }
+        assertEquals(NativeCheckEnd.DONE, NativeMailRun(fake).checkOnce())
+        assertEquals(3, fake.requests.count { it == "SearchRequest" })
     }
 }

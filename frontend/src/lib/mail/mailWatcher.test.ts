@@ -537,7 +537,7 @@ describe('the new-mail watcher', () => {
     const memory = webCursorStore(localStorage);
     const flaky: MailCursorStore = {
       read: (u) => memory.read(u),
-      write: async (u, raw, e) => (refuse ? false : memory.write(u, raw, e)),
+      write: async (u, raw, e) => (refuse ? 'failed' : memory.write(u, raw, e)),
       erase: (u) => memory.erase(u),
     };
     const { box, watcher, notified } = await setup(flaky);

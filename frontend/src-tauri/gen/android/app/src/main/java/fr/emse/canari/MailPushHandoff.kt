@@ -16,11 +16,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * - a `mail` push is ONE [NativeMailWatcher.checkOnce] - the inbox above the cursor read with the
  *   sealed copy, and the same notices as the persistent run. BLOCKING: the caller runs it on a worker
- *   thread under a wake lock. When the check could not read the mailbox (nothing sealed, a refused
- *   password, an inactive account, a transport failure), ONE generic "Nouveau mail" notice is posted
- *   instead, logged at warn - the degraded display is stated, never silent;
+ *   thread under a wake lock. When the check could not read the mailbox, ONE generic "Nouveau mail"
+ *   notice is posted instead: logged at info when nothing is sealed (the password not remembered - the
+ *   expected display, as on iOS), at warn when the read failed (a refused password, an inactive
+ *   account, a transport failure) - the degraded display is stated, never silent;
  * - a `mail-forget` (D6) is [NativeMailWatcher.forget] for the account it names: that account's
- *   sealed copy erased, every native run stopped. Asynchronous (the vault's one executor). A forget
+ *   sealed copy erased, every native run stopped, and its cursor erased too, as on iOS. Asynchronous (the vault's one executor). A forget
  *   for an ended session applies only when that session's registration is this device's current one
  *   or the device is signed out ([forgetApplies]).
  */
@@ -51,7 +52,14 @@ object MailPushHandoff {
                         Log.i(TAG, "mail push: ${outcome.name} - the native watcher notifies") // log-safe: an enum constant
                     CheckOutcome.ACCOUNT_CLOSED ->
                         Log.w(TAG, "mail push: the account is closed - nothing to notify")
-                    CheckOutcome.NOTHING_SEALED, CheckOutcome.REFUSED, CheckOutcome.UNAVAILABLE, CheckOutcome.FAILED -> {
+                    CheckOutcome.NOTHING_SEALED -> {
+                        // "Retenir le mot de passe" unticked: no copy is sealed BY DESIGN, and the push
+                        // is a real mail - the generic notice is the expected display, as the iOS
+                        // extension's without a remembered password (review of #4219).
+                        Log.i(TAG, "mail push: nothing sealed (the password is not remembered) - the generic notice")
+                        postGeneric(context)
+                    }
+                    CheckOutcome.REFUSED, CheckOutcome.UNAVAILABLE, CheckOutcome.FAILED -> {
                         Log.w(TAG, "mail push: the native check could not read (${outcome.name}) - the generic notice") // log-safe: an enum constant
                         postGeneric(context)
                     }
@@ -70,7 +78,9 @@ object MailPushHandoff {
                     Log.i(TAG, "mail-forget: another registration ended (secretRead=${secret != null}) - the mailbox stays")
                     return
                 }
-                NativeMailWatcher.forget(context, route.userId)
+                // The cursor goes too, as on iOS (`canari_mail_forget`): a forget that applies is the
+                // account leaving this device, so nothing of its mailbox stays (review of #4219).
+                NativeMailWatcher.forget(context, route.userId, alsoCursor = true)
                 Log.i(TAG, "mail-forget: the native forget is queued for the named account (conditional=${route.registration != null})")
             }
             MailPushRoute.ForgetWithoutAccount ->

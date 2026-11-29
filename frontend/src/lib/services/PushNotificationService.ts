@@ -259,10 +259,6 @@ let pushSessionGeneration = 0;
 /** The generation whose first ladder is running in this process, or null - see `in-progress`. */
 let ladderGeneration: number | null = null;
 
-/**
- * Records this install's latest {@link PushOutcomeRecord} for the session of `generation`; a ladder
- * of a session that ended records nothing. A store that refuses is logged.
- */
 /** Who wants to know that this session's push registration completed (mail lot 5's alert). */
 const registeredListeners = new Set<() => void>();
 
@@ -275,6 +271,11 @@ export function onPushRegistered(listener: () => void): () => void {
   return () => registeredListeners.delete(listener);
 }
 
+/**
+ * Records this install's latest {@link PushOutcomeRecord} for the session of `generation`; a ladder
+ * of a session that ended records nothing. A store that refuses is logged; a
+ * `registered` outcome tells {@link onPushRegistered}'s listeners.
+ */
 function recordPushOutcome(outcome: PushOutcomeRecord, generation: number): void {
   if (generation !== pushSessionGeneration) {
     console.info(`[Push] outcome ${outcome} of a signed-out session not recorded`);

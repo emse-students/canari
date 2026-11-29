@@ -12,7 +12,19 @@ import { flushSync } from 'svelte';
 const bridge = vi.hoisted(() => ({
   forget: vi.fn((..._args: unknown[]) => true),
   page: vi.fn(),
+  leave: vi.fn(async (..._args: unknown[]) => 'left' as const),
+  eraseSecret: vi.fn(async (..._args: unknown[]) => {}),
 }));
+vi.mock('./mailAlert', async (importActual) => ({
+  ...(await importActual<typeof import('./mailAlert')>()),
+  leaveMailAlert: bridge.leave,
+}));
+vi.mock('./mailPushSecret', () => ({
+  eraseMailPushSecret: bridge.eraseSecret,
+  storeMailPushSecret: vi.fn(),
+}));
+vi.mock('$lib/services/PushNotificationService', () => ({ onPushRegistered: vi.fn() }));
+vi.mock('$lib/utils/apiFetch', () => ({ apiFetch: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('$lib/mobile/androidMailWatch', () => ({
   NATIVE_MAIL_EVENT: 'canari:mail-native',
@@ -27,7 +39,9 @@ vi.mock('$lib/mobile/androidMailWatch', () => ({
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   serverMailMode: () => 'off',
   serverMailModeKnown: () => true,
+  serverMailPush: () => 'cloudflare',
 }));
+vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({ globalSession: { deviceKeyB64: '' } }));
 vi.mock('$lib/utils/appForeground', () => ({
   onAppScreenChange: () => () => {},
   isAppOnScreen: () => true,
@@ -42,12 +56,19 @@ vi.mock('./mailClient.svelte', () => ({ currentMailClient: () => null }));
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u1' }));
 vi.mock('./mailNotify', () => ({ postMailNotices: vi.fn() }));
 vi.mock('./soapClient', () => ({ ZimbraSoapClient: vi.fn() }));
-vi.mock('$lib/utils/apiUrl', () => ({ gatewayUrl: () => 'https://example.invalid' }));
+vi.mock('$lib/utils/apiUrl', () => ({
+  gatewayUrl: () => 'https://example.invalid',
+  deliveryUrl: () => 'https://example.invalid',
+}));
 
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { watchMailNotifications } from './mailWatch.svelte';
 
 describe('the server turns the mail off, with no mail client built (Android)', () => {
-  it('forgets every native copy once, and hands the old document watch on', () => {
+  it('forgets every native copy once, and hands the old document watch on', async () => {
+    // This device subscribed to the mail push before the server turned the mail off.
+    localStorage.setItem(ACCOUNT_KEY.mailAlert('u1'), JSON.stringify({ v: 1, subscribed: true }));
+    localStorage.setItem(ACCOUNT_KEY.deviceId('u1'), 'd1');
     watchMailNotifications();
     flushSync();
     // Every copy (`null`): with no client there is no account to name.
@@ -55,5 +76,9 @@ describe('the server turns the mail off, with no mail client built (Android)', (
     expect(bridge.forget).toHaveBeenCalledTimes(1);
     // The facts are settled (the mail is off): no run will claim the watch, so `page` hands it on.
     expect(bridge.page).toHaveBeenCalledTimes(1);
+    // Review of #4219, P2: the subscription is taken back and the iOS extension's copy erased.
+    await vi.waitFor(() => expect(bridge.eraseSecret).toHaveBeenCalledTimes(1));
+    expect(bridge.leave).toHaveBeenCalledTimes(1);
+    expect(bridge.leave.mock.calls[0]?.[1]).toBe('mail_off');
   });
 });

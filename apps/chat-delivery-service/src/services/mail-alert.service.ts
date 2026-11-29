@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { getApps } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
@@ -245,8 +245,13 @@ export class MailAlertService {
       return { status: 'no_device' };
     }
     if (getApps().length === 0) {
-      this.logger.warn('[MAIL_ALERT] Firebase not initialized - nothing sent');
-      return { status: 'pushed', sent: 0, failed: tokens.length };
+      // Not an answer about the alert: this estate cannot push at all. A 503, so the Worker retries
+      // (bounded) and then logs the loss on its side too - never a 200 that reads as delivered
+      // (review of #4219).
+      this.logger.error(
+        `[MAIL_ALERT] Firebase not initialized - the alert is NOT sent to ${tokens.length} device(s), 503`
+      );
+      throw new ServiceUnavailableException('push unavailable');
     }
     let sent = 0;
     let failed = 0;

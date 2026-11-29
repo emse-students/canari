@@ -4215,7 +4215,7 @@ extension NotificationService {
     guard let req = Self.mailRequest(body, token: token) else { return (nil, nil) }
     let sem = DispatchSemaphore(value: 0)
     let box = MailAnswerBox()
-    let task = URLSession.shared.dataTask(with: req) { data, response, _ in
+    let task = mailSession.dataTask(with: req) { data, response, _ in
       if let data = data, let http = response as? HTTPURLResponse {
         box.put((data, http.statusCode))
       }
@@ -4274,7 +4274,7 @@ extension NotificationService {
   private func mailEndSession(_ token: String) {
     let body: [String: Any] = ["EndSessionRequest": ["_jsns": "urn:zimbraAccount", "logoff": "1"]]
     guard let req = Self.mailRequest(body, token: token) else { return }
-    URLSession.shared.dataTask(with: req) { _, response, _ in
+    mailSession.dataTask(with: req) { _, response, _ in
       let status = (response as? HTTPURLResponse)?.statusCode ?? -1
       NseLog.log.notice("[CanariNSE] [MAIL] session end answered status=\(status, privacy: .public)")
     }.resume()
@@ -4298,6 +4298,25 @@ extension NotificationService {
     return req
   }
 }
+
+/// Refuses every redirect (review of #4219): the password is POSTed to Partage only, never re-sent to
+/// wherever a 3xx points - the app's own transport does not follow them either. The 3xx itself is
+/// then the answer, and reads as an unreadable one (logged with its status).
+private final class MailRedirectRefusal: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    let status = response.statusCode
+    NseLog.log.error("[CanariNSE] [MAIL] ERROR a redirect was refused status=\(status, privacy: .public)")
+    completionHandler(nil)
+  }
+}
+
+/// The mailbox's one session: the default configuration, with redirects refused.
+private let mailSession = URLSession(
+  configuration: .default, delegate: MailRedirectRefusal(), delegateQueue: nil)
 
 /// One SOAP answer, handed from URLSession's queue to the waiting extension thread under a lock:
 /// once the waiter closed it (answered or timed out), a late completion writes nothing.

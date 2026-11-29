@@ -42,7 +42,7 @@ import fr.emse.canari.mail.decideMailWatch
  * service keeps the foreground and runs [NativeMailWatcher] ([MailWatchMode.NATIVE]). It is RESUMED
  * by [CanariBootReceiver] at boot (after the first unlock: `BOOT_COMPLETED` only, never
  * `LOCKED_BOOT_COMPLETED` - the sealed copy is in credential-encrypted storage) and after an update,
- * and the system restarts it after killing the process (`START_STICKY` while native; a restart's null
+ * and the system restarts it after killing the process (`START_STICKY` whenever a persistent watch is armed; a restart's null
  * intent is a [MailWatchCommand.Resume]). The page takes the watch back the moment its own watcher
  * runs (the bridge's `claim`, then `start`). [decideMailWatch] is the whole table.
  */
@@ -87,8 +87,8 @@ class MailWatchService : Service() {
          * from `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` is one Android allows for `specialUse`.
          */
         fun resumeIfArmed(context: Context, why: String) {
-            if (MailWatchVault.armed(context) == null) {
-                Log.d(TAG, "resume ($why): nothing sealed - none resumed")
+            if (!MailWatchVault.persistentArmed(context)) {
+                Log.d(TAG, "resume ($why): no persistent watch armed - none resumed")
                 return
             }
             try {
@@ -170,7 +170,7 @@ class MailWatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // A NULL intent is the system restarting this service after it killed the process: only a
-        // START_STICKY return asks for that, and only a native run returns it.
+        // START_STICKY return asks for that, returned whenever a persistent watch is armed.
         val command = if (intent == null) MailWatchCommand.Resume(resumeSpec(this)) else commandFrom(intent)
         if (command == null) {
             Log.e(TAG, "unreadable command (action=${intent?.action}) - ignored")
@@ -179,7 +179,8 @@ class MailWatchService : Service() {
         }
         if (command is MailWatchCommand.Start) startsQueued.updateAndGet { maxOf(0, it - 1) }
         val armed = MailWatchVault.armed(this) != null
-        val effect = decideMailWatch(mode, command, armed, currentRun, NativeMailWatcher.running)
+        val persistent = MailWatchVault.persistentArmed(this)
+        val effect = decideMailWatch(mode, command, armed, currentRun, NativeMailWatcher.running, persistent)
         Log.i(TAG, "${command.javaClass.simpleName} in $mode (armed=$armed) -> ${effect.javaClass.simpleName}") // log-safe: an enum mode, a boolean and class names
         if (command is MailWatchCommand.Resume && mode == MailWatchMode.OFF && effect !is MailWatchEffect.EnterForeground) {
             // A Resume arrives through startForegroundService (boot, update, a sticky restart): the
@@ -209,12 +210,12 @@ class MailWatchService : Service() {
     }
 
     /**
-     * STICKY whenever a copy is armed, in PAGE mode too (review of #4213, P2): a process
+     * STICKY whenever a persistent watch is armed, in PAGE mode too (review of #4213, P2): a process
      * killed while the page watched is restarted with a null intent, read as a Resume, and the native
      * watcher takes over from the sealed copy. With nothing armed a restart would only enter the
      * foreground to leave it, so it is not asked for.
      */
-    private fun stickiness(): Int = if (MailWatchVault.armed(this) != null) START_STICKY else START_NOT_STICKY
+    private fun stickiness(): Int = if (MailWatchVault.persistentArmed(this)) START_STICKY else START_NOT_STICKY
 
     /** Starts the native run; `false` when it was refused (the page holds the watch). */
     private fun startNative(): Boolean {

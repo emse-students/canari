@@ -344,6 +344,13 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * this estate's rule replaced by `ours` (put LAST) or removed (`null`), then read again: it must show
  * our rule exactly as many times as written and every other rule identical, in order (else
  * {@link MailAlertRulesMismatchError}). Returns how many other rules were kept.
+ *
+ * THE WINDOW IT CANNOT CLOSE (review of #4219): `ModifyFilterRules` replaces the WHOLE list and takes
+ * no expected version, so an edit the user saves in the webmail between the guard's read and this
+ * write - one SOAP round trip - is replaced by `before` and is never seen by any read: there is
+ * nothing to restore, because nothing records it. Every edit seen is kept: one before the guard
+ * starts the sync over, one after the write is found by the read-back (a mismatch, logged, and the
+ * list read back - the user's - is left as it is, never written over).
  */
 async function writeRules(
   mailbox: MailAlertDeps['mailbox'],

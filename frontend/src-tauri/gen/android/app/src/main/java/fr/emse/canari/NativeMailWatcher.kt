@@ -10,6 +10,7 @@ import fr.emse.canari.mail.MailWatchCommand
 import fr.emse.canari.mail.NATIVE_MAIL_SOAP_URL
 import fr.emse.canari.mail.NATIVE_MAX_SINGLE_NOTICES
 import fr.emse.canari.mail.NATIVE_WAIT_TIMEOUT_SECONDS
+import fr.emse.canari.mail.NativeCheckEnd
 import fr.emse.canari.mail.NativeEraseReason
 import fr.emse.canari.mail.NativeInboxItem
 import fr.emse.canari.mail.NativeMailPorts
@@ -42,16 +43,19 @@ import kotlin.concurrent.withLock
  * each sign-in, reads and writes the SAME cursor file the page uses (`mail_watch/cursor_<id>.json`,
  * atomic), and posts the notices through [MailWatchBridge].
  *
- * ONE WRITER OF THE CURSOR AT A TIME. Each run is its own [Run] handle, stopped by the handle captured
- * at the call (a stop never lands on a run started after it). The page CLAIMS the watch before its own
- * run starts ([stopAndJoin], the bridge's `claim`): it is answered once the native run that was there
- * is JOINED, and no native run starts again until the page lets the watch go ([pageReleased]).
+ * ONE WRITER OF THE CURSOR AT A TIME. Each run - the persistent watch, or one push check - is its own
+ * [Run] handle, stopped by the handle captured at the call (a stop never lands on a run started after
+ * it). The page CLAIMS the watch before its own run starts ([stopAndJoin], the bridge's `claim`): it is
+ * answered once every native run that was there is JOINED, and no persistent run starts again until
+ * the page lets the watch go ([pageReleased]); a push check does nothing while a watcher runs, and a
+ * run starting waits for a check in flight.
  *
  * CLAIM, RELEASE, ARM AND FORGET RUN ON ONE THREAD ([MailWatchVault.ops]), in the order their
  * messages arrived - so the page's hold and the sealed copy are never decided by two threads at once.
  *
- * FORGETTING IS ONE OP ([forget]): the sealed copy erased and the native run it concerns stopped and
- * joined, together, then the service told - every forget path of the page.
+ * FORGETTING IS ONE OP ([forget]): the sealed copy erased and the native runs it concerns stopped and
+ * joined, together, then the service told - the page's forget paths, and (mail lot 5) a remote
+ * `mail-forget` push from the FCM service.
  */
 object NativeMailWatcher {
     private const val TAG = "NativeMailWatcher"
@@ -66,6 +70,33 @@ object NativeMailWatcher {
     /** Why a run ended by itself: [MailWatchService] leaves the foreground on it, for THAT run only. */
     fun interface Ended {
         fun onEnded(run: Long, reason: String)
+    }
+
+    /** What [checkOnce] answers its caller (the push path, mail lot 5). */
+    enum class CheckOutcome {
+        /** The delta was read and notified (perhaps nothing new). */
+        DONE,
+
+        /** Nothing is sealed (the switch off, "remember" unticked, or a forget path erased it). */
+        NOTHING_SEALED,
+
+        /** A watcher already watches - the page's or the persistent native run: it notifies itself. */
+        WATCHING,
+
+        /** Another check runs right now: this one would read the same delta. */
+        BUSY,
+
+        /** The server refused the sealed password: the copy is erased. */
+        REFUSED,
+
+        /** The school closed the account: the copy and the cursor are erased. */
+        ACCOUNT_CLOSED,
+
+        /** The account is inactive: nothing erased. */
+        UNAVAILABLE,
+
+        /** A transport or server failure: the next push or open reads the same delta. */
+        FAILED,
     }
 
     /** One run's handle: its own stop flag, its open connection, its pause and its account. */
@@ -99,7 +130,11 @@ object NativeMailWatcher {
 
     private val lock = ReentrantLock()
     private var watchRun: Run? = null
+    private var checkRun: Run? = null
     private var lastRunId = 0L
+
+    /** Held for the whole of one [checkOnce], so a claim, a forget or a starting run waits for it. */
+    private val checkLock = ReentrantLock()
 
     /** The page claimed the watch and has not let it go. Written on [MailWatchVault.ops] only. */
     @Volatile private var pageHolds = false
@@ -128,6 +163,8 @@ object NativeMailWatcher {
             }
             val holder = arrayOfNulls<Run>(1)
             val thread = Thread({
+                // A push check in flight ends first: one writer of the cursor.
+                checkLock.withLock { }
                 val run = holder[0]!!
                 val end = try {
                     NativeMailRun(Ports(app, run)).watch().name.lowercase()
@@ -152,9 +189,10 @@ object NativeMailWatcher {
     }
 
     /**
-     * The page claims the watch (the bridge's `claim`, on [MailWatchVault.ops]): the native run that
-     * is there is stopped and JOINED, and no native run starts until [pageReleased]. On return, no
-     * native run that was there writes the cursor or posts any more.
+     * The page claims the watch (the bridge's `claim`, on [MailWatchVault.ops]): every native run
+     * that is there - the persistent one and a check in flight - is stopped and JOINED, and no
+     * persistent run starts until [pageReleased]. On return, no native run that was there writes the
+     * cursor or posts any more.
      */
     fun claimForPage(context: Context) {
         pageHolds = true
@@ -166,12 +204,14 @@ object NativeMailWatcher {
      * short timeouts, so this ends in seconds). Never on the main thread.
      */
     fun stopAndJoin(context: Context, why: String) {
-        val watch = lock.withLock { watchRun }
+        val (watch, check) = lock.withLock { watchRun to checkRun }
         watch?.stop(forget = false)
+        check?.stop(forget = false)
         watch?.thread?.let {
             Log.i(TAG, "stopping native run ${watch.id} ($why)")
             it.join()
         }
+        checkLock.withLock { }
         unregisterNetwork(context.applicationContext)
     }
 
@@ -194,12 +234,13 @@ object NativeMailWatcher {
 
     /**
      * FORGET - THE ONE ERASE-AND-STOP OP (B1, I4). Erases the sealed copy ([userId]'s, or every copy
-     * when `null`: the server turned the mail off, or a sign-out that does not know the account),
-     * stops and joins the native run it concerns (that account's, or one whose copy is gone - never
-     * another account's), without releasing its wait set, then tells the service
-     * ([MailWatchCommand.Forgotten]: a NATIVE watch leaves). Its order against the arms is fixed on
-     * ARRIVAL: an arm sent before it seals nothing, one sent after it seals. Called by the bridge's
-     * `forget` (every forget path of the page). [alsoCursor] (the switch off, D8, the account's wipe): the
+     * and the Keystore key when `null`: a remote revocation does not know the account), stops and
+     * joins the native runs it concerns (that account's, or one whose copy is gone - never another
+     * account's), without releasing their wait sets, then tells the service ([MailWatchCommand.Forgotten]:
+     * a NATIVE watch leaves). Its order against the arms is fixed on ARRIVAL: an arm sent before it
+     * seals nothing, one sent after it seals. Called by the bridge's `forget` (every forget path of the
+     * page) and - mail lot 5 - by the FCM service on a `mail-forget` data push (device revoked, account
+     * deleted, signed out everywhere). [alsoCursor] (the switch off, D8, the account's wipe): the
      * account's cursor goes too, AFTER the runs are joined, so no run writes it back (review of #4213,
      * P3-2) - on Android this op is the ONLY deleter of the copy and the cursor. Returns at once; the
      * work runs on [MailWatchVault.ops].
@@ -209,14 +250,17 @@ object NativeMailWatcher {
         MailWatchVault.order.forgetSent()
         MailWatchVault.ops.execute {
             MailWatchVault.erase(app, userId, alsoCursor = false, seen = null)
-            val watch = lock.withLock { watchRun }
+            val (watch, check) = lock.withLock { watchRun to checkRun }
             fun concerned(run: Run): Boolean {
                 val account = run.account
                 return userId == null || account == null || account == userId || !MailWatchVault.stillArmed(app, account)
             }
             val stopWatch = watch?.takeIf(::concerned)
+            val stopCheck = check?.takeIf(::concerned)
             stopWatch?.stop(forget = true)
+            stopCheck?.stop(forget = true)
             stopWatch?.thread?.join()
+            if (stopCheck != null) checkLock.withLock { }
             // Every run that could write this account's cursor is joined: it goes now, for good.
             if (alsoCursor && userId != null) MailWatchVault.eraseCursor(app, userId)
             if (watch != null && stopWatch == null) {
@@ -230,7 +274,51 @@ object NativeMailWatcher {
                 // A process with no foreground may not start a service; then none holds a watch either.
                 Log.i(TAG, "forget: the service was not told (${e.javaClass.simpleName}) - none runs")
             }
-            Log.i(TAG, "forgotten: copy erased, native run stopped")
+            Log.i(TAG, "forgotten: copy erased, native runs stopped")
+        }
+    }
+
+    /**
+     * ONE delta check, then notify - THE ENTRY POINT OF THE PUSH PATH (mail lot 5: the FCM handler
+     * calls it on an empty data push that says the mailbox changed). The same sealed copy, cursor file
+     * and notices as the persistent run. It does nothing while the page or the persistent native run
+     * watches (they notify by themselves); a claim, a forget or a starting run waits for it. Blocking:
+     * call it from a worker thread, never the main thread. Needs no foreground service.
+     */
+    fun checkOnce(context: Context): CheckOutcome {
+        val app = context.applicationContext
+        if (!checkLock.tryLock()) {
+            Log.i(TAG, "check: another check runs - nothing more to read")
+            return CheckOutcome.BUSY
+        }
+        try {
+            val run = lock.withLock {
+                val live = watchRun
+                if ((live != null && live.thread?.isAlive == true) || pageHolds) {
+                    Log.i(TAG, "check: a watcher already watches - left to it")
+                    return CheckOutcome.WATCHING
+                }
+                Run(++lastRunId, null).also { checkRun = it }
+            }
+            val end = try {
+                NativeMailRun(Ports(app, run)).checkOnce()
+            } catch (t: Throwable) {
+                Log.e(TAG, "check failed unexpectedly: ${t.javaClass.simpleName}")
+                NativeCheckEnd.FAILED
+            }
+            Log.i(TAG, "check: ${end.name}") // log-safe: an enum constant
+            return when (end) {
+                NativeCheckEnd.DONE -> CheckOutcome.DONE
+                NativeCheckEnd.STOPPED -> CheckOutcome.WATCHING
+                NativeCheckEnd.NOTHING_SEALED, NativeCheckEnd.DISARMED -> CheckOutcome.NOTHING_SEALED
+                NativeCheckEnd.REFUSED -> CheckOutcome.REFUSED
+                NativeCheckEnd.ACCOUNT_CLOSED -> CheckOutcome.ACCOUNT_CLOSED
+                NativeCheckEnd.UNAVAILABLE -> CheckOutcome.UNAVAILABLE
+                NativeCheckEnd.FAILED -> CheckOutcome.FAILED
+            }
+        } finally {
+            lock.withLock { checkRun = null }
+            checkLock.unlock()
         }
     }
 

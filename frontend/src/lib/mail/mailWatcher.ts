@@ -167,12 +167,20 @@ export async function readNewInboxMail(
   const highest = above.reduce((top, m) => Math.max(top, itemNumber(m.id) ?? 0), cursor.highest);
   const next = { account: cursor.account, highest };
   if (!current()) throw superseded();
-  if (highest !== cursor.highest && !(await writeMailWatchCursor(userId, next, cursor, store))) {
-    Log.w(
-      'MAIL-WATCH',
-      'the cursor was not written (or moved meanwhile) - nothing notified, the next read retries'
-    );
-    return { baseline: false, fresh: [], cursor };
+  if (highest !== cursor.highest) {
+    const written = await writeMailWatchCursor(userId, next, cursor, store);
+    if (written === 'moved') {
+      // Another process (the iOS extension) announced these mails and moved the cursor: expected.
+      Log.i('MAIL-WATCH', 'the cursor moved meanwhile - nothing notified, the next read goes on');
+      return { baseline: false, fresh: [], cursor };
+    }
+    if (written === 'failed') {
+      Log.w(
+        'MAIL-WATCH',
+        'ERROR: the cursor was not written - nothing notified, the next read retries'
+      );
+      return { baseline: false, fresh: [], cursor };
+    }
   }
   const fresh = above
     .filter((m) => m.flags.unread)

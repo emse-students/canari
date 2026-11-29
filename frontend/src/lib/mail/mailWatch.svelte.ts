@@ -27,6 +27,7 @@ import { gatewayUrl } from '$lib/utils/apiUrl';
 import {
   httpMailAlertServer,
   leaveMailAlert,
+  readAlertRecord,
   syncMailAlert,
   type MailAlertOutcome,
 } from './mailAlert';
@@ -574,7 +575,24 @@ export function watchMailNotifications(): void {
         want: mailAlertWanted(facts),
         leave: facts.leave ?? null,
       });
+    } else if (facts.mailKnown && !facts.mailOn) {
+      leaveAlertWithoutClient();
     }
+  };
+
+  /**
+   * THE KILL SWITCH REACHES THE PUSH TOO (review of #4219, P2): with the mail off no client is built,
+   * so the leave keyed on a client never ran and a subscribed device kept its subscription and the
+   * iOS extension's password. A device whose record says it subscribed leaves now (`mail_off`: the
+   * subscription taken back server-side, the extension's copy erased). The webmail rule cannot be
+   * read without a mailbox: the record kept as `subscribed: false` makes the next open mailbox
+   * remove it (`leaveMailAlert`).
+   */
+  const leaveAlertWithoutClient = () => {
+    const userId = currentUserId();
+    if (!userId || !readAlertRecord(userId, localStorage)?.subscribed) return;
+    Log.i('MAIL-ALERT', 'the server turned the mail off with this device subscribed - it leaves');
+    alertSync.update({ userId, ready: false, pushKnown: true, want: false, leave: 'mail_off' });
   };
 
   /** Arms or erases the native watcher's sealed copy when what decides it changed (lot 4b). */
