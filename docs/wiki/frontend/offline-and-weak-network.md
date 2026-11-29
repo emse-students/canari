@@ -1543,6 +1543,20 @@ The leave runs, in order:
    ordered release of the newest leave is the only hand-over, and the heartbeat starts again at the
    return edge.
 
+The four steps are `runLeave` (`screenLifecycle.ts`), and **the release is owed once the hand-off is
+held, and only then**. After the hold, the release and the heartbeat stop sit in a `finally`: a failed
+checkpoint is said and still releases, since nothing in the page advances the ratchet any more.
+Before the hold - a rejected `holdForHandOff`, the outbox, or a leaving delivery (`runLeavingFlushes`
+catches per delivery and does not reject today) - **nothing is released and the heartbeat keeps the
+guard**, said at ERROR: releasing there would start the native engines from the last export while
+the warm lane may still spend generations from it (`SecretReuseError` at the peer, `live-ahead` at the
+return), and stopping the heartbeat would let the guard lapse on its clock into the same race. The
+background engines then wait for the return, whose reload settles the state (review of #4254). A
+native guard command that fails is said too (`invokeNative`), never dropped. **A commit in flight is not a way in**: it lends the MLS mutex while its request
+is on the network (`lendMlsLockWhile`), but only a frame of another group may borrow that loan; the
+hold is an exclusive acquirer, so the commit merges, on the manager it staged on, before the hand-off
+resolves - and the reload that replaces the manager runs only after it.
+
 The return's reload ends the hold (`reloadStateFromDisk` -> `releaseHandOff`) once it has answered;
 the outbox's `takeBack()` comes after the reconcile of what the background sent (the `outbox` step) and
 drains at once whatever was held. So `live-ahead` on a return after a hand-off is impossible by
@@ -1556,7 +1570,11 @@ return carried on - and `takeBack` followed - over a warm state the background m
 Now `reloadStateFromDisk` rejects with `MlsReloadFailedError` when the failure may pass (a lock, a
 read, the bridge): the `reload` step fails, the hold stays, the socket stays paused, and the return is
 owed (touch, network back) - and while it is owed the connection ring is grey and announced as
-reconnecting (`resumeOwed`, `deriveConnectionState`), so the member sees why nothing moves. A failure no retry changes - no native session, no device key once the
+reconnecting (`resumeOwed`, `deriveConnectionState`), so the member sees why nothing moves. **A session that ends owes no return**: a sign-out or a lost MLS
+session (`handleSignedOut`, `handleMlsSessionLost`, and the component's teardown) clears it
+(`screenLifecycle.sessionEnded`, `resumeOwed`), or the next login said "reconnecting" over a working
+connection and a touch re-ran the old session's return. `sessionEnded` also bumps the sequence's
+session, so a return still in the chain whose step fails afterwards logs and owes nothing. A failure no retry changes - no native session, no device key once the
 native cache has been asked (`recuperer_cle_session_mls`), or a saved state the key does not open
 (`MLS_RELOAD_UNREADABLE`, a code `state.rs` puts on the key-decode and decrypt failures of the reload)
 - is reported to `reportMlsSessionLost` and rejects with `MlsSessionVacantError`: the return stops and
@@ -1566,7 +1584,8 @@ must not open the PIN gate. A re-seal under a new key (a PIN change, the hardwar
 key the reload opens the file with (`TauriMlsService.resumeReload.test.ts`).
 
 Guards: `BaseMlsService.handOff.test.ts` (an operation raised after the hand-off waits for the
-take-back; one in flight settles before it), `TauriMlsService.resumeReload.test.ts` (the typed
+take-back; one in flight settles before it; a commit under a loan merges before it), `screenLifecycle.test.ts`
+(`runLeave`'s order and its release on a rejected step; an ended session owes no return), `TauriMlsService.resumeReload.test.ts` (the typed
 failures, the accusation, the release), `storage.rs`
 (`a_resume_reload_that_cannot_open_the_file_says_so_with_its_code`), `outbox.test.ts` (`outbox
 hand-off to the background engines`), and `screenPauseWiring.test.ts` (the leave order, the heartbeat

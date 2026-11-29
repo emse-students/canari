@@ -8,6 +8,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   createScreenLifecycle,
+  runLeave,
+  type LeaveSteps,
   type ResumeStep,
   type ScreenLifecycleDeps,
 } from './screenLifecycle';
@@ -52,6 +54,12 @@ function harness(
     },
     signOut() {
       loggedIn = false;
+    },
+    signIn() {
+      loggedIn = true;
+    },
+    sessionEnded() {
+      lifecycle.sessionEnded();
     },
     retry(trigger: string) {
       return lifecycle.retryOwedReturn(trigger);
@@ -211,6 +219,64 @@ describe('createScreenLifecycle', () => {
     expect(h.events.filter((e) => e === 'resume-connection')).toHaveLength(1);
   });
 
+  // REVIEW OF #4249: a session ended with no screen edge kept the notice, and the next login said
+  // "reconnecting" over a working connection - and a touch then re-ran the old session's return.
+  it('a session that ends while a return is owed owes it no more: the notice goes, and no retry runs', async () => {
+    let reloads = 0;
+    const h = harness(() => [
+      {
+        name: 'reload',
+        run: () => {
+          reloads++;
+          throw new Error('boom');
+        },
+      },
+    ]);
+    await h.edge(false);
+    await h.edge(true);
+    expect(h.events.filter((e) => e.startsWith('owed'))).toEqual(['owed true']);
+    h.signOut();
+    h.sessionEnded();
+    expect(h.events.filter((e) => e.startsWith('owed'))).toEqual(['owed true', 'owed false']);
+    expect(h.events).toContain('log [RESUME] The session ended - the return it owed is dropped.');
+    // The next login, still on screen and with no edge: nothing is owed, a touch runs nothing.
+    h.signIn();
+    expect(h.retry('touch')).toBeNull();
+    expect(reloads).toBe(1);
+    // Ending a session that owed nothing says nothing.
+    h.sessionEnded();
+    expect(h.events.filter((e) => e.startsWith('owed'))).toHaveLength(2);
+  });
+
+  // REVIEW OF #4254: a return already in the chain that failed AFTER its session ended marked itself
+  // owed for the dead session - the same stale "reconnecting", reached through the chain.
+  it('a return whose step fails after its session ended owes nothing', async () => {
+    const held = deferred();
+    const h = harness(() => [
+      {
+        name: 'reload',
+        run: async () => {
+          await held.promise;
+          throw new Error('manager gone');
+        },
+      },
+    ]);
+    await h.edge(false);
+    const returning = h.edge(true);
+    await Promise.resolve();
+    h.signOut();
+    h.sessionEnded();
+    held.resolve();
+    await returning;
+    expect(h.events.filter((e) => e.startsWith('owed'))).toEqual([]);
+    expect(h.events.filter((e) => e.startsWith('error'))).toEqual([]);
+    expect(h.events).toContain(
+      'log [RESUME] The reload step failed after its session ended - nothing is owed: Error: manager gone'
+    );
+    h.signIn();
+    expect(h.retry('touch')).toBeNull();
+  });
+
   it('nothing owed after a clean return: the retry trigger is a no-op', async () => {
     const h = harness(() => [{ name: 'reload', run: () => undefined }]);
     await h.edge(false);
@@ -313,5 +379,105 @@ describe('createScreenLifecycle', () => {
     await h.edge(false);
     await h.edge(true);
     expect(h.events).toEqual(['signed-out-return']);
+  });
+});
+
+/** The leave's steps, each recorded; `fail` makes one of them reject. */
+function leaveSteps(
+  fail: Partial<Record<'deliverLeaving' | 'handOff' | 'checkpoint', Error>> = {}
+) {
+  const events: string[] = [];
+  let ownsState = true;
+  const step = (name: 'deliverLeaving' | 'handOff' | 'checkpoint') => async () => {
+    events.push(name);
+    if (fail[name]) throw fail[name];
+  };
+  const steps: LeaveSteps = {
+    deliverLeaving: step('deliverLeaving'),
+    handOff: step('handOff'),
+    ownsMlsState: () => ownsState,
+    checkpoint: step('checkpoint'),
+    release: () => events.push('release'),
+    stopHeartbeat: () => events.push('stop-heartbeat'),
+    log: (line) => events.push(`log ${line}`),
+    error: (line) => events.push(`error ${line}`),
+  };
+  return {
+    events,
+    steps,
+    follower() {
+      ownsState = false;
+    },
+  };
+}
+
+describe('runLeave', () => {
+  it('delivers, hands off, checkpoints, then releases and stops the heartbeat - in that order', async () => {
+    const l = leaveSteps();
+    await runLeave(l.steps, () => true);
+    expect(l.events).toEqual([
+      'deliverLeaving',
+      'handOff',
+      'checkpoint',
+      'release',
+      'stop-heartbeat',
+    ]);
+  });
+
+  it('a tab that does not own the MLS state takes no checkpoint, and still releases', async () => {
+    const l = leaveSteps();
+    l.follower();
+    await runLeave(l.steps, () => true);
+    expect(l.events).toEqual([
+      'deliverLeaving',
+      'handOff',
+      'log [MLS] Checkpoint before backgrounding skipped: this tab does not own the MLS state.',
+      'release',
+      'stop-heartbeat',
+    ]);
+  });
+
+  it('a failed checkpoint is said, and the leave still releases and settles', async () => {
+    const l = leaveSteps({ checkpoint: new Error('disk') });
+    await runLeave(l.steps, () => true);
+    expect(l.events).toEqual([
+      'deliverLeaving',
+      'handOff',
+      'checkpoint',
+      'error [MLS] Checkpoint before backgrounding failed:',
+      'release',
+      'stop-heartbeat',
+    ]);
+  });
+
+  // REVIEW OF #4254: a release before the hold is held starts the native engines from the last
+  // export while this page may still advance the ratchet (`SecretReuseError`, `live-ahead`). So a
+  // rejected hand-off releases NOTHING, keeps the heartbeat (the guard must not lapse into the same
+  // race), says it at ERROR, and settles - the return's reload settles the state.
+  it('a rejected hand-off releases nothing, keeps the heartbeat, and says so', async () => {
+    const l = leaveSteps({ handOff: new Error('hand-off') });
+    await runLeave(l.steps, () => true);
+    expect(l.events).toEqual([
+      'deliverLeaving',
+      'handOff',
+      'error [MLS] The leave could not hand the MLS state off - NOT released: this page may still advance the ratchet, so the guard stays held and the background engines wait for the return.',
+    ]);
+  });
+
+  // A GUARD: `runLeavingFlushes` catches per delivery and never rejects today. Should it ever, the
+  // hold is not taken yet, so the same rule holds.
+  it('a rejected leaving delivery takes no hold and releases nothing', async () => {
+    const l = leaveSteps({ deliverLeaving: new Error('read mark') });
+    await runLeave(l.steps, () => true);
+    expect(l.events.slice(0, 1)).toEqual(['deliverLeaving']);
+    expect(l.events).not.toContain('handOff');
+    expect(l.events).not.toContain('release');
+    expect(l.events).not.toContain('stop-heartbeat');
+  });
+
+  it('a leave a later edge superseded releases, and leaves the heartbeat to the newest leave', async () => {
+    const l = leaveSteps();
+    await runLeave(l.steps, () => false);
+    expect(l.events).toEqual(['deliverLeaving', 'handOff', 'checkpoint', 'release']);
   });
 });

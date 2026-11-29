@@ -63,6 +63,83 @@ export interface ScreenLifecycle {
    * otherwise resolves when that return has settled.
    */
   retryOwedReturn(trigger: string): Promise<void> | null;
+  /**
+   * The session ended (a sign-out, a lost MLS session) with no screen edge: a return it owed is owed
+   * no more - the next session reconnects through its own login, never through this return - so its
+   * notice goes too, or the next login would say "reconnecting" over a working connection.
+   */
+  sessionEnded(): void;
+}
+
+/** The leave's own steps, in the order {@link runLeave} runs them. */
+export interface LeaveSteps {
+  /**
+   * The deliveries owed before the export (`runLeavingFlushes`: a DM read mark is a send). It
+   * catches per delivery and never rejects today; a rejection is still met as one (no release).
+   */
+  deliverLeaving(): Promise<void>;
+  /**
+   * Stops the outbox and takes the MLS hold (`getOutbox().handOff()`; a no-op off mobile). Resolved,
+   * nothing in this page advances the ratchet until the take-back; rejected, the hold may be absent.
+   */
+  handOff(): Promise<void>;
+  /** Whether this tab owns the MLS state, so has a checkpoint to take (`refusesCommitsHere`). */
+  ownsMlsState(): boolean;
+  /** The export the background engines start from (`flushActiveMlsStateEncrypted`). */
+  checkpoint(): Promise<void>;
+  /** Hands the state to the background engines (`pause_mls_foreground`). */
+  release(): void;
+  /** Stops the foreground heartbeat that kept the guard held while the steps above ran. */
+  stopHeartbeat(): void;
+  log(line: string): void;
+  error(line: string, cause: unknown): void;
+}
+
+/**
+ * The leave: the deliveries, the hand-off, the checkpoint, then the release and the heartbeat stop -
+ * in that order (`ChatBackgroundService` says why the order is the whole point).
+ *
+ * THE RELEASE IS OWED ONCE THE HAND-OFF IS HELD, AND ONLY THEN (reviews of #4254). Once the hold is
+ * taken, nothing in this page advances the ratchet until the return's reload, so the release is in a
+ * `finally`: a failed checkpoint is said and still releases - holding the guard over it would strand
+ * background delivery, a worse failure. BEFORE the hold, a rejection (a leaving delivery, the outbox
+ * or `holdForHandOff`) means this page may still advance the ratchet: releasing then would start the
+ * native engines from the last export while the warm lane keeps spending generations from it
+ * (`SecretReuseError` at the peer, or `live-ahead` at the return). So nothing is released, and the
+ * heartbeat keeps the guard - stopping it would let the guard lapse on its own clock into the same
+ * race. Said at ERROR: the background engines wait for the return, and the return's reload settles it.
+ *
+ * The heartbeat is stopped only by the NEWEST leave: one a return superseded (L1 in a quick
+ * L1 -> R2 -> L3) would stop it while L3 still awaits its own steps, and the guard would lapse on its
+ * clock.
+ */
+export async function runLeave(steps: LeaveSteps, isLatestEdge: () => boolean): Promise<void> {
+  try {
+    await steps.deliverLeaving();
+    await steps.handOff();
+  } catch (e) {
+    steps.error(
+      '[MLS] The leave could not hand the MLS state off - NOT released: this page may still advance the ratchet, so the guard stays held and the background engines wait for the return.',
+      e
+    );
+    return;
+  }
+  try {
+    if (!steps.ownsMlsState()) {
+      steps.log(
+        '[MLS] Checkpoint before backgrounding skipped: this tab does not own the MLS state.'
+      );
+      return;
+    }
+    await steps.checkpoint();
+  } catch (e) {
+    // Loud, and the release still happens: holding the guard on a failed checkpoint would strand
+    // background delivery entirely, which is a worse failure than the one above.
+    steps.error('[MLS] Checkpoint before backgrounding failed:', e);
+  } finally {
+    steps.release();
+    if (isLatestEdge()) steps.stopHeartbeat();
+  }
 }
 
 /** Builds the leave/return sequence over `deps`. */
@@ -76,6 +153,12 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
   let busyWith: string | null = null;
   /** A return stopped on a failed step, with its socket still paused: owed at `retryOwedReturn`. */
   let returnOwed = false;
+  /**
+   * Which session a return belongs to: bumped by `sessionEnded`. A return already in the chain that
+   * fails after its session ended owes nothing - marking it owed would show the next login
+   * "reconnecting" over a working connection.
+   */
+  let session = 0;
   /** Every change of {@link returnOwed} goes through here, so the notice follows it exactly. */
   const setReturnOwed = (owed: boolean): void => {
     if (owed === returnOwed) return;
@@ -107,6 +190,7 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
       deps.log('[RESUME] Not started - the app left the screen again before its turn.');
       return;
     }
+    const itsSession = session;
     const started = deps.now();
     let stepStart = started;
     const timings: string[] = [];
@@ -116,6 +200,12 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
       try {
         outcome = await step.run();
       } catch (e) {
+        if (itsSession !== session) {
+          deps.log(
+            `[RESUME] The ${step.name} step failed after its session ended - nothing is owed: ${String(e)}`
+          );
+          return;
+        }
         setReturnOwed(true);
         deps.error(
           `[RESUME] Stopped - the ${step.name} step failed; the socket stays paused, and the return runs again at the next touch, when the network comes back, or at the next return.`,
@@ -163,6 +253,14 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
       }
       const label = `the return (edge ${edge})`;
       return chain(label, () => resume(edge, label));
+    },
+
+    sessionEnded(): void {
+      session++;
+      if (returnOwed) {
+        deps.log('[RESUME] The session ended - the return it owed is dropped.');
+      }
+      setReturnOwed(false);
     },
 
     retryOwedReturn(trigger: string): Promise<void> | null {
