@@ -50,6 +50,20 @@ describe('a change of tab leadership never leaves a stale ratchet sending', () =
     expect(early).toBeLessThan(body.indexOf('window.location.reload()'));
   });
 
+  it('carries the conversation open AT the reload, not when the lead went (review of #4224)', () => {
+    // A demotion waits out the drain before reloading: the reader may pick another conversation
+    // meanwhile, and that newer pick is the one the next load must restore.
+    const body = handlerBody('setTabLeaderDemotedHandler');
+    const reload = body.slice(body.indexOf('const reload = () =>'));
+    expect(reload.indexOf('rememberSelectionForReload(cb.log)')).toBeGreaterThan(-1);
+    expect(reload.indexOf('rememberSelectionForReload(cb.log)')).toBeLessThan(
+      reload.indexOf('window.location.reload()')
+    );
+    expect(body.indexOf('rememberSelectionForReload')).toBeGreaterThan(
+      body.indexOf('const reload = () =>')
+    );
+  });
+
   it('reloads on demotion only behind the ingest windows open then (review of #3321)', () => {
     // A reload while a drain still buffers its rows loses a message a landed checkpoint already
     // spent; the wait itself is pinned in `BaseMlsService.leadLostAck.test.ts`.

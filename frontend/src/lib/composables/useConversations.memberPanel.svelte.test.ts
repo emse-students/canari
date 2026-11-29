@@ -119,7 +119,7 @@ describe('the group panel after a bulk Add', () => {
     const { mls, roster } = makeServer();
     const convs = useConversations();
     convs.conversations.set(CONTACT, conversation());
-    convs.selectConversation(CONTACT);
+    convs.selectConversation(CONTACT, 'tap');
     const ctx = makeCtx(mls);
 
     await convs.inviteMembersToCurrentGroup(['bob', 'carol'], ctx);
@@ -136,7 +136,7 @@ describe('the group panel after a bulk Add', () => {
     ]);
     const convs = useConversations();
     convs.conversations.set(CONTACT, conversation());
-    convs.selectConversation(CONTACT);
+    convs.selectConversation(CONTACT, 'tap');
 
     await convs.loadGroupMembers(GROUP_ID, makeCtx(mls));
 
