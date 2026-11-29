@@ -58,7 +58,6 @@ function liveSession() {
     },
     ensureMls,
     getUserId: () => 'user-1',
-    getAuthToken: () => 'h.e.s',
     setAuthToken: vi.fn(),
     getMyDeviceId: () => 'device-1',
     getHistoryBaseUrl: () => 'http://history',
