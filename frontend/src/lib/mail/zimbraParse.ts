@@ -50,7 +50,7 @@ function content(value: unknown): string | null {
 }
 
 /** The response element `name` of a SOAP body, or a typed refusal when it is missing. */
-export function responseOf(body: Json, name: string): Json {
+function responseOf(body: Json, name: string): Json {
   const response = body[name];
   if (!response || typeof response !== 'object') {
     throw new MailError('server', `malformed-${name}`);
@@ -269,7 +269,7 @@ function readParts(
 }
 
 /** One `m` element of `GetMsg` / `GetConv`, whole. */
-export function messageOf(m: Json): MailMessage {
+function messageOf(m: Json): MailMessage {
   const summary = messageSummaryOf(m);
   if (!summary) throw new MailError('server', 'malformed-message-id');
   return {

@@ -29,7 +29,7 @@ const LEAVES_FOLDER: ReadonlySet<MailActionOp> = new Set([
 ]);
 
 /** The page size of a conversation list. */
-export const MAIL_PAGE_SIZE = 50;
+const MAIL_PAGE_SIZE = 50;
 
 /** The eligibility of what a session state names (D1). */
 export function eligibilityOf(state: MailSessionState): MailEligibility {
