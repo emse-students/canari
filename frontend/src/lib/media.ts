@@ -185,6 +185,8 @@ export interface PendingMediaFile {
    * the composer HD toggle re-encodes from the original, never from an already shrunk copy.
    */
   source?: File;
+  /** The preset `file` was encoded at (true: HD), so a switch change re-encodes only what differs. */
+  hd?: boolean;
   /** Set only by the voice recorder's own send path - see {@link MediaRef.voiceNote}. */
   voiceNote?: boolean;
   /**
@@ -209,8 +211,15 @@ export const IMAGE_COMPRESS_PRESETS = {
   comment: { maxWidth: 1280, maxHeight: 1280, quality: 0.9 },
 } as const;
 
+/** One image preset: the box a photo is fitted in and its WebP quality. */
+export interface ImageCompressPreset {
+  readonly maxWidth: number;
+  readonly maxHeight: number;
+  readonly quality: number;
+}
+
 /** The chat preset for a send: the default, or the large format when its HD toggle is on. */
-export function chatPhotoPreset(hd: boolean) {
+export function chatPhotoPreset(hd: boolean): ImageCompressPreset {
   return hd ? IMAGE_COMPRESS_PRESETS.chatHd : IMAGE_COMPRESS_PRESETS.chat;
 }
 
@@ -222,6 +231,7 @@ const MIN_SIZE_SAVINGS_RATIO = 0.85;
 
 import { encryptMediaBuffer } from '$lib/mediaCrypto';
 import { canvasToBlob } from '$lib/utils/canvasBlob';
+import { stripImageMetadata } from '$lib/utils/imageMetadata';
 import {
   SEGMENTED_MEDIA_ENCODING,
   SEGMENT_TAG_BYTES,
@@ -482,12 +492,17 @@ type PassthroughReason =
   | 'decode-failed' // HEIC and anything else this engine cannot decode
   | 'threw';
 
-/** Logs every non-trivial passthrough with its cost, so a large upload is attributable later. */
-function keepOriginal(
+/**
+ * Logs every non-trivial passthrough with its cost, so a large upload is attributable later, and
+ * hands the original back WITHOUT ITS METADATA (EXIF/XMP, so no GPS position; charter principle 1,
+ * 2026-11-29). The `already-small` path used to send a phone photo byte for byte, location included.
+ * The strip is lossless and keeps the orientation ({@link stripImageMetadata}).
+ */
+async function keepOriginal(
   reason: PassthroughReason,
   file: File,
   dims: ImageDimensions
-): CompressedImage {
+): Promise<CompressedImage> {
   // The two expected paths are not worth a line each; the rest are how big objects get in.
   if (reason !== 'already-small' && reason !== 'not-an-image') {
     console.warn(
@@ -495,7 +510,25 @@ function keepOriginal(
         `${(file.size / 1024 / 1024).toFixed(2)} MB`
     );
   }
-  return { file, width: dims.width, height: dims.height };
+  let out = file;
+  if (reason !== 'not-an-image' && reason !== 'animated-or-vector') {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const stripped = stripImageMetadata(bytes, file.type);
+      if (stripped !== bytes) {
+        out = new File([stripped as BlobPart], file.name, {
+          type: file.type,
+          lastModified: file.lastModified,
+        });
+        console.debug(
+          `[media] metadata stripped from the original (${reason}): ${bytes.length} -> ${stripped.length} bytes`
+        );
+      }
+    } catch (error) {
+      console.warn(`[media] could not strip the metadata of the original (${reason}):`, error);
+    }
+  }
+  return { file: out, width: dims.width, height: dims.height };
 }
 
 export async function compressImage(

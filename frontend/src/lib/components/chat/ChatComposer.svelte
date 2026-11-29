@@ -165,6 +165,10 @@
     onRemovePendingFile?: (index: number) => void;
     /** HD toggle of the staged photos (off by default); shown only when a photo can grow. */
     photoHd?: boolean;
+    /**
+     * Asks for the HD state `hd` for the photos of this send. The parent re-encodes the staged photos
+     * and answers through `photoHd`; the switch never assumes its own tap succeeded.
+     */
     onTogglePhotoHd?: (hd: boolean) => void;
     /** A picked video being re-encoded before it joins `pendingFiles` - drawn with its cancel. */
     videoPreparation?: VideoPreparationState;
@@ -1071,18 +1075,18 @@
           </div>
           {#if onTogglePhotoHd && pendingFiles.some((entry) => entry.source)}
             <Button
-              size="compact"
               variant={photoHd ? 'primary' : 'soft'}
-              class="mb-2"
+              class="mb-2 min-h-11"
+              aria-describedby="photo-hd-hint"
               data-testid="photo-hd-toggle"
               role="switch"
               aria-checked={photoHd}
-              title={m.chat_photo_hd_hint()}
               onclick={() => onTogglePhotoHd(!photoHd)}
             >
               <Sparkles size={12} strokeWidth={2.5} />
               {m.chat_photo_hd_label()}
             </Button>
+            <span id="photo-hd-hint" class="sr-only">{m.chat_photo_hd_hint()}</span>
           {/if}
           <!--
           THE ROW'S PADDING IS THE OVERHANG'S ROOM. A scroll container (`overflow-y-auto` forces

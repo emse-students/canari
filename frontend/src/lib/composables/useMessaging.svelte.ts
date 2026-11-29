@@ -527,49 +527,101 @@ export function useMessaging() {
   }
 
   /**
+   * The re-encodes of each conversation's staged photos, ONE AT A TIME: a second toggle (or a pick
+   * that finished while the switch moved) queues behind the first, and each pass reads the switch
+   * as it stands WHEN IT RUNS, so the last requested state always wins and the staged bytes end up
+   * matching it. A pass encodes only what is out of line (`entry.hd` against the switch), so a
+   * pass with nothing to do costs nothing.
+   */
+  const photoSyncByConversation = new SvelteMap<string, Promise<void>>();
+
+  /** Re-encodes `conversationKey`'s staged photos whose preset differs from the switch. */
+  async function syncStagedPhotos(
+    conversationKey: string,
+    ctx: Pick<MessagingContext, 'log'>
+  ): Promise<{ reencoded: number; skipped: number }> {
+    const hd = photoHdFor(conversationKey);
+    const { compressImage, chatPhotoPreset } = await import('$lib/media');
+    const { maxWidth, maxHeight, quality } = chatPhotoPreset(hd);
+    type Staged = import('$lib/media').PendingMediaFile;
+    const redo = new WeakMap<Staged, Staged>();
+    let reencoded = 0;
+    let skipped = 0;
+    for (const entry of pendingMediaFilesFor(conversationKey)) {
+      if (!entry.source || Boolean(entry.hd) === hd) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        const out = await compressImage(entry.source, maxWidth, maxHeight, quality);
+        if (out.file === entry.source) {
+          ctx.log(
+            `[MEDIA] re-encode for hd=${hd} handed the original back (${entry.source.size} bytes): it is not smaller or cannot be decoded`
+          );
+        }
+        redo.set(entry, {
+          ...entry,
+          file: out.file,
+          hd,
+          width: out.width > 0 ? out.width : undefined,
+          height: out.height > 0 ? out.height : undefined,
+        });
+        reencoded += 1;
+      } catch (e) {
+        skipped += 1;
+        ctx.log(`[MEDIA] re-encode for hd=${hd} failed, the staged copy is kept: ${String(e)}`);
+      }
+    }
+    // Re-read the staging: it may have changed during the awaits; only entries still there swap.
+    const current = pendingMediaFilesFor(conversationKey);
+    if (current.length > 0) {
+      setPendingMediaFiles(
+        conversationKey,
+        current.map((entry) => {
+          const next = redo.get(entry);
+          if (!next) return entry;
+          const rank = stagingRank.get(entry);
+          if (rank !== undefined) stagingRank.set(next, rank);
+          return next;
+        })
+      );
+    }
+    return { reencoded, skipped };
+  }
+
+  /** Queues a {@link syncStagedPhotos} pass behind the ones already running for the conversation. */
+  function queuePhotoSync(
+    conversationKey: string,
+    ctx: Pick<MessagingContext, 'log'>
+  ): Promise<void> {
+    const run = (photoSyncByConversation.get(conversationKey) ?? Promise.resolve())
+      .then(() => syncStagedPhotos(conversationKey, ctx))
+      .then(
+        ({ reencoded, skipped }) =>
+          ctx.log(
+            `[MEDIA] photo sync ${conversationKey.slice(0, 8)} hd=${photoHdFor(conversationKey)}: ${reencoded} re-encoded, ${skipped} skipped`
+          ),
+        (e) => ctx.log(`[MEDIA] photo sync failed: ${String(e)}`)
+      );
+    photoSyncByConversation.set(conversationKey, run);
+    return run;
+  }
+
+  /**
    * Sets the HD toggle of `conversationKey` and re-encodes its staged photos from their kept
-   * originals at the matching preset, so the tile and the sent bytes agree.
+   * originals at the matching preset, so the tile and the sent bytes agree. With nothing staged
+   * there is nothing to switch, and no flag is kept (it would outlive the send it belongs to).
    */
   async function setPhotoHd(
     conversationKey: string,
     hd: boolean,
     ctx: Pick<MessagingContext, 'log'>
   ): Promise<void> {
+    const staged = pendingMediaFilesFor(conversationKey).length;
+    ctx.log(`[MEDIA] setPhotoHd ${conversationKey.slice(0, 8)} hd=${hd} staged=${staged}`);
+    if (staged === 0) return;
     photoHdByConversation.set(conversationKey, hd);
-    const { compressImage, chatPhotoPreset } = await import('$lib/media');
-    const { maxWidth, maxHeight, quality } = chatPhotoPreset(hd);
-    type Staged = import('$lib/media').PendingMediaFile;
-    const redo = new WeakMap<Staged, Staged>();
-    for (const entry of pendingMediaFilesFor(conversationKey)) {
-      if (!entry.source) continue;
-      try {
-        const out = await compressImage(entry.source, maxWidth, maxHeight, quality);
-        redo.set(entry, {
-          ...entry,
-          file: out.file,
-          width: out.width > 0 ? out.width : undefined,
-          height: out.height > 0 ? out.height : undefined,
-        });
-        ctx.log(
-          `[MEDIA] photo re-encoded for hd=${hd}: ${entry.source.size} -> ${out.file.size} bytes`
-        );
-      } catch (e) {
-        console.warn('[MEDIA] HD re-encode failed, keeping the staged copy:', e);
-      }
-    }
-    // Re-read the staging: it may have changed during the awaits; only entries still there swap.
-    const current = pendingMediaFilesFor(conversationKey);
-    if (current.length === 0) return;
-    setPendingMediaFiles(
-      conversationKey,
-      current.map((entry) => {
-        const next = redo.get(entry);
-        if (!next) return entry;
-        const rank = stagingRank.get(entry);
-        if (rank !== undefined) stagingRank.set(next, rank);
-        return next;
-      })
-    );
+    await queuePhotoSync(conversationKey, ctx);
   }
 
   /** The staged files of `conversationKey`, oldest first ([] when none or no conversation). */
@@ -590,6 +642,8 @@ export function useMessaging() {
     const replies = replyByConversation.size;
     const drafts = draftByConversation.size;
     pendingByConversation.clear();
+    photoHdByConversation.clear();
+    photoSyncByConversation.clear();
     replyByConversation.clear();
     draftByConversation.clear();
     log(
@@ -4358,6 +4412,7 @@ export function useMessaging() {
           entry = {
             file: compressed.file,
             // Kept when the encode changed the bytes, or when HD is on (the toggle can go back).
+            hd,
             ...(compressed.file !== file || hd ? { source: file } : {}),
             width: compressed.width > 0 ? compressed.width : undefined,
             height: compressed.height > 0 ? compressed.height : undefined,
@@ -4465,7 +4520,8 @@ export function useMessaging() {
     for (const take of takes) await sendChatReelTake(take, ctx);
     const others = files.filter((f) => !takes.includes(f));
     if (others.length === 0) return;
-    const readyFiles = await prepareMediaFiles(others, ctx, photoHdFor(stagedIn));
+    const photoHdAtPick = photoHdFor(stagedIn);
+    const readyFiles = await prepareMediaFiles(others, ctx, photoHdAtPick);
     if (readyFiles.length === 0) return;
     // ASKED AFTER THE PREPARATION, which can take seconds: a sign-out during it has already emptied
     // the queues (`forgetAccount`), and staging now would hand this account's file to the next one.
@@ -4475,6 +4531,9 @@ export function useMessaging() {
     }
     ctx.log(`[MEDIA] ${readyFiles.length} file(s) staged in ${stagedIn}`);
     setPendingMediaFiles(stagedIn, [...pendingMediaFilesFor(stagedIn), ...readyFiles]);
+    // The switch may have moved while these were prepared (a video or a big photo takes seconds):
+    // a pass re-encodes whatever now disagrees with it.
+    if (photoHdFor(stagedIn) !== photoHdAtPick) await queuePhotoSync(stagedIn, ctx);
   }
 
   /**

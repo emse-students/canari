@@ -8718,3 +8718,23 @@ A reply sent from a build before this fix stays a plain photo on both sides: the
 
   The default is about a third of HD (about 0.35 MB against about 1.1 MB). The WebView's own canvas encoder is read again on a
   phone at the next pre-release.
+
+### A photo kept as it is leaves without its metadata (2026-11-29)
+
+Before this, a photo under 2 MB that needed no resize (`already-small`), and every other branch that hands the ORIGINAL back
+(`webp-not-smaller`, `decode-failed`, `no-canvas-context`, `threw`), went out byte for byte with its EXIF and XMP: GPS position,
+device, time (charter principle 1). `keepOriginal` in `media.ts` now strips them losslessly through
+`utils/imageMetadata.ts` (`stripImageMetadata`): JPEG APP1/APP13/COM, WebP `EXIF`/`XMP ` chunks (RIFF size and VP8X flags fixed),
+PNG `eXIf`/text chunks. A JPEG or WebP whose orientation is not upright keeps a minimal EXIF block holding that one tag, so a
+portrait is not turned sideways. The same function serves the `post` and `comment` presets, so all three are covered; a canvas
+re-encode never carried metadata. **Measured** on a real 1500 px camera photo (519 553 B) carrying a GPS position, a make and
+orientation 6: after the strip 451 443 B, `exiftool` finds no GPS and no make, orientation still "Rotate 90 CW", the picture data
+and size unchanged, no warning. **Residual**: a HEIC this engine cannot decode (`decode-failed`) is not a format the strip reads,
+so it still leaves whole.
+
+### The HD switch is serial (2026-11-29)
+
+Re-encodes of a conversation's staged photos run one at a time (`photoSyncByConversation`); each pass reads the switch when it
+RUNS and encodes only the entries whose `hd` marker differs from it, so the last requested state wins whatever order the encodes
+finish in. A pick that finished after the switch moved queues a pass as well. The flag is kept only while photos are staged (set
+only with something staged, deleted when the staging empties, cleared at sign-out).
