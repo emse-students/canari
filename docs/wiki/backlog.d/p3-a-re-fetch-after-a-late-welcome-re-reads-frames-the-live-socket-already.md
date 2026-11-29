@@ -16,3 +16,5 @@ socket already delivered in this session. Not yet read: whether the re-fetch and
 any per-row identity (`queuedMessageId`) the re-fetch could skip on.
 
 Re-read 2026-11-11 (batch 12): still real - the re-fetch still hands MLS rows the live socket delivered; the shared per-row identity is still unread. Re-read again 2026-12-11.
+
+_2026-11-29, owner's 1.8.3 Android log:_ the BACKGROUND FCM decrypt meets the same refusal - `CanariFCM: decryptProto: MLS refused it at an epoch this device holds kind=SecretReuse` twice (conv prefixes `a96cad87`, `3ca20e77`), each shown as a generic fallback notification whose `[PUSH_SHOW]` outcome is `suppressed-foreground` or `refused-covered`. Read as the foreground having read the frame first (no message lost, only a fallback notification suppressed), not as a lost frame; the line is WARN with "no catch-up or retry can read it", which over-states a duplicate.

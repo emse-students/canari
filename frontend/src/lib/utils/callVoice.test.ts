@@ -49,6 +49,39 @@ describe('starting the call voice', () => {
     expect(logs.join('\n')).toContain('waiting for a tap');
   });
 
+  // Owner's 1.8.3 log: "voice did not start ... interrupted by a call to pause()" then "voice playing".
+  it('reads an abort superseded by a newer start as interrupted, silently', async () => {
+    let rejectFirst: (e: unknown) => void = () => {};
+    let calls = 0;
+    const el = {
+      play: () =>
+        ++calls === 1 ? new Promise<void>((_, rej) => (rejectFirst = rej)) : Promise.resolve(),
+    };
+    const first = startCallVoice(el, 'stream');
+    expect(await startCallVoice(el, 'tap')).toBe('playing');
+    rejectFirst(new DOMException('interrupted', 'AbortError'));
+    expect(await first).toBe('interrupted');
+    expect(logs.join('\n')).not.toContain('did not start');
+  });
+
+  it('reads an abort on a paused element as interrupted, silently', async () => {
+    const el = {
+      paused: true,
+      play: () => Promise.reject(new DOMException('interrupted', 'AbortError')),
+    };
+    expect(await startCallVoice(el, 'stream')).toBe('interrupted');
+    expect(logs).toEqual([]);
+  });
+
+  it('still says an abort nothing explains (latest start, not paused)', async () => {
+    const el = {
+      paused: false,
+      play: () => Promise.reject(new DOMException('interrupted', 'AbortError')),
+    };
+    expect(await startCallVoice(el, 'stream')).toBe('failed');
+    expect(logs.join('\n')).toContain('voice did not start (stream)');
+  });
+
   it('reads any other rejection as failed, and logs it', async () => {
     const broken = {
       play: () => Promise.reject(new DOMException('no source', 'NotSupportedError')),

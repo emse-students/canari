@@ -197,7 +197,9 @@
   async function startVoice(why: string): Promise<void> {
     const sink = remoteAudioSink;
     if (!sink || !sink.srcObject) return;
-    callView.setAudioBlocked((await startCallVoice(sink, why)) === 'blocked');
+    const outcome = await startCallVoice(sink, why);
+    // An interrupted start is told by whatever interrupted it; it says nothing of the gesture.
+    if (outcome !== 'interrupted') callView.setAudioBlocked(outcome === 'blocked');
   }
 
   $effect(() => {
