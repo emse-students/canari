@@ -202,9 +202,12 @@ says so once) records it and shows **the solved panel UNDER THE GRID** (owner, 2
 full-screen card appeared the instant the answer was found and hid the grid): the grid, its revealed cells and the
 last step's marks stay on screen (locked), Le Pic holds the flag, the bubble shows the last step, and the panel
 (`data-testid="tutorial-solved"`) takes the place of the bottom bar: "Motif maîtrisé !" ("Leçon réussie !" for a
-basics lesson), the family progress, **"Motif suivant · <name>"** and "Retour au parcours". No timer: the player leaves
+basics lesson), the family count ("n / total"), **"Motif suivant · <name>"** and a back arrow (aria-label "Retour au parcours"). **The panel is COMPACT**
+(two rows: the name, the title and the count; then the green call to action beside the back arrow - no progress bar, no remaining line, which stacked to about 250 px in a review), and **the success is announced by focus**: the title takes focus (`tabindex="-1"`, `preventScroll`) when the panel appears, because the bubble's live region only reads the last hint. No timer: the player leaves
 by tapping. The lessons, their proofs and
 `lessons.test.ts` are untouched.
+
+**Measured (2026-11-29, Chrome emulating a phone, the tall `chain` pattern, 5 x 8 cells, solved by clicking, dev server with a stubbed API).** Panel before the fix: 197 px (title wrapped to 90 px, the next button to 70 px at 360 wide). After the compact fix: **136 px at 360 x 640 and 109 px at 390 x 844** (title 21-43 px, call to action 48-57 px). Scrolled to the bottom of the page the last grid row ends **76 px ABOVE the panel's top and the last step's marks 196 px above it, at both sizes** (the legend sits between): the panel never covers the solved grid at rest. Scrolled to the top, a sticky panel necessarily overlays whatever is below it (360 x 640: grid bottom at 930 px, past the 640 px window even without the panel; 390 x 844: 860 px against a panel top of 686 px), so the grid's lower rows are reached by scrolling, like before the solve.
 
 **The solved panel is PINNED** like the bottom bar it replaces (1.8.4-alpha.1; iPhone: "Retour au parcours" sat partly under the tab bar and scrolled with the page): the same `sticky bottom-0` convention below.
 
@@ -239,13 +242,13 @@ untouched.
 invalid values logged and ignored, unknown ids dropped, a refusing storage survived), `routes/games/tutorial/page.svelte.test.ts`
 (tabs, tiles, done and current from the storage, every tile a link, Continue, no streak or medal),
 `MinesweeperLessonRunner.svelte.test.ts` (the bubble and the mood, the lamp and its pulse, a mine, solved once and
-recorded, the solved screen, Passer), `routes/games/tutorial/[id]/page.svelte.test.ts`, `LePic.svelte.test.ts` (poses,
+recorded, the solved panel with the grid locked, the marks kept and the focus announcement, Passer), `routes/games/tutorial/[id]/page.svelte.test.ts`, `LePic.svelte.test.ts` (poses,
 moods, no raw colour, the lamp's flame). **Owed:** the phone reading
 ([reading](../../backlog.d/reading-owed-the-minesweeper-tutorial-path.md)).
 
 ### The tutorial against its mockups (owner review, 2026-11-28)
 
-The owner's five mockups (the path, a lesson with the lamp and its three hints, "Motif maîtrisé", "Nouvelle partie", Le Pic's sheet) were compared with the shipped screens at 390 x 844. **Done:** the path's intro is a plain bubble (Le Pic stands on his tile, he is no longer drawn twice) and the family progress with "Continuer" is the **bottom sheet** of the design (sticky above `--bottom-nav-reserve`, rounded top, a 56 px green call to action in the display face); the lesson's tag takes the design's colour logic (the accent colour while the lamp speaks, muted for the goal; sentence case, the capitals of the mockup are refused by `uppercaseTracking.test.ts`); the solved screen has the large Le Pic (224), the warm glow and four scraps of confetti (decoration, `aria-hidden`, no counter), the 32 px title and the 56 px calls to action; "Jouer" of the mode modal is the 56 px display-face button; the Games ranking shows the day and the hour (`shortDateTime`, the locale's clock).
+The owner's five mockups (the path, a lesson with the lamp and its three hints, "Motif maîtrisé", "Nouvelle partie", Le Pic's sheet) were compared with the shipped screens at 390 x 844. **Done:** the path's intro is a plain bubble (Le Pic stands on his tile, he is no longer drawn twice) and the family progress with "Continuer" is the **bottom sheet** of the design (sticky above `--bottom-nav-reserve`, rounded top, a 56 px green call to action in the display face); the lesson's tag takes the design's colour logic (the accent colour while the lamp speaks, muted for the goal; sentence case, the capitals of the mockup are refused by `uppercaseTracking.test.ts`); the solved state first had a full-screen card (large Le Pic, glow, confetti); **it was REMOVED on 2026-11-29** (a player: it hid the grid the instant the answer was found) for the compact panel under the grid described above, with no confetti or glow; "Jouer" of the mode modal is the 56 px display-face button; the Games ranking shows the day and the hour (`shortDateTime`, the locale's clock).
 
 The lesson's mini-grid cells are as big as the mockup's (up to 3.75rem, fitted to the columns of the board, numbers in the display face) instead of 2.5rem.
 

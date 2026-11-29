@@ -4263,8 +4263,6 @@
   "minesweeper_lesson_missing": "Cette leçon n'existe pas.",
   "minesweeper_done_title_pattern": "Motif maîtrisé !",
   "minesweeper_done_title_lesson": "Leçon réussie !",
-  "minesweeper_done_family_complete": "Famille terminée.",
-  "minesweeper_done_remaining": "Encore {n} dans cette famille.",
   "minesweeper_done_next_pattern": "Motif suivant · {name}",
   "minesweeper_done_next_lesson": "Leçon suivante · {name}",
   "minesweeper_training": "Entraînement",

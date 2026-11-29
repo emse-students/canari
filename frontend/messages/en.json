@@ -4231,8 +4231,6 @@
   "minesweeper_lesson_missing": "This lesson does not exist.",
   "minesweeper_done_title_pattern": "Pattern mastered!",
   "minesweeper_done_title_lesson": "Lesson done!",
-  "minesweeper_done_family_complete": "Family complete.",
-  "minesweeper_done_remaining": "{n} more in this family.",
   "minesweeper_done_next_pattern": "Next pattern · {name}",
   "minesweeper_done_next_lesson": "Next lesson · {name}",
   "minesweeper_training": "Training",

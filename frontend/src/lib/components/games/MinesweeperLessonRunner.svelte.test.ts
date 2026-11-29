@@ -176,8 +176,27 @@ describe('a lesson screen', () => {
     expect(testId('tutorial-solved-next')?.getAttribute('href')).toContain(
       `/games/tutorial/${LESSONS[2].id}`
     );
-    expect(byText('Retour au parcours').getAttribute('href')).toContain('/games/tutorial');
+    expect(testId('tutorial-solved-back')?.getAttribute('href')).toContain('/games/tutorial');
     expect(JSON.parse(localStorage.getItem(TUTORIAL_PROGRESS_KEY)!).done).toEqual(['flag']);
+  });
+
+  it('after the solve the grid is locked, the last step marks stay, and the success is announced', async () => {
+    open('flag'); // the mine is the bottom-right cell; every other cell is a safe one still hidden
+    await flag(cell(8));
+    expect(testId('tutorial-solved')).not.toBeNull();
+    // LOCKED: a click on another cell changes nothing (no reveal, no loss, the panel stays).
+    const before = cell(0).outerHTML;
+    await press(cell(0));
+    expect(cell(0).outerHTML).toBe(before);
+    expect(testId('tutorial-lost')).toBeNull();
+    expect(testId('tutorial-solved')).not.toBeNull();
+    // The last step's marks are drawn on the grid (the lit cell wears the hint's ring).
+    expect(testId('tutorial-hint')).not.toBeNull();
+    expect(document.querySelector('[data-mark]')).not.toBeNull();
+    // ANNOUNCED: focus moves to the panel's title, which a screen reader reads out.
+    expect(document.activeElement?.tagName).toBe('H2');
+    expect(document.activeElement?.textContent).toContain('Leçon réussie !');
+    expect(testId('tutorial-solved')?.contains(document.activeElement)).toBe(true);
   });
 
   it('says "Motif maitrise" for a pattern, with the pattern name and the next one', async () => {
@@ -193,7 +212,7 @@ describe('a lesson screen', () => {
     expect(testId('tutorial-solved-name')?.textContent?.trim()).toBe('B1');
     expect(testId('tutorial-solved-next')?.textContent).toContain('Motif suivant ·');
     expect(testId('tutorial-solved-next')?.getAttribute('href')).toContain(PATTERNS[1].id);
-    expect(byText('Retour au parcours').getAttribute('href')).toMatch(/\?tab=patterns$/);
+    expect(testId('tutorial-solved-back')?.getAttribute('href')).toMatch(/\?tab=patterns$/);
   });
 
   it('skips without recording: "Passer" leads to the next lesson, and the path at the end', () => {

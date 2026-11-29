@@ -43,6 +43,8 @@
   let hintStep = $state<number | null>(null);
   let outcome = $state<Outcome>('playing');
   let progress = $state(loadTutorialProgress());
+  /** The solved panel's title: focused when the panel appears, so a screen reader announces the success. */
+  let solvedTitle = $state<HTMLElement | null>(null);
 
   const done = $derived(new Set(progress.done));
   const familyTotal = $derived(place.family.lessons.length);
@@ -107,6 +109,11 @@
     // The grid stays: the last step's marks show the solved cells (the correct flag, the safe cell).
     hintStep = stepCount - 1;
   }
+
+  // The success is ANNOUNCED by moving focus to the panel's title (the bubble's live region only reads the last hint).
+  $effect(() => {
+    if (outcome === 'solved' && solvedTitle) solvedTitle.focus({ preventScroll: true });
+  });
 
   /** Every text the bubble can show, so its box can be as tall as the longest. */
   const bubbleKinds = $derived<Array<'goal' | 'lost' | number>>([
@@ -274,47 +281,36 @@
            The grid, its revealed cells and the last step's marks stay on screen; this panel takes the place of the bottom bar,
            pinned the same way (sticky, on the tab bar), and the player leaves it by tapping "next" - no timer decides when. -->
     <div
-      class="sticky bottom-0 z-10 -mx-4 mt-auto -mb-(--page-column-top) flex flex-col gap-2.5 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) p-4 md:-mx-8"
+      class="sticky bottom-0 z-10 -mx-4 mt-auto -mb-(--page-column-top) flex flex-col gap-2.5 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-4 py-3 md:-mx-8"
       data-testid="tutorial-solved"
     >
       <div class="flex items-center gap-2.5">
         <span
-          class="bg-accent text-on-accent font-display rounded-full px-3 py-1 text-base font-bold"
+          class="bg-accent text-on-accent font-display shrink-0 rounded-full px-2.5 py-0.5 text-sm font-bold"
           data-testid="tutorial-solved-name"
         >
           {shortName(lesson.title())}
         </span>
-        <h2 class="font-display text-text-main min-w-0 flex-1 text-xl leading-tight font-bold">
+        <h2
+          bind:this={solvedTitle}
+          tabindex="-1"
+          class="font-display text-text-main min-w-0 flex-1 text-base leading-tight font-bold outline-none"
+        >
           {isPattern ? m.minesweeper_done_title_pattern() : m.minesweeper_done_title_lesson()}
         </h2>
-        <span class="text-text-main text-sm font-bold" data-testid="tutorial-solved-progress">
+        <span
+          class="text-text-main shrink-0 text-sm font-bold"
+          data-testid="tutorial-solved-progress"
+        >
           {familyDone} / {familyTotal}
         </span>
       </div>
-      <div
-        class="bg-cn-bg h-2.5 overflow-hidden rounded-full"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={familyTotal}
-        aria-valuenow={familyDone}
-        aria-label={place.family.label()}
-      >
-        <div
-          class="bg-green-ok h-full rounded-full"
-          style:width="{(familyDone / familyTotal) * 100}%"
-        ></div>
-      </div>
-      <p class="text-text-muted text-xs">
-        {familyDone >= familyTotal
-          ? m.minesweeper_done_family_complete()
-          : m.minesweeper_done_remaining({ n: String(familyTotal - familyDone) })}
-      </p>
-      <div data-testid="tutorial-solved-actions" class="flex flex-col gap-2.5">
+      <div data-testid="tutorial-solved-actions" class="flex items-center gap-2.5">
         {#if place.next}
           <Button
             variant="success"
             href={nextHref}
-            class="font-display min-h-14 w-full text-lg font-bold"
+            class="font-display min-h-12 min-w-0 flex-1 text-base leading-tight font-bold"
             data-testid="tutorial-solved-next"
           >
             {isPattern
@@ -324,7 +320,7 @@
         {:else}
           <Button
             href={resolve('/games/play')}
-            class="font-display min-h-14 w-full text-lg font-bold"
+            class="font-display min-h-12 min-w-0 flex-1 text-base leading-tight font-bold"
           >
             {m.minesweeper_tutorial_play()}
           </Button>
@@ -332,9 +328,11 @@
         <Button
           href={tutorialPathHref(place.tab)}
           variant="ghost"
-          class="min-h-12 w-full font-bold"
+          icon
+          aria-label={m.minesweeper_lesson_back()}
+          data-testid="tutorial-solved-back"
         >
-          {m.minesweeper_lesson_back()}
+          <ArrowLeft size={24} strokeWidth={2.6} />
         </Button>
       </div>
     </div>
