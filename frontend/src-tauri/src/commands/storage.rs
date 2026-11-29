@@ -311,10 +311,13 @@ fn reload_into(
         log::debug!("[RESUME] mls.bin absent - nothing to reload (C2)");
         return Ok(ReloadOutcome::NothingOnDisk);
     };
+    // A KEY THAT DOES NOT OPEN THE FILE IS TYPED, because no retry changes it: the WebView reopens
+    // the session at the PIN gate instead of retrying the reload on every touch.
+    let unreadable = crate::state::MLS_RELOAD_UNREADABLE;
     let key = mls_core::crypto::decode_base64_to_32_bytes(device_key_b64)
-        .map_err(|e| format!("invalid device_key_b64: {e}"))?;
+        .map_err(|e| format!("{unreadable}: invalid device_key_b64: {e}"))?;
     let candidate = MlsManager::load_with_key(user_id, device_id, Some(bytes), &key)
-        .map_err(|e| format!("reload mls.bin: {e}"))?;
+        .map_err(|e| format!("{unreadable}: reload mls.bin: {e}"))?;
     // Epoch-monotonic reload guard (C2): a snapshot must never regress a live group's epoch.
     // If the live manager already holds a group at a higher epoch than the reloaded candidate
     // (e.g. a stale mls.bin), keep the live state rather than clobber it. [[C2]]
@@ -1603,6 +1606,32 @@ mod tests {
             live.is_none(),
             "a resume brought a manager back without a sign-in"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A SAVED STATE THIS SESSION'S KEY DOES NOT OPEN IS TYPED (review of #4249): the WebView sends
+    /// the session to the PIN gate on the code instead of retrying the reload on every touch, and the
+    /// live manager is left as it was.
+    #[test]
+    fn a_resume_reload_that_cannot_open_the_file_says_so_with_its_code() {
+        let dir = temp_dir("resume-unreadable");
+        let path = dir.join("mls.bin");
+        persist(
+            &MlsManager::load_or_create("u-resume-unreadable", "d1", None).unwrap(),
+            &path,
+        );
+        let mut live = Some(MlsManager::load_or_create("u-resume-unreadable", "d1", None).unwrap());
+        let other_key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+
+        let refused = reload_into(&mut live, &path, "u-resume-unreadable", "d1", other_key)
+            .err()
+            .unwrap();
+
+        assert!(
+            refused.starts_with(crate::state::MLS_RELOAD_UNREADABLE),
+            "{refused}"
+        );
+        assert!(live.is_some(), "the live manager was taken out of its slot");
         std::fs::remove_dir_all(&dir).ok();
     }
 

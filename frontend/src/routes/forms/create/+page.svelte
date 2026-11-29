@@ -403,7 +403,7 @@
 
   // Hidden, left or torn down: saved at once; back online: an edit that reached no server is sent
   // again. The cleanup saves too - an in-app navigation fires no `pagehide`.
-  $effect(() => (formDrafts ? autosave.attach(window) : undefined));
+  $effect(() => (formDrafts ? autosave.attach() : undefined));
   beforeNavigate(() => {
     if (formDrafts) void autosave.flush();
   });

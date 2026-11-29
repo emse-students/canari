@@ -6,6 +6,7 @@ const base = {
   isOffline: false,
   isOfflineSession: false,
   followerWithoutLeaderSocket: false,
+  resumeOwed: false,
   slow: false,
 };
 
@@ -21,6 +22,8 @@ describe('deriveConnectionState (the avatar ring)', () => {
     expect(deriveConnectionState({ ...base, followerWithoutLeaderSocket: true, slow: true })).toBe(
       'reconnecting'
     ));
+  it('is grey while a return to the screen that failed a step is owed, slow or not', () =>
+    expect(deriveConnectionState({ ...base, resumeOwed: true, slow: true })).toBe('reconnecting'));
   it('is nothing for a logged-out visitor', () =>
     expect(deriveConnectionState({ ...base, isLoggedIn: false, isOffline: true })).toBeNull());
 
