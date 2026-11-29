@@ -1,5 +1,6 @@
 import { Log } from '$lib/utils/Log';
-import { Http1Connection, HttpProtocolError, type HttpRequest } from './http1';
+import { Http1Connection, HttpProtocolError, type HttpRequest, type HttpResponse } from './http1';
+import { RelayRefusalGate } from './relayRefusalGate';
 import type { PlaintextStream } from './tlsConnection';
 
 /**
@@ -99,32 +100,23 @@ export class ZimbraSoapClient {
   /** The open in flight, shared by every call that needs a connection meanwhile: one, never two. */
   private opening: Promise<Http1Connection> | null = null;
 
-  constructor(private readonly openStream: StreamOpener) {}
+  constructor(
+    private readonly openStream: StreamOpener,
+    /** Holds the opens after a relay refusal: never at once, never again on `not_eligible`. */
+    private readonly refusals: RelayRefusalGate = new RelayRefusalGate()
+  ) {}
 
   /** Calls Zimbra with `body` (`{ GetInfoRequest: {...} }`), resolving with the answer's `Body`. */
   async call(body: Record<string, unknown>, authToken?: string): Promise<Record<string, unknown>> {
     const request = Object.keys(body).join(',');
     const payload = new TextEncoder().encode(JSON.stringify(soapEnvelope(body, authToken)));
     Log.d('MAIL-SOAP', `${request} (${payload.length} bytes)`);
-    const http: HttpRequest = {
+    const response = await this.exchange({
       method: 'POST',
       path: SOAP_PATH,
       headers: { 'Content-Type': 'application/json; charset=utf-8', Accept: 'application/json' },
       body: payload,
-    };
-    let response;
-    try {
-      response = await (await this.usableConnection()).request(http);
-    } catch (err) {
-      // Typed at the throw (http1.ts): `not_sent` is the one failure that PROVES no byte of the
-      // call left this device, so sending it once more cannot carry it out twice.
-      if (!(err instanceof HttpProtocolError && err.kind === 'not_sent')) throw err;
-      Log.d(
-        'MAIL-SOAP',
-        `${request} was never sent (connection spent) - sending it once on a new one`
-      );
-      response = await (await this.usableConnection()).request(http);
-    }
+    });
     try {
       const answer = readSoapAnswer(response.status, response.body);
       Log.d('MAIL-SOAP', `${request} answered`);
@@ -133,6 +125,32 @@ export class ZimbraSoapClient {
       if (err instanceof ZimbraFault) Log.d('MAIL-SOAP', `${request} fault ${err.code}`);
       else Log.w('MAIL-SOAP', `${request} unreadable`, err);
       throw err;
+    }
+  }
+
+  /**
+   * One plain HTTP exchange on the SAME connection as the SOAP calls - the upload servlet and the
+   * attachment download are HTTP/1.1 on the same host, so they need no second client. EVERY request
+   * goes through here, so the one resend lives here: a request that failed `not_sent` (it never
+   * left: queued behind an answer that spent the connection) is sent exactly once more, on a fresh
+   * connection; one that failed `ended` (it left) never is.
+   */
+  async exchange(request: HttpRequest): Promise<HttpResponse> {
+    // An open held or refused is thrown from here as it is: recorded once, where it happened.
+    const connection = await this.usableConnection();
+    try {
+      return await connection.request(request);
+    } catch (err) {
+      // A budget can refuse the account mid-connection too: the next open is held all the same.
+      if (this.refusals.record(err)) throw err;
+      // Typed at the throw (http1.ts): `not_sent` is the one failure that PROVES no byte of the
+      // request left this device, so sending it once more cannot carry it out twice.
+      if (!(err instanceof HttpProtocolError && err.kind === 'not_sent')) throw err;
+      Log.d(
+        'MAIL-SOAP',
+        `${request.method} ${request.path} was never sent (connection spent) - sending it once on a new one`
+      );
+      return (await this.usableConnection()).request(request);
     }
   }
 
@@ -153,12 +171,21 @@ export class ZimbraSoapClient {
     }
     this.connection = null;
     this.stream = null;
+    const held = this.refusals.check();
+    if (held) return Promise.reject(held);
     this.opening = this.openStream()
-      .then((stream) => {
-        this.stream = stream;
-        this.connection = new Http1Connection(stream, MAIL_HOST);
-        return this.connection;
-      })
+      .then(
+        (stream) => {
+          this.refusals.opened();
+          this.stream = stream;
+          this.connection = new Http1Connection(stream, MAIL_HOST);
+          return this.connection;
+        },
+        (err: unknown) => {
+          this.refusals.record(err);
+          throw err;
+        }
+      )
       .finally(() => {
         this.opening = null;
       });

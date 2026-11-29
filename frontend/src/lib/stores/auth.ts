@@ -65,6 +65,7 @@ import { readApiJson, refusalOrigin, responseOrigin } from '$lib/utils/apiJson';
 import { revokedDeviceOfRefusal, type RevokedDeviceIdentity } from '$lib/utils/refusalCodes';
 import { setAvatarToken } from '$lib/utils/avatarUrl';
 import { mailClassOf } from '$lib/mail/eligibility';
+import { forgetMailPassword } from '$lib/mail/sealedMailPassword';
 import type { TokenVerdict } from '$lib/utils/tokenVerdict';
 import {
   REFRESH_HEADER,
@@ -1621,6 +1622,16 @@ async function clearAuthUnderway(options: {
   // And the forms' edits this device kept for a save that has not landed: the next account must
   // neither see nor send them (owner, 2026-11-08).
   void eraseFormDraftCopies(leavingUserId, 'signed out');
+  // And the school mailbox's remembered password (mail D6, docs/wiki/mail-client-transport.md): a
+  // Canari sign-out forgets it like the mail sign-out does, so a signed-out device holds no sealed
+  // password open to an offline PIN guess (lead, 2026-11-29). Per account, so in both branches.
+  if (leavingUserId) {
+    try {
+      forgetMailPassword(leavingUserId);
+    } catch (err) {
+      console.error(`[A] could not forget the remembered mailbox password at sign-out: ${err}`);
+    }
+  }
   if (!options.revokeServerSession) {
     alog('clear✓ local only - the shared cookie and credential are left to the tab that owns them');
     return;

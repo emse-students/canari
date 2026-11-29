@@ -8,6 +8,8 @@ import {
   readSoapAnswer,
   soapEnvelope,
 } from './soapClient';
+import { CAP_FIRST_MS, RelayRefusalGate } from './relayRefusalGate';
+import { MailTransportError } from './transport';
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 
@@ -173,6 +175,58 @@ describe('ZimbraSoapClient', () => {
     expect(streams[0].written).toHaveLength(1);
     expect(streams[1].written).toHaveLength(1);
     expect(streams[1].written[0]).toContain('"B":{}');
+  });
+
+  it('re-sends a plain exchange (upload, download) that was NEVER SENT exactly once too', async () => {
+    const { soap, streams } = client((s) => {
+      const close = streams.indexOf(s) === 0 ? 'Connection: close\r\n' : '';
+      s.push(`HTTP/1.1 200 X\r\n${close}Content-Length: 2\r\n\r\nok`);
+    });
+    const get = (path: string) => soap.exchange({ method: 'GET', path, headers: {} });
+    const [first, second] = await Promise.all([get('/a'), get('/service/home/~/?id=1')]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(streams).toHaveLength(2);
+    expect(streams[1].written[0].startsWith('GET /service/home/~/?id=1 HTTP/1.1')).toBe(true);
+  });
+
+  it('holds the next open after a relay cap refusal, without opening, then opens once it passes', async () => {
+    let now = 0;
+    let refuse = true;
+    let opens = 0;
+    const soap = new ZimbraSoapClient(
+      async () => {
+        opens++;
+        if (refuse) throw new MailTransportError('refused', 'closed 4006', 'cap');
+        const stream = new FakeStream();
+        stream.onWrite = () => stream.push(answer(200, '{"Body":{"R":{}}}'));
+        return stream;
+      },
+      new RelayRefusalGate(() => now)
+    );
+    await expect(soap.call({ A: {} })).rejects.toMatchObject({ kind: 'refused', refusal: 'cap' });
+    await expect(soap.call({ A: {} })).rejects.toMatchObject({ kind: 'refused', refusal: 'cap' });
+    expect(opens).toBe(1);
+    refuse = false;
+    now = CAP_FIRST_MS;
+    await expect(soap.call({ A: {} })).resolves.toEqual({ R: {} });
+    expect(opens).toBe(2);
+  });
+
+  it('never reopens after a not-eligible refusal', async () => {
+    let now = 0;
+    let opens = 0;
+    const soap = new ZimbraSoapClient(
+      async () => {
+        opens++;
+        throw new MailTransportError('refused', 'closed 4005', 'not_eligible');
+      },
+      new RelayRefusalGate(() => now)
+    );
+    await expect(soap.call({ A: {} })).rejects.toMatchObject({ refusal: 'not_eligible' });
+    now = 1e12;
+    await expect(soap.call({ A: {} })).rejects.toMatchObject({ refusal: 'not_eligible' });
+    expect(opens).toBe(1);
   });
 
   it('close ends the stream', async () => {

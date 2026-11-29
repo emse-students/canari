@@ -1,0 +1,196 @@
+import { m } from '$lib/paraglide/messages';
+import { getLocale } from '$lib/paraglide/runtime';
+import type { MailAccount, MailAddress, MailMessage, OutgoingMessage } from './mailTypes';
+
+/**
+ * REPLY, REPLY-ALL AND FORWARD, PREFILLED (docs/wiki/mail-client-transport.md#as-built---lot-2).
+ *
+ * Pure: each builds the {@link OutgoingMessage} the composer opens with - recipients, subject,
+ * the quoted original in text and HTML, and what the message answers (so Zimbra threads it and
+ * flags the original). The words a reader sees in the quote (the attribution line, the forwarded
+ * header) are Paraglide strings in the app's locale; `Re:` and `Fwd:` are not translated, as in
+ * every mail client, because other clients recognise them to thread.
+ */
+
+const REPLY_PREFIX = 'Re: ';
+const FORWARD_PREFIX = 'Fwd: ';
+/** A subject already marked as a reply (in the forms French and English clients write). */
+const REPLIED = /^\s*(re|ré|aw|sv)\s*:/i;
+/** A subject already marked as a forward. */
+const FORWARDED = /^\s*(fwd?|tr|wg)\s*:/i;
+
+/** A message with nothing in it: what "new message" opens. */
+export function emptyMessage(): OutgoingMessage {
+  return {
+    to: [],
+    cc: [],
+    bcc: [],
+    subject: '',
+    text: '',
+    html: null,
+    attachments: [],
+    forwardedParts: [],
+    origin: null,
+    draftId: null,
+    suid: crypto.randomUUID(),
+  };
+}
+
+/** `Name <address>`, or the address alone. */
+export function formatAddress(address: MailAddress): string {
+  return address.name ? `${address.name} <${address.address}>` : address.address;
+}
+
+/** Text made safe to place in HTML. */
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Plain text as HTML: escaped, line breaks kept. */
+function textToHtml(text: string): string {
+  return escapeHtml(text).replace(/\r?\n/g, '<br>');
+}
+
+/** The elements whose content is never text a reader sees. */
+const NOT_TEXT = 'script, style, template, noscript, head';
+/** The elements that end a line in a mail client's text rendering. */
+const LINE_ENDS = 'p, div, li, tr, h1, h2, h3, h4, h5, h6, blockquote';
+
+/**
+ * A readable text of an HTML body, for the plain-text half of a reply to a mail that only had HTML:
+ * scripts and styles dropped, block ends as line breaks, every entity decoded. Read from an INERT
+ * document (`DOMParser`: nothing in it runs or loads) by its `textContent`, never by stripping tags
+ * with patterns - a pattern leaves a nested `<scr<script>ipt>` behind, a parser does not. The result
+ * is text, never rendered as HTML.
+ */
+export function htmlToText(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  for (const el of doc.querySelectorAll(NOT_TEXT)) el.remove();
+  for (const br of doc.querySelectorAll('br')) br.replaceWith('\n');
+  for (const el of doc.querySelectorAll(LINE_ENDS)) el.append('\n');
+  // A non-breaking space is a plain one in a text mail.
+  return (doc.body?.textContent ?? '')
+    .replace(/ /g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** Every line of `text` prefixed with `> `, the plain-text quote. */
+export function quoteLines(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => (line.startsWith('>') ? `>${line}` : `> ${line}`))
+    .join('\n');
+}
+
+/** The original's body as text. */
+function bodyText(original: MailMessage): string {
+  if (original.text !== null) return original.text;
+  if (original.html !== null) return htmlToText(original.html);
+  return original.fragment;
+}
+
+/**
+ * The original's body as HTML for a quote: ALWAYS rebuilt from its text, escaped - never the
+ * server's HTML. Zimbra's defanged HTML still carries `dfsrc` remote images and `cid:` references,
+ * and quoting it would send the original's trackers and markup on, under the account's name.
+ */
+function bodyHtml(original: MailMessage): string {
+  return textToHtml(bodyText(original));
+}
+
+function formatDate(ms: number): string {
+  return new Intl.DateTimeFormat(getLocale(), { dateStyle: 'long', timeStyle: 'short' }).format(
+    new Date(ms)
+  );
+}
+
+/** `subject` with `prefix`, unless it already carries one of `marked`. */
+function prefixed(subject: string, prefix: string, marked: RegExp): string {
+  return marked.test(subject) ? subject : `${prefix}${subject}`;
+}
+
+/** `addresses` without `exclude` (case-insensitive) and without duplicates. */
+function distinct(addresses: MailAddress[], exclude: Set<string>): MailAddress[] {
+  const out: MailAddress[] = [];
+  for (const address of addresses) {
+    const key = address.address.toLowerCase();
+    if (exclude.has(key)) continue;
+    exclude.add(key);
+    out.push(address);
+  }
+  return out;
+}
+
+/**
+ * A reply to `original` (`reply_all` also answers its other recipients), written by `self` (the
+ * signed-in account: its address and its aliases, never among the recipients). The reply goes to the
+ * original's `Reply-To` when it named one, otherwise its sender - and to its recipients when the
+ * account sent it (a reply from Sent).
+ */
+export function replyMessage(
+  original: MailMessage,
+  mode: 'reply' | 'reply_all',
+  self: Pick<MailAccount, 'address' | 'aliases'>
+): OutgoingMessage {
+  const mine = [self.address, ...self.aliases].map((a) => a.toLowerCase());
+  const fromSelf = !!original.from && mine.includes(original.from.address.toLowerCase());
+  const primary = fromSelf
+    ? original.to
+    : original.replyTo.length
+      ? original.replyTo
+      : original.from
+        ? [original.from]
+        : [];
+  const seen = new Set<string>(mine);
+  const to = distinct(primary, seen);
+  const cc = mode === 'reply_all' ? distinct([...original.to, ...original.cc], seen) : [];
+  const attribution = m.mail_quote_attribution({
+    date: formatDate(original.date),
+    sender: original.from ? formatAddress(original.from) : '',
+  });
+  return {
+    ...emptyMessage(),
+    to,
+    cc,
+    subject: prefixed(original.subject, REPLY_PREFIX, REPLIED),
+    text: `\n\n${attribution}\n${quoteLines(bodyText(original))}`,
+    html:
+      `<br><br><div>${escapeHtml(attribution)}</div>` +
+      `<blockquote type="cite">${bodyHtml(original)}</blockquote>`,
+    origin: { kind: 'reply', messageId: original.id, messageIdHeader: original.messageIdHeader },
+  };
+}
+
+/**
+ * A forward of `original`: no recipient yet, its header block and body below the reader's text, and
+ * its attachments carried by reference (`forwardedParts` - never downloaded and uploaded again).
+ */
+export function forwardMessage(original: MailMessage): OutgoingMessage {
+  const header: string[] = [
+    m.mail_forward_header(),
+    original.from ? m.mail_forward_from({ value: formatAddress(original.from) }) : null,
+    m.mail_forward_date({ value: formatDate(original.date) }),
+    m.mail_forward_subject({ value: original.subject }),
+    original.to.length
+      ? m.mail_forward_to({ value: original.to.map(formatAddress).join(', ') })
+      : null,
+  ].filter((line): line is NonNullable<typeof line> => line !== null);
+  return {
+    ...emptyMessage(),
+    subject: prefixed(original.subject, FORWARD_PREFIX, FORWARDED),
+    text: `\n\n${header.join('\n')}\n\n${bodyText(original)}`,
+    html:
+      `<br><br><div>${header.map(escapeHtml).join('<br>')}</div><br>` +
+      `<div>${bodyHtml(original)}</div>`,
+    // Inline images too: the quote is rebuilt from text, so an image the original showed inline
+    // travels as an attachment rather than being lost.
+    forwardedParts: original.attachments.map((a) => ({ messageId: a.messageId, part: a.part })),
+    origin: { kind: 'forward', messageId: original.id, messageIdHeader: original.messageIdHeader },
+  };
+}
