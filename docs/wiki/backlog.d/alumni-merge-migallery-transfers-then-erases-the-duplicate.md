@@ -1,8 +1,45 @@
 ## P2 - MiGallery: an Alumni duplicate's account is transferred to the real account, then erased
 
-target: 1.8.4
+target: 1.8.5
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
+_2026-11-29: moved to 1.8.5 - built in a draft pull request, not yet reviewed or merged._
+
+**BUILT, in draft** (2026-11-29): MiGallery [#487](https://github.com/emse-students/MiGallery/pull/487),
+branch `feat/alumni-merge-endpoint`, CI green, brought up to date with MiGallery's `main`.
+`src/lib/server/alumni-merge/merge.ts` (one transaction, the allowlist the schema walk checks),
+`endpoint.ts` (the answers), the homonym hint on "Utilisateurs & rôles" (`src/lib/admin-homonyms.ts`),
+the verifier vendored byte-identically; `tests/alumni-merge.test.ts` and `tests/admin-homonyms.test.ts`
+prove every case listed below (the face enrolment and its consent move together, nothing journalled
+for a moved link). A missing face key answers `503 { code: 'FACE_STORE_KEY_UNAVAILABLE' }`, retried.
+
+**After the adversarial review of 2026-11-29**, the duplicate's enrolment is erased, not moved
+(`target_kept`, still answered `transferred`), in two cases:
+
+- **The most recent expressed will wins** (the lead's decision of 2026-11-29; charter
+  [principle 1](../../principes.md): each datum kept can be erased at the
+  person's word). When the target holds a face consent WITHDRAWN at or after the duplicate's latest
+  `selfie` consent, the person said no on their real account after enrolling on the duplicate;
+  moving the enrolment would re-enrol them against it. Both edges fall on the privacy-safe side: a
+  tie goes to the withdrawal, and only a consent the person gave themselves (`selfie`) can outrank
+  their own withdrawal - an `admin` consent (an administrator linked the face) or a `legacy` one
+  (its date is the backfill's) never does. A withdrawal strictly OLDER than the duplicate's latest
+  selfie consent is overridden by it, and the enrolment moves.
+- **The target holds ANY face row**, the leftovers of a selection pass included
+  (`face_reference_selection`, `face_match_ledger`, `face_avatar_ledger`, `face_rematch_pending`),
+  which would otherwise collide with the moved rows and answer 500 on every retry.
+
+The grants the duplicate GAVE (on its own face photos) move only with its face, and are erased with
+it otherwise. Every erasure of face data, account deletion included, owes its crop directory in its
+transaction (`face_crop_erasures`), so a crash after the commit is finished by the next erasure
+pass. The tests: both consent orders, the tie, an `admin` and a `legacy` consent against a withdrawal, each leftover table, the grants, the crash path, an erase
+against an admin duplicate, and the route file itself.
+Owed: the review and the merge (the lead), the deploy, then the reading owed, by the lead, once it is deployed: the site's next `[ALUMNI_MERGE_SITE]` call from
+core-service turns its job from UNREADY to done (`outcome` on the admin page's site state), and the
+site's own log carries `[ALUMNI_MERGE]` with the job id and subject prefixes only. Until then Canari's
+jobs for it stay UNREADY (404), asked again daily, and nothing is lost.
+The 2026-11-26 duplicate holding a face enrolment is the first real transfer to read: afterwards the
+real account holds the enrolment and its consent, and the duplicate's row is gone.
 
 Code in the MiGallery repository; the entry lives here by the ecosystem convention. The design is
 D52-D54 in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183).
