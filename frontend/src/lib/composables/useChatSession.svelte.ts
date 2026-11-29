@@ -330,8 +330,11 @@ export function useChatSession() {
     // A gesture this tab handed over as a follower is adopted by the page the reload starts, the
     // leader now, rather than removed as a closed tab's (`tabCommitDelegation.ts`).
     carryTabCommitRequesterAcrossReload();
-    rememberSelectionForReload(log);
-    setTimeout(() => window.location.reload(), 50);
+    // The open conversation is read at the reload, not before: a pick made meanwhile is the one kept.
+    setTimeout(() => {
+      rememberSelectionForReload(log);
+      window.location.reload();
+    }, 50);
     return true;
   }
 
@@ -384,14 +387,20 @@ export function useChatSession() {
     // live session, so no socket to close and no copy to drop - and no reload, which would throw the
     // member out of the keypad or the recovery screen. It rejoins the election at its next login.
     if (cause === 'session-cannot-serve') return;
-    tabLeaderSessionCb?.log('[TAB] Leadership released - reloading as follower.');
-    if (tabLeaderSessionCb) rememberSelectionForReload(tabLeaderSessionCb.log);
+    const cb = tabLeaderSessionCb;
+    cb?.log('[TAB] Leadership released - reloading as follower.');
     // THE SOCKET GOES NOW, not with the reload: a lock released by a FREEZE (`tabLeader.ts`) reloads
     // only once the page is resumed, and the frames queued meanwhile must reach the new leader, never
     // this copy. The pause detaches the handlers, so nothing more is read or acknowledged here.
     if (isLoggedIn) pauseConnectionImpl(ctx);
     if (typeof window === 'undefined') return;
-    const reload = () => setTimeout(() => window.location.reload(), 50);
+    // THE OPEN CONVERSATION IS READ AT THE RELOAD, after the drain below, not when the lead went: the
+    // reader may pick another meanwhile, and the newest pick is the one the next load restores.
+    const reload = () =>
+      setTimeout(() => {
+        if (cb) rememberSelectionForReload(cb.log);
+        window.location.reload();
+      }, 50);
     // NOT WHILE A DRAIN STILL HOLDS ROWS IN ITS UI BUFFER (second review of #3321). A checkpoint that
     // landed before the lead left may hold a frame's ratchet advance and its seen mark while the
     // frame's row is only stored when the drain's window closes: reloading in between loses the

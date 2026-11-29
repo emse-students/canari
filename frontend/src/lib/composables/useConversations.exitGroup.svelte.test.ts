@@ -138,7 +138,7 @@ describe('exitGroupAndCleanup - nothing of the group is left queued for the serv
     it(`settles the group's outbox and forgets its owed read mark BEFORE the ${what}'s server step`, async () => {
       const convs = useConversations();
       convs.conversations.set(CONTACT, conversation());
-      convs.selectConversation(CONTACT);
+      convs.selectConversation(CONTACT, 'tap');
       recordDmReadMark('u1', GROUP_ID, 1234);
       recordDmReadMark('u1', 'another-group', 5678);
       const { ctx } = makeCtx();
@@ -162,7 +162,7 @@ describe('exitGroupAndCleanup - nothing of the group is left queued for the serv
     drainOutboxForExit.mockRejectedValue(new Error('no active outbox controller'));
     const convs = useConversations();
     convs.conversations.set(CONTACT, conversation());
-    convs.selectConversation(CONTACT);
+    convs.selectConversation(CONTACT, 'tap');
     const { ctx, log } = makeCtx();
 
     await convs.handleLeaveGroup(ctx);
@@ -185,7 +185,7 @@ describe('exitGroupAndCleanup - the departure is recorded before it is performed
   ) {
     const convs = useConversations();
     convs.conversations.set(CONTACT, conversation());
-    convs.selectConversation(CONTACT);
+    convs.selectConversation(CONTACT, 'tap');
     const { ctx, log } = makeCtx();
 
     const seen: { lifecycle: unknown; selected: string | null } = {
@@ -254,7 +254,7 @@ describe('exitGroupAndCleanup - the departure is recorded before it is performed
     isGroupActiveOnServer.mockResolvedValue(false);
     const convs = useConversations();
     convs.conversations.set(CONTACT, conversation());
-    convs.selectConversation(CONTACT);
+    convs.selectConversation(CONTACT, 'tap');
     const { ctx } = makeCtx();
 
     await convs.handleLeaveGroup(ctx);
@@ -283,7 +283,7 @@ describe('exitGroupAndCleanup - an exit the server never answered stays owed', (
   ) {
     const convs = useConversations();
     convs.conversations.set(CONTACT, conversation());
-    convs.selectConversation(CONTACT);
+    convs.selectConversation(CONTACT, 'tap');
     const storage = makeExitStorage();
     // Handed to the implementation rather than closed over: a closure over the caller's `const`
     // would sit in its TDZ and throw from inside the server action, which the exit would then
@@ -399,7 +399,7 @@ describe('handleDeleteSelfConversation', () => {
     showConfirm.mockResolvedValue(false);
     const convs = useConversations();
     convs.conversations.set('self', selfConversation());
-    convs.selectConversation('self');
+    convs.selectConversation('self', 'tap');
     const storage = makeExitStorage();
     const { ctx } = makeCtx(storage);
 
@@ -418,7 +418,7 @@ describe('handleDeleteSelfConversation', () => {
     showConfirm.mockResolvedValue(true);
     const convs = useConversations();
     convs.conversations.set('self', selfConversation());
-    convs.selectConversation('self');
+    convs.selectConversation('self', 'tap');
     const storage = makeExitStorage();
     const { ctx } = makeCtx(storage);
     let owedDuring: unknown[] = [];
@@ -441,7 +441,7 @@ describe('handleDeleteSelfConversation', () => {
   it('refuses an ordinary conversation, and asks nothing', async () => {
     const convs = useConversations();
     convs.conversations.set(CONTACT, conversation());
-    convs.selectConversation(CONTACT);
+    convs.selectConversation(CONTACT, 'tap');
     const { ctx } = makeCtx(makeExitStorage());
 
     await convs.handleDeleteSelfConversation(ctx);
