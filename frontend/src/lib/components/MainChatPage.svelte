@@ -93,7 +93,7 @@
   import { MediaService } from '$lib/media';
   import { signOutGeneration } from '$lib/stores/auth';
   import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
-  import { landPendingChatOpening } from '$lib/utils/chat/pendingChatOpening';
+  import { followPendingChatOpening } from '$lib/utils/chat/followPendingChatOpening.svelte';
   import type { SelectionCause } from '$lib/utils/chat/selectionCause';
   import { conversationRefusalMessage } from '$lib/utils/chat/conversationRefusalMessage';
   import { currentUserId } from '$lib/stores/userState.svelte';
@@ -1116,25 +1116,23 @@
 
   // ─── Apply what another page asked to open (a conversation, or the DM with a person) ────
   // A conversation as soon as its row is in the map, a person once the map is authoritative, never
-  // on a clock: `pendingChatOpening.ts`. Re-run on both facts - the map's size, and its settling.
-  $effect(() => {
-    if (!session.isLoggedIn) return;
-    void convs.conversations.size;
-    void convs.conversationSourcesSettled;
-    untrack(() => {
-      void landPendingChatOpening({
-        storage: sessionStorage,
-        userId: session.userId ?? '',
-        sourcesSettled: () => convs.conversationSourcesSettled,
-        hasConversation: (key) => convs.conversations.has(key),
-        selectionAbsent: () => convs.selectedContact === null,
-        selectConversation: handleSelectConversation,
-        startDirectConversation: (peerUserId) =>
-          convs.startNewConversation(peerUserId, convCtx(), { from: 'pending-open' }),
-        onRefused: (reason) => showToast(conversationRefusalMessage(reason)),
-        log,
-      });
-    });
+  // on a clock: `followPendingChatOpening.svelte.ts`.
+  followPendingChatOpening({
+    storage: sessionStorage,
+    isLoggedIn: () => session.isLoggedIn,
+    userId: () => session.userId ?? '',
+    conversations: convs.conversations,
+    sourcesSettled: () => convs.conversationSourcesSettled,
+    selectionAbsent: () => convs.selectedContact === null,
+    // A carried salon is selected as a salon, its row lit, like a notification landing on one.
+    selectConversation: (key, from) => {
+      if (isChannelConversationId(key)) channels.selectedChannelConversationId = key;
+      handleSelectConversation(key, from);
+    },
+    startDirectConversation: (peerUserId) =>
+      convs.startNewConversation(peerUserId, convCtx(), { from: 'pending-open' }),
+    onRefused: (reason) => showToast(conversationRefusalMessage(reason)),
+    log,
   });
 
   // ─── Reset selection when switching between /chat and /communities ─────────

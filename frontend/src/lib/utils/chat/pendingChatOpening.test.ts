@@ -25,6 +25,7 @@ import {
   type OpeningStorage,
 } from './pendingChatOpening';
 import { PENDING_CONTACT_KEY, requestConversationOpening } from './selectionAcrossReload';
+import { TAB_ID } from '../tabIdentity';
 import type { SelectionCause } from './selectionCause';
 
 const PEER = 'b3c1f0aa-0000-4000-8000-00000000beef';
@@ -270,6 +271,7 @@ describe('a DM ask that cannot be honoured is said, never lost silently', () => 
 describe('a conversation asked by key (mini panel, multi-tab reload)', () => {
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
   });
 
   it('the mini panel ask opens as soon as its row exists, as it is', async () => {
@@ -291,7 +293,7 @@ describe('a conversation asked by key (mini panel, multi-tab reload)', () => {
     const page = chatPage();
     page.storage.setItem(
       PENDING_CONTACT_KEY,
-      JSON.stringify({ kind: 'restore', key: 'g-existing-dm' })
+      JSON.stringify({ kind: 'restore', key: 'g-existing-dm', load: TAB_ID })
     );
 
     expect(await page.land()).toBeNull();
@@ -309,7 +311,7 @@ describe('a conversation asked by key (mini panel, multi-tab reload)', () => {
     page.preselect('g-landing-preview');
     page.storage.setItem(
       PENDING_CONTACT_KEY,
-      JSON.stringify({ kind: 'restore', key: 'g-existing-dm' })
+      JSON.stringify({ kind: 'restore', key: 'g-existing-dm', load: TAB_ID })
     );
 
     await page.land();

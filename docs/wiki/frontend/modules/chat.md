@@ -3713,42 +3713,66 @@ full history replay, the `[RESTORE] unread census` line, 17 s to 112 s on the le
 the reader had picked another conversation and started a reply; the carried selection then replaced
 it. Nothing said so: neither path logged a selection.
 
-**Now, three facts, no timer:**
+**Now, no timer:**
 
-- **A selection of the reader's own drops the carried value.** `selectConversation` /
-  `selectConversationWithCtx` call `dropCarriedConversation` the way they already end a notification
-  landing (`endLandingUnlessTarget`). Every entry point goes through them - a tap, a notification
-  click, a deep link, a share, a group created, a salon auto-selected - so none can be overtaken.
-  The landing that applies the carried value consumes it before selecting, so it never drops itself.
+- **A pick of the reader's own drops what was carried, and the DM ask with it.** `selectConversation`
+  / `selectConversationWithCtx` call `dropCarriedConversation` the way they already end a
+  notification landing (`endLandingUnlessTarget`). **A selection is not the only pick:** a
+  notification click, a deep link, a share, or a salon tapped before it can open is published as a
+  LANDING (`notifNav.navigate`) and selects only once its row and route exist. The first form left
+  the carried value alive meanwhile; it landed first (`selectionAbsent` was true), and its selection
+  ENDED the landing - the reader's tap lost, silently (review of #4224). So `notifNav.navigate` drops
+  the carried value too. The person asked from a profile (`canari_pending_direct_peer`) is dropped
+  by the same picks: it waits for the settled map, the same 17-112 s, and used to open the DM over
+  whatever the reader opened meanwhile. The landing that applies a carried value consumes it before
+  selecting, so it never drops itself.
 - **The carried value lands as soon as its row exists.** The restore seeds every row before the
   replay starts (`[RESTORE] N conversation row(s) seeded - history follows`), so `hasConversation` is
-  true seconds earlier; `MainChatPage` re-runs the landing on the map's size and on its settling.
-  It selects through `handleSelectConversation`, so the thread's history is asked as for a tap. A
-  notification landing already selected on the row's existence (`openNotificationTarget`) and used
-  the settled map only to ABANDON a target; the carried conversation now follows the same rule, and
-  only a PERSON (`canari_pending_direct_peer`) still waits for the settled map, since finding the DM
-  with a peer needs every row.
+  true seconds earlier; the chat page re-runs the landing on the map's size and on its settling
+  (`followPendingChatOpening.svelte.ts`, a real `$effect` its test drives). It selects through
+  `handleSelectConversation`, so the thread's history is asked as for a tap, and a salon's row is lit
+  as a notification landing lights it. A notification landing already selected on the row's
+  existence (`openNotificationTarget`) and used the settled map only to ABANDON a target; the carried
+  conversation now follows the same rule, and only a PERSON still waits for the settled map, since
+  finding the DM with a peer needs every row.
 - **The two writers are two typed kinds** (`CarriedConversationKind`), written by the writer and
   never inferred: `open` (the posts mini panel, `requestConversationOpening`) is an explicit ask,
   applied as it is; `restore` (the reload) only puts back the view the reader had, and is not applied
   when something is already selected (`selectionAbsent` - a landing preview, which selects without a
   selection call). A bare key - what `1.8.3` wrote just before a reload into a newer build - is said
-  and dropped rather than guessed at.
+  (at log level: that one reload is expected to meet it) and dropped rather than guessed at.
+- **One load, never later.** The value names the page load that may apply it (`load`, the page's
+  `TAB_ID`): an `open` the load that wrote it, a `restore` the load its reload starts - written
+  unclaimed and claimed at boot by `claimCarriedConversationForThisLoad` (`globalChatSingleton`,
+  evaluated once per load). Anything else is a previous load's - a restore never applied because the
+  reload landed on a page with no chat, an ask the reload cut - and is dropped with a line rather
+  than applied minutes later on the first visit to `/chat`. A reload with nothing open clears the key.
+- **A flow that awaits does not select over a pick made while it ran** (`selectionTurn.ts`). A
+  creation handed to the leader tab (`createThroughLeader` - a leader in its own reload answers
+  seconds later), a group, a DM, "Mes notes", a community and its first salon, a salon: each
+  captures a turn at its gesture, and every selection and every landing advances the counter; the
+  flow's closing selection is skipped (`[SELECT] ... not selected (from=...)`, debug) when it moved.
+  A counter, never a clock. The salon invitation used to borrow nothing and still "put back" the
+  selection of its start after every await - over the reader's newer pick; it is gone, the DM being
+  found `silent`.
 
 **The lines that would have proven it.** Every selection writes `[SELECT] <key> from=<cause>`, the
 cause a typed union every caller passes (`SelectionCause`: `tap`, `notif-click`, `deep-link`,
 `share`, `pending-open`, `reload-restore`, `group-create`, `channel-autoselect`); a landing carries
 its cause in `notifNav.from`. A web notification click says `[NOTIF] web notification for ... clicked`.
-A carried value dropped by a selection says `[SELECT] carried restore of ... dropped - ... selected
-first (from=tap)`. And in a browser tab every in-app log line carries the tab's short id
+A carried value dropped by a pick says `[SELECT] carried restore of ... dropped - ... selected
+first (from=tap)` (or `landing published first (from=notif-click)`, and `DM ask` for the person). And in a browser tab every in-app log line carries the tab's short id
 (`[tab ab12]`, `utils/tabIdentity.ts`, the same id the leader election names itself with): tabs share
 the log's IndexedDB, so a leader's and a follower's lines interleave in one export, and a reload is a
 new page, hence a new id. A Tauri WebView has no sibling tab and carries no tag.
 
 Pinned by `useConversations.carriedSelection.svelte.test.ts` (a tap before the replay ends wins; with
-no tap the carried selection lands when its row is seeded), `pendingChatOpening.test.ts` (the mini
-panel's ask still opens, over an older selection; a `restore` never replaces a selection this load
-made; a bare key is dropped) and `selectionAcrossReload.test.ts`. **Owed:** the owner's web multi-tab
+no tap the carried selection lands when its row is seeded; a landing published before its row exists
+survives; a pick drops the DM ask; a DM path that awaits selects nothing over a pick or a landing made
+meanwhile), `followPendingChatOpening.svelte.test.ts` (the page's effect lands on a seeded row,
+unsettled), `pendingChatOpening.test.ts` (the mini panel's ask still opens, over an older selection;
+a `restore` never replaces a selection this load made; a bare key is dropped) and
+`selectionAcrossReload.test.ts` (one load, never later). **Owed:** the owner's web multi-tab
 reading ([backlog](../../backlog.d/reading-owed-a-carried-selection-never-overrides-the-reader.md)).
 
 ### Being removed from a channel or a community

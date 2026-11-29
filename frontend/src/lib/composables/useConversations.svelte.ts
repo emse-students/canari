@@ -174,6 +174,11 @@ import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConvers
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import { dropCarriedConversation } from '$lib/utils/chat/selectionAcrossReload';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+import {
+  captureSelectionTurn,
+  noteSelectionTurn,
+  type SelectionTurn,
+} from '$lib/utils/chat/selectionTurn';
 
 /** Messages loaded per scroll-up DB page request. */
 const OLDER_MESSAGES_PAGE = 50;
@@ -2083,8 +2088,22 @@ export function useConversations() {
    */
   function beginSelection(name: string, from: SelectionCause) {
     console.log(`[SELECT] ${name.slice(0, 8)}... from=${from}`);
+    noteSelectionTurn();
     endLandingUnlessTarget(name);
-    dropCarriedConversation(name, from);
+    dropCarriedConversation({ key: name, from, how: 'selected' });
+  }
+
+  /**
+   * The selection that ENDS A FLOW WHICH AWAITED (a creation): made only if nothing was selected,
+   * and no landing published, since the flow's gesture captured `turn` (`selectionTurn.ts`).
+   */
+  function selectAfterAwait(
+    turn: SelectionTurn,
+    name: string,
+    ctx: ConversationContext,
+    from: SelectionCause
+  ) {
+    turn.select(name, from, () => selectConversationWithCtx(name, ctx, from));
   }
 
   /** Selects a conversation, naming why (`selectionCause.ts`). */
@@ -2564,9 +2583,11 @@ export function useConversations() {
     nameRaw: string,
     ctx: ConversationContext
   ): Promise<ConversationOutcome> {
+    const turn = captureSelectionTurn();
     // A FOLLOWER TAB HANDS THE CREATION TO THE LEADER, which alone may commit (`tabCommitDelegation`).
     if (getTabLeadership() === 'follower') {
       return createThroughLeader(
+        turn,
         () => delegateCommitToLeader({ kind: 'create-group', name: nameRaw }),
         ctx,
         'group-create'
@@ -2579,7 +2600,7 @@ export function useConversations() {
       deviceKeyB64: ctx.deviceKeyB64,
       historyBaseUrl: ctx.historyBaseUrl,
       conversations,
-      selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
+      selectConversation: (name) => selectAfterAwait(turn, name, ctx, 'group-create'),
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
     });
@@ -2606,8 +2627,10 @@ export function useConversations() {
       if (!silent) selectConversationWithCtx(held[0], ctx, 'tap');
       return { ok: true, key: held[0] };
     }
+    const turn = captureSelectionTurn();
     if (getTabLeadership() === 'follower') {
       return createThroughLeader(
+        turn,
         () => delegateCommitToLeader({ kind: 'create-self' }),
         ctx,
         silent ? null : 'tap'
@@ -2622,7 +2645,7 @@ export function useConversations() {
       conversations,
       selectConversation: silent
         ? (name) => ctx.log(`[SELF] ${name.slice(0, 8)}... ready, left unselected (background)`)
-        : (name) => selectConversationWithCtx(name, ctx, 'tap'),
+        : (name) => selectAfterAwait(turn, name, ctx, 'tap'),
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
     });
@@ -2631,7 +2654,9 @@ export function useConversations() {
   /**
    * A creation a FOLLOWER tab handed to the leader (`tabCommitDelegation.ts`): the leader created the
    * conversation in its own map and store, and this tab draws it from the store - which both tabs
-   * share - then selects it for `select`, its cause, unless that is null (a background creation).
+   * share - then selects it for `select`, its cause, unless that is null (a background creation) or
+   * the reader picked something else while the leader answered (`turn`, captured at the gesture: a
+   * leader in its own reload can take seconds).
    * A refusal of the hand-over is a creation refusal like any other, said by the modal
    * (`delegationCreationRefusal`).
    *
@@ -2641,6 +2666,7 @@ export function useConversations() {
    * outbox) nor decrypts a group it does not hold ({@link loadHistoryForConversation}).
    */
   async function createThroughLeader(
+    turn: SelectionTurn,
     delegate: () => Promise<
       | DelegatedOutcome<'create-group'>
       | DelegatedOutcome<'create-self'>
@@ -2658,7 +2684,7 @@ export function useConversations() {
     if (!outcome.ok || outcome.key === null) return outcome;
     await adoptConversationFromStore(outcome.key, ctx);
     if (select && conversations.has(outcome.key)) {
-      selectConversationWithCtx(outcome.key, ctx, select);
+      selectAfterAwait(turn, outcome.key, ctx, select);
     }
     return outcome;
   }
@@ -3003,8 +3029,10 @@ export function useConversations() {
     opts: StartConversationOptions
   ): Promise<ConversationOutcome> {
     const select = opts.silent ? null : opts.from;
+    const turn = captureSelectionTurn();
     if (getTabLeadership() === 'follower') {
       return createThroughLeader(
+        turn,
         () => delegateCommitToLeader({ kind: 'start-direct', contact: contactNameRaw }),
         ctx,
         select
@@ -3018,7 +3046,7 @@ export function useConversations() {
       historyBaseUrl: ctx.historyBaseUrl,
       conversations,
       selectConversation: (name) => {
-        if (select) selectConversationWithCtx(name, ctx, select);
+        if (select) selectAfterAwait(turn, name, ctx, select);
       },
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,

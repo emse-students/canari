@@ -106,6 +106,7 @@ import { forgetCommunityGraine } from '$lib/utils/graine/forget';
 import { admitInvitedMember } from '$lib/utils/graine/admitNewcomer';
 import { signDirectAdmission } from '$lib/utils/graine/admissionIssue';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+import { captureSelectionTurn } from '$lib/utils/chat/selectionTurn';
 
 /** One channel entry shown in the sidebar under its workspace. */
 export interface ChannelSidebarItem {
@@ -1877,6 +1878,8 @@ export function useChannelWorkspaces() {
   ): Promise<ChannelSidebarWorkspace> {
     const slug = slugifyWorkspace(nameRaw.trim());
     if (!slug) throw new Error('Invalid community name.');
+    // The first salon is opened only if the reader picked nothing while the community was created.
+    const turn = captureSelectionTurn();
 
     const workspace = await service.createWorkspace({ slug, name: nameRaw.trim() });
     const sidebarWorkspace = upsertWorkspaceFromDto(workspace);
@@ -1954,8 +1957,11 @@ export function useChannelWorkspaces() {
     // Auto-select the first channel (usually "general")
     const freshWorkspace = channelWorkspaces.find((w) => w.id === sidebarWorkspace.id);
     if (freshWorkspace && freshWorkspace.channels.length > 0) {
-      selectedChannelConversationId = freshWorkspace.channels[0].id;
-      ctx.selectConversation(freshWorkspace.channels[0].id, 'channel-autoselect');
+      const first = freshWorkspace.channels[0].id;
+      turn.select(first, 'channel-autoselect', () => {
+        selectedChannelConversationId = first;
+        ctx.selectConversation(first, 'channel-autoselect');
+      });
     }
     return freshWorkspace ?? sidebarWorkspace;
   }
@@ -1990,6 +1996,8 @@ export function useChannelWorkspaces() {
     // authority on what is refused (empty, too long, control characters).
     const normalizedChannelName = nameRaw.trim();
     if (!normalizedChannelName) return;
+    // The new salon is opened only if the reader picked nothing while it was created.
+    const turn = captureSelectionTurn();
 
     try {
       const createdChannel = await service.createChannel({
@@ -2027,8 +2035,6 @@ export function useChannelWorkspaces() {
         });
       }
 
-      selectedChannelConversationId = channelId;
-
       ctx.conversations.set(
         channelId,
         buildConversationRow({
@@ -2039,7 +2045,10 @@ export function useChannelWorkspaces() {
         })
       );
       await ctx.saveConversation(channelId);
-      ctx.selectConversation(channelId, 'group-create');
+      turn.select(channelId, 'group-create', () => {
+        selectedChannelConversationId = channelId;
+        ctx.selectConversation(channelId, 'group-create');
+      });
       ctx.log(`Channel created: ${channelId} (${visibility})`);
     } catch (error) {
       ctx.log(toUiActionError(m.channel_action_channel_create(), error));
@@ -2117,64 +2126,62 @@ export function useChannelWorkspaces() {
       }
 
       if (ctx.ensureMls && ctx.startDirectConversation) {
-        const previousSelection = ctx.getSelectedConversationId?.() ?? null;
-        try {
-          await ctx.startDirectConversation(memberId, { silent: true });
-          // The LIVE DM just opened, never a retired one with the same member: an invitation
-          // written into a deleted conversation reaches nobody.
-          const directConvo = findDirectConversationByPeer(ctx.conversations, memberId);
+        // NOTHING IS SELECTED, AND NOTHING IS PUT BACK: the DM is found or created `silent`, so the
+        // reader's selection is never borrowed. A put-back here re-selected, after every await of
+        // the invitation, the conversation open at its start - over one the reader picked meanwhile.
+        await ctx.startDirectConversation(memberId, { silent: true });
+        // The LIVE DM just opened, never a retired one with the same member: an invitation
+        // written into a deleted conversation reaches nobody.
+        const directConvo = findDirectConversationByPeer(ctx.conversations, memberId);
 
-          if (directConvo) {
-            const mlsService = await ctx.ensureMls();
+        if (directConvo) {
+          const mlsService = await ctx.ensureMls();
 
-            // Send a channel_invitation message, visible in the DM conversation
-            const inviterId = currentUserId();
-            if (inviterId) {
-              const getName = await resolveDisplayNames([memberId, inviterId]);
-              const invitationMsg = encodeAppMessage(
-                mkSystem(
-                  'channel_invitation',
-                  JSON.stringify({
+          // Send a channel_invitation message, visible in the DM conversation
+          const inviterId = currentUserId();
+          if (inviterId) {
+            const getName = await resolveDisplayNames([memberId, inviterId]);
+            const invitationMsg = encodeAppMessage(
+              mkSystem(
+                'channel_invitation',
+                JSON.stringify({
+                  channelId,
+                  channelName: channelDisplayName,
+                  workspaceName: workspaceDisplayName,
+                  workspaceImageMediaId,
+                  inviterId,
+                  inviterName: getName(inviterId),
+                  inviteeId: memberId,
+                  inviteeName: getName(memberId),
+                })
+              )
+            );
+            try {
+              // From whichever tab invites: a follower hands it to the leader (`frameFromAnyTab`).
+              await sendFrameFromThisTab(mlsService, directConvo[1].id, invitationMsg);
+              // MLS never hands a device back its own application message, so the inviter's
+              // copy of the card would never appear on THIS device. Insert it locally; their
+              // other devices build the same envelope from the incoming event.
+              await ctx.addMessageToChat?.(
+                'system',
+                serializeEnvelope(
+                  mkChannelInviteSentEnvelope(
                     channelId,
-                    channelName: channelDisplayName,
-                    workspaceName: workspaceDisplayName,
-                    workspaceImageMediaId,
-                    inviterId,
-                    inviterName: getName(inviterId),
-                    inviteeId: memberId,
-                    inviteeName: getName(memberId),
-                  })
-                )
+                    workspaceDisplayName || channelDisplayName,
+                    workspaceDisplayName,
+                    getName(memberId),
+                    workspaceImageMediaId
+                  )
+                ),
+                directConvo[0],
+                { isSystem: true, messageId: channelInviteMessageId(channelId, memberId) }
               );
-              try {
-                // From whichever tab invites: a follower hands it to the leader (`frameFromAnyTab`).
-                await sendFrameFromThisTab(mlsService, directConvo[1].id, invitationMsg);
-                // MLS never hands a device back its own application message, so the inviter's
-                // copy of the card would never appear on THIS device. Insert it locally; their
-                // other devices build the same envelope from the incoming event.
-                await ctx.addMessageToChat?.(
-                  'system',
-                  serializeEnvelope(
-                    mkChannelInviteSentEnvelope(
-                      channelId,
-                      workspaceDisplayName || channelDisplayName,
-                      workspaceDisplayName,
-                      getName(memberId),
-                      workspaceImageMediaId
-                    )
-                  ),
-                  directConvo[0],
-                  { isSystem: true, messageId: channelInviteMessageId(channelId, memberId) }
-                );
-              } catch (err) {
-                console.warn('[Channel Invite] Failed to send invitation message:', err);
-              }
+            } catch (err) {
+              console.warn('[Channel Invite] Failed to send invitation message:', err);
             }
-          } else {
-            throw new Error('Private MLS conversation not found after creation');
           }
-        } finally {
-          if (previousSelection) ctx.selectConversation(previousSelection, 'tap');
+        } else {
+          throw new Error('Private MLS conversation not found after creation');
         }
       }
 

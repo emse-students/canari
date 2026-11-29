@@ -1,7 +1,8 @@
 import type { ConversationOutcome, ConversationRefusal } from './groupCreation';
 import {
   PENDING_CONTACT_KEY,
-  parseCarriedConversation,
+  PENDING_DIRECT_PEER_KEY,
+  readCarriedConversation,
   type CarriedConversationKind,
 } from './selectionAcrossReload';
 import type { SelectionCause } from './selectionCause';
@@ -32,17 +33,13 @@ import type { SelectionCause } from './selectionCause';
  * - its row is missing and the map is not settled: nothing is consumed, the page re-runs on the map;
  * - its row is missing and the map is settled: this device does not hold it, said and dropped.
  * A PERSON (`direct`) still waits for the settled map: finding the DM with a peer needs every row.
+ *
+ * EITHER WAITS ONLY UNTIL THE READER PICKS: a selection or a published landing of their own drops
+ * both asks (`selectionAcrossReload.dropCarriedConversation`), so neither lands over a newer pick.
  */
 
-/**
- * The sessionStorage key a profile's "Message" button writes: `{ owner, peer }` as JSON.
- *
- * THE OWNER IS PART OF THE ASK. sessionStorage outlives a sign-out in the same tab, so a person
- * picked by account A and still pending when B signs in would otherwise start a DM between B and A's
- * pick. No sign-out hook clears tab storage, so the opening names who asked and is dropped, with a
- * warning, for anybody else.
- */
-export const PENDING_DIRECT_PEER_KEY = 'canari_pending_direct_peer';
+/** The person ask's key - declared beside the carried conversation, which a pick drops with it. */
+export { PENDING_DIRECT_PEER_KEY };
 
 /** What the chat page was asked to open. */
 export type PendingChatOpening =
@@ -82,16 +79,14 @@ function parseDirectAsk(raw: string | null): { owner: string; peer: string } | n
 /**
  * Reads, WITHOUT consuming, what the chat page was asked to open. A person wins over a
  * conversation: the person was asked by the reader's own tap on a profile, which is necessarily the
- * later of the two. A value no parser can read is removed at once (its parser said so): it can never
- * become readable.
+ * later of the two. A value no parser can read, or left by another page load, is removed at once
+ * (and said): it can never become this load's to apply.
  */
 export function peekPendingChatOpening(storage: OpeningStorage): PendingChatOpening | null {
   const rawDirect = storage.getItem(PENDING_DIRECT_PEER_KEY);
   const direct = rawDirect === null ? null : parseDirectAsk(rawDirect);
   if (rawDirect !== null && !direct) storage.removeItem(PENDING_DIRECT_PEER_KEY);
-  const rawCarried = storage.getItem(PENDING_CONTACT_KEY);
-  const carried = rawCarried === null ? null : parseCarriedConversation(rawCarried);
-  if (rawCarried !== null && !carried) storage.removeItem(PENDING_CONTACT_KEY);
+  const carried = readCarriedConversation(storage);
   if (direct) return { kind: 'direct', owner: direct.owner, peerUserId: direct.peer };
   if (carried) return { kind: 'conversation', carried: carried.kind, key: carried.key };
   return null;

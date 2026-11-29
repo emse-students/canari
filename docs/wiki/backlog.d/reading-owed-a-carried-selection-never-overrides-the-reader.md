@@ -18,3 +18,7 @@ exported in-app log holds, on the reloaded tab's `[tab ....]` lines, `[SELECT] B
 `[SELECT] A... from=reload-restore`. A second run without touching anything **passes when** A is
 open again within seconds of the reload, logged `[SELECT] A... from=reload-restore` before the
 `[RESTORE] unread census` line.
+A third run, a web notification for a conversation B arriving in the leading tab: click it in the
+first second after the reload, before the list is drawn. **Passes when** B opens and stays open, the
+log holding `[SELECT] carried restore of A... dropped - B... landing published first
+(from=notif-click)` and no `[SELECT] A... from=reload-restore`.
