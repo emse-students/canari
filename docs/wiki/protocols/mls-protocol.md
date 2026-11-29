@@ -2348,8 +2348,10 @@ back:
    unknown-outcome handling follow: no staged member is ever left untracked;
 4. each answer alone, in the batch's order, by the same code a lone commit runs
    (`resolveFirstRequest`, `finishAcceptedCommit`): merge, or clear and catch up, or resubmit, or keep
-   it unknown (indexed in `unresolvedGroups`, per group). The callers' promises settle after the hold
-   ends, as a lone commit's do.
+   it unknown (indexed in `unresolvedGroups`, per group). Every answer already in hand is resolved
+   BEFORE any seat-claim rebuild (below), so a rebuild never spends the shared budget a later
+   member's resubmission needed. The callers' promises settle after the hold ends, as a lone
+   commit's do.
 
 **A seat-claim rebuild stays inside the hold, as a lone commit's does.** A member answered
 `409 SEAT_CLAIM_OVERTAKEN` has its stage cleared and its attempt 2 staged at once, under the same
@@ -2366,9 +2368,23 @@ frames stay held back until the hold ends, because the hold, not the member, nam
 
 **What a frame of a batched group waits for, honestly.** The whole hold: up to 16 stages, the shared
 checkpoint, the parallel first requests with their `write` deadline (30 s), any member's
-resubmission (one at a time, each up to its deadline), and up to 16 merges and catch-ups. The bound
-is `COMMIT_LOCK_HOLD_BUDGET_MS` (90 s) - the same bound a lone commit's frames have, reached more
-often because sixteen members share it.
+resubmission (one at a time, each up to its deadline), and up to 16 merges and catch-ups.
+**`COMMIT_LOCK_HOLD_BUDGET_MS` (90 s) does NOT bound that** (review of #4269, P3): the budget only
+refuses to START a request to the gate that could not end inside it. Each merge, and each refused
+member's catch-up (`catchUpOnRefusedCommit`: a read of the commit log under its own `read`
+deadline, then a replay), runs after the last request, under the hold, ungated - one of each for a
+lone commit, up to sixteen for a batch. The catch-ups stay inside the hold deliberately: the refusal
+has just proved that group's epoch stale, and a hold released first would let a commit of that group
+queued behind it stage on the stale epoch, to be refused in its turn - a race that heals, which is a
+defect. In the common case (Adds accepted) the ungated work is sixteen local merges.
+
+**A group's commits are granted in the order they asked, whatever their kind.** A batch reads its
+members at its grant, so without a rule an Add that asked AFTER a lone Remove (or leaf refresh) of its
+group would be committed BEFORE it, merely because the batch it joined had asked for the mutex
+first. Every commit takes a stamp on ONE arrival order (`MlsPerGroupScheduler.stampArrival`, a
+counter), and `takeAtGrant` leaves for the next batch a group whose commit run alone asked earlier
+and still waits (`loneCommitWaitsBefore`); that next batch queues behind it. A lone commit that
+asked AFTER the Add keeps its place behind the batch.
 
 **The sixteen members share ONE hold budget, and on a degraded network that shows.** A member whose
 resubmission would start past the budget is kept UNKNOWN rather than resubmitted, and a member
@@ -2399,7 +2415,9 @@ nothing clears every stage and sends nothing; two Adds of one group in two holds
 at once; and, per member: a 409 rebuild staged again before the hold releases with no frame of its
 group between; no answer twice kept unknown and indexed while the others merge; a checkpoint that
 may have landed keeping every member unknown; a stage refusal alone; the shared budget running out
-mid-batch; another group's frame applied under the loan; the send barrier lowered per member; a
+mid-batch; every answer in hand resolved before a rebuild; a lone commit of the group that asked first
+never overtaken, and one that asked after kept behind; a stage with no record cleared, or indexed when
+its clear fails; another group's frame applied under the loan; the send barrier lowered per member; a
 refused loan read as each member's "no answer"; a restart from the shared checkpoint settling both
 kinds). **The reading that closes it** is the entry's: the same restore on dev, both sides logged.
 
