@@ -4029,7 +4029,7 @@
   "minesweeper_tutorial_far_cell": "Case suggérée, hors du motif",
   "minesweeper_tutorial_unknown_cell": "Chiffre caché : seul le motif compte",
   "minesweeper_tutorial_legend_mine": "Mine sûre",
-  "minesweeper_tutorial_legend_group": "Groupe de mines",
+  "minesweeper_tutorial_legend_group": "Groupe de cases",
   "minesweeper_tutorial_legend_safe": "Case sûre",
   "minesweeper_tutorial_lesson_reveal_title": "Révéler une case",
   "minesweeper_tutorial_lesson_reveal_body": "Le but : ouvrir toutes les cases qui ne cachent pas de mine. Creuse une case pour la révéler, avec le geste indiqué sous la grille. Un chiffre indique combien de mines touchent la case, en diagonale aussi ; une case à 0 ouvre ses voisines toute seule. Creuse la case entourée en vert : elle est sûre.",

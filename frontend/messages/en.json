@@ -3997,7 +3997,7 @@
   "minesweeper_tutorial_far_cell": "A cell the picture only suggests, outside the pattern",
   "minesweeper_tutorial_unknown_cell": "Hidden number: only the pattern counts",
   "minesweeper_tutorial_legend_mine": "Certain mine",
-  "minesweeper_tutorial_legend_group": "Mine group",
+  "minesweeper_tutorial_legend_group": "Group of cells",
   "minesweeper_tutorial_legend_safe": "Safe cell",
   "minesweeper_tutorial_lesson_reveal_title": "Revealing a cell",
   "minesweeper_tutorial_lesson_reveal_body": "The goal: open every cell that does not hide a mine. Dig a cell to reveal it, with the gesture shown under the grid. A number tells how many mines touch the cell, diagonals included; a 0 opens its neighbours by itself. Dig the cell outlined in green: it is safe.",

@@ -338,7 +338,7 @@
          bring it out to the page's gutter (`PageContainer`: 1rem, 2rem from `md`). It ends the column, so no spacer is
          needed: the page's own bottom padding follows it. -->
     <div
-      class="sticky bottom-0 z-10 -mx-4 mt-auto -mb-(--page-column-top) flex h-40 items-center justify-around gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 pb-2 md:-mx-8"
+      class="sticky bottom-0 z-10 -mx-4 mt-auto -mb-(--page-column-top) flex min-h-36 items-center justify-around gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 py-3 md:-mx-8"
       data-testid="tutorial-bottom-bar"
     >
       <Button
@@ -355,7 +355,7 @@
         onclick={nextHint}
         aria-label={hintLabel}
         data-testid="tutorial-lamp"
-        class="flex flex-col items-center gap-1.5"
+        class="flex w-28 flex-col items-center gap-1.5"
       >
         <span
           class="lamp-button rounded-full"
@@ -364,7 +364,7 @@
         >
           <MinerLamp lit={hintStep !== null} size={58} />
         </span>
-        <span class="text-accent-text text-sm font-bold">{hintLabel}</span>
+        <span class="text-accent-text text-sm font-bold whitespace-nowrap">{hintLabel}</span>
         <span class="flex gap-1.5" aria-hidden="true">
           {#each stepDots as i (i)}
             <span

@@ -134,7 +134,7 @@ describe('a lesson screen', () => {
   it('explains the three colours under the grid, always', () => {
     open('flag');
     expect(testId('tutorial-legend')?.textContent).toContain('Mine sûre');
-    expect(testId('tutorial-legend')?.textContent).toContain('Groupe de mines');
+    expect(testId('tutorial-legend')?.textContent).toContain('Groupe de cases');
     expect(testId('tutorial-legend')?.textContent).toContain('Case sûre');
     // One row: it never wraps (short labels, no `flex-wrap`).
     expect(testId('tutorial-legend')!.className).not.toContain('flex-wrap');
@@ -223,6 +223,12 @@ describe('the bottom bar and the tab bar', () => {
     expect(cls).not.toContain('bottom-(--bottom-nav-reserve)');
     // No literal rem/px bottom offset competes with the measure.
     expect(cls).not.toContain('bottom-[');
+    // CONTENT-SIZED (review of #4222): a min-height, never a fixed height, so a larger OS font grows the bar instead of
+    // overflowing it; the lamp column has a fixed width so the two labels never move the other controls (measured at
+    // 360 x 640: 151 px at the goal and at a hint, against 160 px fixed before).
+    expect(cls).toContain('min-h-36');
+    expect(cls).not.toMatch(/(^|\s)h-40(\s|$)/);
+    expect(testId('tutorial-lamp')!.className).toContain('w-28');
     // Its three controls are all inside the bar, so none can sit under the tab bar.
     const bar = testId('tutorial-bottom-bar')!;
     expect(bar.contains(testId('tutorial-lamp'))).toBe(true);
