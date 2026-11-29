@@ -49,6 +49,9 @@
  * `visibilitychange` nor `pagehide`. The report is ONE line naming the last line that reached
  * disk, which bounds when the session died.
  *
+ * A BROWSER TAB TAGS ITS LINES (`[tab ab12]`, {@link tabLogTag}): tabs share this database, so a
+ * leader's and a follower's lines interleave in one export and must say whose they are.
+ *
  * IT NEVER LOGS THROUGH THE CONSOLE FROM INSIDE A CAPTURE (that would recurse); its own failures
  * are written as lines of the log itself and printed through the console outside the capture.
  */
@@ -56,6 +59,7 @@ import { isAppInForeground, onAppScreenChange } from './appForeground';
 import { isMobileTauriRuntime } from './appVersion';
 import { renderLogPayload } from './Log';
 import { redactLogLine, type RedactedLine } from './appLogRedact';
+import { tabLogTag } from './tabIdentity';
 import { yieldToMainThread } from './scheduling/yieldToMainThread';
 
 /** The console methods that enter the log. `debug` is deliberately absent (see the module doc). */
@@ -194,7 +198,7 @@ export function captureConsoleLine(level: CapturedLevel, args: readonly unknown[
     const { line, redactions } = redactLogLine(renderArgs(args));
     redactedValues += redactions;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once, never stored
-    push(`${stamp(new Date())} ${LEVEL_LETTER[level]} ${line}`);
+    push(`${stamp(new Date())} ${LEVEL_LETTER[level]} ${tabLogTag()}${line}`);
     if (level === 'error') requestEventFlush();
   } catch {
     droppedLines++;

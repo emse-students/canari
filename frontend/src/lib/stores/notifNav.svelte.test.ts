@@ -14,27 +14,27 @@ describe('notifNav.enRoute', () => {
   });
 
   it('is true once a target is published and its route not reached', () => {
-    notifNav.navigate('g1');
+    notifNav.navigate('g1', 'tap');
     expect(notifNav.enRoute).toBe(true);
   });
 
   it('turns false on arrival although the target stays pending (wide screen, success)', () => {
-    notifNav.navigate('g1');
+    notifNav.navigate('g1', 'tap');
     notifNav.markArrived();
     expect(notifNav.pending).toBe('g1');
     expect(notifNav.enRoute).toBe(false);
   });
 
   it('turns false when the landing is abandoned before arriving', () => {
-    notifNav.navigate('g1');
+    notifNav.navigate('g1', 'tap');
     notifNav.clear();
     expect(notifNav.enRoute).toBe(false);
   });
 
   it('is true again for a NEW tap after an earlier landing arrived, same target included', () => {
-    notifNav.navigate('g1');
+    notifNav.navigate('g1', 'tap');
     notifNav.markArrived();
-    notifNav.navigate('g1');
+    notifNav.navigate('g1', 'tap');
     expect(notifNav.enRoute).toBe(true);
   });
 });

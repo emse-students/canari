@@ -39,6 +39,7 @@
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
   import { requestDirectConversationWith } from '$lib/utils/chat/pendingChatOpening';
+  import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
   import ProfileHeader from '$lib/components/profile/ProfileHeader.svelte';
   import ProfileOverflowMenu from '$lib/components/profile/ProfileOverflowMenu.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -277,6 +278,8 @@
       return;
     }
     Log.d('PROFILE', '"Message": asking the chat page for the DM with this person');
+    // The reader's gesture first: anything older that could still open on its own gives way.
+    noteReaderGesture({ label: 'a DM', from: 'pending-open', releaseLanding: true });
     requestDirectConversationWith(owner, profile.id, sessionStorage);
     goto(resolve('/chat'));
   }
