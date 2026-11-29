@@ -31,6 +31,11 @@ vi.mock('./appForeground', () => ({
 const shell = vi.hoisted(() => ({ mobile: false }));
 vi.mock('./appVersion', () => ({ isMobileTauriRuntime: () => shell.mobile }));
 
+// The tab tag, driven by hand: '' (a Tauri WebView) unless a case names a browser tab. The ring's
+// arithmetic below is written for untagged lines.
+const tab = vi.hoisted(() => ({ tag: '' }));
+vi.mock('./tabIdentity', () => ({ tabLogTag: () => tab.tag }));
+
 const ON_SCREEN_KEY = 'canari_applog_on_screen';
 
 type AppLog = typeof import('./appLog');
@@ -621,5 +626,19 @@ describe('an unclean end is reported at the next boot', () => {
     appLog.installAppLogFlushTriggers();
     await appLog.flushAppLog();
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('a browser tab', () => {
+  it('tags every line with its id, since tabs share the log and their lines interleave', async () => {
+    tab.tag = '[tab ab12] ';
+    try {
+      appLog.captureConsoleLine('log', ['[TAB] Leader promoted']);
+      await appLog.flushAppLog();
+      const text = (await records()).map((r) => r.text).join('\n');
+      expect(text).toMatch(/ L \[tab ab12\] \[TAB\] Leader promoted/);
+    } finally {
+      tab.tag = '';
+    }
   });
 });

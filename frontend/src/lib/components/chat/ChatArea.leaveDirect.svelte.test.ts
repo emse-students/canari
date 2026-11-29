@@ -71,7 +71,7 @@ describe('ChatArea after leaving a DM', () => {
     const convs = useConversations();
     convs.conversations.set(DM, row(DM, 'direct', [message('d1', 1)]));
     convs.conversations.set(GROUP, row(GROUP, 'group', []));
-    convs.selectConversation(DM);
+    convs.selectConversation(DM, 'tap');
 
     const target = document.createElement('div');
     document.body.appendChild(target);
@@ -92,7 +92,7 @@ describe('ChatArea after leaving a DM', () => {
       flushSync();
       expect(target.querySelectorAll(ROW)).toHaveLength(1);
 
-      convs.selectConversation(GROUP);
+      convs.selectConversation(GROUP, 'tap');
       flushSync();
       expect(target.querySelectorAll(ROW)).toHaveLength(0);
 

@@ -28,7 +28,7 @@ function handler(anchor: string, start: string, end: string): string {
 describe('the web notification click', () => {
   it('publishes the conversation and never navigates itself', () => {
     const body = handler('canari-${idKey', 'n.onclick = () =>', 'n.close();');
-    expect(body).toContain('notifNav.navigate(conversationId)');
+    expect(body).toContain("notifNav.navigate(conversationId, 'notif-click')");
     expect(body).not.toMatch(/\bgoto\(/);
   });
 });
@@ -36,7 +36,7 @@ describe('the web notification click', () => {
 describe('the incoming-call tap', () => {
   it('publishes the call conversation and never navigates itself', () => {
     const body = handler('notif_call_body_unknown', 'const onTap = () =>', '};');
-    expect(body).toContain('notifNav.navigate(groupId)');
+    expect(body).toContain("notifNav.navigate(groupId, 'notif-click')");
     expect(body).not.toMatch(/\bgoto\(/);
   });
 });

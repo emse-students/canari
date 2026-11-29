@@ -16,7 +16,10 @@ import { useChannelWorkspaces } from '$lib/composables/useChannelWorkspaces.svel
 import { useNotifications } from '$lib/composables/useNotifications.svelte';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { appendLog } from '$lib/utils/sessionLog';
-import { setSelectionProvider } from '$lib/utils/chat/selectionAcrossReload';
+import {
+  claimCarriedConversationForThisLoad,
+  setSelectionProvider,
+} from '$lib/utils/chat/selectionAcrossReload';
 
 // ── Singleton composable instances ───────────────────────────────────────────
 // Called once at module level - the $state / $derived variables inside live
@@ -27,7 +30,9 @@ export const globalMessaging = useMessaging();
 export const globalChannels = useChannelWorkspaces();
 export const globalNotifs = useNotifications();
 
-// A leadership reload keeps the open conversation (selectionAcrossReload.ts).
+// A leadership reload keeps the open conversation (selectionAcrossReload.ts), for the next load
+// only: this module is evaluated once per load, before any chat page reads the carried value.
+claimCarriedConversationForThisLoad();
 setSelectionProvider(
   () => globalChannels.selectedChannelConversationId || globalConvs.selectedContact || ''
 );

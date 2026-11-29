@@ -167,6 +167,7 @@ import { buildConversationRow } from '$lib/utils/chat/conversations';
 import { setMlsReady } from '$lib/composables/session/mlsReadiness';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
 function makeContext(overrides: Partial<ChannelWorkspaceContext> = {}): ChannelWorkspaceContext {
   return {
@@ -2550,4 +2551,69 @@ describe('useChannelWorkspaces - a field heard while a listing is in flight', ()
     await loading;
     expect(api.channelWorkspaces[0].viewerCanManage).toBe(false);
   });
+});
+
+/**
+ * A CREATION SELECTS WHAT IT MADE ONLY IF THE READER MADE NO NEWER GESTURE WHILE IT RAN
+ * (`selectionTurn.ts`, review of #4224): a community's first salon, a new salon. Either awaits the
+ * server first; a tap meanwhile is the reader's newer choice and keeps the screen.
+ */
+describe('useChannelWorkspaces - a creation yields to a gesture made while it ran', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ensureCommunityDistributionGroup.mockResolvedValue(true);
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+  });
+
+  /** A server answer held until `release`. */
+  function held<T>(mock: ReturnType<typeof vi.fn>, value: T) {
+    let release: () => void = () => {};
+    mock.mockImplementation(() => new Promise<T>((r) => (release = () => r(value))));
+    return () => release();
+  }
+
+  for (const tapped of [false, true]) {
+    it(`a new community ${tapped ? 'does not open' : 'opens'} its first salon${tapped ? ' over a tap made meanwhile' : ''}`, async () => {
+      const release = held(createWorkspace, makeWorkspaceDto('ws-new', 'Nouvelle', 'nouvelle'));
+      listChannels.mockResolvedValue([makeChannelDto('chan-general', 'general')]);
+      const ctx = makeContext({ ensureMls: vi.fn().mockResolvedValue({}) } as never);
+      const api = useChannelWorkspaces();
+
+      const done = api.createNewCommunity('Nouvelle', ctx);
+      if (tapped) noteReaderGesture({ label: 'g-tapped...', from: 'tap' });
+      release();
+      await done;
+
+      if (tapped) {
+        expect(ctx.selectConversation).not.toHaveBeenCalled();
+        expect(api.selectedChannelConversationId).not.toBe('channel_chan-general');
+      } else {
+        expect(ctx.selectConversation).toHaveBeenCalledWith(
+          'channel_chan-general',
+          'channel-autoselect'
+        );
+      }
+    });
+
+    it(`a new salon ${tapped ? 'is not opened over a tap made meanwhile' : 'is opened'}`, async () => {
+      listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws1', 'Promo', 'promo')]);
+      listChannels.mockResolvedValue([makeChannelDto('c1', 'one')]);
+      const api = useChannelWorkspaces();
+      const ctx = makeContext();
+      await api.loadChannelWorkspacesFromBackend(ctx);
+      const release = held(createChannel, { id: 'c4', name: 'quatre' });
+
+      const done = api.createNewChannel('ws1', 'quatre', ctx);
+      if (tapped) noteReaderGesture({ label: 'g-tapped...', from: 'tap' });
+      release();
+      await done;
+
+      if (tapped) {
+        expect(ctx.selectConversation).not.toHaveBeenCalled();
+      } else {
+        expect(ctx.selectConversation).toHaveBeenCalledWith('channel_c4', 'group-create');
+        expect(api.selectedChannelConversationId).toBe('channel_c4');
+      }
+    });
+  }
 });
