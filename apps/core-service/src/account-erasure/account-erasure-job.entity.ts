@@ -59,7 +59,7 @@ export class AccountErasureJob {
 
   /**
    * The account this subject's owed Le Cercle top-ups follow (an Alumni merge's target, D52), on the
-   * SOCIAL job only; null otherwise, and cleared when that account is itself erased (migration 035).
+   * SOCIAL job only; null otherwise, and cleared when that account is itself erased (migration 034).
    */
   @Column({ type: 'varchar', length: 255, nullable: true })
   successorId!: string | null;

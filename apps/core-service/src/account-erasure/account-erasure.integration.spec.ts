@@ -62,6 +62,11 @@ const SUCCESSION = {
     target: 'succ-target-before',
     mc: '4b4b4b4b-0000-4000-8000-00000000e1a5',
   },
+  mismatch: {
+    dup: 'succ-dup-mismatch',
+    target: 'succ-target-mismatch',
+    mc: '4d4d4d4d-0000-4000-8000-00000000e1a5',
+  },
   after: {
     dup: 'succ-dup-after',
     target: 'succ-target-after',
@@ -103,7 +108,7 @@ maybe('account erasure queue against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
-    for (const file of ['012_account_erasure_jobs.sql', '035_account_erasure_successor.sql']) {
+    for (const file of ['012_account_erasure_jobs.sql', '034_account_erasure_successor.sql']) {
       await ds.query(readFileSync(join(__dirname, '..', 'migrations', file), 'utf8'));
     }
     // `alumni_merges` is not in CORE_TABLES' copy: its migrations build it here.
@@ -688,10 +693,13 @@ maybe('account erasure queue against PostgreSQL', () => {
   /**
    * THE SUCCESSOR OF A MERGED DUPLICATE (D52) against PostgreSQL: written on the social job while the
    * merge's target is live, never written once the target's erasure committed first, and cleared by
-   * a target's erasure that commits after - so no owed top-up is ever moved onto an erased person.
+   * a target's erasure that commits after (a social call already in flight is the 1.8.5 entry's).
    */
   describe("an Alumni duplicate's successor", () => {
-    async function mergedPair(c: { dup: string; target: string; mc: string }): Promise<string> {
+    async function mergedPair(
+      c: { dup: string; target: string; mc: string },
+      subject = c.target
+    ): Promise<string> {
       axios.delete = jest.fn(async () => ({ data: { ok: true } }));
       await ds.query(
         `INSERT INTO users (id, "displayName", "miconnectUuid") VALUES ($1, 'T', $2)`,
@@ -701,9 +709,9 @@ maybe('account erasure queue against PostgreSQL', () => {
         `INSERT INTO alumni_merges
            ("actorId", "duplicateUuid", "duplicateUsername", "targetUuid", "targetUserId", held,
             "duplicateSubject", "targetSubject", "markedAt", "completedAt")
-         VALUES ('admin', gen_random_uuid(), 'alumni-88', $1, $2, '{}'::jsonb, $3, $2, now(), now())
+         VALUES ('admin', gen_random_uuid(), 'alumni-88', $1, $2, '{}'::jsonb, $3, $4, now(), now())
          RETURNING id`,
-        [c.mc, c.target, c.dup]
+        [c.mc, c.target, c.dup, subject]
       );
       return merge.id;
     }
@@ -745,6 +753,18 @@ maybe('account erasure queue against PostgreSQL', () => {
       const c = SUCCESSION.after;
       const mergeId = await mergedPair(c);
       await service().requestErasure(c.dup, { userId: c.target, mergeId });
+      await service().requestErasure(c.target);
+      expect(
+        (await successorsOf(c.dup)).every((j: { successorId: string | null }) => !j.successorId)
+      ).toBe(true);
+    }, 60_000);
+    it('a target whose Canari id is NOT its subject (D54 broken): its erasure still clears it', async () => {
+      const c = SUCCESSION.mismatch;
+      const mergeId = await mergedPair(c, 'succ-subject-mismatch');
+      await service().requestErasure(c.dup, { userId: 'succ-subject-mismatch', mergeId });
+      expect(
+        (await successorsOf(c.dup)).some((j: { successorId: string | null }) => j.successorId)
+      ).toBe(true);
       await service().requestErasure(c.target);
       expect(
         (await successorsOf(c.dup)).every((j: { successorId: string | null }) => !j.successorId)

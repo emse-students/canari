@@ -82,15 +82,23 @@ refusal looks it up; a completed row carries `sha256:<digest>` and its timestamp
 profile, at any point. One pending row per (subject, service) - a partial unique index - so a replayed
 `DELETE /users/me` adds nothing, while a returning person who deletes a second account gets new rows.
 
-**A merged Alumni duplicate names a successor (D52, migration 035).** `requestErasure(subject,
+**A merged Alumni duplicate names a successor (D52, migration 034).** `requestErasure(subject,
 { userId, mergeId })`, called only by `AlumniMergeService.complete` for a merge proven at MiConnect,
 writes the target's subject into the SOCIAL job's `successorId`, read under a share lock on the merge
 row so that it is written only while the target is live. The worker sends it as
 `DELETE /internal/users/:id?successor=<id>`, and social-service re-points the duplicate's Le Cercle
 top-ups not yet `delivered` to it in the same transaction that anonymises the rest
-(`MOVE_OWED_CERCLE_DELIVERIES_SQL`), so a paid top-up is never left owed to `[deleted]`. The
-successor's own erasure clears every `successorId` naming it (`account_erasure_successor`), under the
-merge-row lock: nothing is ever moved onto an erased person
+(`MOVE_OWED_CERCLE_DELIVERIES_SQL`), so a paid top-up is not left owed to `[deleted]`. Social
+ECHOES the successor it applied (`{ successor, webhookDeliveriesMoved }`), and the worker FAILS a job
+that sent one and reads none back (`SUCCESSOR_NOT_APPLIED`, permanent, at error): the parameter's
+name is written in both services, and a drift would otherwise be a 200 that anonymised the money.
+The successor's own erasure clears every `successorId` naming it, matched on its Canari id and on the
+subject its merge rows captured (`account_erasure_successor`), under the merge-row lock: a successor
+read after that erasure committed is never written. **Not covered:** a duplicate's social call
+already IN FLIGHT with `?successor=` when the successor's erasure commits moves the rows onto the
+erased id, possibly after that erasure's social pass ran; and a restore replay
+([below](#a-restore-replays-the-erasures)) re-erases WITHOUT the successor, since the journal export
+carries none - both are in [the 1.8.5 entry](backlog.d/erasure-strands-owed-cercle-top-ups.md)
 ([profiles-and-access](profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
 
 **What would make it wrong is reported.** Every failed attempt is a `warn` naming the service, the

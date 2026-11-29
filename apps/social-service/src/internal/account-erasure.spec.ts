@@ -471,7 +471,11 @@ describe('InternalController.deleteUserData', () => {
 
   it('runs every statement and the reaction removal inside one transaction', async () => {
     const { controller, queries, postRepo } = make();
-    await expect(controller.deleteUserData('erased', SECRET)).resolves.toEqual({ ok: true });
+    await expect(controller.deleteUserData('erased', SECRET)).resolves.toEqual({
+      ok: true,
+      successor: null,
+      webhookDeliveriesMoved: 0,
+    });
 
     expect(postRepo.manager.transaction).toHaveBeenCalledTimes(1);
     for (const s of ERASURE_STATEMENTS) expect(queries).toContain(s.sql);

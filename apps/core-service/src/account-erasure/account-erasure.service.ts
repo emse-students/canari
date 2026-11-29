@@ -13,6 +13,7 @@ import {
   classifyFailure,
   describeFailure,
   ERASURE_SUCCESSOR_PARAM,
+  SUCCESSOR_NOT_APPLIED,
   replayCandidates,
   retryDelayMs,
   subjectDigest,
@@ -131,8 +132,10 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
    * follows the target, with no window. It is written only while the merge's target is LIVE, read
    * under a share lock on the merge row in THIS transaction: the target's own erasure takes that
    * row for update first (`alumni_merges_lock`) and clears every successor naming it
-   * (`account_erasure_successor`), so the two orders are both safe - the target erased first: no
-   * successor written; after: the successor cleared before anything is moved onto an erased person.
+   * (`account_erasure_successor`): the target erased first, no successor is written; after, it is
+   * cleared from every job not yet sent. NOT covered: a social call already in flight with the
+   * successor when the target's erasure commits, and a restore replay, which carries none
+   * (docs/wiki/backlog.d/erasure-strands-owed-cercle-top-ups.md).
    */
   async requestErasure(subjectId: string, successor?: ErasureSuccessor): Promise<void> {
     const who = subjectId.slice(0, 8);
@@ -406,6 +409,20 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
       headers: { 'x-internal-secret': this.internalSecret },
       timeout: CALL_TIMEOUT_MS,
     });
+    // A successor sent must come back as APPLIED: a drift of the parameter's name between the two
+    // services would otherwise be a 200 that anonymised the money instead of moving it.
+    if (
+      job.successorId &&
+      (res.data as { successor?: unknown } | null)?.successor !== job.successorId
+    ) {
+      this.logger.error(
+        `[ERASURE] user=${job.subjectId.slice(0, 8)} service=${job.service}: the successor sent was ` +
+          'not applied - the owed Le Cercle top-ups were anonymised, not moved (D52)'
+      );
+      throw Object.assign(new Error('the successor sent was not applied'), {
+        code: SUCCESSOR_NOT_APPLIED,
+      });
+    }
     return JSON.stringify(res.data ?? null).slice(0, 200);
   }
 

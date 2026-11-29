@@ -11,7 +11,7 @@ duplicate paid that had not reached Le Cercle was re-sent by `sendCercleWebhook`
 id no Le Cercle sign-in ever claims. The member paid, and no balance shows it.
 
 **Built.** `AlumniMergeService.complete` (core-service) names the target's subject as the
-SUCCESSOR of the duplicate's erasure (`account_erasure_jobs.successorId`, migration 035, written
+SUCCESSOR of the duplicate's erasure (`account_erasure_jobs.successorId`, migration 034, written
 only while the target is live and cleared by the target's own erasure); social-service's erasure
 re-points every delivery not `delivered` to it in the same transaction that anonymises the rest. A
 target subject unknown to the row, the push and MiConnect erases nothing and leaves the row open; one

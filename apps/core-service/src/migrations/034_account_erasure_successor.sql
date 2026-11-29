@@ -1,4 +1,4 @@
--- Migration 035: the account an erased Alumni duplicate's owed Le Cercle top-ups follow (D52).
+-- Migration 034: the account an erased Alumni duplicate's owed Le Cercle top-ups follow (D52).
 --
 -- When an Alumni merge completes, the duplicate's Canari account is erased, and social-service's
 -- erasure anonymises `webhook_deliveries.userId`: a top-up the duplicate paid that had not yet

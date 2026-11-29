@@ -181,7 +181,9 @@ describe('AccountErasureService', () => {
 
     it('carries it to social as a query parameter, and only when the job holds one', async () => {
       const { service } = make([[job({ successorId: 'sub-target' })], [job({ id: 'job-2' })]]);
-      axios.delete.mockResolvedValue({ data: { ok: true } });
+      axios.delete.mockImplementation(async (url: string) => ({
+        data: { ok: true, successor: url.includes('?successor=') ? 'sub-target' : null },
+      }));
       await service.drain();
       expect(axios.delete.mock.calls.map(([url]) => String(url).split('/api/')[1])).toEqual([
         'internal/users/subject-1?successor=sub-target',
@@ -189,11 +191,25 @@ describe('AccountErasureService', () => {
       ]);
     });
 
+    it('FAILS the job, permanent and at error, when social does not echo the successor it was sent', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const { service, queries } = make([[job({ successorId: 'sub-target' })]]);
+      // A social that predates the parameter, or reads it under another name: a 200 all the same.
+      axios.delete.mockResolvedValue({ data: { ok: true } });
+      await service.drain();
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('the successor sent was not applied')
+      );
+      const failed = queries.find(([sql]) => sql.includes('"lastFailureKind"'));
+      expect(failed?.[1]).toEqual(expect.arrayContaining(['SUCCESSOR_NOT_APPLIED', 'permanent']));
+      expect(queries.some(([sql]) => sql.includes('"completedAt" = now()'))).toBe(false);
+    });
+
     it("the successor's own erasure clears it from every pending job naming it", () => {
       const clear = CORE_ERASURE_STATEMENTS.find((st) => st.label === 'account_erasure_successor')!;
-      expect(clear.sql).toMatch(
-        /SET "successorId" = NULL\s+WHERE "successorId" = \$1 AND "completedAt" IS NULL/
-      );
+      expect(clear.sql).toMatch(/SET "successorId" = NULL\s+WHERE "completedAt" IS NULL/);
+      // On the Canari id AND on the subject its merges captured (they differ only if D54 broke).
+      expect(clear.sql).toContain('"successorId" = $1 OR "successorId" IN (SELECT "targetSubject"');
       const labels = CORE_ERASURE_STATEMENTS.map((st) => st.label);
       // Under the merge-row lock the duplicate's erasure reads its successor under.
       expect(labels.indexOf('alumni_merges_lock')).toBeLessThan(

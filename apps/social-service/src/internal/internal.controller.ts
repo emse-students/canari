@@ -382,7 +382,13 @@ export class InternalController {
         `postsScrubbed=${result.postsScrubbed} feedKeysDropped=${dropped} ` +
         `rows=${JSON.stringify(result.counts)}`
     );
-    return { ok: true };
+    // The successor APPLIED, echoed: core fails the job when it sent one and reads none back, so a
+    // drift of the parameter is loud rather than a 200 that anonymised the money (D52).
+    return {
+      ok: true,
+      successor,
+      webhookDeliveriesMoved: result.counts.webhook_deliveries_moved ?? 0,
+    };
   }
 }
 

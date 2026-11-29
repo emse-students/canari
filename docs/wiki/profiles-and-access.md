@@ -1186,22 +1186,28 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   target with a Canari account whose id is not that subject is said at error; the subject is kept).
   **Where:** inside social-service's erasure of the duplicate, in the SAME transaction and just before
   the statement that anonymises `webhook_deliveries.userId`. `AlumniMergeService.complete` names the
-  target as the erasure's successor (`account_erasure_jobs.successorId`, migration 035,
+  target as the erasure's successor (`account_erasure_jobs.successorId`, migration 034,
   [account-erasure](account-erasure.md#the-mechanism)), so every owed row created before the erasure
   transaction follows the target, including a checkout settled after the merge closed. The subject is
   the row's captured one, else the push's, else read from MiConnect at that moment; one unknown even
   there throws, erasing nothing and leaving the row open. The successor is written only while the
-  target is live (a share lock on the merge row), and the target's own erasure clears it. A replay
+  target is live (a share lock on the merge row), and the target's own erasure clears it, matched on
+  its Canari id and on the subject its merges captured - so even a target whose id is not its subject
+  (the invariant `successorOf` accuses at error) is cleared. Social echoes the successor it applied,
+  and core fails the job, permanent and at error, when it reads none back. A replay
   moves nothing. Only the recipient changes (status and schedule are the row's own, an exhausted
   failure is not re-armed); a `delivered` row is anonymised as before. Without it the sweep sent the
   top-up for `[deleted]`, an id no Le Cercle sign-in ever claims: the member paid and no balance showed it.
-  **The window that remains, and how it heals.** A send attempt that read the row BEFORE the move
-  sends the duplicate's id once (its status write never touches `userId`). The row now names the
-  target, so Canari's next re-send of it names the target, and Le Cercle credits by payment intent:
-  the money lands once, on the target's side. Two traces remain, neither a loss: a park Le Cercle
-  made under the duplicate's id in that window stays there, stale; and a row that attempt settled
-  `delivered` names the target while the credit landed on the duplicate's Le Cercle account (which
-  Le Cercle's own transfer, D53, moves) - a cosmetic `userId`.
+  **The window that remains - an OPEN item, not proven safe.** A send attempt that read the row
+  BEFORE the move sends the duplicate's id once (its status write never touches `userId`), so the
+  row then names the target while that send named the duplicate. If Le Cercle CREDITED it, the
+  balance is the duplicate's Le Cercle account's, and whether it reaches the target depends on Le
+  Cercle's D53 transfer and its order against that credit, which this side does not prove. If Le
+  Cercle PARKED it under the duplicate's id, Canari's next re-send names the target, but Le Cercle
+  answers a known payment intent first, so whether the park moves to the target is again Le
+  Cercle's to show. Recorded in [the 1.8.5 entry](backlog.d/erasure-strands-owed-cercle-top-ups.md);
+  this pull request does not close it. Also not covered there: a duplicate's erasure call in flight
+  when the target's own erasure commits, and a restore replay, which re-erases without the successor.
 - **D53 - How each site transfers** (the allowlist is these tables and nothing else; every other
   table is untouched, a test per site enumerates the schema and fails on a table that names a user
   and is in neither list):

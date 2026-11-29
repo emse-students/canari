@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { InternalController } from './internal.controller';
-import { erasureSuccessor } from './account-erasure';
+import { MOVE_OWED_CERCLE_DELIVERIES_SQL, erasureSuccessor } from './account-erasure';
 import type { Post as PostEntity } from '../posts/entities/post.entity';
 import type { ChannelService } from '../channels/channel.service';
 
@@ -53,6 +53,49 @@ describe('InternalController.deleteUserData - the successor of an erased duplica
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(removeAccountFromWorkspaces).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('a malformed successor'));
+  });
+
+  /** A controller whose erasure runs to its end over fakes: every read empty, every write 0 rows. */
+  function erasing() {
+    const query = jest.fn(async (sql: string) =>
+      /^\s*(UPDATE|DELETE|INSERT)/i.test(sql) ? [[], 0] : []
+    );
+    const manager = { query, transaction: async (cb: (m: unknown) => unknown) => cb(manager) };
+    const ctrl = new InternalController(
+      { manager } as unknown as Repository<PostEntity>,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        removeAccountFromWorkspaces: async () => 0,
+        announceErasedPins: async () => 0,
+      } as unknown as ChannelService,
+      { incr: async () => 1, deleteByPattern: async () => 0 } as never,
+      { keepForAssociation: async () => undefined } as never,
+      { revokeBeforeErasure: async () => new Set() } as never
+    );
+    return { ctrl, query };
+  }
+
+  it('ECHOES the successor it applied, so core can tell a drift from a success', async () => {
+    const { ctrl, query } = erasing();
+    await expect(ctrl.deleteUserData('dup', 'shared-secret', 'target')).resolves.toEqual({
+      ok: true,
+      successor: 'target',
+      webhookDeliveriesMoved: 0,
+    });
+    expect(query.mock.calls.some(([sql]) => String(sql) === MOVE_OWED_CERCLE_DELIVERIES_SQL)).toBe(
+      true
+    );
+  });
+
+  it('echoes none for an erasure that named none', async () => {
+    const { ctrl } = erasing();
+    await expect(ctrl.deleteUserData('dup', 'shared-secret', undefined)).resolves.toMatchObject({
+      ok: true,
+      successor: null,
+    });
   });
 
   it('reads no successor as none, and a live other account as itself', () => {
