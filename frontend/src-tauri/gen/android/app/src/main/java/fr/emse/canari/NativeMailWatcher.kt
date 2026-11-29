@@ -19,11 +19,14 @@ import fr.emse.canari.mail.NativeNoticeTexts
 import fr.emse.canari.mail.NativeRunEnd
 import fr.emse.canari.mail.NativeStopped
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.claimMailOp
+import fr.emse.canari.mail.forgetMailOp
 import fr.emse.canari.mail.forgetTellsService
 import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.mail.mailSummaryOf
 import fr.emse.canari.mail.nativeNoticeOf
 import fr.emse.canari.mail.soapEnvelope
+import fr.emse.canari.push.throwableSite
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -95,7 +98,7 @@ object NativeMailWatcher {
                 wake.signalAll()
                 connection
             }
-            if (conn != null) Thread(guardedMailOp(::threw) { conn.disconnect() }, "canari-mail-cut").start()
+            if (conn != null) Thread(guardedMailOp(threw("cut")) { conn.disconnect() }, "canari-mail-cut").start()
         }
     }
 
@@ -103,9 +106,13 @@ object NativeMailWatcher {
     private var watchRun: Run? = null
     private var lastRunId = 0L
 
-    /** A body of one of the watcher's own threads threw: said at error, never left to kill the process. */
-    private fun threw(t: Throwable) {
-        Log.e(TAG, "ERROR: a mail watch thread threw ${t.javaClass.simpleName}")
+    /**
+     * The failure handler of the watcher's guarded body [op]: what threw is said at error - the op,
+     * the thread and where ([throwableSite], never the message) - and never left to kill the process.
+     */
+    fun threw(op: String): (Throwable) -> Unit = { t ->
+        val thread = Thread.currentThread().name
+        Log.e(TAG, "ERROR: mail watch $op threw on $thread: ${throwableSite(t)}") // log-safe: a fixed op name, a thread name the app gives, a class and a frame
     }
 
     /** The page claimed the watch and has not let it go. Written on [MailWatchVault.ops] only. */
@@ -134,7 +141,7 @@ object NativeMailWatcher {
                 return live.id
             }
             val holder = arrayOfNulls<Run>(1)
-            val thread = Thread(guardedMailOp(::threw) {
+            val thread = Thread(guardedMailOp(threw("native run")) {
                 val run = holder[0]!!
                 val end = try {
                     NativeMailRun(Ports(app, run)).watch().name.lowercase()
@@ -160,13 +167,12 @@ object NativeMailWatcher {
 
     /**
      * The page claims the watch (the bridge's `claim`, on [MailWatchVault.ops]): the native run that
-     * is there is stopped and JOINED, and no native run starts until [pageReleased]. On return, no
-     * native run that was there writes the cursor or posts any more.
+     * is there is stopped and JOINED, and no native run starts until [pageReleased]. Once it ran, no
+     * native run that was there writes the cursor or posts any more, and [reply] said `handed` - or,
+     * when it threw, `claim-failed` with the hold let go ([claimMailOp]).
      */
-    fun claimForPage(context: Context) {
-        pageHolds = true
-        stopAndJoin(context, "the page claims the watch")
-    }
+    fun claimForPage(context: Context, id: String, reply: (String, String) -> Unit): Runnable =
+        claimMailOp(id, { pageHolds = it }, { stopAndJoin(context, "the page claims the watch") }, reply, threw("claim"))
 
     /**
      * Stops every native run there NOW and waits for them (a stopped run releases its wait set with
@@ -186,7 +192,7 @@ object NativeMailWatcher {
     fun stopAsync(context: Context, why: String) {
         val run = lock.withLock { watchRun } ?: return
         run.stop(forget = false)
-        Thread(guardedMailOp(::threw) {
+        Thread(guardedMailOp(threw("stop")) {
             run.thread?.join()
             Log.i(TAG, "native run ${run.id} stopped ($why)")
             unregisterNetwork(context.applicationContext)
@@ -214,38 +220,44 @@ object NativeMailWatcher {
     fun forget(context: Context, userId: String? = null, alsoCursor: Boolean = false) {
         val app = context.applicationContext
         MailWatchVault.order.forgetSent()
-        MailWatchVault.ops.execute {
-            val erased = MailWatchVault.erase(app, userId, alsoCursor = false, seen = null) ?: 0
-            val watch = lock.withLock { watchRun }
-            fun concerned(run: Run): Boolean {
-                val account = run.account
-                return userId == null || account == null || account == userId || !MailWatchVault.stillArmed(app, account)
-            }
-            val stopWatch = watch?.takeIf(::concerned)
-            stopWatch?.stop(forget = true)
-            stopWatch?.thread?.join()
-            // Every run that could write this account's cursor is joined: it goes now, for good.
-            if (alsoCursor && userId != null) MailWatchVault.eraseCursor(app, userId)
-            if (watch != null && stopWatch == null) {
-                Log.i(TAG, "forget: the native run watches another account - left running")
-                return@execute
-            }
-            val stopped = stopWatch != null
-            if (erased == 0 && !stopped) {
-                // The mail-off forget of every launch, with nothing armed: no news (re-review P2).
-                Log.d(TAG, "forget: nothing sealed and no native run - nothing to do")
-                return@execute
-            }
-            unregisterNetwork(app)
-            if (forgetTellsService(erased, stopped, MailWatchService.running)) {
-                try {
-                    app.startService(MailWatchService.intentFor(app, MailWatchCommand.Forgotten))
-                } catch (e: IllegalStateException) {
-                    // A process with no foreground may not start a service; then none holds a watch either.
-                    Log.i(TAG, "forget: the service was not told (${e.javaClass.simpleName}) - none runs")
-                }
-            }
-            Log.i(TAG, "forgotten: $erased copy file(s) erased, native run stopped: $stopped") // log-safe: a count and a boolean
+        MailWatchVault.ops.execute(forgetMailOp({ forgetNow(app, userId, alsoCursor) }, { tellForgotten(app) }, threw("forget")))
+    }
+
+    /** [forget]'s body, on [MailWatchVault.ops]. */
+    private fun forgetNow(app: Context, userId: String?, alsoCursor: Boolean) {
+        val erased = MailWatchVault.erase(app, userId, alsoCursor = false, seen = null) ?: 0
+        val watch = lock.withLock { watchRun }
+        fun concerned(run: Run): Boolean {
+            val account = run.account
+            return userId == null || account == null || account == userId || !MailWatchVault.stillArmed(app, account)
+        }
+        val stopWatch = watch?.takeIf(::concerned)
+        stopWatch?.stop(forget = true)
+        stopWatch?.thread?.join()
+        // Every run that could write this account's cursor is joined: it goes now, for good.
+        if (alsoCursor && userId != null) MailWatchVault.eraseCursor(app, userId)
+        if (watch != null && stopWatch == null) {
+            Log.i(TAG, "forget: the native run watches another account - left running")
+            return
+        }
+        val stopped = stopWatch != null
+        if (erased == 0 && !stopped) {
+            // The mail-off forget of every launch, with nothing armed: no news (re-review P2).
+            Log.d(TAG, "forget: nothing sealed and no native run - nothing to do")
+            return
+        }
+        unregisterNetwork(app)
+        if (forgetTellsService(erased, stopped, MailWatchService.running)) tellForgotten(app)
+        Log.i(TAG, "forgotten: $erased copy file(s) erased, native run stopped: $stopped") // log-safe: a count and a boolean
+    }
+
+    /** Tells the service the copy is forgotten: a NATIVE watch leaves the foreground. */
+    private fun tellForgotten(app: Context) {
+        try {
+            app.startService(MailWatchService.intentFor(app, MailWatchCommand.Forgotten))
+        } catch (e: IllegalStateException) {
+            // A process with no foreground may not start a service; then none holds a watch either.
+            Log.i(TAG, "forget: the service was not told (${e.javaClass.simpleName}) - none runs")
         }
     }
 
@@ -399,8 +411,10 @@ object NativeMailWatcher {
             if (networkCallback != null) return
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    val run = lock.withLock { watchRun } ?: return
-                    run.lock.withLock { run.wake.signalAll() }
+                    guardedMailOp(threw("network wake")) {
+                        val run = lock.withLock { watchRun } ?: return@guardedMailOp
+                        run.lock.withLock { run.wake.signalAll() }
+                    }.run()
                 }
             }
             try {

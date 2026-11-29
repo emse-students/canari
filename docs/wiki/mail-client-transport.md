@@ -944,7 +944,8 @@ server is told, and kept by the switch (`mailSession.test.ts`, `mailClient.svelt
 
 Lot 4 is D11's first version: a notification for each new mail, behind a switch that is off. It is
 built on lot 2's session and API. **No server sees the password or a mail for it.** The server-side
-path (Zimbra's alert sent to a service mailbox) stays parked (owner, 2026-11-27).
+path (Zimbra's alert sent to a service mailbox) is REFUSED (owner, 2026-11-29,
+[decision 7](decisions/owner-decisions-of-2026-11-29.md)): Canari writes nothing to the member's mailbox.
 
 ### What was measured on Partage (2026-11-27, read-only, the owner's token)
 
@@ -1328,9 +1329,16 @@ and a forget wait for it), not after a transport failure (that wait set is stale
 forget. A thrown error of any kind ends the run as `crashed`, logged at error level, and the service
 leaves. **No thread the watcher owns can kill the
 process** (salvaged from the review of lot 5, 2026-11-29): on Android an exception uncaught on ANY
-thread ends the whole app, so the ops executor, a run's end, a stop's join and a connection's cut each
-run their body through `guardedMailOp` (`mail/NativeMailWatch.kt`, JVM-tested), which logs at error
-and lets the next op run. The cursor is written BEFORE the notice is posted: a process killed between
+thread ends the whole app, so the ops executor, a run's end, a stop's join, a connection's cut and the
+network callback each run their body through `guardedMailOp` (`mail/NativeMailWatch.kt`, JVM-tested),
+which logs at error - the op, the thread and `throwableSite`, never the message - and lets the next op
+run. It rethrows a `VirtualMachineError` other than `StackOverflowError` (an `OutOfMemoryError` leaves
+no op to trust) and puts an `InterruptedException`'s interrupt flag back. **An op the page waits on
+answers it even when it throws**: a claim answers `claim-failed` with its id and lets the page's hold
+go (`claimAndroidMailWatch` rejects on it, and the page watch does not start), an arm answers `armed`
+`failed`, a forget still tells the service `Forgotten` (`claimMailOp`, `armMailOp`, `forgetMailOp`,
+JVM-tested). A run's end the service could not be sent is read by the service on its own main thread,
+through the same table, so it never stays NATIVE with its notification up for a run that is gone. The cursor is written BEFORE the notice is posted: a process killed between
 the two loses that one notice, never shows it twice - lot 4's documented "never twice" trade-off.
 
 **Claim, release, arm and forget run on ONE thread** (`MailWatchVault.ops`) in the order their

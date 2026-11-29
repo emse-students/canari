@@ -41,5 +41,5 @@ Recorded so no question answered here is asked again.
    (owner's yes): the Email Routing rules, the two alert subdomains and their records, subaddressing, the two Workers, the
    two GitHub secrets and the token are deleted, each re-read afterwards.
 
-Items 3 to 5 close a question, so no backlog entry follows. The parked media-cache question of #4223 is not on this branch's
+Items 3 to 5 and 7 close a question, so no backlog entry follows. The parked media-cache question of #4223 is not on this branch's
 `open-questions.md`; whoever merges it second closes that entry and points it here.

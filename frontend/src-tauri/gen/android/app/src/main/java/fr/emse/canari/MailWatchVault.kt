@@ -69,10 +69,12 @@ object MailWatchVault {
 
     /**
      * The ONE thread arms, forgets, claims and releases run on, in the order they arrived. Each op runs
-     * guarded ([guardedMailOp]): one that throws is logged at error and the process lives on.
+     * guarded ([guardedMailOp]): one that throws is logged at error and the process lives on. An op
+     * the page waits on answers it from its own guard first ([fr.emse.canari.mail.claimMailOp],
+     * [fr.emse.canari.mail.armMailOp], [fr.emse.canari.mail.forgetMailOp]); this one is the floor.
      */
     val ops: Executor = Executor { op ->
-        opsThread.execute(guardedMailOp({ Log.e(TAG, "ERROR: a mail watch op threw ${it.javaClass.simpleName} - the next op runs") }) { op.run() })
+        opsThread.execute(guardedMailOp(NativeMailWatcher.threw("an ops body")) { op.run() })
     }
 
     /** The order of the copy's writes; every file write and erase runs inside it. */
