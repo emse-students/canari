@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 // The production client's graph (the live chat session, the transports) is not this test's subject.
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({ globalSession: { deviceKeyB64: '' } }));
 vi.mock('./connect', () => ({ mailStreamOpener: vi.fn(), platformTransport: vi.fn() }));
+const notify = vi.hoisted(() => ({ forgetMailNoticeTaps: vi.fn(async () => {}) }));
+vi.mock('./mailNotify', () => notify);
 
 import { currentMailClient, followMailSwitch, type MailClient } from './mailClient.svelte';
 
@@ -33,6 +35,8 @@ describe('followMailSwitch', () => {
       expect(end).toHaveBeenCalledWith('mail switched off', { keepRemembered: true })
     );
     expect(currentMailClient()).toBeNull();
+    // Its notices' taps go with it: none opens the Mail tab of an account that is gone (review P2-5).
+    expect(notify.forgetMailNoticeTaps).toHaveBeenCalled();
   });
 
   it('the switch turned off while eligibility is read: the mailbox is NOT opened (review of #4211, P2-1)', async () => {

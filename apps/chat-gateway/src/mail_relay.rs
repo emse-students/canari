@@ -41,12 +41,23 @@ use crate::state::AppState;
 
 // ── The caps, in one place ───────────────────────────────────────────────────────────────────────
 
-/// Concurrent relay connections one account may hold. A client keeps ONE persistent TLS
-/// connection (keep-alive) and opens a second only while the first is being replaced, so four
-/// covers two devices with room for a reconnect each.
-pub const MAX_MAIL_CONNECTIONS_PER_ACCOUNT: usize = 4;
-/// Concurrent relay connections on this process, all accounts together.
+/// Concurrent relay connections one account may hold. Since mail lot 4 a web client holds TWO
+/// persistent TLS connections - the screens' one (keep-alive) and the new-mail watcher's (its
+/// blocking wait and its delta reads, `mailWatcher.ts`) - and opens a third, briefly, to release
+/// its wait set after a stop closed the watcher's. Two clients (two browsers, or a browser and a
+/// second tab's screens) with a reconnect each on both connections is 2 x (2 + 2) = 8. The cap
+/// bounds what one account can cost the relay; it is not a rate limit.
+pub const MAX_MAIL_CONNECTIONS_PER_ACCOUNT: usize = 8;
+/// Concurrent relay connections on this process, all accounts together. Since lot 4 a web client
+/// with new-mail notices on holds two (its screens' and its watcher's), and the relay cannot tell
+/// them apart: 400 is about 200 such clients at once, and past it an opening screen is refused like
+/// a watcher (no place is reserved for interactive use). Reaching it is said once per episode
+/// ([`PROCESS_FULL`]), so the day it matters is a log line, not a guess
+/// (docs/wiki/mail-client-transport.md#the-relay).
 pub const MAX_MAIL_CONNECTIONS: usize = 400;
+/// The [`crate::log_repeat::RepeatCounter`] subject of the process-wide cap: one line per episode,
+/// ended by a place admitted with room to spare.
+const PROCESS_FULL: &str = "process-full";
 /// Bytes one connection may carry, both directions together. Past it the relay ends the
 /// connection ([`RelayEnd::ByteCap`]) and the client opens a new one: the cap bounds what one
 /// socket can cost, not what an account can read. Partage refuses a message above 30 MB, so a
@@ -479,6 +490,12 @@ impl MailRelay {
             return Err(PlaceRefusal::Account);
         }
         if total >= self.max_total {
+            if let Some(n) = self.refusals.hit(PROCESS_FULL) {
+                tracing::warn!(
+                    "[mail-relay] the relay holds its {} connections in all - screens and new-mail watchers are refused alike, refusal #{n} of this episode",
+                    self.max_total
+                );
+            }
             return Err(PlaceRefusal::Process);
         }
         if usage.opens.len() >= self.max_new_per_window {
@@ -492,6 +509,9 @@ impl MailRelay {
         // Admitted with room to spare ends the episode of refusals (crate::log_repeat).
         if usage.held < self.max_per_account {
             self.refusals.forget(account);
+        }
+        if total + 1 < self.max_total {
+            self.refusals.forget(PROCESS_FULL);
         }
         Ok(Place {
             relay: self.clone(),

@@ -175,6 +175,12 @@
         },
         {
           "scheme": [
+            "fr.emse.canari"
+          ],
+          "host": "mail"
+        },
+        {
+          "scheme": [
             "https"
           ],
           "host": "canari-emse.fr",
