@@ -17,6 +17,7 @@
     tabLessons,
     type TutorialTab,
   } from '$lib/minesweeper/tutorial/path';
+  import { isWithinBand } from '$lib/minesweeper/tutorial/pathScroll';
   import { parseTab, tabUrl } from '$lib/navigation/tabQuery';
   import { internalPath } from '$lib/utils/internalPath';
   import { loadTutorialProgress } from '$lib/minesweeper/tutorial/progress';
@@ -134,7 +135,22 @@
       kind: current ? 'current' : target ? 'first-lesson' : 'none',
       behavior,
     });
-    target?.scrollIntoView({ block: 'center', behavior });
+    if (!target) return;
+    // The band the player sees the path in: the scroller's top edge down to the pinned sheet. A target already
+    // wholly inside it needs no scroll - centring it would move a page that overflows by a few points (iPhone).
+    const scroller = target.closest<HTMLElement>('.page-scroll-wrap');
+    const sheet = pathEl?.querySelector<HTMLElement>('[data-testid="tutorial-continue"]');
+    if (scroller && sheet) {
+      const bandTop = scroller.getBoundingClientRect().top;
+      const bandBottom = sheet.getBoundingClientRect().top;
+      if (isWithinBand(target.getBoundingClientRect(), bandTop, bandBottom)) {
+        console.debug('[minesweeper] path scroll skipped: the target is already visible', {
+          reason,
+        });
+        return;
+      }
+    }
+    target.scrollIntoView({ block: 'center', behavior });
   }
 
   /**
@@ -201,7 +217,13 @@
             {@const state = stateOf(lesson.id)}
             {@const dx = offsetOf(lesson.id)}
             {@const name = shortName(lesson.title())}
-            <li class="relative flex h-14.5 items-center justify-center">
+            <!-- The CURRENT row carries `mt-6`: Le Pic (64px) is taller than the 58px row and its head reaches into the row ABOVE
+               (the path runs upward), where the next tile's diamond overhangs too (Mi 9T: node 2 over the avatar). -->
+            <li
+              class="relative flex h-14.5 items-center justify-center {state === 'current'
+                ? 'mt-6'
+                : ''}"
+            >
               <a
                 href={resolve('/games/tutorial/[id]', { id: lesson.id })}
                 class="path-tile"

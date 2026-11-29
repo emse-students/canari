@@ -4523,8 +4523,24 @@ export function useMessaging() {
     const others = files.filter((f) => !takes.includes(f));
     if (others.length === 0) return;
     const photoHdAtPick = photoHdFor(stagedIn);
-    const readyFiles = await prepareMediaFiles(others, ctx, photoHdAtPick);
+    // WHAT THIS PICK SAYS ITSELF is watched, so the clear below never wipes its own refusal.
+    let refusedHere = false;
+    const pickCtx = new Proxy(ctx, {
+      get(target, key) {
+        if (key === 'setSendError') {
+          return (v: string) => {
+            if (v) refusedHere = true;
+            target.setSendError(v);
+          };
+        }
+        return Reflect.get(target, key, target);
+      },
+    });
+    const readyFiles = await prepareMediaFiles(others, pickCtx, photoHdAtPick);
     if (readyFiles.length === 0) return;
+    // A SUCCESSFUL PICK CLEARS THE PREVIOUS REFUSAL (1.8.4-alpha.1, Mi 9T: the HEIC notice stayed up over the GIF
+    // picked next). Only a notice that is showing is cleared, and never one this very pick raised.
+    if (!refusedHere && ctx.getSendError()) ctx.setSendError('');
     // ASKED AFTER THE PREPARATION, which can take seconds: a sign-out during it has already emptied
     // the queues (`forgetAccount`), and staging now would hand this account's file to the next one.
     if (opts?.stillWanted && !opts.stillWanted()) {

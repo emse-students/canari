@@ -195,32 +195,36 @@
           : m.minesweeper_done_remaining({ n: String(familyTotal - familyDone) })}
       </p>
     </div>
-
-    <div class="relative flex w-full flex-col gap-2.5">
-      {#if place.next}
-        <Button
-          variant="success"
-          href={nextHref}
-          class="font-display min-h-14 w-full text-lg font-bold"
-          data-testid="tutorial-solved-next"
-        >
-          {isPattern
-            ? m.minesweeper_done_next_pattern({ name: shortName(place.next.title()) })
-            : m.minesweeper_done_next_lesson({ name: shortName(place.next.title()) })}
-        </Button>
-      {:else}
-        <Button
-          href={resolve('/games/play')}
-          class="font-display min-h-14 w-full text-lg font-bold"
-        >
-          {m.minesweeper_tutorial_play()}
-        </Button>
-      {/if}
-      <Button href={tutorialPathHref(place.tab)} variant="ghost" class="min-h-12 w-full font-bold">
-        {m.minesweeper_lesson_back()}
-      </Button>
-    </div>
   </section>
+
+  <!-- THE SOLVED SCREEN'S ACTIONS ARE PINNED, on the tab bar and never under it (1.8.4-alpha.1, iPhone: "Back to the path" sat
+       partly under the bar and scrolled with the page). Same convention as the lesson's bottom bar: `sticky` at `bottom-0` stops at
+       the scroll wrapper's padding edge, which IS the top of the tab bar (`--bottom-nav-reserve`, home-indicator strip included).
+       It cannot live inside the card above: `overflow-hidden` would make the card the sticky scrollport. -->
+  <div
+    class="sticky bottom-0 z-10 -mx-4 mt-auto -mb-(--page-column-top) flex flex-col gap-2.5 bg-(--ms-panel) p-4 md:-mx-8"
+    data-testid="tutorial-solved-actions"
+  >
+    {#if place.next}
+      <Button
+        variant="success"
+        href={nextHref}
+        class="font-display min-h-14 w-full text-lg font-bold"
+        data-testid="tutorial-solved-next"
+      >
+        {isPattern
+          ? m.minesweeper_done_next_pattern({ name: shortName(place.next.title()) })
+          : m.minesweeper_done_next_lesson({ name: shortName(place.next.title()) })}
+      </Button>
+    {:else}
+      <Button href={resolve('/games/play')} class="font-display min-h-14 w-full text-lg font-bold">
+        {m.minesweeper_tutorial_play()}
+      </Button>
+    {/if}
+    <Button href={tutorialPathHref(place.tab)} variant="ghost" class="min-h-12 w-full font-bold">
+      {m.minesweeper_lesson_back()}
+    </Button>
+  </div>
 {:else}
   <section class="flex flex-1 flex-col gap-4">
     <!-- THE LESSON'S HEADER (owner mockup, 2026-11-28, chosen over the old line): a back arrow, the family in small bold
