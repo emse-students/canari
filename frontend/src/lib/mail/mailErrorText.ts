@@ -31,6 +31,7 @@ const ERROR_TEXT: Readonly<Record<MailErrorKind, () => string>> = {
   internal: m.mail_error_internal,
   not_sent: m.mail_error_not_sent,
   incompatible: m.mail_error_incompatible,
+  wait_lost: m.mail_error_wait_lost,
   relay_not_eligible: m.mail_error_relay_not_eligible,
   relay_cap: m.mail_error_relay_cap,
   relay_unavailable: m.mail_error_relay_unavailable,
@@ -55,7 +56,8 @@ export function mailErrorRetryable(kind: MailErrorKind): boolean {
     kind === 'server' ||
     kind === 'maintenance' ||
     kind === 'internal' ||
-    kind === 'not_sent'
+    kind === 'not_sent' ||
+    kind === 'wait_lost'
   );
 }
 

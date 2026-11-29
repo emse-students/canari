@@ -2,6 +2,7 @@ import { Log } from '$lib/utils/Log';
 import { Http1Connection, HttpProtocolError, type HttpRequest, type HttpResponse } from './http1';
 import { RelayRefusalGate } from './relayRefusalGate';
 import type { PlaintextStream } from './tlsConnection';
+import { MailTransportError } from './transport';
 
 /**
  * ZIMBRA JSON SOAP OVER THE MAIL CLIENT'S OWN TLS (docs/wiki/mail-client.md D2).
@@ -99,6 +100,8 @@ export class ZimbraSoapClient {
   private stream: PlaintextStream | null = null;
   /** The open in flight, shared by every call that needs a connection meanwhile: one, never two. */
   private opening: Promise<Http1Connection> | null = null;
+  /** Moved by {@link close}: an open that resolves after it belongs to a closed client. */
+  private generation = 0;
 
   constructor(
     private readonly openStream: StreamOpener,
@@ -156,9 +159,15 @@ export class ZimbraSoapClient {
 
   /** Ends the connection, if one is open. */
   close(): void {
+    this.generation++;
     this.stream?.close();
     this.stream = null;
     this.connection = null;
+    this.opening = null;
+  }
+
+  private settleOpening(opening: Promise<Http1Connection>): void {
+    if (this.opening === opening) this.opening = null;
   }
 
   /** The open connection, or a new one when there is none or it is spent. */
@@ -173,22 +182,31 @@ export class ZimbraSoapClient {
     this.stream = null;
     const held = this.refusals.check();
     if (held) return Promise.reject(held);
-    this.opening = this.openStream()
-      .then(
-        (stream) => {
-          this.refusals.opened();
-          this.stream = stream;
-          this.connection = new Http1Connection(stream, MAIL_HOST);
-          return this.connection;
-        },
-        (err: unknown) => {
-          this.refusals.record(err);
-          throw err;
+    const generation = this.generation;
+    const opening = this.openStream().then(
+      (stream) => {
+        if (generation !== this.generation) {
+          // CLOSED WHILE IT OPENED (the watcher stopped mid-connect): the new stream is closed at
+          // once, and the call that waited for it fails as a transport closed by us.
+          stream.close();
+          Log.d('MAIL-SOAP', 'a connection opened after the client was closed - closed at once');
+          throw new MailTransportError('closed', 'the client was closed while it opened');
         }
-      )
-      .finally(() => {
-        this.opening = null;
-      });
-    return this.opening;
+        this.refusals.opened();
+        this.stream = stream;
+        this.connection = new Http1Connection(stream, MAIL_HOST);
+        return this.connection;
+      },
+      (err: unknown) => {
+        this.refusals.record(err);
+        throw err;
+      }
+    );
+    this.opening = opening;
+    void opening.then(
+      () => this.settleOpening(opening),
+      () => this.settleOpening(opening)
+    );
+    return opening;
   }
 }
