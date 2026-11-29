@@ -32,9 +32,11 @@ cash answer whose `cashReminderDueAt` has passed). The integration spec
 
 **Built in the follow-up (feat/forms-issue-unknown-by-order-ref, 1.8.5):** the order_ref and the
 Business are written on the row BEFORE the issuing call (the existing `lydiaOrderRef` and
-`lydiaVendorToken` columns: no migration), an `issue-unknown` row past its hold is read at Lydia by
-that order_ref (core `request-state` now accepts the form grammar) and resumed, or recorded paid, or
-refused `PREVIOUS_PAYMENT_OPEN` while the request is open
+`lydiaVendorToken` columns: no migration), cleared with the request ids everywhere they are
+cleared, and the call is not sent if that write matches no row. A row naming no request but holding an
+order_ref (a failed issue, or a crash after the call) is read at Lydia by it - by a resume, BEFORE
+its guards, and by the confirm callback - then resumed, recorded paid, or refused
+`PREVIOUS_PAYMENT_OPEN` with a counted `[ISSUE-UNKNOWN-STUCK]` WARN while it is open
 ([forms](../frontend/modules/forms.md)). Rows written before it stay not resumable.
 
 **Owed on a dev pre-release of 1.8.5, then this file is deleted:** the two readings above (resume

@@ -1033,7 +1033,7 @@ export class PaymentController {
    *
    * `orderRef` INSTEAD of `sessionId` reads a boutique attempt whose issuing call never answered a
    * uuid (a timeout, a crash mid-issue) by the order_ref Canari sent it with - only Canari's own
-   * product or form grammar (`parseLydiaOrderRef`), never a free string - and may answer `not-found`: no
+   * product or form grammar (`parseLydiaOrderRef`; a form's is `form:<submission>:<8 hex>`, and the legacy `form:<submission>` parses too), never a free string - and may answer `not-found`: no
    * request carries it. Exactly one of the two is accepted.
    *
    * `expectedAmountCents` (a whole number of cents) asks for the answer to be VERIFIED: the

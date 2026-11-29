@@ -34,6 +34,12 @@ export const PAYMENT_NOT_RESUMABLE = 'PAYMENT_NOT_RESUMABLE';
  */
 export const PAYMENT_PRICE_CHANGED = 'PAYMENT_PRICE_CHANGED';
 
+/**
+ * The log tag of a request read at Lydia by its order_ref that is STILL open or unknown when a
+ * resume asks (`FormsService.settleIssueUnknown`): counted, never a silent refusal.
+ */
+export const ISSUE_UNKNOWN_STUCK_TAG = '[ISSUE-UNKNOWN-STUCK]';
+
 /** The typed refusals of a resume that come from the row alone. */
 export type ResumeRowRefusal = typeof PAYMENT_IN_PROGRESS | typeof PAYMENT_NOT_RESUMABLE;
 
@@ -83,11 +89,12 @@ export type ResumableRow = Pick<
  * without that Business (written before 120) can never be settled, so a resume of it would always be
  * refused - it is not offered, and the route refuses it as not resumable.
  *
- * A row naming NO request is settleable (nothing payable to settle) EXCEPT an `issue-unknown` one:
- * its issuing call may have left a request at Lydia that it does not name, found only by the
- * order_ref written BEFORE that call (`lydiaOrderRef`) on the Business it was sent to
- * (`lydiaVendorToken`). Without both (a row written before the order_ref was recorded) nothing can
- * tell whether it is payable, so it stays not resumable - fail closed.
+ * A row naming NO request is settleable (nothing payable to settle) EXCEPT when its issuing call may
+ * have left one: it holds an order_ref (`lydiaOrderRef`, written BEFORE the call and only ever by the
+ * CURRENT attempt, `issueOnlineRequest`'s `intend`), which is then read at Lydia on the Business it
+ * was sent to (`lydiaVendorToken`) - so it needs both, and an association to read with. An
+ * `issue-unknown` row with NO order_ref (written before it was recorded) can never be read: not
+ * settleable, fail closed.
  */
 export function oldRequestSettleable(
   row: Pick<Submission, 'paymentRequestId' | 'stripeSessionId' | 'lydiaVendorToken'> &
@@ -95,8 +102,8 @@ export function oldRequestSettleable(
   formHasAssociation: boolean
 ): boolean {
   if (!row.paymentRequestId && !row.stripeSessionId) {
-    if (row.paymentCancelOrigin !== 'issue-unknown') return true;
-    return formHasAssociation && !!row.lydiaVendorToken && !!row.lydiaOrderRef;
+    if (row.lydiaOrderRef) return formHasAssociation && !!row.lydiaVendorToken;
+    return row.paymentCancelOrigin !== 'issue-unknown';
   }
   return formHasAssociation && !!row.lydiaVendorToken;
 }

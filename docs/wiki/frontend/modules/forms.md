@@ -2924,17 +2924,37 @@ client never sends an address core refuses. Core used to answer a `request/do` w
 came (a timeout, a reset, a Lydia 5xx) as an untyped **400** `Payment error: ...`, which a "any 4xx"
 reader took for a refusal while Lydia held a payable request; it now answers **502**
 (`PaymentController.createCheckout`), and the boutique's `openCheckoutAttempt` reads the same
-classifier, so its attempt stays open on such an answer. **Settling an `issue-unknown` row (1.8.5).** `issueOnlineRequest` writes the request's order_ref and
-its Business (`lydiaOrderRef`, `lydiaVendorToken`, existing columns of migration 120 - no schema
-change) on the row BEFORE the call, conditionally on the row still being `pending` and naming no
-request; the post-call write overwrites them. A resume of an `issue-unknown` row that is `pending`
-past its hold or `expired` (a `cancelled` one stays refused by the origin allowlist; within its hold
-it is `PAYMENT_IN_PROGRESS`) first reads Lydia by that order_ref (`settleIssueUnknown`, core
-`payments/request-state` by `orderRef`, which now accepts Canari's form grammar as well as the
-product one): `not-found`, `declined` or `cancelled-or-expired` frees it and a new request goes out;
-`paid` records the answer paid (settled by the order_ref) and issues nothing (`alreadyPaid`); `open`,
-`unknown` or a failed read is `PREVIOUS_PAYMENT_OPEN` - an open request is never cancelled here (the
-read names no request id), it dies within `PAYMENT_REQUEST_LIFETIME_SECONDS`, shorter than the hold.
+classifier, so its attempt stays open on such an answer. **Settling a row that may hold an unnamed request (1.8.5).** `issueOnlineRequest` writes the
+request's order_ref and its Business (`lydiaOrderRef`, `lydiaVendorToken`, existing columns of
+migration 120 - no schema change) on the row BEFORE the call, conditionally on the row still being
+`pending` and naming no request; when that write matches no row the call is NOT sent (WARN accusing).
+The post-call write overwrites them. **Every update that clears the request ids clears these two**
+(the resume's reopening, a submit that reuses the row, a waiting-list join, a typed refusal), so a
+stored order_ref on a row naming no request can only be the CURRENT attempt's - never an earlier,
+settled request's. A form with no collecting account records none (nothing could be read with it).
+
+**The read is decided by that order_ref, never by the origin**: a crash between the call and the
+write that names the request leaves a `pending` row with an order_ref and no origin, and is read the
+same as an `issue-unknown` one. A resume of such a row, `pending` past its hold or `expired`
+(within its hold: `PAYMENT_IN_PROGRESS`), reads Lydia FIRST (`settleIssueUnknown`, before the
+form-window, audience and price guards, so a payment made is never refused into a charge nothing
+records), through core `payments/request-state` by `orderRef`. Core accepts Canari's own grammar: the
+`form:<submission>:<8 hex>` of every request since the per-request order_ref, and the legacy
+`form:<submission>` (still parsed by `parseLydiaOrderRef`) as well as the product one. `not-found`,
+`declined` or `cancelled-or-expired` frees the row and a new request goes out; `paid` records the
+answer paid (settled by the order_ref, origin cleared) and issues nothing (`alreadyPaid`); `open`,
+`unknown` or a failed read is `PREVIOUS_PAYMENT_OPEN` and a counted WARN
+(`[ISSUE-UNKNOWN-STUCK]`, naming the row and the minutes since its payment started) - an open
+request is never cancelled here (the read names no request id), it dies within
+`PAYMENT_REQUEST_LIFETIME_SECONDS`, shorter than the hold.
+
+**The confirm callback finds a payment the member never resumes.** On a row naming no request, in a
+status the confirmation settles, `confirmPaymentFromCallback` reads the stored order_ref the same way
+(`readByOrderRef`) and records a payment found made. A payment Lydia says was made that this service
+cannot record is an ERROR ("paid, nothing records it, refund owed"), rethrown so core's callback is
+retried. A cancel callback now writes the origin that cancelled even on such a row: `provider` is
+resumable again (the order_ref is read before any resume), `manager` stays a decision.
+
 A row written before this change records no order_ref and stays not resumable (fail closed). The
 `not-found` answer of Lydia's `request/state` by order_ref is the error code the boutique already
 relies on (`LYDIA_STATE_NOT_FOUND`); that it behaves the same for a form's order_ref is read on dev.
