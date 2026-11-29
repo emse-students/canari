@@ -15,7 +15,7 @@ import {
   ALUMNI_MERGE_REASON_MAX,
   ALUMNI_MERGE_REASON_MIN,
   AlumniMergeAlreadyMergedError,
-  AlumniMergeCercleDeliveriesNotMovedError,
+  AlumniMergeSuccessorUnknownError,
   AlumniMergeHoldingsUnavailableError,
   AlumniMergeDismissedError,
   AlumniMergeInProgressError,
@@ -53,10 +53,6 @@ export const MERGE_MARK = {
 
 /** How long one internal count may take before the holdings count as unknown. */
 const HOLDINGS_TIMEOUT_MS = 5_000;
-/** How long social-service has to re-point the duplicate's owed Le Cercle top-ups (one UPDATE). */
-const CERCLE_MOVE_TIMEOUT_MS = 10_000;
-/** Social-service's door for that re-point (`InternalPaymentsController.moveCercleDeliveries`). */
-const CERCLE_MOVE_PATH = 'internal/payments/cercle-deliveries/move';
 
 /**
  * How long a merge may stay REQUESTED (its trace written, the mark or the erasure not yet recorded)
@@ -602,12 +598,21 @@ export class AlumniMergeService {
     const out: AlumniOpenMerge[] = [];
     for (const row of await this.openRows()) {
       const tag = `dup=${row.duplicateUuid.slice(0, 8)} target=${row.targetUuid.slice(0, 8)}`;
-      const dup = await this.editor.userByUuid(row.duplicateUuid);
-      if (!dup) {
-        await this.complete(row, tag, 'reconciler', await this.provenMerged(row));
-        continue;
+      // ONE ROW'S FAILURE IS THAT ROW'S: this reading is the reconciler's only retry, so a row whose
+      // completion threw (a service down, a subject unknown) is said at error and still listed, open,
+      // and every other row is reconciled and listed as usual.
+      try {
+        const dup = await this.editor.userByUuid(row.duplicateUuid);
+        if (!dup) {
+          await this.complete(row, tag, 'reconciler', await this.provenMerged(row));
+          continue;
+        }
+        await this.captureSubjects(row, dup, tag);
+      } catch (err) {
+        this.logger.error(
+          `[ALUMNI_MERGE] reconciling ${tag} failed - listed open, tried again at the next reading: ${String(err)}`
+        );
       }
-      await this.captureSubjects(row, dup, tag);
       if (
         !row.markedAt &&
         Date.now() - new Date(row.requestedAt).getTime() > INTERRUPTED_AFTER_MS
@@ -1158,8 +1163,9 @@ export class AlumniMergeService {
    * A MERGED row is the expected end: the sign-in merged it, and the duplicate's Canari account is
    * erased NOW, after the merge and never before it (owner, 2026-11-24) - requested first, the row
    * closed after, so a call that dies in between finds the row still open and requests again (the
-   * erasure is idempotent). Its owed Le Cercle top-ups are moved to the target BEFORE that request
-   * ({@link moveOwedCercleDeliveries}), which throws, erasing nothing, when they could not be.
+   * erasure is idempotent). That request names the target as the SUCCESSOR of the duplicate's owed
+   * Le Cercle top-ups ({@link successorOf}); a target whose subject cannot be known throws, erasing
+   * nothing and leaving the row open.
    * A duplicate gone with the target holding no such link went some other way
    * (deleted by hand in MiConnect's admin, or the target itself gone): nothing erased, the row closed,
    * at error when it had been marked.
@@ -1180,16 +1186,20 @@ export class AlumniMergeService {
     pushed: PushedSubjects = {}
   ): Promise<void> {
     if (merged) {
-      const duplicateUserId = (await this.canariIdsOf([row.duplicateUuid])).get(row.duplicateUuid);
+      const ids = await this.canariIdsOf([row.duplicateUuid, row.targetUuid]);
+      const duplicateUserId = ids.get(row.duplicateUuid);
       if (duplicateUserId) {
-        // BEFORE the erasure, never after: it anonymises the deliveries this moves (it throws, and
-        // nothing is erased, when the move did not happen).
-        await this.moveOwedCercleDeliveries(
-          duplicateUserId,
-          row.targetSubject || pushed.targetSubject || null,
-          tag
-        );
-        await this.accountErasure.requestErasure(duplicateUserId);
+        // The owed Le Cercle top-ups follow the target (D52): its subject rides on the erasure, and
+        // social-service re-points them in the transaction that anonymises the rest.
+        const successor = await this.successorOf(row, pushed, ids.get(row.targetUuid), tag);
+        if (!pushed.targetSubject && !row.targetSubject) {
+          // Read from MiConnect just now: the site jobs below carry the same subject.
+          pushed = { ...pushed, targetSubject: successor };
+        }
+        await this.accountErasure.requestErasure(duplicateUserId, {
+          userId: successor,
+          mergeId: row.id,
+        });
       } else {
         this.logger.log(`[ALUMNI_MERGE] ${tag}: no Canari account to erase`);
       }
@@ -1270,48 +1280,46 @@ export class AlumniMergeService {
   }
 
   /**
-   * Re-points the duplicate's Le Cercle top-ups still OWED (not `delivered`) to the target, through
-   * social-service, which owns `webhook_deliveries` - BEFORE `complete` requests the duplicate's
-   * erasure, which anonymises that column: a top-up the duplicate paid that had not reached Le Cercle
-   * would otherwise be sent for `[deleted]`, an id no Le Cercle sign-in ever claims. Ordered by
-   * construction, not by timing: the erasure is requested only once this returned, and a failure
-   * THROWS ({@link AlumniMergeCercleDeliveriesNotMovedError}), so the row stays open and the next push
-   * or reading runs it again (idempotent: a replay moves 0).
+   * The target's OIDC subject, as the SUCCESSOR of the erased duplicate's owed Le Cercle top-ups
+   * (D52): the `sub` every application holds is the user's `uid`, the same on every provider and
+   * Canari's own `users.id` (profiles-and-access.md, D54) - so it is the id Le Cercle knows the target
+   * by, whether or not the target ever signed in to Canari.
    *
-   * The target is named by its SUBJECT: the OIDC `sub` every application holds is the user's `uid`,
-   * the same on every provider and Canari's own `users.id` (profiles-and-access.md, D54) - so it is
-   * the id Le Cercle knows the target by, whether or not the target ever signed in to Canari. A row
-   * with no target subject is the broken invariant `complete` already accuses: said at error, nothing
-   * moved, the completion goes on as it did.
+   * The row's captured subject, else the push's, else READ from MiConnect now: `merged` was just
+   * proven there, so the target exists. A target MiConnect does not answer with a `uid` throws
+   * ({@link AlumniMergeSuccessorUnknownError}): the duplicate is NOT erased - its erasure would
+   * anonymise the top-ups - and the row stays open for the next push or reading.
+   *
+   * When the target has a Canari account its id must BE that subject; one that differs is a broken
+   * identity invariant, said at error (the subject is kept: it is what Le Cercle keys on).
    */
-  private async moveOwedCercleDeliveries(
-    duplicateUserId: string,
-    targetUserId: string | null,
+  private async successorOf(
+    row: OpenRow,
+    pushed: PushedSubjects,
+    targetCanariId: string | undefined,
     tag: string
-  ): Promise<void> {
-    if (!targetUserId) {
-      this.logger.error(
-        `[ALUMNI_MERGE] ${tag}: no target subject - the duplicate's owed Le Cercle top-ups are NOT ` +
-          'moved, and its erasure anonymises them (an invariant broke: the mark captures both subjects)'
+  ): Promise<string> {
+    let subject = row.targetSubject || pushed.targetSubject || null;
+    if (!subject) {
+      this.logger.warn(
+        `[ALUMNI_MERGE] ${tag}: no target subject captured nor pushed - read from MiConnect`
       );
-      return;
+      subject = (await this.editor.userByUuid(row.targetUuid))?.uid || null;
     }
-    try {
-      const { data } = await axios.post<{ moved: number }>(
-        socialUrl(CERCLE_MOVE_PATH),
-        { fromUserId: duplicateUserId, toUserId: targetUserId },
-        { headers: { 'X-Internal-Secret': this.internalSecret }, timeout: CERCLE_MOVE_TIMEOUT_MS }
-      );
-      this.logger.log(
-        `[ALUMNI_MERGE] ${tag}: ${data.moved} owed Le Cercle top-up(s) moved to the target`
-      );
-    } catch (err) {
+    if (!subject) {
       this.logger.error(
-        `[ALUMNI_MERGE] ${tag}: the owed Le Cercle top-ups could not be moved (${String(err)}) - ` +
-          'the duplicate is NOT erased, the row stays open for the next push or reading'
+        `[ALUMNI_MERGE] ${tag}: the target's subject is unknown even to MiConnect - the duplicate ` +
+          'is NOT erased (its owed Le Cercle top-ups would be anonymised), the row stays open'
       );
-      throw new AlumniMergeCercleDeliveriesNotMovedError(String(err));
+      throw new AlumniMergeSuccessorUnknownError();
     }
+    if (targetCanariId && targetCanariId !== subject) {
+      this.logger.error(
+        `[ALUMNI_MERGE] ${tag}: the target's Canari id ${targetCanariId.slice(0, 8)} is not its ` +
+          `subject ${subject.slice(0, 8)} - the identity invariant broke; the subject is kept`
+      );
+    }
+    return subject;
   }
 
   /**

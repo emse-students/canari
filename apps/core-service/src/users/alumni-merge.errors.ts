@@ -167,16 +167,15 @@ export class AlumniMergeNotMergedError extends HttpException {
 }
 
 /**
- * The duplicate's owed Le Cercle top-ups could not be re-pointed to the target (social-service did
- * not answer 200). The completion STOPS here, before the duplicate's erasure is requested: that
- * erasure anonymises the deliveries, and a top-up owed to `[deleted]` is a payment nobody can claim.
- * The row stays open, so the next push or reading completes it. A 502, and no client code: nothing
- * the admin can do but wait for the service, which the next reading retries by itself.
+ * A merged row's target subject is unknown - not captured at the mark, not in the push, and not
+ * answered by MiConnect - so the duplicate's owed Le Cercle top-ups have nowhere to follow (D52).
+ * The completion STOPS before the duplicate's erasure, which would anonymise them; the row stays
+ * open and the next push or reading tries again. A 502 with no client code: nothing an admin can do.
  */
-export class AlumniMergeCercleDeliveriesNotMovedError extends HttpException {
-  constructor(readonly failure: string) {
+export class AlumniMergeSuccessorUnknownError extends HttpException {
+  constructor() {
     super(
-      'The owed Le Cercle top-ups could not be moved; the merge completes at the next reading.',
+      "The merge's target could not be read; it completes at the next reading.",
       HttpStatus.BAD_GATEWAY
     );
   }

@@ -10,6 +10,7 @@ import {
   CANDIDATE_CARTES_SQL,
   ERASURE_CARTE_SPACES_LOCK_SQL,
   ERASURE_CARTES_LOCK_SQL,
+  MOVE_OWED_CERCLE_DELIVERIES_SQL,
   WRITE_SCRUBBED_CARTE_SQL,
 } from './account-erasure';
 import { InternalController } from './internal.controller';
@@ -302,6 +303,42 @@ describe('eraseSocialRows - the order of the map locks', () => {
     expect(at(ERASURE_CARTES_LOCK_SQL)).toBeLessThan(firstRowStatement);
     expect(at(WRITE_SCRUBBED_CARTE_SQL)).toBeGreaterThan(at(CANDIDATE_CARTES_SQL));
     expect(result.cartesWithheld).toEqual([{ id: 'p1', lines: 1 }]);
+  });
+});
+
+describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D52)', () => {
+  /** A fake port recording every statement, in order, with its parameters. */
+  const recorder = () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const db = {
+      write: async (sql: string, params: unknown[]) => {
+        calls.push({ sql, params });
+        return sql === MOVE_OWED_CERCLE_DELIVERIES_SQL ? 2 : 0;
+      },
+      read: async <T>(sql: string, params: unknown[]): Promise<T[]> => {
+        calls.push({ sql, params });
+        return [];
+      },
+    };
+    return { db, calls };
+  };
+  const anonymise = ERASURE_ROW_STATEMENTS.find((s) => s.label === 'webhook_deliveries')!;
+
+  it('moves them to the successor BEFORE the statement that anonymises the deliveries', async () => {
+    const { db, calls } = recorder();
+    const result = await eraseSocialRows(db, 'dup', 'target');
+    const move = calls.findIndex((c) => c.sql === MOVE_OWED_CERCLE_DELIVERIES_SQL);
+    expect(move).toBeGreaterThanOrEqual(0);
+    expect(calls[move].params).toEqual(['dup', 'target']);
+    expect(move).toBeLessThan(calls.findIndex((c) => c.sql === anonymise.sql));
+    expect(result.counts.webhook_deliveries_moved).toBe(2);
+  });
+
+  it('moves nothing for an erasure that names no successor', async () => {
+    const { db, calls } = recorder();
+    const result = await eraseSocialRows(db, 'erased');
+    expect(calls.some((c) => c.sql === MOVE_OWED_CERCLE_DELIVERIES_SQL)).toBe(false);
+    expect(result.counts.webhook_deliveries_moved).toBeUndefined();
   });
 });
 

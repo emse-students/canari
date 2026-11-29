@@ -10,24 +10,26 @@ account (D48), and the erasure ANONYMISES that column (`account-erasure.ts`), so
 duplicate paid that had not reached Le Cercle was re-sent by `sendCercleWebhook` for `[deleted]`, an
 id no Le Cercle sign-in ever claims. The member paid, and no balance shows it.
 
-**Built.** `AlumniMergeService.complete` (core-service) calls social-service's
-`POST /internal/payments/cercle-deliveries/move` BEFORE it requests the duplicate's erasure, and
-requests nothing until it answered 200 (`AlumniMergeCercleDeliveriesNotMovedError` otherwise: the
-row stays open, the next push or reading runs it again). Social-service re-points every delivery not
-`delivered` under the duplicate's Canari id to the target's SUBJECT (Le Cercle's key for the target)
-in one conditional `UPDATE`; a replay moves 0, a `delivered` row is untouched and anonymised by the
-erasure as before. The rule and what it does not close are in
+**Built.** `AlumniMergeService.complete` (core-service) names the target's subject as the
+SUCCESSOR of the duplicate's erasure (`account_erasure_jobs.successorId`, migration 035, written
+only while the target is live and cleared by the target's own erasure); social-service's erasure
+re-points every delivery not `delivered` to it in the same transaction that anonymises the rest. A
+target subject unknown to the row, the push and MiConnect erases nothing and leaves the row open; one
+row's failure never stops the admin page's reconciliation of the others. The rule, and the window
+that remains, are in
 [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183) (D52).
-Tests: `alumni-merge.service.spec.ts` (the move precedes the erasure, a failed move erases nothing
-and leaves the row open, a replayed push moves nothing), `products.service.spec.ts`, and
-`cercle-delivery.integration.spec.ts` against PostgreSQL (a never-delivered top-up is sent for the
-target by the next sweep, a delivered one stays the duplicate's, the erasure then finds no owed row).
+Tests: `alumni-merge.service.spec.ts`, `account-erasure.service.spec.ts`, `account-erasure.spec.ts`,
+`internal-erasure-successor.spec.ts`, and against PostgreSQL `account-erasure.integration.spec.ts`
+(the successor written, never written after the target's erasure, cleared by one that follows) and
+`cercle-delivery.integration.spec.ts` (an owed top-up re-sent for the target and credited, a
+delivered one anonymised, nothing owed to `[deleted]`). Production measured 2026-11-29: no
+top-up lost so far (0 owed rows under `[deleted]`; 2 merges completed of 3).
 
 **The reading that closes it.** On dev, after the next merge completes there: the core-service log
-carries `[ALUMNI_MERGE] ... owed Le Cercle top-up(s) moved to the target` BEFORE
-`[ERASURE] requested user=` for the same duplicate, and the social-service log
-`[CERCLE_MERGE] ... moved` or `nothing owed`. On production, the read-only query
+carries `[ERASURE] requested user=<dup> successor=<target>`, and the social-service log
+`[INTERNAL_DELETE] starting social data ... owed Cercle top-ups follow <target>` with
+`webhook_deliveries_moved` in its `rows=`. On production, the read-only query
 `SELECT status, count(*) FROM webhook_deliveries WHERE "userId" = '[deleted]' AND status <> 'delivered' GROUP BY status`
-(social database) answers no row created after the stable ships. Rows created BEFORE it are the
-defect's past victims, attributed through the payment provider's metadata (`userId` on the payment)
-and settled by hand at Le Cercle.
+(social database) answers no row whose payment (the provider's metadata carries the original
+`userId`) was a merged duplicate's; a row from an ordinary erasure is
+[the other entry's](erasure-strands-owed-cercle-top-ups.md). It answered 0 rows on 2026-11-29.

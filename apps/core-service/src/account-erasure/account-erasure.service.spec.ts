@@ -129,6 +129,79 @@ describe('AccountErasureService', () => {
     expect(done[1]![1]).toMatch(/^sha256:/);
   });
 
+  describe("an Alumni duplicate's successor (D52: its owed Le Cercle top-ups follow the target)", () => {
+    /** `make()`, with the merge row's share-locked read answering `merge` (undefined: no row). */
+    function withMerge(merge: { targetUuid: string } | undefined) {
+      const made = make();
+      const base = made.manager.query.getMockImplementation()!;
+      made.manager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+        if (sql.includes('FROM alumni_merges WHERE id = $1 FOR SHARE')) {
+          made.txQueries.push([sql, params]);
+          return merge ? [merge] : [];
+        }
+        return base(sql, params);
+      });
+      return made;
+    }
+    const jobsOf = (txQueries: Array<[string, unknown[] | undefined]>) =>
+      txQueries
+        .filter(([sql]) => sql.includes('INSERT INTO account_erasure_jobs'))
+        .map(([, p]) => [p?.[1], p?.[3]]);
+
+    it('writes it on the SOCIAL job only, read under a share lock on the merge row', async () => {
+      const { service, txQueries } = withMerge({ targetUuid: 'target-uuid' });
+      await service.requestErasure('dup', { userId: 'sub-target', mergeId: 'merge-1' });
+      expect(jobsOf(txQueries)).toEqual(
+        ERASURE_TARGETS.map((t) => [t.service, t.service === 'social' ? 'sub-target' : null])
+      );
+      const insert = txQueries.find(([sql]) => sql.includes('INSERT INTO account_erasure_jobs'))!;
+      // A pending job keeps a successor it already holds; an empty slot takes the new one.
+      expect(insert[0]).toContain(
+        'COALESCE(account_erasure_jobs."successorId", EXCLUDED."successorId")'
+      );
+    });
+
+    it.each([
+      ['blanked', { targetUuid: '[deleted]' }],
+      ['deleted with its closed merge', undefined],
+    ])('writes none when the target was erased meanwhile (its merge row %s)', async (_w, merge) => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const { service, txQueries } = withMerge(merge);
+      await service.requestErasure('dup', { userId: 'sub-target', mergeId: 'merge-1' });
+      expect(jobsOf(txQueries).every(([, successor]) => successor === null)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('target was erased meanwhile'));
+    });
+
+    it('an ordinary erasure reads no merge and writes no successor', async () => {
+      const { service, txQueries } = make();
+      await service.requestErasure('subject-1');
+      expect(txQueries.some(([sql]) => sql.includes('FOR SHARE'))).toBe(false);
+      expect(jobsOf(txQueries).every(([, successor]) => successor === null)).toBe(true);
+    });
+
+    it('carries it to social as a query parameter, and only when the job holds one', async () => {
+      const { service } = make([[job({ successorId: 'sub-target' })], [job({ id: 'job-2' })]]);
+      axios.delete.mockResolvedValue({ data: { ok: true } });
+      await service.drain();
+      expect(axios.delete.mock.calls.map(([url]) => String(url).split('/api/')[1])).toEqual([
+        'internal/users/subject-1?successor=sub-target',
+        'internal/users/subject-1',
+      ]);
+    });
+
+    it("the successor's own erasure clears it from every pending job naming it", () => {
+      const clear = CORE_ERASURE_STATEMENTS.find((st) => st.label === 'account_erasure_successor')!;
+      expect(clear.sql).toMatch(
+        /SET "successorId" = NULL\s+WHERE "successorId" = \$1 AND "completedAt" IS NULL/
+      );
+      const labels = CORE_ERASURE_STATEMENTS.map((st) => st.label);
+      // Under the merge-row lock the duplicate's erasure reads its successor under.
+      expect(labels.indexOf('alumni_merges_lock')).toBeLessThan(
+        labels.indexOf('account_erasure_successor')
+      );
+    });
+  });
+
   it("runs core's own part in-process, again at its final pass, without calling out", async () => {
     const { service, queries, txQueries } = make([[job({ service: 'core' })]]);
 

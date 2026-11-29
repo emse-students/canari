@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  Body,
   Controller,
   Get,
   Headers,
@@ -21,11 +20,6 @@ import {
 } from '../associations/lydia-contract-flux';
 import { assertInternalSecret } from './internal-secret.util';
 
-/** A Canari account id (an OIDC `sub`, not necessarily a uuid): a non-empty, bounded string. */
-function isAccountId(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= 255;
-}
-
 /**
  * Tells social-service the platform's payment provider just became active (core-service calls it
  * after saving the new provider). Releases the boutique products that were withheld ONLY because
@@ -43,28 +37,6 @@ export class InternalPaymentsController {
     private readonly associations: AssociationsService,
     @InjectDataSource() private readonly ds: DataSource
   ) {}
-
-  /**
-   * The Alumni merge (D52) re-points the merged duplicate's OWED Le Cercle top-ups to the account it
-   * was merged into (`ProductsService.moveOwedCercleDeliveries`). Core-service calls it before it
-   * requests the duplicate's erasure and requests nothing until this answered 200. Idempotent: a
-   * replay moves 0. A malformed body is a 400, never a guess.
-   */
-  @Post('cercle-deliveries/move')
-  @HttpCode(200)
-  async moveCercleDeliveries(
-    @Headers('x-internal-secret') secret: string | undefined,
-    @Body() body: { fromUserId?: unknown; toUserId?: unknown }
-  ): Promise<{ moved: number }> {
-    assertInternalSecret(secret);
-    const { fromUserId, toUserId } = body ?? {};
-    if (!isAccountId(fromUserId) || !isAccountId(toUserId)) {
-      this.logger.warn('[CERCLE_MERGE] move refused: malformed body');
-      throw new BadRequestException('fromUserId and toUserId must be account ids');
-    }
-    const { moved } = await this.products.moveOwedCercleDeliveries(fromUserId, toUserId);
-    return { moved };
-  }
 
   @Post('provider-activated')
   @HttpCode(200)

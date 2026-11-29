@@ -82,6 +82,17 @@ refusal looks it up; a completed row carries `sha256:<digest>` and its timestamp
 profile, at any point. One pending row per (subject, service) - a partial unique index - so a replayed
 `DELETE /users/me` adds nothing, while a returning person who deletes a second account gets new rows.
 
+**A merged Alumni duplicate names a successor (D52, migration 035).** `requestErasure(subject,
+{ userId, mergeId })`, called only by `AlumniMergeService.complete` for a merge proven at MiConnect,
+writes the target's subject into the SOCIAL job's `successorId`, read under a share lock on the merge
+row so that it is written only while the target is live. The worker sends it as
+`DELETE /internal/users/:id?successor=<id>`, and social-service re-points the duplicate's Le Cercle
+top-ups not yet `delivered` to it in the same transaction that anonymises the rest
+(`MOVE_OWED_CERCLE_DELIVERIES_SQL`), so a paid top-up is never left owed to `[deleted]`. The
+successor's own erasure clears every `successorId` naming it (`account_erasure_successor`), under the
+merge-row lock: nothing is ever moved onto an erased person
+([profiles-and-access](profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
+
 **What would make it wrong is reported.** Every failed attempt is a `warn` naming the service, the
 attempt count and the next attempt; a job owed for more than a day is an `error` in the daily report
 (`[ERASURE] OVERDUE service=... attempts=... lastError=...`), which is either a service that has been
@@ -252,6 +263,9 @@ nothing. It caught two defects the unit specs could not: `association_role_histo
 - **The MiConnect (authentik) identity is not deleted**: it is the school's identity provider, not
   Canari's data. Signing in after the erasure creates a new, empty Canari account.
 - **Logs** keep the first eight characters of the subject on the erasure lines, for their retention.
+- **A Le Cercle top-up still owed by an account erased on its own** (not a merged duplicate: no
+  successor) is anonymised with the rest and stranded under `[deleted]`
+  ([backlog](backlog.d/erasure-strands-owed-cercle-top-ups.md)).
 
 ## A restore replays the erasures
 

@@ -17,7 +17,11 @@ import { DataSource, Repository } from 'typeorm';
 import { WebhookDelivery } from './entities/webhook-delivery.entity';
 import { ProductsService } from './products.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
-import { ERASURE_ROW_STATEMENTS, erasureParams } from '../internal/account-erasure';
+import {
+  ERASURE_ROW_STATEMENTS,
+  MOVE_OWED_CERCLE_DELIVERIES_SQL,
+  erasureParams,
+} from '../internal/account-erasure';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -266,7 +270,7 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       /^\[CERCLE\] delivery .* intent=pi_3Gone0000…: the Cercle CREDITED it, but its row was deleted meanwhile - a credit landed with no record here$/
     );
   });
-  it("the Alumni merge: the duplicate's owed top-ups follow the target, a delivered one does not", async () => {
+  it("the Alumni merge: the duplicate's erasure moves its owed top-ups to the target, then anonymises", async () => {
     const past = new Date(Date.now() - HOUR);
     // Never reached Le Cercle (refused there, on its ladder): the money the defect lost.
     const neverSent = await insert({
@@ -281,6 +285,13 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       status: 'parked',
       nextAttemptAt: new Date(Date.now() + HOUR),
     });
+    // Created by a checkout that settled AFTER the merge closed, before the erasure ran: covered too,
+    // since the move runs inside the erasure's own transaction.
+    const late = await insert({
+      userId: 'dup-account',
+      paymentIntentId: 'pi_late',
+      status: 'pending',
+    });
     const credited = await insert({
       userId: 'dup-account',
       paymentIntentId: 'pi_credited',
@@ -292,43 +303,45 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       status: 'failed',
       nextAttemptAt: new Date(Date.now() + HOUR),
     });
-    const svc = service();
+    const [anonymise] = ERASURE_ROW_STATEMENTS.filter((st) => st.label === 'webhook_deliveries');
+    /** The two statements in the order `eraseSocialRows` runs them, in one transaction. */
+    const erase = () =>
+      ds.transaction(async (m) => {
+        const [, moved] = (await m.query(MOVE_OWED_CERCLE_DELIVERIES_SQL, [
+          'dup-account',
+          'target-account',
+        ])) as [unknown, number];
+        await m.query(anonymise.sql, erasureParams(anonymise, 'dup-account'));
+        return moved;
+      });
 
-    expect(await svc.moveOwedCercleDeliveries('dup-account', 'target-account')).toEqual({
-      moved: 2,
-      byStatus: { failed: 1, parked: 1 },
-    });
+    expect(await erase()).toBe(3);
     const userOf = async (id: string) => (await repo.findOneByOrFail({ id })).userId;
     expect(await userOf(neverSent)).toBe('target-account');
     expect(await userOf(parked)).toBe('target-account');
-    expect(await userOf(credited)).toBe('dup-account');
+    expect(await userOf(late)).toBe('target-account');
+    expect(await userOf(credited)).toBe('[deleted]');
     expect(await userOf(someoneElse)).toBe('other-account');
     // Only the recipient moved: the parked row keeps its own slow step.
     expect((await repo.findOneByOrFail({ id: parked })).nextAttemptAt!.getTime()).toBeGreaterThan(
       Date.now()
     );
-
-    // A replay of the completion finds nothing owed under the duplicate.
-    expect(await svc.moveOwedCercleDeliveries('dup-account', 'target-account')).toEqual({
-      moved: 0,
-      byStatus: {},
-    });
-
-    // The next sweep sends the top-up the duplicate paid for the TARGET, and Le Cercle credits it.
-    answers = { pi_owed: 200 };
-    expect(await svc.retryDueWebhookDeliveries()).toMatchObject({ delivered: 1, attempted: 1 });
-    expect(sentFor).toEqual({ pi_owed: 'target-account' });
-    expect(await statusOf(neverSent)).toBe('delivered');
-
-    // The duplicate's erasure, which follows: it finds no owed delivery naming the duplicate, and
-    // anonymises the delivered one as before.
-    const [erasure] = ERASURE_ROW_STATEMENTS.filter((st) => st.label === 'webhook_deliveries');
-    await ds.query(erasure.sql, erasureParams(erasure, 'dup-account'));
-    expect(await userOf(credited)).toBe('[deleted]');
     expect(
       await ds.query(
         `SELECT count(*)::int AS n FROM webhook_deliveries WHERE "userId" = '[deleted]' AND status <> 'delivered'`
       )
     ).toEqual([{ n: 0 }]);
+
+    // The final pass (or a replay) finds nothing owed under the duplicate.
+    expect(await erase()).toBe(0);
+
+    // The next sweep sends the top-up the duplicate paid for the TARGET, and Le Cercle credits it.
+    answers = { pi_owed: 200 };
+    expect(await service().retryDueWebhookDeliveries()).toMatchObject({
+      delivered: 1,
+      attempted: 1,
+    });
+    expect(sentFor).toEqual({ pi_owed: 'target-account' });
+    expect(await statusOf(neverSent)).toBe('delivered');
   });
 });

@@ -57,6 +57,13 @@ export class AccountErasureJob {
   @Column({ type: 'timestamptz', nullable: true })
   completedAt!: Date | null;
 
+  /**
+   * The account this subject's owed Le Cercle top-ups follow (an Alumni merge's target, D52), on the
+   * SOCIAL job only; null otherwise, and cleared when that account is itself erased (migration 035).
+   */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  successorId!: string | null;
+
   /** Set only by an operator closing a stuck job by hand: what was done and why. */
   @Column({ type: 'varchar', length: 500, nullable: true })
   resolution!: string | null;

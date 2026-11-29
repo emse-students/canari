@@ -1,6 +1,7 @@
 import { severMemberRepostsBetween } from '../posts/member-reposts.service';
 import { LydiaCashiersService } from '../associations/lydia-cashiers.service';
 import {
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -9,6 +10,7 @@ import {
   Headers,
   Logger,
   Post as HttpPost,
+  Query,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FOLLOW_REQUEST_NOTIFICATION } from '../follows/follow-requests.service';
@@ -25,7 +27,13 @@ import { ChannelService } from '../channels/channel.service';
 import { RedisService } from '../common/redis/redis.service';
 import { invalidatePostListCache } from '../posts/post-list-cache';
 import { PostMediaRetentionService } from '../posts/post-media-retention.service';
-import { type ErasureDb, eraseSocialRows, keptPostMediaIds } from './account-erasure';
+import {
+  type ErasureDb,
+  ERASURE_SUCCESSOR_PARAM,
+  eraseSocialRows,
+  erasureSuccessor,
+  keptPostMediaIds,
+} from './account-erasure';
 import type { EntityManager } from 'typeorm';
 import { RouteParams } from '../common/route-params';
 
@@ -310,11 +318,20 @@ export class InternalController {
   @Delete('users/:userId')
   async deleteUserData(
     @Param('userId') userId: string,
-    @Headers('x-internal-secret') headerSecret: string
+    @Headers('x-internal-secret') headerSecret: string,
+    @Query(ERASURE_SUCCESSOR_PARAM) successorParam?: unknown
   ) {
     assertInternalSecret(headerSecret);
     const who = userId.slice(0, 8);
-    this.logger.log(`[INTERNAL_DELETE] starting social data for user=${who}`);
+    const successor = erasureSuccessor(userId, successorParam);
+    if (successor === undefined) {
+      this.logger.warn(`[INTERNAL_DELETE] refused for user=${who}: a malformed successor`);
+      throw new BadRequestException('successor must be another live account id');
+    }
+    this.logger.log(
+      `[INTERNAL_DELETE] starting social data for user=${who}` +
+        (successor ? ` - owed Cercle top-ups follow ${successor.slice(0, 8)}` : '')
+    );
 
     const workspaces = await this.channelService.removeAccountFromWorkspaces(userId);
 
@@ -329,7 +346,7 @@ export class InternalController {
     const removedAtLydia = await this.lydiaCashiers.revokeBeforeErasure(userId);
 
     const result = await this.postRepo.manager.transaction((manager) =>
-      eraseSocialRows(erasureDb(manager), userId)
+      eraseSocialRows(erasureDb(manager), userId, successor)
     );
 
     for (const cashier of result.liveCashiersErased) {

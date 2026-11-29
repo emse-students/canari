@@ -56,6 +56,13 @@ export const ERASURE_ORDER: ReadonlyArray<readonly [string, string]> = ERASURE_T
 
 export type ErasureService = (typeof ERASURE_TARGETS)[number]['service'];
 
+/**
+ * The query parameter the social erasure call carries a successor in (`?successor=<id>`): the account
+ * the erased subject's owed Le Cercle top-ups are re-pointed to (D52). Read by social-service's
+ * `DELETE /internal/users/:userId`.
+ */
+export const ERASURE_SUCCESSOR_PARAM = 'successor';
+
 /** The account id written in place of an erased one, as the other services spell it. */
 export const DELETED_ACCOUNT = '[deleted]';
 
@@ -112,6 +119,16 @@ export const CORE_ERASURE_STATEMENTS: readonly {
     sql: `SELECT id FROM alumni_merges
            WHERE "targetUserId" = $1 OR "targetUuid" = (SELECT "miconnectUuid" FROM users WHERE id = $1)
            FOR UPDATE`,
+  },
+  // A successor naming THIS account on another subject's pending erasure (D52: the owed Le Cercle
+  // top-ups of a duplicate merged into it) is cleared, under the merge-row lock above: a duplicate's
+  // erasure reads its successor under a share lock on that row, so either it saw the target live and
+  // this clears it, or it ran after and wrote none. Nothing is then moved onto an erased person; a
+  // move that already ran left rows under this id, which the social part of this erasure anonymises.
+  {
+    label: 'account_erasure_successor',
+    sql: `UPDATE account_erasure_jobs SET "successorId" = NULL
+           WHERE "successorId" = $1 AND "completedAt" IS NULL`,
   },
   {
     label: 'alumni_merge_site_jobs_done',

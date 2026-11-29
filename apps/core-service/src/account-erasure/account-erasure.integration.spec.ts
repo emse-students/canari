@@ -50,6 +50,25 @@ const INTERLEAVED = {
   },
 };
 
+/** The successor cases (D52): a duplicate's Canari id, its target's Canari id (= subject), uuids. */
+const SUCCESSION = {
+  live: {
+    dup: 'succ-dup-live',
+    target: 'succ-target-live',
+    mc: '4a4a4a4a-0000-4000-8000-00000000e1a5',
+  },
+  before: {
+    dup: 'succ-dup-before',
+    target: 'succ-target-before',
+    mc: '4b4b4b4b-0000-4000-8000-00000000e1a5',
+  },
+  after: {
+    dup: 'succ-dup-after',
+    target: 'succ-target-after',
+    mc: '4c4c4c4c-0000-4000-8000-00000000e1a5',
+  },
+};
+
 const CORE_TABLES = [
   'users',
   'user_blocks',
@@ -84,9 +103,9 @@ maybe('account erasure queue against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
-    await ds.query(
-      readFileSync(join(__dirname, '..', 'migrations', '012_account_erasure_jobs.sql'), 'utf8')
-    );
+    for (const file of ['012_account_erasure_jobs.sql', '035_account_erasure_successor.sql']) {
+      await ds.query(readFileSync(join(__dirname, '..', 'migrations', file), 'utf8'));
+    }
     // `alumni_merges` is not in CORE_TABLES' copy: its migrations build it here.
     for (const file of [
       '028_alumni_link_and_merges.sql',
@@ -666,4 +685,70 @@ maybe('account erasure queue against PostgreSQL', () => {
       }))
     );
   }, 60_000);
+  /**
+   * THE SUCCESSOR OF A MERGED DUPLICATE (D52) against PostgreSQL: written on the social job while the
+   * merge's target is live, never written once the target's erasure committed first, and cleared by
+   * a target's erasure that commits after - so no owed top-up is ever moved onto an erased person.
+   */
+  describe("an Alumni duplicate's successor", () => {
+    async function mergedPair(c: { dup: string; target: string; mc: string }): Promise<string> {
+      axios.delete = jest.fn(async () => ({ data: { ok: true } }));
+      await ds.query(
+        `INSERT INTO users (id, "displayName", "miconnectUuid") VALUES ($1, 'T', $2)`,
+        [c.target, c.mc]
+      );
+      const [merge] = await ds.query(
+        `INSERT INTO alumni_merges
+           ("actorId", "duplicateUuid", "duplicateUsername", "targetUuid", "targetUserId", held,
+            "duplicateSubject", "targetSubject", "markedAt", "completedAt")
+         VALUES ('admin', gen_random_uuid(), 'alumni-88', $1, $2, '{}'::jsonb, $3, $2, now(), now())
+         RETURNING id`,
+        [c.mc, c.target, c.dup]
+      );
+      return merge.id;
+    }
+    const successorsOf = async (subject: string) =>
+      ds.query(
+        `SELECT service, "successorId" FROM account_erasure_jobs
+          WHERE "subjectId" = $1 AND "completedAt" IS NULL ORDER BY service`,
+        [subject]
+      );
+    const service = () => {
+      const erasure = new AccountErasureService(ds);
+      erasure.drain = async () => undefined;
+      return erasure;
+    };
+
+    it('the target live: the social job carries it, and no other job does', async () => {
+      const c = SUCCESSION.live;
+      const mergeId = await mergedPair(c);
+      await service().requestErasure(c.dup, { userId: c.target, mergeId });
+      expect(await successorsOf(c.dup)).toEqual(
+        ['chat-delivery', 'core', 'media', 'social'].map((svc) => ({
+          service: svc,
+          successorId: svc === 'social' ? c.target : null,
+        }))
+      );
+    }, 60_000);
+
+    it('the target erased FIRST: its merge row is gone, no successor is written', async () => {
+      const c = SUCCESSION.before;
+      const mergeId = await mergedPair(c);
+      await service().requestErasure(c.target);
+      await service().requestErasure(c.dup, { userId: c.target, mergeId });
+      expect(
+        (await successorsOf(c.dup)).every((j: { successorId: string | null }) => !j.successorId)
+      ).toBe(true);
+    }, 60_000);
+
+    it('the target erased AFTER: its erasure clears the successor before anything moves', async () => {
+      const c = SUCCESSION.after;
+      const mergeId = await mergedPair(c);
+      await service().requestErasure(c.dup, { userId: c.target, mergeId });
+      await service().requestErasure(c.target);
+      expect(
+        (await successorsOf(c.dup)).every((j: { successorId: string | null }) => !j.successorId)
+      ).toBe(true);
+    }, 60_000);
+  });
 });

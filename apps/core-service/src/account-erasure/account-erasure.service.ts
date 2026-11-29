@@ -5,12 +5,14 @@ import { DurableQueueRunner } from '../common/durable-queue';
 import { ACCESS_TOKEN_TTL_SECONDS, CREDENTIAL_SKEW_SECONDS } from '../auth/token-lifetimes';
 import {
   CORE_ERASURE_STATEMENTS,
+  DELETED_ACCOUNT,
   ERASURE_ORDER,
   ERASURE_TARGETS,
   UNKNOWN_SERVICE,
   afterSuccess,
   classifyFailure,
   describeFailure,
+  ERASURE_SUCCESSOR_PARAM,
   replayCandidates,
   retryDelayMs,
   subjectDigest,
@@ -57,6 +59,17 @@ interface ClaimedJob {
   lastAttemptAt: Date;
   lastError: string | null;
   sameFailureRun: number;
+  /** The account the subject's owed Le Cercle top-ups follow (an Alumni merge's target), or null. */
+  successorId: string | null;
+}
+
+/**
+ * The account an erased duplicate was merged into (D52): its OIDC subject, and the merge that names
+ * it. Given by `AlumniMergeService.complete` only, for a merge proven at MiConnect.
+ */
+export interface ErasureSuccessor {
+  userId: string;
+  mergeId: string;
 }
 
 /** Where a subject's erasure stands, as the sign-in refusal needs it. */
@@ -111,22 +124,41 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
    * happens or nothing does, and the caller's error is the person's to retry.
    *
    * Idempotent: a second request finds no user row and a pending job per part, and adds nothing.
+   *
+   * `successor` (an Alumni merge's completion only, D52): the account the subject's owed Le Cercle
+   * top-ups follow. It is written on the SOCIAL job, whose erasure transaction re-points those rows
+   * to it before it anonymises the rest - so a top-up created at any moment before that transaction
+   * follows the target, with no window. It is written only while the merge's target is LIVE, read
+   * under a share lock on the merge row in THIS transaction: the target's own erasure takes that
+   * row for update first (`alumni_merges_lock`) and clears every successor naming it
+   * (`account_erasure_successor`), so the two orders are both safe - the target erased first: no
+   * successor written; after: the successor cleared before anything is moved onto an erased person.
    */
-  async requestErasure(subjectId: string): Promise<void> {
+  async requestErasure(subjectId: string, successor?: ErasureSuccessor): Promise<void> {
     const who = subjectId.slice(0, 8);
-    this.logger.log(`[ERASURE] requested user=${who}`);
+    this.logger.log(
+      `[ERASURE] requested user=${who}${successor ? ` successor=${successor.userId.slice(0, 8)}` : ''}`
+    );
 
     let counts: Record<string, number> = {};
     await this.dataSource.transaction(async (manager) => {
       // Held to the commit: a sign-in's `confirmAfterSignIn` waits for it, then sees the jobs.
       await lockSubject(manager, subjectId);
+      const successorId = successor ? await this.liveSuccessor(manager, successor, who) : null;
       counts = await eraseCoreRows(manager, subjectId);
       for (const target of ERASURE_TARGETS) {
+        // A successor already recorded on a pending job is kept; a new one fills an empty slot.
         await manager.query(
-          `INSERT INTO account_erasure_jobs ("subjectId", service, "credentialsExpireAt")
-           VALUES ($1, $2, now() + make_interval(secs => $3))
-           ON CONFLICT ("subjectId", service) WHERE "completedAt" IS NULL DO NOTHING`,
-          [subjectId, target.service, ACCESS_TOKEN_TTL_SECONDS + CREDENTIAL_SKEW_SECONDS]
+          `INSERT INTO account_erasure_jobs ("subjectId", service, "credentialsExpireAt", "successorId")
+           VALUES ($1, $2, now() + make_interval(secs => $3), $4)
+           ON CONFLICT ("subjectId", service) WHERE "completedAt" IS NULL
+           DO UPDATE SET "successorId" = COALESCE(account_erasure_jobs."successorId", EXCLUDED."successorId")`,
+          [
+            subjectId,
+            target.service,
+            ACCESS_TOKEN_TTL_SECONDS + CREDENTIAL_SKEW_SECONDS,
+            target.service === 'social' ? successorId : null,
+          ]
         );
       }
     });
@@ -138,6 +170,30 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
     // The first attempt now rather than at the next tick: most erasures finish their first pass
     // before the person has closed the confirmation.
     void this.drain();
+  }
+
+  /**
+   * The successor's id if the merge naming it still has a live target, read under a SHARE lock on
+   * the merge row (see {@link requestErasure}); null - said at warning - when the target was erased
+   * meanwhile (its erasure deletes a closed merge row and blanks an open one's target).
+   */
+  private async liveSuccessor(
+    manager: EntityManager,
+    successor: ErasureSuccessor,
+    who: string
+  ): Promise<string | null> {
+    const [merge] = (await manager.query(
+      `SELECT "targetUuid" FROM alumni_merges WHERE id = $1 FOR SHARE`,
+      [successor.mergeId]
+    )) as { targetUuid: string }[];
+    if (!merge || merge.targetUuid === DELETED_ACCOUNT) {
+      this.logger.warn(
+        `[ERASURE] user=${who}: the merge's target was erased meanwhile - no successor, the owed ` +
+          'Le Cercle top-ups are anonymised with the rest'
+      );
+      return null;
+    }
+    return successor.userId;
   }
 
   /**
@@ -310,7 +366,7 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
            LIMIT $2
            FOR UPDATE SKIP LOCKED)
         RETURNING id, "subjectId", service, attempts, "credentialsExpireAt", "lastAttemptAt",
-                  "lastError", "sameFailureRun"`,
+                  "lastError", "sameFailureRun", "successorId"`,
       [
         CLAIM_LEASE_SECONDS,
         CLAIM_BATCH,
@@ -340,7 +396,13 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
       );
       return JSON.stringify(counts);
     }
-    const res = await axios.delete(target.url(job.subjectId), {
+    // The successor travels as a query parameter: social re-points the owed top-ups to it in its
+    // erasure transaction (only the social job ever carries one).
+    const base = target.url(job.subjectId);
+    const url = job.successorId
+      ? `${base}?${ERASURE_SUCCESSOR_PARAM}=${encodeURIComponent(job.successorId)}`
+      : base;
+    const res = await axios.delete(url, {
       headers: { 'x-internal-secret': this.internalSecret },
       timeout: CALL_TIMEOUT_MS,
     });

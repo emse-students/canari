@@ -2323,35 +2323,6 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
     });
   });
 
-  describe("the Alumni merge moves a duplicate's owed Cercle top-ups to its target", () => {
-    it('re-points every row not delivered, in ONE conditional statement, and counts them', async () => {
-      const { service, deliveryRepo } = makeService();
-      const query = jest.fn(async () => [[{ status: 'parked' }, { status: 'failed' }], 2]);
-      Object.assign(deliveryRepo, { query });
-
-      expect(await service.moveOwedCercleDeliveries('dup-account', 'target-account')).toEqual({
-        moved: 2,
-        byStatus: { parked: 1, failed: 1 },
-      });
-      const [[sql, params]] = query.mock.calls as unknown as [[string, string[]]];
-      expect(sql).toMatch(/SET "userId" = \$2\s+WHERE "userId" = \$1 AND status <> 'delivered'/);
-      expect(params).toEqual(['dup-account', 'target-account']);
-    });
-
-    it.each([
-      ['the same account', 'acc', 'acc'],
-      ['an erased source', '[deleted]', 'acc'],
-      ['an erased target', 'acc', '[deleted]:row'],
-    ])('refuses %s and touches nothing', async (_what, from, to) => {
-      const { service, deliveryRepo } = makeService();
-      const query = jest.fn();
-      Object.assign(deliveryRepo, { query });
-
-      await expect(service.moveOwedCercleDeliveries(from, to)).rejects.toThrow(BadRequestException);
-      expect(query).not.toHaveBeenCalled();
-    });
-  });
-
   describe('failed delivery retry, manual and automatic', () => {
     /** A row as the initial dispatch leaves it: three attempts burned, first backoff scheduled. */
     const failedRow = (overrides: Record<string, unknown> = {}) => ({
