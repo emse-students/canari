@@ -36,6 +36,8 @@ Recorded so no question answered here is asked again.
    mailbox is the member's, and Canari only reads it with the member's own sign-in) and principle 4 (independence: no
    provider added between the school's mail server and the member's device). D11's device-only path - lots 4 and 4b, the
    phone's own connection to Partage - stays the only one ([mail-client](../mail-client.md), D11).
+   What lot 5 set up outside the repository (the edge, the GitHub secrets) is inventoried by the lead and removed on the
+   owner's yes; decision 4 of 2026-11-28 (rotate the mail-alert token) becomes that token's deletion.
 
 Items 3 to 5 close a question, so no backlog entry follows. The parked media-cache question of #4223 is not on this branch's
 `open-questions.md`; whoever merges it second closes that entry and points it here.
