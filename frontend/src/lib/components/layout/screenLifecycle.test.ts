@@ -277,6 +277,26 @@ describe('createScreenLifecycle', () => {
     expect(h.retry('touch')).toBeNull();
   });
 
+  // REVIEW OF #4254: a return QUEUED before a sign-out read the session at its turn, and so ran its
+  // steps against the next session.
+  it('a return queued before its session ended never starts, even once a new session is in', async () => {
+    const leaveHeld = deferred();
+    const ran: string[] = [];
+    const h = harness(() => [{ name: 'reload', run: () => void ran.push('reload') }], {
+      leave: () => leaveHeld.promise,
+    });
+    const leaving = h.edge(false);
+    const returning = h.edge(true);
+    h.signOut();
+    h.sessionEnded();
+    h.signIn();
+    leaveHeld.resolve();
+    await Promise.all([leaving, returning]);
+    expect(ran).toEqual([]);
+    expect(h.events).not.toContain('resume-connection');
+    expect(h.events).toContain('log [RESUME] Not started - its session ended before its turn.');
+  });
+
   it('nothing owed after a clean return: the retry trigger is a no-op', async () => {
     const h = harness(() => [{ name: 'reload', run: () => undefined }]);
     await h.edge(false);
