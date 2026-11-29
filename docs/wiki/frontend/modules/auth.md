@@ -2580,8 +2580,8 @@ Tests: `stores/auth.test.ts`, "the local identity at sign-out" (each fails witho
 the order, the generation, the count), and one per consumer, each failing without its branch:
 `offlineUnlock.test.ts` (both `loginImpl` catches), `signOutInProgressReconnect.test.ts`,
 `startGatewayHandshake.test.ts`, `promoteOfflineSession.test.ts`,
-`useChannelWorkspaces.svelte.test.ts`. `stopPushService` reads `currentUserId()` synchronously and
-relies on running from the handler, before the identity goes; a comment there says so.
+`useChannelWorkspaces.svelte.test.ts`. (The sign-out sends no push deregistration since 2026-11-29: the
+server ends the push rows with the session, [sessions](../../sessions.md).)
 
 **The contract, unchanged:** a deliberate sign-out keeps the vault slot (see above), and it never
 unlocks it again by itself. Only a NEW sign-in of the same account reopens it without the PIN.
