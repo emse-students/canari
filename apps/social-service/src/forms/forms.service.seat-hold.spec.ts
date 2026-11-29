@@ -23,6 +23,7 @@ import {
   PAYMENT_REQUEST_LIFETIME_SECONDS,
   PENDING_PAYMENT_HOLD_SECONDS,
   PREVIOUS_PAYMENT_OPEN,
+  PREVIOUS_PAYMENT_UNVERIFIED,
   ALREADY_ANSWERED,
   overCapacityFirst,
   seatHoldingWhere,
@@ -302,13 +303,24 @@ describe('FormsService - the seat a pending payment holds', () => {
       // By id, or by a criteria object (the conditional naming of a request, `issueOnlineRequest`).
       update: jest.fn(async (criteria: string | Record<string, unknown>, values: Partial<Row>) => {
         await roundTrip();
+        const write = (target: Row) => {
+          for (const [key, value] of Object.entries(values)) {
+            // A raw SQL value (the `issue-unknown` origin's CASE, `dropSettledOrderRef`).
+            (target as any)[key] =
+              typeof value === 'function'
+                ? target.paymentCancelOrigin === 'issue-unknown'
+                  ? null
+                  : target.paymentCancelOrigin
+                : value;
+          }
+        };
         if (typeof criteria === 'string') {
-          Object.assign(byId(criteria), values);
+          write(byId(criteria));
           return { affected: 1 };
         }
         const target = rows.find((r) => matches(r, criteria));
         if (!target) return { affected: 0 };
-        Object.assign(target, values);
+        write(target);
         return { affected: 1 };
       }),
       createQueryBuilder: () => {
@@ -555,6 +567,8 @@ describe('FormsService - the seat a pending payment holds', () => {
         /** What an OLDER core answered for 6, before the state was typed: a wire mismatch. */
         | 'closed'
         | Error,
+      /** What a read BY ORDER_REF answers for a given ref, over `stateAnswer`. */
+      stateByRef: {} as Record<string, 'paid' | 'open' | 'not-found'>,
       /** Runs inside the state read, as a concurrent retry replacing the row's request may. */
       duringState: null as null | (() => void),
       /** Runs inside the cancel call, as Lydia's own cancel callback for the old request may. */
@@ -579,7 +593,9 @@ describe('FormsService - the seat a pending payment holds', () => {
       }
       if (route === 'request-state') {
         core.duringState?.();
-        if (core.stateAnswer instanceof Error) throw core.stateAnswer;
+        // One answer per order_ref when a test reads several rows of one person.
+        const answer = core.stateByRef[body?.orderRef as string] ?? core.stateAnswer;
+        if (answer instanceof Error) throw answer;
         // core-service classifies Lydia's code (`CheckoutRequestStateKind`) and passes it along.
         const raw = {
           paid: '1',
@@ -589,8 +605,8 @@ describe('FormsService - the seat a pending payment holds', () => {
           unknown: '9',
           'not-found': 'error 2',
           closed: '6',
-        }[core.stateAnswer];
-        return { data: { ok: true, state: core.stateAnswer, raw } };
+        }[answer];
+        return { data: { ok: true, state: answer, raw } };
       }
       expect(route).toBe('create-checkout-session');
       if (core.duringCreate) await core.duringCreate();
@@ -2902,23 +2918,23 @@ describe('FormsService - the seat a pending payment holds', () => {
       });
 
       it.each(['open', 'unknown'] as const)(
-        'refuses PREVIOUS_PAYMENT_OPEN while the request reads %s, issuing nothing',
+        'refuses PREVIOUS_PAYMENT_UNVERIFIED while the request reads %s, issuing nothing',
         async (answer) => {
           const { service, rows, core } = await unknownThenLapsed();
           core.stateAnswer = answer;
           await expect(resume(service)).rejects.toMatchObject({
-            response: { code: PREVIOUS_PAYMENT_OPEN },
+            response: { code: PREVIOUS_PAYMENT_UNVERIFIED },
           });
           expect(core.calls.map((c) => c.route)).toEqual(['request-state']);
           expect(rows[0]).toMatchObject({ paymentCancelOrigin: 'issue-unknown' });
         }
       );
 
-      it('refuses PREVIOUS_PAYMENT_OPEN when the read itself fails', async () => {
+      it('refuses PREVIOUS_PAYMENT_UNVERIFIED when the read itself fails', async () => {
         const { service, core } = await unknownThenLapsed();
         core.stateAnswer = new Error('socket hang up');
         await expect(resume(service)).rejects.toMatchObject({
-          response: { code: PREVIOUS_PAYMENT_OPEN },
+          response: { code: PREVIOUS_PAYMENT_UNVERIFIED },
         });
         expect(core.calls.map((c) => c.route)).toEqual(['request-state']);
       });
@@ -3052,7 +3068,7 @@ describe('FormsService - the seat a pending payment holds', () => {
         core.stateAnswer = 'open';
         const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
         await expect(resume(service)).rejects.toMatchObject({
-          response: { code: PREVIOUS_PAYMENT_OPEN },
+          response: { code: PREVIOUS_PAYMENT_UNVERIFIED },
         });
         expect(warn).toHaveBeenCalledWith(
           expect.stringMatching(/\[ISSUE-UNKNOWN-STUCK\] submission ans: .* minutes after/)
@@ -3137,7 +3153,7 @@ describe('FormsService - the seat a pending payment holds', () => {
           const { rows, core, toCash } = await cash(over);
           core.stateAnswer = 'open';
           await expect(toCash()).rejects.toMatchObject({
-            response: { code: PREVIOUS_PAYMENT_OPEN },
+            response: { code: PREVIOUS_PAYMENT_UNVERIFIED },
           });
           expect(rows[0].paymentMethod).toBeNull();
           expect(rows[0].paymentStatus).not.toBe('pending_cash');
@@ -3154,16 +3170,244 @@ describe('FormsService - the seat a pending payment holds', () => {
           expect(rows[0].paymentStatus).toBe('pending_cash');
         });
 
+        // The receipt page POLLS the offer: it must never ask Lydia. Past its hold such a row IS
+        // offered; the switch route reads the order_ref once.
         it.each(shapes)(
-          'does not offer %s to a guest while the request is open',
+          'offers %s to a guest past its hold, and asks Lydia nothing',
           async (_l, over) => {
             const { service, rows, core } = await cash(over);
             rows[0].userId = null;
-            core.stateAnswer = 'open';
-            await expect((service as any).guestCashSwitchOffered('ans')).resolves.toBe(false);
-            expect(core.calls[0].route).toBe('request-state');
+            await expect((service as any).guestCashSwitchOffered('ans')).resolves.toBe(true);
+            expect(core.calls).toEqual([]);
           }
         );
+
+        it('does not offer a pending row still within its hold (its call may not have landed)', async () => {
+          const { service, rows, core } = await cash({ paymentCancelOrigin: null });
+          rows[0].userId = null;
+          rows[0].paymentRequestedAt = T0;
+          await expect((service as any).guestCashSwitchOffered('ans')).resolves.toBe(false);
+          expect(core.calls).toEqual([]);
+        });
+
+        it('drops the dead order_ref once, in the switch route, and switches', async () => {
+          const { rows, core, toCash } = await cash({
+            paymentStatus: 'cancelled',
+            paymentCancelOrigin: 'member',
+          });
+          core.stateAnswer = 'not-found';
+          await expect(toCash()).resolves.toMatchObject({ cashPayment: true });
+          expect(rows[0]).toMatchObject({ lydiaOrderRef: null, lydiaVendorToken: null });
+          expect(core.calls.filter((c) => c.route === 'request-state')).toHaveLength(1);
+        });
+
+        it('keeps the order_ref of a pending row within its hold, even read dead', async () => {
+          const { rows, core, toCash } = await cash({ paymentCancelOrigin: null });
+          rows[0].paymentRequestedAt = T0;
+          const ref = rows[0].lydiaOrderRef;
+          core.stateAnswer = 'not-found';
+          await expect(toCash()).rejects.toBeDefined();
+          expect(rows[0].lydiaOrderRef).toBe(ref);
+        });
+
+        // A `pending` row within its hold is a payment being issued: never reported as stuck.
+        it('reads a pending row within its hold for a payment made, without a stuck WARN', async () => {
+          const { rows, core, toCash } = await cash({ paymentCancelOrigin: null });
+          rows[0].paymentRequestedAt = T0;
+          core.stateAnswer = 'open';
+          const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+          await expect(toCash()).rejects.toMatchObject({
+            response: { code: PREVIOUS_PAYMENT_OPEN },
+          });
+          expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('ISSUE-UNKNOWN-STUCK'));
+        });
+
+        it('still records a pending row within its hold that was paid', async () => {
+          const { rows, core, toCash } = await cash({ paymentCancelOrigin: null });
+          rows[0].paymentRequestedAt = T0;
+          core.stateAnswer = 'paid';
+          await expect(toCash()).resolves.toEqual({ submissionId: 'ans', alreadyPaid: true });
+          expect(rows[0].paymentStatus).toBe('paid');
+        });
+      });
+
+      // A FRESH SUBMIT reads the person's older row first (follow-up of #4267).
+      describe('a fresh submit with an older row holding an order_ref', () => {
+        const older = async () => {
+          const st = await unknownThenLapsed();
+          // The member cancelled it past its hold: it no longer counts as an answer.
+          st.rows[0].paymentStatus = 'cancelled';
+          st.rows[0].paymentCancelOrigin = 'member';
+          st.core.calls.length = 0;
+          const submit = () =>
+            st.service.submit('f1', {
+              userId: 'u1',
+              answers: {},
+              payerEmail: 'p@example.org',
+            } as any);
+          return { ...st, submit };
+        };
+
+        it('records the older payment and answers alreadyPaid when Lydia says paid', async () => {
+          const { rows, core, submit } = await older();
+          core.stateAnswer = 'paid';
+          await expect(submit()).resolves.toEqual({ submissionId: 'ans', alreadyPaid: true });
+          expect(rows).toHaveLength(1);
+          expect(rows[0].paymentStatus).toBe('paid');
+          expect(core.calls.map((c) => c.route)).toEqual(['request-state']);
+        });
+
+        // P3-4 (review of #4272): the caller's OWN live request is settled even when an older row is
+        // found paid, so its named request does not stay payable beside the older payment.
+        it('still settles the live request of the caller when an older row is found paid', async () => {
+          const { rows, core, submit } = await older();
+          rows.push(
+            released({
+              id: 'mine',
+              paymentStatus: 'pending',
+              paymentRequestedAt: ago(60_000),
+              paymentRequestId: '555',
+              stripeSessionId: 'uuid-live',
+              paymentCancelOrigin: null,
+              lydiaOrderRef: null,
+              lydiaVendorToken: 'vendor',
+            })
+          );
+          core.stateByRef[rows[0].lydiaOrderRef!] = 'paid';
+          await expect(submit()).resolves.toEqual({ submissionId: 'ans', alreadyPaid: true });
+          const cancel = core.calls.find((c) => c.route === 'cancel-request');
+          expect(cancel?.body).toMatchObject({ requestId: '555' });
+        });
+
+        it('refuses PREVIOUS_PAYMENT_UNVERIFIED while the older request is open, creating nothing', async () => {
+          const { rows, core, submit } = await older();
+          core.stateAnswer = 'open';
+          await expect(submit()).rejects.toMatchObject({
+            response: { code: PREVIOUS_PAYMENT_UNVERIFIED },
+          });
+          expect(rows).toHaveLength(1);
+          expect(core.calls.map((c) => c.route)).toEqual(['request-state']);
+        });
+
+        it('refuses PREVIOUS_PAYMENT_UNVERIFIED when the read fails', async () => {
+          const { core, submit } = await older();
+          core.stateAnswer = new Error('socket hang up');
+          await expect(submit()).rejects.toMatchObject({
+            response: { code: PREVIOUS_PAYMENT_UNVERIFIED },
+          });
+        });
+
+        // ONE OLDER ROW MUST NOT HIDE ANOTHER (review of #4272): every row is read.
+        const second = (rows: Row[]) =>
+          rows.push(
+            released({
+              id: 'ans2',
+              paymentStatus: 'expired',
+              paymentRequestId: null,
+              stripeSessionId: null,
+              lydiaOrderRef: 'form:ans2:bbbbbbbb',
+              lydiaVendorToken: 'vendor',
+            })
+          );
+
+        it('records the second row when the first reads free and the second was paid', async () => {
+          const { rows, core, submit } = await older();
+          second(rows);
+          core.stateByRef[rows[0].lydiaOrderRef!] = 'not-found';
+          core.stateByRef['form:ans2:bbbbbbbb'] = 'paid';
+          await expect(submit()).resolves.toEqual({ submissionId: 'ans2', alreadyPaid: true });
+          expect(rows.find((r) => r.id === 'ans2')!.paymentStatus).toBe('paid');
+          expect(core.calls.filter((c) => c.route === 'request-state')).toHaveLength(2);
+          // The dead one is no longer a candidate.
+          expect(rows[0]).toMatchObject({ lydiaOrderRef: null, lydiaVendorToken: null });
+        });
+
+        it('records a paid row even when another one is still open', async () => {
+          const { rows, core, submit } = await older();
+          second(rows);
+          core.stateByRef[rows[0].lydiaOrderRef!] = 'open';
+          core.stateByRef['form:ans2:bbbbbbbb'] = 'paid';
+          await expect(submit()).resolves.toEqual({ submissionId: 'ans2', alreadyPaid: true });
+        });
+
+        it('refuses, UNVERIFIED, when one reads free and the other stays open', async () => {
+          const { rows, core, submit } = await older();
+          second(rows);
+          core.stateByRef[rows[0].lydiaOrderRef!] = 'not-found';
+          core.stateByRef['form:ans2:bbbbbbbb'] = 'open';
+          await expect(submit()).rejects.toMatchObject({
+            response: { code: PREVIOUS_PAYMENT_UNVERIFIED },
+          });
+          expect(rows[0].lydiaOrderRef).toBeNull();
+          expect(rows.find((r) => r.id === 'ans2')!.lydiaOrderRef).toBe('form:ans2:bbbbbbbb');
+        });
+
+        // P1 (review of #4272): a LIVE row is never read nor dropped - its call may not have landed.
+        it('never reads a live pending row of a concurrent press, and refuses PREVIOUS_PAYMENT_OPEN', async () => {
+          const st = lydia([
+            released({
+              id: 'live',
+              paymentStatus: 'pending',
+              paymentRequestId: null,
+              stripeSessionId: null,
+              paymentRequestedAt: T0,
+              paymentCancelOrigin: null,
+              lydiaOrderRef: 'form:live:cccccccc',
+              lydiaVendorToken: 'vendor',
+            }),
+          ]);
+          st.core.stateAnswer = 'not-found';
+          // `exceptId` undefined: this press read `previous` BEFORE the other press created the row.
+          await expect(
+            (st.service as any).settleOlderUnnamedRows('f1', 'u1', undefined)
+          ).rejects.toMatchObject({ response: { code: PREVIOUS_PAYMENT_OPEN } });
+          expect(st.core.calls).toEqual([]);
+          expect(st.rows[0].lydiaOrderRef).toBe('form:live:cccccccc');
+        });
+
+        it('says ONE line for an unreadable read, as an outage and not as a stuck request', async () => {
+          const { core, submit } = await older();
+          core.stateAnswer = new Error('socket hang up');
+          const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+          await expect(submit()).rejects.toMatchObject({
+            response: { code: PREVIOUS_PAYMENT_UNVERIFIED },
+          });
+          const lines = warn.mock.calls.map((c) => String(c[0]));
+          expect(lines.filter((l) => l.includes('ISSUE-UNKNOWN-UNREADABLE'))).toHaveLength(1);
+          expect(lines.filter((l) => l.includes('ISSUE-UNKNOWN-STUCK'))).toHaveLength(0);
+          expect(lines.filter((l) => l.includes('socket hang up'))).toHaveLength(1);
+        });
+
+        it('drops a dead order_ref and the unknown-issue origin, so the next submit reads nothing', async () => {
+          const { rows, core, submit } = await older();
+          rows[0].paymentStatus = 'expired';
+          rows[0].paymentCancelOrigin = 'issue-unknown';
+          core.stateAnswer = 'not-found';
+          await submit();
+          expect(rows[0]).toMatchObject({
+            lydiaOrderRef: null,
+            lydiaVendorToken: null,
+            paymentCancelOrigin: null,
+          });
+        });
+
+        it('lets the submit proceed once Lydia says nothing can be paid', async () => {
+          const { core, submit } = await older();
+          core.stateAnswer = 'not-found';
+          await expect(submit()).resolves.toMatchObject({ checkoutUrl: expect.any(String) });
+          expect(core.calls[0].route).toBe('request-state');
+        });
+      });
+
+      it('accuses at ERROR when the age of a stuck request cannot be read', async () => {
+        const { service, core } = await unknownThenLapsed();
+        core.stateAnswer = 'open';
+        (service as any).submissionRepo.manager.query.mockRejectedValueOnce(new Error('db gone'));
+        const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        await expect(resume(service)).rejects.toMatchObject({
+          response: { code: PREVIOUS_PAYMENT_UNVERIFIED },
+        });
+        expect(error).toHaveBeenCalledWith(expect.stringContaining('age of the stuck request'));
       });
 
       it('is read the same once the expiry job has expired it', async () => {
