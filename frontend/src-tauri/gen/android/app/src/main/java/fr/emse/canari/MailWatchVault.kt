@@ -7,7 +7,6 @@ import android.util.Log
 import fr.emse.canari.mail.NativeVaultOrder
 import fr.emse.canari.mail.NativeVaultRecord
 import fr.emse.canari.mail.nativeCopyFileUserOf
-import fr.emse.canari.mail.nativePersistentFileName
 import fr.emse.canari.mail.nativeVaultAad
 import fr.emse.canari.mail.nativeVaultFileName
 import fr.emse.canari.mail.nativeVaultPlaintext
@@ -92,16 +91,6 @@ object MailWatchVault {
         return files.firstOrNull()
     }
 
-    /**
-     * Whether a copy is armed WITH the persistent-watch choice on: what resumes the native watch at
-     * boot and after a kill - never the copy's existence alone (the push path needs the copy too).
-     */
-    fun persistentArmed(context: Context): Boolean {
-        val armed = armed(context) ?: return false
-        val name = nativePersistentFileName(armed.userId) ?: return false
-        return File(dir(context), name).exists()
-    }
-
     /** Whether [userId]'s copy is still there: checked by the native watcher before each cursor write and notice. */
     fun stillArmed(context: Context, userId: String): Boolean {
         val name = nativeVaultFileName(userId) ?: return false
@@ -112,13 +101,13 @@ object MailWatchVault {
      * Seals [record] for [userId], replacing any copy (this account's or another's). Atomic: a
      * sibling file renamed over it. `false` (logged) when it was not written.
      */
-    fun arm(context: Context, userId: String, record: NativeVaultRecord, persistent: Boolean, sentAt: Long): Boolean {
-        val sealed = order.sealIf(sentAt) { sealUnderLock(context, userId, record, persistent) }
+    fun arm(context: Context, userId: String, record: NativeVaultRecord, sentAt: Long): Boolean {
+        val sealed = order.sealIf(sentAt) { sealUnderLock(context, userId, record) }
         if (!sealed) Log.i(TAG, "arm not sealed (a forget arrived after it, or the write failed)")
         return sealed
     }
 
-    private fun sealUnderLock(context: Context, userId: String, record: NativeVaultRecord, persistent: Boolean): Boolean {
+    private fun sealUnderLock(context: Context, userId: String, record: NativeVaultRecord): Boolean {
         val name = nativeVaultFileName(userId)
         if (name == null) {
             Log.e(TAG, "arm refused: an account id outside the allowlist")
@@ -145,14 +134,7 @@ object MailWatchVault {
                 Log.e(TAG, "arm failed: the sealed copy was not renamed into place")
                 return false
             }
-            // The persistent-watch choice beside it: written AFTER the copy, so a marker never names a
-            // copy that is not there.
-            val marker = File(d, nativePersistentFileName(userId)!!)
-            if (persistent) marker.createNewFile() else if (marker.exists() && !marker.delete()) {
-                Log.e(TAG, "arm: the persistent-watch marker was NOT removed")
-                return false
-            }
-            Log.i(TAG, "the mailbox password is sealed for the native watcher (persistent=$persistent)") // log-safe: one boolean choice, never the password
+            Log.i(TAG, "the mailbox password is sealed for the native watcher")
             true
         } catch (e: Exception) {
             Log.e(TAG, "arm failed: ${e.javaClass.simpleName}")
@@ -200,8 +182,8 @@ object MailWatchVault {
 
     /**
      * Erases [userId]'s copy (and its `.tmp` sibling, as Rust's `erase_vault`), or EVERY copy when
-     * `null` (a remote revocation does not know the account) - and then the Keystore key too, so
-     * nothing sealed under it can ever open again. [alsoCursor]: the account is gone (D8), its cursor
+     * `null` (the server turned the mail off, a sign-out that does not know the account). The Keystore
+     * key stays: it wraps the next copy. [alsoCursor]: the account is gone (D8), its cursor
      * goes too. [seen]: the run's own erase, skipped when a copy was written after the one it opened
      * (`null`: a forget, which erases whatever is there). `false` when skipped. Idempotent.
      */
@@ -218,19 +200,19 @@ object MailWatchVault {
             val c = cursorFile(context, userId)
             if (c.exists() && !c.delete()) Log.e(TAG, "the closed account's cursor was NOT erased")
         }
-        if (userId == null) deleteKey()
         Log.i(TAG, "erase done: ${files.size} files, cursor too: $alsoCursor") // log-safe: a count and a boolean
     }.also { if (!it) Log.i(TAG, "erase skipped: a newer copy was written since it was opened") }
 
-    /** Crypto-shred: the key goes, so a copy missed anywhere can never be opened. */
-    private fun deleteKey() {
-        try {
-            val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
-            if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS)
-            Log.i(TAG, "the sealed copy's Keystore key is deleted")
-        } catch (e: Exception) {
-            Log.e(TAG, "the Keystore key was NOT deleted: ${e.javaClass.simpleName}")
+    /**
+     * Erases [userId]'s cursor (and a write in flight). Called by [NativeMailWatcher.forget] once the
+     * runs are joined, so nothing writes it back. Idempotent; a failure is logged.
+     */
+    fun eraseCursor(context: Context, userId: String) {
+        val c = cursorFile(context, userId)
+        for (f in listOf(File(c.parentFile, "${c.name}.tmp"), c)) {
+            if (f.exists() && !f.delete()) Log.e(TAG, "a cursor file was NOT erased")
         }
+        Log.i(TAG, "the account's cursor is erased")
     }
 
     private fun existingKey(): SecretKey? {

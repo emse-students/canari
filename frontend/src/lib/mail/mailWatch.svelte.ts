@@ -40,6 +40,7 @@ import type { MailSessionState } from './mailSession';
 import { MailWatcher, type CheckOutcome, type NewMail } from './mailWatcher';
 import {
   eraseNativeMailPassword,
+  forgetEveryNativeMailCopy,
   platformCursorStore,
   type MailCursorStore,
 } from './mailWatchCursor';
@@ -217,6 +218,21 @@ export function backgroundRefreshWanted(
  * rule ({@link backgroundRefreshWanted}: only READ facts decide, an unknown one leaves it), plus the
  * user's own "remember" - an open mailbox whose password is not remembered is a fact read false.
  */
+/**
+ * Whether the facts a NEW document reads are settled enough to say its watcher will NOT run, so the
+ * watch the document before it held is handed on (`page`, Android) - or `false` while they may still
+ * turn to a run (the server's answer not read, a mailbox still resuming). A run that starts CLAIMS
+ * the watch instead, so a reload with the copy armed costs no native sign-in (review of #4213, P3-5).
+ * Pure.
+ */
+export function pageFactsSettled(facts: WatchFacts): boolean {
+  if (!facts.mailKnown) return false;
+  if (!facts.mailOn || !facts.signedIn) return true;
+  if (!facts.client) return false;
+  if (!facts.wanted || !facts.eligible) return true;
+  return facts.state !== 'signed_out';
+}
+
 export function nativeWatchWanted(
   facts: WatchFacts,
   previous: MailSessionState['kind'] | null
@@ -423,6 +439,9 @@ export class CursorEraseOrder {
 
 let watching = false;
 
+/** The native-copy decision "the server turned the mail off" (see `apply`). */
+const MAIL_OFF_NATIVE_KEY = 'mail-off';
+
 /**
  * Follows the facts of {@link watcherShouldRun} for the account's mail client, ONCE per document
  * (`watchMailTab` calls it). Idempotent.
@@ -443,6 +462,11 @@ export function watchMailNotifications(): void {
   let lastFacts: WatchFacts | null = null;
   /** The last native-copy decision acted on, keyed by what it was decided from (lot 4b). */
   let lastNativeKey: string | null = null;
+  /**
+   * Whether this document has settled the watch the document before it held (Android): claimed by
+   * its run, or handed on by `page` once its facts say no run (see {@link pageFactsSettled}).
+   */
+  let pageSettled = false;
 
   const factsKey = (facts: WatchFacts) =>
     `${facts.mailOn}|${facts.wanted}|${facts.eligible}|${facts.state}|${facts.needsPersistent}|${facts.persistent}`;
@@ -518,7 +542,25 @@ export function watchMailNotifications(): void {
       // D8 erased the switch's key: the value this document read for it goes with it.
       forgetMailNotificationsSwitch(facts.client.userId);
     }
-    if (isAndroidTauriRuntime() && facts.client) applyNativeCopy(facts, previous, facts.client);
+    if (isAndroidTauriRuntime()) {
+      if (!pageSettled && (run || pageFactsSettled(facts))) {
+        pageSettled = true;
+        // A run claims the watch itself (`runExclusive`); with none, the watch is handed on.
+        if (!run) announceAndroidPageReplaced();
+      }
+      if (facts.mailKnown && !facts.mailOn) {
+        // THE KILL SWITCH REACHES THE NATIVE WATCHER WHATEVER THE CLIENT (review of #4213, P1): with
+        // the mail off no client is built, yet a copy sealed earlier would keep a native run signing
+        // in to Partage at every boot. Every copy is forgotten, once per decision.
+        if (lastNativeKey !== MAIL_OFF_NATIVE_KEY) {
+          lastNativeKey = MAIL_OFF_NATIVE_KEY;
+          Log.i('MAIL-WATCH', 'the server turned the mail off - every native copy is forgotten');
+          forgetEveryNativeMailCopy();
+        }
+      } else if (facts.client) {
+        applyNativeCopy(facts, previous, facts.client);
+      }
+    }
     if (isIosTauriRuntime()) {
       const flag = backgroundRefreshWanted(facts, previous);
       if (flag !== null) void writeMailRefreshFlag(flag, 'a fact changed');
@@ -610,9 +652,8 @@ export function watchMailNotifications(): void {
   });
 
   if (isAndroidTauriRuntime() && typeof window !== 'undefined') {
-    // The document before this one is gone: an armed watch goes native until this page claims it,
-    // an unarmed one ends (the native table, `decideMailWatch`).
-    announceAndroidPageReplaced();
+    // The document before this one is gone: `apply` settles its watch once the facts are read (a run
+    // claims it; with none, `page` hands an armed watch to native, or ends an unarmed one).
     window.addEventListener(NATIVE_MAIL_EVENT, (event) => {
       const detail = (event as CustomEvent<{ kind?: string; code?: string }>).detail ?? {};
       Log.i(

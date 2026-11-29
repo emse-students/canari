@@ -93,16 +93,6 @@ class MailWatchTest {
     }
 
     @Test
-    fun `with the persistent watch off, the copy resumes nothing and a gone page ends the watch`() {
-        // Mail lot 5: the copy stays for the push path's check, but no persistent native watch runs.
-        val resume = MailWatchCommand.Resume(spec)
-        assertTrue(decideMailWatch(off, resume, armed = true, persistent = false) is MailWatchEffect.Ignore)
-        assertEquals(MailWatchEffect.EnterForeground(spec, native), decideMailWatch(off, resume, armed = true, persistent = true))
-        assertTrue(decideMailWatch(page, MailWatchCommand.PageGone, armed = true, persistent = false) is MailWatchEffect.Leave)
-        assertTrue(decideMailWatch(native, MailWatchCommand.PageGone, armed = true, nativeAlive = false, persistent = false) is MailWatchEffect.Leave)
-    }
-
-    @Test
     fun `a stop reaches the service only when a watch is held or a start is queued`() {
         assertTrue(!stopReachesService(running = false, startsQueued = 0))
         assertTrue(stopReachesService(running = true, startsQueued = 0))
@@ -164,17 +154,17 @@ class MailWatchTest {
         assertTrue(!mailBridgeMessageAccepted(true, "null", app))
         assertTrue(!mailBridgeMessageAccepted(true, null, app))
         // No wildcard any more (review minor 8): `*` is a string like any other.
-        assertTrue(!mailBridgeMessageAccepted(true, "http://10.0.0.2:5173", setOf("*")))
+        assertTrue(!mailBridgeMessageAccepted(true, "http://198.51.100.2:5173", setOf("*")))
     }
 
     @Test
     fun `the bridge listens to the app's origin, and to the dev server's in debug only`() {
-        assertEquals(setOf("http://tauri.localhost"), mailBridgeOrigins(debug = false, devHost = "192.168.1.20"))
+        assertEquals(setOf("http://tauri.localhost"), mailBridgeOrigins(debug = false, devHost = "198.51.100.20"))
         assertEquals(
             setOf("http://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"),
             mailBridgeOrigins(debug = true, devHost = ""),
         )
-        assertTrue("http://192.168.1.20:1420" in mailBridgeOrigins(debug = true, devHost = "192.168.1.20"))
+        assertTrue("http://198.51.100.20:1420" in mailBridgeOrigins(debug = true, devHost = "198.51.100.20"))
         // A host that would smuggle a path or a port is not added.
         assertEquals(3, mailBridgeOrigins(debug = true, devHost = "evil.example/x").size)
         assertEquals(3, mailBridgeOrigins(debug = true, devHost = "a:1").size)

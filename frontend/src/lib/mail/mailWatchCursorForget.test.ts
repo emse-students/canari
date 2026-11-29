@@ -1,35 +1,58 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { invoke, forgetAndroidMailWatch } = vi.hoisted(() => ({
+const { invoke, forgetAndroidMailWatch, platform } = vi.hoisted(() => ({
   invoke: vi.fn(async (..._args: unknown[]) => undefined),
-  forgetAndroidMailWatch: vi.fn(),
+  forgetAndroidMailWatch: vi.fn((..._args: unknown[]) => true),
+  platform: { android: true },
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => true }));
+vi.mock('$lib/utils/appVersion', () => ({ isAndroidTauriRuntime: () => platform.android }));
 vi.mock('$lib/mobile/androidMailWatch', () => ({ forgetAndroidMailWatch }));
 
-import { eraseNativeMailPassword, forgetNativeMailWatch } from './mailWatchCursor';
+import {
+  eraseNativeMailPassword,
+  forgetEveryNativeMailCopy,
+  forgetNativeMailWatch,
+} from './mailWatchCursor';
 
 /**
  * REVIEW B1 OF #4213: erasing the sealed copy must stop a native run that is going, whatever the
- * page believes - so every erase path sends the bridge's `forget` (erase AND stop, one native op)
- * unconditionally, beside the Rust erasure.
+ * page believes - so every erase path sends the bridge's `forget` (erase AND stop, one native op).
+ * REVIEW P3-2: on Android that op is the ONLY deleter (the cursor too, after the runs are joined) -
+ * a Rust delete beside it would be a second, unordered erasure. Elsewhere Rust erases.
  */
-describe('every native erase path tells the native watcher to forget', () => {
+describe('every native erase path', () => {
   beforeEach(() => {
     invoke.mockClear();
     forgetAndroidMailWatch.mockClear();
+    platform.android = true;
   });
 
-  it('the password copy erased (a mail sign-out, unticked, refused, the Canari sign-out)', async () => {
+  it('Android: the password copy goes through the ordered native forget alone', async () => {
     await eraseNativeMailPassword('u1');
     expect(forgetAndroidMailWatch).toHaveBeenCalledWith('u1');
-    expect(invoke).toHaveBeenCalledWith('mail_watch_vault_erase', { userId: 'u1' });
+    expect(invoke).not.toHaveBeenCalled();
   });
 
-  it('the whole native state erased (D8, the switch off, the local wipe)', async () => {
+  it('Android: the whole state (D8, the switch off, the wipe) goes with the cursor, natively', async () => {
     await forgetNativeMailWatch('u1');
-    expect(forgetAndroidMailWatch).toHaveBeenCalledWith('u1');
+    expect(forgetAndroidMailWatch).toHaveBeenCalledWith('u1', true);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('Android: every copy is forgotten when the account is not known (mail off, sign-out)', () => {
+    forgetEveryNativeMailCopy();
+    expect(forgetAndroidMailWatch).toHaveBeenCalledWith(null);
+  });
+
+  it('the other apps erase through Rust, and send no native forget', async () => {
+    platform.android = false;
+    await eraseNativeMailPassword('u1');
+    await forgetNativeMailWatch('u1');
+    forgetEveryNativeMailCopy();
+    expect(forgetAndroidMailWatch).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith('mail_watch_vault_erase', { userId: 'u1' });
     expect(invoke).toHaveBeenCalledWith('mail_watch_forget', { userId: 'u1' });
   });
 });

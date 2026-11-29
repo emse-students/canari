@@ -1,5 +1,6 @@
 import { deliveryUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
+import { forgetEveryNativeMailCopy } from './mailWatchCursor';
 import { writeMailRefreshFlag } from './mailWatchFlag';
 import { forgetMailPassword } from './sealedMailPassword';
 
@@ -94,7 +95,9 @@ export async function endMailOnSignOut(
   store?: Storage
 ): Promise<void> {
   if (leavingUserId === null) {
-    Log.d('MAIL', `canari sign-out (${reason}): no account id, no remembered password to forget`);
+    // The account is not known: whatever native copy is on the device goes (review of #4213, P3-3).
+    Log.d('MAIL', `canari sign-out (${reason}): no account id - every native copy is forgotten`);
+    forgetEveryNativeMailCopy();
   } else {
     try {
       forgetMailPassword(leavingUserId, store ?? localStorage);

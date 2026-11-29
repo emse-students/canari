@@ -749,6 +749,36 @@ its 300 reloads. On the targets with an address for the take-out: 0 failures in 
 300. On the targets with a container name and the API switch: 0 failures in 37 018 POSTs across
 300. Case 2 alone crosses four such reloads, which is why the window showed once in 58 runs.
 
+**The new replica is not chosen before it listens (2026-11-29).** Docker's DNS names a container from
+its START, and the list at rest is the service's DNS name, so between `up --scale` and the first healthy
+read a proxy could pick the new replica while its process still booted: `connect() failed (111)`, healed
+by `proxy_next_upstream` (main CI run 46232910456 logged one on the retired frontend at the second the new
+api started; the bridge hands a freed address to the next container, so the refused address was the new
+replica's). `replace_overlap` now pins every proxy of the service by name, BEFORE starting the new
+replica, to the FIRST old replica that is running and healthy (`rotation_take_out <service> <old> pin`,
+logged as `<service>: pinning <proxies> to <name> (<id>) before the new replica starts`), and the take-out
+that follows names the new one. Several old replicas (a deploy that failed in `retire` leaves two) are
+pinned to one of them: all of them are retired after the take-out anyway. No healthy old replica, or one
+whose state moves before the take-out reads it (it answers 2, having written nothing), means no pin and a
+`::warning::` saying the new replica is in the DNS answer before it listens - never a failed repair deploy.
+A failure after the pin puts the lists back at rest (`rotation_restore_in_flight`, whose line now says
+the list named one replica instead of the service, true of a pin and of a take-out alike).
+
+- **The pin costs a second pairing check per overlap service**, as long as the take-out's: an old worker
+  holding a request that has not chosen its upstream (an upload, read in full first) holds the pin as it
+  holds the take-out, up to `ROLLING_ROTATION_READS` each, so the worst case of a deploy is two such waits
+  per service. It cannot be skipped: that request, choosing after `up`, would resolve the service's name
+  and could land on the booting replica.
+- **A stopped replica is removed before the scale** (exited, created or dead, this service and project
+  only): `up --scale N --no-recreate` STARTS the stopped containers it finds, on the image they were
+  created with, so a container a failed deploy left behind came back beside the new one. A `restarting`
+  one is left to `retire`.
+- **The proof.** In `deploy-rolling.test.sh` case 2 the new api listens four seconds after it starts
+  (`LISTEN_DELAY_MS`, its health `starting` meanwhile), and the release asserts both pin lines and zero
+  `connect() failed (111` in the retired frontend's log and in the edge's and the mesh's over the window.
+  Case 5b is its control: the same late-listening replica started beside the running one by hand, with
+  no pin, under the same load, MUST leave refused connects in the frontend's log.
+
 **Read in production (2026-11-14, the `v1.6.12` deploy, read-only).** Across the deploy job
 (about 09:07-09:14Z) and the six minutes after it, the production edge - the one proxy that stays up
 through a release - logged 0 `no live upstreams`, 0 `connect() failed`, 0 resets and 0 lines of

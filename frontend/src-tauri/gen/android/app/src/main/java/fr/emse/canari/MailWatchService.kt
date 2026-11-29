@@ -87,8 +87,8 @@ class MailWatchService : Service() {
          * from `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` is one Android allows for `specialUse`.
          */
         fun resumeIfArmed(context: Context, why: String) {
-            if (!MailWatchVault.persistentArmed(context)) {
-                Log.d(TAG, "resume ($why): no persistent watch armed - none resumed")
+            if (MailWatchVault.armed(context) == null) {
+                Log.d(TAG, "resume ($why): nothing sealed - none resumed")
                 return
             }
             try {
@@ -179,8 +179,7 @@ class MailWatchService : Service() {
         }
         if (command is MailWatchCommand.Start) startsQueued.updateAndGet { maxOf(0, it - 1) }
         val armed = MailWatchVault.armed(this) != null
-        val persistent = MailWatchVault.persistentArmed(this)
-        val effect = decideMailWatch(mode, command, armed, currentRun, NativeMailWatcher.running, persistent)
+        val effect = decideMailWatch(mode, command, armed, currentRun, NativeMailWatcher.running)
         Log.i(TAG, "${command.javaClass.simpleName} in $mode (armed=$armed) -> ${effect.javaClass.simpleName}") // log-safe: an enum mode, a boolean and class names
         if (command is MailWatchCommand.Resume && mode == MailWatchMode.OFF && effect !is MailWatchEffect.EnterForeground) {
             // A Resume arrives through startForegroundService (boot, update, a sticky restart): the
@@ -210,10 +209,12 @@ class MailWatchService : Service() {
     }
 
     /**
-     * STICKY only while native: a killed process is then restarted into the watch it was running. A
-     * page run is NOT sticky - a restarted process has no page, and its resume decides afresh.
+     * STICKY whenever a copy is armed, in PAGE mode too (review of #4213, P2): a process
+     * killed while the page watched is restarted with a null intent, read as a Resume, and the native
+     * watcher takes over from the sealed copy. With nothing armed a restart would only enter the
+     * foreground to leave it, so it is not asked for.
      */
-    private fun stickiness(): Int = if (mode == MailWatchMode.NATIVE) START_STICKY else START_NOT_STICKY
+    private fun stickiness(): Int = if (MailWatchVault.armed(this) != null) START_STICKY else START_NOT_STICKY
 
     /** Starts the native run; `false` when it was refused (the page holds the watch). */
     private fun startNative(): Boolean {

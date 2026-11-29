@@ -532,18 +532,21 @@ generated inside the keystore (the TEE on a phone that has one), never exportabl
 user-authentication requirement** (the watch runs with the screen locked). The ciphertext is
 `mail_watch/vault_<id>.bin` in the app's data dir, **credential-encrypted storage**: it cannot be read
 before the user's first unlock after a boot, so the watch starts after that unlock. The associated
-data names the Canari account. **Every forget path erases it through ONE function**, Rust's
-`erase_vault` (`commands/mail_watch.rs`): `forgetMailPassword` calls it (a mail sign-out, unticked, a
-refused password, the Canari sign-out), and `mail_watch_forget` calls it with the cursor (the switch
-off, D8, the account deletion); a fact read false (the switch, the server's `mail_mode`, the mailbox
-ended, "remember" unticked) erases it from the controller too. One account's copy at a time.
-**Erasing the copy also STOPS a native run that is going**: each of those paths sends the bridge's
-`forget` unconditionally (the page cannot know whether a native run goes), and the native side erases
-the copy AND stops and joins every native run as ONE op (`NativeMailWatcher.forget`, on the vault's
-single executor, so an `arm` sent earlier is ordered before it and an `arm` racing it seals nothing).
+data names the Canari account. **On Android every forget path erases it through ONE op**, the
+bridge's `forget` (`NativeMailWatcher.forget`, on the vault's single executor): the copy erased, every
+native run it concerns stopped and joined, THEN - with `alsoCursor` - the account's cursor. It is the
+ONLY deleter on Android (review of #4213, P3-2: a second, unordered Rust delete could remove an arm
+sent after it, or let a run still going write the cursor back after D8). `forgetMailPassword` sends it
+(a mail sign-out, unticked, a refused password, the Canari sign-out), `forgetNativeMailWatch` sends it
+with the cursor (the switch off, D8, the account deletion), and a fact read false (the switch, the
+mailbox ended, "remember" unticked) sends it from the controller too. **The server's `mail_mode` off
+forgets EVERY copy whatever the client** (no client is built then, review of #4213, P1), and so does a
+Canari sign-out that does not know the leaving account. Rust's `erase_vault` and `mail_watch_forget`
+remain the erasure on the other apps (no copy exists there; the cursor does). One account's copy at a
+time. The page sends `forget` unconditionally (it cannot know whether a native run goes); an `arm`
+sent earlier is ordered before it and an `arm` racing it seals nothing.
 **A remote revocation (a device revoked, the account deleted, "sign out everywhere") does not reach
-the copy yet**: the server push that will (`{type:'mail-forget'}`, mail lot 5, calling the same
-`NativeMailWatcher.forget` from the FCM service) is not landed, so until it is, **the copy outlives a
+the copy yet**: the server push that will (mail lot 5) is not landed, so until it is, **the copy outlives a
 remote revocation until the app is next opened** on that phone (its first fact read false erases it).
 
 **Offered everywhere, with no warning (owner, 2026-11-27, confirmed 2026-11-28, the review's I2).**
@@ -1194,7 +1197,7 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
   - a lapsed wait set after a normal wait; a wait set cancelled before any (the ladder); a
     transport retry;
   - the delta over the run's own connection; stop releases the wait set over a spare one; a
-    sign-out ends the run and says so; `checkOnce`;
+    sign-out ends the run and says so;
   - a cursor that cannot be written posts nothing;
   - the delta's paging by id, the first numeric id as the baseline, a foreign cursor, a session
     that moved during the read;
@@ -1298,12 +1301,14 @@ table, over three modes: `OFF`, `PAGE`, `NATIVE`.
 **The page wins, and it claims first.** Before the page's own run starts, it sends `claim`; the
 bridge stops the native run and JOINS its thread, and only then answers `handed`
 (`claimAndroidMailWatch`). So the two never write the cursor or notify at once: the overlap is
-removed, not reconciled afterwards. A new document sends `page` (the page before it is gone), so an
-armed watch goes native until this page claims it; an old activity's WebView going after a new one
+removed, not reconciled afterwards. A new document (a reload) settles the watch the page before it
+held ONCE its facts are read (`pageFactsSettled`): a run that starts CLAIMS it, and only when no run
+will come does it send `page`, so an armed watch goes native; a reload with the copy armed therefore
+costs no native sign-in to Partage (review of #4213, P3-5). An old activity's WebView going after a new one
 attached is NOT the page's going (`MailWatchBridge.detach` answers whether it was the page). When the
-page's watcher stops it sends `release`, so a push check may read again.
+page's watcher stops it sends `release`, so the native watcher may run again.
 
-**Each run is its own handle.** A native run (the persistent watch, or one push check) carries its own
+**Each run is its own handle.** A native run carries its own
 stop flag, connection and pause, and an id: a stop acts on the handle captured at the call, so it
 never lands on a run started after it, and the service ignores the end of an earlier run
 (`NativeEnded` carries the id). The connection is published under the run's lock after re-reading the
@@ -1322,7 +1327,8 @@ wins over every arm sent before it and over none sent after it; an `armed` `fail
 page's last decision so the next apply arms again. The run's own erase (a refused password, a closed
 account) and the removal of a copy that can never open are skipped when a newer copy was written
 since the one opened. A forget naming an account stops only that account's run (or one whose copy is
-gone); a forget naming none erases every copy AND the Keystore key.
+gone); a forget naming none (the mail turned off, a sign-out that does not know the account) erases
+every copy; the Keystore key stays, it wraps the next copy.
 
 **NATIVE with no run is not a state the service stays in**: a gone page in NATIVE starts the native
 run again when none is alive (a page that claimed it and whose start was then refused off screen),
@@ -1335,13 +1341,6 @@ at a page cursor it has already met.
 and in a debug build only the dev server's (`127.0.0.1:1420`, `localhost:1420`, and
 `TAURI_DEV_HOST:1420` from the build's environment) - never a wildcard.
 
-**The persistent watch is its own choice, armed with the copy.** The arm carries `persistent` (the
-user's "Connexion permanente", mail lot 5; absent, it is on - lot 4b's behaviour), stored natively as
-`mail_watch/persistent_<id>.on` beside the copy and erased with it (Kotlin and Rust's `erase_vault`).
-Boot, an update, a restart of a killed process and a gone page start the native watch ONLY when it is
-on (`MailWatchVault.persistentArmed`, the table's `persistent`): with it off the copy still serves the
-push path's `checkOnce`, and an arm turning it off while NATIVE stops the watch.
-
 **The restarts.**
 
 - **Boot**: `CanariBootReceiver` on `BOOT_COMPLETED` (and `MY_PACKAGE_REPLACED`) calls
@@ -1349,8 +1348,9 @@ push path's `checkOnce`, and an arm turning it off while NATIVE stops the watch.
   does **not** listen to `LOCKED_BOOT_COMPLETED`, deliberately: the sealed copy is in
   credential-encrypted storage and cannot be read before that unlock. A `specialUse` foreground
   service may start from `BOOT_COMPLETED` (the Android 15 boot restriction names other types).
-- **The process killed**: while NATIVE, the service returns `START_STICKY`, and the system's restart
-  (a null intent) is a `Resume`. A PAGE run is not sticky: a restarted process has no page. A
+- **The process killed**: whenever a copy is armed, in PAGE mode too, the service returns
+  `START_STICKY`, and the system's restart (a null intent) is a `Resume`, which hands the armed watch
+  to native (a restarted process has no page; review of #4213, P2). A
   `Resume` that finds nothing to do still enters the foreground first and then leaves: it came
   through `startForegroundService`, which the system punishes when no foreground follows.
 - **The page gone**: `MainActivity.onDestroy` and a removed task hand an armed watch to native.
@@ -1370,24 +1370,6 @@ a server that capped it lower would answer sooner (one more empty round trip), n
 network comes back (`ConnectivityManager` default-network callback, hence `ACCESS_NETWORK_STATE`).
 The read timeout (360 s, over the 300 s wait) only cuts a connection the server stopped answering: a
 transport failure, retried. Neither question reads a clock.
-
-**The push path's entry point: `NativeMailWatcher.checkOnce(context)`.** Mail lot 5 wakes the device
-with an empty FCM data push when the mailbox changed; its handler calls `checkOnce` for ONE delta
-check and notify: the same sealed copy, the same cursor file, the same notices, no foreground
-service. It is blocking (call it from a worker thread) and answers a typed `CheckOutcome`: `DONE`,
-`NOTHING_SEALED`, `WATCHING` (the page or the persistent run watches and notifies by itself), `BUSY`
-(a check already runs), `REFUSED` (the password was refused: the copy is erased), `ACCOUNT_CLOSED`
-(D8: the copy and the cursor are erased), `UNAVAILABLE` (nothing erased), `FAILED`. One
-writer at a time still holds: a check does nothing while a watcher runs, a page claim waits for a
-check in flight to end, and a persistent run starting waits for it too. The persistent watch stays
-the user's separate choice ("sans aucun serveur, consomme plus de batterie").
-
-**The remote kill's entry point: `NativeMailWatcher.forget(context, userId = null)`.** The same op
-as the bridge's `forget` - the copy erased (every copy when no account is named: a revocation does
-not know which), every native run stopped and joined, the service told (`Forgotten`: a NATIVE watch
-leaves). Mail lot 5's FCM handler calls it on a `{type:'mail-forget'}` data push, sent by the server
-on a device revocation, an account deletion and "sign out everywhere" (D6 says what holds until it
-lands). Not blocking: it runs on the vault's executor.
 
 **Unverified on a phone (MAIL-N):** the restart after boot and after the process is killed, a
 `START_STICKY` restart's foreground start being allowed from the background on Android 12+ (a

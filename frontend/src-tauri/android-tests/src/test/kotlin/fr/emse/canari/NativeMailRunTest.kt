@@ -1,6 +1,5 @@
 package fr.emse.canari
 
-import fr.emse.canari.mail.NativeCheckEnd
 import fr.emse.canari.mail.NativeEraseReason
 import fr.emse.canari.mail.NativeInboxItem
 import fr.emse.canari.mail.NativeMailPorts
@@ -143,6 +142,15 @@ class NativeMailRunTest {
     }
 
     @Test
+    fun `a password change required at sign-in is a refusal - the copy goes and the run ends`() {
+        // Review of #4213, P3-4: never a retry - the sealed password cannot sign in until changed.
+        val fake = Fake()
+        fake.auth = { fault("account.CHANGE_PASSWORD") }
+        assertEquals(NativeRunEnd.REFUSED, NativeMailRun(fake).watch())
+        assertEquals(listOf(NativeEraseReason.REFUSED), fake.erased)
+    }
+
+    @Test
     fun `a closed account at sign-in erases the copy and the cursor, as the page's D8`() {
         // Review I1.
         val fake = Fake()
@@ -186,25 +194,6 @@ class NativeMailRunTest {
         assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
         assertTrue(fake.pauses.isEmpty())
         assertEquals(2, fake.vaultOpens)
-    }
-
-    @Test
-    fun `a delta page that does not advance ends the read instead of asking for ever`() {
-        // Review minor 10: the server hands back the same page after its own last id.
-        val fake = Fake()
-        fake.search = { page(105, 104, more = true) }
-        assertEquals(NativeCheckEnd.DONE, NativeMailRun(fake).checkOnce())
-        assertEquals(2, fake.requests.count { it == "SearchRequest" })
-        assertEquals("""{"v":1,"account":"ada@etu.emse.fr","highest":105}""", fake.cursor)
-        assertEquals(1, fake.notified.size)
-    }
-
-    @Test
-    fun `a check with nothing sealed reads nothing`() {
-        val fake = Fake()
-        fake.armed = false
-        assertEquals(NativeCheckEnd.NOTHING_SEALED, NativeMailRun(fake).checkOnce())
-        assertTrue(fake.requests.isEmpty())
     }
 
     @Test
@@ -260,19 +249,5 @@ class NativeMailRunTest {
         assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
         assertTrue(fake.pauses.isEmpty())
         assertEquals(1, fake.notified.size)
-    }
-
-    @Test
-    fun `a delta read that cycles between page cursors ends`() {
-        // Second round, minor 8: not only an immediate repeat - A, B, A.
-        val fake = Fake()
-        fake.search = { after ->
-            when (after) {
-                null, "104" -> page(106, 105, more = true)
-                else -> page(105, 104, more = true)
-            }
-        }
-        assertEquals(NativeCheckEnd.DONE, NativeMailRun(fake).checkOnce())
-        assertEquals(3, fake.requests.count { it == "SearchRequest" })
     }
 }

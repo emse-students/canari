@@ -36,9 +36,6 @@ enum class NativeRunEnd {
     UNAVAILABLE,
 }
 
-/** What one push check answers (`NativeMailWatcher.checkOnce`). */
-enum class NativeCheckEnd { DONE, STOPPED, NOTHING_SEALED, DISARMED, REFUSED, ACCOUNT_CLOSED, UNAVAILABLE, FAILED }
-
 /** Why the run erases its sealed copy itself. */
 enum class NativeEraseReason {
     /** The password is refused: the copy alone goes (the page will ask for it). */
@@ -107,7 +104,7 @@ private class NativeEnds(val end: NativeRunEnd) : Exception()
  */
 const val NATIVE_FAST_EMPTY_WAIT_MS = 30_000L
 
-/** One native run (a persistent watch, or one check) over [ports]. */
+/** One native run (the persistent watch) over [ports]. */
 class NativeMailRun(private val ports: NativeMailPorts) {
     private var token: String? = null
     private var account: String? = null
@@ -207,29 +204,6 @@ class NativeMailRun(private val ports: NativeMailPorts) {
         } catch (e: NativeEnds) {
             return e.end
         }
-    }
-
-    /** ONE delta check and notify (the push path, mail lot 5). */
-    fun checkOnce(): NativeCheckEnd = try {
-        ports.checkStopped()
-        signIn()
-        readAndNotify()
-        NativeCheckEnd.DONE
-    } catch (_: NativeStopped) {
-        NativeCheckEnd.STOPPED
-    } catch (_: NativeDisarmed) {
-        NativeCheckEnd.DISARMED
-    } catch (e: NativeEnds) {
-        NativeCheckEnd.valueOf(e.end.name)
-    } catch (f: NativeFault) {
-        ports.log("check: fault ${f.code}")
-        NativeCheckEnd.FAILED
-    } catch (e: IOException) {
-        ports.log("check: transport failure (${e.javaClass.simpleName})")
-        NativeCheckEnd.FAILED
-    } catch (e: NativeMailUnreadable) {
-        ports.log("check: ${e.message}")
-        NativeCheckEnd.FAILED
     }
 
     /** Signs in when no token is held: the copy is opened NOW, and an account fault at sign-in decides. */
