@@ -1599,7 +1599,7 @@ carry faces, so they leave with the account: `eraseAccountShortcuts` asks
 `clear_conversation_shortcuts` on iOS too (Android's command for its `chat_<group>` shortcuts),
 which deletes the donation group (`ShareSuggestions.clearMessageNotifications`,
 [sharing](sharing.md#share-suggestions-ios---lot-s5)). Deleting is not enough on its own: a push
-can still arrive after the sign-out (the server's deregistration lags), and its payload alone would
+can still arrive after the sign-out (the server ends the push rows with the session, from an outbox that can lag), and its payload alone would
 donate the leaving account's sender again. So:
 
 - **No donation without a signed-in account.** The proof is `push_context.json` WHOLE in the App

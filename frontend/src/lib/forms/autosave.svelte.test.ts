@@ -87,7 +87,7 @@ describe('FormAutosave', () => {
   it('saves at once when the page is hidden, and when it is left, asking the request to outlive it', async () => {
     const server = fakeServer();
     const autosave = new FormAutosave({ save: server.save, newSaveId });
-    cleanups.push(autosave.attach(window));
+    cleanups.push(autosave.attach());
     autosave.schedule(doc('Hidden'));
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -106,7 +106,7 @@ describe('FormAutosave', () => {
   it('an in-app navigation (no pagehide): tearing the editor down saves the last edit', async () => {
     const server = fakeServer();
     const autosave = new FormAutosave({ save: server.save, newSaveId });
-    const detach = autosave.attach(window);
+    const detach = autosave.attach();
     autosave.schedule(doc('Typed just before "Retour"'));
     detach();
     await vi.advanceTimersByTimeAsync(0);
@@ -144,7 +144,7 @@ describe('FormAutosave', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const server = fakeServer();
     const autosave = new FormAutosave({ save: server.save, newSaveId });
-    cleanups.push(autosave.attach(window));
+    cleanups.push(autosave.attach());
     server.state.down = true;
     autosave.schedule(doc('Offline edit'));
     await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);

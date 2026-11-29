@@ -20,12 +20,36 @@ It replaces every per-entry "the user's gesture, when the time comes": a removal
 the version the floor must pass, and this rule is what moves the floor there. The raise is a production
 setting, so it is done by the owner or with the owner's go, and written into the entry it unblocks.
 
-**The floor is `1.7.0` on both estates.** This line is merged with the pull request that removes the
-shims `1.7.0` retires (the table below), and that pull request is armed only once `GET /api/version`
-reads `minClientVersion: "1.7.0"` on production AND on dev - the raise is the owner's, made once Play
-and the App Store both serve `1.7.0`. So from its merge this line states a read, not an intention.
-Before it, both estates read `1.6.6` (production by the owner's raise of 2026-11-08, dev on the
-owner's go of 2026-11-09). An older figure on this page is the floor at the date its entry names.
+**The floor is `1.8.3` on both estates.** Raised 2026-11-29 on the owner's go, once Play production and
+the App Store served `1.8.3`; `GET /api/version` read `minClientVersion: "1.8.3"` on production AND on
+dev before the pull request that carries this line was opened. So this line states a read, not an
+intention. Before it, both estates read `1.7.0` (raised 2026-11-20 on the owner's decision of
+2026-11-18; the entries that raise retired are the `1.7.0` table below). An older figure on this page
+is the floor at the date its entry names.
+
+### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
+
+**A removal stops carrying what an older build sends, so it deploys only to an estate whose floor
+already reads `1.8.3` - both do.** The test applied to every entry of this page: is its removal
+condition the floor ALONE? An entry whose condition also names a measured silence, a date, a
+server-side switch or a count stays until that is met too (a floor read proves no silence: the floor is
+enforced by the update gate in the client, and a build below it may still send until it meets the
+gate). A legacy shape AT REST (old rows, old device state) is never retired by a floor: it needs a
+measured backfill.
+
+| Entry | Carried by | Disposition at `1.8.3` |
+| --- | --- | --- |
+| The `admin-queues-1` capability gate (gateway `requiresCapability` edge filter on `chat:channel_events`, `ADMIN_QUEUES_CAPABILITY` in gateway, social-service and client) | floor `1.7.1` | **REMOVED**: the badges' frame goes to every session of the account; `publishChannelEvent` lost its `requiresCapability` argument; the gateway's channel-event fan-out no longer filters; a socket still naming `admin-queues-1` is read as declaring nothing. The `join-ask-1` and `addressed-history-1` gates stay (`chat:messages` path, hashes shared with chat-delivery) ([chat-gateway](services/chat-gateway.md)) |
+| The restore options' `originsDigest` and the client's `dropLegacyOriginRefusal` | floor `1.8.0` | **REMOVED**: `originsDigest()`, `allowedOriginsDigest()`, the response field and their specs; the client record drop and its test. A stale `canari_restore_origin_refused` record on a device is read by nothing ([account-restore](account-restore.md)) |
+| `PRODUCT_GRID_COLUMN_SET_DIVERGED` for a form editor that cannot word it | floor `1.8.0` | **CLOSED**: nothing in the code was a shim (the refusal is the contract's own); the entry and the older-editor wording of the forms page are deleted |
+| An older build heads an anonymous answer's week "Date & heure" | floor `1.8.0` | **CLOSED**: a tolerated degradation with no branch; entry deleted |
+| An answerer on `1.7.3` or older answering one ask twice (#4061) | floor `1.7.3` | **CLOSED**: no shim was kept; the asker's `answered-already` refusal stays as the right answer, and a line of it is now a defect ([history-answer-addressing](protocols/history-answer-addressing.md#the-rules-as-built)) |
+| The anonymous-form cursus join (`predatesAnonymousCursusJoin`, `ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION`, `assertJoinAnnounced`'s `[LEGACY]` branch) | floor `1.7.3` | **KEPT**: also waits on a week of `[LEGACY]` silence on production, which only a log read can prove, and the floor was raised today |
+| The pre-`1.7.0` declared-questions branch (`predatesDeclaredFields`), `guestFields` alone, an export without identity or comment words, `GET /api/posts/my-scheduled` | the account fields, the declared questions, the choice comment, `scheduled-to-edit` | **KEPT**: each also waits on a week of `[LEGACY]` silence |
+| A PIN check with no intent registers; a PIN from before salts re-registers | floor `1.7.2` + silence of two lines; counts at zero or 2027-02-20 | **KEPT**: a measured silence and a date |
+| `PUT associations/:id/lydia-business-key` answering `410`, and an explicit slug on association creation | floor only | **KEPT, floor met, owed their own pull request**: the Lydia flag read backs a bridge integration spec and the slug branch has its own tests, and the database suites cannot be run in this pass |
+| The `X-Canari-Client-Version` floor of `/api/lives`, the `join-ask-1` gate, the send ledger's no-epoch parse, the plaintext native cache reader, the device-notice marker, the `klipy_cid` drop | floor (older state on a device) | **KEPT**: they touch MLS state, native code, the lives rig or data at rest on a device, which a floor does not retire; each stays regardless, as the `1.6.6` pass already ruled |
+| A group invite link with no name in its fragment, the carte directory line with no roster, a `notepad` row, live segments, the historical Lydia account, the old-format salon rows | step 3 of sealed names, a roster backfill, a drain count, rows | **KEPT**: conditions beyond the floor, or a shape at rest |
 
 ### A legacy shape at rest: a carte directory line with no roster (2026-11-14)
 
@@ -106,32 +130,6 @@ picked), then handles the event as usual. Two own rows of one id warn; none held
 tab lives one page life and the deploy reloads it, so three weeks past this version's first
 pre-release no tab of the old build is left: delete the shim block and make `conversationId`
 required on the three event types.
-
-### A tolerated degradation: an answerer on `1.7.3` or older answers one ask twice (2026-11-24)
-
-- **What.** An answering device on a build before the one carrying #4061 can still answer the same
-  history ask twice (one probe woke every waiting election; a late digest was answered and stored).
-  The asker refuses the second copy, and logs one ERROR line naming it -
-  `[HISTORY_ADDRESSED] REFUSED an addressed history_bundle ... - answered-already` - per repeated
-  chunk. Nothing is lost: the refused copy repeats an answer already ingested
-  ([history-answer-addressing](protocols/history-answer-addressing.md#the-rules-as-built)). No shim
-  is kept for it; the refusal is the right answer, and the line is the rollout tail, not a defect.
-- **Measured by.** The count of `answered-already` lines in uploaded client logs, which should fall
-  to zero as answerers update.
-- **Ends.** When the floor passes the release carrying #4061; a line after that is a defect.
-
-### The restore options' `originsDigest`, for builds before `1.8.0` (2026-11-23)
-
-- **What.** `POST /api/auth/restore/registration/options` still answers `originsDigest` beside the
-  new `origins`. A build before `1.8.0` records a `RESTORE_ORIGIN_NOT_ALLOWED` against that digest
-  and its version, and stops minting while both match; `1.8.0` reads its own signer instead and
-  never asks ([account-restore](account-restore.md#a-build-the-estate-does-not-vouch-for-is-known-before-any-key-2026-11-23)).
-  Removed, an older sideloaded build would mint and be refused at every start again (it records
-  nothing without a digest). On the client, `dropLegacyOriginRefusal` (`restoreKey.ts`) deletes the
-  record those builds left.
-- **Removal.** Both go when the floor passes `1.8.0`: `originsDigest`, `allowedOriginsDigest`,
-  `originsDigest()` and their specs on the server; `dropLegacyOriginRefusal` and its test on the
-  client. Nothing to measure: the field is read only by a sideloaded build, which the floor retires.
 
 ### A PIN check with no intent still registers, unconfirmed (2026-11-20)
 
@@ -347,7 +345,6 @@ REST: those rows need a count, then a migration.
 | `follow-status` answers `following: true` for a PENDING follow request (`posts.controller.ts`, `getUserFollowStatus`; WP-F1) | floor past the first stable carrying the request screens (WP-F4), which read `status` | NO (unbuilt) | none | drop `following`, or make it mean accepted | waits for the floor. An older client's button shows the leave action for a request, so its user can withdraw what they asked; reading `following` as "accepted" would show "Suivre" and leave the request unwithdrawable there ([profiles-and-access](profiles-and-access.md#follow-requests-member-reposts-and-visibility-between-spaces---the-decisions-of-2026-10-25-all-shipped)) |
 | The account-seat `awaitingAdmission` on the groups list read off `deviceMembership.awaitingAdmission` when a row lacks it (`syncAdmissionFlags`, `admissionState.ts`; #2894) | production's chat-delivery serves the top-level field (one read of `GET mls/users/:userId/groups` on production showing it) | not a client version question: a deploy-order WINDOW, a store build ahead of production | none | the `??` arm and its WARN line | remove once production serves the field; until then each pass that takes it logs `[DISCOVERY] [WARN] ... read off this device's seat` |
 | The `join-ask-1` capability gate: `group.join_ask` / `group.join_ask.settled` reach only devices every session of which declared `join-ask-1` (chat-delivery `JOIN_ASK_PUBLISH_LUA`, gateway `requiresCapability`) | floor >= the first stable carrying the ask frames (#2442), raised once BOTH stores serve it | NO (unreleased) | none - the gateway's twin hash `addressing:join-ask:*`, one field per session with a TTL | the twin hash + its script + the `requiresCapability` field + `JOIN_ASK_CAPABILITY` in three places; the presence check stays | waits for the floor: an older build routes only `channel.`/`workspace.` frames and would log each ask as reaching no handler, so until the floor the gate is what keeps that line from every older client ([mls-protocol](protocols/mls-protocol.md#who-admits-a-new-person-2026-10-23), [chat-gateway](services/chat-gateway.md#presence)) |
-| The `admin-queues-1` capability gate: `admin.queues.changed` reaches only the sessions that declared `admin-queues-1` (gateway `requiresCapability` on `chat:channel_events`, edge-only) | floor >= `1.7.1`, the first stable routing the frame, raised once BOTH stores serve it | NO (unreleased) | none | the `requiresCapability` argument of the one publish + `ADMIN_QUEUES_CAPABILITY` in three places (social-service, gateway, client) | waits for the floor: an older build routes no `admin.` frame and would log each one as reaching no handler ([admin](frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)) |
 | `PUT associations/:id/lydia-business-key` answers a typed `410 LYDIA_KEY_PASTE_RETIRED` and writes nothing; `GET` on the same path still answers `{ set }` (enrolment lot 1) | `minClientVersion` past the first build without the paste field, on BOTH stores | NO (unreleased) | none - the key column stays, written at `business/create` | 2 routes + `isLydiaBusinessKeySet` + 1 spec block | waits for the floor ([diary](#no-date-yet---the-lydia-key-paste-field-of-a-build-older-than-enrolment-lot-1)) |
 | A `closed` admission classification dropped at load (`drop_closed_admission_policies`, `mls-core` `state.rs`; review of #2817) | every device that ran a dev build of #2815 has loaded its state once on a later build - dev and alpha builds only, nothing shipped `closed` to a store | not a version question (dev/alphas) | `PersistedState.admission` in `mls.bin` | 1 function + 1 call + 1 test | remove 2027-02-01, or when the fix-forward re-arms the rule - whichever is first, since a re-armed rule writes `closed` again and must not have it dropped ([mls-protocol](protocols/mls-protocol.md)) |
 | `canari_admission_frozen` removed at session setup (`forgetLegacyAdmissionFreeze`, `setupMessageHandler.ts`; review of #2817) | every device that ran a dev build of #2815 has opened a session on a later build | not a version question (dev/alphas) | one device-global `localStorage` key, read by nothing | 1 function + 1 call + 1 test | remove 2027-02-01 ([mls-protocol](protocols/mls-protocol.md)) |
@@ -563,20 +560,6 @@ build reads those four headers in French.
 fields, and the `[LEGACY]` line is absent from production for a week. Then make `identity` required
 in `parseExportLabels`, delete the constant, its branch, its test and this entry.
 
-### A tolerated degradation: an older build heads an anonymous answer's week "Date & heure" (owner, 2026-11-22)
-
-- **What.** An anonymous form's answer keeps only its week (Monday 00:00, migration 181,
-  [forms](frontend/modules/forms.md#an-anonymous-answer-keeps-only-its-week-2026-11-22)). A build older
-  than `1.8.0` shows that Monday as a bare date ("16/11/2026") under "Date & heure" in its responses
-  table, and sends "Date & heure" as the export's header, where a current build says "semaine du 16
-  nov." and "Semaine du".
-- **Who.** Native apps older than `1.8.0`; the web app is always current.
-- **Why accepted knowingly.** Nothing is served differently and nothing more is shown: the server sends
-  and exports the same Monday to every build, so the old screen reveals no day the answer was given -
-  only a less exact header. No shim, no branch and no `[LEGACY]` line exist for it.
-- **What stays in the code, and its removal.** Nothing to remove. The entry goes once `minClientVersion`
-  passes `1.8.0` on both estates.
-
 ### Removal once `minClientVersion` passes the release carrying the choice comment - an export asked without the comment word (2026-11-22)
 
 **Site:** `FormsService.exportSubmissions` (`apps/social-service/src/forms/forms.service.ts`), where
@@ -648,22 +631,6 @@ turns the join off, and one on a pre-`1.7.0` build cannot.
 absent from production for a week. Then make `announcedFields` required on the member submit, delete the `[LEGACY]` branch of
 `assertJoinAnnounced`, the branch above, `predatesAnonymousCursusJoin`, the constant, their tests and this
 entry.
-
-### Removal once `minClientVersion` passes `1.8.0` - a form editor that cannot word `PRODUCT_GRID_COLUMN_SET_DIVERGED` (2026-11-22)
-
-**Site:** `productGridColumnSetRefusal` (`apps/social-service/src/forms/product-grid-contract.ts`, run by
-`normaliseProductGridItems`), the refusal text of `product-grid.ts`.
-**What it humours:** product grids may share a column set ([forms](frontend/modules/forms.md#product-grids-may-share-their-columns-owner-2026-11-21)).
-An editor older than `1.8.0` opens such a form, edits a column of ONE grid and keeps the `columnSet` it
-round-tripped: the grids of the set now differ, so the save is refused `PRODUCT_GRID_COLUMN_SET_DIVERGED`
-(`itemId` of the second grid). That build has no sentence for the code and prints the server's English
-text instead of a Paraglide message, and cannot offer "stop sharing" to resolve it. An older editor that
-DROPS the field simply leaves the set. Neither writes a wrong price or answer.
-**The cost while it stands:** an organiser on such a build is stopped with an English sentence until they
-update or edit from a current build; nothing is lost.
-**Removal condition:** `minClientVersion` on both estates passes `1.8.0`. Nothing in the code is a shim
-(the refusal is the contract's own, worded by the current editor), so removing the entry means only
-deleting this paragraph and the "older editors" sentence of the forms page.
 
 ### Removal with step 3 of sealed names, behind the floor - a group invite link with no name in its fragment (2026-11-21)
 

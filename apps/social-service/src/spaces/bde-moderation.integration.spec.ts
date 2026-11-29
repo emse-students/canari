@@ -673,10 +673,10 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       extra: { options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public` },
     });
     await ds.initialize();
-    const sent: { type: string; data: unknown; userIds: string[]; cap?: string }[] = [];
+    const sent: { type: string; data: unknown; userIds: string[] }[] = [];
     const signal = new AdminQueueSignal(ds, {
-      publishChannelEvent: async (type: string, data: unknown, userIds: string[], cap?: string) => {
-        sent.push({ type, data, userIds: [...userIds].sort(), cap });
+      publishChannelEvent: async (type: string, data: unknown, userIds: string[]) => {
+        sent.push({ type, data, userIds: [...userIds].sort() });
       },
     } as never);
     const told = async (change: Parameters<AdminQueueSignal['changed']>[0]) => {
@@ -685,7 +685,6 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(sent).toHaveLength(1);
       expect(sent[0].type).toBe('admin.queues.changed');
       expect(sent[0].data).toEqual({});
-      expect(sent[0].cap).toBe('admin-queues-1');
       return sent[0].userIds;
     };
     try {

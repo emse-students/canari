@@ -332,10 +332,11 @@ export async function wipeDeletedAccountLocalData(
       });
       console.log(`${tag} native database: ${removed} file(s) removed`);
     });
-    // The new-mail watcher's native state (`mail_watch.rs`): the cursor file of this account only.
+    // The new-mail watcher's native state of this account only: its cursor and its sealed copy -
+    // on Android through the ONE ordered native forget (`forgetNativeMailWatch`), elsewhere Rust's.
     await step('the native mail watch state', async () => {
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('mail_watch_forget', { userId });
+      const { forgetNativeMailWatch } = await import('$lib/mail/mailWatchCursor');
+      await forgetNativeMailWatch(userId);
       console.log(`${tag} native mail watch state removed`);
     });
     // Every MLS state of the account (`mls_account_state.rs`): its parked directory, and the slot

@@ -38,29 +38,19 @@ describe('every sign-out ends the live session on the device', () => {
   it('the teardown stops the session AND releases the latch the successful unlock left set', () => {
     const handler = body(shell, 'function handleSignedOut()');
     expect(handler).toContain('globalSession.endSession(sessionCb());');
-    // The deregistration promise is FORWARDED, or `clearAuth` has nothing to wait on.
-    expect(handler).toContain('return pushDeregistered;');
+    // Nothing is forwarded to `clearAuth`: the server ends the push rows with the session.
+    expect(handler).not.toContain('pushDeregistered');
     expect(handler).toContain('_loginInProgress = false;');
   });
 
-  it('a deleted account skips the push deregistration the erasure job owns, and says so', () => {
-    // The 401 it used to earn was logged at error level as "the server still lists device ...":
-    // false, the account was gone and the erasure job owns the row (S7, 2026-11-18). The danger zone latches the
-    // fact from the deletion's 204; the live-session deregistration reads it.
-    const from = sessionAuth.indexOf('function deregisterPushOfLiveSession(');
-    expect(from).toBeGreaterThan(-1);
-    const deregistration = sessionAuth.slice(from, sessionAuth.indexOf('\n}\n', from));
-    expect(deregistration).toContain('if (isAccountErasedOnServer()) {');
-    expect(deregistration.indexOf('isAccountErasedOnServer()')).toBeLessThan(
-      deregistration.indexOf('stopPushService(')
-    );
-    const danger = read('../../components/settings/SettingsDangerZone.svelte');
-    expect(danger.indexOf('noteAccountErasedOnServer();')).toBeGreaterThan(
-      danger.indexOf('await deleteMyAccount()')
-    );
-    expect(danger.indexOf('noteAccountErasedOnServer();')).toBeLessThan(
-      danger.indexOf("clearAuth('account-deleted')")
-    );
+  it('the client sends no push deregistration: the revocation owns it, on the server', () => {
+    // It used to, with the token the session was opened with, and earned `HTTP 401` at every
+    // sign-out past that token's 15 minutes (iPhone 12, `1.8.4-alpha.1`). Two owners of one fact:
+    // `SessionPushEndService` deletes the device's push rows in the revocation's own transaction.
+    expect(sessionAuth).not.toContain('stopPushService');
+    expect(sessionAuth).not.toContain('deregisterPushOfLiveSession');
+    const push = read('../../services/PushNotificationService.ts');
+    expect(push).not.toContain('/push/unregister/');
   });
 
   it('a session that unlocked re-arms the expiry logout, so the next expiry signs out again', () => {
