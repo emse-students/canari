@@ -4,7 +4,14 @@ import { FakeZimbra, zimbraBody, zimbraFault } from '../../test/mailFakes';
 import { MailApi } from './mailApi';
 import { MailError } from './mailErrors';
 import { MailSession } from './mailSession';
-import { eligibilityOf, MailStore } from './mailStore.svelte';
+import {
+  ARCHIVE_FOLDER_NAME,
+  conversationAfter,
+  eligibilityOf,
+  isArchiveFolder,
+  MailStore,
+} from './mailStore.svelte';
+import type { MailConversation } from './mailTypes';
 import { ZimbraSoapClient } from './soapClient';
 
 /**
@@ -20,8 +27,9 @@ function conv(id: string, flags: string) {
   return { id, su: `s${id}`, d: 1, n: 2, u: flags.includes('u') ? 1 : 0, f: flags, e: [] };
 }
 
-function setup() {
+function setup(options: { archiveExists?: boolean } = {}) {
   let inboxUnread = 3;
+  let archiveExists = options.archiveExists ?? false;
   let closed = false;
   /** The conversations the server holds as read (every other one is unread). */
   const read: string[] = [];
@@ -46,6 +54,7 @@ function setup() {
                 { id: '2', name: 'Inbox', n: 10, u: inboxUnread },
                 { id: '3', name: 'Trash' },
                 { id: '300', name: 'School' },
+                ...(archiveExists ? [{ id: '412', name: 'Archives' }] : []),
               ],
             },
           ],
@@ -59,6 +68,14 @@ function setup() {
         SearchResponse: {
           c: ids.map((id) => conv(id, read.includes(id) ? '' : 'u')),
           more: offset === 0 && ids.length === 2,
+        },
+      });
+    }
+    if (name === 'CreateFolderRequest') {
+      archiveExists = true;
+      return zimbraBody({
+        CreateFolderResponse: {
+          folder: [{ id: '412', name: 'Archives', l: '1', view: 'message' }],
         },
       });
     }
@@ -162,6 +179,62 @@ describe('MailStore', () => {
     expect(store.conversations).toEqual([]);
   });
 
+  it('the folder tree is loaded ONCE when the warm-up and the screen both ask; a reset loads it again (review of #4211, P3-11)', async () => {
+    const { zimbra, session, store } = setup();
+    await session.signIn('pw', false);
+    const folderLoads = () => zimbra.soapNames.filter((n) => n === 'GetFolderRequest').length;
+    await Promise.all([store.ensureFolders(), store.ensureFolders()]);
+    await store.ensureFolders();
+    expect(folderLoads()).toBe(1);
+    expect(store.inboxUnread).toBe(3);
+    // A refresh always asks.
+    await store.refreshFolders();
+    expect(folderLoads()).toBe(2);
+    await session.signOut();
+    await session.signIn('pw', false);
+    await store.ensureFolders();
+    expect(folderLoads()).toBe(3);
+  });
+
+  it('every applied action is told to its listeners, and a failed one is said by the press, not kept as the store error (review of #4211, P2-2, P3-7)', async () => {
+    const { session, store, close } = setup();
+    await session.signIn('pw', false);
+    await store.openFolder('2');
+    const told: string[] = [];
+    const stop = store.onActed((op, ids) => told.push(`${op}:${ids.join(',')}`));
+    await store.act('flag', ['c1']);
+    await store.act('unflag', ['c1']);
+    expect(told).toEqual(['flag:c1', 'unflag:c1']);
+    stop();
+    await store.act('flag', ['c1']);
+    expect(told).toHaveLength(2);
+
+    store.onActed((op) => told.push(op));
+    close();
+    await expect(store.act('trash', ['c2'])).rejects.toBeInstanceOf(MailError);
+    expect(told).toHaveLength(2);
+    // The screen toasts it once; nothing persistent is left to say it a second time.
+    expect(store.error).toBeNull();
+  });
+
+  it('conversationAfter: an open thread takes the read and flag state of an action on it', () => {
+    const message = (id: string, unread: boolean, flagged: boolean) =>
+      ({ id, flags: { unread, flagged } }) as unknown as MailConversation['messages'][number];
+    const open: MailConversation = {
+      id: 'c1',
+      subject: 's',
+      messages: [message('m1', true, false), message('m2', false, false)],
+    };
+    const flagged = conversationAfter(open, 'flag');
+    expect(flagged.messages.every((msg) => msg.flags.flagged)).toBe(true);
+    expect(conversationAfter(flagged, 'unflag').messages.some((msg) => msg.flags.flagged)).toBe(
+      false
+    );
+    expect(conversationAfter(open, 'read').messages.some((msg) => msg.flags.unread)).toBe(false);
+    expect(conversationAfter(open, 'unread').messages.every((msg) => msg.flags.unread)).toBe(true);
+    expect(conversationAfter(open, 'trash')).toBe(open);
+  });
+
   it('a closed account empties the store (D8), and the failed action is typed', async () => {
     const { session, store, close } = setup();
     await session.signIn('pw', true);
@@ -197,6 +270,59 @@ describe('MailStore', () => {
     await store.openFolder('300');
     await trashing;
     expect(store.conversations.map((c) => c.id)).toEqual(['x1']);
+  });
+
+  it('"Archiver" creates the Archives folder once, at the root, then moves into it', async () => {
+    const { zimbra, session, store } = setup();
+    await session.signIn('pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    await store.archive(['c1']);
+    const creates = zimbra.requests.filter((r) => r.soap?.name === 'CreateFolderRequest');
+    expect(creates.map((r) => r.soap!.element.folder)).toEqual([
+      { name: ARCHIVE_FOLDER_NAME, l: '1', view: 'message', fie: 1 },
+    ]);
+    expect(store.conversations.map((c) => c.id)).toEqual(['c2']);
+    // The tree reloaded after the move: the folder is now in it, and the next archive reuses it.
+    expect(store.folders.some(isArchiveFolder)).toBe(true);
+    await store.archive(['c2']);
+    expect(zimbra.soapNames.filter((n) => n === 'CreateFolderRequest')).toHaveLength(1);
+    const moves = zimbra.requests
+      .filter((r) => r.soap?.name === 'ConvActionRequest')
+      .map((r) => r.soap!.element.action as { op: string; l?: string });
+    expect(moves.map((a) => [a.op, a.l])).toEqual([
+      ['move', '412'],
+      ['move', '412'],
+    ]);
+  });
+
+  it('"Archiver" reuses an Archives folder the mailbox already has', async () => {
+    const { zimbra, session, store } = setup({ archiveExists: true });
+    await session.signIn('pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    await store.archive(['c1']);
+    expect(zimbra.soapNames).not.toContain('CreateFolderRequest');
+  });
+
+  it('only a root-level user folder named Archives is the archive folder', () => {
+    const folder = { name: 'archives', parentId: null, role: null };
+    expect(isArchiveFolder(folder)).toBe(true);
+    expect(isArchiveFolder({ ...folder, parentId: '2' })).toBe(false);
+    expect(isArchiveFolder({ ...folder, role: 'inbox' as const })).toBe(false);
+    expect(isArchiveFolder({ ...folder, name: 'Archive 2024' })).toBe(false);
+  });
+
+  it('the whole mailbox lists with no folder constraint, and loadMore waits for a list to be opened', async () => {
+    const { zimbra, session, store } = setup();
+    await session.signIn('pw', false);
+    await store.loadMore();
+    expect(zimbra.soapNames).not.toContain('SearchRequest');
+    expect(store.opened).toBe(false);
+    await store.openFolder(null, 'is:flagged');
+    expect(store.opened).toBe(true);
+    const search = zimbra.requests.find((r) => r.soap?.name === 'SearchRequest')!;
+    expect((search.soap!.element as { query: string }).query).toBe('(is:flagged)');
   });
 
   it('a sign-out empties it too', async () => {
