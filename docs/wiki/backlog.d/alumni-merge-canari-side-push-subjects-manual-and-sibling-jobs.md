@@ -38,3 +38,4 @@ What is still owed, and by whom:
   [MiGallery](alumni-merge-migallery-transfers-then-erases-the-duplicate.md) and
   [Le Cercle](alumni-merge-le-cercle-transfers-then-erases-the-duplicate.md) endpoints ship, asked
   again daily; the daily report says ONE warning per such site with its count, never an overdue error.
+  The three endpoints are built in draft (2026-11-29): Sky #195, MiGallery #487, Le Cercle !45.

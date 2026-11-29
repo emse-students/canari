@@ -23,6 +23,7 @@ import fr.emse.canari.mail.MailSummary
 import fr.emse.canari.mail.MailWatchCommand
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.armMailOp
 import fr.emse.canari.mail.nativeAddress
 import fr.emse.canari.mail.mailBridgeMessageAccepted
 import fr.emse.canari.mail.mailNoticeOf
@@ -277,14 +278,16 @@ object MailWatchBridge {
     /**
      * The page's watcher is about to run: every native run stops and is JOINED - it writes no cursor
      * and posts nothing any more - before `handed`, carrying the claim's [id], lets THAT claim's run
-     * start. On the ops thread (a join, ordered with the release, arms and forgets).
+     * start. On the ops thread (a join, ordered with the release, arms and forgets); a claim that
+     * throws answers `claim-failed` for [id], never nothing.
      */
     private fun claim(context: Context, id: String) {
-        MailWatchVault.ops.execute {
-            NativeMailWatcher.claimForPage(context)
-            Log.i(TAG, "the watch is handed to the page")
-            emit("handed", id)
-        }
+        MailWatchVault.ops.execute(
+            NativeMailWatcher.claimForPage(context, id) { kind, code ->
+                if (kind == "handed") Log.i(TAG, "the watch is handed to the page")
+                emit(kind, code)
+            },
+        )
     }
 
     /**
@@ -300,10 +303,13 @@ object MailWatchBridge {
         // The generation is read NOW, on the message's arrival: a forget sent after this arm bumps it,
         // and the arm, run after on the same executor, then seals nothing (review I3).
         val sentAt = MailWatchVault.order.armSent()
-        MailWatchVault.ops.execute {
-            val ok = MailWatchVault.arm(context, userId, NativeVaultRecord(nativeAddress(account), password), sentAt)
-            emit("armed", if (ok) "ok" else "failed")
-        }
+        MailWatchVault.ops.execute(
+            armMailOp(
+                { MailWatchVault.arm(context, userId, NativeVaultRecord(nativeAddress(account), password), sentAt) },
+                ::emit,
+                NativeMailWatcher.threw("arm"),
+            ),
+        )
     }
 
     private fun refused(error: Throwable) {
