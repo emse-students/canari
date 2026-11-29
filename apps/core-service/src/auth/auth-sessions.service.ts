@@ -509,19 +509,10 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
   async deleteExpired(): Promise<number> {
     try {
       const now = Date.now();
-      // RETURNING, and through `endSessions`: a session that lapsed (a phone signed out offline, then
-      // never back) owes its push ending exactly like one revoked on purpose - it used to leave the
-      // device's row naming the account that no longer has a session.
-      const removed = await this.endSessions('expired', async (repo) => {
-        const res = await repo
-          .createQueryBuilder()
-          .delete()
-          .from(AuthSession)
-          .where('"expiresAt" < :now', { now: new Date(now) })
-          .returning(['id', 'userId', 'deviceId'])
-          .execute();
-        return { ended: (res.raw ?? []) as EndedSession[], result: res.affected ?? 0 };
+      const res = await this.sessions.delete({
+        expiresAt: LessThan(new Date(now)),
       });
+      const removed = res.affected ?? 0;
       if (removed > 0) this.logger.debug(`Swept ${removed} expired session(s)`);
       const unreachable = await this.revokedSessions.delete({
         endedAt: LessThan(new Date(now - (SESSION_TTL_SECONDS + CREDENTIAL_SKEW_SECONDS) * 1000)),

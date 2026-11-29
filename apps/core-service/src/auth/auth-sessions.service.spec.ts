@@ -178,7 +178,6 @@ const DELETE_WHERE = '"userId" = :userId';
 const DELETE_DEVICE_WHERE = '"userId" = :userId AND "deviceId" = :deviceId';
 const DELETE_AND_WHERE = 'id != :keep';
 const DELETE_DEVICE_AND_WHERE = 'id != :except';
-const DELETE_EXPIRED_WHERE = '"expiresAt" < :now';
 
 class FakeQueryBuilder {
   private mode: 'update' | 'delete' | null = null;
@@ -208,12 +207,7 @@ class FakeQueryBuilder {
   }
 
   where(sql: string, params: Record<string, unknown>): this {
-    if (
-      sql !== UPDATE_WHERE &&
-      sql !== DELETE_WHERE &&
-      sql !== DELETE_DEVICE_WHERE &&
-      sql !== DELETE_EXPIRED_WHERE
-    ) {
+    if (sql !== UPDATE_WHERE && sql !== DELETE_WHERE && sql !== DELETE_DEVICE_WHERE) {
       throw new Error(`FakeRepo does not know this WHERE clause: ${sql}`);
     }
     Object.assign(this.params, params);
@@ -248,15 +242,14 @@ class FakeQueryBuilder {
       return Promise.resolve({ affected: 1 });
     }
 
-    const { userId, keep, deviceId, except, now } = this.params as {
-      userId?: string;
-      now?: Date;
+    const { userId, keep, deviceId, except } = this.params as {
+      userId: string;
       keep?: string;
       deviceId?: string;
       except?: string;
     };
     const deleted = (r: AuthSession) =>
-      (now === undefined ? r.userId === userId : r.expiresAt.getTime() < now.getTime()) &&
+      r.userId === userId &&
       (keep === undefined || r.id !== keep) &&
       (deviceId === undefined || r.deviceId === deviceId) &&
       (except === undefined || r.id !== except);
@@ -967,21 +960,6 @@ describe('AuthSessionsService', () => {
 
       await expect(service.deleteExpired()).resolves.toBe(1);
       expect(repo.rows).toHaveLength(1);
-    });
-
-    // The device of a session that lapsed offline keeps a push row naming the account: the sweep
-    // queues its ending like every other end of a session.
-    it('queues the push ending of each session it drops, and drains', async () => {
-      const { service, repo, queued, drain } = makeService();
-      const dead = await service.create('user-1');
-      await service.bindDevice('user-1', dead.sessionId, 'dev-1');
-      await service.create('user-2');
-      repo.rows[0].expiresAt = new Date(Date.now() - 1000);
-
-      await service.deleteExpired();
-
-      expect(queued()).toEqual([`user-1/dev-1/${dead.sessionId}/expired`]);
-      expect(drain).toHaveBeenCalled();
     });
 
     // Bounded by a PROOF: a refresh token naming the session expires at most one session TTL after

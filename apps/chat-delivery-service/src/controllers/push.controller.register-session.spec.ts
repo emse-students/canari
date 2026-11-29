@@ -25,6 +25,7 @@ describe('PushController - POST mls/push/register binds the registration to its 
   // The registration also sweeps the device's push envelopes (`sweepDeviceEnvelopes`): none here.
   const pushTokenRepo = {
     upsert: jest.fn().mockResolvedValue(undefined),
+    update: jest.fn().mockResolvedValue(undefined),
     createQueryBuilder: jest.fn(() => evictionQb),
     manager: {
       query: jest.fn().mockResolvedValue([{ n: 0 }]),
@@ -142,6 +143,29 @@ describe('PushController - POST mls/push/register binds the registration to its 
       ]);
       // The eviction is named, never silent.
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('user=user-A'));
+      // The evicted device's envelopes are swept, or nothing would ever collect them.
+      expect(pushTokenRepo.manager.query).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.arrayContaining(['user-A', 'phone-A-long-device-id'])
+      );
+    });
+
+    it('applies the same rule to a token rotated through refresh-token', async () => {
+      jest
+        .spyOn(
+          controller as unknown as { verifyPushSecretAuth: () => Promise<void> },
+          'verifyPushSecretAuth'
+        )
+        .mockResolvedValue(undefined);
+      await controller.refreshPushTokenViaSecret('PushSecret x', {
+        userId: 'user-B',
+        deviceId: 'phone-1',
+        voipToken: 'voip-V',
+      });
+      expect(evictionClauses).toEqual([
+        ['"userId" <> :userId', { userId: 'user-B' }],
+        ['"voipToken" = :voipToken', { voipToken: 'voip-V' }],
+      ]);
     });
 
     it('matches on the token alone when the registration carries no VoIP token', async () => {

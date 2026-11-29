@@ -17,7 +17,7 @@ import {
   HttpException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import Redis from 'ioredis';
 import { PushToken } from '../entities/push-token.entity';
@@ -153,6 +153,37 @@ const QUEUED_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 /** Outcome vocabulary of the `[PUSH_AVATAR]` line. */
 type AvatarPushOutcome = 'served' | 'absent' | 'unavailable' | 'unreachable' | 'rejected';
+
+/**
+ * ONE DESTINATION, ONE OWNER: deletes the rows of every OTHER account naming the FCM/APNs `token` or
+ * the PushKit `voipToken` that `userId`'s device now holds (they name one install). Runs in the
+ * caller's transaction; the caller's own account is never reached, so its other devices stay. Answers
+ * the (userId, deviceId) of each deleted row. Served by migration 059's indexes.
+ */
+async function evictOtherOwners(
+  manager: EntityManager,
+  userId: string,
+  held: { token?: string; voipToken?: string | null }
+): Promise<Array<{ userId: string; deviceId: string }>> {
+  const token = held.token;
+  const voipToken = typeof held.voipToken === 'string' ? held.voipToken : undefined;
+  if (!token && !voipToken) return [];
+  const qb = manager
+    .getRepository(PushToken)
+    .createQueryBuilder()
+    .delete()
+    .from(PushToken)
+    .where('"userId" <> :userId', { userId });
+  if (token && voipToken) {
+    qb.andWhere('(token = :token OR "voipToken" = :voipToken)', { token, voipToken });
+  } else if (token) {
+    qb.andWhere('token = :token', { token });
+  } else {
+    qb.andWhere('"voipToken" = :voipToken', { voipToken });
+  }
+  const res = await qb.returning(['userId', 'deviceId']).execute();
+  return (res.raw ?? []) as Array<{ userId: string; deviceId: string }>;
+}
 
 /** Push notification token management and Firebase Cloud Messaging dispatch. */
 @RouteParams({ targetUserId: 'opaque', mediaId: 'opaque', deviceId: 'opaque' })
@@ -453,8 +484,8 @@ export class PushController {
     //
     // ONE DESTINATION, ONE OWNER, IN THE SAME TRANSACTION: a token (and a PushKit VoIP token) names ONE
     // install, so once THIS account registers it, any OTHER account's row naming it is stale - an
-    // account that signed out offline on a shared phone, whose session lapsed without the row ever
-    // ending. Left, the next call for that account rang on THIS account's screen (the ids alone say
+    // account that signed out offline on a shared phone, so the server never ended its session nor
+    // its row. Left, the next call for that account rang on THIS account's screen (the ids alone say
     // who is being called: principle 1). The eviction is of other USERS' rows only; this user's other
     // devices are never reached.
     const evicted = await this.pushTokenRepo.manager.transaction(async (manager) => {
@@ -475,26 +506,9 @@ export class PushController {
         },
         { conflictPaths: ['userId', 'deviceId'] }
       );
-      const qb = rows
-        .createQueryBuilder()
-        .delete()
-        .from(PushToken)
-        .where('"userId" <> :userId', { userId });
-      if (typeof voipToken === 'string') {
-        qb.andWhere('(token = :token OR "voipToken" = :voipToken)', { token, voipToken });
-      } else {
-        qb.andWhere('token = :token', { token });
-      }
-      const res = await qb.returning(['userId', 'deviceId']).execute();
-      return (res.raw ?? []) as Array<{ userId: string; deviceId: string }>;
+      return evictOtherOwners(manager, userId, { token, voipToken });
     });
-    for (const row of evicted) {
-      this.logger.warn(
-        `[PUSH_REGISTER] user=${userId} device=${deviceId} took over a destination still listed for ` +
-          `user=${row.userId} device=${cutDeviceId(row.deviceId)} - that row is deleted (the account left ` +
-          `this install without its registration ending)`
-      );
-    }
+    await this.afterEviction(userId, deviceId, evicted);
     this.logger.log(
       `[PUSH_REGISTER] user=${userId} device=${deviceId} platform=${platform} ` +
         `locale=${locale ?? 'unstated'} voip=${voipToken === undefined ? 'unstated' : voipToken === null ? 'none' : 'set'} ` +
@@ -882,6 +896,34 @@ export class PushController {
   }
 
   /**
+   * What follows an eviction (`evictOtherOwners`): one WARN per row, naming it, and the evicted
+   * device's push envelopes swept - a row deleted without its envelopes would leave woken-for
+   * messages that no registration will ever collect (`utils/push-envelope.ts`). A sweep failure costs
+   * storage, never the registration that evicted.
+   */
+  private async afterEviction(
+    userId: string,
+    deviceId: string,
+    evicted: ReadonlyArray<{ userId: string; deviceId: string }>
+  ): Promise<void> {
+    for (const row of evicted) {
+      this.logger.warn(
+        `[PUSH_REGISTER] user=${userId} device=${deviceId} took over a destination still listed for ` +
+          `user=${row.userId} device=${cutDeviceId(row.deviceId)} - that row is deleted (the account left ` +
+          `this install without its registration ending)`
+      );
+      try {
+        await sweepDeviceEnvelopes(this.pushTokenRepo.manager, row.userId, row.deviceId);
+      } catch (e) {
+        this.logger.error(
+          `[PUSH_ENVELOPE] eviction sweep FAILED user=${row.userId} device=${cutDeviceId(row.deviceId)} - ` +
+            `its envelopes wait for the cap: ${String(e)}`
+        );
+      }
+    }
+  }
+
+  /**
    * Unregister the push token of a specific device (e.g. on logout).
    */
   @UseGuards(HeaderAuthGuard)
@@ -929,7 +971,13 @@ export class PushController {
     if (!update.token && !update.voipToken) {
       throw new BadRequestException('token or voipToken is required');
     }
-    await this.pushTokenRepo.update({ userId, deviceId }, update);
+    // THE SAME ONE-OWNER RULE as a registration: the rotated token (or the VoIP token the native
+    // registry just delivered) is this install's now, whoever else's row still names it.
+    const evicted = await this.pushTokenRepo.manager.transaction(async (manager) => {
+      await manager.getRepository(PushToken).update({ userId, deviceId }, update);
+      return evictOtherOwners(manager, userId, update);
+    });
+    await this.afterEviction(userId, deviceId, evicted);
     this.logger.log(
       `[PUSH_REFRESH] user=${userId} device=${deviceId} fcm=${!!update.token} voip=${!!update.voipToken}`
     );
