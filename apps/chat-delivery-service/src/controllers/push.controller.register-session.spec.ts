@@ -2,7 +2,7 @@
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { BadRequestException, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { ClientIpThrottlerGuard } from '../guards/client-ip-throttler.guard';
@@ -154,6 +154,8 @@ describe('PushController - POST mls/push/register binds the registration to its 
     });
 
     it('applies the same rule to a token rotated through refresh-token', async () => {
+      // The refreshing device's own row is among the rows the lock statement returned.
+      pushTokenRepo.manager.query.mockResolvedValue([{ userId: 'user-B', deviceId: 'phone-1' }]);
       jest
         .spyOn(
           controller as unknown as { verifyPushSecretAuth: () => Promise<void> },
@@ -190,6 +192,26 @@ describe('PushController - POST mls/push/register binds the registration to its 
     it('matches on the token alone when the registration carries no VoIP token', async () => {
       await controller.registerPushToken(body, 'user-B', SID);
       expect(evictionClauses[1]).toEqual(['token = :token', { token: 'fcm-token' }]);
+    });
+
+    it('refuses a refresh whose own row is gone, writing and evicting nothing', async () => {
+      jest
+        .spyOn(
+          controller as unknown as { verifyPushSecretAuth: () => Promise<void> },
+          'verifyPushSecretAuth'
+        )
+        .mockResolvedValue(undefined);
+      pushTokenRepo.manager.query.mockResolvedValue([{ userId: 'user-X', deviceId: 'other' }]);
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      await expect(
+        controller.refreshPushTokenViaSecret('PushSecret x', {
+          userId: 'user-B',
+          deviceId: 'phone-1',
+          voipToken: 'voip-V',
+        })
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(pushTokenRepo.update).not.toHaveBeenCalled();
+      expect(evictionClauses).toEqual([]);
     });
   });
 });

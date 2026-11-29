@@ -15,8 +15,11 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Logger } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
+import { Client } from 'pg';
 import { DataSource } from 'typeorm';
+import { settledFlag } from '../testing/lockWait';
+import { untilBlockedBehind } from '../testing/lockBehind';
 import { PushController } from '../controllers/push.controller';
 import { PushToken } from '../entities/push-token.entity';
 
@@ -53,20 +56,29 @@ maybe('migration 059 and the one-owner rule against PostgreSQL', () => {
   const schema = `it_059_${Date.now()}`;
   let ds: DataSource;
   let controller: PushController;
+  let admin: Client;
 
   const rows = async () =>
     (await ds.query(
       `SELECT "userId", "deviceId", token, "voipToken" FROM push_token ORDER BY "userId", "deviceId"`
     )) as Array<{ userId: string; deviceId: string; token: string; voipToken: string | null }>;
 
+  /** A second session on the same schema: a transaction held open between two statements. */
+  const connect = async () => {
+    const client = new Client({ connectionString: URL });
+    await client.connect();
+    await client.query(`SET search_path TO ${schema}`);
+    return client;
+  };
+
   beforeAll(async () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
-    const admin = new DataSource({ type: 'postgres', url: URL });
-    await admin.initialize();
-    await admin.query(`CREATE SCHEMA ${schema}`);
-    await admin.destroy();
+    const creator = new DataSource({ type: 'postgres', url: URL });
+    await creator.initialize();
+    await creator.query(`CREATE SCHEMA ${schema}`);
+    await creator.destroy();
     ds = new DataSource({
       type: 'postgres',
       url: URL,
@@ -76,6 +88,7 @@ maybe('migration 059 and the one-owner rule against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
+    admin = await connect();
     await ds.query(PUSH_TOKEN_BEFORE_059);
     // Applied TWICE: the deploy ledger replays a file whose successor failed.
     await ds.query(MIGRATION);
@@ -97,10 +110,11 @@ maybe('migration 059 and the one-owner rule against PostgreSQL', () => {
 
   afterAll(async () => {
     jest.restoreAllMocks();
-    const admin = new DataSource({ type: 'postgres', url: URL });
-    await admin.initialize();
-    await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    await admin.destroy();
+    await admin?.end();
+    const dropper = new DataSource({ type: 'postgres', url: URL });
+    await dropper.initialize();
+    await dropper.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await dropper.destroy();
     await ds?.destroy();
   });
 
@@ -196,25 +210,81 @@ maybe('migration 059 and the one-owner rule against PostgreSQL', () => {
     ]);
   });
 
-  it('two accounts claiming the same install at once never deadlock, and one owner remains', async () => {
-    const install = { token: 'apns-1', platform: 'ios', voipToken: 'voip-1' };
-    await controller.registerPushToken({ ...install, deviceId: 'A-phone' }, 'user-A', SID);
+  it('a refresh whose own row was evicted meanwhile evicts nothing, is refused, and leaves the new owner', async () => {
+    await controller.registerPushToken(
+      { token: 'apns-A', platform: 'ios', voipToken: 'voip-1', deviceId: 'A-phone' },
+      'user-A',
+      SID
+    );
+    // B registers the install and commits - A's row is gone - and only THEN does A's refresh, which
+    // authenticated against the row before it vanished (the check is stubbed), reach its lock.
+    await controller.registerPushToken(
+      { token: 'apns-A', platform: 'ios', voipToken: 'voip-1', deviceId: 'B-phone' },
+      'user-B',
+      SID
+    );
+    await expect(
+      controller.refreshPushTokenViaSecret('PushSecret x', {
+        userId: 'user-A',
+        deviceId: 'A-phone',
+        voipToken: 'voip-1',
+      })
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect((await rows()).map((r) => `${r.userId}/${r.deviceId}`)).toEqual(['user-B/B-phone']);
+  });
+
+  it('a claim that arrives while another holds its locks WAITS, then wins cleanly: one owner, no deadlock', async () => {
+    await controller.registerPushToken(
+      { token: 'apns-1', platform: 'ios', voipToken: 'voip-1', deviceId: 'A-phone' },
+      'user-A',
+      SID
+    );
     await controller.registerPushToken(
       { token: 'apns-B0', platform: 'ios', deviceId: 'B-phone' },
       'user-B',
       SID
     );
-    for (let i = 0; i < 10; i++) {
-      await Promise.all([
-        controller.registerPushToken({ ...install, deviceId: 'A-phone' }, 'user-A', SID),
-        controller.refreshPushTokenViaSecret('PushSecret x', {
-          userId: 'user-B',
-          deviceId: 'B-phone',
-          voipToken: 'voip-1',
-        }),
+    // B's refresh, frozen right after its lock statement (the rows it may touch, in id order).
+    const holder = await connect();
+    try {
+      await holder.query('BEGIN');
+      const locked = await holder.query(
+        `SELECT id, "userId", "deviceId" FROM push_token
+          WHERE ("userId" = 'user-B' AND "deviceId" = 'B-phone')
+             OR ("userId" <> 'user-B' AND "voipToken" = 'voip-1')
+          ORDER BY id FOR UPDATE`
+      );
+      expect(locked.rows.map((r: { userId: string }) => r.userId).sort()).toEqual([
+        'user-A',
+        'user-B',
       ]);
+
+      // A's registration of the same install arrives NOW and must queue behind that lock - before
+      // the change, it wrote its own row first and the two crossed.
+      const arriving = controller.registerPushToken(
+        { token: 'apns-1', platform: 'ios', voipToken: 'voip-1', deviceId: 'A-phone' },
+        'user-A',
+        SID
+      );
+      await untilBlockedBehind(admin, holder, {
+        what: "A's registration waiting for B's locks",
+        settled: settledFlag(arriving),
+      });
+
+      // B's refresh finishes: takes the VoIP token, removes A's row, commits.
+      await holder.query(`UPDATE push_token SET "voipToken" = 'voip-1'
+                           WHERE "userId" = 'user-B' AND "deviceId" = 'B-phone'`);
+      await holder.query(
+        `DELETE FROM push_token WHERE "userId" = 'user-A' AND "voipToken" = 'voip-1'`
+      );
+      await holder.query('COMMIT');
+
+      // A's claim resumes: it registers afresh (its upsert creates the row) and evicts B's.
+      await arriving;
+    } finally {
+      await holder.end();
     }
-    const left = await rows();
-    expect(new Set(left.map((r) => r.userId)).size).toBe(1);
+    expect((await rows()).map((r) => `${r.userId}/${r.deviceId}`)).toEqual(['user-A/A-phone']);
   });
 });

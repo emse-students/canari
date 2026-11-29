@@ -25,7 +25,7 @@ export const PUSH_SECRET_USER = 'pushSecretUserId';
 export const PUSH_SECRET_REJECTED = 'push_secret_rejected';
 
 /** The `403` a refused PushSecret answers: typed by {@link PUSH_SECRET_REJECTED}. */
-function pushSecretRefusal(message: string): ForbiddenException {
+export function pushSecretRefusal(message: string): ForbiddenException {
   return new ForbiddenException({ error: PUSH_SECRET_REJECTED, message });
 }
 
