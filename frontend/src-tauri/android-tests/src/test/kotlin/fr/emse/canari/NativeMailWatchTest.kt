@@ -14,6 +14,7 @@ import fr.emse.canari.mail.NativeNoticeTexts
 import fr.emse.canari.mail.NativeVaultRecord
 import fr.emse.canari.mail.authTokenOf
 import fr.emse.canari.mail.faultCodeOf
+import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.mail.inboxPageOf
 import fr.emse.canari.mail.nativeAuthRequest
 import fr.emse.canari.mail.nativeBaselineOf
@@ -257,4 +258,17 @@ class NativeMailWatchTest {
         assertNull(nativeVaultRecordOf("{}".toByteArray()))
         assertNull(nativeVaultRecordOf("x".toByteArray()))
     }
+
+    @Test
+    fun `a mail watch op that throws reaches its failure handler, never the thread`() {
+        // An exception uncaught on any Android thread kills the whole app process (salvaged review of lot 5).
+        val failures = mutableListOf<String>()
+        guardedMailOp({ failures.add(it.javaClass.simpleName) }) { throw IllegalStateException("x") }.run()
+        guardedMailOp({ failures.add(it.javaClass.simpleName) }) { throw StackOverflowError() }.run()
+        var ran = false
+        guardedMailOp({ failures.add("unexpected") }) { ran = true }.run()
+        assertEquals(listOf("IllegalStateException", "StackOverflowError"), failures)
+        assertTrue(ran)
+    }
+
 }

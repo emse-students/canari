@@ -443,3 +443,17 @@ class NativeVaultOrder {
         return true
     }
 }
+
+/**
+ * [op] under ONE catch: whatever it throws reaches [onFailure] (which logs it at error) and never the
+ * thread. On Android an exception uncaught on ANY thread kills the whole app process - the chat, a
+ * call, everything - so every thread the mail watcher owns (its ops executor, a run's end, a stop's
+ * join, a connection's cut) runs its body through this, and the next op still runs.
+ */
+fun guardedMailOp(onFailure: (Throwable) -> Unit, op: () -> Unit): Runnable = Runnable {
+    try {
+        op()
+    } catch (t: Throwable) {
+        onFailure(t)
+    }
+}

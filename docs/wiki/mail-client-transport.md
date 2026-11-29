@@ -542,8 +542,10 @@ remain the erasure on the other apps (no copy exists there; the cursor does). On
 time. The page sends `forget` unconditionally (it cannot know whether a native run goes); an `arm`
 sent earlier is ordered before it and an `arm` racing it seals nothing.
 **A remote revocation (a device revoked, the account deleted, "sign out everywhere") does not reach
-the copy yet**: the server push that will (mail lot 5) is not landed, so until it is, **the copy outlives a
-remote revocation until the app is next opened** on that phone (its first fact read false erases it).
+the copy**: the server push that would have (`mail-forget`, a plain FCM data push that writes nothing
+to Partage) was built inside mail lot 5, which the owner refused as a whole on 2026-11-29
+([D11](mail-client.md)), so **the copy outlives a remote revocation until the app is next opened** on
+that phone (its first fact read false erases it).
 **The kill switch has the same leftover (re-review of #4213, P3-3).** The `mail_mode` off reaches
 the copy through the PAGE: a phone that reboots after the server turned the mail off and whose user
 never opens Canari resumes the native watch from the copy at boot, and that watcher signs in to
@@ -1324,7 +1326,12 @@ is torn down off the caller's thread (it may be the main thread). Redirects are 
 (`instanceFollowRedirects = false`). A stopped run releases its wait set with 5 s timeouts (a claim
 and a forget wait for it), not after a transport failure (that wait set is stale) and never after a
 forget. A thrown error of any kind ends the run as `crashed`, logged at error level, and the service
-leaves.
+leaves. **No thread the watcher owns can kill the
+process** (salvaged from the review of lot 5, 2026-11-29): on Android an exception uncaught on ANY
+thread ends the whole app, so the ops executor, a run's end, a stop's join and a connection's cut each
+run their body through `guardedMailOp` (`mail/NativeMailWatch.kt`, JVM-tested), which logs at error
+and lets the next op run. The cursor is written BEFORE the notice is posted: a process killed between
+the two loses that one notice, never shows it twice - lot 4's documented "never twice" trade-off.
 
 **Claim, release, arm and forget run on ONE thread** (`MailWatchVault.ops`) in the order their
 messages arrived, and a gone page's release goes through it too before the service is told - so the

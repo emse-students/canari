@@ -20,6 +20,7 @@ import fr.emse.canari.mail.NativeRunEnd
 import fr.emse.canari.mail.NativeStopped
 import fr.emse.canari.mail.NativeVaultRecord
 import fr.emse.canari.mail.forgetTellsService
+import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.mail.mailSummaryOf
 import fr.emse.canari.mail.nativeNoticeOf
 import fr.emse.canari.mail.soapEnvelope
@@ -94,13 +95,18 @@ object NativeMailWatcher {
                 wake.signalAll()
                 connection
             }
-            if (conn != null) Thread({ conn.disconnect() }, "canari-mail-cut").start()
+            if (conn != null) Thread(guardedMailOp(::threw) { conn.disconnect() }, "canari-mail-cut").start()
         }
     }
 
     private val lock = ReentrantLock()
     private var watchRun: Run? = null
     private var lastRunId = 0L
+
+    /** A body of one of the watcher's own threads threw: said at error, never left to kill the process. */
+    private fun threw(t: Throwable) {
+        Log.e(TAG, "ERROR: a mail watch thread threw ${t.javaClass.simpleName}")
+    }
 
     /** The page claimed the watch and has not let it go. Written on [MailWatchVault.ops] only. */
     @Volatile private var pageHolds = false
@@ -128,7 +134,7 @@ object NativeMailWatcher {
                 return live.id
             }
             val holder = arrayOfNulls<Run>(1)
-            val thread = Thread({
+            val thread = Thread(guardedMailOp(::threw) {
                 val run = holder[0]!!
                 val end = try {
                     NativeMailRun(Ports(app, run)).watch().name.lowercase()
@@ -180,7 +186,7 @@ object NativeMailWatcher {
     fun stopAsync(context: Context, why: String) {
         val run = lock.withLock { watchRun } ?: return
         run.stop(forget = false)
-        Thread({
+        Thread(guardedMailOp(::threw) {
             run.thread?.join()
             Log.i(TAG, "native run ${run.id} stopped ($why)")
             unregisterNetwork(context.applicationContext)
