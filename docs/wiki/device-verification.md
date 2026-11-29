@@ -22,6 +22,39 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The readings of 2026-11-29 (`1.8.4-alpha.1`, build `100800401`): the conversation switch, scrolling across pages, log noise, minesweeper, chat photos
+
+Dev read `1.8.4-alpha.1` on `/api/version`. The web was read on dev with two harness Chrome seats (alpha and beta, two tabs for the leader test). The Mi 9T took `app-universal-release.apk` of the release (sideloaded over the install, version code `100800401`; Play was not asked); the iPhone 12 took the TestFlight build `100800401` (account gamma). Evidence (screenshots, the received blobs, the phone log ring) stays outside the repository.
+
+| Item | Surface | Verdict |
+| --- | --- | --- |
+| #4224: a tap on B while a reload settles keeps B (`[SELECT] ... from=tap` twice, B stable at 0.4, 2 and 6 s) | web, one tab | PASS |
+| #4224: the tab leader closes, the surviving tab restores A (`from=reload-restore`), B tapped 0.15 s later stays selected | web, two tabs | PASS |
+| #4224: a notification tap (killed process, then warm app) lands in its conversation and is not overridden (`[SELECT] ... from=deep-link`, three taps, two conversations) | Mi 9T | PASS |
+| #4224: a notification tap for a not-yet-loaded conversation | iPhone 12 | NOT READ |
+| #4225: a new page (Shop, Notifs, Games, Learn) opens at the top from a scrolled dashboard; Back restores the exact offset | Mi 9T | PASS |
+| #4225: Shop opens at the top from a scrolled dashboard | iPhone 12 | PASS |
+| #4225: the Learn (tutorial) page opened from Games sits scrolled about 53 pt (the "Games" back link at y=73 pt hides behind the 102 pt header, the title at 98 pt instead of 126; steady for 4 s, a pull-down puts it right) | iPhone 12 | FAIL (the same page opens at the top on the Mi 9T) |
+| #4225: Back restores the position | iPhone 12 | NOT READ (the driver has no edge swipe) |
+| #4225: a `?comment=` notification tap opens the post with its comments sheet and the target comment highlighted | Mi 9T | PARTIAL (the post has three comments, so centring cannot be told from the top) |
+| #4225: swiping between the main tabs shows no jump | phones | NOT READ (no screen recording taken) |
+| #4223: a reload and a tab promotion write no `[CONNECTIVITY] server unreachable` and no W/E burst | web | PASS |
+| #4223: the same, after a one-minute background and resume | Mi 9T | see below: two zombie-socket closes and one `server unreachable` line (resume, not reload) |
+| #4222: the tutorial path, lesson 1, its solved state, the mode sheet (nothing cut, no inner scroll), the bottom bar, the lamp (no black behind the flame), a game dug on each of the three levels with no fade slowing play | Mi 9T | PASS (no game played to its end, no ranked game) |
+| #4222: the same items | iPhone 12 | PASS (same limits; "Back to the path" sits partly under the tab bar and scrolls) |
+| #4226: a 4032x3024 JPEG with GPS, default send: arrives as 1600x1200 `image/webp`, 60126 B, no EXIF, GPS or XMP (a byte scan and exiftool) | Mi 9T | PASS |
+| #4226: a HEIC is refused with the notice ("envoie-la en JPEG") | Mi 9T | PASS with a caveat: the file was a synthetic `ftypheic` stub, not a real HEIC |
+| #4226: an animated GIF stays animated (240x240, 20 frames, infinite loop, byte-identical) and the HD pill is absent when only a GIF is staged | Mi 9T | PASS |
+| #4226: an in-app camera photo, default and HD sends: both arrive as `image/jpeg` (not PNG), 718x1278, no EXIF | iPhone 12 | PARTIAL: the in-app camera frame is 718x1278, below both caps, so the 1600 and 2560 px ceilings are NOT READ on the iPhone (a library photo or a file pick is needed) |
+| #4226: an iPhone HD send at about 2560 px, GPS stripped from a library photo | iPhone 12 | NOT READ |
+
+Findings that are not an item's verdict:
+
+- **iPhone, Learn page opens scrolled** (above): the offset is the header's height minus the heading's, so the #4225 reset does not reach that page on WKWebView.
+- **Mi 9T, resume after about a minute in the background**: `[WS] 4 pings without server response - closing zombie connection` twice and `[CONNECTIVITY] server unreachable (transport failure ...)` once. This is the freeze and resume path, not the reload and promotion #4223 names, but the line it writes is the one #4223 removes from the others.
+- **Mi 9T, HEIC notice**: it stays displayed after a valid GIF is picked next.
+- **Web, reload**: one console line about an inline script violating the Content Security Policy appears at each reload; the harness injection is the suspect, not confirmed.
+
 ## The readings of 2026-11-28 (`1.8.3-alpha.2` on the web, `1.8.3-alpha.3` on both phones): replies, the grant, the replay, the voice note, the preferences
 
 Dev's floor was set to `1.8.3-alpha.1` (the history button needs it) and `/api/version` read it back. The web was read on dev at `1.8.3-alpha.2` with test accounts alpha, beta, gamma and delta (a private group, a 360 px viewport for the layout items); the Mi 9T was read on the `app-universal-release.apk` of the `1.8.3-alpha.3` release (version code `100800303`, sideloaded over the existing install, data kept). The iPhone 12 took the TestFlight build `100800303` (`1.8.3-alpha.3`, listed about 25 minutes after the release run's iOS job ended; the Update button needed a tap by label, a tap by id did nothing). Evidence (screenshots) stays outside the repository.
