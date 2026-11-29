@@ -162,6 +162,8 @@ const POSTS: {
   { id: P(23), authorId: 'au', anonymous: true, announced: true }, // the author's anonymous one
   { id: P(24), authorId: 'au', announced: true }, // AO asked, then its author republishes it
   { id: P(25), authorId: 'mu', announced: true }, // a muted author republishes their own
+  { id: P(26), authorId: 'au', announced: true }, // its bell row goes when the author accepts
+  { id: P(27), authorId: 'au', announced: true }, // its bell row goes when the author refuses
 ];
 
 /** A refusal's stable code, read from the exception's body the way the client reads it. */
@@ -743,6 +745,38 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       ]);
       expect(await sees(P(7), 'gr')).toBe(false);
       await expect(ask(P(7), AG, 'pr')).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('an acceptance leaves no asked-you bell row behind', async () => {
+      const asked = await ask(P(26), AG, 'pr');
+      await q(
+        `INSERT INTO post_notifications ("recipientId", type, "postId", "associationId")
+           VALUES ('au', 'repost_personal_requested', $1, $2)`,
+        [P(26), AG]
+      );
+      await proposals.accept(asked.id, 'au', false);
+      expect(
+        await q(`SELECT 1 FROM post_notifications WHERE "postId" = $1 AND "associationId" = $2`, [
+          P(26),
+          AG,
+        ])
+      ).toEqual([]);
+    });
+
+    it('a refusal leaves no asked-you bell row behind', async () => {
+      const asked = await ask(P(27), AG, 'pr');
+      await q(
+        `INSERT INTO post_notifications ("recipientId", type, "postId", "associationId")
+           VALUES ('au', 'repost_personal_requested', $1, $2)`,
+        [P(27), AG]
+      );
+      await proposals.refuse(asked.id, 'au', false);
+      expect(
+        await q(`SELECT 1 FROM post_notifications WHERE "postId" = $1 AND "associationId" = $2`, [
+          P(27),
+          AG,
+        ])
+      ).toEqual([]);
     });
 
     it('the association withdrawing its own republication frees its place to ask again', async () => {
@@ -1441,6 +1475,14 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       expect(await sees(P(22), 'gr')).toBe(false);
       // No request made it, so none moves: the author may republish it again.
       expect(await proposalOf(P(22), AO)).toBeUndefined();
+      const again = await personal.request(P(22), AO, 'au');
+      expect(again).toMatchObject({ status: 'applied' });
+      expect(
+        await q(`SELECT 1 FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`, [
+          P(22),
+          AO,
+        ])
+      ).toHaveLength(1);
     });
 
     it('an author who does not hold POST_AS_ASSO there is refused (403)', async () => {
@@ -1464,10 +1506,21 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
 
     it('settles the request of that association still waiting on the author, and tells its asker', async () => {
       const asked = await ask(P(24), AO, 'oo');
+      await q(
+        `INSERT INTO post_notifications ("recipientId", type, "postId", "associationId")
+           VALUES ('au', 'repost_personal_requested', $1, $2)`,
+        [P(24), AO]
+      );
       told.length = 0;
       const answer = await personal.request(P(24), AO, 'au');
       expect(answer).toMatchObject({ status: 'applied', settledProposalId: asked.id });
       expect(await proposalOf(P(24), AO)).toMatchObject({ status: 'accepted', decidedBy: 'au' });
+      expect(
+        await q(`SELECT 1 FROM post_notifications WHERE "postId" = $1 AND "associationId" = $2`, [
+          P(24),
+          AO,
+        ])
+      ).toEqual([]);
       expect(told).toEqual([
         expect.objectContaining({ type: 'association_repost', postId: P(24) }),
         expect.objectContaining({ type: 'repost_personal_accepted', recipientIds: ['oo'] }),
