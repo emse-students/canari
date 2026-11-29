@@ -1,8 +1,23 @@
 ## P2 - MiGallery: an Alumni duplicate's account is transferred to the real account, then erased
 
-target: 1.8.4
+target: 1.8.5
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
+_2026-11-29: moved to 1.8.5 - built in a draft pull request, not yet reviewed or merged._
+
+**BUILT, in draft** (2026-11-29): MiGallery [#487](https://github.com/emse-students/MiGallery/pull/487),
+branch `feat/alumni-merge-endpoint`, CI green, brought up to date with MiGallery's `main`.
+`src/lib/server/alumni-merge/merge.ts` (one transaction, the allowlist the schema walk checks),
+`endpoint.ts` (the answers), the homonym hint on "Utilisateurs & rôles" (`src/lib/admin-homonyms.ts`),
+the verifier vendored byte-identically; `tests/alumni-merge.test.ts` and `tests/admin-homonyms.test.ts`
+prove every case listed below (the face enrolment and its consent move together, nothing journalled
+for a moved link). A missing face key answers `503 { code: 'FACE_STORE_KEY_UNAVAILABLE' }`, retried.
+Owed: the review and the merge (the lead), the deploy, then the reading owed, by the lead, once it is deployed: the site's next `[ALUMNI_MERGE_SITE]` call from
+core-service turns its job from UNREADY to done (`outcome` on the admin page's site state), and the
+site's own log carries `[ALUMNI_MERGE]` with the job id and subject prefixes only. Until then Canari's
+jobs for it stay UNREADY (404), asked again daily, and nothing is lost.
+The 2026-11-26 duplicate holding a face enrolment is the first real transfer to read: afterwards the
+real account holds the enrolment and its consent, and the duplicate's row is gone.
 
 Code in the MiGallery repository; the entry lives here by the ecosystem convention. The design is
 D52-D54 in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183).
