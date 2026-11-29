@@ -13,7 +13,10 @@
  *   number is still the latest and the app still on screen - the step in flight finishes, nothing
  *   after it starts, and `resumeConnection` is never reached;
  * - **every edge's work joins ONE chain**, so the leave's checkpoint and guard release run after the
- *   return they interrupted has stopped - the release is always the last word on the guard.
+ *   return they interrupted has stopped: no step of that return runs after the release. (The release
+ *   is not the last word on the guard in general - any foreground `write_account_mls_state` re-arms
+ *   it through `mark_foreground_active` - which is why the leave also hands the outbox off first:
+ *   `ChatBackgroundService`, and `offline-and-weak-network.md`.)
  *
  * The socket's pause itself is NOT chained: it is synchronous at the leave edge, so nothing keeps a
  * socket open off screen while a step settles.
@@ -32,11 +35,11 @@ export interface ScreenLifecycleDeps {
   isOnScreen(): boolean;
   /** Synchronous: the socket's pause, at the leave edge (a no-op where the runtime keeps it). */
   pauseSocket(): void;
-  /** Chained: the checkpoint, then the native guard's release - in that order. */
+  /** Chained: the leaving flushes, the outbox hand-off, the checkpoint, then the guard's release. */
   leave(): Promise<void>;
   /** A return while signed out (the PIN gate): what is owed there. */
   returnSignedOut(): void;
-  /** The return's ordered preparation, built at the edge. */
+  /** The return's ordered preparation, built when the chain reaches that return (not at its edge). */
   resumeSteps(): readonly ResumeStep[];
   /** The last step of a return still current: lifts the pause, with the step timings. */
   resumeConnection(prepared: string): void;
@@ -49,19 +52,45 @@ export interface ScreenLifecycleDeps {
 export interface ScreenLifecycle {
   /** Records one screen edge and queues its work. Resolves when that work has settled (tests). */
   onScreenChange(onScreen: boolean): Promise<void>;
+  /**
+   * A return stopped by a FAILED step is owed again: run it now if the app is on screen and signed
+   * in (a touch, the network coming back). `null` when nothing is owed - safe on every trigger;
+   * otherwise resolves when that return has settled.
+   */
+  retryOwedReturn(trigger: string): Promise<void> | null;
 }
 
 /** Builds the leave/return sequence over `deps`. */
 export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycle {
   let latest = 0;
   let tail: Promise<void> = Promise.resolve();
+  /**
+   * What the chain is doing now, said when an edge queues behind it - a step that never settles
+   * blocks every later edge, and NO CLOCK breaks it; the line names the edge and the step it waits on.
+   */
+  let busyWith: string | null = null;
+  /** A return stopped on a failed step, with its socket still paused: owed at `retryOwedReturn`. */
+  let returnOwed = false;
 
-  const chain = (work: () => Promise<void>): Promise<void> => {
-    tail = tail.then(work, work);
+  const chain = (label: string, work: () => Promise<void>): Promise<void> => {
+    if (busyWith) deps.log(`[LIFECYCLE] ${label} queued behind ${busyWith}.`);
+    const run = async (): Promise<void> => {
+      busyWith = label;
+      try {
+        await work();
+      } finally {
+        busyWith = null;
+      }
+    };
+    // A synchronous throw in the work (building the steps, `resumeConnection`) must not leave a
+    // rejected tail behind: it would re-surface on every later edge, signed-out ones included.
+    tail = tail.then(run).catch((e: unknown) => {
+      deps.error('[LIFECYCLE] edge work failed', e);
+    });
     return tail;
   };
 
-  async function resume(edge: number): Promise<void> {
+  async function resume(edge: number, label: string): Promise<void> {
     const current = () => edge === latest && deps.isOnScreen();
     if (!current()) {
       deps.log('[RESUME] Not started - the app left the screen again before its turn.');
@@ -71,11 +100,16 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
     let stepStart = started;
     const timings: string[] = [];
     for (const step of deps.resumeSteps()) {
+      busyWith = `${label} at its ${step.name} step`;
       let outcome: void | 'stop';
       try {
         outcome = await step.run();
       } catch (e) {
-        deps.error(`[RESUME] Stopped - the ${step.name} step failed; the next return resumes.`, e);
+        returnOwed = true;
+        deps.error(
+          `[RESUME] Stopped - the ${step.name} step failed; the socket stays paused, and the return runs again at the next touch, when the network comes back, or at the next return.`,
+          e
+        );
         return;
       }
       const now = deps.now();
@@ -97,18 +131,35 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
   return {
     onScreenChange(onScreen: boolean): Promise<void> {
       const edge = ++latest;
+      // Any edge supersedes an owed retry: a leave pauses, and the next return is the retry.
+      returnOwed = false;
       if (!onScreen) {
         if (!deps.isLoggedIn()) return tail;
         deps.pauseSocket();
-        return chain(() =>
-          deps.leave().catch((e) => deps.error('[LIFECYCLE] The leave sequence failed:', e))
+        return chain(`the leave (edge ${edge})`, () =>
+          deps.leave().catch((e) => {
+            deps.error('[LIFECYCLE] The leave sequence failed:', e);
+          })
         );
       }
       if (!deps.isLoggedIn()) {
         deps.returnSignedOut();
         return tail;
       }
-      return chain(() => resume(edge));
+      const label = `the return (edge ${edge})`;
+      return chain(label, () => resume(edge, label));
+    },
+
+    retryOwedReturn(trigger: string): Promise<void> | null {
+      if (!returnOwed || !deps.isLoggedIn() || !deps.isOnScreen()) return null;
+      returnOwed = false;
+      deps.log(
+        `[RESUME] Running the return again (${trigger}) - the last one stopped on a failed step.`
+      );
+      // The same on-screen spell: no new edge, so a leave meanwhile still supersedes it.
+      const edge = latest;
+      const label = `the return retried on ${trigger} (edge ${edge})`;
+      return chain(label, () => resume(edge, label));
     },
   };
 }

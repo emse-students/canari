@@ -156,7 +156,10 @@ it('stops polling while the tab is hidden and reads again when it is shown', asy
   expect(calls()).toBe(2);
 
   const hide = (hidden: boolean) => {
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => (hidden ? 'hidden' : 'visible'),
+    });
     document.dispatchEvent(new Event('visibilitychange'));
   };
   hide(true);

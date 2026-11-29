@@ -1,4 +1,5 @@
 import { refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
+import { onAppScreenChange } from '$lib/utils/appForeground';
 import { Log } from '$lib/utils/Log';
 import type { CreateFormPayload } from './api';
 import { FORM_DRAFT_CONFLICT, FormDraftConflictError } from './draftConflict';
@@ -226,18 +227,19 @@ export class FormAutosave {
    * after the page is gone.
    */
   attach(win: Window = window): () => void {
-    const onHidden = () => {
-      if (win.document.visibilityState === 'hidden') void this.flush({ leaving: true });
-    };
     const onLeave = () => void this.flush({ leaving: true });
     const onOnline = () => {
       if (this.status === 'offline') void this.flush();
     };
-    win.document.addEventListener('visibilitychange', onHidden);
+    // THE SCREEN FACT, NOT THE VISIBILITY API: an Android activity can be paused with its WebView still
+    // `visible` (1.8.4-alpha.1 reading), and `onAppScreenChange` reports that edge too.
+    const stopScreenChange = onAppScreenChange((onScreen) => {
+      if (!onScreen) void this.flush({ leaving: true });
+    });
     win.addEventListener('pagehide', onLeave);
     win.addEventListener('online', onOnline);
     return () => {
-      win.document.removeEventListener('visibilitychange', onHidden);
+      stopScreenChange();
       win.removeEventListener('pagehide', onLeave);
       win.removeEventListener('online', onOnline);
       if (this.#pending)

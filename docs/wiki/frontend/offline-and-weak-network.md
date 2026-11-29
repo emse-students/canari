@@ -1466,7 +1466,7 @@ not hold the focus is PAUSED while still drawn (Android 10 made every visible ac
 an Android 9 phone in split screen the half without the focus pauses its socket and is reached by push
 only, until it is touched.
 
-**A return interrupted by a leave stops; the leave's release is the last word (review of #4249).** The
+**A return interrupted by a leave stops, and nothing of it runs after the leave (review of #4249).** The
 return's preparation takes ~0.5 s, and a dialog makes "back, then away again inside that" routine. Run as
 a free-standing async block, the return would have finished after the leave: `resumeConnectionImpl`
 lifts the pause unconditionally, so the socket reopened off screen, and the reload
@@ -1474,26 +1474,68 @@ lifts the pause unconditionally, so the socket reopened off screen, and the relo
 `pause_mls_foreground`. The sequence now lives in ONE place, `components/layout/screenLifecycle.ts`:
 every edge takes a number; a return checks after each awaited step that its number is still the latest
 and the app still on screen, so the step in flight finishes and nothing after it starts -
-`resumeConnection` is never reached; and every edge's work joins one chain, so the leave's checkpoint
-and guard release run after the interrupted return has stopped. The socket's pause is not chained: it
-is synchronous at the leave edge. `screenLifecycle.test.ts` drives off -> on -> off with a step held
-at its await.
+`resumeConnection` is never reached; and every edge's work joins one chain, so the leave runs after the
+interrupted return has stopped. The socket's pause is not chained: it is synchronous at the leave edge,
+and a second leave while still paused (L -> R superseded -> L) says
+`App in background again - the connection is still paused` instead of pausing twice.
 
-**The MLS guard during a pause whose page stays alive - why releasing it is safe, and what is not new.**
-Before this change such a spell kept the heartbeat (the page was `visible`), so the guard stayed held
-while `onPause` handed the outbox to `OutboxRetryWorker`. It is now released, exactly as on HOME, whose
-page also stays alive (its JS runs on, measured 2026-09-05). What makes the hand-off safe is the same
-three facts the HOME path rests on, none of them a clock: (1) the checkpoint is written BEFORE the
-release, and a warm advance after it is persisted by the state persister's own write (`Asked by:
-applied`), which moves the file; (2) the ONE background writer, `background_write_mls_bin_if_unchanged`
-(`src-tauri/src/concurrency.rs`), writes only over the bytes it loaded, so a background engine that
-loaded a file the warm engine has since rewritten is refused; (3) the return's reload refuses a file
-behind the live manager (`live-ahead`) and persists the live state instead, and `live_manager_in_process`
-keeps the push join from landing under a warm manager at all. With the socket paused the warm engine
-receives nothing off screen; what it may still SEND is the leave edge's own read-mark flush
-(`MainChatPage`), started on the same edge as the checkpoint - the same window HOME has had since the
-read-mark flush moved to `onAppScreenChange`, not a new one. A dialog makes it more frequent, not
-different in kind.
+The release is NOT "the last word on the guard" in general, and nothing here claims it: any foreground
+`write_account_mls_state` calls `mark_foreground_active` and re-arms the 30 s grace, off screen too. That
+is why what the warm engine may still WRITE after the leave is closed at its source (the hand-off below)
+rather than trusted to the release.
+
+The chain has no clock, so a step that never settles blocks every later edge: an edge queued behind
+unfinished work says which, `[LIFECYCLE] the leave (edge 5) queued behind the return (edge 4) at its
+reload step.` A thrown step (or a throwing `resumeConnection`) cannot poison the chain - the tail
+catches and says `[LIFECYCLE] edge work failed`. **A return stopped on a FAILED step** leaves the app on
+screen with its socket paused; it is owed, and runs again at the next touch (`pointerdown`) or when the
+network comes back (`online`) - said as `[RESUME] Running the return again (a touch)` - or at the next
+return. `screenLifecycle.test.ts` drives each: off -> on -> off with a step held, L -> R while the leave
+still runs (the return's first step starts after it), L -> R -> L with R superseded before its turn
+(`Not started`), a throwing `resumeConnection`, and the retry.
+
+**The MLS hand-off during a pause - what is actually safe, and the fix (review of #4249).** Releasing the
+guard hands the MLS state to the background engines: on Android `MainActivity.onPause` also hands the
+outbox to `OutboxRetryWorker`, which drains it natively from the checkpoint's export (call it S0). The
+first draft of this section claimed three facts made that safe; two of them do not:
+
+- the checkpoint-before-release order protects the export, but a warm write AFTER the background engine
+  loaded is blind (`write_account_mls_state` writes whatever it holds), so it protects in one order only;
+- `background_write_mls_bin_if_unchanged` guards the FILE - it refuses a background write over bytes it
+  did not load - but by then both sides may already have SENT;
+- the resume's `live-ahead` answer is the loss being found, not a protection: it means the warm engine
+  advanced past the file.
+
+**The failure it left open:** a permission dialog fires `onPause` with the page `visible`; the leave
+checkpoints and releases, the worker starts draining from S0, and `MainChatPage`'s leave-edge DM read
+mark - an encrypted send through the warm outbox - encrypts after the export. Both send generation n;
+the peer refuses one as `SecretReuseError`. The first-login `POST_NOTIFICATIONS` dialog
+(`PushNotificationService`) drives that same full leave, checkpoint, release and reload in the middle of
+the first catch-up.
+
+**The fix is page-side (option b of the review):** the leave runs, in order,
+(1) the leaving deliveries (`registerLeavingFlush` in `utils/backgroundFlush.ts`; the read mark is one,
+no longer its own screen listener), so they are IN the export; (2) on mobile, `getOutbox().handOff()`:
+from then on the warm outbox starts no lane, a running lane stops before its next attempt, and the
+hand-off resolves once the attempt in flight has ended (`[OUTBOX] Flush held - the MLS state is handed
+to the background engines ...`, said once per hand-off); (3) the checkpoint; (4) the release. The return
+lifts it with `takeBack()` only after the reload AND the reconcile of what the background sent (the
+`outbox` step), and drains at once whatever was held - a flush raised by the `visible` edge during the
+reload no longer sends from a state about to be replaced. Not on web or desktop: no background engine
+exists there, and a hidden tab keeps sending. Guards: `outbox.test.ts` (`outbox hand-off to the
+background engines`), the leave order in `screenPauseWiring.test.ts`, `backgroundFlush.test.ts`.
+
+Option (a) - pause only the socket at `onPause`, and hand the outbox back and release the guard at
+`onStop` - was not taken: the page would need a second native fact (paused vs stopped) next to the
+screen edge, and the spells this reading found may themselves be paused-not-stopped ones in which the
+OS starved the link, where (a) would leave a queued message with neither drainer. The cost of (b) is
+that a message typed just before a dialog leaves through the worker rather than the page.
+
+**The other leave-edge and screen-keyed sites moved too:** the admin status poll, the publish queue's
+screen hold and wake, and the leave-edge flushes of `seenPosts`, `nameMirror`, `nicknameMirror` and the
+form `autosave` subscribe to `onAppScreenChange` instead of `visibilitychange`. The return-only
+refreshes (`+layout.svelte`, `hooks.client.ts`, `retention.ts`, `userAvatarCache.ts`) still read
+`visibilitychange`: on Android they run ~85 ms later than the screen edge, which costs nothing.
 
 **A lost foreground edge.** `MainActivity.pushForeground` already says a failed `evaluateJavascript` at
 warn (`pushForeground(...) failed`), and a page created later is handed the flag when the WebView

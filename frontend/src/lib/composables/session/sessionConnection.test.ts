@@ -162,6 +162,25 @@ describe('the pause/resume pair', () => {
     expect(openGatewayConnection).toHaveBeenCalledTimes(1);
   });
 
+  // REVIEW OF #4249: a leave, a return superseded before it lifted the pause, a leave again - the
+  // second leave said `connection paused` a second time, as if something had been running.
+  it('a second pause while still paused is said as such and stops nothing twice', () => {
+    const { ctx, mls } = makeCtx({ connected: true });
+    sessionLogLines.mockClear();
+
+    pauseConnectionImpl(ctx);
+    pauseConnectionImpl(ctx);
+
+    expect(mls.pauseSocket).toHaveBeenCalledTimes(1);
+    const lines = sessionLogLines.mock.calls.map(([line]) => line);
+    expect(
+      lines.filter((l) => l === '[LIFECYCLE] App in background - connection paused.')
+    ).toHaveLength(1);
+    expect(lines).toContain(
+      '[LIFECYCLE] App in background again - the connection is still paused.'
+    );
+  });
+
   it('re-arms even when the socket survived the background, since pausing disarmed it anyway', async () => {
     const { ctx, timers } = makeCtx({ connected: true });
     const cb = makeCb();

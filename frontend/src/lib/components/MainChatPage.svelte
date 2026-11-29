@@ -20,12 +20,12 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { flushOwedDmReadMarks, runInSalonTurn } from '$lib/utils/chat/messaging';
   import { getOutbox } from '$lib/utils/chat/outbox';
-  import { holdWhileLeaving } from '$lib/utils/backgroundFlush';
+  import { holdWhileLeaving, registerLeavingFlush } from '$lib/utils/backgroundFlush';
   import { recordUnsentSalonText } from '$lib/utils/chat/salonUnsent';
   import { restoreFailedDraft } from '$lib/utils/chat/draftRestore';
   import { holdRestoredText } from '$lib/utils/chat/editSession.svelte';
   import { createHeldSendQueue } from '$lib/utils/chat/heldSends';
-  import { isAppActive, onAppActiveChange, onAppScreenChange } from '$lib/utils/appForeground';
+  import { isAppActive, onAppActiveChange } from '$lib/utils/appForeground';
   import { isMobileTauriRuntime } from '$lib/utils/appVersion';
   import { createResumeReadGate } from '$lib/utils/chat/resumeOpening.svelte';
   import {
@@ -1091,14 +1091,16 @@
     window.addEventListener('keydown', handleKeyDown);
     // The app leaving the screen ends the reading: the pending read mark is delivered now rather
     // than at a window expiry the OS may never let run (a backgrounded phone suspends timers).
-    const offScreenChange = onAppScreenChange((onScreen) => {
-      if (onScreen) return;
+    // RUN BY THE LEAVE SEQUENCE, BEFORE ITS OUTBOX HAND-OFF AND CHECKPOINT (`registerLeavingFlush`):
+    // a DM mark is an encrypted send, and one encrypted after the export would share its generation
+    // with the native drain's (review of #4249).
+    const offScreenChange = registerLeavingFlush('read mark on leaving the screen', async () => {
       // ON iOS THE PROCESS IS HELD WHILE IT GOES (`holdWhileLeaving`): the mark handed on here is
       // then SENT before the app is suspended, not at its next open. The delivery hands it to the
       // outbox (a DM) or the owed queue (a salon); what is awaited is both drains and the outbox's
       // flush, so the hold ends when the frame has left - or failed, or iOS's own deadline came.
       const reader = session.userId;
-      void holdWhileLeaving('read mark on leaving the screen', async () => {
+      await holdWhileLeaving('read mark on leaving the screen', async () => {
         readMarks.flush();
         if (!reader) return;
         await Promise.all([

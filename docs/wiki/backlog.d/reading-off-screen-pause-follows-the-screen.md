@@ -13,4 +13,8 @@ leave stops at its next step and never lifts the pause
 until the return, and the return writes one `[LIFECYCLE] App in foreground ... resume prepared` and no
 `pings without server response`; (2) a permission dialog opened from a call or the camera pauses and
 resumes the socket the same way, and the call or the capture goes on; (3) HOME pressed twice within
-half a second of a return writes `[RESUME] Stopped after the <step> step` and no reconnect off screen.
+half a second of a return writes `[RESUME] Stopped after the <step> step` and no reconnect off screen;
+(4) the FIRST LOGIN on a fresh install, whose `POST_NOTIFICATIONS` dialog lands in the middle of the first catch-up: the log shows the leave's `[OUTBOX] Flush held` (if anything was
+queued), the reload and `[OUTBOX] The MLS state is back in this process`, and no peer reports
+`SecretReuseError` for a message or read mark of that minute; (5) a read made just before a dialog
+reaches the account's other devices once, with no `SecretReuseError` on the peer.

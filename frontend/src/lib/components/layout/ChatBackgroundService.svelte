@@ -141,7 +141,9 @@
     adoptNativeOutboxEntries,
     adoptOutboxPublishedUpload,
     endOutboxPublishWait,
+    getOutbox,
   } from '$lib/utils/chat/outbox';
+  import { runLeavingFlushes } from '$lib/utils/backgroundFlush';
   import { MlsSessionVacantError } from '$lib/mls-client';
   import type { IStorage, StoredMessage } from '$lib/db';
   import { deliveryUrl } from '$lib/utils/apiUrl';
@@ -2180,19 +2182,29 @@
       pauseSocket: () => {
         if (isTauriRuntime()) globalSession.pauseConnection();
       },
-      // CHECKPOINT FIRST, THEN RELEASE THE GUARD - the order is the whole point, not a nicety.
-      // Releasing it is what lets a background JNI engine load `mls.bin` and advance the ratchet
-      // from it; if the foreground's own advances have not landed yet, that engine starts from a
-      // state already behind and re-issues generations this device has spent, which the peer
-      // refuses as `SecretReuseError`. The guard would expire on its own after ~30s, so nothing
-      // here is load-bearing on a clock: it only makes the handoff immediate AND ordered. Chained
-      // behind any return in flight (`screenLifecycle.ts`), so this release is the last word.
+      // THE LEAVING DELIVERIES, THE OUTBOX HAND-OFF, THE CHECKPOINT, THE GUARD'S RELEASE - in that
+      // order, and the order is the whole point, not a nicety. Releasing the guard is what lets a
+      // background engine load `mls.bin` and advance the ratchet from it (an Android activity paused
+      // also hands its outbox to `OutboxRetryWorker` at that moment); if the foreground's own
+      // advances have not landed yet, that engine starts from a state already behind and re-issues
+      // generations this device has spent, which the peer refuses as `SecretReuseError`.
+      // - The leaving deliveries (a DM read mark is an encrypted send) run FIRST, so they are in
+      //   the export (`registerLeavingFlush`).
+      // - The hand-off (mobile only, where background engines exist) then stops this process from
+      //   encrypting anything until the return has reloaded the state - a send after the export
+      //   would spend the generation the native drain spends from it. The CAS of the background
+      //   write does not catch that (it guards the FILE, and both sides already sent), and the
+      //   resume's `live-ahead` answer is that loss being found, not a protection
+      //   (`offline-and-weak-network.md`, review of #4249).
+      // Chained behind any return in flight (`screenLifecycle.ts`): no step of it runs after this.
       //
       // A TAB THAT DOES NOT OWN THE MLS STATE HAS NOTHING TO CHECKPOINT (a follower, or a leader
       // promoted in place whose reload is owed): `persistCheckpoint` refuses it on that same fact,
       // so asking would only learn by failing what `refusesCommitsHere` already says. Only the
       // release is owed (owner web log `1.8.3`, 2026-11-28: three E lines from a follower tab).
       leave: async () => {
+        await runLeavingFlushes();
+        if (isMobileTauriRuntime()) await getOutbox()?.handOff();
         if (refusesCommitsHere()) {
           Log.d(
             'MLS',
@@ -2256,7 +2268,8 @@
           {
             name: 'outbox',
             run: async () => {
-              if (!storage) return;
+              // No storage, no queue: nothing to reconcile, and nothing for this process to send.
+              if (!storage) return void getOutbox()?.takeBack();
               await reconcileOutboxSent(storage, {
                 deviceKeyB64: globalSession.deviceKeyB64,
                 userId: globalSession.userId,
@@ -2269,6 +2282,10 @@
               await adoptNativeOutboxEntries().catch((e) =>
                 console.error(`[OUTBOX_MIRROR] Resume adoption failed: ${String(e)}`)
               );
+              // The state is reloaded and what the background sent is reconciled: this process
+              // encrypts again (`handOff` in the leave). Not before - a flush raised by the visible
+              // edge during the reload would send from a state about to be replaced.
+              getOutbox()?.takeBack();
             },
           },
           {
@@ -2337,6 +2354,9 @@
       // The network coming back is not the app coming back: a paused connection stays closed until
       // the foreground, and lifting it here would reconnect a backgrounded app.
       if (globalSession.isConnectionPaused) {
+        // A return stopped on a failed step is owed now (it says so itself); otherwise the
+        // foreground return does it.
+        if (screenLifecycle.retryOwedReturn('the network back')) return;
         appendLog(
           '[LIFECYCLE] Network back online while paused - the foreground resume reconnects.'
         );
@@ -2348,6 +2368,10 @@
 
     const stopScreenChange = onAppScreenChange(handleScreenChange);
     window.addEventListener('online', handleOnlineResume);
+    // A touch is the other trigger of a return owed after a failed step: the member is there, and
+    // nothing else would lift the pause before the next leave and return (no clock).
+    const retryReturnOnTouch = () => void screenLifecycle.retryOwedReturn('a touch');
+    document.addEventListener('pointerdown', retryReturnOnTouch, { capture: true, passive: true });
     // The native side says an answer waits (`canari:call-accept`): a page that sees no
     // visibilitychange - iOS launched it in the background `visible` (1.5.2-alpha.2, K7/K8), or a
     // warm Android activity at the PIN gate - drains it here (`listenForNativeCallAccept`).
@@ -2412,6 +2436,7 @@
     return () => {
       stopScreenChange();
       window.removeEventListener('online', handleOnlineResume);
+      document.removeEventListener('pointerdown', retryReturnOnTouch, { capture: true });
       stopNativeCallAccept();
       stopNativeQuickReply();
       unsubscribeTabMessages();

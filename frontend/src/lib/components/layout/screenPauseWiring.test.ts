@@ -26,6 +26,33 @@ describe('ChatBackgroundService - every lifecycle decision reads the screen, not
     expect(source).toMatch(/\n\s+stopScreenChange\(\);/);
   });
 
+  // REVIEW OF #4249: a DM read mark or any send encrypted AFTER the checkpoint's export spends the
+  // generation the native drain spends from that export (`SecretReuseError` at the peer).
+  it('the leave delivers, hands the outbox off, checkpoints, then releases - in that order', () => {
+    const start = source.indexOf('leave: async () => {');
+    const leave = source.slice(start, source.indexOf('\n      },', start));
+    // The release is the LAST one: the one in the `finally` after the checkpoint.
+    const order = [
+      leave.indexOf('await runLeavingFlushes();'),
+      leave.indexOf('await getOutbox()?.handOff();'),
+      leave.indexOf('await flushActiveMlsStateEncrypted();'),
+      leave.lastIndexOf("invokeNative('pause_mls_foreground');"),
+    ];
+    expect(order.every((at) => at > -1)).toBe(true);
+    expect([...order].sort((x, y) => x - y)).toEqual(order);
+  });
+
+  it('the return takes the outbox back only after the reload and the reconcile', () => {
+    const takeBack = source.lastIndexOf('getOutbox()?.takeBack();');
+    expect(source.indexOf("name: 'reload'")).toBeLessThan(takeBack);
+    expect(source.indexOf('await adoptNativeOutboxEntries()')).toBeLessThan(takeBack);
+  });
+
+  it('a return owed after a failed step runs again on a touch and on the network back', () => {
+    expect(source).toContain("screenLifecycle.retryOwedReturn('a touch')");
+    expect(source).toContain("screenLifecycle.retryOwedReturn('the network back')");
+  });
+
   it('reads document visibility nowhere', () => {
     expect(source).not.toMatch(/document\.visibilityState|document\.hidden/);
     expect(source).not.toMatch(/addEventListener\('visibilitychange'/);

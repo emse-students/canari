@@ -67,15 +67,52 @@ describe('holdWhileLeaving', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("is what MainChatPage's off-screen edge runs, around the mark's delivery and the outbox flush", () => {
+  it("is what MainChatPage's leaving delivery runs, around the mark's delivery and the outbox flush", () => {
     const source = readFileSync('src/lib/components/MainChatPage.svelte', 'utf8');
-    const start = source.indexOf('const offScreenChange = onAppScreenChange(');
+    const start = source.indexOf('const offScreenChange = registerLeavingFlush(');
+    expect(start).toBeGreaterThan(-1);
     const handler = source.slice(start, source.indexOf('\n    });', start));
-    const hold = handler.indexOf('holdWhileLeaving(');
+    const hold = handler.indexOf('await holdWhileLeaving(');
     expect(hold).toBeGreaterThan(-1);
     const inside = handler.slice(hold);
     expect(inside).toContain('readMarks.flush();');
     expect(inside).toContain('flushOwedSalonMarks(reader)');
     expect(inside).toContain('getOutbox()?.flush()');
+  });
+});
+
+describe('the leaving deliveries (registerLeavingFlush)', () => {
+  it('runs every registered delivery and settles after all of them', async () => {
+    const { registerLeavingFlush, runLeavingFlushes } = await import('./backgroundFlush');
+    const ran: string[] = [];
+    const offA = registerLeavingFlush('a', async () => void ran.push('a'));
+    const offB = registerLeavingFlush('b', async () => {
+      await Promise.resolve();
+      ran.push('b');
+    });
+    await runLeavingFlushes();
+    expect(ran.sort()).toEqual(['a', 'b']);
+    offA();
+    offB();
+    await runLeavingFlushes();
+    expect(ran).toHaveLength(2);
+  });
+
+  it('one that throws is said by name and does not stop the others', async () => {
+    const { registerLeavingFlush, runLeavingFlushes } = await import('./backgroundFlush');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let other = false;
+    const offA = registerLeavingFlush('broken', async () => {
+      throw new Error('boom');
+    });
+    const offB = registerLeavingFlush('fine', async () => {
+      other = true;
+    });
+    await runLeavingFlushes();
+    expect(other).toBe(true);
+    expect(error).toHaveBeenCalledWith('[LEAVE_FLUSH] broken failed: Error: boom');
+    offA();
+    offB();
+    error.mockRestore();
   });
 });
