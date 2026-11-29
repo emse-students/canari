@@ -71,6 +71,26 @@ abstract class HandOffHarness extends BaseMlsService {
   get handedOff(): boolean {
     return this.isHandedOff;
   }
+
+  /** Which manager the state lives in: the return's reload replaces it (`recharger_mls_au_resume`). */
+  manager = 0;
+  override async reloadStateFromDisk(): Promise<void> {
+    this.manager++;
+    await super.reloadStateFromDisk();
+  }
+
+  /**
+   * One commit as the client runs it: staged under the mutex, its request on the network under a
+   * LOAN of that mutex (`lendMlsLockWhile`), then merged once the mutex is taken back - each step
+   * recording the manager it touched.
+   */
+  commitUnderLoan(groupId: string, answer: Promise<void>, log: string[]): Promise<void> {
+    return this.runCommitUnderMlsLock(groupId, async () => {
+      log.push(`staged on manager ${this.manager}`);
+      await this.lendMlsLockDuring(groupId, () => answer);
+      log.push(`merged on manager ${this.manager}`);
+    });
+  }
 }
 
 const FakeMlsService = HandOffHarness as unknown as new () => HandOffHarness;
@@ -167,6 +187,35 @@ describe('BaseMlsService.holdForHandOff - nothing advances the ratchet between t
     expect(svc.handedOff).toBe(false);
     // Nothing parked: the mutex is free.
     await svc.runUnderMlsLock(async () => {});
+  });
+
+  // REVIEW OF #4249: a commit lends the mutex while its request is on the network, so the hand-off
+  // could be thought to slip in through the loan, and the return's reload swap the manager under a
+  // commit that then merges into the new one. Only a frame of ANOTHER group may borrow a loan; the
+  // hold is an exclusive acquirer, so the commit merges first, on the manager it staged on.
+  it('a commit whose request is on the network under a loan merges before the hand-off, never on the reloaded manager', async () => {
+    const svc = new FakeMlsService();
+    const log: string[] = [];
+    let answer!: () => void;
+    const commit = svc.commitUnderLoan(
+      'g1',
+      new Promise<void>((resolve) => (answer = resolve)),
+      log
+    );
+    await turns();
+    expect(log).toEqual(['staged on manager 0']);
+    const handing = svc.holdForHandOff().then(() => log.push('handed off'));
+    await turns();
+    // The loan is open, and still the hold waits: it is no borrower.
+    expect(svc.handedOff).toBe(false);
+    expect(log).toEqual(['staged on manager 0']);
+    answer();
+    await Promise.all([commit, handing]);
+    // The return's reload, which the chain runs only after the leave has handed off.
+    await svc.reloadStateFromDisk();
+    expect(log).toEqual(['staged on manager 0', 'merged on manager 0', 'handed off']);
+    expect(svc.manager).toBe(1);
+    expect(svc.handedOff).toBe(false);
   });
 
   it('is idempotent: two leaves share one hold, and one take-back ends it', async () => {

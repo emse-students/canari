@@ -71,13 +71,22 @@ async function openUnrankedAndDig() {
   expect(startChallenge).not.toHaveBeenCalled();
 }
 
+/**
+ * The challenge a ranked first dig is answered with. GENERATOR 1, DELIBERATELY: nothing here reads
+ * the layout (`findHint` is mocked), and generator 2 builds the ranked board by a no-guess search -
+ * 223k solver nodes for this seed, ~220 ms of synchronous CPU alone, against ~30 ms for generator 1.
+ * Under a full parallel run that search is what pushed the ranked test past its 5 s budget; the
+ * generator itself is driven in `game.test.ts` and `levels.test.ts`.
+ */
+const RANKED_CHALLENGE = {
+  challengeId: 'c1',
+  seed: '8601e326fcef5ef936a1c69d6ab6ac41',
+  generatorVersion: 1,
+} as const;
+
 describe('MinesweeperModal - the miner lamp (was the bulb)', () => {
   it('draws no bulb in a ranked game, before the first dig or once the challenge is held', async () => {
-    startChallenge.mockResolvedValue({
-      challengeId: 'c1',
-      seed: '8601e326fcef5ef936a1c69d6ab6ac41',
-      generatorVersion: 2,
-    });
+    startChallenge.mockResolvedValue(RANKED_CHALLENGE);
     localStorage.setItem('canari.minesweeper.unranked', '0');
     await open();
     expect(bulb()).toBeNull();
@@ -149,7 +158,7 @@ describe('MinesweeperModal - the miner lamp (was the bulb)', () => {
     // The sheet did not open and nothing was written: the mode is being decided.
     expect(document.querySelectorAll('[data-mode]')).toHaveLength(0);
     expect(localStorage.getItem('canari.minesweeper.unranked')).toBe('0');
-    answer({ challengeId: 'c1', seed: '8601e326fcef5ef936a1c69d6ab6ac41', generatorVersion: 2 });
+    answer(RANKED_CHALLENGE);
     await firstDig();
   });
 

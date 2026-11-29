@@ -169,7 +169,7 @@
     settleNativeQuickRepliesAtSignOut,
   } from '$lib/mobile/quickReplyDrain';
   import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
-  import { createScreenLifecycle } from './screenLifecycle';
+  import { createScreenLifecycle, runLeave, type ScreenLifecycle } from './screenLifecycle';
   import { buildConversationRow } from '$lib/utils/chat/conversations';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
   import {
@@ -309,6 +309,19 @@
    * landing. It is an identity, not the target id: a second tap on the SAME conversation, from
    * another page, carries the same id and was answered `await-arrival` for ever.
    */
+  /** The screen's leave/return sequence, built in `onMount` (`screenLifecycle.ts`). */
+  let screenLifecycle: ScreenLifecycle | null = null;
+
+  /**
+   * A SESSION THAT ENDED OWES NO RETURN (review of #4249): a sign-out or a lost MLS session with no
+   * screen edge left `resumeOwed` set, and the next login said "reconnecting" over a working
+   * connection. The sequence forgets its owed return, and the notice is cleared even before it exists.
+   */
+  function forgetOwedReturn(): void {
+    screenLifecycle?.sessionEnded();
+    resumeOwed.set(false);
+  }
+
   let lastRoutedLanding = -1;
 
   /**
@@ -1037,6 +1050,7 @@
    * revoked, erased or signed out - see `reopenAtPinGate`.
    */
   async function handleMlsSessionLost(why: MlsSessionLoss) {
+    forgetOwedReturn();
     await reopenAtPinGate({
       why,
       endLiveSession: () => globalSession.endLostSession(sessionCb()),
@@ -1080,6 +1094,7 @@
    */
   function handleSignedOut(): void {
     noteUnlockNeedsMember();
+    forgetOwedReturn();
     // Before the teardown below lets go of the leaving account's store.
     settleLeavingQuickReplies();
     globalSession.endSession(sessionCb());
@@ -2187,7 +2202,7 @@
     // running meanwhile and its starved request was read as `server unreachable`. `onAppScreenChange`
     // reports the edge either signal gives, once (`utils/appForeground.ts`); on web and desktop it is
     // exactly `visibilitychange`.
-    const screenLifecycle = createScreenLifecycle({
+    const lifecycle = createScreenLifecycle({
       isLoggedIn: () => globalSession.isLoggedIn,
       isOnScreen: isAppOnScreen,
       pauseSocket: () => {
@@ -2208,40 +2223,31 @@
       //   background write does not catch that (it guards the FILE, and both sides already sent),
       //   and the resume's `live-ahead` answer is that loss being found, not a protection
       //   (`offline-and-weak-network.md`, review of #4249).
-      // - The foreground heartbeat runs until this release (`handleScreenChange`), so the guard
-      //   never lapses on its own clock while the steps above await the network.
+      // - The foreground heartbeat runs until this release, so the guard never lapses on its own
+      //   clock while the steps above await the network; the release and the heartbeat stop sit in
+      //   a `finally` around every step, so a failed delivery or hand-off still releases (`runLeave`).
       // Chained behind any return in flight (`screenLifecycle.ts`): no step of it runs after this.
       //
       // A TAB THAT DOES NOT OWN THE MLS STATE HAS NOTHING TO CHECKPOINT (a follower, or a leader
       // promoted in place whose reload is owed): `persistCheckpoint` refuses it on that same fact,
       // so asking would only learn by failing what `refusesCommitsHere` already says. Only the
       // release is owed (owner web log `1.8.3`, 2026-11-28: three E lines from a follower tab).
-      leave: async (isLatestEdge) => {
-        await runLeavingFlushes();
-        if (isMobileTauriRuntime()) await getOutbox()?.handOff();
-        if (refusesCommitsHere()) {
-          Log.d(
-            'MLS',
-            'checkpoint before backgrounding skipped: this tab does not own the MLS state'
-          );
-          invokeNative('pause_mls_foreground');
-          if (isLatestEdge()) stopForegroundHeartbeat();
-          return;
-        }
-        try {
-          await flushActiveMlsStateEncrypted();
-        } catch (e) {
-          // Loud, and the release still happens: holding the guard on a failed flush would
-          // strand background delivery entirely, which is a worse failure than the one above.
-          console.error('[MLS] Checkpoint before backgrounding failed:', e);
-        } finally {
-          invokeNative('pause_mls_foreground');
-          // RIGHT AFTER THE RELEASE, and only by the newest leave: one a return superseded (L1 in a
-          // quick L1 -> R2 -> L3) would stop it while L3 still flushes and checkpoints, and the
-          // guard would lapse on its clock - the newest one stops it after ITS release.
-          if (isLatestEdge()) stopForegroundHeartbeat();
-        }
-      },
+      leave: (isLatestEdge) =>
+        runLeave(
+          {
+            deliverLeaving: runLeavingFlushes,
+            handOff: async () => {
+              if (isMobileTauriRuntime()) await getOutbox()?.handOff();
+            },
+            ownsMlsState: () => !refusesCommitsHere(),
+            checkpoint: flushActiveMlsStateEncrypted,
+            release: () => invokeNative('pause_mls_foreground'),
+            stopHeartbeat: stopForegroundHeartbeat,
+            log: (line) => Log.d('MLS', line),
+            error: (line, cause) => console.error(line, cause),
+          },
+          isLatestEdge
+        ),
       onReturnOwed: (owed) => resumeOwed.set(owed),
       // A warm app still at its PIN gate: an answer given on the native ring meanwhile is held
       // now, and joined once the login's socket has caught up (`pendingCallAccept.ts`).
@@ -2359,17 +2365,18 @@
       error: (line, cause) => console.error(line, cause),
       now: () => performance.now(),
     });
+    screenLifecycle = lifecycle;
     const handleScreenChange = (onScreen: boolean) => {
       if (onScreen) {
         startForegroundHeartbeat();
-        void screenLifecycle.onScreenChange(true);
+        void lifecycle.onScreenChange(true);
         return;
       }
       // The edge is recorded (and the socket paused) NOW; what it queued settles later. The heartbeat
       // is stopped by the leave itself, after its release; signed out, no leave runs, and no guard
       // is held (`heartbeat_foreground_guard` holds it only under a loaded manager).
       if (!globalSession.isLoggedIn) stopForegroundHeartbeat();
-      const leaving = screenLifecycle.onScreenChange(false);
+      const leaving = lifecycle.onScreenChange(false);
       // ON iOS THE PROCESS IS HELD FROM THE EDGE until the leave has settled - its deliveries, the
       // hand-off, the checkpoint and the release - rather than from when the chain reaches it.
       // Signed out, the edge queued nothing: no hold to ask for.
@@ -2397,7 +2404,7 @@
       if (globalSession.isConnectionPaused) {
         // A return stopped on a failed step is owed now (it says so itself); otherwise the
         // foreground return does it.
-        if (screenLifecycle.retryOwedReturn('the network back')) return;
+        if (lifecycle.retryOwedReturn('the network back')) return;
         appendLog(
           '[LIFECYCLE] Network back online while paused - the foreground resume reconnects.'
         );
@@ -2411,7 +2418,7 @@
     window.addEventListener('online', handleOnlineResume);
     // A touch is the other trigger of a return owed after a failed step: the member is there, and
     // nothing else would lift the pause before the next leave and return (no clock).
-    const retryReturnOnTouch = () => void screenLifecycle.retryOwedReturn('a touch');
+    const retryReturnOnTouch = () => void lifecycle.retryOwedReturn('a touch');
     document.addEventListener('pointerdown', retryReturnOnTouch, { capture: true, passive: true });
     // The native side says an answer waits (`canari:call-accept`): a page that sees no
     // visibilitychange - iOS launched it in the background `visible` (1.5.2-alpha.2, K7/K8), or a
@@ -2488,6 +2495,9 @@
       if (fcmPollTimer !== null) clearInterval(fcmPollTimer);
       clearInterval(gcTimer);
       stopForegroundHeartbeat();
+      // The store outlives this component: a return it owed is nobody's now.
+      screenLifecycle = null;
+      resumeOwed.set(false);
     };
   });
 

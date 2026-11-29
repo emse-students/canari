@@ -8,6 +8,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   createScreenLifecycle,
+  runLeave,
+  type LeaveSteps,
   type ResumeStep,
   type ScreenLifecycleDeps,
 } from './screenLifecycle';
@@ -52,6 +54,12 @@ function harness(
     },
     signOut() {
       loggedIn = false;
+    },
+    signIn() {
+      loggedIn = true;
+    },
+    sessionEnded() {
+      lifecycle.sessionEnded();
     },
     retry(trigger: string) {
       return lifecycle.retryOwedReturn(trigger);
@@ -211,6 +219,34 @@ describe('createScreenLifecycle', () => {
     expect(h.events.filter((e) => e === 'resume-connection')).toHaveLength(1);
   });
 
+  // REVIEW OF #4249: a session ended with no screen edge kept the notice, and the next login said
+  // "reconnecting" over a working connection - and a touch then re-ran the old session's return.
+  it('a session that ends while a return is owed owes it no more: the notice goes, and no retry runs', async () => {
+    let reloads = 0;
+    const h = harness(() => [
+      {
+        name: 'reload',
+        run: () => {
+          reloads++;
+          throw new Error('boom');
+        },
+      },
+    ]);
+    await h.edge(false);
+    await h.edge(true);
+    expect(h.events.filter((e) => e.startsWith('owed'))).toEqual(['owed true']);
+    h.signOut();
+    h.sessionEnded();
+    expect(h.events.filter((e) => e.startsWith('owed'))).toEqual(['owed true', 'owed false']);
+    // The next login, still on screen and with no edge: nothing is owed, a touch runs nothing.
+    h.signIn();
+    expect(h.retry('touch')).toBeNull();
+    expect(reloads).toBe(1);
+    // Ending a session that owed nothing says nothing.
+    h.sessionEnded();
+    expect(h.events.filter((e) => e.startsWith('owed'))).toHaveLength(2);
+  });
+
   it('nothing owed after a clean return: the retry trigger is a no-op', async () => {
     const h = harness(() => [{ name: 'reload', run: () => undefined }]);
     await h.edge(false);
@@ -313,5 +349,96 @@ describe('createScreenLifecycle', () => {
     await h.edge(false);
     await h.edge(true);
     expect(h.events).toEqual(['signed-out-return']);
+  });
+});
+
+/** The leave's steps, each recorded; `fail` makes one of them reject. */
+function leaveSteps(
+  fail: Partial<Record<'deliverLeaving' | 'handOff' | 'checkpoint', Error>> = {}
+) {
+  const events: string[] = [];
+  let ownsState = true;
+  const step = (name: 'deliverLeaving' | 'handOff' | 'checkpoint') => async () => {
+    events.push(name);
+    if (fail[name]) throw fail[name];
+  };
+  const steps: LeaveSteps = {
+    deliverLeaving: step('deliverLeaving'),
+    handOff: step('handOff'),
+    ownsMlsState: () => ownsState,
+    checkpoint: step('checkpoint'),
+    release: () => events.push('release'),
+    stopHeartbeat: () => events.push('stop-heartbeat'),
+    log: (line) => events.push(`log ${line}`),
+    error: (line) => events.push(`error ${line}`),
+  };
+  return {
+    events,
+    steps,
+    follower() {
+      ownsState = false;
+    },
+  };
+}
+
+describe('runLeave', () => {
+  it('delivers, hands off, checkpoints, then releases and stops the heartbeat - in that order', async () => {
+    const l = leaveSteps();
+    await runLeave(l.steps, () => true);
+    expect(l.events).toEqual([
+      'deliverLeaving',
+      'handOff',
+      'checkpoint',
+      'release',
+      'stop-heartbeat',
+    ]);
+  });
+
+  it('a tab that does not own the MLS state takes no checkpoint, and still releases', async () => {
+    const l = leaveSteps();
+    l.follower();
+    await runLeave(l.steps, () => true);
+    expect(l.events).toEqual([
+      'deliverLeaving',
+      'handOff',
+      'log [MLS] Checkpoint before backgrounding skipped: this tab does not own the MLS state.',
+      'release',
+      'stop-heartbeat',
+    ]);
+  });
+
+  it('a failed checkpoint is said, and the leave still releases and settles', async () => {
+    const l = leaveSteps({ checkpoint: new Error('disk') });
+    await runLeave(l.steps, () => true);
+    expect(l.events).toEqual([
+      'deliverLeaving',
+      'handOff',
+      'checkpoint',
+      'error [MLS] Checkpoint before backgrounding failed:',
+      'release',
+      'stop-heartbeat',
+    ]);
+  });
+
+  // REVIEW OF #4249: a rejected hand-off skipped `pause_mls_foreground` and the heartbeat stop - the
+  // guard held off screen for good, and the background engines locked out of the state.
+  it('a rejected hand-off still releases and stops the heartbeat, and the failure reaches the caller', async () => {
+    const boom = new Error('hand-off');
+    const l = leaveSteps({ handOff: boom });
+    await expect(runLeave(l.steps, () => true)).rejects.toBe(boom);
+    expect(l.events).toEqual(['deliverLeaving', 'handOff', 'release', 'stop-heartbeat']);
+  });
+
+  it('a rejected leaving delivery still releases, with no hand-off or checkpoint after it', async () => {
+    const boom = new Error('read mark');
+    const l = leaveSteps({ deliverLeaving: boom });
+    await expect(runLeave(l.steps, () => true)).rejects.toBe(boom);
+    expect(l.events).toEqual(['deliverLeaving', 'release', 'stop-heartbeat']);
+  });
+
+  it('a leave a later edge superseded releases, and leaves the heartbeat to the newest leave', async () => {
+    const l = leaveSteps({ handOff: new Error('hand-off') });
+    await expect(runLeave(l.steps, () => false)).rejects.toThrow('hand-off');
+    expect(l.events).toEqual(['deliverLeaving', 'handOff', 'release']);
   });
 });

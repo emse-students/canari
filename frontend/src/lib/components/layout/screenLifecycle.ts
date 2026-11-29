@@ -63,6 +63,67 @@ export interface ScreenLifecycle {
    * otherwise resolves when that return has settled.
    */
   retryOwedReturn(trigger: string): Promise<void> | null;
+  /**
+   * The session ended (a sign-out, a lost MLS session) with no screen edge: a return it owed is owed
+   * no more - the next session reconnects through its own login, never through this return - so its
+   * notice goes too, or the next login would say "reconnecting" over a working connection.
+   */
+  sessionEnded(): void;
+}
+
+/** The leave's own steps, in the order {@link runLeave} runs them. */
+export interface LeaveSteps {
+  /** The deliveries owed before the export (`runLeavingFlushes`: a DM read mark is a send). */
+  deliverLeaving(): Promise<void>;
+  /** Stops the outbox and takes the MLS hold (`getOutbox().handOff()`; a no-op off mobile). */
+  handOff(): Promise<void>;
+  /** Whether this tab owns the MLS state, so has a checkpoint to take (`refusesCommitsHere`). */
+  ownsMlsState(): boolean;
+  /** The export the background engines start from (`flushActiveMlsStateEncrypted`). */
+  checkpoint(): Promise<void>;
+  /** Hands the state to the background engines (`pause_mls_foreground`). */
+  release(): void;
+  /** Stops the foreground heartbeat that kept the guard held while the steps above ran. */
+  stopHeartbeat(): void;
+  log(line: string): void;
+  error(line: string, cause: unknown): void;
+}
+
+/**
+ * The leave: the deliveries, the hand-off, the checkpoint, then the release and the heartbeat stop -
+ * in that order (`ChatBackgroundService` says why the order is the whole point).
+ *
+ * THE RELEASE IS IN A `finally` AROUND ALL OF IT (review of #4249). A rejection anywhere before it - a
+ * leaving delivery, the hand-off - would otherwise skip `pause_mls_foreground` and leave the
+ * heartbeat running off screen: the guard held for good, and the background engines locked out of a
+ * state nothing in the foreground was advancing any more. The failure still reaches the caller.
+ * A failed checkpoint is said here and does not fail the leave: the release is owed either way.
+ *
+ * The heartbeat is stopped only by the NEWEST leave: one a return superseded (L1 in a quick
+ * L1 -> R2 -> L3) would stop it while L3 still awaits its own steps, and the guard would lapse on its
+ * clock.
+ */
+export async function runLeave(steps: LeaveSteps, isLatestEdge: () => boolean): Promise<void> {
+  try {
+    await steps.deliverLeaving();
+    await steps.handOff();
+    if (!steps.ownsMlsState()) {
+      steps.log(
+        '[MLS] Checkpoint before backgrounding skipped: this tab does not own the MLS state.'
+      );
+      return;
+    }
+    try {
+      await steps.checkpoint();
+    } catch (e) {
+      // Loud, and the release still happens: holding the guard on a failed checkpoint would strand
+      // background delivery entirely, which is a worse failure than the one above.
+      steps.error('[MLS] Checkpoint before backgrounding failed:', e);
+    }
+  } finally {
+    steps.release();
+    if (isLatestEdge()) steps.stopHeartbeat();
+  }
 }
 
 /** Builds the leave/return sequence over `deps`. */
@@ -163,6 +224,10 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
       }
       const label = `the return (edge ${edge})`;
       return chain(label, () => resume(edge, label));
+    },
+
+    sessionEnded(): void {
+      setReturnOwed(false);
     },
 
     retryOwedReturn(trigger: string): Promise<void> | null {
