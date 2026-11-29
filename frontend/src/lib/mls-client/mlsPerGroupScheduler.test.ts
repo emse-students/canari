@@ -945,7 +945,7 @@ describe('MlsPerGroupScheduler', () => {
     });
 
     it('reports a reclaim that does not return, and does not cut it', async () => {
-      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
       try {
         const scheduler = new MlsPerGroupScheduler('web');
         const order: string[] = [];

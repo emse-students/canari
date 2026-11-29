@@ -183,7 +183,7 @@ export function useNotifications() {
           notifTargetsById,
           (target) => {
             console.log(`[NOTIF] Tap on ${target}: landing published`);
-            notifNav.navigate(target);
+            notifNav.navigate(target, 'notif-click');
           },
           notifOpensById
         );
@@ -420,7 +420,7 @@ export function useNotifications() {
 
     // Publishing the target is all a tap does - the landing effect routes (see the tap listener).
     const onTap = () => {
-      notifNav.navigate(groupId);
+      notifNav.navigate(groupId, 'notif-click');
       try {
         window.focus();
       } catch (e) {
@@ -461,6 +461,7 @@ export function useNotifications() {
         // answered or ends (requireInteraction keeps it on screen otherwise).
         incomingCallNotification = n;
         n.onclick = () => {
+          console.log(`[NOTIF] web call notification for ${groupId} clicked - landing published`);
           onTap();
           n.close();
           incomingCallNotification = null;
@@ -983,8 +984,12 @@ export function useNotifications() {
             /* ignore */
           }
           // Publishing the target is all a click does - the landing effect routes (see the tap
-          // listener).
-          if (conversationId) notifNav.navigate(conversationId);
+          // listener). Said, because a selection that changed under the reader's typing has to be
+          // told from one the reader clicked for (1.8.3 web log, 2026-11-28).
+          console.log(
+            `[NOTIF] web notification for ${convKey} clicked - ${conversationId ? 'landing published' : 'it names no conversation, nothing opens'}`
+          );
+          if (conversationId) notifNav.navigate(conversationId, 'notif-click');
           n.close();
         };
         const held = holdRaisedReaction(channelId, conversationId, {

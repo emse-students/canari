@@ -18,8 +18,7 @@
 // navigator.locks is unavailable (Tauri WebKitGTK, very old browsers).
 
 import { leadHoldsInFlight, onLeadHoldsReleased } from './leadHolds';
-
-const TAB_ID = crypto.randomUUID();
+import { TAB_ID } from '../utils/tabIdentity';
 
 /**
  * WHAT THIS TAB KNOWS ABOUT LEADERSHIP - three states, because there have always been three.

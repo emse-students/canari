@@ -60,7 +60,7 @@ it('a RESOLVED registration arms the hold: X is held until the landing names Y',
   await Promise.resolve();
   await Promise.resolve();
   expect(resumeFromPageTap(m)).toBe(true);
-  m.nav.notifNav.navigate('y');
+  m.nav.notifNav.navigate('y', 'tap');
   flushSync();
   expect(m.hold.resumeOpeningHolds('dm:x')).toBe(true);
   m.nav.notifNav.clear();

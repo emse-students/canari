@@ -172,6 +172,9 @@ import {
 } from '$lib/utils/historyOverlayStack';
 import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
+import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+import { captureSelectionTurn, type SelectionTurn } from '$lib/utils/chat/selectionTurn';
+import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
 /** Messages loaded per scroll-up DB page request. */
 const OLDER_MESSAGES_PAGE = 50;
@@ -208,6 +211,12 @@ export interface ConversationContext {
     origin: MessageBatchOrigin
   ) => Promise<void>;
 }
+
+/**
+ * How `startNewConversation` ends: `silent` finds or creates the DM without selecting it (a salon
+ * invitation's DMs), otherwise it is selected for `from`.
+ */
+export type StartConversationOptions = { silent: true } | { silent?: false; from: SelectionCause };
 
 /**
  * The four things a conversation can show BESIDE itself.
@@ -2067,8 +2076,43 @@ export function useConversations() {
     notifNav.clear();
   }
 
-  function selectConversation(name: string) {
+  /**
+   * What every selection does first: says it, with its cause, and ends a deep-link landing for
+   * another target. A TAP is also the reader's gesture (`readerGesture.ts`): it drops what was
+   * carried to the chat page and makes any earlier flow give up its selection. Every other cause
+   * COMPLETES something - a flow's own closing selection, a landing reaching its row, a restore -
+   * and notes no gesture: a restore is not a pick, so it can never make a flow the reader started
+   * give up.
+   */
+  function beginSelection(name: string, from: SelectionCause, gesture: boolean) {
+    console.log(`[SELECT] ${name.slice(0, 8)}... from=${from}`);
+    if (gesture) noteReaderGesture({ label: `${name.slice(0, 8)}...`, from });
     endLandingUnlessTarget(name);
+  }
+
+  /**
+   * The selection that ENDS A FLOW WHICH AWAITED (a creation): made only if the reader made no newer
+   * gesture since the flow's own captured `turn` (`selectionTurn.ts`). It completes that gesture,
+   * so it notes none. Returns whether it selected.
+   */
+  function selectAfterAwait(
+    turn: SelectionTurn,
+    name: string,
+    ctx: ConversationContext,
+    from: SelectionCause
+  ): boolean {
+    return turn.select(name, from, () => selectConversationWithCtxAs(name, ctx, from, false));
+  }
+
+  /** Asks the history of a conversation just opened by this composable, as the page does for a tap. */
+  function loadHistoryOf(name: string, ctx: ConversationContext) {
+    const groupId = conversations.get(name)?.id;
+    if (groupId) void loadHistoryForConversation(name, groupId, ctx);
+  }
+
+  /** Selects a conversation, naming why (`selectionCause.ts`). */
+  function selectConversation(name: string, from: SelectionCause) {
+    beginSelection(name, from, from === 'tap');
     dismissDrawerHistoryIfAny();
     dismissSidePanelIfAny();
     selectedContact = name;
@@ -2086,8 +2130,18 @@ export function useConversations() {
   }
 
   /** Call this version when you have the ctx available (inside handlers). */
-  function selectConversationWithCtx(name: string, ctx: ConversationContext) {
-    endLandingUnlessTarget(name);
+  function selectConversationWithCtx(name: string, ctx: ConversationContext, from: SelectionCause) {
+    selectConversationWithCtxAs(name, ctx, from, from === 'tap');
+  }
+
+  /** {@link selectConversationWithCtx}, saying whether it is a gesture or completes one. */
+  function selectConversationWithCtxAs(
+    name: string,
+    ctx: ConversationContext,
+    from: SelectionCause,
+    gesture: boolean
+  ) {
+    beginSelection(name, from, gesture);
     dismissDrawerHistoryIfAny();
     dismissSidePanelIfAny();
     selectedContact = name;
@@ -2352,7 +2406,7 @@ export function useConversations() {
             conversations,
             getSelectedContact: () => selectedContact,
             setSelectedContact: (id: string | null) => {
-              if (id) selectConversationWithCtx(id, ctx);
+              if (id) selectConversationWithCtx(id, ctx, 'group-create');
             },
             saveConversation: (name: string) => saveConversation(name, ctx),
             onGroupReady: captureGroupReadyAnnouncer(),
@@ -2543,12 +2597,18 @@ export function useConversations() {
     nameRaw: string,
     ctx: ConversationContext
   ): Promise<ConversationOutcome> {
+    const turn = noteReaderGesture({
+      label: 'a new group',
+      from: 'group-create',
+      releaseLanding: true,
+    });
     // A FOLLOWER TAB HANDS THE CREATION TO THE LEADER, which alone may commit (`tabCommitDelegation`).
     if (getTabLeadership() === 'follower') {
       return createThroughLeader(
+        turn,
         () => delegateCommitToLeader({ kind: 'create-group', name: nameRaw }),
         ctx,
-        false
+        'group-create'
       );
     }
     return createGroup(nameRaw, {
@@ -2558,7 +2618,7 @@ export function useConversations() {
       deviceKeyB64: ctx.deviceKeyB64,
       historyBaseUrl: ctx.historyBaseUrl,
       conversations,
-      selectConversation: (name) => selectConversationWithCtx(name, ctx),
+      selectConversation: (name) => selectAfterAwait(turn, name, ctx, 'group-create'),
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
     });
@@ -2571,6 +2631,10 @@ export function useConversations() {
    *
    * `silent` creates or finds it without selecting it - the notepad's move posts into it from the
    * background (`notepadMigration.ts`), and a conversation opening by itself would take the screen.
+   *
+   * Otherwise it is the reader's gesture, and it OPENS what it selects - selection and history, as a
+   * tap does - so the page never selects again after it: a page re-select would land over a pick the
+   * reader made while notes were created, and wrote a second `[SELECT]` line when they existed.
    */
   async function openSelfConversation(
     ctx: ConversationContext,
@@ -2582,14 +2646,22 @@ export function useConversations() {
     // A row this tab already draws is simply opened: opening commits nothing.
     const held = findSelfConversation(conversations);
     if (held) {
-      if (!silent) selectConversationWithCtx(held[0], ctx);
+      if (!silent) {
+        selectConversationWithCtx(held[0], ctx, 'tap');
+        loadHistoryOf(held[0], ctx);
+      }
       return { ok: true, key: held[0] };
     }
+    const turn = silent
+      ? captureSelectionTurn()
+      : noteReaderGesture({ label: 'Mes notes', from: 'tap', releaseLanding: true });
     if (getTabLeadership() === 'follower') {
       return createThroughLeader(
+        turn,
         () => delegateCommitToLeader({ kind: 'create-self' }),
         ctx,
-        silent
+        silent ? null : 'tap',
+        (key) => loadHistoryOf(key, ctx)
       );
     }
     return createSelf({
@@ -2601,7 +2673,9 @@ export function useConversations() {
       conversations,
       selectConversation: silent
         ? (name) => ctx.log(`[SELF] ${name.slice(0, 8)}... ready, left unselected (background)`)
-        : (name) => selectConversationWithCtx(name, ctx),
+        : (name) => {
+            if (selectAfterAwait(turn, name, ctx, 'tap')) loadHistoryOf(name, ctx);
+          },
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
     });
@@ -2610,8 +2684,11 @@ export function useConversations() {
   /**
    * A creation a FOLLOWER tab handed to the leader (`tabCommitDelegation.ts`): the leader created the
    * conversation in its own map and store, and this tab draws it from the store - which both tabs
-   * share - then selects it unless `silent`. A refusal of the hand-over is a creation refusal like
-   * any other, said by the modal (`delegationCreationRefusal`).
+   * share - then selects it for `select`, its cause, unless that is null (a background creation) or
+   * the reader picked something else while the leader answered (`turn`, captured at the gesture: a
+   * leader in its own reload can take seconds).
+   * A refusal of the hand-over is a creation refusal like any other, said by the modal
+   * (`delegationCreationRefusal`).
    *
    * THIS TAB'S MLS COPY DOES NOT HOLD THE NEW GROUP, and never will before a reload: it was loaded
    * once. That is the condition every follower is already in for a group the leader joined after the
@@ -2619,13 +2696,15 @@ export function useConversations() {
    * outbox) nor decrypts a group it does not hold ({@link loadHistoryForConversation}).
    */
   async function createThroughLeader(
+    turn: SelectionTurn,
     delegate: () => Promise<
       | DelegatedOutcome<'create-group'>
       | DelegatedOutcome<'create-self'>
       | DelegatedOutcome<'start-direct'>
     >,
     ctx: ConversationContext,
-    silent: boolean
+    select: SelectionCause | null,
+    onSelected?: (key: string) => void
   ): Promise<ConversationOutcome> {
     const answer = await delegate();
     if (answer.status === 'refused') {
@@ -2635,7 +2714,9 @@ export function useConversations() {
     const outcome = answer.value;
     if (!outcome.ok || outcome.key === null) return outcome;
     await adoptConversationFromStore(outcome.key, ctx);
-    if (!silent && conversations.has(outcome.key)) selectConversationWithCtx(outcome.key, ctx);
+    if (select && conversations.has(outcome.key)) {
+      if (selectAfterAwait(turn, outcome.key, ctx, select)) onSelected?.(outcome.key);
+    }
     return outcome;
   }
 
@@ -2854,7 +2935,7 @@ export function useConversations() {
         deviceKeyB64: ctx.deviceKeyB64,
         historyBaseUrl: ctx.historyBaseUrl,
         conversations,
-        selectConversation: (name) => selectConversationWithCtx(name, ctx),
+        selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
         saveConversation: (name) => saveConversation(name, ctx),
         addMessageToChat: ctx.addMessageToChat,
         log: ctx.log,
@@ -2898,7 +2979,7 @@ export function useConversations() {
           deviceKeyB64: ctx.deviceKeyB64,
           historyBaseUrl: ctx.historyBaseUrl,
           conversations,
-          selectConversation: (name) => selectConversationWithCtx(name, ctx),
+          selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
           saveConversation: (name) => saveConversation(name, ctx),
           log: ctx.log,
           addMessageToChat: ctx.addMessageToChat,
@@ -2925,7 +3006,7 @@ export function useConversations() {
             deviceKeyB64: ctx.deviceKeyB64,
             historyBaseUrl: ctx.historyBaseUrl,
             conversations,
-            selectConversation: (name) => selectConversationWithCtx(name, ctx),
+            selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
             saveConversation: (name) => saveConversation(name, ctx),
             addMessageToChat: ctx.addMessageToChat,
             log: ctx.log,
@@ -2976,13 +3057,21 @@ export function useConversations() {
   async function startNewConversation(
     contactNameRaw: string,
     ctx: ConversationContext,
-    opts?: { silent?: boolean }
+    opts: StartConversationOptions
   ): Promise<ConversationOutcome> {
+    const select = opts.silent ? null : opts.from;
+    // A press of the reader's own (a contact picked) is a gesture; the DM a profile asked for is
+    // opened by the landing that consumed that press (`pending-open`), so it notes none.
+    const turn =
+      select === 'tap'
+        ? noteReaderGesture({ label: 'a DM', from: 'tap', releaseLanding: true })
+        : captureSelectionTurn();
     if (getTabLeadership() === 'follower') {
       return createThroughLeader(
+        turn,
         () => delegateCommitToLeader({ kind: 'start-direct', contact: contactNameRaw }),
         ctx,
-        opts?.silent ?? false
+        select
       );
     }
     return startConversation(contactNameRaw, {
@@ -2992,10 +3081,12 @@ export function useConversations() {
       deviceKeyB64: ctx.deviceKeyB64,
       historyBaseUrl: ctx.historyBaseUrl,
       conversations,
-      selectConversation: (name) => selectConversationWithCtx(name, ctx),
+      selectConversation: (name) => {
+        if (select) selectAfterAwait(turn, name, ctx, select);
+      },
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
-      silent: opts?.silent,
+      silent: select === null,
     });
   }
 
