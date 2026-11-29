@@ -51,10 +51,14 @@ export const REACTION_AT_MAX_AHEAD_MS = 24 * 60 * 60 * 1000;
  *
  * SIZED ABOVE THE LARGEST LEGITIMATE BURST, NOT AT THE AVERAGE. Key-group external joins run at
  * ~77 a day across the whole estate (2026-10-22), but one device that restores, or rejoins after a
- * lost state, commits once per group in quick succession - and a client submits its commits one at
- * a time, each under its MLS mutex and after its own round-trip. 600 a minute is ten a second per
- * user, which that serial path does not reach on any network a phone sits on, while still bounding
- * what a crafted stream costs (a key group's external commit asks social-service once per commit).
+ * lost state, commits once per group in quick succession - and so does the member device answering
+ * a new device's restore, one Add per group. A client submits its commits under its MLS mutex; the
+ * one-device Adds share holds of at most 16 groups each, their first requests together
+ * (`frontend/src/lib/mls-client/commitBatch.ts`, 2026-11-29), so a 153-group restore is ~10 holds and
+ * ~153 commits in seconds, not a minute. 600 a minute is ten a second per user, above that burst
+ * on any network a phone sits on, while still bounding what a crafted stream costs (a key group's
+ * external commit asks social-service once per commit). Past it, the client reads the 429 as a
+ * refusal of that commit and stages nothing more until the limit lifts (`commitRateLimit.ts`).
  * The production maximum per user and minute is owed (`mls_commit_log`, grouped by sender device
  * and minute) and is what this number is checked against: see the channel-encryption protocol,
  * "WP-21, and the gate it had nowhere to live".
