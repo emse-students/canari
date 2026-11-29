@@ -19,6 +19,7 @@
 
 import { leadHoldsInFlight, onLeadHoldsReleased } from './leadHolds';
 import { TAB_ID } from '../utils/tabIdentity';
+import { onPageDeparture } from '../utils/pageUnload';
 
 /**
  * WHAT THIS TAB KNOWS ABOUT LEADERSHIP - three states, because there have always been three.
@@ -203,15 +204,17 @@ export function setTabLeaderDemotedHandler(
  */
 let releaseLeaderLock: (() => void) | null = null;
 
-/** This document held the leader lock and released it on `beforeunload` (see {@link leaderLockReleasedForUnload}). */
+/** This document held the leader lock and released it as it LEFT (see {@link leaderLockReleasedForUnload}). */
 let releasedForUnload = false;
 
 /**
- * Whether this document was the leader and LET GO of the lock to unload. From then on it reads as a
- * `follower` - which is right for every write it might still start (a `pagehide` flush): the lock is
- * free, another tab may already be elected and have read the state on disk, and a write landing
- * after that read is the fork the single-writer rule exists to prevent. Read by the log lines of
- * those refusals, so they say what happened rather than call a leader a follower.
+ * Whether this document was the leader and LET GO of the lock to unload - at its departure, the
+ * `pagehide` that follows a `beforeunload` ({@link leaveTheElection}). From then on it reads as a
+ * `follower` - which is right for every write it might still start (a `pagehide` flush that settles
+ * after the release): the lock is free, another tab may already be elected and have read the state
+ * on disk, and a write landing after that read is the fork the single-writer rule exists to prevent.
+ * Read by the log lines of those refusals, so they say what happened rather than call a leader a
+ * follower.
  */
 export function leaderLockReleasedForUnload(): boolean {
   return releasedForUnload;
@@ -235,8 +238,16 @@ function forgetHold(hold: (() => void) | null): void {
 }
 
 /**
- * Holds the lock until the unload, a freeze or a steal. `onHold` receives this hold's release, so
- * the request that holds it can forget it when it rejects ({@link forgetHold}).
+ * Holds the lock until the departure, a freeze, a give-up or a steal - each of which calls
+ * {@link releaseLeaderLock}, or takes the lock away. `onHold` receives this hold's release, so the
+ * request that holds it can forget it when it rejects ({@link forgetHold}).
+ *
+ * NOT ON `beforeunload` (review of #4223): that event is not a departure - an unsaved-changes prompt
+ * (`navigation/unsavedChanges.ts`), the map and space editors' prompts and a `mailto:` or `tel:` link
+ * fire it and the page stays. Released there, the page went on running as a follower with no request
+ * for the lock: another tab led, or none did. The release is now {@link leaveTheElection}'s, at the
+ * departure `utils/pageUnload.ts` decides; and a document that dies without one releases the lock
+ * by dying, which the browser does for every lock it held.
  */
 function holdLeaderLockUntilUnload(onHold: (letGo: () => void) => void): Promise<void> {
   return new Promise<void>((release) => {
@@ -257,17 +268,6 @@ function holdLeaderLockUntilUnload(onHold: (letGo: () => void) => void): Promise
       letGo();
     };
     releaseLeaderLock = end;
-    // The unload is the one release a later write must name as such (`leaderLockReleasedForUnload`);
-    // a freeze that released first leaves nothing for it to end.
-    window.addEventListener(
-      'beforeunload',
-      () => {
-        if (releaseLeaderLock !== end) return;
-        releasedForUnload = true;
-        end();
-      },
-      { once: true }
-    );
   });
 }
 
@@ -280,6 +280,14 @@ let promotionRequest: AbortController | null = null;
 let requestWithdrawnByFreeze = false;
 /** This document's demotion reloads it: it neither queues again nor takes the lead back. */
 let leaving = false;
+/** This document LEFT (`pagehide` after `beforeunload`): it holds nothing and queues nothing. */
+let pageLeft = false;
+/** The departure released this document's lead: a `pageshow` after it hands the lead over properly. */
+let leadReleasedByDeparture = false;
+/** The departure withdrew this follower's queued request: a `pageshow` after it queues again. */
+let requestWithdrawnByDeparture = false;
+/** This document's election runs on the localStorage fallback (its departure is said, not a lock). */
+let electedByLocalStorage = false;
 let lifecycleWatched = false;
 
 /**
@@ -650,11 +658,11 @@ function onLeaderLockRejected(e: unknown, log: (msg: string) => void): void {
  * from the other direction, so it gets the same answer rather than a second one.
  *
  * NOT CALLED WHILE THIS DOCUMENT ALREADY HOLDS THE LOCK. Web Locks are per-document, so a request
- * made behind our own hold waits for our own `beforeunload` - that is the defect
+ * made behind our own hold waits for our own unload - that is the defect
  * `initTabLeadershipAsync` is memoised to prevent, and it must not come back in through here.
  */
 function queueForPromotion(log: (msg: string) => void, election?: PendingElection): void {
-  if (leaving) {
+  if (leaving || pageLeft) {
     election?.stop('this page is leaving');
     return;
   }
@@ -1170,25 +1178,123 @@ async function initWithLocalStorage(log: (msg: string) => void): Promise<boolean
     startFollowerPoll(log);
   }
 
-  if (typeof window !== 'undefined') {
-    window.addEventListener('beforeunload', () => {
-      if (leadership === 'leader') {
-        tabChannel?.postMessage({ type: 'leader_closing', tabId: TAB_ID });
-        if (localStorage.getItem(LEADER_KEY) === TAB_ID) {
-          localStorage.removeItem(LEADER_KEY);
-          localStorage.removeItem(HEARTBEAT_KEY);
-        }
-      }
-      if (heartbeatInterval) clearInterval(heartbeatInterval);
-      if (followerPollInterval) {
-        clearInterval(followerPollInterval);
-        followerPollInterval = null;
-      }
-    });
-  }
+  // Its departure (`leader_closing`, the keys cleared, the intervals stopped) is said at the
+  // `pagehide` that follows a `beforeunload`, never at the `beforeunload` alone ({@link leaveTheElection}).
+  electedByLocalStorage = true;
 
   return leadership === 'leader';
 }
+
+/** The localStorage half of {@link leaveTheElection}: the leader says it goes, and both polls stop. */
+function leaveLocalStorageElection(log: (msg: string) => void): void {
+  if (leadership === 'leader') {
+    log('[TAB] Page left while leading - leader_closing said, so a follower takes the lead.');
+    leadReleasedByDeparture = true;
+    releasedForUnload = true;
+    decide('follower');
+    tabChannel?.postMessage({ type: 'leader_closing', tabId: TAB_ID });
+    if (localStorage.getItem(LEADER_KEY) === TAB_ID) {
+      localStorage.removeItem(LEADER_KEY);
+      localStorage.removeItem(HEARTBEAT_KEY);
+    }
+  }
+  if (heartbeatInterval) {
+    clearInterval(heartbeatInterval);
+    heartbeatInterval = null;
+  }
+  if (followerPollInterval) {
+    clearInterval(followerPollInterval);
+    followerPollInterval = null;
+  }
+}
+
+// -- The departure: the lead is let go when the page LEAVES, never when it only may --
+
+/**
+ * A LEADER LETS GO OF THE LEAD WHEN IT LEAVES, AND ONLY THEN (review of #4223, 2026-11-29).
+ *
+ * The lock used to be released, and the localStorage leader's `leader_closing` said, on
+ * `beforeunload`. That event is a question, not a departure: `navigation/unsavedChanges.ts` cancels it
+ * through SvelteKit's `nav.cancel`, the map and space editors prompt, a `mailto:` or `tel:` link fires
+ * it and the page goes nowhere, and a navigation may be abandoned. The page that led then went on
+ * running as a `follower` with no request for the lock: another tab took the lead, or - a sole tab -
+ * none led at all, and nobody held the socket nor the MLS state's write right until a reload.
+ *
+ * So the lead is released at the departure `utils/pageUnload.ts` decides - the `pagehide` (not
+ * `persisted`) that follows a `beforeunload` - from one model of "is this page leaving", never a
+ * second. At it, this document lets go of everything an election gave it: the lead (`follower` FIRST,
+ * then the release, so a `pagehide` flush that settles after it is refused as the unload's, see
+ * {@link leaderLockReleasedForUnload}), a queued request (a lock granted to a dying page would be
+ * held by a document that cannot run the promotion), and a lead handed over and not yet taken.
+ *
+ * WHAT THE `beforeunload` RELEASE WAS FOR - a reload's page taking the lead at once - holds: the
+ * reload's page runs its election at its login, after the old document's `pagehide` in every engine
+ * that unloads it before the new one runs script, so it finds the lock free; and the browser releases
+ * a document's locks when it dies, so a page whose election ran earlier is granted the lock then,
+ * from the queue (promoted in place, it reloads once: the path of {@link queueForPromotion}). A
+ * document that dies with no `beforeunload` before it (a crash, a mobile tab closed) releases nothing
+ * itself and needs nothing: the browser's release is the same fact.
+ *
+ * A `pageshow` after the departure proves the document alive ({@link rejoinAfterDeparture}): a lead
+ * it released is handed over as a lost lead is (its session torn down, its copy reloaded, or it
+ * queues again), and a request it withdrew is queued again.
+ */
+function leaveTheElection(): void {
+  if (pageLeft) return;
+  pageLeft = true;
+  const log = electionLog ?? (() => {});
+  if (electedByLocalStorage) {
+    leaveLocalStorageElection(log);
+    return;
+  }
+  if (leadership === 'leader' && releaseLeaderLock) {
+    log(
+      '[TAB] Page left while leading - the lock is released for the tab or page that comes next.'
+    );
+    leadReleasedByDeparture = true;
+    releasedForUnload = true;
+    releaseLeaderLock();
+  }
+  if (promotionRequest) {
+    const request = promotionRequest;
+    promotionRequest = null;
+    requestWithdrawnByDeparture = true;
+    request.abort();
+  }
+  // A lead handed over and not taken yet: the asker steals it, or nobody does once this page is gone.
+  if (heldLock && leadership !== 'leader') heldLock();
+}
+
+/** The page came back after its departure (a `pageshow`): it takes back its place in the election. */
+function rejoinAfterDeparture(): void {
+  if (!pageLeft) return;
+  pageLeft = false;
+  releasedForUnload = false;
+  const log = electionLog ?? (() => {});
+  const released = leadReleasedByDeparture;
+  const withdrawn = requestWithdrawnByDeparture;
+  leadReleasedByDeparture = false;
+  requestWithdrawnByDeparture = false;
+  if (electedByLocalStorage) {
+    log('[TAB] Page shown again after leaving - it follows, and watches the leader again.');
+    if (released) leaderDemotedHandler?.('lead-moved');
+    startFollowerPoll(log);
+    return;
+  }
+  if (released) {
+    // Another tab may have led on the state since: this copy is a lost lead's, handed over as one.
+    log('[TAB] Page shown again after releasing the lead to leave - handing over as a lost lead.');
+    handOver();
+    return;
+  }
+  if (withdrawn && !leaving && leadership !== 'leader') {
+    log('[TAB] Page shown again after leaving - queueing for the lead again.');
+    queueForPromotion(log);
+  }
+}
+
+// From the first import, so the departure is heard by the document whatever its election did.
+onPageDeparture({ left: leaveTheElection, cameBack: rejoinAfterDeparture });
 
 // ── Public API ─────────────────────────────────────────────────────────────
 
@@ -1293,6 +1399,11 @@ export function resetTabLeaderStateForTests(): void {
   promotionRequest = null;
   requestWithdrawnByFreeze = false;
   leaving = false;
+  pageLeft = false;
+  leadReleasedByDeparture = false;
+  requestWithdrawnByDeparture = false;
+  electedByLocalStorage = false;
+  releasedForUnload = false;
   leadEligible = true;
   rejoinOwed = false;
   dropServingLock();

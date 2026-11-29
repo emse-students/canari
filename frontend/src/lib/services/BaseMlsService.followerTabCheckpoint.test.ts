@@ -206,7 +206,7 @@ describe('BaseMlsService.persistCheckpoint in two tabs of one account', () => {
   it("a leader that released its lock to unload says so, and writes nothing over its successor's read", async () => {
     const tab = await openTab(5);
     noteMlsStateLoaded(true);
-    // `beforeunload`: the lock is released and the document reads as a follower from then on.
+    // Its departure (`pagehide` after `beforeunload`): the lock is released and it reads as a follower.
     role.now = 'follower';
     role.releasedForUnload = true;
     await expect(tab.persist()).rejects.toMatchObject({ outcome: 'follower-tab' });

@@ -1756,6 +1756,54 @@ deferral line, one decision line. It is never reset because the election does no
 decided, the `undecided` guard returns before the promise is read at all. Nothing about correctness
 changed here; every waiter always resumed. What twenty lines cost is the reader.
 
+### The lead is released when the page leaves, never at `beforeunload` (2026-11-29)
+
+**Found in the review of #4223.** `tabLeader.ts` released the leader's Web Lock on `beforeunload`
+(`decide('follower')`, then the release), and the localStorage leader said `leader_closing`, cleared
+its keys and stopped its intervals there. `beforeunload` is not a departure: `navigation/unsavedChanges.ts`
+cancels it (SvelteKit's `nav.cancel`), the map and space editors prompt, and a `mailto:` or `tel:`
+link fires it while the page goes nowhere. After any of them the page that led ran on as a
+`follower` with no request for the lock. Another tab took the lead, or (a sole tab) none led, and
+nobody held the socket or the MLS state's write right until a reload. The leader tab holds the MLS
+state on the web, so this was MLS ownership.
+
+**Now (one model, not two).** `utils/pageUnload.ts` already decides the departure for the request
+holds ([offline](../offline-and-weak-network.md#a-request-the-page-cancelled-by-leaving-is-not-a-transport-failure-2026-11-28)):
+`beforeunload` is MAYBE LEAVING, the `pagehide` (not `persisted`) after it is LEFT, and any
+`pageshow` lifts LEFT. It tells the same transitions to `onPageDeparture` listeners, and the election
+is one (`leaveTheElection`, `rejoinAfterDeparture`):
+
+| Event | What the election does |
+| --- | --- |
+| `beforeunload`, then input or `visible` (the prompt answered "Stay", a `mailto:`) | nothing: the lead, the lock and the serving lock stay |
+| `pagehide` (not `persisted`) after `beforeunload` | a leader decides `follower` FIRST, then releases the lock (`leaderLockReleasedForUnload` becomes true, so a `pagehide` flush that settles after it is refused as the unload's); a follower withdraws its queued request; a lead handed over and not taken is released. The localStorage leader says `leader_closing` and clears its keys here |
+| `pageshow` after that | a released lead is handed over as a lost one (`handOver`: the session hears `lead-moved` and reloads, or queues again); a withdrawn request is queued again |
+
+A prevented `beforeunload` followed by `pagehide` still releases: a prompt answered "Leave" leaves
+with the event prevented.
+
+**What the `beforeunload` release protected, and why it still holds.** It let a reload's page take
+the lead at once. The reload's page runs its election at its login. By then the old document's
+`pagehide` has run in every engine that unloads the old document before the new one runs script,
+so the new page finds the lock free and serves without a promotion (test: "a reload hands the lead
+to the new document"). The browser also releases a dying document's locks by itself, so a document
+that dies with no `beforeunload` (a crash, a mobile tab closed) needs no release of its own. **The
+remaining gap, stated:** an engine that runs the old document's `pagehide` AFTER the new page's
+login (Chromium's cross-process unload can lag the commit) makes the new page find the lock held. It
+then follows, queues, and is granted the lock when the old document goes; promoted in place, it
+reloads once (the path of `queueForPromotion`). That costs one reload, never two leaders. It needs a
+page whose login finishes before the old document's unload handlers run, and no reading has shown
+it. The reading owed is in [its entry](../../backlog.d/p3-reading-a-reload-hands-the-lead-to-its-new-page.md).
+
+Tests: `tabLeader.departure.test.ts` (a cancelled `beforeunload` on a sole tab, then input, keeps
+the lead and the lock; a cancelled one promotes no other tab; `beforeunload` prevented then
+`pagehide` hands over; a reload's page leads at once; a leaving follower withdraws its request; a
+`pageshow` after leaving hands over as a lost lead), the localStorage case in `tabLeader.test.ts`,
+and `pageUnload.test.ts` (the listeners are told `left` only after a `beforeunload`, and isolated).
+The election's documents now record their listeners from before the module's import
+(`tabLeaderDocuments.test-helper.ts`), so each one's own `pageUnload` instance hears its own events;
+`leavePage` delivers a real unload (`beforeunload` then `pagehide`).
+
 ### The lead goes to a tab that can serve: a hidden leader hands it over (2026-11-10)
 
 **The report (owner, Firefox 159 on Windows, web 1.6.9, 2026-11-10):** a photo sent from one tab

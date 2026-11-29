@@ -7,6 +7,7 @@ import {
 } from '$lib/utils/transportFailure';
 import {
   isPageLeaving,
+  onPageDeparture,
   PageUnloadAbortError,
   resetPageLeavingForTests,
 } from '$lib/utils/pageUnload';
@@ -152,5 +153,58 @@ describe('a request the page cancelled by leaving', () => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
     expect(isPageLeaving()).toBe(false);
+  });
+});
+
+/**
+ * WHAT ONLY A LIVING DOCUMENT MAY HOLD (the tab leader's lock) is told the departure from this one
+ * model: never at `beforeunload`, which may be cancelled; at the `pagehide` after it; and a `pageshow`
+ * after that says the document came back.
+ */
+describe('the page departure told to its listeners', () => {
+  beforeEach(() => resetPageLeavingForTests());
+
+  it('says nothing at a beforeunload the page stays after, says left at the pagehide, and came back at a pageshow', () => {
+    const told: string[] = [];
+    const stop = onPageDeparture({
+      left: () => told.push('left'),
+      cameBack: () => told.push('cameBack'),
+    });
+    try {
+      beforeUnload('prevent');
+      window.dispatchEvent(new Event('pointerdown'));
+      expect(told).toEqual([]);
+
+      pageHide();
+      expect(told).toEqual([]);
+
+      beforeUnload();
+      pageHide();
+      expect(told).toEqual(['left']);
+
+      window.dispatchEvent(new Event('pageshow'));
+      expect(told).toEqual(['left', 'cameBack']);
+    } finally {
+      stop();
+    }
+  });
+
+  it('isolates its listeners: one that throws does not keep the next from hearing it', () => {
+    const told: string[] = [];
+    const stopA = onPageDeparture({
+      left: () => {
+        throw new Error('boom');
+      },
+      cameBack: () => {},
+    });
+    const stopB = onPageDeparture({ left: () => told.push('left'), cameBack: () => {} });
+    try {
+      beforeUnload();
+      pageHide();
+      expect(told).toEqual(['left']);
+    } finally {
+      stopA();
+      stopB();
+    }
   });
 });

@@ -203,10 +203,8 @@ async function loadDocument(
   opts: { reloadsOnDemotion?: boolean; pending?: boolean }
 ): Promise<Doc> {
   vi.resetModules();
-  const mod = await import('./tabLeader');
-  // Imported in the same module generation, so it reads THIS document's election.
-  const auth = await import('./stateAuthority');
-  const holds = await import('./leadHolds');
+  // Recorded from BEFORE the import: `utils/pageUnload.ts` - this document's own instance, which
+  // decides its departure for the election - listens from its first import.
   const listeners: Array<{ type: string; fn: Listener }> = [];
   const docAdd = vi
     .spyOn(document, 'addEventListener')
@@ -216,6 +214,10 @@ async function loadDocument(
     .spyOn(window, 'addEventListener')
     .mockImplementation(((type: string, fn: Listener) =>
       listeners.push({ type, fn })) as typeof window.addEventListener);
+  const mod = await import('./tabLeader');
+  // Imported in the same module generation, so it reads THIS document's election.
+  const auth = await import('./stateAuthority');
+  const holds = await import('./leadHolds');
   const doc: Doc = {
     id,
     mod,
@@ -309,4 +311,13 @@ export class FakeBroadcastChannel {
 export async function deliverBroadcasts(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
   await settle();
+}
+
+/**
+ * The document LEAVES, as a real unload delivers it: `beforeunload`, then the `pagehide` (not
+ * `persisted`) that confirms it (`utils/pageUnload.ts`). A `beforeunload` alone is not a departure.
+ */
+export function leavePage(doc: Doc): void {
+  doc.fire('beforeunload');
+  doc.fire('pagehide', { persisted: false });
 }

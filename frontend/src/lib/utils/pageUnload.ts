@@ -29,6 +29,10 @@
  * the member next acts on the page or shows it again. A single-flight token refresh or a serialized
  * MLS step behind such a hold waits as long - accepted, and why, on the wiki page below.
  *
+ * The same two transitions are told to what only a LIVING document may hold ({@link onPageDeparture}):
+ * the tab leader's Web Lock is released at LEFT, never at `beforeunload`, and taken back in line if a
+ * `pageshow` proves the document alive after all.
+ *
  * @see docs/wiki/frontend/offline-and-weak-network.md ("A request the page cancelled by leaving is not a transport failure")
  */
 
@@ -43,6 +47,41 @@ interface Held {
   stayed: () => void;
   /** The bfcache brought the page back: the leaving cut it ({@link PageUnloadAbortError}). */
   restored: () => void;
+}
+
+/**
+ * What a holder of something only a LIVING document may hold is told (see {@link onPageDeparture}):
+ * `left` at the departure that cannot be cancelled, `cameBack` if a `pageshow` lifts that departure.
+ */
+export interface PageDepartureListener {
+  /** `pagehide` (not `persisted`) after `beforeunload`: this document is going, for certain. */
+  left: () => void;
+  /** A `pageshow` after `left`: the document is alive after all, and takes back what it let go. */
+  cameBack: () => void;
+}
+
+const departureListeners = new Set<PageDepartureListener>();
+
+/**
+ * Registers `listener` for the departure this module decides, so no second model of "is this page
+ * leaving" is written elsewhere: `beforeunload` alone is never a departure (a prompt, a `mailto:`, an
+ * abandoned navigation), so nothing is told at it. Returns the removal.
+ */
+export function onPageDeparture(listener: PageDepartureListener): () => void {
+  watch();
+  departureListeners.add(listener);
+  return () => departureListeners.delete(listener);
+}
+
+/** Tells every departure listener, each isolated: one that throws must not keep the others from hearing it. */
+function tellDeparture(which: keyof PageDepartureListener): void {
+  for (const listener of departureListeners) {
+    try {
+      listener[which]();
+    } catch (e) {
+      Log.w('PAGE', `a page-departure listener threw on ${which}: ${String(e)}`);
+    }
+  }
 }
 
 /** Rejections held while the document leaves (see {@link heldWhileLeaving}). */
@@ -66,10 +105,12 @@ export class PageUnloadAbortError extends Error {
 /** The page stayed: lifts the fact and settles every held rejection, `how` the proof says. */
 function stayed(proof: string, how: 'stayed' | 'restored'): void {
   if (state === 'here') return;
+  const wasLeft = state === 'left';
   state = 'here';
   const settle = held.splice(0);
   Log.d('PAGE', `not leaving after all (${proof}) - ${settle.length} held rejection(s) settled`);
   for (const h of settle) h[how]();
+  if (wasLeft) tellDeparture('cameBack');
 }
 
 function watch(): void {
@@ -82,8 +123,10 @@ function watch(): void {
     if (ev.persisted) return;
     // Only a departure announced by `beforeunload` is confirmed: a `pagehide` with none before it
     // moves nothing, so `left` is never reached from `here`.
-    if (state === 'maybe-leaving') state = 'left';
-    else if (state === 'here')
+    if (state === 'maybe-leaving') {
+      state = 'left';
+      tellDeparture('left');
+    } else if (state === 'here')
       Log.d('PAGE', 'pagehide with no beforeunload before it - still here');
   });
   // ANY `pageshow` proves the document alive, so nothing stays `left` once one is seen.

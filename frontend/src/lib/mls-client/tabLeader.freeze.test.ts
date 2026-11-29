@@ -12,7 +12,13 @@
  * browser can freeze ONE of them. Nothing is stubbed inside the module.
  */
 
-import { fakeLockManager, openDocument, settle, type Doc } from './tabLeaderDocuments.test-helper';
+import {
+  fakeLockManager,
+  leavePage,
+  openDocument,
+  settle,
+  type Doc,
+} from './tabLeaderDocuments.test-helper';
 
 describe('tabLeader - a document the browser suspends gives up the lead', () => {
   let manager: ReturnType<typeof fakeLockManager>;
@@ -75,7 +81,7 @@ describe('tabLeader - a document the browser suspends gives up the lead', () => 
     expect(manager.queued()).toBe(0);
 
     // The leader closes while the follower is frozen: nobody is handed a lock it cannot use.
-    leader.fire('beforeunload');
+    leavePage(leader);
     await settle();
     expect(frozen.mod.getTabLeadership()).toBe('follower');
     expect(manager.isHeld()).toBe(false);
@@ -385,7 +391,7 @@ describe('tabLeader - a freeze that lands between the grant and its callback', (
     const follower = await openDocument();
 
     freezeAtGrant = () => follower.fire('freeze');
-    leader.fire('beforeunload');
+    leavePage(leader);
     await settle();
 
     expect(follower.mod.getTabLeadership()).toBe('follower');
