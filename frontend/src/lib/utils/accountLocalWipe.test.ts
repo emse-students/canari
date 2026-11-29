@@ -34,6 +34,11 @@ const invokeMock = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown>
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: unknown) => invokeMock(cmd, args),
 }));
+// The mail watch's native state goes through ONE function (Android: the ordered native forget;
+// elsewhere Rust's `mail_watch_forget`) - the off-Android path is what this suite observes.
+vi.mock('$lib/mail/mailWatchCursor', () => ({
+  forgetNativeMailWatch: (userId: string) => invokeMock('mail_watch_forget', { userId }),
+}));
 
 // Every close is recorded in the SAME order array as the deletes: a delete that precedes a close
 // BLOCKS on the open connection, so the order is the property, not the call.

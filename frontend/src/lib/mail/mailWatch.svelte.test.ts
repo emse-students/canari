@@ -6,10 +6,12 @@ vi.mock('$lib/mobile/androidMailWatch', () => ({
   NATIVE_MAIL_EVENT: 'canari:mail-native',
   startAndroidMailService: vi.fn(() => true),
   stopAndroidMailService: vi.fn(),
+  armAndroidMailWatch: vi.fn(() => true),
 }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   serverMailMode: () => 'on',
   serverMailModeKnown: () => true,
+  isVersionVerdictSettled: () => true,
 }));
 const screen = vi.hoisted(() => ({ on: true }));
 vi.mock('$lib/utils/appForeground', () => ({
@@ -29,11 +31,16 @@ vi.mock('$lib/utils/apiUrl', () => ({ gatewayUrl: () => 'https://example.invalid
 
 import type { MailClient } from './mailClient.svelte';
 import type { MailSessionState } from './mailSession';
+import { armAndroidMailWatch } from '$lib/mobile/androidMailWatch';
 import {
+  armNativeCopyIfCurrent,
   backgroundRefresh,
   backgroundRefreshWanted,
+  CursorEraseOrder,
   eraseCursorOnceStopped,
   mailTabOnScreen,
+  nativeWatchWanted,
+  pageFactsSettled,
   pauseUntilRetry,
   watcherShouldRun,
 } from './mailWatch.svelte';
@@ -54,9 +61,11 @@ const facts = (over: Partial<Parameters<typeof watcherShouldRun>[0]> = {}) => ({
   client,
   mailOn: true,
   mailKnown: true,
+  versionSettled: true,
   wanted: true,
   state: 'ready' as MailSessionState['kind'],
   eligible: true,
+  remembered: true,
   signedIn: true,
   loopAllowed: true,
   ...over,
@@ -111,6 +120,26 @@ describe('backgroundRefreshWanted (the iOS flag)', () => {
     expect(backgroundRefreshWanted(facts({ mailKnown: false, mailOn: false }), 'ready')).toBeNull();
     expect(backgroundRefreshWanted(facts({ mailKnown: false }), null)).toBeNull();
     expect(backgroundRefreshWanted(facts({ client: null }), 'ready')).toBeNull();
+  });
+});
+
+describe('nativeWatchWanted (the Android sealed copy, lot 4b)', () => {
+  it('armed only while wanted AND remembered, from read facts', () => {
+    expect(nativeWatchWanted(facts(), null)).toBe(true);
+    expect(nativeWatchWanted(facts({ remembered: false }), null)).toBe(false);
+  });
+
+  it('erased by any fact read false: the switch, the server, a mail sign-out, a closed account', () => {
+    expect(nativeWatchWanted(facts({ wanted: false }), 'ready')).toBe(false);
+    expect(nativeWatchWanted(facts({ mailOn: false }), 'ready')).toBe(false);
+    expect(nativeWatchWanted(facts({ state: 'signed_out' }), 'ready')).toBe(false);
+    expect(nativeWatchWanted(facts({ state: 'closed' }), 'ready')).toBe(false);
+  });
+
+  it('left alone while a fact is unknown: a launch has not read them yet', () => {
+    expect(nativeWatchWanted(facts({ mailKnown: false }), null)).toBeNull();
+    expect(nativeWatchWanted(facts({ client: null }), 'ready')).toBeNull();
+    expect(nativeWatchWanted(facts({ state: 'signed_out', remembered: false }), null)).toBeNull();
   });
 });
 
@@ -217,5 +246,136 @@ describe('the switch "Notifications de nouveaux mails"', () => {
     store.removeItem(ACCOUNT_KEY.mailNotifications('u1'));
     forgetMailNotificationsSwitch('u1');
     expect(mailNotificationsWanted('u1', store as unknown as Storage)).toBe(false);
+  });
+});
+
+describe('armNativeCopyIfCurrent (review I3: no stale arm)', () => {
+  const remembered = { account: 'ada@etu.emse.fr', password: 'pw' };
+  const sessionWith = (onRead: (session: { generation: number }) => void) => {
+    const session = {
+      generation: 1,
+      rememberedForNativeWatch: async () => {
+        onRead(session);
+        return remembered;
+      },
+    };
+    return { userId: 'u1', session } as unknown as MailClient;
+  };
+
+  beforeEach(() => vi.mocked(armAndroidMailWatch).mockClear());
+
+  it('arms when nothing moved while the password was read', async () => {
+    expect(
+      await armNativeCopyIfCurrent(
+        sessionWith(() => {}),
+        () => true
+      )
+    ).toBe(true);
+    expect(armAndroidMailWatch).toHaveBeenCalledWith('u1', 'ada@etu.emse.fr', 'pw');
+  });
+
+  it('sends nothing once the page decided otherwise (an erase came after)', async () => {
+    expect(
+      await armNativeCopyIfCurrent(
+        sessionWith(() => {}),
+        () => false
+      )
+    ).toBe(false);
+    expect(armAndroidMailWatch).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing once the session moved (a sign-out or a new sign-in during the read)', async () => {
+    const client = sessionWith((session) => (session.generation = 2));
+    expect(await armNativeCopyIfCurrent(client, () => true)).toBe(false);
+    expect(armAndroidMailWatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('CursorEraseOrder (review P3-8: off then on at once)', () => {
+  function deferred() {
+    let settle!: () => void;
+    const promise = new Promise<void>((resolve) => (settle = resolve));
+    return { promise, settle };
+  }
+
+  it('starts at once when no erase is pending', () => {
+    const order = new CursorEraseOrder();
+    const start = vi.fn();
+    order.startAfter('u1', new AbortController().signal, start);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the new run only AFTER the pending erase of the same account settled', async () => {
+    const order = new CursorEraseOrder();
+    const erase = deferred();
+    const steps: string[] = [];
+    order.track(
+      'u1',
+      erase.promise.then(() => void steps.push('erased'))
+    );
+    order.startAfter('u1', new AbortController().signal, () => steps.push('run'));
+    // Another account is not held by u1's erase.
+    order.startAfter('u2', new AbortController().signal, () => steps.push('run u2'));
+    await Promise.resolve();
+    expect(steps).toEqual(['run u2']);
+    erase.settle();
+    await vi.waitFor(() => expect(steps).toEqual(['run u2', 'erased', 'run']));
+  });
+
+  it('never starts a run stopped while the erase settled', async () => {
+    const order = new CursorEraseOrder();
+    const erase = deferred();
+    order.track('u1', erase.promise);
+    const lock = new AbortController();
+    const start = vi.fn();
+    order.startAfter('u1', lock.signal, start);
+    lock.abort();
+    erase.settle();
+    await erase.promise;
+    await Promise.resolve();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('waits on the NEWER erase when a second switch-off replaced the first', async () => {
+    const order = new CursorEraseOrder();
+    const first = deferred();
+    const second = deferred();
+    order.track('u1', first.promise);
+    order.track('u1', second.promise);
+    first.settle();
+    await first.promise;
+    await Promise.resolve();
+    const start = vi.fn();
+    order.startAfter('u1', new AbortController().signal, start);
+    await Promise.resolve();
+    expect(start).not.toHaveBeenCalled();
+    second.settle();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    // Settled: the next run starts at once.
+    const next = vi.fn();
+    order.startAfter('u1', new AbortController().signal, next);
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('pageFactsSettled (review of #4213, P3-5: a reload costs no native sign-in)', () => {
+  it('waits while a run may still come: the server unread, no client yet, a mailbox resuming', () => {
+    expect(pageFactsSettled(facts({ mailKnown: false }))).toBe(false);
+    expect(pageFactsSettled(facts({ mailKnown: false, versionSettled: false, client: null }))).toBe(
+      false
+    );
+    expect(pageFactsSettled(facts({ client: null }))).toBe(false);
+    expect(pageFactsSettled(facts({ state: 'signed_out' }))).toBe(false);
+  });
+
+  it('settles once no run can come: the mail off, no account, the switch off, a read mailbox', () => {
+    expect(pageFactsSettled(facts({ mailOn: false, client: null }))).toBe(true);
+    // Re-review P3-2: /api/version unreachable, the check settled with no answer and no client.
+    expect(pageFactsSettled(facts({ mailKnown: false, client: null }))).toBe(true);
+    expect(pageFactsSettled(facts({ signedIn: false, client: null }))).toBe(true);
+    expect(pageFactsSettled(facts({ wanted: false }))).toBe(true);
+    expect(pageFactsSettled(facts({ eligible: false }))).toBe(true);
+    expect(pageFactsSettled(facts({ state: 'needs_password' }))).toBe(true);
+    expect(pageFactsSettled(facts({ state: 'ready' }))).toBe(true);
   });
 });
