@@ -162,10 +162,8 @@ import { AssociationCalendarEventCoOwner } from './entities/association-calendar
 import { POST_EVENT_NOT_OF_AUTHOR_ASSOCIATION } from './post-event-link';
 import { deriveCotisationTag } from './cotisation-tag.util';
 import {
-  RESERVED_SLUGS,
   SLUG_EXHAUSTED,
   SLUG_MAX_ATTEMPTS,
-  SLUG_PATTERN,
   isSlugUniqueViolation,
   slugCandidates,
 } from './association-slug.util';
@@ -841,43 +839,11 @@ export class AssociationsService {
       // Refused before any write: an association or a list addresses a campus, never everyone.
       assertAudienceAllowedForType(dto.type ?? 'association', normaliseRules(placement.audiences));
     }
-    const explicitSlug = dto.slug?.trim() ? dto.slug : null;
-    if (explicitSlug !== null && !SLUG_PATTERN.test(explicitSlug)) {
-      throw new BadRequestException(
-        'Slug must start with a letter or digit and contain only lowercase letters, digits, and hyphens (2-50 chars)'
-      );
-    }
-    if (explicitSlug !== null && RESERVED_SLUGS.has(explicitSlug)) {
-      throw new BadRequestException('This slug is reserved');
-    }
     // The logo is normally set by the upload path; a value sent here is held to the same allowlist.
     const logoUrl = dto.logoUrl?.trim() ? dto.logoUrl.trim() : null;
     if (logoUrl !== null) {
       assertAssociationImageUrl(logoUrl);
       await assertNotQuestionImage(this.assoRepo, logoUrl);
-    }
-
-    if (explicitSlug !== null) {
-      // An old client's own slug: refused when taken, as before. The unique index still arbitrates
-      // a race between this read and the insert.
-      const existing = await this.assoRepo.findOne({ where: { slug: explicitSlug } });
-      if (existing) {
-        throw new BadRequestException('An association with this slug already exists');
-      }
-      try {
-        return await this.insertAssociation(
-          dto,
-          explicitSlug,
-          logoUrl,
-          userId,
-          isGlobalAdmin,
-          placement
-        );
-      } catch (err) {
-        if (!(await isSlugUniqueViolation(err, this.catalogQuery))) throw err;
-        this.logger.warn(`[slug] explicit slug ${explicitSlug} was taken between check and insert`);
-        throw new BadRequestException('An association with this slug already exists');
-      }
     }
 
     // DERIVED: each candidate is its own transaction, because a unique violation aborts the one it
@@ -7425,20 +7391,6 @@ ${rejectionReason}`
           `Business ${sanitizeLog(cashier.vendorToken)} - Lydia still lists that cashier`
       );
     }
-  }
-
-  /** Whether a Business key is stored - the ONLY thing the panel ever learns about it. */
-  async isLydiaBusinessKeySet(id: string): Promise<boolean> {
-    // The MANAGED Business's key: on a bridge whose historical account collects, the enrolled
-    // one's - the historical account is invisible to the managers, even as a flag.
-    const rows: Array<{ set: boolean }> = await this.assoRepo.query(
-      `SELECT (CASE WHEN b.state = 'historical' THEN b."standbyKeyCiphertext"
-                    ELSE a."lydiaBusinessKeyCiphertext" END IS NOT NULL) AS "set"
-         FROM associations a ${bridgeJoinSql()} WHERE a.id = $1`,
-      [id]
-    );
-    if (rows.length === 0) throw new NotFoundException('Association not found');
-    return rows[0].set === true;
   }
 
   /**

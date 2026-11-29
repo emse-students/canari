@@ -39,7 +39,7 @@ measured backfill.
 
 | Entry | Carried by | Disposition at `1.8.3` |
 | --- | --- | --- |
-| The `admin-queues-1` capability gate (gateway `requiresCapability` edge filter on `chat:channel_events`, `ADMIN_QUEUES_CAPABILITY` in gateway, social-service and client) | floor `1.7.1` | **REMOVED**: the badges' frame goes to every session of the account; `publishChannelEvent` lost its `requiresCapability` argument; the gateway's channel-event fan-out no longer filters; a socket still naming `admin-queues-1` is read as declaring nothing. The `join-ask-1` and `addressed-history-1` gates stay (`chat:messages` path, hashes shared with chat-delivery) ([chat-gateway](services/chat-gateway.md)) |
+| The `admin-queues-1` capability gate (gateway `requiresCapability` edge filter on `chat:channel_events`, `ADMIN_QUEUES_CAPABILITY` in gateway, social-service and client) | floor `1.7.1` | **REMOVED on the server; the client keeps declaring it one more release** (a server rolled back to 1.8.3, or not yet deployed beside a 1.8.4 store build, still filters on it; see the entry below): the badges' frame goes to every session of the account; `publishChannelEvent` lost its `requiresCapability` argument; the gateway's channel-event fan-out no longer filters; a socket still naming `admin-queues-1` is read as declaring nothing. The `join-ask-1` and `addressed-history-1` gates stay (`chat:messages` path, hashes shared with chat-delivery) ([chat-gateway](services/chat-gateway.md)) |
 | The restore options' `originsDigest` and the client's `dropLegacyOriginRefusal` | floor `1.8.0` | **REMOVED**: `originsDigest()`, `allowedOriginsDigest()`, the response field and their specs; the client record drop and its test. A stale `canari_restore_origin_refused` record on a device is read by nothing ([account-restore](account-restore.md)) |
 | `PRODUCT_GRID_COLUMN_SET_DIVERGED` for a form editor that cannot word it | floor `1.8.0` | **CLOSED**: nothing in the code was a shim (the refusal is the contract's own); the entry and the older-editor wording of the forms page are deleted |
 | An older build heads an anonymous answer's week "Date & heure" | floor `1.8.0` | **CLOSED**: a tolerated degradation with no branch; entry deleted |
@@ -47,7 +47,7 @@ measured backfill.
 | The anonymous-form cursus join (`predatesAnonymousCursusJoin`, `ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION`, `assertJoinAnnounced`'s `[LEGACY]` branch) | floor `1.7.3` | **KEPT**: also waits on a week of `[LEGACY]` silence on production, which only a log read can prove, and the floor was raised today |
 | The pre-`1.7.0` declared-questions branch (`predatesDeclaredFields`), `guestFields` alone, an export without identity or comment words, `GET /api/posts/my-scheduled` | the account fields, the declared questions, the choice comment, `scheduled-to-edit` | **KEPT**: each also waits on a week of `[LEGACY]` silence |
 | A PIN check with no intent registers; a PIN from before salts re-registers | floor `1.7.2` + silence of two lines; counts at zero or 2027-02-20 | **KEPT**: a measured silence and a date |
-| `PUT associations/:id/lydia-business-key` answering `410`, and an explicit slug on association creation | floor only | **KEPT, floor met, owed their own pull request**: the Lydia flag read backs a bridge integration spec and the slug branch has its own tests, and the database suites cannot be run in this pass |
+| `PUT associations/:id/lydia-business-key` answering `410` (with the `GET` status), and an explicit slug on association creation | floor only | **REMOVED** by the follow-up of #4253 (2026-11-29): both routes, `isLydiaBusinessKeySet`, `CreateAssociationDto.slug` and the explicit-slug branch of `AssociationsService.create` are gone, with their specs; a slug is only ever derived from the name ([associations](frontend/modules/associations.md#the-slug-is-a-technical-id-derived-by-the-server-never-shown-typed-or-edited-user-2026-10-26)) |
 | The `X-Canari-Client-Version` floor of `/api/lives`, the `join-ask-1` gate, the send ledger's no-epoch parse, the plaintext native cache reader, the device-notice marker, the `klipy_cid` drop | floor (older state on a device) | **KEPT**: they touch MLS state, native code, the lives rig or data at rest on a device, which a floor does not retire; each stays regardless, as the `1.6.6` pass already ruled |
 | A group invite link with no name in its fragment, the carte directory line with no roster, a `notepad` row, live segments, the historical Lydia account, the old-format salon rows | step 3 of sealed names, a roster backfill, a drain count, rows | **KEPT**: conditions beyond the floor, or a shape at rest |
 
@@ -345,7 +345,6 @@ REST: those rows need a count, then a migration.
 | `follow-status` answers `following: true` for a PENDING follow request (`posts.controller.ts`, `getUserFollowStatus`; WP-F1) | floor past the first stable carrying the request screens (WP-F4), which read `status` | NO (unbuilt) | none | drop `following`, or make it mean accepted | waits for the floor. An older client's button shows the leave action for a request, so its user can withdraw what they asked; reading `following` as "accepted" would show "Suivre" and leave the request unwithdrawable there ([profiles-and-access](profiles-and-access.md#follow-requests-member-reposts-and-visibility-between-spaces---the-decisions-of-2026-10-25-all-shipped)) |
 | The account-seat `awaitingAdmission` on the groups list read off `deviceMembership.awaitingAdmission` when a row lacks it (`syncAdmissionFlags`, `admissionState.ts`; #2894) | production's chat-delivery serves the top-level field (one read of `GET mls/users/:userId/groups` on production showing it) | not a client version question: a deploy-order WINDOW, a store build ahead of production | none | the `??` arm and its WARN line | remove once production serves the field; until then each pass that takes it logs `[DISCOVERY] [WARN] ... read off this device's seat` |
 | The `join-ask-1` capability gate: `group.join_ask` / `group.join_ask.settled` reach only devices every session of which declared `join-ask-1` (chat-delivery `JOIN_ASK_PUBLISH_LUA`, gateway `requiresCapability`) | floor >= the first stable carrying the ask frames (#2442), raised once BOTH stores serve it | NO (unreleased) | none - the gateway's twin hash `addressing:join-ask:*`, one field per session with a TTL | the twin hash + its script + the `requiresCapability` field + `JOIN_ASK_CAPABILITY` in three places; the presence check stays | waits for the floor: an older build routes only `channel.`/`workspace.` frames and would log each ask as reaching no handler, so until the floor the gate is what keeps that line from every older client ([mls-protocol](protocols/mls-protocol.md#who-admits-a-new-person-2026-10-23), [chat-gateway](services/chat-gateway.md#presence)) |
-| `PUT associations/:id/lydia-business-key` answers a typed `410 LYDIA_KEY_PASTE_RETIRED` and writes nothing; `GET` on the same path still answers `{ set }` (enrolment lot 1) | `minClientVersion` past the first build without the paste field, on BOTH stores | NO (unreleased) | none - the key column stays, written at `business/create` | 2 routes + `isLydiaBusinessKeySet` + 1 spec block | waits for the floor ([diary](#no-date-yet---the-lydia-key-paste-field-of-a-build-older-than-enrolment-lot-1)) |
 | A `closed` admission classification dropped at load (`drop_closed_admission_policies`, `mls-core` `state.rs`; review of #2817) | every device that ran a dev build of #2815 has loaded its state once on a later build - dev and alpha builds only, nothing shipped `closed` to a store | not a version question (dev/alphas) | `PersistedState.admission` in `mls.bin` | 1 function + 1 call + 1 test | remove 2027-02-01, or when the fix-forward re-arms the rule - whichever is first, since a re-armed rule writes `closed` again and must not have it dropped ([mls-protocol](protocols/mls-protocol.md)) |
 | `canari_admission_frozen` removed at session setup (`forgetLegacyAdmissionFreeze`, `setupMessageHandler.ts`; review of #2817) | every device that ran a dev build of #2815 has opened a session on a later build | not a version question (dev/alphas) | one device-global `localStorage` key, read by nothing | 1 function + 1 call + 1 test | remove 2027-02-01 ([mls-protocol](protocols/mls-protocol.md)) |
 | `posts.pinned`, the retired global pin: read by nothing since WP-PIN, and UNMAPPED from the entity since 2026-11-04, so no INSERT names it any more (#3023); dropped by migration 134 (#3024, held: a DROP) | 128 applied on BOTH estates (MET: dev through `v1.6.3-alpha.6`, production through `v1.6.3`, 2026-11-03 - its one flagged post carried, `INSERT 0 1`); AND **each estate the drop reaches already serving a build with the unmapping** - production (`git merge-base --is-ancestor <#3023 squash commit> prod-released`) AND dev: no pre-release carrying 134 is cut while dev runs an image without the unmapping, since dev applies it first | MET (2026-11-07): #3023 first shipped in `v1.6.4-alpha.3` (dev) and the stable `v1.6.5`; `prod-released` (`v1.6.6`) and `dev-deployed` both contain it | the column; one `true` row on production, already carried into a space pin | migration 134 `ALTER TABLE posts DROP COLUMN IF EXISTS pinned` | **not in the release that unmaps it**: migrations apply BEFORE the rolling replacement, and every image up to `v1.6.4-alpha.2` names `"pinned"` in the column list of each `INSERT INTO posts` (TypeORM lists every mapped column, `DEFAULT` for an unset one), so a drop in the same deploy fails every post created by an old container until the rollover ([durable-rules](durable-rules.md#release-and-ci---cicd)). **AND A ROLLBACK FLOOR, for good once 134 ships**: a rollback to ANY image older than #3023 fails every post INSERT on that estate, so the oldest image a rollback (the emergency path included) may reach is `v1.6.4-alpha.3` on dev and `v1.6.5` on production |
@@ -632,6 +631,20 @@ absent from production for a week. Then make `announcedFields` required on the m
 `assertJoinAnnounced`, the branch above, `predatesAnonymousCursusJoin`, the constant, their tests and this
 entry.
 
+### Removal once `minClientVersion` passes `1.8.4` - the client still declaring `admin-queues-1` (2026-11-29)
+
+**Site:** `ADMIN_QUEUES_CAPABILITY` and its place in `SOCKET_CAPABILITIES`
+(`frontend/src/lib/mls-client/frameDelivery.ts`), pinned by `frameDelivery.socketUrl.test.ts`.
+**What it humours:** the server stopped gating the badges' frame on `admin-queues-1` (the gate went with
+the `1.8.3` floor), and the gateway reads the name as declaring nothing. A server rolled back to `1.8.3`,
+or a store build live before the production deploy carrying the removal, still filters the frame on it:
+without the declaration an admin would lose the live badge refresh (the next refetch still corrects the
+counts).
+**The cost while it stands:** one constant and 15 bytes of `caps=` on every socket.
+**Removal condition:** `minClientVersion` on both estates passes `1.8.4` (so no server older than the
+removal can meet a client that does not declare it). Then delete the constant, its list entry and the
+test's expectation.
+
 ### Removal with step 3 of sealed names, behind the floor - a group invite link with no name in its fragment (2026-11-21)
 
 - **The shim.** A group invite card (`/g/join/<token>`, the in-chat card of a pasted link) reads the
@@ -835,40 +848,6 @@ not remembered: `git tag --contains <the squash commit that brought the target l
 reaching 30. Then delete the branch and `edge/rotation/`, so a proxy that reads no target list is
 refused like any other. The
 resting DNS form of the lists is NOT part of this entry: it is the design, and stays.
-
-### No date yet - the Lydia key paste field of a build older than enrolment lot 1
-
-**Site:** `retiredLydiaBusinessKeyPaste` (`PUT :id/lydia-business-key`) and `lydiaBusinessKeyStatus`
-(`GET` on the same path) in `apps/social-service/src/associations/associations.controller.ts`, with
-`AssociationsService.isLydiaBusinessKeySet`.
-**What it humours:** since enrolment lot 1 the Business private token is captured at `business/create`
-([payments](frontend/modules/payments.md#the-key-is-captured-at-businesscreate-enrolment-lot-1)) and the
-paste field is gone from the app. An APK or IPA older than that release EMBEDS the old field: it reads the
-`GET` status (kept, so the panel still shows "set" or "not set") and may `PUT` a key. The `PUT` writes
-nothing and answers `410` with the code `LYDIA_KEY_PASTE_RETIRED`; the old field shows its own "could not
-save" line for any refusal (it never reads the body), so a bare status is enough there. Each hit is
-logged at WARN, naming the association and never a value: the count of old clients still using it. The
-shim keeps the old route's throttle and `MANAGE_PAYOUT_ACCOUNT` check, so a non-manager gets the `403`
-it always got and only a manager's hit is counted.
-**The cost while it stands:** none - nothing is written; an old screen shows a save error.
-**Removal condition:** `minClientVersion` past the first build without the field, on BOTH stores. Then
-delete both routes, `isLydiaBusinessKeySet`, their spec block, and this entry.
-
-### No date yet - an explicit slug sent on association creation, by a client older than the derived slug
-
-**Site:** the `explicitSlug` branch of `AssociationsService.create`
-(`apps/social-service/src/associations/associations.service.ts`) and the optional
-`CreateAssociationDto.slug`.
-**What it humours:** since the slug became derived by the server (2026-10-26,
-[associations](frontend/modules/associations.md#the-slug-is-a-technical-id-derived-by-the-server-never-shown-typed-or-edited-user-2026-10-26)),
-the app sends none. An APK or IPA older than that release EMBEDS the old form, which still sends the
-slug its creator typed; the branch validates it (pattern, reserved route words) and refuses it `400`
-when taken, as before, so those builds keep creating.
-**The cost while it stands:** any API caller - not only an old build - may still choose its slug.
-That squatting is NOT new (every client could before), and it ends with the branch.
-**Removal condition:** `minClientVersion` covers the release carrying the derived slug on BOTH stores,
-so no supported client still sends one. Then make the DTO refuse `slug` (or drop it) and delete the
-branch and its tests; the derived path is then the only one.
 
 ### No date yet - a notification TYPE the client does not know, from any new server type
 
