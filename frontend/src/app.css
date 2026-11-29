@@ -87,6 +87,7 @@
   --color-green-ok: var(--green-ok);
   --color-red-err: var(--red-err);
   --color-red-solid: var(--red-solid);
+  --color-green-solid: var(--green-solid);
   /* Third member of the status triad, next to `green-ok` and `red-err`. Warning banners used to
      hardcode shades of the raw amber scale, none of which flip, so the
      banner stayed light while the text on it went near-white. Tint it with an opacity modifier
@@ -523,11 +524,29 @@
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.32);
   --text-main: #050505;
   --text-muted: #65686c; /* measured */
+  /* THE MINESWEEPER'S RELIEF (owner, 2026-11-28, "bien style"): the owner's mockups draw every tile RAISED - a face, a
+     lighter top edge and a darker bottom edge - and every panel with a hard bottom edge. These are that language as
+     tokens, one pair of values per theme (the mockup is the dark one; the light one keeps the same relief on light
+     surfaces). Read by the board's cells, the tutorial path, the lesson and the solved screen; never a hex there. */
+  --ms-hidden: #c9d0de; /* a hidden cell's face */
+  --ms-hidden-hi: #e3e8f1; /* its lit top edge */
+  --ms-hidden-edge: #a3adc2; /* its shaded bottom edge */
+  --ms-open: #e9ecf2; /* a dug cell: flat, sunk */
+  --ms-dash: #aab3c5; /* the dashed outline of a cell the picture only suggests */
+  --ms-panel: #ffffff; /* a bubble, the bottom sheet, the bottom bar */
+  --ms-panel-edge: #d3d8e1; /* its hard bottom edge */
+  --ms-tile: #ffffff; /* a path tile not done yet */
+  --ms-tile-edge: #b9c0cc;
+  --ms-ring: #151b2c; /* the ring on the cell a hint points at */
+  --ms-border-w: 0.1875rem; /* the mockup's thick outline, between Tailwind's 2px and 4px */
   --green-ok: #19b56a;
   --red-err: #e04d4d;
   /* A FILL for white text: `red-err` is a text/edge red and reads 3.9:1 under white (2.8:1 in dark), under
      AA. One value in both themes, 6:1 with white. */
   --red-solid: #c42b2b;
+  /* The same for green: `green-ok` is a text/edge green (2.6:1 under white). A FILL for white text, 4.9:1, one value in both
+     themes - the "go on" button of the minesweeper learning path (owner, 2026-11-28). */
+  --green-solid: #1b7f46;
   --amber-warn: #b45309;
   --amber-warn-text: #92400e;
   /* FLAT. The reference has no background gradient at all - it is one solid colour behind
@@ -709,6 +728,17 @@
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
   --text-main: #e4e6eb; /* measured */
   --text-muted: #b0b3b8; /* measured - and it carries 84 of the 141 text runs on the page */
+  /* The relief, dark values: the mockup's own (a navy face, a lighter top edge, a darker bottom edge). */
+  --ms-hidden: #5d6680;
+  --ms-hidden-hi: #77809a;
+  --ms-hidden-edge: #454c63;
+  --ms-open: #2a3044;
+  --ms-dash: #5d6680;
+  --ms-panel: #1d2336;
+  --ms-panel-edge: #0f1424;
+  --ms-tile: #39405a;
+  --ms-tile-edge: #1b2030;
+  --ms-ring: #ffffff;
   --green-ok: #2dd089;
   --red-err: #f07474;
   --amber-warn: #fbbf24;

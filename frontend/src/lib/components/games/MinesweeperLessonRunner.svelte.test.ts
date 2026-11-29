@@ -90,7 +90,7 @@ describe('a lesson screen', () => {
   it('lights the lamp while a hint is shown, with one dot per step', async () => {
     open('flag');
     expect(lamp().querySelector('svg[data-lit]')?.getAttribute('data-lit')).toBe('false');
-    expect(lamp().querySelectorAll('span.rounded-full')).toHaveLength(2);
+    expect(lamp().querySelectorAll('span[aria-hidden="true"] > span')).toHaveLength(2);
     await press(lamp());
     expect(lamp().querySelector('svg[data-lit]')?.getAttribute('data-lit')).toBe('true');
   });
@@ -109,11 +109,46 @@ describe('a lesson screen', () => {
     expect(lamp().querySelector('.lamp-button')!.classList.contains('lamp-pulse')).toBe(false);
   });
 
+  it('keeps the bubble as tall as its LONGEST text, so the panel never jumps when a hint replaces the goal (D4)', async () => {
+    open('one_one');
+    const ghosts = () => document.querySelectorAll('[data-testid="tutorial-bubble-ghost"]');
+    // goal + every hint + the loss, minus the one on show.
+    const hints = LESSONS.concat(PATTERNS).find((l) => l.id === 'one_one')!.hints.length;
+    expect(ghosts()).toHaveLength(hints + 1);
+    for (const g of ghosts()) {
+      expect(g.className).toContain('invisible');
+      expect(g.getAttribute('aria-hidden')).toBe('true');
+      // A ghost carries no test id a reader or a test could take for the live text.
+      expect(g.querySelector('[data-testid]')).toBeNull();
+    }
+    // Pressing the lamp swaps WHICH text is live, never how many there are, and never adds an animation.
+    await press(lamp());
+    expect(ghosts()).toHaveLength(hints + 1);
+    expect(testId('tutorial-hint')).not.toBeNull();
+    expect(document.querySelectorAll('[data-testid="tutorial-hint"]')).toHaveLength(1);
+    expect(
+      document.querySelector('[role="status"]')!.querySelector('[data-testid="tutorial-hint"]')
+    ).not.toBeNull();
+  });
+
   it('explains the three colours under the grid, always', () => {
     open('flag');
     expect(testId('tutorial-legend')?.textContent).toContain('Mine sûre');
     expect(testId('tutorial-legend')?.textContent).toContain('Groupe de cases');
     expect(testId('tutorial-legend')?.textContent).toContain('Case sûre');
+    // One row: it never wraps (short labels, no `flex-wrap`).
+    expect(testId('tutorial-legend')!.className).not.toContain('flex-wrap');
+  });
+
+  it('has the lesson header: a back arrow, the family over the lesson title, the position, one segment per lesson', () => {
+    open('flag');
+    expect(testId('tutorial-family')?.textContent?.trim()).toBe('Les bases');
+    expect(document.querySelector('h1')?.textContent?.trim()).toBe('Poser un drapeau');
+    expect(testId('tutorial-progress')?.textContent?.trim()).toMatch(
+      new RegExp('^[0-9]+ [/] [0-9]+$')
+    );
+    expect(testId('tutorial-back')?.getAttribute('aria-label')).toBe('Retour au parcours');
+    expect(testId('tutorial-back')?.getAttribute('href')).toContain('/games/tutorial');
   });
 
   it('says a mine is a mine, with Le Pic worried; restart plays it again', async () => {
@@ -171,13 +206,29 @@ describe('a lesson screen', () => {
 });
 
 describe('the bottom bar and the tab bar', () => {
-  it('sticks above the shell measure of the tab bar, never a hard-coded offset (iPhone reading, 2026-11-27)', () => {
+  it('sits above the shell measure of the tab bar, never a hard-coded offset (iPhone reading, 2026-11-27)', () => {
     open('flag');
     const cls = testId('tutorial-bottom-bar')!.className;
+    // THE MECHANISM: `sticky` at the wrapper's padding edge (which the shell sets on the tab bar), never `fixed` - the
+    // shell's scroll wrapper is the containing block of a fixed child, so a fixed bar scrolled away with the page.
     expect(cls).toContain('sticky');
-    expect(cls).toContain('bottom-(--bottom-nav-reserve)');
+    expect(cls).toContain('bottom-0');
+    expect(cls).not.toMatch(/(^|\s)fixed(\s|$)/);
+    // Full-bleed: the page gutter is cancelled by a negative margin; no rail offset, no spacer in front of it.
+    expect(cls).toContain('-mx-4');
+    expect(cls).not.toContain('md:left-24');
+    expect(testId('tutorial-bottom-bar')!.previousElementSibling?.className ?? '').not.toContain(
+      'h-40'
+    );
+    expect(cls).not.toContain('bottom-(--bottom-nav-reserve)');
     // No literal rem/px bottom offset competes with the measure.
-    expect(cls).not.toMatch(/(^|\s)bottom-(\d|\[)/);
+    expect(cls).not.toContain('bottom-[');
+    // CONTENT-SIZED (review of #4222): a min-height, never a fixed height, so a larger OS font grows the bar instead of
+    // overflowing it; the lamp column has a fixed width so the two labels never move the other controls (measured at
+    // 360 x 640: 151 px at the goal and at a hint, against 160 px fixed before).
+    expect(cls).toContain('min-h-36');
+    expect(cls).not.toMatch(/(^|\s)h-40(\s|$)/);
+    expect(testId('tutorial-lamp')!.className).toContain('w-28');
     // Its three controls are all inside the bar, so none can sit under the tab bar.
     const bar = testId('tutorial-bottom-bar')!;
     expect(bar.contains(testId('tutorial-lamp'))).toBe(true);
