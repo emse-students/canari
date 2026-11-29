@@ -64,18 +64,22 @@ describe('starting the call voice', () => {
     expect(logs.join('\n')).not.toContain('did not start');
   });
 
-  it('reads an abort on a paused element as interrupted, silently', async () => {
+  it('reads an abort after the sink was released (source cleared) as interrupted, and says so', async () => {
     const el = {
-      paused: true,
+      srcObject: null,
       play: () => Promise.reject(new DOMException('interrupted', 'AbortError')),
     };
     expect(await startCallVoice(el, 'stream')).toBe('interrupted');
-    expect(logs).toEqual([]);
+    expect(logs.join('\n')).toContain('voice start ended by the sink');
+    expect(logs.join('\n')).not.toContain('did not start');
   });
 
-  it('still says an abort nothing explains (latest start, not paused)', async () => {
+  // The OS or the WebView paused the sink during a live call (audio focus, a GSM call, a route
+  // change): the source is still attached, nothing of ours explains it, so it is said.
+  it('reads an abort on a paused element WITH a live source as failed, and logs it', async () => {
     const el = {
-      paused: false,
+      paused: true,
+      srcObject: {} as MediaProvider,
       play: () => Promise.reject(new DOMException('interrupted', 'AbortError')),
     };
     expect(await startCallVoice(el, 'stream')).toBe('failed');

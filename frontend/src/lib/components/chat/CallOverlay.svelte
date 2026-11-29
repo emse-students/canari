@@ -198,7 +198,7 @@
     const sink = remoteAudioSink;
     if (!sink || !sink.srcObject) return;
     const outcome = await startCallVoice(sink, why);
-    // An interrupted start is told by whatever interrupted it; it says nothing of the gesture.
+    // Only our own interruption (a newer start, the sink released) says nothing of the gesture; any other failure is read as before.
     if (outcome !== 'interrupted') callView.setAudioBlocked(outcome === 'blocked');
   }
 

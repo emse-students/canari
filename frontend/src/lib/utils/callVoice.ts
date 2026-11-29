@@ -15,8 +15,12 @@ export type CallVoiceOutcome = 'playing' | 'blocked' | 'failed' | 'interrupted';
 /** The subset of an audio element this touches, so a test can hand in its own. */
 export interface VoiceElement {
   play(): Promise<void>;
-  /** True once `pause()` ran (the surface closing, a newer decision): read to explain an abort. */
-  paused?: boolean;
+  /**
+   * Null once OUR cleanup released the sink (it pauses, then clears the source): the one fact that
+   * says a pause came from our own code. A paused element with a live source was paused by the OS or
+   * the WebView (audio focus, a phone call, a route change) and is not explained by this.
+   */
+  srcObject?: MediaProvider | null;
 }
 
 /** The latest start asked on each element: a rejection of an older one was superseded. */
@@ -53,12 +57,11 @@ export async function primeCallVoice(el: PrimableVoiceElement, why: string): Pro
 /**
  * Starts the voice element; `why` names the moment in the log (a stream arrived, a tap, a return).
  *
- * An `AbortError` is a `pause()` (or a newer `play()`) that landed on this one - an interleaving of
- * the call surface, not a failure. It is told apart BY STATE, never by the message: a newer start
- * was asked on the same element (that one reports the real outcome), or the element is paused (the
- * surface closed it; if a call is still live the next tap or stream restarts the voice and logs
- * itself). 'interrupted' is returned for it and nothing is logged. An abort nothing explains stays
- * a line, so a voice that never starts is still said (owner's 1.8.3 log, 2026-11-29).
+ * An `AbortError` is silent ONLY when it came from our own code, told BY STATE and never by the
+ * message: a newer start was asked on the same element (that one reports the real outcome), or the
+ * sink was released by the cleanup (`srcObject === null`). That case is 'interrupted' and says one
+ * decision line. Any other abort - a pause by the OS or the WebView during a live call - stays
+ * 'failed' with its line, so a silent call is said (owner's 1.8.3 log, 2026-11-29).
  */
 export async function startCallVoice(el: VoiceElement, why: string): Promise<CallVoiceOutcome> {
   const generation = (startGeneration.get(el) ?? 0) + 1;
@@ -72,12 +75,15 @@ export async function startCallVoice(el: VoiceElement, why: string): Promise<Cal
       appendLog(`[Call] WARN voice refused without a gesture (${why}) - waiting for a tap`);
       return 'blocked';
     }
-    if (
-      e instanceof DOMException &&
-      e.name === 'AbortError' &&
-      (startGeneration.get(el) !== generation || el.paused === true)
-    ) {
-      return 'interrupted';
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      if (startGeneration.get(el) !== generation) {
+        appendLog(`[Call] voice start superseded by a newer start (${why})`);
+        return 'interrupted';
+      }
+      if (el.srcObject === null) {
+        appendLog(`[Call] voice start ended by the sink's release (${why})`);
+        return 'interrupted';
+      }
     }
     appendLog(`[Call] voice did not start (${why}): ${String(e)}`);
     return 'failed';
