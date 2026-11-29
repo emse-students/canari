@@ -105,6 +105,23 @@ describe('tabLeader - a document the browser suspends gives up the lead', () => 
     expect(leader.mod.leaderLockReleasedForUnload()).toBe(false);
   });
 
+  it('a non-persisted pagehide in a Tauri WebView keeps the lead, and says so', async () => {
+    const leader = await openDocument();
+    const waiting = await openDocument();
+    // The runtime is read at the event: a WebView whose backgrounding may fire `pagehide`.
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {} });
+    try {
+      leader.fire('pagehide', { persisted: false });
+      await settle();
+      expect(leader.mod.getTabLeadership()).toBe('leader');
+      expect(leader.mod.leaderLockReleasedForUnload()).toBe(false);
+      expect(waiting.mod.getTabLeadership()).toBe('follower');
+      expect(leader.logs.some((l) => l.includes('the lead is kept'))).toBe(true);
+    } finally {
+      delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    }
+  });
+
   it('a non-persisted pagehide releases even with no beforeunload before it: the document is going', async () => {
     const leader = await openDocument();
     const waiting = await openDocument();

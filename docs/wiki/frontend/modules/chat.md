@@ -1810,7 +1810,11 @@ the queue, and reloaded once more as promoted in place. So, from facts and with 
 LEFT** (review of #4251): that model reads LEFT only after a `beforeunload` nothing lifted, and a click
 during a slow navigation lifts it - the page then left holding the lead, and its reload healed by
 reloading once more. The `pagehide` without `persisted` always means the document is discarded, so
-`watchPageLifecycle` releases on it as well (a second call is a no-op). Of the two answers the review
+`watchPageLifecycle` releases on it as well (a second call is a no-op) - **except in a Tauri
+WebView**, where it keeps the lead and says so: one document and no other tab, so the release gains
+nothing, and a WebView `pagehide` on a backgrounding (unmeasured) would refuse the persister's
+`pagehide` checkpoint and reload every return to the app. A stayed page re-sends `leader_serving`
+only if this document wrote the mark. Of the two answers the review
 offered, this one was taken over writing the mark when the document starts serving: a mark present for
 a leader's whole life would be copied into EVERY duplicated tab, where today only a tab duplicated
 after a prompt answered "Stay" carries one. A document that dies with no `pagehide` at all (a crash)

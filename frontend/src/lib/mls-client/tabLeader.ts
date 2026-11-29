@@ -20,6 +20,7 @@
 import { leadHoldsInFlight, onLeadHoldsReleased } from './leadHolds';
 import { TAB_ID } from '../utils/tabIdentity';
 import { onPageDeparture } from '../utils/pageUnload';
+import { isTauriRuntime } from '../utils/tauriRuntime';
 
 /**
  * WHAT THIS TAB KNOWS ABOUT LEADERSHIP - three states, because there have always been three.
@@ -377,7 +378,14 @@ function watchPageLifecycle(log: (msg: string) => void): void {
     // `utils/pageUnload.ts` reads it as LEFT only after a `beforeunload`, and a click during a slow
     // navigation lifts that - the page then left still holding the lead. Released here too; the
     // departure listener's own call is the same, and the second is a no-op.
-    else leaveTheElection();
+    // NEVER IN A TAURI WEBVIEW (review of #4251): one document, no other tab to hand the lead to,
+    // and its engines' `pagehide` on a backgrounding is unmeasured - released there, the persister's
+    // `pagehide` checkpoint would be refused and every return to the app would reload.
+    else if (isTauriRuntime()) {
+      log(
+        '[TAB] Non-persisted pagehide in the Tauri WebView - the lead is kept (one document, no other tab).'
+      );
+    } else leaveTheElection();
   });
   window.addEventListener('pageshow', (e) => {
     if ((e as PageTransitionEvent).persisted) resume('pageshow from the back/forward cache');
@@ -1404,7 +1412,8 @@ function leaveTheElection(): void {
  * (`fromLeft`), this document takes back its place in the election ({@link rejoinAfterDeparture}).
  */
 function pageStayed(fromLeft: boolean): void {
-  if (leadership === 'leader' && releaseServing) {
+  // Only a document that wrote the mark can be the predecessor some page waits on.
+  if (wroteMark && leadership === 'leader' && releaseServing) {
     tabChannel?.postMessage({ type: 'leader_serving', tabId: TAB_ID });
   }
   if (fromLeft) rejoinAfterDeparture();
