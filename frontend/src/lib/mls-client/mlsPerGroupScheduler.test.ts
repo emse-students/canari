@@ -774,12 +774,72 @@ describe('MlsPerGroupScheduler', () => {
         await expect(scheduler.lendMlsLockWhile('group-a', work)).rejects.toThrow(/loan refused/);
       });
       expect(work).not.toHaveBeenCalled();
-      expect(scheduler.committingGroupId).toBeNull();
+      expect(scheduler.commitHolds).toBe(false);
+    });
+
+    /**
+     * A BATCH OF COMMITS (`commitBatch.ts`) holds the mutex ONCE for several groups: it reads its
+     * groups at the grant, holds back the frames of EVERY one of them, lends the mutex across its
+     * requests to frames of the others only, and may lend only for groups it named.
+     */
+    it("holds back every batched group's frames, lends to the others', and names its groups at the grant", async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      const order: string[] = [];
+      const answer = gate();
+      const lent = gate();
+      const blocker = gate();
+      // An exclusive holder first: the batch's groups are read when IT releases, not before.
+      const held = scheduler.runUnderMlsLock(() => blocker.promise);
+      const named = vi.fn(() => ['group-a', 'group-b']);
+      const batch = scheduler.runCommitsUnderMlsLock(named, async (groups) => {
+        order.push(`stage ${groups.join('+')}`);
+        expect(scheduler.isCommittingIn('group-a')).toBe(true);
+        expect(scheduler.isCommittingIn('group-b')).toBe(true);
+        expect(scheduler.isCommittingIn('group-c')).toBe(false);
+        await expect(
+          scheduler.lendMlsLockWhile(['group-a', 'group-c'], async () => undefined)
+        ).rejects.toThrow(/loan refused/);
+        await scheduler.lendMlsLockWhile(groups, async () => {
+          lent.open();
+          await answer.promise;
+        });
+        order.push('merge both');
+      });
+      await flushMacrotask();
+      expect(named).not.toHaveBeenCalled();
+      blocker.open();
+      await held;
+      await lent.promise;
+      expect(named).toHaveBeenCalledTimes(1);
+
+      scheduler.enqueue(msg('group-a', 'a'));
+      scheduler.enqueue(msg('group-b', 'b'));
+      scheduler.enqueue(msg('group-c', 'c'));
+      await scheduler.drain(async (m) => {
+        order.push(`frame ${m.groupId}`);
+      });
+      // Only C's frame went under the loan; A's and B's wait for the batch's merges.
+      expect(order).toEqual(['stage group-a+group-b', 'frame group-c']);
+      expect(scheduler.getRunnableCount()).toBe(0);
+
+      answer.open();
+      await batch;
+      expect(scheduler.commitHolds).toBe(false);
+      await scheduler.drain(async (m) => {
+        order.push(`frame ${m.groupId}`);
+      });
+      expect(order).toEqual([
+        'stage group-a+group-b',
+        'frame group-c',
+        'merge both',
+        'frame group-a',
+        'frame group-b',
+      ]);
     });
 
     /**
      * THE RACE THE PICK CANNOT SEE: an exclusive holder X has the mutex and commit A is queued
-     * behind it, so `committingGroup` is still null when the drain picks A's frame (or an unaddressed
+     * behind it, so `committingGroups` is still null when the drain picks A's frame (or an unaddressed
      * one) and queues it for the mutex. When X releases and A is granted, that frame must neither
      * borrow A's loan (it would apply another member's commit in A with A's stage in flight) nor
      * hold the drain - and B's frame behind it - for the whole commit.
