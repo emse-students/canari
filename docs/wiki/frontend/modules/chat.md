@@ -8590,7 +8590,7 @@ resolver, the suffix `conversation_self_named` in fr/en), in the row, the header
 and the notification (`notificationGroupName`, `selfUserId`). The search matches the own name like a
 person's AND the aliases `conversation_self_search_aliases` ("notes", "mes notes", "my notes";
 `matchesSelfConversationAlias`, `selfConversationMatchesQuery`, and the picker filter). No avatar
-means the usual initials. The own name is read REACTIVELY like a DM peer's (`userDisplayName` in the row and the header; the pickers ask for it through `missingPeerNameIds` and `peerNames`), so a late or renamed profile repaints them without a reload. Tests: `selfConversationName.test.ts`.
+means the usual initials. The own name is read REACTIVELY like a DM peer's (`userDisplayName` in the row and the header; the pickers ask for it through `missingPeerNameIds` and `peerNames`), so a late or renamed profile repaints them without a reload. **The row's id for that avatar is the ACCOUNT's** (`resolveConversationListPresentation` returns `contactId: userId` for `self`, 2026-11-28): it used to return the group id, which the mini panel's tile drew as a user and the profile service answered `no such user` for, once per load (owner web log `1.8.3`). **A title drawn before the own profile is in the cache is not a defect** - the lookup is out and the reactive readers repaint - so `selfConversationTitle` no longer warns at that draw: it awaits the own profile once and warns only when it answers with no name (or there is no user id). Tests: `selfConversationName.test.ts`, `selfConversation.test.ts`.
 
 **The list (owner, 2026-11-25).** The row (own avatar and name, see above, and the subtitle "Visible
 uniquement sur vos appareils") is NOT pinned: it sits in the one recency-sorted list
