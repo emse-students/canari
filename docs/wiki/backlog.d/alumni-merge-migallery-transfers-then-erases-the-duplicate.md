@@ -12,6 +12,25 @@ branch `feat/alumni-merge-endpoint`, CI green, brought up to date with MiGallery
 the verifier vendored byte-identically; `tests/alumni-merge.test.ts` and `tests/admin-homonyms.test.ts`
 prove every case listed below (the face enrolment and its consent move together, nothing journalled
 for a moved link). A missing face key answers `503 { code: 'FACE_STORE_KEY_UNAVAILABLE' }`, retried.
+
+**After the adversarial review of 2026-11-29**, the duplicate's enrolment is erased, not moved
+(`target_kept`, still answered `transferred`), in two cases:
+
+- **The most recent expressed will wins** (the lead's decision of 2026-11-29; charter
+  [principle 1](../../principes.md): each datum kept can be erased at the
+  person's word). When the target holds a face consent WITHDRAWN after the duplicate's latest
+  consent was given, the person said no on their real account after enrolling on the duplicate;
+  moving the enrolment would re-enrol them against it. A withdrawal OLDER than the duplicate's
+  consent is overridden by that newer consent, and the enrolment moves.
+- **The target holds ANY face row**, the leftovers of a selection pass included
+  (`face_reference_selection`, `face_match_ledger`, `face_avatar_ledger`, `face_rematch_pending`),
+  which would otherwise collide with the moved rows and answer 500 on every retry.
+
+The grants the duplicate GAVE (on its own face photos) move only with its face, and are erased with
+it otherwise. Every erasure of face data, account deletion included, owes its crop directory in its
+transaction (`face_crop_erasures`), so a crash after the commit is finished by the next erasure
+pass. The tests: both consent orders, each leftover table, the grants, the crash path, an erase
+against an admin duplicate, and the route file itself.
 Owed: the review and the merge (the lead), the deploy, then the reading owed, by the lead, once it is deployed: the site's next `[ALUMNI_MERGE_SITE]` call from
 core-service turns its job from UNREADY to done (`outcome` on the admin page's site state), and the
 site's own log carries `[ALUMNI_MERGE]` with the job id and subject prefixes only. Until then Canari's
