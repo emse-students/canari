@@ -74,6 +74,8 @@ const BACKGROUND_SOURCES = ['background', 'dfbackground'] as const;
 const SAFE_LINK = /^(https?:|mailto:)/i;
 /** An image source that loads from the network. */
 const REMOTE = /^(https?:)?\/\//i;
+/** A CSS `url(...)` naming a network address, quoted or not (a background, a list marker). */
+const CSS_REMOTE_URL = /url\(\s*['"]?\s*(?:https?:)?\/\//gi;
 
 /** The attribute a link's address moves to: inert in the frame, read by its one script. */
 export const MAIL_LINK_ATTRIBUTE = 'data-mail-href';
@@ -175,16 +177,25 @@ function hrefOf(el: Element): string | null {
   return null;
 }
 
-/** The image source of an element: an `img`'s, an SVG `image`'s `href`, or a background. */
+/** The image source of an element: an `img`'s, an SVG `image`'s `href`, a video's poster, or a background. */
 function imageSourceOf(el: Element): string | null {
   if (el.localName === 'img') return sourceOf(el, IMAGE_SOURCES);
   if (el.localName === 'image') return hrefOf(el);
+  if (el.localName === 'video') return sourceOf(el, ['poster']);
   return sourceOf(el, BACKGROUND_SOURCES);
 }
 
+/** How many remote addresses the CSS `css` loads through `url(...)`. */
+function remoteCssUrlCount(css: string): number {
+  return css.match(CSS_REMOTE_URL)?.length ?? 0;
+}
+
 /**
- * How many remote images `html` asks for (`img` sources, SVG images and backgrounds, defanged or
- * not; an `http:` one counts, as it is shown upgraded to `https:`).
+ * How many remote images `html` asks for: `img` sources, SVG images, video posters and backgrounds
+ * (defanged or not), a `<picture>`'s `<source srcset>`, and every CSS `url(...)` of a `style`
+ * attribute or sheet - each one the frame's policy blocks until the reader allows images, so the
+ * offer to allow them is made whenever there is one. An `http:` one counts, as it is shown upgraded
+ * to `https:`.
  */
 export function remoteImageCount(html: string): number {
   const doc = parse(html);
@@ -192,6 +203,14 @@ export function remoteImageCount(html: string): number {
   for (const el of doc.querySelectorAll('*')) {
     const source = imageSourceOf(el);
     if (source && REMOTE.test(source)) count++;
+    if (el.localName === 'source') {
+      const srcset = el.getAttribute('srcset')?.trim();
+      if (srcset && REMOTE.test(srcset)) count++;
+    }
+    count += remoteCssUrlCount(el.getAttribute('style') ?? '');
+  }
+  for (const sheet of doc.querySelectorAll('style')) {
+    count += remoteCssUrlCount(sheet.textContent ?? '');
   }
   return count;
 }
@@ -270,6 +289,14 @@ export function mailFrameDocument(html: string, options: MailFrameOptions): stri
       el.removeAttribute('srcset');
       const resolved = source ? resolveSource(source, options) : null;
       if (resolved) el.setAttribute('src', resolved);
+    }
+    // A `<picture>`'s candidates are never resolved: its `img` is, and is what is drawn.
+    if (el.localName === 'source') el.removeAttribute('srcset');
+    if (el.localName === 'video') {
+      const poster = sourceOf(el, ['poster']);
+      el.removeAttribute('poster');
+      const resolved = poster ? resolveSource(poster, options) : null;
+      if (resolved) el.setAttribute('poster', resolved);
     }
     const background = sourceOf(el, BACKGROUND_SOURCES);
     if (background !== null) {

@@ -176,4 +176,19 @@ describe('MinesweeperModeModal', () => {
     );
     expect(document.querySelector('a[href*="/games/tutorial"]')?.textContent).toContain('tutoriel');
   });
+
+  it('stays compact enough to fit a 360 x 640 phone with Android insets, without an inner scroll (review of #4222)', () => {
+    // Measured in Chrome in a REAL 360 px wide frame at 360 x 640 with the audit's insets (top 84, bottom 60: a stage of 496, 472 for the dialog):
+    // the old spacing needed 554 (an inner scroll, the last line cut, even with 36/48 insets); this one needs 443. jsdom has no layout, so the
+    // classes that carry the measure are pinned - a looser gap or a taller "Jouer" would bring the overflow back.
+    open('beginner');
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.className).toContain('gap-3');
+    expect(dialog.className).not.toContain('gap-4');
+    expect(dialog.className).toContain('p-3');
+    expect(document.querySelector('[data-testid="mode-modal"]')!.className).toContain('p-3');
+    // "Jouer" stays a 48 px target (min-h-12), never below.
+    expect(play().className).toContain('min-h-12');
+    expect(document.querySelectorAll('[role="radio"][data-mode]')).toHaveLength(2);
+  });
 });

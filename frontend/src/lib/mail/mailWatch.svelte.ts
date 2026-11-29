@@ -95,7 +95,7 @@ const IOS_REFRESH_HOOK = '__canariMailRefresh';
 /** Set, and the event below dispatched, once the hook's facts are READ - what the native side awaits. */
 const IOS_REFRESH_READY = '__canariMailRefreshReady';
 /** The event `canari_ios.mm`'s script awaits on a cold background launch. */
-export const IOS_REFRESH_READY_EVENT = 'canari:mail-refresh-ready';
+const IOS_REFRESH_READY_EVENT = 'canari:mail-refresh-ready';
 
 /** What the background refresh is answered: the check's outcome, or `off` when it should not run. */
 export type BackgroundRefreshAnswer = CheckOutcome | 'off';

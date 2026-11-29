@@ -82,7 +82,7 @@ export function uploadFilename(filename: string): string {
 }
 
 /** The typed failure of a plain HTTP answer from the mailbox (upload, download). */
-export function httpStatusFailure(status: number, what: string): MailError {
+function httpStatusFailure(status: number, what: string): MailError {
   if (status === 401) return new MailError('session_expired', `${what}-401`);
   if (status === 404) return new MailError('not_found', `${what}-404`);
   if (status === 413) return new MailError('too_large', `${what}-413`);

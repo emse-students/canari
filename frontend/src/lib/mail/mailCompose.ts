@@ -36,6 +36,27 @@ export function emptyMessage(): OutgoingMessage {
   };
 }
 
+/** The addresses of a recipient field, in order, compared case-insensitively. */
+function addressesOf(recipients: readonly MailAddress[]): string {
+  return recipients.map((r) => r.address.trim().toLowerCase()).join(',');
+}
+
+/**
+ * Whether the composer holds something the reader wrote, against what it OPENED with: recipients,
+ * subject, body or a file the reader changed. A reply's or a `mailto:`'s prefilled recipients are
+ * not the reader's writing, so closing one untouched saves no draft.
+ */
+export function composeDirty(draft: OutgoingMessage, initial: OutgoingMessage): boolean {
+  return (
+    (['to', 'cc', 'bcc'] as const).some(
+      (field) => addressesOf(draft[field]) !== addressesOf(initial[field])
+    ) ||
+    draft.subject.trim() !== initial.subject.trim() ||
+    draft.text.trim() !== initial.text.trim() ||
+    draft.attachments.length > 0
+  );
+}
+
 /** `Name <address>`, or the address alone. */
 export function formatAddress(address: MailAddress): string {
   return address.name ? `${address.name} <${address.address}>` : address.address;
@@ -52,40 +73,30 @@ export function escapeHtml(text: string): string {
 }
 
 /** Plain text as HTML: escaped, line breaks kept. */
-export function textToHtml(text: string): string {
+function textToHtml(text: string): string {
   return escapeHtml(text).replace(/\r?\n/g, '<br>');
 }
 
-const ENTITIES: Readonly<Record<string, string>> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-};
+/** The elements whose content is never text a reader sees. */
+const NOT_TEXT = 'script, style, template, noscript, head';
+/** The elements that end a line in a mail client's text rendering. */
+const LINE_ENDS = 'p, div, li, tr, h1, h2, h3, h4, h5, h6, blockquote';
 
 /**
  * A readable text of an HTML body, for the plain-text half of a reply to a mail that only had HTML:
- * scripts and styles dropped, block ends as line breaks, tags removed, the common entities decoded.
- * Never rendered - it is the text a mail client without HTML shows.
+ * scripts and styles dropped, block ends as line breaks, every entity decoded. Read from an INERT
+ * document (`DOMParser`: nothing in it runs or loads) by its `textContent`, never by stripping tags
+ * with patterns - a pattern leaves a nested `<scr<script>ipt>` behind, a parser does not. The result
+ * is text, never rendered as HTML.
  */
 export function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)\s*>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (whole, entity: string) => {
-      if (entity[0] === '#') {
-        const code =
-          entity[1].toLowerCase() === 'x' ? parseInt(entity.slice(2), 16) : Number(entity.slice(1));
-        return Number.isFinite(code) && code > 0 && code <= 0x10ffff
-          ? String.fromCodePoint(code)
-          : whole;
-      }
-      return ENTITIES[entity.toLowerCase()] ?? whole;
-    })
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  for (const el of doc.querySelectorAll(NOT_TEXT)) el.remove();
+  for (const br of doc.querySelectorAll('br')) br.replaceWith('\n');
+  for (const el of doc.querySelectorAll(LINE_ENDS)) el.append('\n');
+  // A non-breaking space is a plain one in a text mail.
+  return (doc.body?.textContent ?? '')
+    .replace(/ /g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

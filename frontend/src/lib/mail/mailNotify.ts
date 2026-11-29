@@ -88,7 +88,7 @@ export async function askMailNotificationPermission(): Promise<boolean> {
 export const MAX_SINGLE_NOTICES = 5;
 
 /** The summary notice of `count` new mails: it opens the inbox. */
-export function mailSummaryNotice(count: number): MailNotice {
+function mailSummaryNotice(count: number): MailNotice {
   return {
     itemId: 0,
     title: m.mail_notif_summary_title({ count }),

@@ -20,7 +20,7 @@ import { MailAlertServerError, type MailAlertOutcome } from './mailAlert';
 export type AlertLeaveCause = 'password_refused' | 'account_closed' | 'mail_off';
 
 /** The facts one sync depends on. */
-export interface AlertSyncInput {
+interface AlertSyncInput {
   userId: string;
   /** The mailbox is open, so its rules can be read and written. */
   ready: boolean;

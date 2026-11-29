@@ -75,7 +75,7 @@ export const WAIT_TIMEOUT_SECONDS = 60;
 /** How many inbox messages one read of the delta asks for (the next page only if the proof is not met). */
 export const DELTA_PAGE_SIZE = 50;
 
-/** Zimbra's fixed id of the inbox. */
+/** Zimbra's fixed id of the inbox; the iOS extension's copy is held equal to it by `mailPushSecret.test.ts`. */
 export const INBOX_FOLDER_ID = '2';
 
 /** A new unread inbox message: what a notification is made of. */

@@ -129,7 +129,7 @@ export interface UploadedAttachment {
 }
 
 /** An existing part of a message, carried into a forward or a draft without downloading it. */
-export interface ForwardedPart {
+interface ForwardedPart {
   messageId: string;
   part: string;
 }

@@ -79,7 +79,7 @@ export function webCursorStore(store: Storage = localStorage): MailCursorStore {
 }
 
 /** The apps' store: one file per account in the app's data directory (`mail_watch.rs`). */
-export const nativeCursorStore: MailCursorStore = {
+const nativeCursorStore: MailCursorStore = {
   async read(userId) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');

@@ -264,7 +264,7 @@ export class MailAlertServerError extends Error {
 }
 
 /** The account's rule list changed between this device's read and its write: the sync starts over. */
-export class MailAlertRulesChangedError extends Error {
+class MailAlertRulesChangedError extends Error {
   constructor() {
     super('the filter rules changed during the sync');
   }

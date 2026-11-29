@@ -35,6 +35,28 @@ describe('followMailSwitch', () => {
     expect(currentMailClient()).toBeNull();
   });
 
+  it('the switch turned off while eligibility is read: the mailbox is NOT opened (review of #4211, P2-1)', async () => {
+    let answer!: () => void;
+    const warmUp = vi.fn(async () => {});
+    const end = vi.fn(async () => {});
+    const client = {
+      userId: 'user-2',
+      end,
+      warmUp,
+      readEligibility: vi.fn(() => new Promise<void>((resolve) => (answer = resolve))),
+      store: { eligibility: 'eligible' },
+      session: { state: { kind: 'signed_out' } },
+    } as unknown as MailClient;
+    followMailSwitch('user-2', true, () => client);
+    followMailSwitch('user-2', false, () => client);
+    await vi.waitFor(() => expect(end).toHaveBeenCalled());
+    answer();
+    // Let the opening's continuation run: it must stop at the ended client, signing nothing in.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(warmUp).not.toHaveBeenCalled();
+    expect(currentMailClient()).toBeNull();
+  });
+
   it('off with no client built does nothing; on with nobody signed in builds nothing', () => {
     const build = vi.fn();
     followMailSwitch('user-1', false, build);
