@@ -429,7 +429,6 @@ and an HS256 token signed with that secret.
 - **Before the relay goes on**: RENATER's per-IP limits and the egress exemption (an owner action),
   D2 on the migration target, and the register line in the pull request that flips it on dev
   ([precondition](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md)).
-- The macOS runner's Homebrew LLVM path for the ring build is written but has not run in CI yet.
 
 ## As built - lot 2
 
@@ -511,6 +510,11 @@ client and a `MailContext` - the Canari account id, a getter for the session's d
 - every device key change re-seals it beside the stores (`moveRememberedMailPassword` in
   `pinChange.ts`, at both call sites of `moveDeviceRecoveryCode`), idempotently, and NEVER fatally:
   a password that could not move costs one password prompt, not a half-moved key change;
+- EVERY Canari sign-out forgets it, the mail session or none (`clearAuthUnderway` in
+  `stores/auth.ts`, through lot 3's `endMailOnSignOut`, which forgets the leaving account's entry
+  before its first await; lead, 2026-11-29, reversible): a
+  signed-out device holds no sealed password at all, so the offline guess below is open only while
+  the account is signed in on that device. Held by `auth.mailPassword.test.ts`;
 - the account deletion sweeps it (`exactKeys` in `accountLocalKeys.ts`).
 - **a device the SERVER signs out forgets it at once** (lot 5, 2026-11-28): a revocation by the
   owner, an ended session (logout, "sign out everywhere else", a replay, a restore elsewhere) and the
@@ -542,13 +546,12 @@ the copy yet**: the server push that will (`{type:'mail-forget'}`, mail lot 5, c
 `NativeMailWatcher.forget` from the FCM service) is not landed, so until it is, **the copy outlives a
 remote revocation until the app is next opened** on that phone (its first fact read false erases it).
 
-**Offered everywhere, with no warning (owner, 2026-11-27, the review's I2).** The exposure: on the
-web and the desktop the device key is derived from the PIN, so a stolen `localStorage` lets the
-sealed password be guessed OFFLINE against the PIN; on a phone the key is the hardware keystore's.
-The owner keeps "remember the password" on phones, web and desktop alike, with no warning: the ENT
-sign-in itself requires a second factor, and this is no worse than a browser remembering the
-password or keeping a session cookie. Measured on Partage: `AuthRequest` accepts the password ALONE,
-no second factor - so on the web and the desktop the mailbox itself is protected by the PIN only.
+**Offered everywhere, with no warning (owner, 2026-11-27, confirmed 2026-11-28, the review's I2).**
+The exposure - a weak PIN leaves the sealed password open to an OFFLINE guess on the web and the
+desktop, while the account is signed in there - is stated ONCE, as a fact of the design, in
+[mail-client D6](mail-client.md#d6---the-remembered-password-owner-2026-11-28). Measured on Partage:
+`AuthRequest` accepts the password ALONE, no second factor - so on the web and the desktop the
+mailbox itself is protected by the PIN only.
 
 #### D7 - the typed errors
 
