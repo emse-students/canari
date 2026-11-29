@@ -18,7 +18,8 @@ vi.mock('$lib/media', () => ({
   MediaService: class {
     encryptAndUpload = encryptAndUpload;
   },
-  compressImage: vi.fn(),
+  compressImage: vi.fn(async (file: File) => ({ file, width: 1, height: 1 })),
+  looksLikeImage: async (f: File) => f.type.startsWith('image/'),
   readImageDimensions: vi.fn(async () => ({ width: 1, height: 1 })),
   IMAGE_COMPRESS_PRESETS: { comment: { maxWidth: 1, maxHeight: 1, quality: 1 } },
 }));

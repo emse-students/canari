@@ -46,7 +46,12 @@ function file(name: string, type: string): File {
   return new File([new Uint8Array([1, 2, 3])], name, { type });
 }
 
-function mountWith(files: File[]): void {
+function mountWith(
+  files: File[],
+  withSource = false,
+  photoHd = false,
+  onTogglePhotoHd?: (hd: boolean) => void
+): void {
   withObjectUrls();
   const target = document.createElement('div');
   document.body.appendChild(target);
@@ -56,7 +61,9 @@ function mountWith(files: File[]): void {
       messageText: '',
       onMessageChange: () => {},
       onSend: () => {},
-      pendingFiles: files.map((f) => ({ file: f })),
+      pendingFiles: files.map((f) => ({ file: f, ...(withSource ? { source: f } : {}) })),
+      photoHd,
+      onTogglePhotoHd,
       onRemovePendingFile: () => {},
     },
   });
@@ -129,5 +136,31 @@ describe('the composer plays a recording rather than naming it', () => {
 
     expect(row?.classList.contains('pt-2')).toBe(true);
     expect(row?.classList.contains('pr-2')).toBe(true);
+  });
+});
+
+describe('the HD switch of the staged photos (owner, 2026-11-29)', () => {
+  const toggle = () => document.querySelector<HTMLButtonElement>('[data-testid="photo-hd-toggle"]');
+
+  it('is offered only when a staged photo kept its source, and is off by default', () => {
+    mountWith([file('a.jpg', 'image/jpeg')], true, false, () => {});
+
+    expect(toggle()).not.toBeNull();
+    expect(toggle()?.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('is not offered for a photo that cannot grow, nor for a plain file', () => {
+    mountWith([file('a.jpg', 'image/jpeg')], false, false, () => {});
+
+    expect(toggle()).toBeNull();
+  });
+
+  it('asks for the opposite state when tapped', () => {
+    const asked: boolean[] = [];
+    mountWith([file('a.jpg', 'image/jpeg')], true, true, (hd) => asked.push(hd));
+
+    expect(toggle()?.getAttribute('aria-checked')).toBe('true');
+    toggle()?.click();
+    expect(asked).toEqual([false]);
   });
 });
