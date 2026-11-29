@@ -18,6 +18,9 @@ import type { ChatSessionCallbacks, SessionContext } from './sessionTypes';
  */
 
 vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => true }));
+// A Tauri shell publishes its platform (tauri-plugin-os); this one is a desktop, so the mail watch's
+// native state goes through Rust's `mail_watch_forget` like the other steps.
+vi.mock('@tauri-apps/plugin-os', () => ({ platform: () => 'linux' }));
 vi.mock('$lib/utils/openExternal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/openExternal')>()),
   isTauriRuntime: () => true,

@@ -1,5 +1,6 @@
 import { forgetAndroidMailWatch } from '$lib/mobile/androidMailWatch';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 import { Log } from '$lib/utils/Log';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { normalizeMailAddress } from './eligibility';
@@ -107,8 +108,17 @@ export function platformCursorStore(): MailCursorStore {
  */
 export async function forgetNativeMailWatch(userId: string): Promise<void> {
   if (!isTauriRuntime()) return;
-  // The native run stops with the copy (Android): a file erased under it is not enough.
-  forgetAndroidMailWatch(userId);
+  if (isAndroidTauriRuntime()) {
+    // ONE ordered op (review of #4213, P3-2): the copy erased, the native runs stopped and joined,
+    // THEN the cursor - so a run cannot write it back, and no second, unordered deleter races an arm.
+    if (!forgetAndroidMailWatch(userId, true)) {
+      Log.w(
+        'MAIL-WATCH',
+        'ERROR: no window.canariMail - the native mail watch state was not erased'
+      );
+    }
+    return;
+  }
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('mail_watch_forget', { userId });
@@ -126,14 +136,31 @@ export async function forgetNativeMailWatch(userId: string): Promise<void> {
  */
 export async function eraseNativeMailPassword(userId: string): Promise<void> {
   if (!isTauriRuntime()) return;
-  // The native run stops with the copy (Android): a file erased under it is not enough.
-  forgetAndroidMailWatch(userId);
+  if (isAndroidTauriRuntime()) {
+    // The Kotlin forget alone, ordered with the arms on its one executor (review of #4213, P3-2).
+    if (!forgetAndroidMailWatch(userId)) {
+      Log.w('MAIL-WATCH', 'ERROR: no window.canariMail - the native password copy was not erased');
+    }
+    return;
+  }
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('mail_watch_vault_erase', { userId });
     Log.d('MAIL-WATCH', 'the native password copy is erased (if there was one)');
   } catch (err) {
     Log.w('MAIL-WATCH', `ERROR: the native password copy was not erased (${String(err)})`);
+  }
+}
+
+/**
+ * Forgets EVERY native copy on this device, whichever account sealed it (Android; a no-op elsewhere,
+ * where no copy exists): the server turned the mail off, or a Canari sign-out that does not know the
+ * leaving account. Never throws.
+ */
+export function forgetEveryNativeMailCopy(): void {
+  if (!isAndroidTauriRuntime()) return;
+  if (!forgetAndroidMailWatch(null)) {
+    Log.w('MAIL-WATCH', 'ERROR: no window.canariMail - the native copies were not forgotten');
   }
 }
 

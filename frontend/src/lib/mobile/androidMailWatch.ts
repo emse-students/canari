@@ -156,12 +156,18 @@ export function armAndroidMailWatch(
 }
 
 /**
- * Forgets the native watcher's sealed copy: erased AND every native run stopped and joined, in ONE
- * native op ordered after any `arm` sent before it. ALWAYS sent when there is a bridge - the page
- * cannot know whether a native run is going (review B1 of #4213).
+ * Forgets the native watcher's sealed copy - `userId`'s, or every copy with `null` - erased AND every
+ * native run it concerns stopped and joined, then (`alsoCursor`) the account's cursor, in ONE native
+ * op ordered after any `arm` sent before it. ALWAYS sent when there is a bridge - the page cannot know
+ * whether a native run is going (review B1 of #4213). `false` with no bridge.
  */
-export function forgetAndroidMailWatch(userId: string): void {
-  if (send('forget', { userId })) Log.i('MAIL-WATCH', 'the native watcher is told to forget');
+export function forgetAndroidMailWatch(userId: string | null, alsoCursor = false): boolean {
+  if (!send('forget', { userId: userId ?? '', alsoCursor })) return false;
+  Log.i(
+    'MAIL-WATCH',
+    `the native watcher is told to forget${alsoCursor ? ', the cursor too' : ''}`
+  );
+  return true;
 }
 
 /** The page's watcher stopped: the native side may let a push check read the delta again. */

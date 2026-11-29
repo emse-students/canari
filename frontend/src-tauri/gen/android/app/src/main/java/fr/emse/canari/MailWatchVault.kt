@@ -222,6 +222,18 @@ object MailWatchVault {
         Log.i(TAG, "erase done: ${files.size} files, cursor too: $alsoCursor") // log-safe: a count and a boolean
     }.also { if (!it) Log.i(TAG, "erase skipped: a newer copy was written since it was opened") }
 
+    /**
+     * Erases [userId]'s cursor (and a write in flight). Called by [NativeMailWatcher.forget] once the
+     * runs are joined, so nothing writes it back. Idempotent; a failure is logged.
+     */
+    fun eraseCursor(context: Context, userId: String) {
+        val c = cursorFile(context, userId)
+        for (f in listOf(File(c.parentFile, "${c.name}.tmp"), c)) {
+            if (f.exists() && !f.delete()) Log.e(TAG, "a cursor file was NOT erased")
+        }
+        Log.i(TAG, "the account's cursor is erased")
+    }
+
     /** Crypto-shred: the key goes, so a copy missed anywhere can never be opened. */
     private fun deleteKey() {
         try {

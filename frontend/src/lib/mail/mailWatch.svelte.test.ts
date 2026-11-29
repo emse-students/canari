@@ -39,6 +39,7 @@ import {
   eraseCursorOnceStopped,
   mailTabOnScreen,
   nativeWatchWanted,
+  pageFactsSettled,
   pauseUntilRetry,
   watcherShouldRun,
 } from './mailWatch.svelte';
@@ -352,5 +353,22 @@ describe('CursorEraseOrder (review P3-8: off then on at once)', () => {
     const next = vi.fn();
     order.startAfter('u1', new AbortController().signal, next);
     expect(next).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('pageFactsSettled (review of #4213, P3-5: a reload costs no native sign-in)', () => {
+  it('waits while a run may still come: the server unread, no client yet, a mailbox resuming', () => {
+    expect(pageFactsSettled(facts({ mailKnown: false }))).toBe(false);
+    expect(pageFactsSettled(facts({ client: null }))).toBe(false);
+    expect(pageFactsSettled(facts({ state: 'signed_out' }))).toBe(false);
+  });
+
+  it('settles once no run can come: the mail off, no account, the switch off, a read mailbox', () => {
+    expect(pageFactsSettled(facts({ mailOn: false, client: null }))).toBe(true);
+    expect(pageFactsSettled(facts({ signedIn: false, client: null }))).toBe(true);
+    expect(pageFactsSettled(facts({ wanted: false }))).toBe(true);
+    expect(pageFactsSettled(facts({ eligible: false }))).toBe(true);
+    expect(pageFactsSettled(facts({ state: 'needs_password' }))).toBe(true);
+    expect(pageFactsSettled(facts({ state: 'ready' }))).toBe(true);
   });
 });

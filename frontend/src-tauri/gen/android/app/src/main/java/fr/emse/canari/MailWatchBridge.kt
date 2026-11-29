@@ -267,7 +267,11 @@ object MailWatchBridge {
                 // lot 4b behaviour (the switch alone was the persistent watch).
                 o.optBoolean("persistent", true),
             )
-            MailBridgeOp.FORGET -> NativeMailWatcher.forget(context, o.optString("userId", "").ifBlank { null })
+            MailBridgeOp.FORGET -> NativeMailWatcher.forget(
+                context,
+                o.optString("userId", "").ifBlank { null },
+                alsoCursor = o.optBoolean("alsoCursor", false),
+            )
             MailBridgeOp.RELEASE -> MailWatchVault.ops.execute { NativeMailWatcher.pageReleased() }
             null -> Log.e(TAG, "message refused: an unknown op")
         }

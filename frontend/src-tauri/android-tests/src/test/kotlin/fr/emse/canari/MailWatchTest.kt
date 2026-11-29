@@ -164,17 +164,17 @@ class MailWatchTest {
         assertTrue(!mailBridgeMessageAccepted(true, "null", app))
         assertTrue(!mailBridgeMessageAccepted(true, null, app))
         // No wildcard any more (review minor 8): `*` is a string like any other.
-        assertTrue(!mailBridgeMessageAccepted(true, "http://10.0.0.2:5173", setOf("*")))
+        assertTrue(!mailBridgeMessageAccepted(true, "http://198.51.100.2:5173", setOf("*")))
     }
 
     @Test
     fun `the bridge listens to the app's origin, and to the dev server's in debug only`() {
-        assertEquals(setOf("http://tauri.localhost"), mailBridgeOrigins(debug = false, devHost = "192.168.1.20"))
+        assertEquals(setOf("http://tauri.localhost"), mailBridgeOrigins(debug = false, devHost = "198.51.100.20"))
         assertEquals(
             setOf("http://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"),
             mailBridgeOrigins(debug = true, devHost = ""),
         )
-        assertTrue("http://192.168.1.20:1420" in mailBridgeOrigins(debug = true, devHost = "192.168.1.20"))
+        assertTrue("http://198.51.100.20:1420" in mailBridgeOrigins(debug = true, devHost = "198.51.100.20"))
         // A host that would smuggle a path or a port is not added.
         assertEquals(3, mailBridgeOrigins(debug = true, devHost = "evil.example/x").size)
         assertEquals(3, mailBridgeOrigins(debug = true, devHost = "a:1").size)

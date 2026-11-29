@@ -130,12 +130,12 @@ fn remove_all(files: &[std::path::PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
-/// THE ONE ERASURE of the native sealed password of `user_id` (lot 4b): its ciphertext, a write
-/// in flight, and the persistent-watch choice armed with it (`persistent_<id>.on`). Every forget path reaches it - a mail sign-out, an unticked "remember", a refused
-/// password, the Canari sign-out (all through `forgetMailPassword`), and through [`forget`] the
-/// switch turned off, D8 and the account deletion. The Keystore key is not the account's (it wraps
-/// the next copy), so the ciphertext is the whole of what is erased. A native run going is stopped
-/// by the bridge's `forget`, which every one of these paths also sends. Idempotent.
+/// The erasure of the native sealed password of `user_id` (lot 4b) OFF ANDROID: its ciphertext, a
+/// write in flight, and the persistent-watch choice armed with it (`persistent_<id>.on`). ON ANDROID
+/// THE PAGE NEVER CALLS IT: the bridge's ordered `forget` (`NativeMailWatcher.forget`) is the only
+/// deleter there, so no unordered delete races an arm or a run still writing (review of #4213, P3-2).
+/// The Keystore key is not the account's (it wraps the next copy), so the ciphertext is the whole of
+/// what is erased. Idempotent.
 pub(crate) fn erase_vault(dir: &Path, user_id: &str) -> Result<(), String> {
     let path = vault_path(dir, user_id)?;
     let persistent = dir

@@ -240,9 +240,12 @@ object NativeMailWatcher {
      * a NATIVE watch leaves). Its order against the arms is fixed on ARRIVAL: an arm sent before it
      * seals nothing, one sent after it seals. Called by the bridge's `forget` (every forget path of the
      * page) and - mail lot 5 - by the FCM service on a `mail-forget` data push (device revoked, account
-     * deleted, signed out everywhere). Returns at once; the work runs on [MailWatchVault.ops].
+     * deleted, signed out everywhere). [alsoCursor] (the switch off, D8, the account's wipe): the
+     * account's cursor goes too, AFTER the runs are joined, so no run writes it back (review of #4213,
+     * P3-2) - on Android this op is the ONLY deleter of the copy and the cursor. Returns at once; the
+     * work runs on [MailWatchVault.ops].
      */
-    fun forget(context: Context, userId: String? = null) {
+    fun forget(context: Context, userId: String? = null, alsoCursor: Boolean = false) {
         val app = context.applicationContext
         MailWatchVault.order.forgetSent()
         MailWatchVault.ops.execute {
@@ -258,6 +261,8 @@ object NativeMailWatcher {
             stopCheck?.stop(forget = true)
             stopWatch?.thread?.join()
             if (stopCheck != null) checkLock.withLock { }
+            // Every run that could write this account's cursor is joined: it goes now, for good.
+            if (alsoCursor && userId != null) MailWatchVault.eraseCursor(app, userId)
             if (watch != null && stopWatch == null) {
                 Log.i(TAG, "forget: the native run watches another account - left running")
                 return@execute

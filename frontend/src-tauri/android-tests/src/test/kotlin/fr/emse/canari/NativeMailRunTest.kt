@@ -143,6 +143,15 @@ class NativeMailRunTest {
     }
 
     @Test
+    fun `a password change required at sign-in is a refusal - the copy goes and the run ends`() {
+        // Review of #4213, P3-4: never a retry - the sealed password cannot sign in until changed.
+        val fake = Fake()
+        fake.auth = { fault("account.CHANGE_PASSWORD") }
+        assertEquals(NativeRunEnd.REFUSED, NativeMailRun(fake).watch())
+        assertEquals(listOf(NativeEraseReason.REFUSED), fake.erased)
+    }
+
+    @Test
     fun `a closed account at sign-in erases the copy and the cursor, as the page's D8`() {
         // Review I1.
         val fake = Fake()
