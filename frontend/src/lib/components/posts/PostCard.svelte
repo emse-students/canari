@@ -597,7 +597,16 @@
   }
 
   /** Which republication dialog is open (D38, and D38b's request to an author), or `null`. */
-  let republishMode = $state<'republish' | 'propose' | 'request' | null>(null);
+  let republishMode = $state<'republish' | 'propose' | 'request' | 'own' | null>(null);
+
+  /**
+   * The reader wrote this personal post: "Demander a republier" becomes "Republier en tant que..."
+   * (D38b amended, 2026-11-29) - the same served gate and route, which republishes at once for its
+   * author. A label, never a gate: the server alone says whether the entry shows.
+   */
+  const ownPersonalPost = $derived(
+    !!currentUserId && !localPost.associationId && localPost.authorId === currentUserId
+  );
 
   /**
    * Re-reads the post after a republication changed it. The "Republie par" line and the three
@@ -798,7 +807,8 @@
               !replay &&
               !scheduled}
             pendingRequests={waitingRequests}
-            onRequestRepublication={() => (republishMode = 'request')}
+            ownPost={ownPersonalPost}
+            onRequestRepublication={() => (republishMode = ownPersonalPost ? 'own' : 'request')}
             onWithdrawRequest={withdrawRequest}
             canRepost={localPost.canRepost === true && !replay && !scheduled}
             repostedByMe={localPost.repostedByMe === true}

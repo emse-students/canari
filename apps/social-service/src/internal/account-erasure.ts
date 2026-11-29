@@ -164,6 +164,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
 
   // -- Rows that belong to other people too, or are accounting records: anonymised -------------
   'purchase_records.userId': { action: 'anonymise' },
+  // A merged Alumni duplicate's OWED rows are re-pointed to its successor first, in the same
+  // transaction (`MOVE_OWED_CERCLE_DELIVERIES_SQL`, D52); what remains is anonymised.
   'webhook_deliveries.userId': { action: 'anonymise' },
   // A boutique checkout attempt (migration 101) is the record of a request issued for money: it
   // stays, per row, like a partnership code - `product_checkouts_one_open` is a partial UNIQUE
@@ -1459,6 +1461,36 @@ export function jsonStringLikePattern(userId: string): string {
 }
 
 /** The two things the erasure asks of its database: a write's row count, and a read's rows. */
+/**
+ * The query parameter core-service's erasure queue carries a successor in (core's
+ * `ERASURE_SUCCESSOR_PARAM`): the account an Alumni duplicate was merged into (D52).
+ */
+export const ERASURE_SUCCESSOR_PARAM = 'successor';
+
+/**
+ * The successor an erasure call names: null when it names none, the id when it names another live
+ * account, and undefined when it is malformed (an empty or oversized string, an array, the erased
+ * account itself, or an erased id) - which the route refuses, never guesses.
+ */
+export function erasureSuccessor(userId: string, value: unknown): string | null | undefined {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || value.length === 0 || value.length > 255) return undefined;
+  if (value === userId || isErasedAccount(value)) return undefined;
+  return value;
+}
+
+/**
+ * THE ALUMNI MERGE'S HALF OF THE CERCLE DELIVERIES (D52): every top-up still OWED to Le Cercle
+ * (`pending`, `parked`, `failed` - anything not `delivered`) under the erased duplicate (`$1`) is
+ * re-pointed to the account it was merged into (`$2`), so the next attempt names the person who
+ * paid. Only the recipient changes: status, schedule and counters are the row's own, so an exhausted
+ * failure (one a human may have settled by hand at Le Cercle) is not re-armed. A `delivered` row
+ * records a credit that landed on the duplicate's Le Cercle balance (moved by Le Cercle's own
+ * transfer): it stays, and the anonymisation below takes it. Idempotent: a replay finds nothing owed.
+ */
+export const MOVE_OWED_CERCLE_DELIVERIES_SQL = `UPDATE webhook_deliveries SET "userId" = $2
+  WHERE "userId" = $1 AND status <> 'delivered'`;
+
 export interface ErasureDb {
   write(sql: string, params: unknown[]): Promise<number>;
   read<T>(sql: string, params: unknown[]): Promise<T[]>;
@@ -1521,7 +1553,11 @@ export async function runErasureStatements(
  * statements, then the scrub of other people's posts. Idempotent. The ONE implementation, run by
  * the internal route and by the integration spec against a real database.
  */
-export async function eraseSocialRows(db: ErasureDb, userId: string): Promise<SocialErasureResult> {
+export async function eraseSocialRows(
+  db: ErasureDb,
+  userId: string,
+  successor: string | null = null
+): Promise<SocialErasureResult> {
   // Before anything else: the associations, in the order an association delete takes them.
   const locked = await db.read<{ id: string }>(ERASURE_ASSOCIATION_LOCK_SQL, [userId]);
   const livesLocked = await db.read<{ id: string }>(ERASURE_LIVES_LOCK_SQL, [userId]);
@@ -1535,7 +1571,14 @@ export async function eraseSocialRows(db: ErasureDb, userId: string): Promise<So
     [userId]
   );
 
+  // An Alumni duplicate's owed Le Cercle top-ups follow the account it was merged into (D52), in
+  // THIS transaction and BEFORE the statement that anonymises `webhook_deliveries`: whatever was
+  // created before the erasure follows the target, and nothing is ever owed to '[deleted]' by it.
+  const movedDeliveries = successor
+    ? await db.write(MOVE_OWED_CERCLE_DELIVERIES_SQL, [userId, successor])
+    : 0;
   const counts = await runErasureStatements(db, ERASURE_ROW_STATEMENTS, userId);
+  if (successor) counts.webhook_deliveries_moved = movedDeliveries;
   // In the log line's `rows=`: how many associations the erasure held while it ran.
   if (locked.length > 0) counts.associations_locked = locked.length;
   if (livesLocked.length > 0) counts.lives_locked = livesLocked.length;

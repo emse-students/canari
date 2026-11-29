@@ -342,6 +342,8 @@ interface PostCapabilities {
    * "Demander a republier" (D38b): a personal, non-anonymous post by somebody else,
    * seen without a grant, no block either way with its author, and at least one association of the
    * reader's (`POST_AS_ASSO` held, of the kind that may ask) neither carrying it nor having asked.
+   * On the reader's OWN such post (D38b amended, 2026-11-29) it is "Republier en tant que...": the
+   * same route republishes at once, so only an association already carrying it is left out.
    */
   canRequestRepublication: boolean;
   /**
@@ -824,9 +826,10 @@ export class PostsService {
    * a page with no personal post.
    *
    * The requestable set is `PersonalRepublicationsService.resolveRecipient`'s refusals as ONE
-   * predicate - not withheld, personal, not anonymous, not the reader's, seen without a grant and
-   * without the administrator's by-id reach, no block either way - so the menu entry is offered
-   * exactly when the request would be accepted (the caps aside, which only a write can count).
+   * predicate - not withheld, personal, not anonymous, seen without a grant and without the
+   * administrator's by-id reach, no block either way - so the menu entry is offered exactly when the
+   * request would be accepted (the caps aside, which only a write can count). The reader's OWN post
+   * is in it since 2026-11-29: the author asking republishes at once (D38b amended).
    */
   private async personalRequestContext(
     personalIds: string[],
@@ -848,7 +851,7 @@ export class PostsService {
       this.postRepo.manager.query(
         `SELECT posts.id AS "requestableId" FROM posts
           WHERE posts.id = ANY($1::uuid[]) AND posts."associationId" IS NULL
-            AND NOT COALESCE(posts.anonymous, false) AND posts."authorId" <> $2
+            AND NOT COALESCE(posts.anonymous, false)
             AND NOT posts."hiddenByModeration"
             AND (posts."scheduledAt" IS NULL OR posts."scheduledAt" <= now())
             AND (posts."expiresAt" IS NULL OR posts."expiresAt" > now())
@@ -1039,13 +1042,19 @@ export class PostsService {
 
   /** `canRequestRepublication`: see `PostCapabilities` (D38b). */
   private viewerMayRequestRepublication(
-    post: { id?: string; republishedBy?: Republisher[] },
+    post: { id?: string; authorId?: string | null; republishedBy?: Republisher[] },
     viewer: PostViewerContext
   ): boolean {
     if (!viewer.viewerId || !post.id || !viewer.requestablePersonalIds.has(post.id)) return false;
+    // The author's own act settles a request still waiting on them and overrides their own earlier
+    // refusal (`ProposalsService.proposeToUser`): only a carrier is taken.
+    const own = post.authorId === viewer.viewerId;
+    // A muted author's own request is refused (`authorMuted`): offered only when it would be taken.
+    if (own && viewer.muted) return false;
+    const asked = own ? [] : (viewer.personalRequests.get(post.id) ?? []);
     const taken = new Set([
       ...(post.republishedBy ?? []).map((r) => r.id),
-      ...(viewer.personalRequests.get(post.id) ?? []).map((r) => r.associationId),
+      ...asked.map((r) => r.associationId),
     ]);
     return [...viewer.personalRepublishAsIds].some((id) => !taken.has(id));
   }

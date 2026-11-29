@@ -142,13 +142,24 @@ export function personalRequestCandidates(
   mine: readonly Association[],
   post: PostEntity
 ): Association[] {
-  const keep = notAlreadyCarrying(post);
   const asked = new Set((post.republicationRequests ?? []).map((r) => r.associationId));
+  return ownRepublishCandidates(mine, post).filter((a) => !asked.has(a.id));
+}
+
+/**
+ * The associations the AUTHOR of a personal post may republish it AS, at once (D38b amended,
+ * 2026-11-29): the same choices as a request, minus nothing asked - the author's own act settles a
+ * request still waiting on them and overrides their own earlier refusal, so only a carrier is out.
+ */
+export function ownRepublishCandidates(
+  mine: readonly Association[],
+  post: PostEntity
+): Association[] {
+  const keep = notAlreadyCarrying(post);
   return mine.filter(
     (a) =>
       speaksAs(a, PERSONAL_REQUESTING_KINDS) &&
       keep(a) &&
-      !asked.has(a.id) &&
       ((a.permissions ?? 0) & AssociationPermissionFlag.POST_AS_ASSO) !== 0
   );
 }

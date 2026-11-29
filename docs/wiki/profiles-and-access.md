@@ -1179,6 +1179,35 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   account, and the site logs that it dropped one. Canari's own duplicate account stays as D48 says:
   erased (its holdings named at the confirmation), not transferred - confirmed by the owner on
   2026-11-26 ([decisions](decisions/owner-decisions-of-2026-11-26-alumni.md), item 8).
+  **One thing of Canari's DOES follow the target: a Le Cercle top-up still owed** (found
+  2026-11-29, built for `1.8.4`). A top-up the duplicate paid that is not yet `delivered`
+  (`pending`, `parked`, `failed`) is re-pointed from the duplicate's Canari id to the TARGET'S
+  SUBJECT - the `sub` Le Cercle knows it by, whether or not the target ever signed in to Canari (a
+  target with a Canari account whose id is not that subject is said at error; the subject is kept).
+  **Where:** inside social-service's erasure of the duplicate, in the SAME transaction and just before
+  the statement that anonymises `webhook_deliveries.userId`. `AlumniMergeService.complete` names the
+  target as the erasure's successor (`account_erasure_jobs.successorId`, migration 034,
+  [account-erasure](account-erasure.md#the-mechanism)), so every owed row created before the erasure
+  transaction follows the target, including a checkout settled after the merge closed. The subject is
+  the row's captured one, else the push's, else read from MiConnect at that moment; one unknown even
+  there throws, erasing nothing and leaving the row open. The successor is written only while the
+  target is live (a share lock on the merge row), and the target's own erasure clears it, matched on
+  its Canari id and on the subject its merges captured - so even a target whose id is not its subject
+  (the invariant `successorOf` accuses at error) is cleared. Social echoes the successor it applied,
+  and core fails the job, permanent and at error, when it reads none back. A replay
+  moves nothing. Only the recipient changes (status and schedule are the row's own, an exhausted
+  failure is not re-armed); a `delivered` row is anonymised as before. Without it the sweep sent the
+  top-up for `[deleted]`, an id no Le Cercle sign-in ever claims: the member paid and no balance showed it.
+  **The window that remains - an OPEN item, not proven safe.** A send attempt that read the row
+  BEFORE the move sends the duplicate's id once (its status write never touches `userId`), so the
+  row then names the target while that send named the duplicate. If Le Cercle CREDITED it, the
+  balance is the duplicate's Le Cercle account's, and whether it reaches the target depends on Le
+  Cercle's D53 transfer and its order against that credit, which this side does not prove. If Le
+  Cercle PARKED it under the duplicate's id, Canari's next re-send names the target, but Le Cercle
+  answers a known payment intent first, so whether the park moves to the target is again Le
+  Cercle's to show. Recorded in [the 1.8.5 entry](backlog.d/erasure-strands-owed-cercle-top-ups.md);
+  this pull request does not close it. Also not covered there: a duplicate's erasure call in flight
+  when the target's own erasure commits, and a restore replay, which re-erases without the successor.
 - **D53 - How each site transfers** (the allowlist is these tables and nothing else; every other
   table is untouched, a test per site enumerates the schema and fails on a table that names a user
   and is in neither list):
@@ -1445,7 +1474,7 @@ box no longer defines anything.
 | --- | --- | --- |
 | Association post | author; members; readers its association's audience reaches (or a republishing one's), passing the filters | built (filters not built) |
 | Personal post | author and people sharing a space; the readers of an association, a list or an institution its author let carry it (D38b, every kind since 2026-11-02: [amended](#d38b-amended---every-kind-may-ask-and-an-institutions-request-shows-its-audience-owner-2026-11-02)); the author's ACCEPTED followers whatever their space, never for an anonymous post, in Suivis and not in Tout ([WP-F5](#wp-f5---accepted-followers-read-across-spaces-as-built-2026-10-31)); an institution only with the author's consent; an admin only by id; a member's repost with the author's consent reaches the reposter's accepted followers the same way, never for the post of a members-only entity (WP-F6, built in #2859, released in `v1.6.0`; lists admitted 2026-11-02, [as built](#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)) | built |
-| Republication (D38) | associations, lists (2026-10-31) and institutions, by proposal accepted by the other's admins; a personal post only with its AUTHOR's consent, asked by any of the three kinds (D38b, amended 2026-11-02); card shows "republished by X, Y"; notifies only those who newly see it | built ([as built](#d38-republication-as-built-2026-10-04), [D38b](#d38b---a-personal-post-republished-with-its-authors-consent-decided-2026-10-19-as-built)) |
+| Republication (D38) | associations, lists (2026-10-31) and institutions, by proposal accepted by the other's admins; a personal post only with its AUTHOR's consent, asked by any of the three kinds (D38b, amended 2026-11-02), or made at once by its author as an association they speak for ([2026-11-29](#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)); card shows "republished by X, Y"; notifies only those who newly see it | built ([as built](#d38-republication-as-built-2026-10-04), [D38b](#d38b---a-personal-post-republished-with-its-authors-consent-decided-2026-10-19-as-built)) |
 | Event (D39) | union of the audiences of the organiser and of each ACCEPTED co-organiser | built ([as built](#d39-co-organisation-as-built-2026-10-05)) |
 | Agenda signed in | as events above | built |
 | Agenda subscription / `.ics` (D40) | **its HOLDER: the link names a row bound to their account and serves exactly their signed-in agenda for the selection, re-read at every poll; revocable; ends with the account** (owner, 2026-11-14). A legacy `sig` link serves a (campus, formation) pair as before and any other shape an EMPTY calendar, until its removal | built ([re-decided](#d40-re-decided-2026-11-14---the-link-is-its-holders); history: [as built](#d40---the-anonymous-agenda-per-selection-as-built-2026-10-05), [amended](#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06)) |
@@ -1703,7 +1732,8 @@ Deleting the post removes everything, as for D38.
 
 **Routes:**
 
-- `POST /api/posts/:id/republication-requests {associationId}` - ask the author.
+- `POST /api/posts/:id/republication-requests {associationId}` - ask the author; asked BY the
+  author, it republishes at once (`{ status: 'applied' }`, [amended 2026-11-29](#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)).
 - `GET /api/posts/me/republication-requests` - the author's inbox.
 - `POST /api/associations/proposals/:id/accept|refuse|withdraw` - the generic routes. The
   recipient alone decides: no administrator stands in.
@@ -1718,7 +1748,9 @@ integration case:**
    id: 404. The refusal confirms nothing about the post.
 3. An association post: 400. D38's routes apply to it.
 4. An anonymous post: 400. An association carrying it would tie it back to its author.
-5. The proposer's own post: 400.
+5. ~~The proposer's own post: 400.~~ Lifted on 2026-11-29: the author asking is the author
+   consenting, so the route republishes at once ([amended](#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)).
+   `REPOST_PERSONAL_OWN_POST` no longer exists.
 6. An association of a kind nobody listed (`PERSONAL_REPUBLISHING_ASSOCIATION_TYPES`; a list and
    an institution were refused here until the owner's decision of 2026-11-02, [amended](#d38b-amended---every-kind-may-ask-and-an-institutions-request-shows-its-audience-owner-2026-11-02))
    or an archived one: 400.
@@ -1858,6 +1890,8 @@ acceptance notifies with (`newlyReachedByPersonalRepublicationSql`, with the pos
 - The menu entry "Demander à republier" (`canRequestRepublication`) opens
   `RepublishDialog` in `request` mode. It lists the reader's HELD `POST_AS_ASSO` associations of
   a kind that may ask - every kind since 2026-11-02 ([amended](#d38b-amended---every-kind-may-ask-and-an-institutions-request-shows-its-audience-owner-2026-11-02)).
+- On the reader's OWN personal post the same entry reads "Republier en tant que..." and opens
+  the dialog in `own` mode: the republication is made at once ([amended](#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)).
 - The card shows "Demande envoyee au nom de X" for a pending request (`republicationRequests`),
   and the menu offers "Annuler la demande de X".
 - The inbox is `/notifications/requests`. `/notifications` links to it when something is waiting.
@@ -2372,6 +2406,68 @@ reaches the personnel side"), the latter **for this consented path only**.
 - The client's `republication.test.ts` and `page.senderGone.svelte.test.ts`: the warning on the
   consent screen, its members line, and an acceptance refused for a changed audience re-reading
   the warning.
+
+### D38b amended - the author republishes their own post as an association (2026-11-29)
+
+**The request, from the owner:** *"Je veux reposter en tant qu'asso."* An author who is an officer
+of an association (`POST_AS_ASSO` HELD there) wants their own personal post carried by it. Until
+now that was refusal 5 of D38b: the flow is "an association asks, the author consents", and asking
+oneself means nothing, so it was refused instead of being made direct. **Decided by the lead**, a
+reversible choice under the absence delegation (CLAUDE.md, "During the owner's long absence").
+
+**The shape: one route, one path, no row.** `POST /api/posts/:id/republication-requests
+{associationId}` is unchanged for everyone but the author. `ProposalsService.proposeToUser` runs its
+usual transaction - the sender flag HELD, `lockInOrder` (associations `FOR KEY SHARE`, then the
+post), `resolveRecipient`, `voidSilenced` - and when the recipient it resolves IS the caller, the
+author's ask is the consent: it calls the handler's `apply` in the SAME transaction and answers
+`{ status: 'applied', subjectId, fromAssociationId, settledProposalId }`. No proposal row is stored,
+so nothing waits in an inbox, and there is no second implementation of apply or announce.
+
+The other shape - store the proposal and accept it in the same transaction - was refused: the
+`UQ_proposals_subject_from_user_target` row it leaves would make the author's own later withdrawal
+(recorded as a standing `refused`) forbid the author from republishing again, and a refusal of
+theirs from before would 409 their own act.
+
+**Every other D38b check still holds**, in `resolveRecipient` and `apply`: the post visible (404),
+personal (400 `REPOST_PERSONAL_NOT_PERSONAL`), not anonymous (400 `REPOST_PERSONAL_ANONYMOUS`), the
+association of a listed kind and not archived (400 `REPOST_PERSONAL_ASSOCIATION_TYPE`), not already
+carried (409 `REPOST_PERSONAL_ALREADY_REPUBLISHED`), the flag held (403), and the muted-author rule:
+a muted author cannot widen their audience (403 at the route, and `REPOST_PERSONAL_AUTHOR_MUTED` in
+`apply`). Two checks do not apply, because they are about asking somebody else: the block with
+oneself, and the two caps on WAITING requests (no request waits).
+
+**What it settles and who is told:**
+
+- The newly reached readers get the D38 announce exactly as on an accepted request
+  (`writeRepublication`, under the post lock, "newly reached, minus followers before the first
+  announce, minus a block with the author").
+- The author is told nothing about their own act: no `repost_personal_requested`, no answer.
+- A request of the SAME association still waiting on the author is settled `accepted` by this act
+  (`settleByRecipient`, decided by the author), and its asker gets `repost_personal_accepted` as on
+  any acceptance - otherwise it would wait for an answer the author already gave, and accepting it
+  later would 409 on the carry.
+- `republishedBy` is the author.
+
+**The withdrawal stays as built**: the author or the association removes it
+(`DELETE /api/posts/:id/republications/:associationId`). No request made it, so none moves, and the
+author may republish it again.
+
+**The card.** `canRequestRepublication` now includes the author's own personal post (the
+requestable predicate no longer excludes `authorId = viewer`); for the author, only a carrier is
+taken out of the choices (`viewerMayRequestRepublication`, `ownRepublishCandidates`), since their act
+settles a waiting request and overrides their own earlier refusal. `PostCard` labels the same entry
+"Republier en tant que..." (`ownPost`, a label and never a gate) and opens `RepublishDialog` in mode
+`own`, the request's picker; on success the card re-reads itself, so "Republié par X" shows at once.
+
+**The charter** ([principes](../principes.md)): *3. Votre attention n'est pas à vendre* - the author
+is not notified of their own act and no request lands in an inbox; the readers newly reached are
+told once, as for any republication. *6. Bienveillance d'abord* - a muted account still cannot widen
+its reach. *7. Simple, léger, agréable* - one gesture where there were two (ask, then accept
+oneself), on the route and the picker that already exist.
+
+Tests: `personal-republications.integration.spec.ts` ("the author republishes their own post as an
+association"), `proposals.service.spec.ts`, `posts.service.republication-capabilities.spec.ts`,
+`PostActionsMenu.svelte.test.ts`, `republication.test.ts`.
 
 ### D23 amended - MODERATE is scoped, and only the author edits a post (2026-11-02)
 
