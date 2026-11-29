@@ -54,6 +54,7 @@ function makeContext() {
     conversations: new SvelteMap(),
     userId: 'me',
     selectedContact: KEY,
+    getSendError: vi.fn(() => ''),
     setSendError: vi.fn(),
     log: vi.fn(),
   } as unknown as MessagingContext;
