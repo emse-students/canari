@@ -14,3 +14,5 @@ _2026-11-17: moved to 1.7.1 by the owner's 2026-11-17 scope cut ([decisions](../
 - **F7 - a resume whose `Joined` and `PeerReady { resumed }` straddle an ICE `failed` charges TWO restart units.** ICE `failed` between the two frames restarts on the OLD pairing (offer charged, then lost when `PeerReady` opens a new pairing), and the resume restarts again. Bounded (the budget still ends it) and refunded on packet evidence once audio flows; the cost is one unit of three. Fix: defer an ICE-triggered restart while a resume is joined but not yet paired.
 
 Mechanism of both: [calls](../frontend/modules/calls.md#what-the-131-alpha2-bench-reading-found-2026-10-19-and-the-fix). Delete each with its fix.
+
+_2026-11-29, owner's 1.8.3 Android log:_ the POLITE callee's mirror case - ICE `disconnected` then `failed`, "asking the initiator to restart (1/3)", then "a restart request is already awaiting its offer" for 66 s with in_kbps=0, because the initiator had itself lost its signalling (`keepalive-lost`); the call ended when the peer left, 76 s after the media died. Inside the documented ~90 s bound, so evidence of the cost, not a new defect.
