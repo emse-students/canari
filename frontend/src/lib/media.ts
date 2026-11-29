@@ -223,15 +223,16 @@ export function chatPhotoPreset(hd: boolean): ImageCompressPreset {
   return hd ? IMAGE_COMPRESS_PRESETS.chatHd : IMAGE_COMPRESS_PRESETS.chat;
 }
 
-/** Below this threshold, keep the original if no resizing is needed. */
-const SKIP_REENCODE_UNDER_BYTES = 2 * 1024 * 1024;
-
-/** Only accept the WebP version if it is at least 15% smaller than the original. */
+/** A WebP at most this fraction of the original is accepted without also trying a JPEG. */
 const MIN_SIZE_SAVINGS_RATIO = 0.85;
 
 import { encryptMediaBuffer } from '$lib/mediaCrypto';
 import { canvasToBlob } from '$lib/utils/canvasBlob';
-import { stripImageMetadata } from '$lib/utils/imageMetadata';
+import {
+  IMAGE_SNIFF_BYTES,
+  ImageNotCleanableError,
+  sniffImageFormat,
+} from '$lib/utils/imageFormat';
 import {
   SEGMENTED_MEDIA_ENCODING,
   SEGMENT_TAG_BYTES,
@@ -474,63 +475,27 @@ export async function preparePostMedia(
 }
 
 /**
- * Reasons `compressImage` can hand back the ORIGINAL file. Several of them ship megabytes.
+ * The picture a send, a post or a comment uploads, RE-ENCODED through a canvas, ALWAYS.
  *
- * Measured 2026-08-11 (WP-STORAGE-1): a 3840x2400 photograph through this compressor costs
- * **245 KB** on average, while the five largest objects on production are 4.15 to 7.86 MB - 16 to
- * 32 times that. So a large object is never a compressed image; it came through one of these
- * branches, or it is a video, which is not compressed at all. Until now they all returned
- * silently, which is why the question "what IS that 7.86 MB blob" had no answer anywhere.
+ * NO PATH HANDS BACK THE PICKED BYTES (owner decision, 2026-11-29, charter principles 1 and 7). A
+ * phone photo carries its GPS position, device and time in EXIF/XMP, and in trailers (gain maps,
+ * motion-photo video, provenance manifests) no byte parser here can promise to find: the canvas is
+ * the allowlist, it drops EVERY metadata and the decode has already applied the orientation (`<img>`
+ * honours `image-orientation: from-image`). That is also what the "already small" and "WebP not
+ * smaller" branches used to skip, which is how a photo left with its location.
+ *
+ * - **WebP first; the smaller of two when it is not clearly smaller.** A JPEG or HEIC source whose
+ *   WebP is not at least 15% smaller is also encoded as JPEG at the same quality, and the smaller
+ *   result is sent - never the original. A PNG is encoded as WebP at quality 1 and as PNG.
+ * - **GIF and SVG are the ALLOWLIST.** Re-encoding a GIF keeps one frame; a GIF carries no EXIF and
+ *   an SVG is not a photo. Both leave as they are. The format is SNIFFED from the bytes, so a JPEG
+ *   labelled `image/gif` is re-encoded and a GIF labelled `image/jpeg` is kept.
+ * - **A picture this engine cannot decode or encode is REFUSED** ({@link ImageNotCleanableError}):
+ *   HEIC on Android, AVIF on an old engine, TIFF, BMP, a corrupt file. The refusal is logged at
+ *   warn level with the format, so its rate is measurable.
+ *
+ * @throws {ImageNotCleanableError} when the picture cannot be re-encoded here.
  */
-type PassthroughReason =
-  | 'not-an-image'
-  | 'animated-or-vector' // GIF/SVG: re-encoding drops the animation
-  | 'no-canvas-context'
-  | 'already-small' // under the skip threshold and no resize needed - the expected cheap path
-  | 'encode-produced-nothing'
-  | 'webp-not-smaller' // an already-optimised JPEG can beat WebP
-  | 'decode-failed' // HEIC and anything else this engine cannot decode
-  | 'threw';
-
-/**
- * Logs every non-trivial passthrough with its cost, so a large upload is attributable later, and
- * hands the original back WITHOUT ITS METADATA (EXIF/XMP, so no GPS position; charter principle 1,
- * 2026-11-29). The `already-small` path used to send a phone photo byte for byte, location included.
- * The strip is lossless and keeps the orientation ({@link stripImageMetadata}).
- */
-async function keepOriginal(
-  reason: PassthroughReason,
-  file: File,
-  dims: ImageDimensions
-): Promise<CompressedImage> {
-  // The two expected paths are not worth a line each; the rest are how big objects get in.
-  if (reason !== 'already-small' && reason !== 'not-an-image') {
-    console.warn(
-      `[media] uploading the original (${reason}): ${file.type || 'unknown'}, ` +
-        `${(file.size / 1024 / 1024).toFixed(2)} MB`
-    );
-  }
-  let out = file;
-  if (reason !== 'not-an-image' && reason !== 'animated-or-vector') {
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const stripped = stripImageMetadata(bytes, file.type);
-      if (stripped !== bytes) {
-        out = new File([stripped as BlobPart], file.name, {
-          type: file.type,
-          lastModified: file.lastModified,
-        });
-        console.debug(
-          `[media] metadata stripped from the original (${reason}): ${bytes.length} -> ${stripped.length} bytes`
-        );
-      }
-    } catch (error) {
-      console.warn(`[media] could not strip the metadata of the original (${reason}):`, error);
-    }
-  }
-  return { file: out, width: dims.width, height: dims.height };
-}
-
 export async function compressImage(
   file: File,
   maxWidth: number = IMAGE_COMPRESS_PRESETS.chat.maxWidth,
@@ -538,107 +503,79 @@ export async function compressImage(
   quality: number = IMAGE_COMPRESS_PRESETS.chat.quality
 ): Promise<CompressedImage> {
   if (!file.type.startsWith('image/')) {
-    return keepOriginal('not-an-image', file, { width: 0, height: 0 });
+    return { file, width: 0, height: 0 };
   }
 
-  if (file.type === 'image/gif' || file.type === 'image/svg+xml') {
+  const format = sniffImageFormat(
+    new Uint8Array(await file.slice(0, IMAGE_SNIFF_BYTES).arrayBuffer())
+  );
+  if (format === 'gif' || (format === 'unknown' && file.type === 'image/svg+xml')) {
     const dims = await readImageDimensions(file);
-    return keepOriginal('animated-or-vector', file, {
-      width: dims?.width ?? 0,
-      height: dims?.height ?? 0,
-    });
+    return { file, width: dims?.width ?? 0, height: dims?.height ?? 0 };
   }
 
-  try {
-    return await new Promise((resolve) => {
-      const img = new Image();
-      const objectUrl = URL.createObjectURL(file);
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
+  const refuse = (reason: ImageNotCleanableError['reason']): never => {
+    console.warn(
+      `[media] picture refused, it cannot be cleaned of its metadata: format=${format} ` +
+        `type=${file.type || 'none'} reason=${reason} size=${file.size}`
+    );
+    throw new ImageNotCleanableError(format, reason);
+  };
 
-      if (!ctx) {
-        URL.revokeObjectURL(objectUrl);
-        void readImageDimensions(file).then((dims) =>
-          resolve(
-            keepOriginal('no-canvas-context', file, {
-              width: dims?.width ?? 0,
-              height: dims?.height ?? 0,
-            })
-          )
-        );
-        return;
-      }
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return refuse('no-canvas');
 
-      img.onload = () => {
-        URL.revokeObjectURL(objectUrl);
-        let { width, height } = img;
+  const img = await new Promise<HTMLImageElement | null>((resolve) => {
+    const image = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    image.src = objectUrl;
+  });
+  if (!img) return refuse('undecodable');
 
-        if (width > maxWidth || height > maxHeight) {
-          const ratio = Math.min(maxWidth / width, maxHeight / height);
-          width = Math.floor(width * ratio);
-          height = Math.floor(height * ratio);
-        }
-
-        const outWidth = width;
-        const outHeight = height;
-        const needsResize = width !== img.naturalWidth || height !== img.naturalHeight;
-
-        if (!needsResize && file.size < SKIP_REENCODE_UNDER_BYTES) {
-          resolve(keepOriginal('already-small', file, { width: outWidth, height: outHeight }));
-          return;
-        }
-
-        canvas.width = width;
-        canvas.height = height;
-        ctx.drawImage(img, 0, 0, width, height);
-
-        const outputType = 'image/webp';
-        // Synchronous: `toBlob` waits ~4 s on the Android WebView (utils/canvasBlob.ts).
-        const blob = canvasToBlob(canvas, outputType, quality);
-        if (!blob) {
-          resolve(
-            keepOriginal('encode-produced-nothing', file, {
-              width: outWidth,
-              height: outHeight,
-            })
-          );
-          return;
-        }
-
-        const worthReplacing =
-          blob.size <= file.size * MIN_SIZE_SAVINGS_RATIO || (needsResize && blob.size < file.size);
-
-        if (worthReplacing) {
-          resolve({
-            file: new File([blob], file.name, { type: outputType, lastModified: Date.now() }),
-            width: outWidth,
-            height: outHeight,
-          });
-        } else {
-          resolve(keepOriginal('webp-not-smaller', file, { width: outWidth, height: outHeight }));
-        }
-      };
-
-      // HEIC lands here on any engine that cannot decode it - i.e. a full-size phone photo
-      // uploaded untouched. The dimensions probe uses the same decoder and will fail too.
-      img.onerror = () => {
-        URL.revokeObjectURL(objectUrl);
-        void readImageDimensions(file).then((dims) =>
-          resolve(
-            keepOriginal('decode-failed', file, {
-              width: dims?.width ?? 0,
-              height: dims?.height ?? 0,
-            })
-          )
-        );
-      };
-      img.src = objectUrl;
-    });
-  } catch (error) {
-    console.warn('Image compression failed:', error);
-    const dims = await readImageDimensions(file);
-    return keepOriginal('threw', file, { width: dims?.width ?? 0, height: dims?.height ?? 0 });
+  let { width, height } = img;
+  if (width > maxWidth || height > maxHeight) {
+    const ratio = Math.min(maxWidth / width, maxHeight / height);
+    width = Math.floor(width * ratio);
+    height = Math.floor(height * ratio);
   }
+  canvas.width = width;
+  canvas.height = height;
+  ctx.drawImage(img, 0, 0, width, height);
+
+  // Synchronous: `toBlob` waits ~4 s on the Android WebView (utils/canvasBlob.ts).
+  const candidates: Blob[] = [];
+  const encode = (type: string, q: number) => {
+    const blob = canvasToBlob(canvas, type, q);
+    if (blob) candidates.push(blob);
+  };
+  if (format === 'png') {
+    encode('image/webp', 1);
+    encode('image/png', 1);
+  } else {
+    encode('image/webp', quality);
+    const clearlyWinning =
+      candidates[0] !== undefined && candidates[0].size <= file.size * MIN_SIZE_SAVINGS_RATIO;
+    // JPEG has no alpha: only a source that has none is tried as one.
+    if (!clearlyWinning && (format === 'jpeg' || format === 'heic')) encode('image/jpeg', quality);
+  }
+  if (candidates.length === 0) return refuse('no-encoder');
+  const best = candidates.reduce((a, b) => (b.size < a.size ? b : a));
+  const extension = best.type === 'image/jpeg' ? 'jpg' : best.type.split('/')[1];
+  const name = `${file.name.replace(/\.[^./\\]+$/, '')}.${extension}`;
+  return {
+    file: new File([best], name, { type: best.type, lastModified: Date.now() }),
+    width,
+    height,
+  };
 }
 
 /**

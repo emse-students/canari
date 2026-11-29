@@ -20,5 +20,9 @@ Recorded so no question answered here is asked again.
 
 5. **The media cache cap stays at 500 MB by default** (owner, 2026-11-29).
 
+6. **A picture is always re-encoded; one that cannot be is refused** (lead, 2026-11-29, reversible; charter principles 1 and 7): no
+   original bytes leave with their EXIF or GPS, GIF and SVG excepted, and the byte parser written first is deleted
+   ([chat](../frontend/modules/chat.md#a-picture-is-always-re-encoded-and-one-that-cannot-be-is-refused-2026-11-29)).
+
 Items 3 to 5 close a question, so no backlog entry follows. The parked media-cache question of #4223 is not on this branch's
 `open-questions.md`; whoever merges it second closes that entry and points it here.

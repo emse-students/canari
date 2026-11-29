@@ -4400,10 +4400,11 @@ export function useMessaging() {
         if (refusedAsTooLarge(file)) continue;
       }
       let entry: import('$lib/media').PendingMediaFile = { file };
-      // Never re-encode GIFs: canvas compression renders a single frame and would drop the
-      // animation (matters for both picked GIFs and keyboard-committed GIFs). They are already
-      // small and optimized, so they are sent as-is.
-      if (file.type.startsWith('image/') && file.type !== 'image/gif') {
+      // EVERY PICTURE GOES THROUGH `compressImage`, which re-encodes it (no metadata survives: no
+      // GPS, no device) and hands a GIF back as it is, with its size, after SNIFFING its bytes -
+      // the label `file.type` is only the picker's guess. One that cannot be re-encoded here is
+      // REFUSED and never sent whole (owner, 2026-11-29; wiki chat, "A picture is always re-encoded").
+      if (file.type.startsWith('image/')) {
         try {
           const { compressImage, chatPhotoPreset } = await import('$lib/media');
           const originalSize = file.size;
@@ -4411,12 +4412,17 @@ export function useMessaging() {
           const compressed = await compressImage(file, maxWidth, maxHeight, quality);
           entry = {
             file: compressed.file,
-            // Kept when the encode changed the bytes, or when HD is on (the toggle can go back).
             hd,
-            ...(compressed.file !== file || hd ? { source: file } : {}),
+            // Kept when the encode changed the bytes, so the HD switch can go back to them.
+            ...(compressed.file !== file ? { source: file } : {}),
             width: compressed.width > 0 ? compressed.width : undefined,
             height: compressed.height > 0 ? compressed.height : undefined,
           };
+          if (compressed.file === file && compressed.width === 0) {
+            ctx.log(
+              `[MEDIA] a ${file.type} of ${file.size} bytes has no readable size - sent without one`
+            );
+          }
           if (compressed.file.size < originalSize) {
             const savedPercent = ((1 - compressed.file.size / originalSize) * 100).toFixed(0);
             ctx.log(
@@ -4424,16 +4430,12 @@ export function useMessaging() {
             );
           }
         } catch (e) {
-          console.warn('Compression failed, using original:', e);
+          // NO FALLBACK TO THE ORIGINAL: it carries its metadata. The refusal is said and logged.
+          console.warn('[MEDIA] picture refused, not staged:', e);
+          ctx.log(`[MEDIA] a ${file.type} of ${file.size} bytes was refused: ${String(e)}`);
+          ctx.setSendError(m.image_not_cleanable());
+          continue;
         }
-      } else if (file.type === 'image/gif') {
-        // A GIF IS SENT AS IT IS - but not without its size (2026-10-02). It skipped the compressor,
-        // which is the only thing that measured a picture, so every GIF file reached the receiver
-        // with no `width` / `height` and its box was a guess until the bytes landed.
-        const { readImageDimensions } = await import('$lib/media');
-        const dims = await readImageDimensions(file);
-        if (dims) entry = { file, width: dims.width, height: dims.height };
-        else ctx.log(`[MEDIA] a GIF of ${file.size} bytes has no readable size - sent without one`);
       }
       if (entry.file.type.startsWith('image/')) {
         // The receiver's box shows this while the blob downloads (`MediaMsg.placeholder`).

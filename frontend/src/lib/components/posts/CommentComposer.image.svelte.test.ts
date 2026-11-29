@@ -161,19 +161,19 @@ describe('the image button', () => {
     expect(sendButton(target).disabled).toBe(false);
   });
 
-  it('keeps a GIF as it is: no canvas compression', async () => {
+  it('hands a GIF to the compressor like any picture, which keeps it as it is with its own size', async () => {
+    // The compressor SNIFFS the bytes (a label is only a guess) and returns a GIF untouched, size read.
+    env.compressImage.mockImplementation(async (file: File) => ({
+      file,
+      width: 480,
+      height: 270,
+    }));
     env.encryptAndUpload.mockResolvedValue({ ...REF, mimeType: 'image/gif' });
     const { target } = mountComposer();
-    await pick(target, new File([new Uint8Array([1])], 'a.gif', { type: 'image/gif' }));
-    expect(env.compressImage).not.toHaveBeenCalled();
-    expect(env.encryptAndUpload).toHaveBeenCalledOnce();
-  });
-
-  it('sends a GIF with its own size, so the comment draws it uncropped', async () => {
-    env.readImageDimensions.mockResolvedValue({ width: 480, height: 270 });
-    env.encryptAndUpload.mockResolvedValue({ ...REF, mimeType: 'image/gif' });
-    const { target } = mountComposer();
-    await pick(target, new File([new Uint8Array([1])], 'a.gif', { type: 'image/gif' }));
+    const gif = new File([new Uint8Array([1])], 'a.gif', { type: 'image/gif' });
+    await pick(target, gif);
+    expect(env.compressImage).toHaveBeenCalledOnce();
+    expect(env.encryptAndUpload.mock.calls[0][0]).toBe(gif);
     expect(env.encryptAndUpload.mock.calls[0][2]).toEqual({ width: 480, height: 270 });
   });
 

@@ -8701,8 +8701,8 @@ A reply sent from a build before this fix stays a plain photo on both sides: the
 - **Where it runs**: `prepareMediaFiles` (`useMessaging.svelte.ts`) encodes at the PICK. A photo the default pass changed keeps
   its picked bytes in `PendingMediaFile.source`. The switch (`photoHdFor` / `setPhotoHd`) is per conversation, off by default,
   forgotten when the staging empties, and re-encodes the staged photos FROM `source`, so the tile shows the bytes that will be
-  sent. `SKIP_REENCODE_UNDER_BYTES` still applies: a photo under 2 MB that needs no resize is sent as it is, so it keeps no
-  `source` and the switch is not offered when no staged photo can grow.
+  sent. A photo is always re-encoded now (see the section on metadata below), so a staged photo keeps its `source`; the switch is
+  not offered when only GIFs are staged.
 - **UI**: a `role="switch"` pill (`photo-hd-toggle`, lucide `Sparkles`, accent tokens) at the head of the composer's attachment
   panel; strings `chat_photo_hd_label` / `chat_photo_hd_hint`.
 - **Measured** (2026-11-29, libwebp through sharp, the same encoder family the WebView canvas uses; five real 24 MP camera
@@ -8719,18 +8719,35 @@ A reply sent from a build before this fix stays a plain photo on both sides: the
   The default is about a third of HD (about 0.35 MB against about 1.1 MB). The WebView's own canvas encoder is read again on a
   phone at the next pre-release.
 
-### A photo kept as it is leaves without its metadata (2026-11-29)
+### A picture is always re-encoded, and one that cannot be is refused (2026-11-29)
 
-Before this, a photo under 2 MB that needed no resize (`already-small`), and every other branch that hands the ORIGINAL back
-(`webp-not-smaller`, `decode-failed`, `no-canvas-context`, `threw`), went out byte for byte with its EXIF and XMP: GPS position,
-device, time (charter principle 1). `keepOriginal` in `media.ts` now strips them losslessly through
-`utils/imageMetadata.ts` (`stripImageMetadata`): JPEG APP1/APP13/COM, WebP `EXIF`/`XMP ` chunks (RIFF size and VP8X flags fixed),
-PNG `eXIf`/text chunks. A JPEG or WebP whose orientation is not upright keeps a minimal EXIF block holding that one tag, so a
-portrait is not turned sideways. The same function serves the `post` and `comment` presets, so all three are covered; a canvas
-re-encode never carried metadata. **Measured** on a real 1500 px camera photo (519 553 B) carrying a GPS position, a make and
-orientation 6: after the strip 451 443 B, `exiftool` finds no GPS and no make, orientation still "Rotate 90 CW", the picture data
-and size unchanged, no warning. **Residual**: a HEIC this engine cannot decode (`decode-failed`) is not a format the strip reads,
-so it still leaves whole.
+**Lead decision, reversible, charter principles 1 (your messages are yours: no location leaves with a photo) and 7
+(simple: no byte parser to keep right).** A photo that left as the picked ORIGINAL (`already-small`, `webp-not-smaller`,
+`decode-failed`, `threw`) went out with its EXIF/XMP: GPS position, device, time. A first fix stripped those bytes losslessly
+with a hand-written parser; its review showed that denylist could never be complete (APP3-12, C2PA manifests in APP11, MPF gain
+maps and motion-photo video appended after the image, PNG `tIME`/`caBX`) and that it fell back to the original on a parse
+failure. **That parser is deleted.** `compressImage` (`media.ts`, used by chat, posts, comments and question images) now:
+
+- **re-encodes every decodable picture through the canvas, always.** The canvas is an allowlist: it keeps pixels and nothing
+  else, and the decode has applied the orientation. WebP at the preset's quality first; a JPEG or HEIC source whose WebP is not
+  at most 85% of the original is also encoded as JPEG at the same quality, and the SMALLER result is sent, never the original
+  (a re-encode can be larger than a small original: it is sent anyway). A PNG is encoded as WebP at quality 1 and as PNG, the
+  smaller wins. No `SKIP_REENCODE_UNDER_BYTES`, no "keep the original" branch is left.
+- **keeps GIF and SVG as they are** (the allowlist): re-encoding a GIF keeps one frame, a GIF carries no EXIF, an SVG is not a
+  photo (as before). The format is SNIFFED from the first bytes (`utils/imageFormat.ts`), never read from `file.type`: a JPEG
+  labelled `image/gif` is re-encoded, a GIF labelled `image/jpeg` is kept.
+- **refuses what this engine cannot decode or encode** with `ImageNotCleanableError` (typed; HEIC on Android, AVIF on an old
+  engine, TIFF, BMP, a corrupt file, no canvas, an encoder that produces nothing). The notice is `image_not_cleanable`
+  (fr: "Ce format de photo ne peut pas etre nettoye de ses metadonnees (position, appareil) sur cet appareil : envoie-la en
+  JPEG."), shown by the chat pick (the file is not staged), the comment composer, the question-image editor and the publish
+  failure message. The refusal is logged at warn level (`[media] picture refused ... format=heic reason=undecodable`), so its
+  rate is measurable; nothing falls back to the original. A post that was queued with such a picture meets the same error in
+  `prepareForQueue`. HEIC on iOS decodes in the WebView and is re-encoded like a JPEG.
+- **Verified in headless Chrome** (2026-11-29): a 40x20 JPEG with EXIF orientation 6 and a GPS tag decodes as 20x40 (the
+  orientation is applied by the decode) and its canvas JPEG output contains no `Exif` and no `GPS` bytes.
+- **Cost on the old `already-small` path**, measured in the same Chrome on three real 1500 px camera JPEGs (canvas quality
+  0.85): original 278 320 B -> WebP 149 190 B (sent); original 306 495 B -> WebP 298 934 B (sent, JPEG 327 969 B was larger);
+  original 280 081 B -> WebP 345 536 B and JPEG 332 598 B (the JPEG is sent, +19%: the price of never sending the original).
 
 ### The HD switch is serial (2026-11-29)
 
