@@ -8782,3 +8782,88 @@ A reply sent from a build before this fix stays a plain photo on both sides: the
 - **A skipped Graine roster pass is said once per key-group version** (`keyGroupConvergence.ts`,
   `skipSaid`; 961 identical lines before). A pass that RAN despite a record is always said, so a
   resume with no such line skipped.
+
+## Chat photos are sent at 1600 px, with an HD switch (2026-11-29)
+
+**Owner decision, 2026-11-29** ([decisions](../../decisions/owner-decisions-of-2026-11-29.md)): a chat photo is sent at about
+1600 px by default, like WhatsApp and Signal; an "HD" switch at send time keeps the large format.
+
+- **Presets** (`IMAGE_COMPRESS_PRESETS` in `media.ts`): `chat` is 1600 px / quality 0.85 (same as `post`); `chatHd` is
+  2560 px / 0.92, the former `chat`. `chatPhotoPreset(hd)` picks one.
+- **Where it runs**: `prepareMediaFiles` (`useMessaging.svelte.ts`) encodes at the PICK. A photo the default pass changed keeps
+  its picked bytes in `PendingMediaFile.source`. The switch (`photoHdFor` / `setPhotoHd`) is per conversation, off by default,
+  forgotten when the staging empties, and re-encodes the staged photos FROM `source`, so the tile shows the bytes that will be
+  sent. A photo is always re-encoded now (see the section on metadata below), so a staged photo keeps its `source`; the switch is
+  not offered when only GIFs are staged.
+- **UI**: a `role="switch"` pill (`photo-hd-toggle`, lucide `Sparkles`, accent tokens) at the head of the composer's attachment
+  panel; strings `chat_photo_hd_label` / `chat_photo_hd_hint`.
+- **Measured** (2026-11-29, libwebp through sharp, the same encoder family the WebView canvas uses; five real 24 MP camera
+  JPEGs, 6048x4024 or 4024x6048):
+
+| Original | Default (1600 / 0.85) | HD (2560 / 0.92) |
+| --- | --- | --- |
+| 4 051 099 B | 360 116 B | 1 124 784 B |
+| 4 028 060 B | 339 372 B | 1 084 082 B |
+| 2 728 890 B | 236 844 B | 678 814 B |
+| 4 732 005 B | 332 874 B | 1 260 460 B |
+| 4 029 576 B | 348 534 B | 1 122 342 B |
+
+  The default is about a third of HD (about 0.35 MB against about 1.1 MB). The WebView's own canvas encoder is read again on a
+  phone at the next pre-release.
+
+### A picture is always re-encoded, and one that cannot be is refused (2026-11-29)
+
+**Lead decision, reversible, charter principles 1 (your messages are yours: no location leaves with a photo) and 7
+(simple: no byte parser to keep right).** A photo that left as the picked ORIGINAL (`already-small`, `webp-not-smaller`,
+`decode-failed`, `threw`) went out with its EXIF/XMP: GPS position, device, time. A first fix stripped those bytes losslessly
+with a hand-written parser; its review showed that denylist could never be complete (APP3-12, C2PA manifests in APP11, MPF gain
+maps and motion-photo video appended after the image, PNG `tIME`/`caBX`) and that it fell back to the original on a parse
+failure. **That parser is deleted.** `compressImage` (`media.ts`, used by chat, posts, comments and question images) now:
+
+- **re-encodes every decodable picture through the canvas, always.** The canvas is an allowlist: it keeps pixels and nothing
+  else, and the decode has applied the orientation. WebP at the preset's quality first; a JPEG or HEIC source whose WebP is not
+  at most 85% of the original is also encoded as JPEG at the same quality, and the SMALLER result is sent, never the original
+  (a re-encode can be larger than a small original: it is sent anyway). A PNG is encoded as WebP at quality 1 and as PNG, the
+  smaller wins. No `SKIP_REENCODE_UNDER_BYTES`, no "keep the original" branch is left.
+- **decides by the BYTES, never the label** (`utils/imageFormat.ts`, first 4 KB): a JPEG labelled empty,
+  `application/octet-stream` or `image/gif` is re-encoded; a file the sniff does not call a picture is returned as it is (a PDF,
+  and an MP4 whose `ftyp` brand is not an image brand). Callers gate on `looksLikeImage`, not on `file.type`.
+- **WebKit cannot encode WebP**: `toDataURL('image/webp')` silently answers a PNG. A candidate counts as WebP only if its blob
+  type says so; otherwise JPEG is also tried, and the smallest candidate wins. JPEG is skipped only for a picture that may have
+  transparency (PNG colour type 3/4/6, WebP alpha flag, AVIF), which it would paint black. Each decision logs one
+  `console.debug`: format, every candidate's type and size, the chosen one, a flag when it is larger than the original.
+- **a labelled picture the sniff does not know** (JPEG XL, ICO, JPEG 2000, PSD: `image/*` label, unknown bytes) goes to the
+  canvas like any picture and is refused when it does not decode; it is never sent as it is. A file with neither a picture
+  label nor picture bytes is not this function's to clean.
+- **PNG rules** (`scanPng`, a chunk-by-chunk walk to the first `IDAT`, however far): transparency is colour type 4 or 6, or
+  type 0, 2 or 3 with a `tRNS` chunk; an APNG is an `acTL` CHUNK before the image data (four letters inside another chunk's data
+  are not one). On an engine with no WebP (iOS) a PNG SCREENSHOT stays a PNG - a JPEG would soften its text - unless the PNG is
+  more than 3 times larger than its JPEG encode (a photograph saved as PNG), then the JPEG is sent. **AVIF** declares no
+  transparency, so the decoded canvas is scanned for a non-opaque pixel; a JPEG is tried only when there is none (an unreadable
+  canvas counts as transparent).
+- **only a RE-ENCODED picture keeps its `source`** (`CompressedImage.reencoded`), so the HD switch is offered for photos and
+  never for a GIF or an animated pass-through.
+- **cleans a GIF instead of re-encoding it** (`utils/gifClean.ts`): a canvas would keep one frame. It rewrites the file keeping
+  the header, palette, Graphic Control extensions, `NETSCAPE2.0` and the image blocks; XMP and any other application
+  extension, comments and trailing bytes are dropped, and any irregularity (a plain-text extension, a truncated block) REFUSES
+  the file. An animated WebP or an APNG is kept as it is, logged at warn level: its metadata is not stripped (a known,
+  measured-by-log residual). An SVG is kept as it is (not a photo).
+- **refuses what this engine cannot decode or encode** with `ImageNotCleanableError` (typed; HEIC on Android, AVIF on an old
+  engine, TIFF, BMP, a corrupt file, no canvas, an encoder that produces nothing). The notice is `image_not_cleanable`
+  (fr: "Ce format de photo ne peut pas etre nettoye de ses metadonnees (position, appareil) sur cet appareil : envoie-la en
+  JPEG."), shown by the chat pick (the file is not staged), the comment composer, the question-image editor and the publish
+  failure message. The refusal is logged at warn level (`[media] picture refused ... format=heic reason=undecodable`), so its
+  rate is measurable; nothing falls back to the original. A post that was queued with such a picture meets the same error in
+  `prepareForQueue`. HEIC on iOS decodes in the WebView and is re-encoded like a JPEG.
+- **Verified in headless Chrome** (2026-11-29): a 40x20 JPEG with EXIF orientation 6 and a GPS tag decodes as 20x40 (the
+  orientation is applied by the decode) and its canvas JPEG output contains no `Exif` and no `GPS` bytes.
+- **Cost on the old `already-small` path**, measured in the same Chrome on three real 1500 px camera JPEGs (canvas quality
+  0.85): original 278 320 B -> WebP 149 190 B (sent); original 306 495 B -> WebP 298 934 B (sent, JPEG 327 969 B was larger);
+  original 280 081 B -> WebP 345 536 B and JPEG 332 598 B (the JPEG is sent, +19%: the price of never sending the original).
+
+### The HD switch is serial (2026-11-29)
+
+Re-encodes of a conversation's staged photos run one at a time (`photoSyncByConversation`); each pass reads the switch when it
+RUNS and encodes only the entries whose `hd` marker differs from it, so the last requested state wins whatever order the encodes
+finish in. A pick that finished after the switch moved queues a pass as well. The flag is kept only while photos are staged (set
+only with something staged, deleted when the staging empties, cleared at sign-out).
