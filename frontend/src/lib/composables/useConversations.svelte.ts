@@ -678,6 +678,81 @@ export function useConversations() {
       return;
     }
 
+    // ONE OPEN IS ONE LOAD, FOR A DISCUSSION TOO. The press, a notification landing and the
+    // reconnect catch-up each start this load, and only the salon path used to join one in flight:
+    // every opener of a discussion ran its own probe and replay of the same stream.
+    //
+    // A LOAD IN FLIGHT ANSWERS A SECOND NON-FORCED ONE ONLY WHEN IT IS THE SAME QUESTION ON THE SAME
+    // LINK: same account, same row key, no stream change since it started (`staleEverywhere`) and
+    // no reachability return since (`connectivity.reconnectCount`, bumped BEFORE any reconnect
+    // listener runs, so the owed-archive replay never joins a request that left into the dead link).
+    //
+    // TERMINATION: a request in flight ends with the link - it answers, it rejects, or the link is
+    // declared offline (`connectivity.isOffline`), and from that moment nothing joins it; the return
+    // then bumps the count, so the first open after it runs its own load. A hung request therefore
+    // blocks only the opens made while the link is declared up, which are waiting for the same answer
+    // the first caller waits for. No clock decides it.
+    const running = discussionLoadsInFlight.get(id);
+    if (
+      !options?.force &&
+      running &&
+      running.userId === ctx.userId &&
+      running.contactName === contactName &&
+      running.staleAt === staleEverywhere &&
+      running.reconnects === connectivity.reconnectCount &&
+      !connectivity.isOffline
+    ) {
+      ctx.log(
+        `[HISTORY] ${id.slice(0, 8)}... load joins the one in flight (same account, no stream change or reconnect since it started)`
+      );
+      // A press joining a load started elsewhere still shows the skeleton until that load settles.
+      const shown = options?.atTap || selectedContact === contactName;
+      if (shown) isLoadingHistory = true;
+      try {
+        await running.done;
+      } finally {
+        if (shown) isLoadingHistory = false;
+      }
+      return;
+    }
+    const entry = {
+      userId: ctx.userId,
+      contactName,
+      staleAt: staleEverywhere,
+      reconnects: connectivity.reconnectCount,
+      done: Promise.resolve(),
+    };
+    discussionLoadsInFlight.set(id, entry);
+    entry.done = loadDiscussionHistory(contactName, id, ctx, options).finally(() => {
+      if (discussionLoadsInFlight.get(id) === entry) discussionLoadsInFlight.delete(id);
+    });
+    await entry.done;
+  }
+
+  /**
+   * The load of each discussion (by group id) still in flight, and the account, row key, stream
+   * state and link it started in. A plain `Map`: nothing renders it, and a reactive one would make
+   * the `$effect` of any caller re-run on every `set`.
+   */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a registry, never read by a screen
+  const discussionLoadsInFlight = new Map<
+    string,
+    {
+      userId: string;
+      contactName: string;
+      staleAt: number;
+      reconnects: number;
+      done: Promise<void>;
+    }
+  >();
+
+  /** The probe, replay and redraw of one discussion; the single owner behind `loadHistoryForConversation`. */
+  async function loadDiscussionHistory(
+    contactName: string,
+    id: string,
+    ctx: ConversationContext,
+    options?: { force?: boolean; atTap?: boolean }
+  ) {
     // A CONVERSATION WHOSE GROUP IS GONE HAS NO SERVER HISTORY, AND ASKING FOR IT COSTS A 403.
     //
     // The row is kept at `lifecycle: 'removed'` on purpose, so the UI can explain the absence
@@ -1590,6 +1665,8 @@ export function useConversations() {
     retired.owedReconnectOff?.();
     retired.owedReconnectOff = null;
     retired.owedArchives.clear();
+    // The ending account's loads in flight are never joined by the next login's opens.
+    discussionLoadsInFlight.clear();
     restoreGeneration = newRestoreGeneration(retired.id + 1);
     // The re-planner re-plans into THIS session's map: the next account must not inherit it. Its
     // entries stay in the leaving account's own record.
