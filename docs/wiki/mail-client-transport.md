@@ -746,9 +746,9 @@ MiConnect sign-in again, back to `/mail`. **The tab is shown in that state on pu
 | `MailScreen` | the state machine: sign-in, closed or unavailable account, or the mailbox - ONE column below `xl` (list, the conversation in its place, the folders in a drawer, the compose button), THREE from `xl` (folders, list, conversation), chosen by `overlayLayout()` so the column not drawn is not mounted |
 | `MailList`, `MailRow` | search, filter pills (`all`, `unread`, `flagged`, `attachment` - Zimbra terms, `mailFormat.ts`), pull to refresh, paging on `nearViewport`, the row's avatar (a tap selects), long-press to select, swipes |
 | `MailActionBar` | the selection bar (archive, trash, read or unread, more) and the conversation's bar |
-| `MailFolderList` | system folders with unread counts, "Suivis" (`is:flagged` over the whole mailbox), "Archives", the user's folders; never a half list - no row before the tree first loads (a failed mailbox says so there), the last known tree kept when a refresh fails |
-| `MailThread` | the conversation, oldest first: the newest open, earlier ones folded, beyond three a "N messages plus anciens" pill; marked read as it opens (through the store, so the badge follows); attachments downloaded with `saveBlobAs`; reply, reply all, forward |
-| `MailCompose`, `MailRecipientField` | to/cc/bcc chips with the directory's suggestions (`MailApi.directory`, a request counter so a late answer never replaces a newer one), attachments uploaded as attached, sent as plain text through lot 2's `mailCompose.ts`; closing with content saves a draft |
+| `MailFolderList` | system folders with unread counts, "Suivis" (`is:flagged` over the whole mailbox, the reader's search in its own parentheses so an `or` cannot escape it - `viewSearch`), "Archives", the user's folders; never a half list - no row before the tree first loads (a failed mailbox says so there), the last known tree kept when a refresh fails |
+| `MailThread` | the conversation, oldest first: the newest open, earlier ones folded, beyond three a "N messages plus anciens" pill; marked read as it opens (through the store, so the badge follows); its read and flag state follow every action the server applied to it, whoever pressed it (`MailStore.onActed`); attachments downloaded with `saveBlobAs`; reply, reply all, forward |
+| `MailCompose`, `MailRecipientField` | to/cc/bcc chips with the directory's suggestions (`MailApi.directory`, a request counter so a late answer never replaces a newer one), attachments uploaded as attached, sent as plain text through lot 2's `mailCompose.ts`; closing with something the reader WROTE saves a draft (`composeDirty`: a reply's or a `mailto:`'s prefilled recipients do not count), and every way out - the X, the scrim, Escape, system Back - goes through the composer's own `close` |
 | `MailHtmlFrame` | D9, below |
 | `MailStatePanel` | every state: an error is an `alert` with "Réessayer" only when `mailErrorRetryable`, anything else a `status` |
 
@@ -757,8 +757,10 @@ new kind fails the build): `not_sent` is retryable (the request never left), `in
 (an update is needed). The relay's three refusals have their own words and are not retryable as
 pressed: not eligible ("Ton compte Canari n'a pas accès au mail de l'école") is final, a cap ("Trop
 de connexions...") and an unreadable eligibility ("Canari n'arrive pas à vérifier ton accès...") are
-held by the client's back-off (`relayRefusalGate.ts`). An action is ONE call for every id (`MailStore.act`); its failure is a toast in
-the reader's words.
+held by the client's back-off (`relayRefusalGate.ts`). An action is ONE call for every id (`MailStore.act`); its failure is ONE toast in
+the reader's words, never also kept as the store's `error` (which says a LIST failure). The folder
+tree is loaded once per opened mailbox (`MailStore.ensureFolders`): the badge's warm-up and the
+screen join the same load.
 
 #### Archiver
 
@@ -840,7 +842,8 @@ gala mail's link opened it through `openExternal` in a new tab, the frame naviga
 
 **Remote images are blocked by default** (charter principle 3: a tracking pixel tells the sender
 when and where the mail was read). `remoteImageCount` counts them - Zimbra's defanged `dfsrc`,
-backgrounds and SVG images included - and "Afficher les images" adds `https:` to `img-src` for THAT
+backgrounds, SVG images, video posters, a `<picture>`'s `<source srcset>` (dropped, its `img` is
+what is drawn) and every CSS `url(...)` included - and "Afficher les images" adds `https:` to `img-src` for THAT
 message only; an `http:` image is fetched as `https:` (review M1). **`cid:` images resolve only from
 the message's own parts**: the reader downloads the inline parts it carries and passes them as data
 URLs; a `cid:` it does not carry stays empty. A part is drawn inline only when it is an image

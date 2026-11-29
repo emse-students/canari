@@ -92,12 +92,24 @@ const FILTER_TERMS: Readonly<Record<MailListFilter, string>> = {
 };
 
 /**
- * The query a list is searched with: the reader's words, ANDed with the filter's term. The words
- * are Zimbra's own syntax (plain words, or `from:`, `subject:` as typed); the store's request builder
- * keeps them inside the folder's scope.
+ * `words` ANDed with `term`: the words in THEIR OWN parentheses, so an `or` among them binds inside
+ * them and cannot reach past the term - `a or b is:flagged` is `a or (b and is:flagged)` to Zimbra,
+ * which lists every `a` whether flagged or not.
+ */
+export function andSearchTerm(words: string, term: string): string {
+  const own = words.trim();
+  if (!own) return term;
+  if (!term) return own;
+  return `(${own}) ${term}`;
+}
+
+/**
+ * The query a list is searched with: the reader's words, ANDed with the filter's term
+ * ({@link andSearchTerm}). The words are Zimbra's own syntax (plain words, or `from:`, `subject:` as
+ * typed); the store's request builder keeps them inside the folder's scope.
  */
 export function mailListQuery(search: string, filter: MailListFilter): string {
-  return [search.trim(), FILTER_TERMS[filter]].filter(Boolean).join(' ');
+  return andSearchTerm(search, FILTER_TERMS[filter]);
 }
 
 /**

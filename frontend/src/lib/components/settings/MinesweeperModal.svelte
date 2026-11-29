@@ -34,7 +34,6 @@
   import {
     LEVEL_SPECS,
     loadMinesweeperLevel,
-    isFirstMinesweeperGame,
     loadMinesweeperUnranked,
     playModeOf,
     saveMinesweeperLevel,
@@ -81,10 +80,17 @@
     X,
   } from '@lucide/svelte';
   import { resolve } from '$app/paths';
-  import { sideSafePadding } from '$lib/utils/sideSafeArea';
+  import { SAFE_LEFT, SAFE_RIGHT, sideSafePadding } from '$lib/utils/sideSafeArea';
   import { loadFlagPrimary, saveFlagPrimary } from '$lib/minesweeper/controls';
   import { m } from '$lib/paraglide/messages';
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
+
+  interface Props {
+    /** Open the mode modal at once: the game was launched (the route sets it), so the mode is asked, not assumed. */
+    askMode?: boolean;
+  }
+
+  let { askMode = false }: Props = $props();
 
   /** The settings sheet, opened from the gear beside the leaderboard button. */
   let showSettings = $state(false);
@@ -138,10 +144,6 @@
    * Play-unranked setting: when true, the first dig asks the server for NO challenge, so nothing is
    * submitted. A newcomer plays unranked (owner, 2026-11-26): the ranked board is the barrier to entry.
    */
-  /**
-   * A FIRST GAME ON THIS DEVICE, read before the level loader below stores the level it resolves (which is history).
-   */
-  const firstGame = isFirstMinesweeperGame();
   let unranked = $state(loadMinesweeperUnranked());
 
   function toggleFlagPrimary() {
@@ -163,15 +165,17 @@
   const ModeGlyph = $derived(playModeIcon(mode));
 
   /**
-   * THE MODE MODAL (owner, 2026-11-27): opens by ITSELF only at the first game on this device - no mode stored
-   * yet - and afterwards from the pastille, before the first dig. One chooser, replacing the bottom sheet.
+   * THE MODE MODAL (owner, 2026-11-27): one chooser, replacing the bottom sheet. It opens by itself when the game
+   * is LAUNCHED (`askMode`, which the `/games/play` route sets: the "Jouer" of the Games page, the tutorial's
+   * game link) and from the pastille, before the first dig. It used to open only at the very first game on a
+   * device, so a player with any history never saw it when pressing "Jouer" (owner, 2026-11-28).
    */
-  let showModeModal = $state(firstGame);
+  let showModeModal = $state(untrack(() => askMode));
+  console.debug('[minesweeper] mode modal initial state', { open: untrack(() => askMode) });
 
   /**
    * Closing the modal without a pick (Escape, the scrim, the cross, Back, the tutorial link) STORES NOTHING and keeps the
-   * default the game started with (owner decision, 2026-11-27). It never nags: the first open already stored the
-   * level, which makes every later open a later one (`isFirstMinesweeperGame`).
+   * default the game started with (owner decision, 2026-11-27); the pastille asks again whenever the player wants.
    */
   function dismissModeModal() {
     showModeModal = false;
@@ -253,6 +257,16 @@
 
   /** A mode is decided when the board is generated: not after it, nor while its challenge is asked. */
   const modeLocked = $derived(board.minesPlaced || firstClickBusy);
+
+  /** The tone of the overlay that is up (the mode modal's scrim or the game-over card's), or '' when none. */
+  const screenShade = $derived(
+    showModeModal && !modeLocked
+      ? 'bg-cn-scrim/55'
+      : board.status !== 'playing'
+        ? 'bg-black/50'
+        : ''
+  );
+
   /** Index of the cell whose first dig is being prepared (challenge fetch + generation), shown pressed meanwhile. */
   let pendingCell = $state<number | null>(null);
 
@@ -979,9 +993,30 @@
   floating controls need no inset of their own. The page is the board; there is no title bar.
 -->
 <div
-  class="bg-cn-bg flex h-full min-h-0 flex-col"
+  class="bg-cn-bg relative flex h-full min-h-0 flex-col"
   style="padding-top: var(--safe-area-inset-top, 0px); padding-bottom: var(--safe-area-inset-bottom, 0px); {sideSafePadding()}"
 >
+  <!-- THE SCRIM COVERS THE WHOLE SCREEN (production audit of 1.8.3, D6: on Android the overlays left an unshaded band of about
+       84 px at the top and 60 px at the bottom). The overlays live inside the stage, which is inset by the safe area, so the
+       bands outside it are shaded HERE, in the overlay's own tone, whenever an overlay is up. Static and decoration-free. -->
+  {#if screenShade}
+    <div
+      class="pointer-events-none absolute inset-0 z-1"
+      aria-hidden="true"
+      data-testid="screen-shade"
+    >
+      <div
+        class="absolute inset-x-0 top-0 {screenShade}"
+        style="height: var(--safe-area-inset-top, 0px);"
+      ></div>
+      <div
+        class="absolute inset-x-0 bottom-0 {screenShade}"
+        style="height: var(--safe-area-inset-bottom, 0px);"
+      ></div>
+      <div class="absolute inset-y-0 left-0 {screenShade}" style="width: {SAFE_LEFT};"></div>
+      <div class="absolute inset-y-0 right-0 {screenShade}" style="width: {SAFE_RIGHT};"></div>
+    </div>
+  {/if}
   <div
     class="relative min-h-0 flex-1 overflow-hidden"
     style="--ms-anim: {animationFactor(
@@ -1153,14 +1188,19 @@
             data-hint={hint?.kind === 'counter' ? 'counter' : undefined}
           >
             <Bomb size={16} class="text-cn-dark" />
-            {remainingMines(board)}
+            <!-- Reserved for three digits: the pill must not widen or narrow while the count falls (D7). -->
+            <span class="inline-block min-w-[3ch] text-right tabular-nums"
+              >{remainingMines(board)}</span
+            >
             {#if hint?.kind === 'counter'}
               <span class="sr-only">{m.minesweeper_hint_counter_cue()}</span>
             {/if}
           </span>
           <span class="text-text-muted flex items-center gap-1 font-mono leading-none tabular-nums">
             <Timer size={15} />
-            {m.minesweeper_time({ time: formatDurationMs(elapsedMs) })}
+            <span class="inline-block min-w-[7ch]"
+              >{m.minesweeper_time({ time: formatDurationMs(elapsedMs) })}</span
+            >
           </span>
           {#if rankedMode}
             <span title={m.minesweeper_ranked()} role="img" aria-label={m.minesweeper_ranked()}>
@@ -1229,7 +1269,7 @@
         onclick={toggleFlagPrimary}
         aria-pressed={flagPrimary}
         title={m.minesweeper_mode_hint()}
-        class="pointer-events-auto flex h-12 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-md backdrop-blur-sm transition-colors {flagPrimary
+        class="pointer-events-auto flex h-12 min-w-32 items-center justify-center gap-2 rounded-full px-5 text-sm font-bold shadow-md backdrop-blur-sm transition-colors {flagPrimary
           ? 'bg-accent text-on-accent'
           : 'ms-chip text-text-main'}"
       >
@@ -1252,11 +1292,12 @@
           ? m.minesweeper_mode_pill_locked({ mode: playModeLabel(mode) })
           : m.minesweeper_mode_pill({ mode: playModeLabel(mode) })}
         title={m.minesweeper_modal_title()}
-        class="ms-chip text-text-main pointer-events-auto flex h-12 items-center gap-2 rounded-full px-4 text-sm font-bold shadow-md backdrop-blur-sm transition-colors disabled:opacity-50"
+        class="ms-chip text-text-main pointer-events-auto flex h-12 min-w-32 items-center justify-center gap-2 rounded-full px-4 text-sm font-bold shadow-md backdrop-blur-sm transition-colors disabled:opacity-50"
       >
         <ModeGlyph size={18} strokeWidth={2.5} />
         {playModeShortLabel(mode)}
-        {#if !modeLocked}<ChevronUp size={16} strokeWidth={2.5} />{/if}
+        <!-- The chevron keeps its room once the mode is locked, so the pill and the bar do not re-centre at the first dig (D7). -->
+        <ChevronUp size={16} strokeWidth={2.5} class={modeLocked ? 'invisible' : ''} />
       </button>
       {#if hintOffered}
         <!-- The miner's lamp (unranked only; owner, 2026-11-27, was a bulb): lights what justifies the next certain move, never the move.

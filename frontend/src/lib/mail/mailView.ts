@@ -1,3 +1,4 @@
+import { andSearchTerm } from './mailFormat';
 import type { OutgoingMessage } from './mailTypes';
 
 /**
@@ -6,11 +7,18 @@ import type { OutgoingMessage } from './mailTypes';
  */
 export type MailView = { kind: 'folder'; folderId: string } | { kind: 'flagged' };
 
-/** The folder a view lists (`null`: the whole mailbox) and the search term it adds. */
-export function viewScope(view: MailView): { folderId: string | null; term: string } {
+/**
+ * The folder a view lists (`null`: the whole mailbox) and the query it is searched with: the
+ * reader's query (`mailListQuery`) ANDed with the view's own term, the reader's in its own
+ * parentheses - a search with an `or` in "Suivis" stays among the flagged conversations.
+ */
+export function viewSearch(
+  view: MailView,
+  readerQuery: string
+): { folderId: string | null; query: string } {
   return view.kind === 'folder'
-    ? { folderId: view.folderId, term: '' }
-    : { folderId: null, term: 'is:flagged' };
+    ? { folderId: view.folderId, query: readerQuery.trim() }
+    : { folderId: null, query: andSearchTerm(readerQuery, 'is:flagged') };
 }
 
 /**

@@ -311,8 +311,9 @@ which is how three chains came to each re-derive the same fact:
    stable APPLIES them before `prod-released` moves. The same runner lives on MiConnect's host, so
    `apply-blueprints.sh` reaches the worker container directly. The fresh-instance gate before both
    is the CI job `test-miconnect-blueprints` ([authentik](infrastructure/authentik.md#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30)),
-   a two-leg matrix since 2026-11-25 - `fresh` (an empty authentik, budget 20 min, measured 8.6-10.1)
-   and `upgraded` (main's blueprints first, budget 35 min, measured 10.1 then over 15) - in parallel,
+   a two-leg matrix since 2026-11-25 - `fresh` (an empty authentik, budget 40 min since 2026-11-29:
+   its last ten runs took 12.8-18.1 min and two were cancelled at the old 20) and `upgraded` (main's
+   blueprints first, budget 35 min, max 21.3 over the same runs) - in parallel,
    each with its own budget: as two steps of one job under 25 min the pair was cancelled at 25 once
    the editor's reach tests joined it. The job id is unchanged, so `CI passed` needs it as before and
    fails when either leg fails.

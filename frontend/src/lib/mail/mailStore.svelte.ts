@@ -3,7 +3,7 @@ import { mailClassOf } from './eligibility';
 import { classifyMailFailure, type MailError } from './mailErrors';
 import type { MailApi } from './mailApi';
 import type { MailEligibility, MailSession, MailSessionState } from './mailSession';
-import type { ConversationSummary, MailActionOp, MailFolder } from './mailTypes';
+import type { ConversationSummary, MailActionOp, MailConversation, MailFolder } from './mailTypes';
 import { flattenFolders } from './zimbraParse';
 
 /**
@@ -29,7 +29,7 @@ const LEAVES_FOLDER: ReadonlySet<MailActionOp> = new Set([
 ]);
 
 /** The page size of a conversation list. */
-export const MAIL_PAGE_SIZE = 50;
+const MAIL_PAGE_SIZE = 50;
 
 /**
  * The folder "Archiver" moves to (owner decision, lot 3): a root-level folder of this name, created
@@ -46,6 +46,30 @@ export function isArchiveFolder(folder: Pick<MailFolder, 'name' | 'parentId' | '
     folder.name.toLowerCase() === ARCHIVE_FOLDER_NAME.toLowerCase()
   );
 }
+
+/**
+ * What a done `op` makes of an OPEN conversation's own state: read and unread, flagged and not, on
+ * every message. Any other op takes it out of the list, and the screen closes it.
+ */
+export function conversationAfter(
+  conversation: MailConversation,
+  op: MailActionOp
+): MailConversation {
+  const flags =
+    op === 'read' || op === 'unread'
+      ? { unread: op === 'unread' }
+      : op === 'flag' || op === 'unflag'
+        ? { flagged: op === 'flag' }
+        : null;
+  if (!flags) return conversation;
+  return {
+    ...conversation,
+    messages: conversation.messages.map((msg) => ({ ...msg, flags: { ...msg.flags, ...flags } })),
+  };
+}
+
+/** Told of an action the server DID apply: its op and the conversations it touched. */
+export type MailActedListener = (op: MailActionOp, ids: readonly string[]) => void;
 
 /** The eligibility of what a session state names (D1). */
 export function eligibilityOf(state: MailSessionState): MailEligibility {
@@ -76,7 +100,10 @@ export class MailStore {
   hasMore = $state(false);
   /** A list page is being loaded. */
   loading = $state(false);
-  /** The last failure of a list or an action, typed, for the screen to word. */
+  /**
+   * The last failure of a LIST (the folders, a page), typed, for the screen to word. An action's
+   * failure is not kept here: it is rethrown to the press that asked, which says it once, as a toast.
+   */
   error = $state<MailError | null>(null);
   /** The ids of the conversations selected for a bulk action. */
   selected = $state<string[]>([]);
@@ -97,6 +124,10 @@ export class MailStore {
 
   private generation = 0;
   private readonly unsubscribe: () => void;
+  /** The folder tree's load of this session, in flight or done ({@link ensureFolders}); reset empties it. */
+  private foldersLoad: Promise<void> | null = null;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- subscribers, never read by a template
+  private readonly actedListeners = new Set<MailActedListener>();
 
   constructor(
     private readonly api: MailApi,
@@ -119,6 +150,16 @@ export class MailStore {
   /** Stops following the session (the screen that made the store is gone). */
   dispose(): void {
     this.unsubscribe();
+    this.actedListeners.clear();
+  }
+
+  /**
+   * Follows every action the server applied, whoever pressed it (a bar, a sheet, a swipe): an open
+   * conversation keeps its own read and flag state in step with it. Returns the unsubscribe.
+   */
+  onActed(listener: MailActedListener): () => void {
+    this.actedListeners.add(listener);
+    return () => this.actedListeners.delete(listener);
   }
 
   /** Empties everything this store holds: a sign-out, or a closed account (D8). */
@@ -134,26 +175,51 @@ export class MailStore {
     this.loading = false;
     this.error = null;
     this.selected = [];
+    this.foldersLoad = null;
   }
 
-  /** Reloads the folder tree and its counts. */
-  async refreshFolders(): Promise<void> {
+  /**
+   * The folder tree, loaded ONCE for the mailbox opened: the badge's warm-up and the screen that
+   * opens it both ask, and the second joins the first's load (in flight or done) instead of asking
+   * the server again. A load that failed or was dropped is not kept, so the next ask loads.
+   */
+  ensureFolders(): Promise<void> {
+    if (this.foldersLoad) {
+      Log.d('MAIL-STORE', 'folder tree already loading or loaded - joined');
+      return this.foldersLoad;
+    }
+    return this.refreshFolders();
+  }
+
+  /** Reloads the folder tree and its counts (a refresh, an action): always asks the server. */
+  refreshFolders(): Promise<void> {
     Log.d('MAIL-STORE', 'refresh folders');
+    const load: Promise<void> = this.loadFolders().then((applied) => {
+      if (!applied && this.foldersLoad === load) this.foldersLoad = null;
+    });
+    this.foldersLoad = load;
+    return load;
+  }
+
+  /** One folder-tree request; whether its answer was applied to this store. */
+  private async loadFolders(): Promise<boolean> {
     const generation = this.generation;
     try {
       const folders = await this.api.folders();
       if (generation !== this.generation) {
         Log.d('MAIL-STORE', 'a folder tree for a store reset since was dropped');
-        return;
+        return false;
       }
       this.folders = folders;
+      return true;
     } catch (err) {
       if (generation !== this.generation) {
         Log.d('MAIL-STORE', 'a folder failure for a store reset since was dropped');
-        return;
+        return false;
       }
       this.error = classifyMailFailure(err);
       Log.w('MAIL-STORE', `the folders did not load (${this.error.kind})`);
+      return false;
     }
   }
 
@@ -242,8 +308,10 @@ export class MailStore {
    * Applies `op` to `ids` (the selection by default) in ONE call, then updates the list - in place
    * where the result is certain (a row leaves, a flag), from the SERVER where it is a count (read,
    * unread: how many messages a conversation action touched is the server's to say) - and reloads the
-   * folder counts. Nothing is applied to a store reset or re-listed while the call was out. `folderId` is the destination of a move. Rethrows the typed failure:
-   * an action is a press, and the screen that pressed it owes the answer.
+   * folder counts. Nothing is applied to a store reset or re-listed while the call was out; the
+   * {@link onActed} listeners are told either way, as the server did apply it. `folderId` is the
+   * destination of a move. Rethrows the typed failure, and keeps it out of {@link error}: an action
+   * is a press, and the screen that pressed it says it once.
    */
   async act(
     op: MailActionOp,
@@ -261,10 +329,10 @@ export class MailStore {
       });
     } catch (err) {
       const failure = classifyMailFailure(err);
-      if (generation === this.generation) this.error = failure;
       Log.w('MAIL-STORE', `act ${op} failed (${failure.kind})`);
       throw failure;
     }
+    this.tellActed(op, targets);
     if (generation !== this.generation) {
       Log.d('MAIL-STORE', `act ${op} answered for a list no longer shown - not applied`);
       return;
@@ -292,14 +360,23 @@ export class MailStore {
     const existing = this.folders.find(isArchiveFolder);
     if (existing) return existing;
     Log.i('MAIL-STORE', 'no archive folder in the mailbox - it is created');
-    const generation = this.generation;
     try {
       return await this.api.createFolder(ARCHIVE_FOLDER_NAME);
     } catch (err) {
       const failure = classifyMailFailure(err);
-      if (generation === this.generation) this.error = failure;
       Log.w('MAIL-STORE', `the archive folder was not created (${failure.kind})`);
       throw failure;
+    }
+  }
+
+  /** Tells every {@link onActed} listener, each on its own: one that throws does not silence the rest. */
+  private tellActed(op: MailActionOp, ids: readonly string[]): void {
+    for (const listener of this.actedListeners) {
+      try {
+        listener(op, ids);
+      } catch (err) {
+        Log.w('MAIL-STORE', `an acted listener threw on ${op}`, err);
+      }
     }
   }
 

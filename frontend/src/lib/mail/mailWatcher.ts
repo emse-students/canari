@@ -76,7 +76,7 @@ export const WAIT_TIMEOUT_SECONDS = 60;
 export const DELTA_PAGE_SIZE = 50;
 
 /** Zimbra's fixed id of the inbox. */
-export const INBOX_FOLDER_ID = '2';
+const INBOX_FOLDER_ID = '2';
 
 /** A new unread inbox message: what a notification is made of. */
 export type NewMail = Pick<MessageSummary, 'id' | 'conversationId' | 'from' | 'subject' | 'date'>;

@@ -17,7 +17,9 @@
     Plus,
     Check,
     Camera,
+    Sparkles,
   } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import CameraOverlay from '$lib/components/reels/CameraOverlay.svelte';
   import { chatReelAllowed } from '$lib/reels/chatReelWriter';
   import GlassMenuButton, {
@@ -161,6 +163,13 @@
     pendingFiles?: PendingMediaFile[];
     /** Callback to remove a staged file by its index. */
     onRemovePendingFile?: (index: number) => void;
+    /** HD toggle of the staged photos (off by default); shown only when a photo can grow. */
+    photoHd?: boolean;
+    /**
+     * Asks for the HD state `hd` for the photos of this send. The parent re-encodes the staged photos
+     * and answers through `photoHd`; the switch never assumes its own tap succeeded.
+     */
+    onTogglePhotoHd?: (hd: boolean) => void;
     /** A picked video being re-encoded before it joins `pendingFiles` - drawn with its cancel. */
     videoPreparation?: VideoPreparationState;
     /** The conversation's members, suggested locally by the @mention picker. */
@@ -199,6 +208,8 @@
     onSendVoiceNote,
     pendingFiles = [],
     onRemovePendingFile,
+    photoHd = false,
+    onTogglePhotoHd,
     videoPreparation,
     mentionRoster,
     mentionEveryone = false,
@@ -1062,6 +1073,21 @@
           <div class="text-text-muted text-2xs mb-2 px-1 font-bold">
             {m.chat_pending_files_count({ pendingFiles: pendingFiles.length })}
           </div>
+          {#if onTogglePhotoHd && pendingFiles.some((entry) => entry.source)}
+            <Button
+              variant={photoHd ? 'primary' : 'soft'}
+              class="mb-2 min-h-11"
+              aria-describedby="photo-hd-hint"
+              data-testid="photo-hd-toggle"
+              role="switch"
+              aria-checked={photoHd}
+              onclick={() => onTogglePhotoHd(!photoHd)}
+            >
+              <Sparkles size={12} strokeWidth={2.5} />
+              {m.chat_photo_hd_label()}
+            </Button>
+            <span id="photo-hd-hint" class="sr-only">{m.chat_photo_hd_hint()}</span>
+          {/if}
           <!--
           THE ROW'S PADDING IS THE OVERHANG'S ROOM. A scroll container (`overflow-y-auto` forces
           `overflow-x` to clip too) cuts whatever leaves its padding box, and the recording tile's

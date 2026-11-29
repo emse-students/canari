@@ -5,7 +5,9 @@
    * Loaded whole (`MailApi.conversation`), oldest first: the newest message open, the earlier ones
    * folded to one line each, and beyond two of them a "N messages plus anciens" pill. An unread
    * conversation is marked read as it opens - one call, through the store, so the list and the
-   * badge follow. The HTML body is sandboxed (`MailHtmlFrame`, D9); a text body is text.
+   * badge follow. Its read and flag state follow EVERY action the server applied to it, whoever
+   * pressed it (`MailStore.onActed`), so the star and the bar always offer the opposite of what it
+   * is. The HTML body is sandboxed (`MailHtmlFrame`, D9); a text body is text.
    */
   import { untrack } from 'svelte';
   import {
@@ -25,6 +27,7 @@
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
   import { classifyMailFailure, type MailError } from '$lib/mail/mailErrors';
+  import { conversationAfter } from '$lib/mail/mailStore.svelte';
   import { mailErrorRetryable, mailErrorText } from '$lib/mail/mailErrorText';
   import {
     attachmentFileName,
@@ -92,13 +95,8 @@
       showOlder = false;
       if (opened.messages.some((msg) => msg.flags.unread)) {
         try {
+          // The thread turns read through `onActed`, like any other action on it.
           await client.store.act('read', [id]);
-          if (conversation?.id === id) {
-            conversation.messages = conversation.messages.map((msg) => ({
-              ...msg,
-              flags: { ...msg.flags, unread: false },
-            }));
-          }
         } catch (err) {
           Log.w('MAIL-UI', `the thread was not marked read (${classifyMailFailure(err).kind})`);
         }
@@ -119,6 +117,14 @@
       void load(id);
     });
   });
+
+  $effect(() =>
+    client.store.onActed((op, ids) => {
+      if (!conversation || !ids.includes(conversation.id)) return;
+      Log.d('MAIL-UI', `the open thread follows ${op}`);
+      conversation = conversationAfter(conversation, op);
+    })
+  );
 
   const messages = $derived(conversation?.messages ?? []);
   const anyUnread = $derived(messages.some((msg) => msg.flags.unread));
