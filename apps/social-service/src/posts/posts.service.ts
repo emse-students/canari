@@ -1049,6 +1049,8 @@ export class PostsService {
     // The author's own act settles a request still waiting on them and overrides their own earlier
     // refusal (`ProposalsService.proposeToUser`): only a carrier is taken.
     const own = post.authorId === viewer.viewerId;
+    // A muted author's own request is refused (`authorMuted`): offered only when it would be taken.
+    if (own && viewer.muted) return false;
     const asked = own ? [] : (viewer.personalRequests.get(post.id) ?? []);
     const taken = new Set([
       ...(post.republishedBy ?? []).map((r) => r.id),

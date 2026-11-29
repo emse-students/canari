@@ -285,6 +285,18 @@ describe('PostsService republication fields', () => {
       );
     });
 
+    it('does not offer a MUTED author the entry: their request would be refused', async () => {
+      const muted = makeService({
+        post: personalPost,
+        personalAs: [A2],
+        requestable: true,
+        muted: true,
+      });
+      expect((await muted.getById('p1', { viewerId: 'author' })).canRequestRepublication).toBe(
+        false
+      );
+    });
+
     it('lets the AUTHOR withdraw every republication of their personal post', async () => {
       const service = makeService({ post: personalPost, republishers: [A2, 'asso-3'] });
       expect((await service.getById('p1', { viewerId: 'author' })).canUnrepublishAs).toEqual([
