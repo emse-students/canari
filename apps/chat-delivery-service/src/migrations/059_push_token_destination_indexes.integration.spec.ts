@@ -234,57 +234,73 @@ maybe('migration 059 and the one-owner rule against PostgreSQL', () => {
     expect((await rows()).map((r) => `${r.userId}/${r.deviceId}`)).toEqual(['user-B/B-phone']);
   });
 
-  it('a claim that arrives while another holds its locks WAITS, then wins cleanly: one owner, no deadlock', async () => {
+  /**
+   * NO CROSSING, PROVED BY CONSTRUCTION. B's refresh is run through the controller and PARKED right
+   * after its lock statement: a test-only trigger makes B's UPDATE wait for an advisory lock this
+   * test holds. A's registration is then started and observed WAITING. The advisory lock is released
+   * last. With the lock-first order, A queues behind B's row locks and both finish, one owner left;
+   * with the OLD order (write first, evict after) A upserts its own row, then waits on B's row, while
+   * B - released - waits on A's row: a cycle, and PostgreSQL aborts one of the two (`deadlock detected`).
+   */
+  it('a claim that arrives while another is parked after its locks WAITS and both finish: no crossing, one owner', async () => {
     await controller.registerPushToken(
       { token: 'apns-1', platform: 'ios', voipToken: 'voip-1', deviceId: 'A-phone' },
       'user-A',
       SID
     );
-    await controller.registerPushToken(
-      { token: 'apns-B0', platform: 'ios', deviceId: 'B-phone' },
-      'user-B',
-      SID
+    // B's row holds the SAME token as A's: the state a shared install is in before either claims it
+    // (inserted directly - a registration would evict A at once). Each row is then the other's
+    // eviction target, which is what makes a wrong lock order a cycle.
+    await ds.query(
+      `INSERT INTO push_token ("userId", "deviceId", token, platform) VALUES ('user-B', 'B-phone', 'apns-1', 'ios')`
     );
-    // B's refresh, frozen right after its lock statement (the rows it may touch, in id order).
+    const [{ key }] = (await ds.query(`SELECT hashtext('${schema}')::int AS key`)) as Array<{
+      key: number;
+    }>;
+    // Parks B after its UPDATE has locked and changed its row (and only B), until the advisory lock is free. A's upsert fires it too, and passes.
+    await ds.query(`
+      CREATE FUNCTION it_park() RETURNS trigger AS $$
+      BEGIN
+        IF NEW."userId" = 'user-B' THEN PERFORM pg_advisory_xact_lock(${key}); END IF;
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql;
+      CREATE TRIGGER it_park AFTER UPDATE ON push_token
+        FOR EACH ROW EXECUTE FUNCTION it_park();`);
     const holder = await connect();
+    let b: Promise<unknown> | undefined;
+    let a: Promise<unknown> | undefined;
     try {
       await holder.query('BEGIN');
-      const locked = await holder.query(
-        `SELECT id, "userId", "deviceId" FROM push_token
-          WHERE ("userId" = 'user-B' AND "deviceId" = 'B-phone')
-             OR ("userId" <> 'user-B' AND "voipToken" = 'voip-1')
-          ORDER BY id FOR UPDATE`
-      );
-      expect(locked.rows.map((r: { userId: string }) => r.userId).sort()).toEqual([
-        'user-A',
-        'user-B',
-      ]);
+      await holder.query(`SELECT pg_advisory_xact_lock(${key})`);
 
-      // A's registration of the same install arrives NOW and must queue behind that lock - before
-      // the change, it wrote its own row first and the two crossed.
-      const arriving = controller.registerPushToken(
+      b = controller.refreshPushTokenViaSecret('PushSecret x', {
+        userId: 'user-B',
+        deviceId: 'B-phone',
+        voipToken: 'voip-1',
+      });
+      await untilBlockedBehind(admin, holder, {
+        what: 'B refresh parked after its lock statement',
+        settled: settledFlag(b),
+      });
+
+      a = controller.registerPushToken(
         { token: 'apns-1', platform: 'ios', voipToken: 'voip-1', deviceId: 'A-phone' },
         'user-A',
         SID
       );
       await untilBlockedBehind(admin, holder, {
-        what: "A's registration waiting for B's locks",
-        settled: settledFlag(arriving),
+        what: 'A registration waiting on B',
+        atLeast: 2,
+        settled: settledFlag(a),
       });
 
-      // B's refresh finishes: takes the VoIP token, removes A's row, commits.
-      await holder.query(`UPDATE push_token SET "voipToken" = 'voip-1'
-                           WHERE "userId" = 'user-B' AND "deviceId" = 'B-phone'`);
-      await holder.query(
-        `DELETE FROM push_token WHERE "userId" = 'user-A' AND "voipToken" = 'voip-1'`
-      );
       await holder.query('COMMIT');
-
-      // A's claim resumes: it registers afresh (its upsert creates the row) and evicts B's.
-      await arriving;
     } finally {
       await holder.end();
     }
+    // Neither is aborted: B (released first) takes the VoIP token and removes A's row; A's claim then
+    // resumes, registers afresh and removes B's.
+    await expect(Promise.all([b, a])).resolves.toBeDefined();
     expect((await rows()).map((r) => `${r.userId}/${r.deviceId}`)).toEqual(['user-A/A-phone']);
   });
 });
