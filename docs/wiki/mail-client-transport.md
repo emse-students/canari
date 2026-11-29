@@ -428,7 +428,6 @@ and an HS256 token signed with that secret.
 - **Before the relay goes on**: RENATER's per-IP limits and the egress exemption (an owner action),
   D2 on the migration target, and the register line in the pull request that flips it on dev
   ([precondition](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md)).
-- The macOS runner's Homebrew LLVM path for the ring build is written but has not run in CI yet.
 
 ## As built - lot 2
 
@@ -510,18 +509,21 @@ client and a `MailContext` - the Canari account id, a getter for the session's d
 - every device key change re-seals it beside the stores (`moveRememberedMailPassword` in
   `pinChange.ts`, at both call sites of `moveDeviceRecoveryCode`), idempotently, and NEVER fatally:
   a password that could not move costs one password prompt, not a half-moved key change;
+- EVERY Canari sign-out forgets it, the mail session or none (`clearAuthUnderway` in
+  `stores/auth.ts`, `forgetMailPassword` of the leaving account; lead, 2026-11-29, reversible): a
+  signed-out device holds no sealed password at all, so the offline guess below is open only while
+  the account is signed in on that device. Held by `auth.mailPassword.test.ts`;
 - the account deletion sweeps it (`exactKeys` in `accountLocalKeys.ts`).
 
 Unticked, nothing is written and any earlier entry is removed: the token lives in memory only and
 the password is asked again when it lapses.
 
-**Offered everywhere, with no warning (owner, 2026-11-27, the review's I2).** The exposure: on the
-web and the desktop the device key is derived from the PIN, so a stolen `localStorage` lets the
-sealed password be guessed OFFLINE against the PIN; on a phone the key is the hardware keystore's.
-The owner keeps "remember the password" on phones, web and desktop alike, with no warning: the ENT
-sign-in itself requires a second factor, and this is no worse than a browser remembering the
-password or keeping a session cookie. Measured on Partage: `AuthRequest` accepts the password ALONE,
-no second factor - so on the web and the desktop the mailbox itself is protected by the PIN only.
+**Offered everywhere, with no warning (owner, 2026-11-27, confirmed 2026-11-28, the review's I2).**
+The exposure - a weak PIN leaves the sealed password open to an OFFLINE guess on the web and the
+desktop, while the account is signed in there - is stated ONCE, as a fact of the design, in
+[mail-client D6](mail-client.md#d6---the-remembered-password-owner-2026-11-28). Measured on Partage:
+`AuthRequest` accepts the password ALONE, no second factor - so on the web and the desktop the
+mailbox itself is protected by the PIN only.
 
 #### D7 - the typed errors
 

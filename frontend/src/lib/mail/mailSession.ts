@@ -181,6 +181,12 @@ export class MailSession {
       throw new MailError('not_eligible', 'domain');
     }
     const { token, account } = await this.authenticate(name, password, epoch);
+    // `authenticate` checked the epoch before it returned, but THIS continuation runs a microtask
+    // later: a sign-out may have landed in between, so the check is made again before anything.
+    if (epoch !== this.epoch) {
+      await this.endQuietly(token);
+      throw superseded();
+    }
     let remembered = false;
     if (remember) {
       const key = this.context.deviceKey();
@@ -284,7 +290,8 @@ export class MailSession {
 
   /**
    * `AuthRequest` then `GetInfoRequest`: a token and the canonical account, eligible (D1). Installs
-   * NOTHING - the caller does, in the same synchronous step as its last epoch check. A token obtained
+   * NOTHING - the caller does, after checking the epoch AGAIN once this returns (its continuation
+   * runs a microtask later, so the check made here does not cover it). A token obtained
    * for an epoch that has moved is ended on the server and the call ends `not_signed_in`. Faults are
    * classified as answers to the session's own sign-in (`auth`).
    */
@@ -457,6 +464,12 @@ export class MailSession {
         this.dropToken('password_refused', name);
       }
       throw failure;
+    }
+    // The same re-check as in `signIn`: a sign-out between `authenticate`'s return and this line
+    // ends the token instead of installing it.
+    if (epoch !== this.epoch) {
+      await this.endQuietly(signedIn.token);
+      throw superseded();
     }
     this.token = signedIn.token;
     this.authName = name;

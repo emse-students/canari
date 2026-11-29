@@ -63,8 +63,9 @@ What they cannot see is declared in `knip.json`:
   in by `platformMlsService()` in `vite.config.js` for the native build);
 - `src/lib/mail/connect.ts` (2026-11-27): the mail client's entry, which lot 1 ships with NO consumer
   by design - the transport is switched off and no tab exists yet
-  ([mail-client-transport](mail-client-transport.md)). Lot 2's session imports it; that pull
-  request deletes this entry;
+  ([mail-client-transport](mail-client-transport.md)). Lot 2's session does not import it (it is
+  handed a `ZimbraSoapClient`, built by the caller); lot 3's `mailClient.svelte.ts` wires it, and
+  that pull request deletes this entry and its line in `knip.json`;
 - `scripts/**` (run by hand or by the Makefile);
 - `ignoreUnresolved`: the generated `$lib/wasm`, `$lib/proto/canari` and `$lib/paraglide`, which are
   not in git;
