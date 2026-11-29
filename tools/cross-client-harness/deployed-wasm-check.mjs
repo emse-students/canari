@@ -43,6 +43,18 @@ const base = (process.argv[2] ?? (await import('./site.mjs')).SITE).replace(/\/+
 // build's shell, naming the previous build's wasm - which would pass a bad build, or refuse a good
 // one. A cache keys on the URL including its query, so a unique one reaches the origin. Chunks are
 // content-hashed and need no such care.
+const LANDING = `${base}/?deployed-wasm-check=${Date.now()}`;
+
+// ONE ATTEMPT, NO RETRY, AND A TIMEOUT THAT NAMES WHAT IT WAITS FOR (2026-11-29). The landing page
+// is read through the PUBLIC path (Cloudflare, the tunnel, the host proxy, the edge relay, the
+// frontend), which no deploy step proves: the deploy's own health checks go straight to the
+// containers. A read that stalls there is a finding about that path, and a clock-driven retry
+// would only hide it, so the check asks once and prints where the answer stopped. 30 s is the
+// longest an uncached SSR render of `/` plus the tunnel round trip is allowed to take before the
+// estate counts as not serving (measured 0.2-0.6 s on 2026-11-29, so 30 s is 50x the norm); a
+// chunk is static and gets 10 s.
+const LANDING_TIMEOUT_MS = 30_000;
+const CHUNK_TIMEOUT_MS = 10_000;
 
 /** What the last failed read of each URL actually returned, so the failure branch can NAME it. */
 const received = new Map();
@@ -51,11 +63,13 @@ const received = new Map();
 function describe(res, body) {
   const title = body.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim();
   const head = body.slice(0, 120).replace(/\s+/g, ' ');
-  return `HTTP ${res.status}, content-type ${res.headers.get('content-type') ?? 'none'}, ${title ? `title "${title}"` : `first bytes "${head}"`}`;
+  const hops = ['server', 'cf-ray', 'cf-cache-status'].map((h) => `${h}=${res.headers.get(h) ?? '-'}`).join(' ');
+  return `${hops}; HTTP ${res.status}, content-type ${res.headers.get('content-type') ?? 'none'}, ${title ? `title "${title}"` : `first bytes "${head}"`}`;
 }
 
 /** Fetches `url` as text, or `null` when it cannot be read - a chunk that 404s is not fatal. */
-async function text(url, timeoutMs = 10_000) {
+async function text(url, timeoutMs = CHUNK_TIMEOUT_MS) {
+  const t0 = Date.now();
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     const body = await res.text();
@@ -66,30 +80,8 @@ async function text(url, timeoutMs = 10_000) {
     received.set(url, describe(res, body));
     return body;
   } catch (e) {
-    received.set(url, `no answer: ${e.name}: ${e.message} (after at most ${timeoutMs} ms)`);
+    received.set(url, `no answer: ${e.name}: ${e.message} (after ${Date.now() - t0} ms, limit ${timeoutMs} ms)`);
     return null;
-  }
-}
-
-// THE LANDING PAGE IS GIVEN A READINESS WINDOW. The deploy step recreates the containers a minute
-// or two before this runs, and the SSR frontend's first uncached render is slow: on 2026-11-29 the
-// one 10 s read of `/` timed out (the step failed after exactly 10 s) while the same check passed
-// minutes later. The check is asked about the estate AFTER a deploy, so waiting for the estate to
-// answer is part of the question, not a retry of a flake. The window is bounded and every
-// attempt's outcome is kept, so a real outage still fails and says why.
-const READY_WINDOW_MS = 120_000;
-const READY_TIMEOUT_MS = 20_000;
-
-/** Reads the landing page until it answers 200 or the window closes. */
-async function landingWhenReady() {
-  const deadline = Date.now() + READY_WINDOW_MS;
-  for (let attempt = 1; ; attempt++) {
-    const url = `${base}/?deployed-wasm-check=${Date.now()}`;
-    const body = await text(url, READY_TIMEOUT_MS);
-    if (body !== null) return { url, body };
-    console.error(`[deployed-wasm] landing attempt ${attempt}: ${received.get(url)}`);
-    if (Date.now() >= deadline) return null;
-    await new Promise((r) => setTimeout(r, 5_000));
   }
 }
 
@@ -100,10 +92,7 @@ async function landingWhenReady() {
  */
 async function findWasmPath() {
   const seen = new Set();
-  const landing = await landingWhenReady();
-  if (landing === null) return null;
-  let frontier = [landing.url];
-  const landingBody = landing.body;
+  let frontier = [LANDING];
 
   for (let depth = 0; depth <= MAX_DEPTH; depth++) {
     const next = [];
@@ -111,7 +100,7 @@ async function findWasmPath() {
       if (seen.has(url)) continue;
       seen.add(url);
 
-      const body = url === landing.url ? landingBody : await text(url);
+      const body = await text(url, url === LANDING ? LANDING_TIMEOUT_MS : CHUNK_TIMEOUT_MS);
       if (body === null) continue;
 
       const wasm = body.match(/[A-Za-z0-9/_.-]*mls_wasm_bg\.[A-Za-z0-9_-]+\.wasm/)?.[0];
