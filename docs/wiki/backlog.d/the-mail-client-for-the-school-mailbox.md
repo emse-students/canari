@@ -9,8 +9,8 @@ the only copy.
 The lots, in order:
 
 1. the transport: rustls in WASM and native, and the blind relay in `chat-gateway`;
-2. the Zimbra client: sign-in, the sealed password (owner, 2026-11-28: the native vault on the
-   phones, the device key elsewhere), mail, actions, the directory, typed errors;
+2. the Zimbra client: sign-in, the sealed password (owner, 2026-11-28: sealed under the device key
+   on every platform - a key only the hardware keystore holds on the phones, PIN-derived elsewhere), mail, actions, the directory, typed errors;
 3. the screens and the "Mail" tab, the HTML sandbox, and the register and privacy lines;
 4. Android notifications, with a battery measurement.
 
