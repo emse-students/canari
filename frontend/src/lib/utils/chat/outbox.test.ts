@@ -267,6 +267,8 @@ function makeMls(
       return accepted();
     }),
     waitForMessageQueueIdle: vi.fn(async () => {}),
+    holdForHandOff: vi.fn(async () => {}),
+    releaseHandOff: vi.fn(),
   } as any;
 }
 
@@ -518,6 +520,79 @@ describe('outbox flusher - offline guards', () => {
     await outbox.flush();
     expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
     expect(storage._map.size).toBe(0);
+  });
+});
+
+// REVIEW OF #4249: on a mobile app leaving the screen, the leave hands the MLS state to the background
+// engines (the native drain sends from its export). A send this process encrypts AFTER that export
+// spends the generation the native drain spends too, and the peer refuses one as `SecretReuseError`.
+describe('outbox hand-off to the background engines', () => {
+  beforeEach(() => {
+    connectivity.reset();
+  });
+
+  it('encrypts nothing while handed off, and drains what was held once taken back', async () => {
+    const storage = makeStorage([textEntry('m1', 'g1', 100)]);
+    const mlsService = makeMls();
+    const outbox = createOutbox(makeDeps({ mlsService, storage, isGroupHealthy: () => true }));
+
+    await outbox.handOff();
+    await outbox.flush();
+    expect(mlsService.sendMessage).not.toHaveBeenCalled();
+    expect(storage._map.get('m1')!.attempts).toBe(0);
+
+    outbox.takeBack();
+    await outboxIdle();
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+    expect(storage._map.size).toBe(0);
+    // The outbox is one path; the MLS seam parks every other one, and is held after the lanes.
+    expect(mlsService.holdForHandOff).toHaveBeenCalledTimes(1);
+    expect(mlsService.releaseHandOff).toHaveBeenCalled();
+  });
+
+  it('waits for the attempt in flight, then stops the lane before its next entry', async () => {
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((resolve) => (releaseFirst = resolve));
+    let sends = 0;
+    const storage = makeStorage([textEntry('m1', 'g1', 100), textEntry('m2', 'g1', 200)]);
+    const mlsService = makeMls({
+      send: async () => {
+        sends++;
+        if (sends === 1) await firstHeld;
+      },
+    });
+    const outbox = createOutbox(makeDeps({ mlsService, storage, isGroupHealthy: () => true }));
+
+    const flushing = outbox.flush();
+    await outboxIdle();
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+
+    let handedOff = false;
+    const handing = outbox.handOff().then(() => (handedOff = true));
+    await outboxIdle();
+    // The attempt in flight is in the export: the hand-off waits for it.
+    expect(handedOff).toBe(false);
+
+    releaseFirst();
+    await Promise.all([handing, flushing]);
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+    expect(storage._map.has('m2')).toBe(true);
+
+    outbox.takeBack();
+    await outboxIdle();
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(2);
+    expect(storage._map.size).toBe(0);
+  });
+
+  it('a take-back with nothing held starts no flush of its own', async () => {
+    const storage = makeStorage([textEntry('m1', 'g1', 100)]);
+    const mlsService = makeMls();
+    const outbox = createOutbox(makeDeps({ mlsService, storage, isGroupHealthy: () => true }));
+
+    await outbox.handOff();
+    outbox.takeBack();
+    await outboxIdle();
+    expect(mlsService.sendMessage).not.toHaveBeenCalled();
   });
 });
 

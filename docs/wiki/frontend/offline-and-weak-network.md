@@ -1424,3 +1424,175 @@ On a Tauri phone two HTTP stacks reach the same server: the WebView's own (Chrom
 **What it deliberately does not do.** `isOffline` is still ONE flag: a feed read the WebView could serve stays refused while a plugin verdict stands, exactly as it was refused before. Splitting the flag per consumer (the outbox depends on the plugin's stack, a feed read on the WebView's) is the larger model the 2026-11-25 entry weighed; this change takes the part that ends the flap (a verdict is lifted only by the stack that earned it) without touching every `isOffline` reader. A failure that carries no stack (an XHR upload, `trackedFetch` over a non-routed `fetch`) behaves as before.
 
 Tests: `connectivity.test.ts` ("two HTTP stacks, one verdict": a WebView answer never lifts a plugin verdict and no flush follows, ONE `server unreachable` line, the plugin's answer lifts it once, the probe runs through the plugin, a stack-less answer lifts as always), `transportFailure.test.ts` (the tags). Reading owed on the Mi 9T: [reading entry](../backlog.d/reading-owed-a-plugin-verdict-is-lifted-by-the-plugin-alone.md).
+
+## The pause follows the screen, not the visibility API (1.8.4-alpha.1, 2026-11-29)
+
+**What the reading wrote** (Mi 9T, a warm notification tap after a spell off screen):
+`[WS] 4 pings without server response - closing zombie connection` twice, 10 s and 17 s after the
+return, and `[CONNECTIVITY] server unreachable (transport failure: string, plugin stack)` once, 6 s
+into a spell off screen.
+
+**Which of the two causes it was, from the log ring.** Three spells of 17-36 s each began with
+`[FOREGROUND] app in the background` (the activity's `onPause`, the `canari:foreground` edge) and
+carried NO page-hidden edge: no `[CHAT_VIEW] page hidden`, no `[LIFECYCLE] App in background -
+connection paused`. The fourth spell's `hidden` came 36 s after its `onPause`. So the socket pause,
+keyed on `visibilitychange` in `ChatBackgroundService`, never ran: the socket stayed open and kept
+pinging while the OS starved the app's link, and it was really dead - the pings sent AFTER the return
+(one in the first spell, two in the second, at the 8 s heartbeat) went unanswered too, so the watchdog's count was honest. The presence poll
+(`createPausableInterval`, also keyed on `visibilitychange`) kept polling off screen, and its starved
+request was the `server unreachable`. Not a counter defect, not a resume probing too early: the
+upstream cause is that two pause paths read the one signal that does not move on that Android path.
+
+**Reproduced and not reproduced.** On the bench Mi 9T (1.8.4-alpha.1) HOME, the power button, Back at
+a root tab and a cold start from a deep link all hid the page at once, and the pause ran
+(`[WS] Paused`, then a clean `[LIFECYCLE] App in foreground ... resume prepared in ~400 ms`, no zombie,
+no unreachable line). The notification shade, the app switcher and a uiautomator dump did not pause the
+activity at all. The reading's own gesture was not identified. Dispatching the activity's own edge
+(`canari:foreground`, `foreground:false`) on the installed build with the page `visible` reproduces the
+state exactly: `[FOREGROUND] app in the background`, no pause, presence polled every 10 s.
+
+**The fix** - the plan `campaign-measured-defects.md` wrote in 2026-09 ("what must move together"), moved
+together: `ChatBackgroundService`'s pause/resume handler and `createPausableInterval` both subscribe to
+`onAppScreenChange` (`utils/appForeground.ts`: either signal's edge, reported once per change; on web
+and desktop exactly `visibilitychange`), and the FCM cache poll checks `isAppOnScreen()`. So an
+`onPause` with a `visible` page now pauses the socket, flushes the checkpoint and releases the native
+guard, stops the foreground heartbeat and the presence poll, and its return runs the resume sequence
+(the `mls.bin` reload first). Guards: `backgroundPausableInterval.test.ts`, `screenLifecycle.test.ts`, `screenPauseWiring.test.ts`, and the Android return order in `appForeground.test.ts`. The channel-listing retry on return and the 6-hourly GC read the same screen fact.
+
+**Accepted cost.** An Android permission dialog pauses the activity (as `CallService` already notes), so
+it now pauses the socket and the return reconnects through the resume sequence - the same path as a
+HOME press, about 0.4-0.7 s on the Mi 9T. **And Android 9's split screen:** there the activity that does
+not hold the focus is PAUSED while still drawn (Android 10 made every visible activity resumed), so on
+an Android 9 phone in split screen the half without the focus pauses its socket and is reached by push
+only, until it is touched.
+
+**A return interrupted by a leave stops, and nothing of it runs after the leave (review of #4249).** The
+return's preparation takes ~0.5 s, and a dialog makes "back, then away again inside that" routine. Run as
+a free-standing async block, the return would have finished after the leave: `resumeConnectionImpl`
+lifts the pause unconditionally, so the socket reopened off screen, and the reload
+(`recharger_mls_au_resume`) marked the native foreground active after the leave's
+`pause_mls_foreground`. The sequence now lives in ONE place, `components/layout/screenLifecycle.ts`:
+every edge takes a number; a return checks after each awaited step that its number is still the latest
+and the app still on screen, so the step in flight finishes and nothing after it starts -
+`resumeConnection` is never reached; and every edge's work joins one chain, so the leave runs after the
+interrupted return has stopped. The socket's pause is not chained: it is synchronous at the leave edge,
+and a second leave while still paused (L -> R superseded -> L) says
+`App in background again - the connection is still paused` instead of pausing twice.
+
+The release is NOT "the last word on the guard" in general, and nothing here claims it: any foreground
+`write_account_mls_state` calls `mark_foreground_active` and re-arms the 30 s grace, off screen too. That
+is why what the warm engine may still WRITE after the leave is closed at its source (the hand-off below)
+rather than trusted to the release.
+
+The chain has no clock, so a step that never settles blocks every later edge: an edge queued behind
+unfinished work says which, `[LIFECYCLE] the leave (edge 5) queued behind the return (edge 4) at its
+reload step.` A thrown step (or a throwing `resumeConnection`) cannot poison the chain - the tail
+catches and says `[LIFECYCLE] edge work failed`. **A return stopped on a FAILED step** leaves the app on
+screen with its socket paused; it is owed, and runs again at the next touch (`pointerdown`) or when the
+network comes back (`online`) - said as `[RESUME] Running the return again (a touch)` - or at the next
+return. `screenLifecycle.test.ts` drives each: off -> on -> off with a step held, L -> R while the leave
+still runs (the return's first step starts after it), L -> R -> L with R superseded before its turn
+(`Not started`), a throwing `resumeConnection`, and the retry.
+
+**The MLS hand-off during a pause - what is actually safe, and the fix (review of #4249).** Releasing the
+guard hands the MLS state to the background engines: on Android `MainActivity.onPause` also hands the
+outbox to `OutboxRetryWorker`, which drains it natively from the checkpoint's export (call it S0). The
+first draft of this section claimed three facts made that safe; two of them do not:
+
+- the checkpoint-before-release order protects the export, but a warm write AFTER the background engine
+  loaded is blind (`write_account_mls_state` writes whatever it holds), so it protects in one order only;
+- `background_write_mls_bin_if_unchanged` guards the FILE - it refuses a background write over bytes it
+  did not load - but by then both sides may already have SENT;
+- the resume's `live-ahead` answer is the loss being found, not a protection: it means the warm engine
+  advanced past the file.
+
+**The failure it left open:** a permission dialog fires `onPause` with the page `visible`; the leave
+checkpoints and releases, the worker starts draining from S0, and `MainChatPage`'s leave-edge DM read
+mark - an encrypted send through the warm outbox - encrypts after the export. Both send generation n;
+the peer refuses one as `SecretReuseError`. The first-login `POST_NOTIFICATIONS` dialog
+(`PushNotificationService`) drives that same full leave, checkpoint, release and reload in the middle of
+the first catch-up.
+
+**The fix is page-side (option b of the review), and it gates the MLS service, not only the outbox.**
+The leave runs, in order:
+
+1. the leaving deliveries (`registerLeavingFlush` in `utils/backgroundFlush.ts`; the read mark is one,
+   no longer its own screen listener), so they are IN the export;
+2. on mobile, `getOutbox().handOff()`: the warm outbox starts no lane, a running lane stops before its
+   next attempt (`[OUTBOX] Flush held ...`, once per hand-off), and once the attempts in flight have
+   ended it takes **the MLS service's hold**, `BaseMlsService.holdForHandOff`. The outbox is only one
+   path that advances the ratchet - a group action's send, the history answer of #4168, the graine
+   seed and repair sends, a frame relayed from another tab, a commit, an external join, and the
+   DECRYPTS of a catch-up still in flight at the edge all do too. The hold reuses the two serialisations
+   the client already has and adds none: it takes the **MLS mutex** (a frame being decrypted, a commit
+   or a join settles first; every later acquirer, the drain's frames included, is parked), then closes
+   the **catch-up gate** the way a catch-up does (`beginCatchUpAfterSends`: every send past it finishes
+   its encrypt, every later one waits at it, whoever raises it). An open catch-up session is waited for
+   before the mutex is taken, never while holding it, and a sequential session waits for the take-back
+   before it opens - the hold is published in the same turn as the gate closes, BEFORE the wait for the
+   sends past it, since a sequential session decides on the hold and does not wait at the gate. A client
+   destroyed while the hold was being acquired is left holding nothing. Nothing is refused - parked work runs after the reload, against the state it
+   reloaded;
+3. the checkpoint;
+4. the release - and only then, inside the leave and only if it is still the NEWEST edge, does the
+   **foreground heartbeat** stop. It used to stop at the leave edge, so while step 1 or 2 awaited a
+   POST (30 s or more) the guard lapsed on its own 30 s clock and the native drain could send from a
+   state the warm lane was still advancing. Keying the stop on the first leave's chain tail was wrong
+   too: in a quick L1 -> R2 -> L3, L1's end stopped it while L3 still flushed and checkpointed. Now the
+   ordered release of the newest leave is the only hand-over, and the heartbeat starts again at the
+   return edge.
+
+The return's reload ends the hold (`reloadStateFromDisk` -> `releaseHandOff`) once it has answered;
+the outbox's `takeBack()` comes after the reconcile of what the background sent (the `outbox` step) and
+drains at once whatever was held. So `live-ahead` on a return after a hand-off is impossible by
+construction, and is logged as an ACCUSATION (`an UNGATED path advanced the ratchet after its
+export`) rather than a skip. A destroyed client ends the hold too. Not on web or desktop: no background
+engine exists there, and a hidden tab keeps sending. **On iOS the whole leave runs under one
+`holdWhileLeaving`, begun at the edge** rather than when the chain reaches the leave.
+
+**A reload that fails is classified at its throw, never swallowed.** It used to log and resolve, so the
+return carried on - and `takeBack` followed - over a warm state the background may have overtaken.
+Now `reloadStateFromDisk` rejects with `MlsReloadFailedError` when the failure may pass (a lock, a
+read, the bridge): the `reload` step fails, the hold stays, the socket stays paused, and the return is
+owed (touch, network back) - and while it is owed the connection ring is grey and announced as
+reconnecting (`resumeOwed`, `deriveConnectionState`), so the member sees why nothing moves. A failure no retry changes - no native session, no device key once the
+native cache has been asked (`recuperer_cle_session_mls`), or a saved state the key does not open
+(`MLS_RELOAD_UNREADABLE`, a code `state.rs` puts on the key-decode and decrypt failures of the reload)
+- is reported to `reportMlsSessionLost` and rejects with `MlsSessionVacantError`: the return stops and
+the session reopens at the PIN gate. `reloadStateFromDisk` has one caller, the `reload` step, which runs
+it on mobile only: desktop Tauri has no background engine, takes no hand-off, and a key-cache miss there
+must not open the PIN gate. A re-seal under a new key (a PIN change, the hardware-held key) moves the
+key the reload opens the file with (`TauriMlsService.resumeReload.test.ts`).
+
+Guards: `BaseMlsService.handOff.test.ts` (an operation raised after the hand-off waits for the
+take-back; one in flight settles before it), `TauriMlsService.resumeReload.test.ts` (the typed
+failures, the accusation, the release), `storage.rs`
+(`a_resume_reload_that_cannot_open_the_file_says_so_with_its_code`), `outbox.test.ts` (`outbox
+hand-off to the background engines`), and `screenPauseWiring.test.ts` (the leave order, the heartbeat
+stopped only after the release, the reload step's failure path).
+
+Option (a) - pause only the socket at `onPause`, and hand the outbox back and release the guard at
+`onStop` - was not taken: the page would need a second native fact (paused vs stopped) next to the
+screen edge, and the spells this reading found may themselves be paused-not-stopped ones in which the
+OS starved the link, where (a) would leave a queued message with neither drainer. The cost of (b) is
+that a message typed just before a dialog leaves through the worker rather than the page.
+
+**The other leave-edge and screen-keyed sites moved too:** the admin status poll (which no longer
+starts when mounted off screen), the publish queue's
+screen hold and wake, and the leave-edge flushes of `seenPosts`, `nameMirror`, `nicknameMirror` and the
+form `autosave` (whose `attach` no longer takes a window it could only half honour) subscribe to
+`onAppScreenChange` instead of `visibilitychange`. The return-only
+refreshes (`+layout.svelte`, `hooks.client.ts`, `retention.ts`, `userAvatarCache.ts`) still read
+`visibilitychange`: on Android they run ~85 ms later than the screen edge, which costs nothing.
+
+**A lost foreground edge.** `MainActivity.pushForeground` already says a failed `evaluateJavascript` at
+warn (`pushForeground(...) failed`), and a page created later is handed the flag when the WebView
+exists. A `foreground:true` that never reaches the page would leave it believing it is off screen - the
+socket paused, the intervals stopped - until the next edge; no page-side guess replaces it, since on
+Android the `true` edge measured ~85 ms BEFORE the page's `visible` one, so the page cannot tell a lost
+edge from a late one.
+
+**Still open, unchanged:** a request that STRADDLES the edge (left before it, starved after it) still
+reports `server unreachable`; that is the design entry
+[p3-a-suspension-is-logged-as-the-server-being-unreachable](../backlog.d/p3-a-suspension-is-logged-as-the-server-being-unreachable.md).
+The reading owed is [its backlog entry](../backlog.d/reading-off-screen-pause-follows-the-screen.md).

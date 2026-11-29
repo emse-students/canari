@@ -330,6 +330,11 @@ import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 /** How a catch-up that holds the MLS mutex names itself to the scheduler - see `catchUpMutexHolder`. */
 const CATCH_UP_MUTEX_HOLDER = 'catch-up of';
+/**
+ * The session name the hand-off to the background engines holds the catch-up gate and the MLS mutex
+ * under ({@link BaseMlsService.holdForHandOff}) - eight characters, as a group id is cut to.
+ */
+const HAND_OFF_SESSION = 'hand-off';
 
 /**
  * How many times {@link BaseMlsService.externalJoin} may re-read the base and resubmit.
@@ -1282,6 +1287,8 @@ export abstract class BaseMlsService implements IMlsService {
     // sign-out) is owed the app's own log. The pause sends `disconnect`: the presence goes at once.
     this.socketRetired = true;
     console.log('[WS] MLS client destroyed - its socket is released and no open may follow');
+    // Nothing parked behind a hand-off waits on a client that will never reload.
+    this.releaseHandOff('the client is destroyed');
     this.pauseSocket();
     // NOTHING PARKED OUTLIVES THE CLIENT: a join waiting on a round that will never settle here
     // would hold its group's flight for ever and hand every later caller the same hung promise.
@@ -2475,6 +2482,105 @@ export abstract class BaseMlsService implements IMlsService {
       `[MLS] catch-up (${groupId.slice(0, 8)}...) waits for ${this.sendsPastGate} send(s) already past the gate before its snapshot`
     );
     await new Promise<void>((resolve) => this.sendsPastGateDrained.push(resolve));
+  }
+
+  /**
+   * The hand-off of the MLS state to the background engines, while it holds: the release of the
+   * mutex and of the catch-up gate it closed, and the promise every parked caller waits on.
+   */
+  private handOff: { release: () => void; takenBack: Promise<void> } | null = null;
+
+  /** The acquisition in progress, so two leaves share one ({@link holdForHandOff} is idempotent). */
+  private handOffAcquiring: Promise<void> | null = null;
+
+  /** Whether the state is handed to the background engines now (read by the resume reload). */
+  protected get isHandedOff(): boolean {
+    return this.handOff !== null;
+  }
+
+  /**
+   * THE MLS STATE IS HANDED TO THE BACKGROUND ENGINES: this client advances no ratchet until
+   * {@link releaseHandOff}, and this resolves once every operation in flight has settled.
+   *
+   * IT REUSES THE TWO SERIALISATIONS THIS CLIENT ALREADY HAS, AND ADDS NONE (review of #4249). The
+   * MLS MUTEX is taken - so a frame being decrypted, a commit, an external join or anything else
+   * under {@link runUnderMlsLock} settles first, and every later acquirer (the drain's frames, a
+   * commit, a join) is PARKED behind it. Then the CATCH-UP GATE is closed, exactly as a catch-up
+   * closes it ({@link beginCatchUpAfterSends}: lock, gate, sends) - every send already past it
+   * finishes its encrypt, and every later one, whoever raises it (the outbox, a group action, a
+   * history answer, a seed distribution, a frame relayed from another tab), waits at the gate.
+   * Nothing is refused: parked work resumes after the reload, against the state it reloaded.
+   *
+   * A catch-up session already open is waited for BEFORE the mutex is taken, never while holding it
+   * (a sequential one takes no mutex, and may need it to settle); one opened meanwhile releases it
+   * again and the wait starts over - each round ends when a session ends, never on a clock.
+   *
+   * WHY THE LEAVE NEEDS IT. Its checkpoint exports the state the native drain (`OutboxRetryWorker`,
+   * the push engine) starts from. Any ratchet advance this client makes after that export - a send,
+   * a decrypt, a commit - spends a generation the native side may spend too (`SecretReuseError` at
+   * the peer), and turns the return's reload into `live-ahead`, whose persist erases the native
+   * side's advance. With every operation parked from the export to the reload, there is none.
+   */
+  async holdForHandOff(): Promise<void> {
+    // The acquisition first: `handOff` is set before it has finished, and a second leave must wait
+    // for the sends past the gate as the first one does.
+    if (this.handOffAcquiring) return this.handOffAcquiring;
+    if (this.handOff) return;
+    this.handOffAcquiring = (async () => {
+      for (;;) {
+        await this.waitForCatchUpIdle();
+        const releaseMutex = await this.messageScheduler.acquireMlsLock(
+          this.catchUpMutexHolder(HAND_OFF_SESSION)
+        );
+        if (this.catchUpGate !== null) {
+          releaseMutex();
+          continue;
+        }
+        // A CLIENT DESTROYED WHILE THIS WAITED holds nothing: its `destroy` found no hold to end,
+        // and one taken now would land on a dead client for good.
+        if (this.isDestroyed()) {
+          releaseMutex();
+          return;
+        }
+        // THE HOLD EXISTS BEFORE THE GATE'S WAIT, IN THE SAME TURN AS THE CHECK ABOVE (review of
+        // #4249): a sequential decrypt session reads `handOff` to decide whether to wait, and does
+        // not wait at the gate itself - set only after the sends past the gate had finished, it let
+        // one open in between and advance a receive ratchet after the checkpoint.
+        let resolveTakenBack!: () => void;
+        const takenBack = new Promise<void>((resolve) => (resolveTakenBack = resolve));
+        this.handOff = {
+          takenBack,
+          release: () => {
+            this.endCatchUp(HAND_OFF_SESSION);
+            releaseMutex();
+            resolveTakenBack();
+          },
+        };
+        await this.beginCatchUpAfterSends(HAND_OFF_SESSION, true);
+        // Ended meanwhile (the client destroyed): nothing is handed off, and nothing is said.
+        if (this.handOff?.takenBack !== takenBack) return;
+        console.log(
+          '[MLS] state handed off to the background engines - every MLS operation waits for the return reload'
+        );
+        return;
+      }
+    })().finally(() => {
+      this.handOffAcquiring = null;
+    });
+    return this.handOffAcquiring;
+  }
+
+  /**
+   * Ends {@link holdForHandOff}: the parked operations run, against the state the caller has just
+   * made current (the resume reload), or because this client is going away. A no-op when nothing is
+   * held, so every path that may end it calls it.
+   */
+  releaseHandOff(why: string): void {
+    const held = this.handOff;
+    if (!held) return;
+    this.handOff = null;
+    held.release();
+    console.log(`[MLS] state taken back from the background engines (${why})`);
   }
 
   /**
@@ -5784,6 +5890,10 @@ export abstract class BaseMlsService implements IMlsService {
     // The sequential path decrypts in place, so it cannot be UNDONE by a swap the way the worker
     // path can - but a send during it is still a send racing a catch-up, and the ordering rule is
     // about the sequence, not about which platform happens to survive breaking it.
+    // NOR WHILE THE STATE IS HANDED OFF: a page decrypted in place after the leave's export would
+    // advance a ratchet the native side starts from (`holdForHandOff`). Checked and opened with no
+    // await between them.
+    while (this.handOff) await this.handOff.takenBack;
     await this.beginCatchUpAfterSends(groupId);
     let session: MlsDecryptSession;
     try {
@@ -5809,7 +5919,10 @@ export abstract class BaseMlsService implements IMlsService {
    * while the app is backgrounded, so only TauriMlsService overrides this to reload (C2). On
    * web/desktop the in-memory engine is the sole writer; there is nothing to reload.
    */
-  async reloadStateFromDisk(): Promise<void> {}
+  async reloadStateFromDisk(): Promise<void> {
+    // No background engine here, so nothing to reload - and nothing handed off to keep parked.
+    this.releaseHandOff('no reload on this platform');
+  }
 
   /**
    * Default null: every path but the Tauri biometric one derives the device key in the frontend

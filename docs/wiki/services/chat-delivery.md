@@ -2371,7 +2371,7 @@ spare it one word.
   FCM token was unchanged - and `changeLocale` reloads the document while `sessionStorage` survives a
   reload, so the one registration that exists to record a language change is exactly the one that
   would have been skipped. The stored value is now `<token>|<locale>`: a skip key, not a token, and
-  `stopPushService` reads it for presence only. Adding a second discriminator means re-visiting every
+  the sign-out's native end reads it for presence only. Adding a second discriminator means re-visiting every
   predicate that tested the first.
 - **The inline-ciphertext budget is one number for devices that may read different languages.** It is
   computed once per message, the ciphertext it admits is chosen once, and only then is the payload

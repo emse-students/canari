@@ -423,28 +423,8 @@ export function revokedDeviceOfEndedSession(): RevokedDeviceIdentity | null {
   return _sessionEndedByDeviceRevocation;
 }
 
-/**
- * Latched when the server ANSWERED 204 to this account's deletion: the account is gone, so the
- * sign-out that follows can only have its bearer refused, whatever state the device's push-token row
- * is in (chat-delivery's erasure job, queued with the 204, deletes it). Read by {@link isAccountErasedOnServer} to SKIP the push deregistration - the fact is
- * carried from where it is known (the deletion's answer) to where the decision is made, instead of
- * sending a call certain to earn a 401 and reading the refusal. In memory only, cleared with the
- * credential verdicts when a new credential arrives.
- */
-let _accountErasedOnServer = false;
-
-/** Records that the server erased the signed-in account; see {@link isAccountErasedOnServer}. */
-export function noteAccountErasedOnServer(): void {
-  _accountErasedOnServer = true;
-}
-
-/** True once the server answered this account's deletion and no new credential has arrived. */
-export function isAccountErasedOnServer(): boolean {
-  return _accountErasedOnServer;
-}
-
 /** The app's reaction to a sign-out, registered by the app shell; see {@link setSignOutHandler}. */
-let _signOutHandler: (() => void | Promise<void>) | null = null;
+let _signOutHandler: (() => void) | null = null;
 
 /**
  * Registers what the app must stop when the session is ended on purpose - the live chat session.
@@ -458,15 +438,15 @@ let _signOutHandler: (() => void | Promise<void>) | null = null;
  * sign-in was never unlocked ("Connexion en cours..." for 4 minutes). Announced from here because
  * this is the one function every sign-out already calls, so no exit can forget it.
  *
- * Called FIRST in {@link clearAuth}, synchronously, while the access token still exists: the
- * teardown deregisters a live session's push token with it. The DEVICE's half of ending the push
- * registration is not the handler's - `clearAuth` runs it itself, so it holds with no handler.
- *
- * It may return a promise (the server's push deregistration, which must answer while the credential
- * is still valid): `clearAuth` awaits it AFTER the local identity is dropped and BEFORE the
- * revocation, so the deregistration is never refused for a session it raced.
+ * Called FIRST in {@link clearAuth}, synchronously, before the local identity is dropped. It sends
+ * NOTHING to the server: THE SERVER ENDS THE DEVICE'S PUSH ROWS ITSELF when the revocation deletes
+ * the session (`SessionPushEndService`, a durable outbox written in the same transaction), so a
+ * client-side deregistration was a second owner of the same fact - and it earned `HTTP 401` at
+ * every sign-out past the first access token's 15 minutes, because it carried the token the session
+ * was opened with (iPhone 12, `1.8.4-alpha.1`). The DEVICE's half of ending the push registration is
+ * not the handler's either - `clearAuth` runs it itself, so it holds with no handler.
  */
-export function setSignOutHandler(fn: (() => void | Promise<void>) | null): void {
+export function setSignOutHandler(fn: (() => void) | null): void {
   _signOutHandler = fn;
 }
 
@@ -474,7 +454,6 @@ export function setSignOutHandler(fn: (() => void | Promise<void>) | null): void
 function noteRefreshCredentialAlive(): void {
   _refreshCredentialProvenDead = false;
   _sessionEndedByDeviceRevocation = null;
-  _accountErasedOnServer = false;
   _sessionExpiredNotified = false;
   _sessionExpiredTarget = null;
 }
@@ -1575,10 +1554,9 @@ async function clearAuthUnderway(options: {
   if (_accessToken) startMailAlertRelease(_accessToken);
   // THE LIVE SESSION ENDS BEFORE ANYTHING IT USES IS GONE - see `setSignOutHandler`. A throw here is
   // a session left running for a signed-out user, so it is accused by name, and the sign-out goes on.
-  let handlerSettled: void | Promise<void> = undefined;
   if (_signOutHandler) {
     try {
-      handlerSettled = _signOutHandler();
+      _signOutHandler();
     } catch (e) {
       console.error(`[A] sign-out handler failed - the live session may still be running: ${e}`);
     }
@@ -1588,8 +1566,7 @@ async function clearAuthUnderway(options: {
   // THE DEVICE STOPS BEING A PUSH DESTINATION FOR THE ACCOUNT THAT LEFT, at EVERY sign-out: with a
   // live session or none, a dead credential, no network, or no registration marker in this tab. Not
   // awaited - it never rejects and logs its own failures, and a deletion it cannot finish stays owed
-  // on disk until it does. AFTER the handler, which reads the registration marker synchronously for
-  // the server-side deregistration of a live session.
+  // on disk until it does.
   const pushEnded = endPushRegistration(options.cause);
   // Whose account is leaving, read before the identity below is forgotten.
   const leavingUserId = currentUserId();
@@ -1660,14 +1637,6 @@ async function clearAuthUnderway(options: {
   // bounded because on a stalled link it used to hold the sign-out, with no feedback, for as long as
   // the engine tolerates. Past the deadline the local sign-out goes on - that is what signing out
   // IS - and the line says the server did not revoke, because the session row then lives on.
-  //
-  // BUT NOT BEFORE THE HANDLER'S OWN WORK has answered: the push deregistration it started needs the
-  // session alive, so the revocation waits for it (bounded by its own deadline, never rejecting).
-  try {
-    await handlerSettled;
-  } catch (e) {
-    console.error(`[A] sign-out handler's async work failed - going on to the revocation: ${e}`);
-  }
   const carried = usesBodyRefreshTransport() ? await readNativeRefreshToken() : null;
   const t0 = Date.now();
   try {

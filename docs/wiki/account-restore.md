@@ -286,9 +286,8 @@ anyway too (never a reason to skip), and is not cached; an installer the platfor
 reads as unknown, which matters only for an origin the estate does not list. Nothing is refused, so nothing is recorded; an estate
 that starts naming the build is read at the next start. The session's own check (the key it holds)
 still runs first. A server older than `1.8.0` sends no `origins`: the client then registers as before.
-The legacy record `canari_restore_origin_refused` is dropped at the first check, and `originsDigest`
-stays in the options for builds before `1.8.0`
-([legacy-compatibility](legacy-compatibility.md#the-restore-options-originsdigest-for-builds-before-180-2026-11-23)).
+The legacy record `canari_restore_origin_refused` and the options' `originsDigest` (both for builds before
+`1.8.0`) were removed once the floor read `1.8.3` (2026-11-29); a stale record left on a device is read by nothing.
 
 **What proves the read matches Credential Manager's.** The server test pins that the options hand out
 exactly the origin the verifier accepts. The FORM is pinned on both sides by one vector,
@@ -398,9 +397,8 @@ shape then.
 **Nothing changes for an old client, so there is no floor and no shim.** The four routes are new;
 an old client never calls them and holds no key. Every existing route keeps its shape: `issueSession`
 is a refactor whose responses the existing `auth.controller.spec.ts` pins. `minClientVersion` is not
-touched. **One shim since `1.8.0`:** the options keep `originsDigest` for builds before `1.8.0`,
-which record an origin refusal against it
-([legacy-compatibility](legacy-compatibility.md#the-restore-options-originsdigest-for-builds-before-180-2026-11-23)).
+touched. The `originsDigest` the options kept for builds before `1.8.0` was removed with the floor
+raise to `1.8.3` (2026-11-29).
 
 ## GDPR
 

@@ -622,6 +622,29 @@ export function isMlsManagerAbsent(error: unknown): boolean {
  * this device and reopens it at the PIN gate); the type tells the resume sequence to stop rather than
  * run its later steps on a session that is ending.
  */
+/**
+ * True when the native resume reload could not OPEN the saved state with this session's key - the
+ * key does not decode, or `mls.bin` does not decrypt or parse under it (`MLS_RELOAD_UNREADABLE` of
+ * `state.rs`, read as a code like {@link isMlsManagerAbsent}, never the sentence after it). Retrying
+ * cannot change that: the session reopens at the PIN gate, which opens the state as the disk holds it.
+ */
+export function isMlsReloadUnreadable(error: unknown): boolean {
+  return /\bMLS_RELOAD_UNREADABLE:/.test(String(error));
+}
+
+/**
+ * Thrown by {@link IMlsService.reloadStateFromDisk} when the resume reload failed for a reason that
+ * may pass (a lock, a read, the bridge). The state was NOT reloaded: the hand-off stays held, so the
+ * return stops there with its socket paused and is owed again (a touch, the network back) - never
+ * carried on over a warm state the background engines may have overtaken.
+ */
+export class MlsReloadFailedError extends Error {
+  constructor(cause: unknown) {
+    super(`the resume reload failed and may pass: ${String(cause).slice(0, 200)}`, { cause });
+    this.name = 'MlsReloadFailedError';
+  }
+}
+
 export class MlsSessionVacantError extends Error {
   constructor(cause: unknown) {
     super('no native MLS session is installed under the signed-in session', { cause });
@@ -1065,9 +1088,24 @@ export interface IMlsService {
    * `mls.bin`; without reloading on resume the warm in-memory state is stale and its next save
    * would clobber that advance (lost-update -> SecretReuse). No-op where there is no background
    * engine (web/desktop). Rejects with {@link MlsSessionVacantError} - and only with it - when no
-   * native session is installed any more; every other failure is logged and resolved.
+   * native session is installed any more, or the saved state cannot be opened with this session's
+   * key (both reported to `reportMlsSessionLost` first: the session reopens at the PIN gate), and
+   * with {@link MlsReloadFailedError} when the reload failed for a reason that may pass. On success it
+   * ends the hand-off ({@link releaseHandOff}): the state the background engines left is current.
    */
   reloadStateFromDisk(): Promise<void>;
+  /**
+   * Hands the MLS state to the background engines (a mobile app leaving the screen): every MLS
+   * operation in flight settles - a send's encrypt, a frame's decrypt, a commit, a join - and every
+   * later one is PARKED until {@link releaseHandOff}. Idempotent. Taken by the leave BEFORE its
+   * checkpoint, so the export holds every advance this client made and none follows it.
+   */
+  holdForHandOff(): Promise<void>;
+  /**
+   * Ends {@link holdForHandOff}; a no-op when nothing is held. The resume reload ends it once the
+   * state is reloaded, and a destroyed client ends it too. `why` goes to the log line.
+   */
+  releaseHandOff(why: string): void;
   /**
    * Returns the at-rest key this session actually initialised with, base64-encoded, or `null`
    * where the caller already holds it. Only the Tauri biometric path answers: it calls
