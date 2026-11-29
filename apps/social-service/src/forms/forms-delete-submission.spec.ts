@@ -1,7 +1,7 @@
 import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { FormsService } from './forms.service';
 import { FORM_ANSWER_PAID } from './answer-bounds';
-import { PREVIOUS_PAYMENT_OPEN } from './seat-hold';
+import { PREVIOUS_PAYMENT_OPEN, PREVIOUS_PAYMENT_UNVERIFIED } from './seat-hold';
 
 /**
  * AN ANSWER WHOSE PAYMENT WAS RECEIVED IS NEVER DELETED (owner, 2026-11-14): its manager refunds or
@@ -16,6 +16,8 @@ function serviceWith(rows: {
   held?: Record<string, unknown>;
   /** What reading Lydia by that order_ref answers. */
   read?: 'free' | 'paid' | { reason: string; unreadableCause?: string };
+  /** Whether the row is still within its seat hold (a payment in progress), not past it. */
+  withinHold?: boolean;
 }) {
   const service = Object.create(FormsService.prototype) as FormsService;
   // The shape TypeORM's postgres driver answers a DELETE with: the rows, then the count.
@@ -42,7 +44,12 @@ function serviceWith(rows: {
     run(manager)
   );
   Object.assign(service, {
-    submissionRepo: { findOne, query, manager: { transaction } },
+    submissionRepo: {
+      findOne,
+      query,
+      count: jest.fn(async () => (rows.withinHold ? 1 : 0)),
+      manager: { transaction },
+    },
     logger: new Logger('test'),
     assertFormManager: jest.fn(async () => ({ id: 'f1' })),
     cancelSubmission,
@@ -134,19 +141,47 @@ describe('FormsService.deleteSubmission', () => {
   it.each([
     ['still open', { reason: 'open (code 0)' }],
     ['unreadable', { reason: 'unreadable', unreadableCause: 'socket hang up' }],
-  ])('refuses the delete while the unnamed request is %s', async (_l, read) => {
-    const { service, query } = serviceWith({
-      deleted: [{ id: 's1' }],
-      after: null,
-      held: unnamed,
-      read,
-    });
-    const err = await service.deleteSubmission('s1', 'manager', false).catch((e: unknown) => e);
-    expect((err as ConflictException).getResponse()).toMatchObject({
-      code: PREVIOUS_PAYMENT_OPEN,
-    });
-    expect(query).not.toHaveBeenCalled();
-  });
+  ])(
+    'refuses the delete, as in progress, while the unnamed request is %s within the hold',
+    async (_l, read) => {
+      const { service, query } = serviceWith({
+        deleted: [{ id: 's1' }],
+        after: null,
+        held: unnamed,
+        read,
+        withinHold: true,
+      });
+      const err = await service.deleteSubmission('s1', 'manager', false).catch((e: unknown) => e);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        code: PREVIOUS_PAYMENT_OPEN,
+      });
+      expect(query).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['still open', { reason: 'open (code 0)' }],
+    ['unreadable', { reason: 'unreadable', unreadableCause: 'socket hang up' }],
+  ])(
+    'refuses the delete as UNVERIFIED, never as a wait, past the hold while %s',
+    async (_l, read) => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const { service, query } = serviceWith({
+        deleted: [{ id: 's1' }],
+        after: null,
+        held: unnamed,
+        read,
+      });
+      const err = await service.deleteSubmission('s1', 'manager', false).catch((e: unknown) => e);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        code: PREVIOUS_PAYMENT_UNVERIFIED,
+      });
+      expect(query).not.toHaveBeenCalled();
+      // The cause of an unreadable read is logged once, here.
+      const causes = warn.mock.calls.filter((c) => String(c[0]).includes('socket hang up'));
+      expect(causes).toHaveLength('unreadableCause' in read ? 1 : 0);
+    }
+  );
 
   it('is a 404 when the answer went meanwhile', async () => {
     const { service } = serviceWith({ deleted: [], after: null });

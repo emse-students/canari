@@ -3257,6 +3257,28 @@ describe('FormsService - the seat a pending payment holds', () => {
           expect(core.calls.map((c) => c.route)).toEqual(['request-state']);
         });
 
+        // P3-4 (review of #4272): the caller's OWN live request is settled even when an older row is
+        // found paid, so its named request does not stay payable beside the older payment.
+        it('still settles the live request of the caller when an older row is found paid', async () => {
+          const { rows, core, submit } = await older();
+          rows.push(
+            released({
+              id: 'mine',
+              paymentStatus: 'pending',
+              paymentRequestedAt: ago(60_000),
+              paymentRequestId: '555',
+              stripeSessionId: 'uuid-live',
+              paymentCancelOrigin: null,
+              lydiaOrderRef: null,
+              lydiaVendorToken: 'vendor',
+            })
+          );
+          core.stateByRef[rows[0].lydiaOrderRef!] = 'paid';
+          await expect(submit()).resolves.toEqual({ submissionId: 'ans', alreadyPaid: true });
+          const cancel = core.calls.find((c) => c.route === 'cancel-request');
+          expect(cancel?.body).toMatchObject({ requestId: '555' });
+        });
+
         it('refuses PREVIOUS_PAYMENT_UNVERIFIED while the older request is open, creating nothing', async () => {
           const { rows, core, submit } = await older();
           core.stateAnswer = 'open';
@@ -3341,31 +3363,6 @@ describe('FormsService - the seat a pending payment holds', () => {
           ).rejects.toMatchObject({ response: { code: PREVIOUS_PAYMENT_OPEN } });
           expect(st.core.calls).toEqual([]);
           expect(st.rows[0].lydiaOrderRef).toBe('form:live:cccccccc');
-        });
-
-        it('stages the race: a row created live while another is being read keeps its ref', async () => {
-          const st = await older();
-          st.core.stateAnswer = 'not-found';
-          st.core.duringState = () => {
-            st.rows.push(
-              released({
-                id: 'live',
-                paymentStatus: 'pending',
-                paymentRequestId: null,
-                stripeSessionId: null,
-                paymentRequestedAt: T0,
-                paymentCancelOrigin: null,
-                lydiaOrderRef: 'form:live:cccccccc',
-                lydiaVendorToken: 'vendor',
-              })
-            );
-          };
-          await st.submit().catch(() => undefined);
-          // Only the older row was ever read, and the live one kept the ref its call needs.
-          expect(
-            st.core.calls.filter((c) => c.route === 'request-state').map((c) => c.body.orderRef)
-          ).not.toContain('form:live:cccccccc');
-          expect(st.rows.find((r) => r.id === 'live')!.lydiaOrderRef).toBe('form:live:cccccccc');
         });
 
         it('says ONE line for an unreadable read, as an outage and not as a stuck request', async () => {

@@ -3346,7 +3346,12 @@ export class FormsService {
     // Deterministic from the rows, never from a callback that may have been lost.
     if (reuses && input.userId) {
       const paidId = await this.settleOlderUnnamedRows(id, input.userId, previous?.id);
-      if (paidId) return { submissionId: paidId, alreadyPaid: true };
+      if (paidId) {
+        // The caller's OWN live row is still settled (D2) before answering: its named request must
+        // not stay payable beside the older payment just found made.
+        if (previous) await this.settleOpenRequest(previous, form);
+        return { submissionId: paidId, alreadyPaid: true };
+      }
     }
     // ONE ANSWER PER PERSON, checked FIRST, before any side effect: an answer that already counts
     // refuses here, before the settle below cancels anything at Lydia. Repeated under the lock.
@@ -5345,6 +5350,16 @@ export class FormsService {
       lydiaOrderRef: true,
       lydiaVendorToken: true,
     } as const;
+    // READ FIRST, BEFORE `held`, and that order is the determinism: each query has its own `now()`, so
+    // a pending row whose hold lapses between the two is in BOTH sets (and answers `OPEN`, a retry
+    // later finds it held), never in NEITHER (which would open a second payment over its request).
+    // A live row of the person that is not the caller's own reused one (a double submit: the other
+    // press created it after this one read `previous`): the payment IN PROGRESS, never read here.
+    const live = (
+      await this.submissionRepo.find({
+        where: { ...base, ...livePendingWhere(formId, { userId }) },
+      })
+    ).filter((r) => r.id !== exceptId);
     // THE HOLD IS IN THE QUERY: a `pending` candidate must be past its hold. A row still live may be
     // mid-call (its order_ref written, its request not yet landed at Lydia): a read would find
     // nothing, and dropping its ref would lose the only way to find what that call may leave.
@@ -5361,13 +5376,6 @@ export class FormsService {
         select,
       })
     ).filter((r) => r.id !== exceptId && !!r.lydiaOrderRef && !!r.lydiaVendorToken);
-    // A live row of the person that is not the caller's own reused one (a double submit: the other
-    // press created it after this one read `previous`): the payment IN PROGRESS, never read here.
-    const live = (
-      await this.submissionRepo.find({
-        where: { ...base, ...livePendingWhere(formId, { userId }) },
-      })
-    ).filter((r) => r.id !== exceptId);
     let paidId: string | null = null;
     let blocked: { row: Submission; orderRef: string; read: UnpaidRead } | null = null;
     for (const row of held) {
@@ -5476,6 +5484,13 @@ export class FormsService {
     if (opts.withinHold) {
       // Still within its hold, an open request is the payment IN PROGRESS, not a stuck one: only a
       // payment found made matters here, and nothing is accused - and the member is told to wait.
+      if (read.unreadableCause !== undefined) {
+        // `readByOrderRef` no longer logs it: ONE line here carries the cause.
+        this.logger.warn(
+          `${ISSUE_UNKNOWN_UNREADABLE_TAG} submission ${row.id}: the read of ${orderRef} failed ` +
+            `(${read.unreadableCause}) - refused, to be read again on the next try`
+        );
+      }
       throw this.previousPaymentOpen(row.id, `the request ${orderRef} is ${read.reason}`);
     }
     throw await this.paymentUnverified(row, orderRef, read);
@@ -5831,6 +5846,7 @@ export class FormsService {
       where: { id: submissionId },
       select: {
         id: true,
+        formId: true,
         paymentRequestId: true,
         stripeSessionId: true,
         lydiaOrderRef: true,
@@ -5857,10 +5873,28 @@ export class FormsService {
         });
       }
       if (read !== 'free') {
-        throw this.previousPaymentOpen(
-          submissionId,
-          `its unnamed request ${read.unreadableCause !== undefined ? 'could not be read' : 'is not settled'} at Lydia`
-        );
+        // Within the hold the request is a payment IN PROGRESS; past it, one that cannot be verified.
+        // The cause of an unreadable read is logged ONCE here (`readByOrderRef` no longer logs it).
+        const withinHold =
+          (await this.submissionRepo.count({
+            where: livePendingWhere(held.formId, { id: submissionId }),
+          })) > 0;
+        if (read.unreadableCause !== undefined) {
+          this.logger.warn(
+            `${ISSUE_UNKNOWN_UNREADABLE_TAG} submission ${submissionId}: the read of its request failed ` +
+              `(${read.unreadableCause}) - the delete is refused`
+          );
+        }
+        if (withinHold) {
+          throw this.previousPaymentOpen(
+            submissionId,
+            `its unnamed request ${read.unreadableCause !== undefined ? 'could not be read' : 'is not settled'} at Lydia`
+          );
+        }
+        throw new ConflictException({
+          code: PREVIOUS_PAYMENT_UNVERIFIED,
+          message: 'A previous payment of this answer could not be verified with Lydia.',
+        });
       }
     }
     // Under the form's seat lock, and the first in line promoted into the seat it frees IN THE SAME

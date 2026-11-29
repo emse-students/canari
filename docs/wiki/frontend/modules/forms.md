@@ -2954,6 +2954,14 @@ read Lydia first (`settleIssueUnknown` / `readByOrderRef`): `free` switches, `pa
 answered `alreadyPaid`, anything else is refused (`PREVIOUS_PAYMENT_OPEN` within the hold, `PREVIOUS_PAYMENT_UNVERIFIED` past it). A switch over a request that may be paid would double-charge the day a callback is lost.
 The age in the `[ISSUE-UNKNOWN-STUCK]` WARN is computed on the database clock.
 
+**Known and harmless: the guest offer and the switch can disagree.** `guestCashSwitchOffered` never
+asks Lydia (the receipt page polls it), so it offers "Payer en direct" on a past-hold row whose
+request the switch will then refuse (`PREVIOUS_PAYMENT_UNVERIFIED`) or answer `alreadyPaid`. The click
+is refused with a typed 409 and nothing is switched or charged; aligning them would put a Lydia read on
+a polled route. A fresh submit finding an older row paid still settles (D2) the caller's own live
+request before answering `alreadyPaid`, and the two live/held reads run `live` first so a hold lapsing
+between the two statements puts a row in both sets, never in neither.
+
 **A fresh submit reads the person's older rows first.** On a one-answer form, before a submit opens
 another payment (`settleOlderUnnamedRows`), EVERY older row of the same person naming no request but
 holding an order_ref - `expired`, `cancelled`, or `pending` **past its hold, enforced in the query
