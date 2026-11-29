@@ -8,6 +8,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SvelteMap } from 'svelte/reactivity';
 
+// The title asks for the own profile once when it has no name yet (`selfConversationTitle`): no network here.
+vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/users/displayName')>()),
+  resolveUserDisplayName: vi.fn(async () => null),
+}));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalMessaging: {
     isMessageCatchupActive: false,
@@ -83,7 +88,7 @@ describe('the row of "Mes notes"', () => {
     );
     expect(pres).toEqual({
       conversationType: 'self',
-      contactId: SELF_GROUP,
+      contactId: ME,
       displayName: selfConversationTitle('', ME),
       displayNameResolved: true,
     });
