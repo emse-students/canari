@@ -420,7 +420,7 @@ export async function fetchUpload(
  * @param quality WebP quality 0-1 (default: 0.92)
  * @returns Compressed file (or original) with final display dimensions
  */
-export async function readImageDimensions(file: File): Promise<ImageDimensions | null> {
+async function readImageDimensions(file: File): Promise<ImageDimensions | null> {
   if (!file.type.startsWith('image/')) return null;
 
   return new Promise((resolve) => {
