@@ -47,8 +47,8 @@ export type ResumeRowRefusal = typeof PAYMENT_IN_PROGRESS | typeof PAYMENT_NOT_R
  * - `unissued`: the request was refused before Lydia created anything (`releaseUnissuedRow`);
  * - `issue-unknown`: the issuing call failed after it was SENT (a timeout, a 5xx, an answer with no
  *   URL), so a request may exist at Lydia that the row does not name - resuming would risk a second
- *   payable request for one answer, so it is not offered (the follow-up that settles it by its
- *   order_ref is in the backlog entry). Since the waiting list (2026-11-23) such a row is NOT
+ *   payable request for one answer, so it is resumed only after the request is READ by the
+ *   order_ref written on the row BEFORE the call (`lydiaOrderRef`, `settleIssueUnknown`). Since the waiting list (2026-11-23) such a row is NOT
  *   cancelled at once: it stays `pending`, holding its seat until its hold lapses, carrying this
  *   origin, and keeps it through its expiry or cancel (`releaseUnissuedRow`).
  *
@@ -82,12 +82,22 @@ export type ResumableRow = Pick<
  * (`lydiaVendorToken`, migration 120), on a form that has an association. A row naming a request
  * without that Business (written before 120) can never be settled, so a resume of it would always be
  * refused - it is not offered, and the route refuses it as not resumable.
+ *
+ * A row naming NO request is settleable (nothing payable to settle) EXCEPT an `issue-unknown` one:
+ * its issuing call may have left a request at Lydia that it does not name, found only by the
+ * order_ref written BEFORE that call (`lydiaOrderRef`) on the Business it was sent to
+ * (`lydiaVendorToken`). Without both (a row written before the order_ref was recorded) nothing can
+ * tell whether it is payable, so it stays not resumable - fail closed.
  */
 export function oldRequestSettleable(
-  row: Pick<Submission, 'paymentRequestId' | 'stripeSessionId' | 'lydiaVendorToken'>,
+  row: Pick<Submission, 'paymentRequestId' | 'stripeSessionId' | 'lydiaVendorToken'> &
+    Partial<Pick<Submission, 'lydiaOrderRef' | 'paymentCancelOrigin'>>,
   formHasAssociation: boolean
 ): boolean {
-  if (!row.paymentRequestId && !row.stripeSessionId) return true;
+  if (!row.paymentRequestId && !row.stripeSessionId) {
+    if (row.paymentCancelOrigin !== 'issue-unknown') return true;
+    return formHasAssociation && !!row.lydiaVendorToken && !!row.lydiaOrderRef;
+  }
   return formHasAssociation && !!row.lydiaVendorToken;
 }
 
@@ -109,8 +119,9 @@ export function resumeRowRefusal(
   // Only an ONLINE answer: `cash` is the manager's to validate or cancel, a Stripe-era row has no
   // request Lydia can read, and a free answer owes nothing.
   if (row.paymentMethod !== null || !(row.totalPaid > 0)) return PAYMENT_NOT_RESUMABLE;
-  // A request may exist at Lydia that the row does not name, whatever the row's status now.
-  if (row.paymentCancelOrigin === 'issue-unknown') return PAYMENT_NOT_RESUMABLE;
+  // An `issue-unknown` row may hide a request the row does not name: it is resumed only once that
+  // request is READ by its order_ref (`settleable`, below; `resumePayment`), and only `pending` past
+  // its hold or `expired` - a `cancelled` one is refused by the origin allowlist.
   // A waiting answer promoted on a paid form (`waitlist.ts`): registered, owing its payment, and
   // naming no request - none was ever issued. Its FIRST payment goes through here; the move to
   // `pending` under the lock is what refuses a second click (`PAYMENT_IN_PROGRESS`).

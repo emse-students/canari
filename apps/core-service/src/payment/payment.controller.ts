@@ -1033,7 +1033,7 @@ export class PaymentController {
    *
    * `orderRef` INSTEAD of `sessionId` reads a boutique attempt whose issuing call never answered a
    * uuid (a timeout, a crash mid-issue) by the order_ref Canari sent it with - only Canari's own
-   * product grammar (`parseLydiaOrderRef`), never a free string - and may answer `not-found`: no
+   * product or form grammar (`parseLydiaOrderRef`), never a free string - and may answer `not-found`: no
    * request carries it. Exactly one of the two is accepted.
    *
    * `expectedAmountCents` (a whole number of cents) asks for the answer to be VERIFIED: the
@@ -1072,7 +1072,7 @@ export class PaymentController {
     const byOrderRef =
       body?.sessionId === undefined &&
       typeof body?.orderRef === 'string' &&
-      parseLydiaOrderRef(body.orderRef)?.kind === 'product';
+      ['product', 'form'].includes(parseLydiaOrderRef(body.orderRef)?.kind ?? '');
     if (
       (!bySession && !byOrderRef) ||
       typeof body.connectAccountId !== 'string' ||

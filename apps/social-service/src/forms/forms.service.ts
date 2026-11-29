@@ -3073,6 +3073,7 @@ export class FormsService {
         paymentRequestId: true,
         stripeSessionId: true,
         lydiaVendorToken: true,
+        lydiaOrderRef: true,
         answers: true,
         lines: true,
         priceLockedItemIds: true,
@@ -3822,13 +3823,18 @@ export class FormsService {
 
     // Whether a `pending` row still holds its seat: the one clock, the database's, read from the row.
     const holdLive = livePendingWhere(form.id, { id: submissionId });
-    // Whether the request the row names can be settled: its Business is never read by default.
+    // Whether the request the row names can be settled: its Business and order_ref are never read
+    // by default.
     const business = await this.submissionRepo.findOne({
       where: { id: submissionId },
-      select: { id: true, lydiaVendorToken: true },
+      select: { id: true, lydiaVendorToken: true, lydiaOrderRef: true },
     });
     const settleable = oldRequestSettleable(
-      { ...row, lydiaVendorToken: business?.lydiaVendorToken ?? null },
+      {
+        ...row,
+        lydiaVendorToken: business?.lydiaVendorToken ?? null,
+        lydiaOrderRef: business?.lydiaOrderRef ?? null,
+      },
       !!form.associationId
     );
     // An anonymous form keeps no payer, and a form taking several answers is never offered a resume
@@ -3862,6 +3868,18 @@ export class FormsService {
         this.logger.log(
           `[Forms] resumePayment ${submissionId}: the previous request was paid - no new request`
         );
+        return { submissionId, alreadyPaid: true };
+      }
+    } else if (row.paymentCancelOrigin === 'issue-unknown') {
+      // Names no request, but its issuing call may have left one: read by the order_ref written
+      // BEFORE that call. Reaching here means `resumeRowRefusal` admitted it (order_ref + Business).
+      if (
+        (await this.settleIssueUnknown(
+          row,
+          business?.lydiaOrderRef ?? '',
+          business?.lydiaVendorToken ?? ''
+        )) === 'paid'
+      ) {
         return { submissionId, alreadyPaid: true };
       }
     }
@@ -3898,6 +3916,7 @@ export class FormsService {
         const changed =
           locked.paymentRequestId !== row.paymentRequestId ||
           locked.stripeSessionId !== row.stripeSessionId ||
+          locked.paymentCancelOrigin !== row.paymentCancelOrigin ||
           !!locked.cashSwitchClaimId;
         // The ids are checked unchanged just below, so the request's Business read above still holds.
         const lockedRefusal = resumeRowRefusal(
@@ -4762,8 +4781,28 @@ export class FormsService {
           },
           internalCoreRequestConfig()
         );
+      // THE ORDER_REF AND THE BUSINESS ARE WRITTEN BEFORE THE CALL, durably: a call that fails after
+      // it was sent (`issue-unknown`) may have left a payable request the row does not name, and
+      // only this pair finds it again at Lydia (`settleIssueUnknown`). Conditional on the row still
+      // being the one this issue was opened for; a write that matches nothing is a path that moved
+      // the row, which the named write below then refuses as it always has.
+      const intend = async (orderRef: string, account: string | undefined) => {
+        const written = await this.submissionRepo.update(
+          {
+            id: submissionId,
+            paymentStatus: 'pending',
+            paymentRequestId: IsNull(),
+            stripeSessionId: IsNull(),
+          },
+          { lydiaOrderRef: orderRef, lydiaVendorToken: account ?? null }
+        );
+        this.logger.debug(
+          `[Forms] submission ${submissionId}: order_ref ${orderRef} recorded before the call (rows=${written?.affected ?? 0})`
+        );
+      };
       let res;
       try {
+        await intend(idempotencyKey, connectAccountId);
         sent = true;
         res = await issueOn(connectAccountId, idempotencyKey);
       } catch (err: unknown) {
@@ -4791,6 +4830,7 @@ export class FormsService {
         connectAccountId = historical;
         idempotencyKey = formOrderRef(submissionId);
         reverted = false;
+        await intend(idempotencyKey, connectAccountId);
         res = await issueOn(connectAccountId, idempotencyKey);
       }
 
@@ -5191,6 +5231,56 @@ export class FormsService {
       throw this.previousPaymentOpen(row.id, err instanceof Error ? err.message : String(err));
     }
     return 'paid';
+  }
+
+  /**
+   * Settles the request an `issue-unknown` row MAY hold at Lydia, before a new one is issued: the
+   * issuing call failed after it was sent, so the row names no request, but it recorded the
+   * order_ref and the Business BEFORE the call (`issueOnlineRequest`). Lydia is asked for the state
+   * of the request carrying that order_ref (`payments/request-state`, by `orderRef`):
+   *
+   * - `not-found` (the call never reached Lydia), `declined` or `cancelled-or-expired`: nothing can
+   *   be paid, `free` - a new request may go;
+   * - `paid`: the answer is recorded paid (`markPaid`, settled by the order_ref) and NO new request
+   *   is issued (`paid`);
+   * - `open`, `unknown`, or any failure to read: `PREVIOUS_PAYMENT_OPEN`. An open request is never
+   *   cancelled here (the read names no request id to cancel by): it dies on its own within
+   *   `PAYMENT_REQUEST_LIFETIME_SECONDS`, which is shorter than the seat hold, so the member's next
+   *   try finds it expired.
+   *
+   * Idempotence comes from the row (the order_ref it holds) and from Lydia's word, never a clock.
+   */
+  private async settleIssueUnknown(
+    row: Submission,
+    orderRef: string,
+    connectAccountId: string
+  ): Promise<'free' | 'paid'> {
+    this.logger.debug(`[Forms] submission ${row.id}: reading the unknown issue by ${orderRef}`);
+    try {
+      const { data } = await axios.post(
+        coreUrl('payments/request-state'),
+        { orderRef, connectAccountId },
+        internalCoreRequestConfig()
+      );
+      if (data?.state === 'not-found') {
+        this.logger.log(`[Forms] submission ${row.id}: Lydia holds no request with ${orderRef}`);
+        return 'free';
+      }
+      const state = toRequestState(data?.state);
+      if (SETTLED_REFUSED_REQUEST_STATES.has(state)) {
+        this.logger.log(`[Forms] submission ${row.id}: the unknown issue is already ${state}`);
+        return 'free';
+      }
+      if (state === 'paid') {
+        this.logger.log(`[Forms] submission ${row.id}: the unknown issue WAS PAID (${orderRef})`);
+        await this.markPaid(row.id, orderRef);
+        await this.submissionRepo.update(row.id, { paymentCancelOrigin: null });
+        return 'paid';
+      }
+      throw new Error(`the request ${orderRef} is ${state} (code ${data?.raw ?? ''})`);
+    } catch (err: unknown) {
+      throw this.previousPaymentOpen(row.id, err instanceof Error ? err.message : String(err));
+    }
   }
 
   /**

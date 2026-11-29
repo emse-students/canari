@@ -1,6 +1,8 @@
 ## P2 - a released form payment resumes on the same answer, and a cash hold is announced before it expires (owner, 2026-11-21)
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-11-29: moved to 1.8.5; the issue-unknown follow-up is BUILT (below), only the readings on dev remain._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
@@ -28,9 +30,15 @@ sandbox (an answer cancelled at Lydia, resumed, paid with a test card; the respo
 cash answer whose `cashReminderDueAt` has passed). The integration spec
 (`cash-reminder.integration.spec.ts`) runs in CI's `test-social-integration` only.
 
-**Owed in a follow-up pull request (review of #3949, item 5):** an issue whose outcome is unknown (a
-timeout or a 5xx after the call was sent) is released `issue-unknown` and NOT offered for a resume, so
-the resume cannot repeat it; but such a row - from a submit as well - may still have a payable request
-at Lydia that it does not name. Write the order_ref (and the Business) on the row BEFORE the issuing
-call, and settle such a row by it (`payments/request-state` by `orderRef` already exists for the
-boutique's `product` order_refs; it needs the forms grammar), then lift the `issue-unknown` exclusion.
+**Built in the follow-up (feat/forms-issue-unknown-by-order-ref, 1.8.5):** the order_ref and the
+Business are written on the row BEFORE the issuing call (the existing `lydiaOrderRef` and
+`lydiaVendorToken` columns: no migration), an `issue-unknown` row past its hold is read at Lydia by
+that order_ref (core `request-state` now accepts the form grammar) and resumed, or recorded paid, or
+refused `PREVIOUS_PAYMENT_OPEN` while the request is open
+([forms](../frontend/modules/forms.md)). Rows written before it stay not resumable.
+
+**Owed on a dev pre-release of 1.8.5, then this file is deleted:** the two readings above (resume
+against the Lydia sandbox; the cash notice in the bell), plus: Lydia's `request/state` by a FORM
+order_ref (`form:<submission>:<8 hex>`) answers a created request's state and, for an unknown one,
+the same `not-found` error code the boutique reads (a request issued on dev, its answer read by
+order_ref through `payments/request-state`; and one never issued).

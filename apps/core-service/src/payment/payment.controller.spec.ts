@@ -299,14 +299,26 @@ describe('PaymentController.requestState', () => {
     expect(read).toHaveBeenCalledWith({ orderRef: ORDER_REF }, 'v');
   });
 
+  it("reads a form answer's issuing call by Canari's own order_ref", async () => {
+    const read = jest.fn().mockResolvedValue({ state: 'open', raw: '0' });
+    const controller = new PaymentController({
+      getCheckoutRequestState: read,
+    } as unknown as PaymentService);
+    const formRef = 'form:sub-1:0a1b2c3d';
+    await expect(
+      controller.requestState({ orderRef: formRef, connectAccountId: 'v' }, SECRET)
+    ).resolves.toEqual({ ok: true, state: 'open', raw: '0' });
+    expect(read).toHaveBeenCalledWith({ orderRef: formRef }, 'v');
+  });
+
   it.each([
     [{ sessionId: '48213', connectAccountId: 'v' }],
     [{ sessionId: '0f8e4c3a-1b2c-4d5e-8f90-123456789abc', connectAccountId: 'v' }],
     [{ sessionId: UUID }],
     [{}],
-    // A free string is never sent to Lydia as an order_ref, and a form's is not read this way.
+    // A free string is never sent to Lydia as an order_ref: only Canari's own grammars.
     [{ orderRef: 'anything', connectAccountId: 'v' }],
-    [{ orderRef: 'form:sub-1', connectAccountId: 'v' }],
+    [{ orderRef: 'form:sub 1:zzzzzzzz', connectAccountId: 'v' }],
     // Exactly one of the two.
     [{ sessionId: UUID, orderRef: ORDER_REF, connectAccountId: 'v' }],
   ])('refuses %p before any provider call', async (body) => {
