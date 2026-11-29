@@ -47,17 +47,18 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 }));
 
 const { useConversations } = await import('./useConversations.svelte');
+const { connectivity } = await import('$lib/stores/connectivity.svelte');
 
 const SALON = 'channel_7d2f0aa0-0000-4000-8000-000000000001';
 const DM = 'peer-dm';
 const GROUP_ID = 'e4c1f0aa-0000-4000-8000-000000000002';
 
-function makeCtx() {
+function makeCtx(userId = 'u1', storage: unknown = null) {
   const mls = { fetchHistory: vi.fn(), getDeviceId: () => 'dev-1' };
   return {
-    storage: null,
+    storage,
     ensureMls: () => mls,
-    userId: 'u1',
+    userId,
     deviceKeyB64: 'k',
     historyBaseUrl: '',
     messageReactions: new ReactionsByConversation(),
@@ -75,6 +76,7 @@ function held<T>(value: T) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  connectivity.reset();
   readHistoryStreamCursor.mockReturnValue(null);
   listReadMarks.mockResolvedValue([]);
 });
@@ -183,5 +185,127 @@ describe('one open is one load - a discussion', () => {
     await Promise.all([first, afterGap, forced]);
 
     expect(replayConversationHistory).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('one open is one load - what a join must never swallow', () => {
+  function setup() {
+    const convs = useConversations();
+    convs.conversations.set(DM, {
+      id: GROUP_ID,
+      name: DM,
+      messages: [],
+    } as unknown as Conversation);
+    return { convs, ctx: makeCtx() };
+  }
+
+  it('does not join a load that left before a reachability return (the owed-archive replay)', async () => {
+    const wire = held(undefined);
+    replayConversationHistory.mockReturnValueOnce(wire.promise).mockResolvedValue(undefined);
+    const { convs, ctx } = setup();
+
+    const first = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    // The link dropped and came back: the count is bumped BEFORE any reconnect listener runs.
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerReachable();
+    const owed = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    wire.release();
+    await Promise.all([first, owed]);
+
+    expect(replayConversationHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not join while the link is declared offline', async () => {
+    const wire = held(undefined);
+    replayConversationHistory.mockReturnValueOnce(wire.promise).mockResolvedValue(undefined);
+    const { convs, ctx } = setup();
+
+    const first = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    connectivity.notifyServerUnreachable('test');
+    const second = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    wire.release();
+    await Promise.all([first, second]);
+
+    expect(replayConversationHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let the next account join the previous account's load after a sign-out", async () => {
+    const wire = held(undefined);
+    replayConversationHistory.mockReturnValueOnce(wire.promise).mockResolvedValue(undefined);
+    const { convs } = setup();
+
+    const a = convs.loadHistoryForConversation(DM, GROUP_ID, makeCtx('user-a'));
+    convs.invalidateRestores();
+    const b = convs.loadHistoryForConversation(DM, GROUP_ID, makeCtx('user-b'));
+    wire.release();
+    await Promise.all([a, b]);
+
+    expect(replayConversationHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not join another account's load even when nothing cleared the registry", async () => {
+    const wire = held(undefined);
+    replayConversationHistory.mockReturnValueOnce(wire.promise).mockResolvedValue(undefined);
+    const { convs } = setup();
+
+    const a = convs.loadHistoryForConversation(DM, GROUP_ID, makeCtx('user-a'));
+    const b = convs.loadHistoryForConversation(DM, GROUP_ID, makeCtx('user-b'));
+    wire.release();
+    await Promise.all([a, b]);
+
+    expect(replayConversationHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not join a load started under another row key of the same group', async () => {
+    const wire = held(undefined);
+    replayConversationHistory.mockReturnValueOnce(wire.promise).mockResolvedValue(undefined);
+    const { convs, ctx } = setup();
+    convs.conversations.set('renamed', {
+      id: GROUP_ID,
+      name: 'renamed',
+      messages: [],
+    } as unknown as Conversation);
+
+    const first = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    const second = convs.loadHistoryForConversation('renamed', GROUP_ID, ctx);
+    wire.release();
+    await Promise.all([first, second]);
+
+    expect(replayConversationHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('a press that joins still raises the skeleton until the joined load settles', async () => {
+    const wire = held(undefined);
+    replayConversationHistory.mockReturnValue(wire.promise);
+    const { convs, ctx } = setup();
+
+    // Started for a conversation NOT on screen, so it raised nothing itself.
+    const first = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    expect(convs.isLoadingHistory).toBe(false);
+    const press = convs.loadHistoryForConversation(DM, GROUP_ID, ctx, { atTap: true });
+    expect(convs.isLoadingHistory).toBe(true);
+    wire.release();
+    await Promise.all([first, press]);
+
+    expect(replayConversationHistory).toHaveBeenCalledTimes(1);
+    expect(convs.isLoadingHistory).toBe(false);
+  });
+
+  it('a rejected load clears its entry and rejects its joiners; the next open loads afresh', async () => {
+    // The stored-page fast path runs outside the replay's own catch, so a throw there escapes.
+    readHistoryStreamCursor.mockImplementationOnce(() => {
+      throw new Error('cursor unreadable');
+    });
+    replayConversationHistory.mockResolvedValue(undefined);
+    const { convs } = setup();
+    const ctx = makeCtx('u1', {});
+
+    const first = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    const joiner = convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    await expect(first).rejects.toThrow('cursor unreadable');
+    await expect(joiner).rejects.toThrow('cursor unreadable');
+
+    await convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
+    expect(replayConversationHistory).toHaveBeenCalledTimes(1);
   });
 });
