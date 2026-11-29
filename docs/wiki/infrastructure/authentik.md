@@ -1691,6 +1691,43 @@ collection of name and first name, as one required tick, for new AND existing ac
   from the server-side definition, never from the POST, so a client cannot forge the version (a
   forged version and date in the POST are asserted ignored), and the write keeps every other
   attribute (`profile`, `school_status`, `promo`, `formation` asserted unchanged).
+- **No flow page when nothing is owed (2026-11-29).** The owner saw the page "Conditions
+  d'utilisation de MiConnect" flash at every sign-in, its title reading `d&#x27;utilisation`. It was
+  not the stage: it was the flow page's LOADING CARD, which prints the flow's title before the first
+  challenge arrives (`FlowExecutor.renderLoading`, `globalAK().flow.title`). Two causes, measured
+  read-only on production that night:
+  - **Every authorization loaded the flow page.** The four bindings were `evaluate_on_plan: false`,
+    `re_evaluate_policies: true`: always in the plan, decided at execution. authentik's authorize view
+    answers with the code ITSELF only when the plan holds nothing but its fulfilment stage and no
+    binding carries a re-evaluation marker (`FlowPlan.requires_flow_executor`, `flows/planner.py`);
+    otherwise it sends the browser to `/if/flow/miconnect-authorization/`, which skipped the stages
+    server-side and redirected - after the loading card had painted. Now every binding is
+    `evaluate_on_plan: true` (re-evaluation kept, for what happens once a stage IS in the plan): a
+    person who owes nothing never sees a flow page. The handoff gate is unchanged (it reads binding
+    names, not these flags).
+  - **A plan-time decision needs fresh caches.** authentik caches a flow plan per flow and account and
+    a policy result per session and account, 300 s each, and saving the account invalidates neither:
+    right after an acceptance the next authorization would replay the cached "owed" plan, and a new
+    session's Alumni reminder could be skipped. `compose.yml` sets `AUTHENTIK_CACHE__TIMEOUT_FLOWS` and
+    `AUTHENTIK_CACHE__TIMEOUT_POLICIES` to `"0"` on server and worker (django's 0 = stored already
+    expired, never served): every plan reads the account as it is, no clock decides. MiConnect's volume
+    makes the uncached evaluation free; application access policies (the cotisant gate) are now fresh
+    too.
+  - **The title.** `flows/templates/if/flow.html` writes `"title": "{{ flow_title }}"` into a `<script>`,
+    so Django's HTML escape turns `'` into `&#x27;`, which a JS string keeps literally - not an
+    encoding fault: the stored text is clean UTF-8 (read on production, no mojibake marker in any
+    consent prompt). Every flow title we write uses U+2019 for the apostrophe; on production, three
+    titles set by hand on 2026-09-25 (`default-authenticator-totp-setup`, `default-request`,
+    `default-source-enrollment`) still hold an ASCII one and show the same entity on their loading card.
+
+  Held by `.github/scripts/tests/miconnect-flow-shell.test.mjs` (the four flags, the two cache
+  settings, no escapable character in a blueprint flow title) and driven by `test-consent-flow.py`:
+  step 0 reads every flow page's served title, step 4 asserts the authorize endpoint answers with the
+  code at once in the same session right after the acceptance, step 6 the same for every provider,
+  step 9 after the reminder. **Applying it needs both halves in this order:** the two cache variables
+  on the host's stack (a recreate of server and worker; `deploy-stack.sh` deploys the image tag only),
+  then the blueprints (the next stable, or `apply-blueprints.sh`). The blueprints alone still fix the
+  flash for everyone who owes nothing, but leave a 300 s window of stale plans.
 - **Never in an impersonated session.** There `request.user` is the person impersonated, so an
   administrator was shown the terms and their tick would have landed on THAT account (driven
   2026-10-16). `miconnect-consent-needed` returns false when the session carries

@@ -55,7 +55,8 @@ entries:
       slug: "miconnect-auth-cas"
     attrs:
       name: "miconnect-auth-cas"
-      title: "Connexion avec le CAS de l'École"
+      # A typographic apostrophe: an ASCII one reaches the loading card as `&#x27;` (45-consent.yaml, the title).
+      title: "Connexion avec le CAS de l’École"
       designation: "authentication"
       authentication: "require_unauthenticated"
       background: "no_background.png"

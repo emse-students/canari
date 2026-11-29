@@ -255,6 +255,14 @@ providers set `include_claims_in_id_token: false`: the id_token carries the prot
 (iss, sub, aud, times), and the client reads `iss` alone (`planMiconnectSignOut`, the only reader of
 its claims). So the address is kept on the device in ONE place, `canari_school_mail`.
 
+**Production MiConnect takes the claim from a STABLE only** (read-only, 2026-11-29): blueprints reach
+production MiConnect only through a stable release, and `1.8.3` predates the claim (#4198). That
+night the mapping `miconnect-claim-school-mail` did not exist there, `miconnect-canari` and
+`miconnect-canari-dev` offered no `school_mail` scope and still copied claims into the id_token, and
+authentik grants only the overlap - so every dev sign-in logged `mail scope=not granted`, dev's
+provider being production MiConnect's. Expected until the `1.8.4` stable applies its blueprints; not a
+client fault (the client asks for the scope).
+
 **Measured on the real endpoints** (`infrastructure/authentik/test-school-mail-claim.py`, inside
 `test-blueprints.sh`, authentik 2026.8): the mapping evaluated on test accounts (CAS student and staff
 get it; another domain, a subdomain, two `@`, whitespace, an Alumni account, an Alumni account
