@@ -116,7 +116,6 @@ export interface ChatSessionCallbacks extends Pick<
     origin: MessageBatchOrigin
   ) => Promise<void>;
   saveConversation: (contactName: string) => Promise<void>;
-  selectConversation: (name: string) => void;
   /** Drains the orphan buffer for a conversation once it is added to the map
    *  (e.g. after processing an MLS Welcome). Called through MessageHandlerDeps. */
   drainOrphanMessages?: (convoKey: string) => void;
