@@ -8733,9 +8733,18 @@ failure. **That parser is deleted.** `compressImage` (`media.ts`, used by chat, 
   at most 85% of the original is also encoded as JPEG at the same quality, and the SMALLER result is sent, never the original
   (a re-encode can be larger than a small original: it is sent anyway). A PNG is encoded as WebP at quality 1 and as PNG, the
   smaller wins. No `SKIP_REENCODE_UNDER_BYTES`, no "keep the original" branch is left.
-- **keeps GIF and SVG as they are** (the allowlist): re-encoding a GIF keeps one frame, a GIF carries no EXIF, an SVG is not a
-  photo (as before). The format is SNIFFED from the first bytes (`utils/imageFormat.ts`), never read from `file.type`: a JPEG
-  labelled `image/gif` is re-encoded, a GIF labelled `image/jpeg` is kept.
+- **decides by the BYTES, never the label** (`utils/imageFormat.ts`, first 4 KB): a JPEG labelled empty,
+  `application/octet-stream` or `image/gif` is re-encoded; a file the sniff does not call a picture is returned as it is (a PDF,
+  and an MP4 whose `ftyp` brand is not an image brand). Callers gate on `looksLikeImage`, not on `file.type`.
+- **WebKit cannot encode WebP**: `toDataURL('image/webp')` silently answers a PNG. A candidate counts as WebP only if its blob
+  type says so; otherwise JPEG is also tried, and the smallest candidate wins. JPEG is skipped only for a picture that may have
+  transparency (PNG colour type 3/4/6, WebP alpha flag, AVIF), which it would paint black. Each decision logs one
+  `console.debug`: format, every candidate's type and size, the chosen one, a flag when it is larger than the original.
+- **cleans a GIF instead of re-encoding it** (`utils/gifClean.ts`): a canvas would keep one frame. It rewrites the file keeping
+  the header, palette, Graphic Control extensions, `NETSCAPE2.0` and the image blocks; XMP and any other application
+  extension, comments and trailing bytes are dropped, and any irregularity (a plain-text extension, a truncated block) REFUSES
+  the file. An animated WebP or an APNG is kept as it is, logged at warn level: its metadata is not stripped (a known,
+  measured-by-log residual). An SVG is kept as it is (not a photo).
 - **refuses what this engine cannot decode or encode** with `ImageNotCleanableError` (typed; HEIC on Android, AVIF on an old
   engine, TIFF, BMP, a corrupt file, no canvas, an encoder that produces nothing). The notice is `image_not_cleanable`
   (fr: "Ce format de photo ne peut pas etre nettoye de ses metadonnees (position, appareil) sur cet appareil : envoie-la en

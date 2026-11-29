@@ -4404,9 +4404,9 @@ export function useMessaging() {
       // GPS, no device) and hands a GIF back as it is, with its size, after SNIFFING its bytes -
       // the label `file.type` is only the picker's guess. One that cannot be re-encoded here is
       // REFUSED and never sent whole (owner, 2026-11-29; wiki chat, "A picture is always re-encoded").
-      if (file.type.startsWith('image/')) {
+      const { compressImage, chatPhotoPreset, looksLikeImage } = await import('$lib/media');
+      if (await looksLikeImage(file)) {
         try {
-          const { compressImage, chatPhotoPreset } = await import('$lib/media');
           const originalSize = file.size;
           const { maxWidth, maxHeight, quality } = chatPhotoPreset(hd);
           const compressed = await compressImage(file, maxWidth, maxHeight, quality);

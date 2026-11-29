@@ -25,6 +25,8 @@ vi.mock('$lib/media', () => ({
     encryptAndUpload = env.encryptAndUpload;
   },
   compressImage: env.compressImage,
+  // The gate is the bytes, not the label: a test file counts as a picture by its declared type.
+  looksLikeImage: async (f: File) => f.type.startsWith('image/'),
   readImageDimensions: env.readImageDimensions,
   IMAGE_COMPRESS_PRESETS: { comment: { maxWidth: 1280, maxHeight: 1280, quality: 0.9 } },
 }));

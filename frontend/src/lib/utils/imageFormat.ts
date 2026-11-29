@@ -18,7 +18,9 @@ export type ImageFormat =
   | 'unknown';
 
 /** How many leading bytes {@link sniffImageFormat} needs. */
-export const IMAGE_SNIFF_BYTES = 16;
+export const IMAGE_SNIFF_BYTES = 4096;
+
+const HEIC_BRANDS = ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1'];
 
 const ascii = (b: Uint8Array, at: number, len: number): string =>
   String.fromCharCode(...b.subarray(at, at + len));
@@ -30,8 +32,10 @@ export function sniffImageFormat(head: Uint8Array): ImageFormat {
   if (ascii(head, 0, 3) === 'GIF') return 'gif';
   if (ascii(head, 0, 4) === 'RIFF' && ascii(head, 8, 4) === 'WEBP') return 'webp';
   if (ascii(head, 4, 4) === 'ftyp') {
+    // An `ftyp` box also opens every MP4 and MOV: only the still-image brands are a picture here.
     const brand = ascii(head, 8, 4);
-    return brand === 'avif' || brand === 'avis' ? 'avif' : 'heic';
+    if (brand === 'avif' || brand === 'avis') return 'avif';
+    return HEIC_BRANDS.includes(brand) ? 'heic' : 'unknown';
   }
   if (ascii(head, 0, 2) === 'BM') return 'bmp';
   const tiff = ascii(head, 0, 4);
@@ -58,4 +62,34 @@ export class ImageNotCleanableError extends Error {
 /** The sentence for a refused picture, or `null` when `error` is anything else. */
 export function imageNotCleanableMessage(error: unknown): string | null {
   return error instanceof ImageNotCleanableError ? m.image_not_cleanable() : null;
+}
+
+/**
+ * Whether `head` is a picture that can carry TRANSPARENCY, so a JPEG re-encode (which has no alpha)
+ * would paint it black. PNG: colour type 4 or 6 in the IHDR, or a palette (3, which may carry a
+ * `tRNS`); WebP: the VP8X alpha flag, or the alpha bit of a lossless VP8L header; AVIF: assumed.
+ */
+export function mayHaveAlpha(head: Uint8Array, format: ImageFormat): boolean {
+  if (format === 'png') return [3, 4, 6].includes(head[25]);
+  if (format === 'avif') return true;
+  if (format === 'webp') {
+    const chunk = ascii(head, 12, 4);
+    if (chunk === 'VP8X') return (head[20] & 0x10) !== 0;
+    if (chunk === 'VP8L') return ((head[24] >> 4) & 1) === 1;
+  }
+  return false;
+}
+
+/**
+ * Whether `head` is an ANIMATED picture a canvas would flatten to one frame: an animated WebP (the
+ * VP8X animation flag) or an APNG (an `acTL` chunk before the image data). Kept as it is, like a GIF.
+ */
+export function isAnimatedImage(head: Uint8Array, format: ImageFormat): boolean {
+  if (format === 'webp') return ascii(head, 12, 4) === 'VP8X' && (head[20] & 0x02) !== 0;
+  if (format === 'png') {
+    const text = ascii(head, 0, head.length);
+    const animation = text.indexOf('acTL');
+    return animation !== -1 && (text.indexOf('IDAT') === -1 || animation < text.indexOf('IDAT'));
+  }
+  return false;
 }

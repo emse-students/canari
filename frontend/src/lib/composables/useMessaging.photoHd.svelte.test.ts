@@ -45,7 +45,8 @@ await import('./useMessaging.svelte');
 type MessagingContext = import('./useMessaging.svelte').MessagingContext;
 
 const KEY = 'dm-a';
-const jpeg = (name: string) => new File([new Uint8Array(8)], name, { type: 'image/jpeg' });
+const jpeg = (name: string) =>
+  new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0])], name, { type: 'image/jpeg' });
 const encoded = (tag: string) => new File([new Uint8Array(2)], tag, { type: 'image/webp' });
 
 function makeContext() {

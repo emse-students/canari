@@ -2,16 +2,16 @@
 /**
  * NO PICTURE LEAVES AS ITS PICKED BYTES (owner, 2026-11-29): `compressImage` re-encodes through a
  * canvas on every path, so no EXIF, GPS, trailer or provenance manifest survives, and refuses what
- * the engine cannot re-encode. The engine is faked (decode outcome, canvas output sizes) so each path
- * is exact; that a real canvas drops metadata and applies the orientation is measured in the wiki.
+ * the engine cannot re-encode. The engine is faked (decode outcome, what the canvas answers) so each
+ * path is exact; that a real canvas drops metadata and applies the orientation is measured in the wiki.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { compressImage } from '$lib/media';
-import { ImageNotCleanableError, sniffImageFormat } from '$lib/utils/imageFormat';
+import { compressImage, looksLikeImage } from '$lib/media';
+import { ImageNotCleanableError, imageNotCleanableMessage } from '$lib/utils/imageFormat';
 import { m } from '$lib/paraglide/messages';
-import { imageNotCleanableMessage } from '$lib/utils/imageFormat';
 
 const text = (b: Uint8Array) => Array.from(b, (c) => String.fromCharCode(c)).join('');
+const enc = (s: string) => Array.from(new TextEncoder().encode(s));
 
 /** A JPEG carrying a GPS marker in an APP1 EXIF segment. */
 function jpegWithGps(): Uint8Array {
@@ -37,20 +37,141 @@ function jpegWithGps(): Uint8Array {
   ]);
 }
 
-const GIF = new TextEncoder().encode('GIF89a\u0001\u0000\u0001\u0000');
-const HEIC = new Uint8Array([0, 0, 0, 24, ...new TextEncoder().encode('ftypheic'), 0, 0, 0, 0]);
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+/** A regular 1x1 GIF, optionally with an XMP application extension and a comment (both carry "GPS"). */
+function gif(withMetadata: boolean): Uint8Array {
+  return new Uint8Array([
+    ...enc('GIF89a'),
+    1,
+    0,
+    1,
+    0,
+    0x80,
+    0,
+    0,
+    0,
+    0,
+    0,
+    255,
+    255,
+    255, // screen descriptor + 2-colour palette
+    0x21,
+    0xf9,
+    4,
+    0,
+    0,
+    0,
+    0,
+    0, // graphic control
+    ...(withMetadata
+      ? [
+          0x21,
+          0xff,
+          11,
+          ...enc('XMP DataXMP'),
+          3,
+          ...enc('GPS'),
+          0,
+          0x21,
+          0xfe,
+          3,
+          ...enc('GPS'),
+          0,
+        ]
+      : []),
+    0x2c,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    1,
+    0,
+    0,
+    2,
+    2,
+    0x4c,
+    1,
+    0, // image
+    0x3b,
+  ]);
+}
+
+const HEIC = new Uint8Array([0, 0, 0, 24, ...enc('ftypheic'), 0, 0, 0, 0]);
+const MP4 = new Uint8Array([0, 0, 0, 24, ...enc('ftypisom'), 0, 0, 0, 0]);
+/** A PNG header with the given IHDR colour type (6 = RGBA, 2 = RGB). */
+const png = (colourType: number, extra: number[] = []) =>
+  new Uint8Array([
+    0x89,
+    ...enc('PNG'),
+    0x0d,
+    0x0a,
+    0x1a,
+    0x0a,
+    0,
+    0,
+    0,
+    13,
+    ...enc('IHDR'),
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    8,
+    colourType,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    ...extra,
+  ]);
+/** A WebP header whose VP8X flags byte is `flags` (0x02 animation, 0x10 alpha). */
+const webp = (flags: number) =>
+  new Uint8Array([
+    ...enc('RIFF'),
+    30,
+    0,
+    0,
+    0,
+    ...enc('WEBPVP8X'),
+    10,
+    0,
+    0,
+    0,
+    flags,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+  ]);
 
 const file = (bytes: Uint8Array, type: string, name = 'p.jpg') =>
   new File([bytes as BlobPart], name, { type });
 
-/** What the fake canvas encodes, in bytes, per output type; a missing type produces nothing. */
+/** What the fake canvas encodes per REQUESTED type; `answers` makes it answer another type. */
 let sizes: Record<string, number>;
+let answers: Record<string, string>;
+let requested: string[];
 let decodes: boolean;
 let hasContext: boolean;
 
 beforeEach(() => {
   sizes = { 'image/webp': 100, 'image/jpeg': 100, 'image/png': 100 };
+  answers = {};
+  requested = [];
   decodes = true;
   hasContext = true;
   class FakeImage {
@@ -63,11 +184,14 @@ beforeEach(() => {
     }
   }
   vi.stubGlobal('Image', FakeImage);
+  vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((kind: string) =>
     hasContext && kind === '2d' ? { drawImage: () => {} } : null) as never);
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(((type: string) => {
+    requested.push(type);
     const n = sizes[type];
-    return n ? `data:${type};base64,${btoa('e'.repeat(n))}` : 'data:,';
+    const answered = answers[type] ?? type;
+    return n ? `data:${answered};base64,${btoa('e'.repeat(n))}` : 'data:,';
   }) as never);
   URL.createObjectURL = () => 'blob:x';
   URL.revokeObjectURL = () => {};
@@ -94,8 +218,7 @@ describe('a picture is always re-encoded, never handed back', () => {
 
   it('WebP not smaller: the JPEG at the same quality wins when it is smaller', async () => {
     sizes = { 'image/webp': 5000, 'image/jpeg': 300 };
-    const original = file(jpegWithGps(), 'image/jpeg');
-    const out = await compressImage(original, 1600, 1600, 0.85);
+    const out = await compressImage(file(jpegWithGps(), 'image/jpeg'), 1600, 1600, 0.85);
     expect(out.file.type).toBe('image/jpeg');
     expect(out.file.size).toBe(300);
     expect(out.file.name.endsWith('.jpg')).toBe(true);
@@ -109,23 +232,105 @@ describe('a picture is always re-encoded, never handed back', () => {
     expect(out.file.size).toBe(8000);
   });
 
-  it('a PNG is encoded as WebP at quality 1 and as PNG, the smaller one sent', async () => {
+  it('WEBKIT: a PNG answered to a WebP request is not counted as WebP, the JPEG is tried and wins', async () => {
+    // iOS cannot encode WebP: `toDataURL('image/webp')` silently returns a PNG, here far larger.
+    sizes = { 'image/webp': 3_000_000, 'image/jpeg': 400_000 };
+    answers = { 'image/webp': 'image/png' };
+    // The PNG answer is SMALLER than the original here, which used to pass the 85% test alone.
+    const original = file(
+      new Uint8Array([...jpegWithGps(), ...Array.from({ length: 4_000_000 }, () => 0)]),
+      'image/jpeg'
+    );
+    const out = await compressImage(original, 1600, 1600, 0.85);
+    expect(requested).toContain('image/jpeg');
+    expect(out.file.type).toBe('image/jpeg');
+    expect(out.file.size).toBe(400_000);
+  });
+
+  it('a PNG screenshot is encoded as WebP at quality 1 and as PNG, the smaller one sent', async () => {
     sizes = { 'image/webp': 700, 'image/png': 400 };
-    const out = await compressImage(file(PNG, 'image/png', 's.png'), 1600, 1600, 0.85);
+    const out = await compressImage(file(png(2), 'image/png', 's.png'), 1600, 1600, 0.85);
     expect(out.file.type).toBe('image/png');
     expect(out.file.size).toBe(400);
   });
 
-  it('a JPEG labelled image/gif is caught by the sniff and re-encoded', async () => {
-    const original = file(jpegWithGps(), 'image/gif', 'p.gif');
-    const out = await compressImage(original);
-    expect(out.file).not.toBe(original);
-    expect(text(await bytesOf(out.file))).not.toContain('GPS');
+  it('a PNG WITH ALPHA is never tried as a JPEG, which would paint its transparency black', async () => {
+    sizes = { 'image/webp': 700, 'image/png': 400, 'image/jpeg': 50 };
+    const out = await compressImage(file(png(6), 'image/png', 's.png'), 1600, 1600, 0.85);
+    expect(requested).not.toContain('image/jpeg');
+    expect(out.file.type).toBe('image/png');
   });
 
-  it('a GIF is the allowlist: kept as it is whatever its label says', async () => {
-    const original = file(GIF, 'image/jpeg', 'a.jpg');
-    expect((await compressImage(original)).file).toBe(original);
+  it('a WebP with alpha is not tried as a JPEG either', async () => {
+    sizes = { 'image/webp': 90_000, 'image/jpeg': 10 };
+    await compressImage(file(webp(0x10), 'image/webp', 'a.webp'), 1600, 1600, 0.85);
+    expect(requested).not.toContain('image/jpeg');
+  });
+});
+
+describe('the BYTES decide, not the label', () => {
+  it.each(['', 'application/octet-stream', 'image/gif', 'text/plain'])(
+    'a JPEG labelled %j is re-encoded, with no GPS left',
+    async (label) => {
+      const original = file(jpegWithGps(), label, 'p');
+      expect(await looksLikeImage(original)).toBe(true);
+      const out = await compressImage(original);
+      expect(out.file).not.toBe(original);
+      expect(text(await bytesOf(out.file))).not.toContain('GPS');
+    }
+  );
+
+  it('a file that is not a picture is returned as it is, and so is an MP4 (its ftyp is not an image brand)', async () => {
+    const pdf = file(new Uint8Array(enc('%PDF-1.7 hello')), 'application/pdf', 'd.pdf');
+    expect((await compressImage(pdf)).file).toBe(pdf);
+    const video = file(MP4, 'video/mp4', 'v.mp4');
+    expect(await looksLikeImage(video)).toBe(false);
+    expect((await compressImage(video)).file).toBe(video);
+  });
+
+  it('an SVG is kept as it is', async () => {
+    const svg = file(
+      new Uint8Array(enc('<svg xmlns="http://www.w3.org/2000/svg"/>')),
+      'image/svg+xml',
+      'a.svg'
+    );
+    expect(await looksLikeImage(svg)).toBe(true);
+    expect((await compressImage(svg)).file).toBe(svg);
+    expect(requested).toEqual([]);
+  });
+
+  it('a GIF is cleaned (XMP and comment dropped), not re-encoded, whatever its label', async () => {
+    const original = file(gif(true), 'image/jpeg', 'a.jpg');
+    const out = await compressImage(original);
+    const bytes = await bytesOf(out.file);
+    expect(out.file.type).toBe('image/gif');
+    expect(text(bytes)).not.toContain('GPS');
+    expect(text(bytes)).not.toContain('XMP');
+    expect(text(bytes)).toContain('GIF89a');
+    expect(requested).toEqual([]);
+  });
+
+  it('a regular GIF without metadata comes back byte for byte', async () => {
+    const clean = gif(false);
+    const out = await compressImage(file(clean, 'image/gif', 'a.gif'));
+    expect(await bytesOf(out.file)).toEqual(clean);
+  });
+
+  it('an irregular GIF is refused, never leaked', async () => {
+    const broken = new Uint8Array([...gif(false).subarray(0, 25), 0x21, 0x01, 0]);
+    await expect(compressImage(file(broken, 'image/gif'))).rejects.toBeInstanceOf(
+      ImageNotCleanableError
+    );
+  });
+
+  it('an animated WebP and an APNG are kept as they are, the loss logged', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const animatedWebp = file(webp(0x02), 'image/webp', 'a.webp');
+    expect((await compressImage(animatedWebp)).file).toBe(animatedWebp);
+    const apng = file(png(6, [0, 0, 0, 8, ...enc('acTL'), 0, 0, 0, 0, 0, 0, 0, 0]), 'image/png');
+    expect((await compressImage(apng)).file).toBe(apng);
+    expect(requested).toEqual([]);
+    expect(warn.mock.calls.flat().join(' ')).toContain('animated');
   });
 });
 
@@ -158,15 +363,5 @@ describe('a picture this engine cannot re-encode is refused', () => {
     await expect(compressImage(file(jpegWithGps(), 'image/jpeg'))).rejects.toMatchObject({
       reason: 'no-encoder',
     });
-  });
-});
-
-describe('sniffImageFormat', () => {
-  it('reads the format from the bytes', () => {
-    expect(sniffImageFormat(jpegWithGps())).toBe('jpeg');
-    expect(sniffImageFormat(PNG)).toBe('png');
-    expect(sniffImageFormat(GIF)).toBe('gif');
-    expect(sniffImageFormat(HEIC)).toBe('heic');
-    expect(sniffImageFormat(new Uint8Array(16))).toBe('unknown');
   });
 });

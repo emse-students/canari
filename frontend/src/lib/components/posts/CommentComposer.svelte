@@ -17,7 +17,7 @@
     pickGridRendition,
     type GifResult,
   } from '$lib/utils/chat/gifSearch';
-  import { MediaService, compressImage, IMAGE_COMPRESS_PRESETS } from '$lib/media';
+  import { MediaService, compressImage, looksLikeImage, IMAGE_COMPRESS_PRESETS } from '$lib/media';
   import { mediaAspectStyle } from '$lib/utils/mediaLayout';
   import { isCoarsePointerDevice } from '$lib/utils/pointerDevice';
   import { currentAttachRuntime, opensNatively } from '$lib/utils/chat/attachSources';
@@ -129,7 +129,7 @@
     try {
       let uploadFile = file;
       let dims: { width: number; height: number } | undefined;
-      if (file.type.startsWith('image/')) {
+      if (await looksLikeImage(file)) {
         // A GIF comes back as it is (sniffed from its bytes, not its label) with its size read.
         const { maxWidth, maxHeight, quality } = IMAGE_COMPRESS_PRESETS.comment;
         const compressed = await compressImage(file, maxWidth, maxHeight, quality);

@@ -231,8 +231,11 @@ import { canvasToBlob } from '$lib/utils/canvasBlob';
 import {
   IMAGE_SNIFF_BYTES,
   ImageNotCleanableError,
+  isAnimatedImage,
+  mayHaveAlpha,
   sniffImageFormat,
 } from '$lib/utils/imageFormat';
+import { cleanGif } from '$lib/utils/gifClean';
 import {
   SEGMENTED_MEDIA_ENCODING,
   SEGMENT_TAG_BYTES,
@@ -457,7 +460,7 @@ export async function preparePostMedia(
   file: File,
   video: PrepareVideoOptions = {}
 ): Promise<{ file: File; dims?: ImageDimensions; durationMs?: number; loudness?: MediaLoudness }> {
-  if (file.type.startsWith('image/')) {
+  if (await looksLikeImage(file)) {
     const { maxWidth, maxHeight, quality } = IMAGE_COMPRESS_PRESETS.post;
     const compressed = await compressImage(file, maxWidth, maxHeight, quality);
     return { file: compressed.file, dims: { width: compressed.width, height: compressed.height } };
@@ -474,6 +477,19 @@ export async function preparePostMedia(
   return { file };
 }
 
+/** The first bytes of `file`, for {@link sniffImageFormat}. */
+async function headOf(file: File): Promise<Uint8Array> {
+  return new Uint8Array(await file.slice(0, IMAGE_SNIFF_BYTES).arrayBuffer());
+}
+
+/**
+ * Whether `file` is a picture BY ITS BYTES, whatever its label says (a picker may give none, or
+ * `application/octet-stream`): callers gate on this, never on `file.type`, before preparing a file.
+ */
+export async function looksLikeImage(file: File): Promise<boolean> {
+  return file.type === 'image/svg+xml' || sniffImageFormat(await headOf(file)) !== 'unknown';
+}
+
 /**
  * The picture a send, a post or a comment uploads, RE-ENCODED through a canvas, ALWAYS.
  *
@@ -484,12 +500,17 @@ export async function preparePostMedia(
  * honours `image-orientation: from-image`). That is also what the "already small" and "WebP not
  * smaller" branches used to skip, which is how a photo left with its location.
  *
- * - **WebP first; the smaller of two when it is not clearly smaller.** A JPEG or HEIC source whose
- *   WebP is not at least 15% smaller is also encoded as JPEG at the same quality, and the smaller
- *   result is sent - never the original. A PNG is encoded as WebP at quality 1 and as PNG.
- * - **GIF and SVG are the ALLOWLIST.** Re-encoding a GIF keeps one frame; a GIF carries no EXIF and
- *   an SVG is not a photo. Both leave as they are. The format is SNIFFED from the bytes, so a JPEG
- *   labelled `image/gif` is re-encoded and a GIF labelled `image/jpeg` is kept.
+ * - **The BYTES decide, never the label.** The format is sniffed first: a JPEG labelled empty,
+ *   `application/octet-stream` or `image/gif` is a JPEG. A file the sniff does not call a picture
+ *   (and is not an SVG) is returned as it is: it is not this function's to clean.
+ * - **WebP first, then JPEG, the smallest wins.** A candidate counts as WebP ONLY IF the engine's
+ *   answer says so: WebKit (iOS) cannot encode WebP and answers a PNG to the request. Unless the
+ *   WebP is a real one at most 85% of the original, a JPEG is also encoded at the same quality (never
+ *   for a picture with transparency, which JPEG would paint black), and the smallest result is sent,
+ *   never the original. A PNG is encoded as WebP at quality 1 and as PNG.
+ * - **GIF is cleaned, not re-encoded** ({@link cleanGif}: XMP, comments and unknown extensions are
+ *   dropped, any irregularity refuses the file). An animated WebP or APNG is kept as it is, its
+ *   loss of cleaning logged. SVG is kept as it is: not a photo.
  * - **A picture this engine cannot decode or encode is REFUSED** ({@link ImageNotCleanableError}):
  *   HEIC on Android, AVIF on an old engine, TIFF, BMP, a corrupt file. The refusal is logged at
  *   warn level with the format, so its rate is measurable.
@@ -502,25 +523,47 @@ export async function compressImage(
   maxHeight: number = IMAGE_COMPRESS_PRESETS.chat.maxHeight,
   quality: number = IMAGE_COMPRESS_PRESETS.chat.quality
 ): Promise<CompressedImage> {
-  if (!file.type.startsWith('image/')) {
-    return { file, width: 0, height: 0 };
-  }
+  const head = await headOf(file);
+  const format = sniffImageFormat(head);
+  const isSvg = format === 'unknown' && file.type === 'image/svg+xml';
+  if (format === 'unknown' && !isSvg) return { file, width: 0, height: 0 };
 
-  const format = sniffImageFormat(
-    new Uint8Array(await file.slice(0, IMAGE_SNIFF_BYTES).arrayBuffer())
-  );
-  if (format === 'gif' || (format === 'unknown' && file.type === 'image/svg+xml')) {
-    const dims = await readImageDimensions(file);
-    return { file, width: dims?.width ?? 0, height: dims?.height ?? 0 };
-  }
-
-  const refuse = (reason: ImageNotCleanableError['reason']): never => {
+  const refuse = (reason: ImageNotCleanableError['reason'], cause?: unknown): never => {
     console.warn(
       `[media] picture refused, it cannot be cleaned of its metadata: format=${format} ` +
-        `type=${file.type || 'none'} reason=${reason} size=${file.size}`
+        `type=${file.type || 'none'} reason=${reason} size=${file.size}${cause ? ` cause=${String(cause)}` : ''}`
     );
     throw new ImageNotCleanableError(format, reason);
   };
+
+  if (isSvg) {
+    const dims = await readImageDimensions(file);
+    return { file, width: dims?.width ?? 0, height: dims?.height ?? 0 };
+  }
+  if (format === 'gif') {
+    let cleaned: Uint8Array;
+    try {
+      cleaned = cleanGif(new Uint8Array(await file.arrayBuffer()));
+    } catch (error) {
+      return refuse('undecodable', error);
+    }
+    const out = new File([cleaned as BlobPart], file.name, {
+      type: 'image/gif',
+      lastModified: file.lastModified,
+    });
+    const dims = await readImageDimensions(out);
+    console.debug(
+      `[media] gif cleaned: ${file.size} -> ${out.size} bytes${cleaned.length < file.size ? ' (metadata dropped)' : ''}`
+    );
+    return { file: out, width: dims?.width ?? 0, height: dims?.height ?? 0 };
+  }
+  if (isAnimatedImage(head, format)) {
+    console.warn(
+      `[media] animated ${format} kept as it is (a canvas would keep one frame): its metadata is NOT stripped, size=${file.size}`
+    );
+    const dims = await readImageDimensions(file);
+    return { file, width: dims?.width ?? 0, height: dims?.height ?? 0 };
+  }
 
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
@@ -551,24 +594,33 @@ export async function compressImage(
   canvas.height = height;
   ctx.drawImage(img, 0, 0, width, height);
 
-  // Synchronous: `toBlob` waits ~4 s on the Android WebView (utils/canvasBlob.ts).
+  // Synchronous: `toBlob` waits ~4 s on the Android WebView (utils/canvasBlob.ts). The blob's own
+  // `type` is what the engine really produced - read it, never the type that was asked for.
   const candidates: Blob[] = [];
   const encode = (type: string, q: number) => {
     const blob = canvasToBlob(canvas, type, q);
     if (blob) candidates.push(blob);
   };
+  const alpha = mayHaveAlpha(head, format);
   if (format === 'png') {
     encode('image/webp', 1);
     encode('image/png', 1);
+    if (!alpha && !candidates.some((c) => c.type === 'image/webp')) encode('image/jpeg', quality);
   } else {
     encode('image/webp', quality);
+    const realWebp = candidates.find((c) => c.type === 'image/webp');
     const clearlyWinning =
-      candidates[0] !== undefined && candidates[0].size <= file.size * MIN_SIZE_SAVINGS_RATIO;
-    // JPEG has no alpha: only a source that has none is tried as one.
-    if (!clearlyWinning && (format === 'jpeg' || format === 'heic')) encode('image/jpeg', quality);
+      realWebp !== undefined && realWebp.size <= file.size * MIN_SIZE_SAVINGS_RATIO;
+    // JPEG has no alpha: a picture that may have transparency is never tried as one.
+    if (!clearlyWinning && !alpha) encode('image/jpeg', quality);
   }
   if (candidates.length === 0) return refuse('no-encoder');
   const best = candidates.reduce((a, b) => (b.size < a.size ? b : a));
+  console.debug(
+    `[media] compressImage ${format} ${file.size} B at ${width}x${height}: ` +
+      `${candidates.map((c) => `${c.type}=${c.size}`).join(' ')} -> ${best.type}=${best.size}` +
+      `${best.size > file.size ? ' (LARGER than the original)' : ''}`
+  );
   const extension = best.type === 'image/jpeg' ? 'jpg' : best.type.split('/')[1];
   const name = `${file.name.replace(/\.[^./\\]+$/, '')}.${extension}`;
   return {
