@@ -287,11 +287,18 @@ static void CanariReportSettledKeyboardGeometry(WKWebView *webView) {
   CGFloat bounds = CGRectGetHeight(scrollView.bounds);
   // A second keyboard inset shows here first (`CanariDetachWebKitKeyboardInset`): 0 with the shell alone.
   CGFloat inset = scrollView.adjustedContentInset.bottom;
-  if (inset > 0.5) {
-    // The doubled inset of 2026-11-24 in its native form: an ERROR of its own, not only a number.
+  // The doubled inset of 2026-11-24 in its native form: an ERROR of its own, not only a number - ONCE
+  // per WebView while it lasts. A WebView that heard a keyboard before the detach keeps its inset for
+  // life ("detached too late"), and every later settle would say the same thing again.
+  static __weak WKWebView *accusedInset = nil;
+  if (inset > 0.5 && webView != accusedInset) {
+    accusedInset = webView;
     NSLog(@"[CanariIOS] ERROR a second keyboard inset survives the settle: the scroll view's bottom inset "
           @"is %.1f with the frame already %.1f tall - the frame must be the keyboard's one inset",
           inset, bounds);
+  } else if (inset <= 0.5 && webView == accusedInset) {
+    accusedInset = nil;
+    NSLog(@"[CanariIOS] the second keyboard inset is gone from the scroll view");
   }
   NSString *js =
       @"(function(){var s=document.scrollingElement,v=window.visualViewport,"
@@ -380,10 +387,18 @@ static void CanariTellPageKeyboardAtRest(void);
 
 /// What follows every keyboard layout once it is in place: the scroll range, the safe area, the
 /// one settled report - and the keyboard's rest, if it came before this frame.
+///
+/// The page is told the settled frame's height (`window.canariKeyboardSettled`,
+/// `keyboardViewport.svelte.ts`): the shell's word it compares its layout viewport with, and the end
+/// of any hand-off the page never saw its frame for. An overtaken change never reaches this, so the
+/// word always belongs to the frame on screen.
 static void CanariKeyboardLayoutSettled(WKWebView *webView) {
   CanariClampDocumentScroll(webView.scrollView);
   CanariPublishSafeAreaInsets();
   CanariReportSettledKeyboardGeometry(webView);
+  NSString *settled = [NSString stringWithFormat:@"window.canariKeyboardSettled?.(%.2f)",
+                                                  CGRectGetHeight(webView.frame)];
+  [webView evaluateJavaScript:settled completionHandler:nil];
   if (g_keyboardRestOwed && !g_keyboardRisePending) {
     CanariTellPageKeyboardAtRest();
   }
@@ -730,13 +745,14 @@ static void CanariApplyKeyboardLayout(NSNotification *note) {
   }
 
   // Anything else ends a rise still waiting for the page - BEFORE the no-change test, because a fall
-  // that lands while a rise is pending finds the frame still full height, already its target. Only
-  // then is there a target on the page to withdraw (`imeTarget.ts` drops it on 0); a rise that landed
-  // spent its own target when the WebView shrank.
+  // that lands while a rise is pending finds the frame still full height, already its target.
+  // EVERY FALL WITHDRAWS THE PAGE'S TARGET (`imeTarget.ts` drops it on 0), a pending rise's or not: a
+  // rise whose frame was set and taken away again before the page read it (a focus and a blur
+  // coalesced into one resize) left a target the page never spent, and the page one keyboard short.
   BOOL riseWasPending = g_keyboardRisePending;
   CanariEndPendingRise(@"the keyboard changed again");
   g_keyboardChangeSeq++;
-  if (overlap == 0 && riseWasPending) {
+  if (overlap == 0 && (riseWasPending || fromOverlap > 0)) {
     [webView evaluateJavaScript:@"window.canariImeTarget?.(0)" completionHandler:nil];
   }
   if (CGRectEqualToRect(webView.frame, target)) {

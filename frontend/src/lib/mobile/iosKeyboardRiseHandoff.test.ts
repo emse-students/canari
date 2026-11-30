@@ -206,12 +206,19 @@ describe('the iOS keyboard hand-off (canari_ios.mm)', () => {
     expect(measure.indexOf('readShellFrame(raw)')).toBeLessThan(
       measure.indexOf('resolveImeTarget(')
     );
-    // A second inset that survives is accused at the settle, natively, and at the landing, by the page.
+    // A second inset that survives is accused at the settle natively, ONCE per WebView while it lasts.
     const settled = body('static void CanariReportSettledKeyboardGeometry(');
+    expect(settled).toContain('static __weak WKWebView *accusedInset = nil;');
     expect(settled).toMatch(
-      /if \(inset > 0\.5\) \{[\s\S]{0,200}ERROR a second keyboard inset survives the settle/
+      /if \(inset > 0\.5 && webView != accusedInset\) \{\s+accusedInset = webView;[\s\S]{0,120}ERROR a second keyboard inset survives the settle/
     );
-    expect(measure).toContain('handoffLandingMismatch(imeTarget.px, baselineHeight, winH)');
+    // The page is told every settled frame, after the report, and compares its layout viewport with it.
+    const settle = body('static void CanariKeyboardLayoutSettled(');
+    const told = settle.indexOf('window.canariKeyboardSettled?.(%.2f)');
+    expect(told).toBeGreaterThan(settle.indexOf('CanariReportSettledKeyboardGeometry(webView);'));
+    expect(settle).toContain('CGRectGetHeight(webView.frame)');
+    expect(viewport).toContain('.canariKeyboardSettled =\n    takeKeyboardSettled;');
+    expect(viewport).toContain('settledFrameMismatch(cleanSettle, next)');
   });
 
   it('the proof is the public screen-update snapshot, never the private presentation hook', () => {
@@ -269,9 +276,9 @@ describe('the iOS keyboard hand-off (canari_ios.mm)', () => {
     expect(Number(nativePt)).toBe(Number(pagePx));
   });
 
-  it('withdraws the target only when a rise is pending, before the no-change test', () => {
+  it('withdraws the target on EVERY fall, a pending rise or a landed frame, before the no-change test', () => {
     expect(apply).toContain('BOOL rise = overlap > 0 && fromOverlap == 0;');
-    expect(apply).toContain('if (overlap == 0 && riseWasPending) {');
+    expect(apply).toContain('if (overlap == 0 && (riseWasPending || fromOverlap > 0)) {');
     const withdraw = apply.indexOf('window.canariImeTarget?.(0)');
     const noChange = apply.indexOf('if (CGRectEqualToRect(webView.frame, target))');
     expect(withdraw).toBeGreaterThan(-1);

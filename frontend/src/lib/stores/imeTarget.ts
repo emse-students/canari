@@ -92,31 +92,6 @@ export function resolveImeTarget(
   };
 }
 
-/**
- * The keyboard the page reads once a hand-off's frame has landed, when it is NOT the keyboard the
- * shell announced - or null when the two agree within rounding.
- *
- * THE WITNESS OF A SECOND INSET IN THE LAYOUT VIEWPORT ITSELF. The shell announced `px` and took
- * exactly `px` off the WebView's frame, so the layout viewport must give up `px`. iPhone 12,
- * `1.8.0-alpha.6`, 2026-11-24: the page read `keyboard open 602px` for a 301 pt keyboard. Had only the
- * visual viewport carried WebKit's 301 (layout 496, visual 195), `isDoubleReport` would have absorbed
- * it and the page read 301; it read 602, so the LAYOUT viewport was short too - which no viewport
- * reading can tell from a real keyboard. The shell's number can: this is that comparison, made once
- * per rise, at the moment the frame lands.
- *
- * @param px the overlap the shell announced (> 0).
- * @param baselineHeight the tallest the layout viewport has been with no keyboard.
- * @param winH the layout viewport's height now that the frame has landed.
- */
-export function handoffLandingMismatch(
-  px: number,
-  baselineHeight: number,
-  winH: number
-): number | null {
-  const landed = baselineHeight - winH;
-  return Math.abs(landed - px) > SAME_HEIGHT_PX ? Math.round(landed) : null;
-}
-
 /** A finite, non-negative number. */
 function finiteNonNegative(n: unknown): n is number {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0;

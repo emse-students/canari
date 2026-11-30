@@ -33,13 +33,7 @@ import {
 } from './keyboardTransition';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { syncNativeGround } from './nativeGround';
-import {
-  handoffLandingMismatch,
-  parseImeTarget,
-  resolveImeTarget,
-  type ImeAnimation,
-  type ImeTarget,
-} from './imeTarget';
+import { parseImeTarget, resolveImeTarget, type ImeAnimation, type ImeTarget } from './imeTarget';
 import {
   afterLayoutReactions,
   captureKeyboardRide,
@@ -209,6 +203,58 @@ export function readShellFrame(m: ViewportMeasurement): ShellFrameReading {
 /** Whether this page runs in the iOS app, whose WebView frame the shell resizes for the keyboard. */
 function inIosShell(): boolean {
   return isTauriRuntime() && detectRuntimeDeviceOs() === 'ios';
+}
+
+/**
+ * Whether a window reading may JUDGE a second inset, in the iOS shell: its two viewports agree on the
+ * width (a rotation reaches them in different steps, and a transient layout 844 against a visual 390
+ * is the turn, not an inset), and a keyboard is in play - announced (a target held) or already off the
+ * frame (the layout below its keyboard-free baseline). WebKit insets for a keyboard only; with none, a
+ * short visual viewport is not this question.
+ *
+ * @param w the window reading.
+ * @param keyboardInPlay whether the shell announced a keyboard or the frame is shrunk for one.
+ */
+export function strayInsetJudged(w: WindowReading, keyboardInPlay: boolean): boolean {
+  return keyboardInPlay && Math.abs(w.vvWidth - w.winW) <= SAME_HEIGHT_ROUNDING_PX;
+}
+
+/** One settled keyboard frame as the shell gave it and the page read it - see {@link settledFrameMismatch}. */
+export type SettledFrame = {
+  /** `innerWidth` when the frame settled: a reference holds for one orientation only. */
+  width: number;
+  /** The WebView frame's height the shell settled at, in points (a WKWebView CSS px is a point). */
+  framePt: number;
+  /** `innerHeight` at that moment. */
+  layoutPx: number;
+};
+
+/**
+ * How much MORE the layout viewport gave up than the shell's frame between a clean reference settle and
+ * this one, in whole CSS px; 0 when they moved together (within rounding), null when the two cannot be
+ * compared (no reference yet, or another width - a rotation changes the top inset as well).
+ *
+ * THE WITNESS OF A SECOND INSET IN THE LAYOUT VIEWPORT ITSELF. iPhone 12, `1.8.0-alpha.6`, 2026-11-24:
+ * the page read `keyboard open 602px` for a 301 pt keyboard. Had only the visual viewport carried
+ * WebKit's 301 (layout 496, visual 195), `isDoubleReport` would have absorbed it and the page read 301;
+ * it read 602, so `innerHeight` was short too - which no viewport reading can tell from a real
+ * keyboard. The shell's settled frame can: whatever stands between the frame and `innerHeight` (the
+ * top inset WebKit keeps out of the layout viewport) is constant at one width, so the layout must move
+ * exactly as far as the frame. Compared at the shell's SETTLE (`canariKeyboardSettled`), which an
+ * overtaken keyboard change never sends, so a height change after a rise, a predictive bar or an iPad
+ * window shrinking without a keyboard is never compared against a frame it did not settle.
+ *
+ * @param reference the last settle at which the two agreed, or null.
+ * @param next this settle.
+ */
+export function settledFrameMismatch(
+  reference: SettledFrame | null,
+  next: SettledFrame
+): number | null {
+  if (reference === null) return null;
+  if (Math.abs(reference.width - next.width) > SAME_HEIGHT_ROUNDING_PX) return null;
+  const extra = reference.layoutPx - next.layoutPx - (reference.framePt - next.framePt);
+  return Math.abs(extra) > SAME_HEIGHT_ROUNDING_PX ? Math.round(extra) : 0;
 }
 
 /** The second inset last reported, so a reading repeated by every event logs once per change. */
@@ -483,7 +529,8 @@ function measureViewport(w: WindowReading = readWindow()): ViewportMeasurement {
   };
   if (inIosShell()) {
     const frame = readShellFrame(raw);
-    reportStrayInset(frame.strayInsetPx, winH);
+    const keyboardInPlay = imeTarget !== null || baselineHeight - winH > SAME_HEIGHT_ROUNDING_PX;
+    if (strayInsetJudged(w, keyboardInPlay)) reportStrayInset(frame.strayInsetPx, winH);
     raw = frame.measurement;
   }
   const { measurement, drop } = resolveImeTarget(raw, baselineHeight, imeTarget);
@@ -491,19 +538,7 @@ function measureViewport(w: WindowReading = readWindow()): ViewportMeasurement {
     const spent = `keyboard target ${imeTarget?.px} spent (layout ${winH}, visual ${raw.vvHeight})`;
     Log.d('keyboardViewport', spent);
     // The hand-off's frame is on the page: a keyboard transition may now rest (`keyboardTransition.ts`).
-    if (imeTarget?.kind === 'handoff') {
-      noteKeyboardFrameLanded(spent);
-      const landed =
-        imeTarget.px > 0 ? handoffLandingMismatch(imeTarget.px, baselineHeight, winH) : null;
-      if (landed !== null) {
-        Log.w(
-          'keyboardViewport',
-          `ERROR the frame landed short of the shell's word: keyboard ${imeTarget.px} announced, ` +
-            `the layout gave up ${landed} (layout ${winH}, visual ${w.vvHeight}, baseline ` +
-            `${baselineHeight}) - a second keyboard inset in the layout viewport`
-        );
-      }
-    }
+    if (imeTarget?.kind === 'handoff') noteKeyboardFrameLanded(spent);
     imeTarget = null;
   }
   return measurement;
@@ -1211,7 +1246,9 @@ export function initKeyboardViewport(seams: KeyboardViewportSeams = {}): () => v
   const updateOffsetOnly = () => {
     const vv = window.visualViewport;
     if (!vv) return;
-    const offsetTop = vv.scale > ZOOM_SCALE_EPSILON ? 0 : vv.offsetTop;
+    // In the iOS shell the visual viewport is not read at all (`readShellFrame`): a pan there is
+    // WebKit's, and the frame leaves none.
+    const offsetTop = vv.scale > ZOOM_SCALE_EPSILON || inIosShell() ? 0 : vv.offsetTop;
     snapshot = { ...snapshot, offsetTop };
     document.documentElement.style.setProperty('--visual-viewport-offset-top', `${offsetTop}px`);
   };
@@ -1346,6 +1383,14 @@ export function initKeyboardViewport(seams: KeyboardViewportSeams = {}): () => v
       Log.w('keyboardViewport', `keyboard fall refused: ${JSON.stringify(value)}`);
       return false;
     }
+    // A fall ends any hand-off still held: its frame either landed (spent) or never will. Left held,
+    // the page would stay laid out one keyboard short after the WebView grew back (a focus and a blur
+    // coalesced into one resize the page never saw shrink).
+    if (imeTarget?.kind === 'handoff') {
+      Log.d('keyboardViewport', `keyboard target ${imeTarget.px} withdrawn by a fall`);
+      noteKeyboardFrameLanded('a fall');
+      imeTarget = null;
+    }
     // A capture must read the pieces where they stand, not where a previous ride is carrying them.
     endRides('a new fall');
     const easing = uikitCurveEasing(spec.curve);
@@ -1366,6 +1411,62 @@ export function initKeyboardViewport(seams: KeyboardViewportSeams = {}): () => v
   };
   (window as unknown as { canariKeyboardFall?: (v: unknown) => boolean }).canariKeyboardFall =
     takeKeyboardFall;
+
+  /** The last settle at which the layout viewport moved with the shell's frame. */
+  let cleanSettle: SettledFrame | null = null;
+  /** The mismatch last accused, so a lasting one is reported once. */
+  let accusedMismatchPx = 0;
+
+  /**
+   * `window.canariKeyboardSettled`: the iOS shell's word that a keyboard frame is in place and on
+   * screen (`CanariKeyboardLayoutSettled`), with the frame's height in points. Sent only for the
+   * current keyboard change - an overtaken one settles nothing - so the page compares the frame the
+   * shell set with the layout viewport it reads ({@link settledFrameMismatch}), once per settle.
+   *
+   * A HAND-OFF STILL HELD HERE NEVER SAW ITS FRAME: the WebView took it and the page's reading did not
+   * move (a resize coalesced away). It is dropped, loudly, rather than left to keep the page one
+   * keyboard short for the rest of its life. `true` tells the shell it was taken.
+   */
+  const takeKeyboardSettled = (value: unknown): boolean => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      Log.w('keyboardViewport', `keyboard settle refused: ${JSON.stringify(value)}`);
+      return false;
+    }
+    update();
+    if (imeTarget?.kind === 'handoff') {
+      Log.w(
+        'keyboardViewport',
+        `ERROR keyboard target ${imeTarget.px} outlived its frame: the shell settled at ${value} and ` +
+          `the page never read the WebView shrink - dropped`
+      );
+      noteKeyboardFrameLanded('the shell settled its frame');
+      imeTarget = null;
+      update();
+    }
+    const w = readWindow();
+    const next: SettledFrame = { width: w.winW, framePt: value, layoutPx: w.winH };
+    const extra = settledFrameMismatch(cleanSettle, next);
+    if (extra === null || extra === 0) {
+      if (accusedMismatchPx !== 0) {
+        Log.i('keyboardViewport', `the layout viewport moves with the frame again (${value} pt)`);
+      }
+      accusedMismatchPx = 0;
+      cleanSettle = next;
+      return true;
+    }
+    if (extra !== accusedMismatchPx) {
+      Log.w(
+        'keyboardViewport',
+        `ERROR the layout viewport left the shell's frame: it gave up ${extra} px more than the frame ` +
+          `(frame ${cleanSettle?.framePt} -> ${value} pt, layout ${cleanSettle?.layoutPx} -> ${w.winH}, ` +
+          `visual ${w.vvHeight}) - a second keyboard inset in the layout viewport`
+      );
+      accusedMismatchPx = extra;
+    }
+    return true;
+  };
+  (window as unknown as { canariKeyboardSettled?: (v: unknown) => boolean }).canariKeyboardSettled =
+    takeKeyboardSettled;
   /**
    * `window.canariKeyboardAtRest`: the iOS shell's word that the keyboard has come to rest
    * (`UIKeyboardDidShow` / `DidHide`, or `DidChangeFrame` for a height change while open, once
@@ -1433,6 +1534,8 @@ export function initKeyboardViewport(seams: KeyboardViewportSeams = {}): () => v
     if (witnessesPage) document.removeEventListener('scroll', witnessShiftedPage, true);
     delete (window as unknown as { canariImeTarget?: unknown }).canariImeTarget;
     delete (window as unknown as { canariKeyboardFall?: unknown }).canariKeyboardFall;
+    delete (window as unknown as { canariKeyboardSettled?: unknown }).canariKeyboardSettled;
+    reportedStrayInsetPx = 0;
     delete (window as unknown as { canariKeyboardAtRest?: unknown }).canariKeyboardAtRest;
     delete (window as unknown as { canariKeyboardShows?: unknown }).canariKeyboardShows;
     if (overlayDeclared) {

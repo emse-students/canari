@@ -2834,8 +2834,8 @@ edge no longer reaches the home indicator is given `safeAreaInsets.bottom == 0` 
 was shrinking - ~56 pt with the keyboard up on the chat list, the header off the screen - and nothing
 moved it back once the content shrank under it; the page saw nothing. `CanariClampDocumentScroll`
 runs on every change of the scroll view's offset and content size (KVO) and at the end of the
-keyboard animation, puts an offset outside `[-inset.top, contentSize - bounds + inset.bottom]` back
-on its edge, and leaves a drag, its deceleration and its bounce to UIKit.
+keyboard animation, puts an offset outside `[-inset.top, contentSize - bounds]` back
+on its edge (the range ignores a bottom inset since 2026-11-30, below), and leaves a drag, its deceleration and its bounce to UIKit.
 
 **The frame is the keyboard's ONE inset, on both sides (2026-11-30).** On the iPhone 12
 (`1.8.0-alpha.6`, 2026-11-24) the page twice read `keyboard open 602px` for a 301 pt keyboard, the
@@ -2858,19 +2858,38 @@ frame the only source whatever survives:
   followed. The hand-off (`imeTarget.ts`) is spent only by the layout viewport. A visual viewport that
   shrinks on its own is WebKit insetting against a frame not yet set, and spending the hand-off on
   it let the page read the keyboard from WebKit.
-- **What no viewport reading can tell, the shell's number can.** Had only the visual viewport
-  carried the 301 (layout 496, visual 195), the double-report rule would have absorbed it and the page
-  would have read 301. It read 602, so the LAYOUT viewport was short too. That looks exactly like a
-  real keyboard, and the page cannot tell them apart from the viewports. So when a hand-off's frame
-  lands, the page compares what the layout gave up with what the shell announced
-  (`handoffLandingMismatch`). A difference is a WARN `ERROR the frame landed short of the shell's word`,
-  with the layout, visual and baseline heights, so the next occurrence names the viewport that carried
-  it. The syslog's `page` half is `<private>` on a TestFlight build, and the in-app log is not.
+- **What no viewport reading can tell, the shell's settled frame can.** Had only the visual
+  viewport carried the 301 (layout 496, visual 195), the double-report rule would have absorbed it and
+  the page would have read 301. It read 602, so the LAYOUT viewport was short too. That looks exactly
+  like a real keyboard from the viewports alone. So every settle tells the page the frame's height
+  (`window.canariKeyboardSettled`, from `CanariKeyboardLayoutSettled`). Whatever stands between the
+  frame and `innerHeight` (the 47 pt WebKit keeps out at the top) is constant at one width, so the
+  layout must move exactly as far as the frame between two settles (`settledFrameMismatch`). A
+  difference is a WARN `ERROR the layout viewport left the shell's frame`, once per value, with the
+  frame, layout and visual heights, so the next occurrence names the viewport that carried it. The
+  syslog's `page` half is `<private>` on a TestFlight build, and the in-app log is not.
+- **No witness judges what it cannot.** An overtaken keyboard change never settles, so a height change
+  after a rise (the predictive bar) or a frame mid-animation is never compared. A reference holds for
+  one width, so a rotation is never compared either. The visual-viewport report is judged only when
+  the two viewports agree on the width (a rotation reaches them in different steps) and a keyboard is
+  in play (a target held, or the frame shrunk) (`strayInsetJudged`). The native settle ERROR is
+  logged once per WebView while it lasts: the "detached too late" case keeps its inset for life.
+- **A hand-off is never left unspent.** A focus and a blur fast enough to be one resize left the frame
+  full height before the page read it short, so the target was never spent and the page stayed one
+  keyboard short: the same blank screen. The shell now sends `canariImeTarget(0)` on EVERY fall, not
+  only one with a rise pending. The page also drops a held hand-off on `canariKeyboardFall` and at a
+  settle (an ERROR `outlived its frame`, since the frame was set and the page never saw it).
+- **In the shell the visual viewport's pan is not read either**: `updateOffsetOnly` writes 0 there,
+  as `readShellFrame` does.
 
-Tests: `readShellFrame` and `handoffLandingMismatch` in `keyboardViewport.test.ts` and
-`imeTarget.test.ts`. The clamp's range, the settle's ERROR and the page's order (frame read before
-the hand-off is resolved) are checked as text in `iosKeyboardRiseHandoff.test.ts`. Verified by
-compiling and by tests only. The reading is in the entry.
+Tests: `readShellFrame`, `strayInsetJudged` and `settledFrameMismatch` in `keyboardViewport.test.ts`.
+`keyboardViewport.iosShell.test.ts` drives `initKeyboardViewport` in the iOS shell: a rise reports
+nothing; a second inset is reported once per change; the 602 shape is accused once; a rotation and a
+height change after a rise log nothing; a fall, a 0 and a settle each end a hand-off the page never
+saw land. The clamp's range, the settle's once-per-WebView ERROR, the settle's word to the page, the
+always-0 fall and the page's order (frame read before the hand-off is resolved) are checked as text
+in `iosKeyboardRiseHandoff.test.ts`. Verified by compiling and by tests only. The reading is in the
+entry.
 
 **A rise from no keyboard is handed to the page first (2026-11-13).** Animating the frame on a rise
 drew the page one keyboard overlap lower and slid it up behind the keyboard, the composer hidden for
