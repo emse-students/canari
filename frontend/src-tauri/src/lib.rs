@@ -1102,6 +1102,63 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeWelco
         .unwrap_or_else(|_| env.new_string("").unwrap())
 }
 
+/// Why a Welcome for `target` in `group_id` is refused before the add lock - the ledger's token, or
+/// `newcomer` when the target's user holds no leaf in the tree these `mls.bin` bytes hold - or an
+/// empty string when the prepare must decide (`mobile::background::welcome_request_refused_before_the_lock`).
+#[cfg(target_os = "android")]
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeWelcomeRequestRefusedBeforeTheLock<
+    'a,
+>(
+    mut env: jni::JNIEnv<'a>,
+    _service: jni::objects::JObject<'a>,
+    files_dir: jni::objects::JString<'a>,
+    state_bytes: jni::objects::JByteArray<'a>,
+    key_b64: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+    device_id: jni::objects::JString<'a>,
+    group_id: jni::objects::JString<'a>,
+    target: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
+    let token = match (
+        env.get_string(&files_dir),
+        env.get_string(&key_b64),
+        env.get_string(&user_id),
+        env.get_string(&device_id),
+        env.get_string(&group_id),
+        env.get_string(&target),
+        env.convert_byte_array(&state_bytes),
+    ) {
+        (Ok(dir), Ok(key), Ok(uid), Ok(did), Ok(gid), Ok(target), Ok(state)) => {
+            let dir: String = dir.into();
+            let key: String = key.into();
+            let uid: String = uid.into();
+            let did: String = did.into();
+            let gid: String = gid.into();
+            let target: String = target.into();
+            mobile::background::welcome_request_refused_before_the_lock(
+                std::path::Path::new(&dir),
+                &state,
+                &key,
+                &uid,
+                &did,
+                &gid,
+                &target,
+            )
+            .unwrap_or("")
+        }
+        _ => {
+            log::error!(
+                "[BG_WELCOME] nativeWelcomeRequestRefusedBeforeTheLock: JNI argument unreadable"
+            );
+            ""
+        }
+    };
+    env.new_string(token)
+        .unwrap_or_else(|_| env.new_string("").unwrap())
+}
+
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeProcessWelcomeBackground(

@@ -34,6 +34,7 @@ const BY_CODE: Record<string, () => string> = {
   CALENDAR_INVALID_END: m.calendar_error_invalid_end,
   CALENDAR_END_BEFORE_START: m.calendar_error_end_before_start,
   CALENDAR_PARTNER_ORGANISER_ONLY: m.calendar_error_partner_organiser_only,
+  CALENDAR_EVENT_REWRITE_ORGANISER_ONLY: m.calendar_error_event_rewrite_organiser_only,
   CALENDAR_NEUTRAL_NOT_A_BDE: m.calendar_error_neutral_not_a_bde,
   CALENDAR_NEUTRAL_NO_PARTNERS: m.calendar_error_neutral_no_partners,
   CALENDAR_NEUTRAL_NO_FORM: m.calendar_error_neutral_no_form,

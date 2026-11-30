@@ -42,7 +42,7 @@ import {
 } from './form-window';
 import { formsAskedStillOpen, keepFormOpen } from './stale-open-forms';
 import { FORM_DRAFT, FORM_PUBLISHED, respondentFormWhere, type FormStatus } from './form-status';
-import { managesForm } from './form-ownership';
+import { managesForm, rewritesForm } from './form-ownership';
 import {
   FORM_CHANGED_SINCE_REVISION,
   FORM_DRAFT_CONFLICT,
@@ -578,6 +578,13 @@ export const FORM_OPENING_NOTIFIES = 'FORM_OPENING_NOTIFIES';
  * manage an association's forms - membership alone never did.
  */
 export const FORM_ASSOCIATION_NOT_YOURS = 'FORM_ASSOCIATION_NOT_YOURS';
+
+/**
+ * The 403 refusing to REWRITE a form (its text, questions, images) to anyone but the organiser's own
+ * `MANAGE_FORMS` members or a personal form's owner (owner, 2026-11-15, decision 8): the platform
+ * admin and a parent BDE's super-admin regulate (close, delete, read the answers), never rewrite.
+ */
+export const FORM_REWRITE_OWNER_ONLY = 'FORM_REWRITE_OWNER_ONLY';
 
 /**
  * The 400 refusing to move a draft to an association that is not one: an id that is no UUID, or
@@ -1295,8 +1302,10 @@ export class FormsService {
    */
   async list(ownerId?: string) {
     if (!ownerId) {
+      // The unscoped list is the platform admin's: it regulates and rewrites nothing (decision 8).
       return this.withAssociationNames(
-        await this.formRepo.find({ where: { deletedAt: IsNull() }, order: { createdAt: 'DESC' } })
+        await this.formRepo.find({ where: { deletedAt: IsNull() }, order: { createdAt: 'DESC' } }),
+        () => false
       );
     }
     const managedAssociations = await this.associationsService.associationsWhereUserHasFlag(
@@ -1350,7 +1359,19 @@ export class FormsService {
     const merged = [...byId.values()].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-    return this.withAssociationNames(merged);
+    // The pencil is the gate's own answer (`rewritesForm`): a personal form's owner, or a MEMBER holding
+    // MANAGE_FORMS - asked through the SAME `mayAct` tiers as the gate (the kind's exclusions
+    // included, `withoutGoverningBde`), so the pencil never lies; the super-admin tier that listed a
+    // form above does not draw it.
+    const rewritable = await this.associationsService.mayActOnAny(
+      ownerId,
+      [...new Set(merged.map((f) => f.associationId).filter((id): id is string => !!id))],
+      AssociationPermissionFlag.MANAGE_FORMS,
+      { withoutGoverningBde: true }
+    );
+    return this.withAssociationNames(merged, (f) =>
+      f.associationId ? rewritable.has(f.associationId) : f.ownerId === ownerId
+    );
   }
 
   /** The display names of the associations these forms name, by association id. */
@@ -1361,9 +1382,10 @@ export class FormsService {
   /**
    * Attaches `associationName` to every form that names an association, and
    * `hasUnpublishedChanges` - whether an unpublished revision holds edits (migration 146): the list
-   * marks it, and its "Voir le formulaire" opens the preview of those edits.
+   * marks it, and its "Voir le formulaire" opens the preview of those edits. `canRewrite` is what the
+   * reader may rewrite (`rewritesForm`), served so the pencil is drawn apart from the bin.
    */
-  private async withAssociationNames(forms: Form[]) {
+  private async withAssociationNames(forms: Form[], canRewrite: (form: Form) => boolean) {
     const ids = forms.map((f) => f.id);
     const [names, changed, asked] = await Promise.all([
       this.associationNamesOf(forms),
@@ -1376,6 +1398,8 @@ export class FormsService {
       hasUnpublishedChanges: changed.has(form.id),
       // The question put to a form left open is still waiting for its answer (`stale-open-forms.ts`).
       staleOpenAsk: asked.has(form.id),
+      // Served per reader, never derived by the client: the pencil beside the bin (decision 8).
+      canRewrite: canRewrite(form),
       windowState: formWindowState(form),
     }));
   }
@@ -1673,6 +1697,33 @@ export class FormsService {
   }
 
   /**
+   * Throws (typed 403 `FORM_REWRITE_OWNER_ONLY`) unless the caller may REWRITE the form
+   * (`rewritesForm`): what an edit of its text, questions or images asks, where `assertFormManager`
+   * is what regulating it asks (close, delete, read the answers). Returns the form.
+   */
+  async assertFormRewriter(formId: string, userId: string, isGlobalAdmin: boolean): Promise<Form> {
+    const form = await this.formRepo.findOne({ where: { id: formId } });
+    if (!form) throw new NotFoundException('Form not found');
+    if (await rewritesForm(form, { userId }, this.mayActFor)) return form;
+    this.logger.log(
+      `[FORMS] rewrite of ${formId.slice(0, 8)} refused: user=${userId.slice(0, 8)} is not its organiser's own member (admin=${isGlobalAdmin})`
+    );
+    throw new ForbiddenException({
+      code: FORM_REWRITE_OWNER_ONLY,
+      message:
+        "Only the organising association's members allowed to manage its forms, or a personal form's owner, may rewrite a form.",
+    });
+  }
+
+  /** `mayAct` of the associations service, in the shape the ownership rules take. */
+  private readonly mayActFor = (
+    userId: string,
+    associationId: string,
+    flag: AssociationPermissionFlag,
+    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
+  ) => this.associationsService.mayAct(userId, associationId, flag, opts);
+
+  /**
    * Whether `viewer` manages `form`: a global admin; for an ASSOCIATION's form, MANAGE_FORMS on that
    * association (`mayAct`), whoever created it - owner, 2026-11-14: only the members holding "gérer
    * les formulaires" manage an association's forms, so its creator who does not hold it (or no
@@ -1916,7 +1967,7 @@ export class FormsService {
   }
 
   /**
-   * Updates a form's metadata and items. Gated by `assertFormManager`.
+   * Updates a form's metadata and items. Gated by `assertFormRewriter` (the organiser's own members, never a regulator).
    *
    * `inTransaction`: the caller's transaction, which this edit's write joins - publishing an
    * unpublished revision applies it and empties the revision as ONE commit (`publishChanges`). The
@@ -1930,7 +1981,7 @@ export class FormsService {
     inTransaction?: EntityManager,
     confirmedAskers: number | null = null
   ) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
 
     // Publishing is its own route, and a published form never goes back to draft: a status sent
     // with an edit is refused rather than ignored (a dropped field is a save that did something else).
@@ -2267,7 +2318,7 @@ export class FormsService {
    * `assertFormManager`: a respondent never reads a revision.
    */
   async getDraft(formId: string, userId: string, isGlobalAdmin: boolean): Promise<FormDraftState> {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     return readFormDraft(this.formRepo.manager, formId);
   }
@@ -2286,7 +2337,7 @@ export class FormsService {
     userId: string,
     isGlobalAdmin: boolean
   ) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     if (!isStorableDraftDocument(document)) {
       this.logger.log(
@@ -2320,7 +2371,7 @@ export class FormsService {
    * question images only the discarded document cited are released after the commit.
    */
   async discardDraft(formId: string, revision: number, userId: string, isGlobalAdmin: boolean) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     const outcome = await this.formRepo.manager.transaction(async (m) => {
       const current = await readFormDraft(m, formId, true);
@@ -2357,7 +2408,7 @@ export class FormsService {
     overwrite = false,
     confirmedAskers: number | null = null
   ) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     const citedBefore = questionImageIds(form.items);
     const outcome = await this.formRepo.manager.transaction(async (m) => {
@@ -2548,10 +2599,10 @@ export class FormsService {
    * date IN THE FUTURE on an open form, apart from the revision like "Clore" (the end is not part of
    * it). A past or present instant is a close and is refused (400 `FORM_CLOSING_DATE_PAST`: the
    * button "Fermer" is for that); an end that does not fall after the opening is refused by
-   * `assertWindowOrdered`. The same rights as an edit (`assertFormManager`).
+   * `assertWindowOrdered`. The same rights as an edit (`assertFormRewriter`: a closing date is the form window, decision 8).
    */
   async setClosingDate(formId: string, closedAt: Date, userId: string, isGlobalAdmin: boolean) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     const now = new Date();
     if (Number.isNaN(closedAt.getTime())) {
@@ -8240,7 +8291,7 @@ export class FormsService {
     isGlobalAdmin: boolean,
     authorization: string | undefined
   ) {
-    const form = await this.assertFormManager(formId, callerId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, callerId, isGlobalAdmin);
     if (!authorization?.startsWith('Bearer ')) {
       throw new BadRequestException('Missing authorization header');
     }
@@ -8267,7 +8318,7 @@ export class FormsService {
     isGlobalAdmin: boolean,
     authorization: string | undefined
   ): Promise<{ imageUrl: string }> {
-    if (formId !== null) await this.assertFormManager(formId, callerId, isGlobalAdmin);
+    if (formId !== null) await this.assertFormRewriter(formId, callerId, isGlobalAdmin);
     if (!authorization?.startsWith('Bearer ')) {
       throw new BadRequestException('Missing authorization header');
     }
@@ -8290,7 +8341,7 @@ export class FormsService {
 
   /** Removes the banner image from a form. */
   async clearImage(formId: string, callerId: string, isGlobalAdmin: boolean) {
-    await this.assertFormManager(formId, callerId, isGlobalAdmin);
+    await this.assertFormRewriter(formId, callerId, isGlobalAdmin);
     await this.formRepo.update(formId, { imageMediaId: null, imageUrl: null });
     return this.formRepo.findOne({ where: { id: formId } });
   }

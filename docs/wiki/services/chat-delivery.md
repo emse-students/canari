@@ -2182,6 +2182,20 @@ kept in the database (migration `054`, additive; `utils/push-delivery-records.ts
   On every row group `attempted = accepted + failed`. A device with no token, a muted category, a
   wake withheld because its envelope could not be stored: nothing was asked of a provider, nothing
   is counted. No account, no device: not personal data.
+- **The content-free wake, on both ends (2026-11-30)**: an accepted push that was a WAKE is also
+  counted `woken`, ON TOP of its `accepted`, under the code `message/visible`, `message/silent` (an
+  MLS frame, by the `silent` bit the wake carried) or `envelope`; and every answer of
+  `GET /mls/push/wake` is counted under the kind `wake_fetch`, outcome `served`, `served_again` (an
+  envelope served before - a lost response asked again, not a new wake acted on) or `gone`, the same
+  code, and the platform of the fetching registration (`unknown` when it has none left). A refused
+  request is not counted: a `400`, a PushSecret `403`, and a `429` from `PushSecretThrottlerGuard`
+  (the device then draws "could not be loaded"; that wake lands in `unfetched`). **`served_again`
+  exists for envelopes only** (their row keeps `servedCount`); an MLS frame keeps no serve count, so a
+  second fetch of one frame counts `served` twice. The Android handler sends one request per wake and
+  never retries, so that is only a wake the provider delivered twice - rare - and it reads
+  `unfetched` LOW by that much. So `woken` minus `wake_fetch` is, per day and
+  platform, the wakes no device acted on - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
+  of the production switch, which the `[PUSH_WAKE]` log lines could not answer across a deploy.
 - `push_token."lastPushSentAt"` - the last time a provider ACCEPTED a push for that registration.
 - `push_token."lastPushFetchedAt"` - the last time its native handler fetched what a push pointed at,
   `GET /mls/push/fetch-proto` or `GET /mls/push/wake` (frame or envelope) - the server's own sight of
@@ -2271,6 +2285,31 @@ SELECT "day", kind, platform,
  GROUP BY "day", kind, platform
  ORDER BY "day" DESC, kind, platform;
 ```
+
+The content-free wake, per day and platform - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
+(`unfetched` is the wakes no device acted on: a phone offline past the TTL, a fetch that failed on
+the device, or one the OS never ran; its share of the VISIBLE wakes bounds the "could not be loaded"
+notification from above, the design's Q7 threshold of 1 %):
+
+```sql
+WITH w AS (
+  SELECT "day", platform, code,
+         sum(count) FILTER (WHERE kind <> 'wake_fetch' AND outcome = 'woken') AS woken,
+         sum(count) FILTER (WHERE kind = 'wake_fetch' AND outcome = 'served') AS served,
+         sum(count) FILTER (WHERE kind = 'wake_fetch' AND outcome = 'gone')   AS gone,
+         sum(count) FILTER (WHERE kind = 'wake_fetch' AND outcome = 'served_again') AS served_again
+    FROM push_delivery_daily
+   WHERE "day" > (now() AT TIME ZONE 'UTC')::date - 7
+     AND (outcome = 'woken' OR kind = 'wake_fetch')
+   GROUP BY "day", platform, code)
+SELECT "day", platform, code, woken, served, gone, served_again,
+       woken - coalesce(served, 0) - coalesce(gone, 0) AS unfetched,
+       round(100.0 * (woken - coalesce(served, 0) - coalesce(gone, 0)) / nullif(woken, 0), 2) AS unfetched_pct
+  FROM w ORDER BY "day" DESC, platform, code;
+```
+
+A fetch can land on the UTC day after its send, so a day's `unfetched` may dip below zero around
+midnight; read the week's sum, not one day.
 
 A measurement taken from these names roles and counts, never people, when it is written into this
 repository ([durable-rules](../durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
@@ -3050,6 +3089,12 @@ reports it as a bare `TypeError: fetch failed` and the handler answered a generi
 `Link preview failed`. The failure is now logged (`[LINK_PREVIEW] <host> failed: <cause>`), and
 `url-guard.spec.ts` pins the pairing offline: a fetch to `localhost` must fail with `ESSRFBLOCKED`
 (our lookup ran) and nothing else.
+
+#### Canva serves a bot User-Agent a shell page (2026-11-30)
+
+Canva answered `CanariLinkPreview/1.0` with a 200 "Unsupported client" page (`og:title=""`, a non-empty `<title>` and description both reading "Unsupported client - Canva", a generic image) after `canva.link` 301ed to `canva.com`. The same link gave the real tags to browsers, `facebookexternalhit`, `Twitterbot`, `Discordbot`, and to any UA carrying a `Safari/537.36` token. Only Canva was measured. `LINK_PREVIEW_USER_AGENT` (`utils/url-guard.ts`) is now the one UA of every outbound preview call: `Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36` - a browser-shaped frame (AppleWebKit/Safari tokens) carrying our bot name and contact URL. Impersonating another unfurler or Chrome was refused.
+
+**No shell detector, decided.** A detector was written (blank `og:title`) and dropped after review: the shell's `<title>`, description and image are all non-empty, so a rule narrow enough to avoid false positives (a blank `og:title` beside a good `<title>`, image or oEmbed link still gives a good card through the existing fallback) cannot catch it structurally, and only its wording would. A defence with false positives is worse than none. If another site ships such a shell, the fix is that site's UA, found by measuring it. The success cache is in memory (`TtlCache`), so cards cached before this fix expire within six hours or at the next deploy; nothing in the database or redis to purge.
 
 #### One fetch per page per six hours, not one per reader per render
 

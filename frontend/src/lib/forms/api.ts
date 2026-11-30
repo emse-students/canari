@@ -259,6 +259,11 @@ export interface Form extends CreateFormPayload {
    * answers.
    */
   staleOpenAsk?: boolean;
+  /**
+   * Whether the reader may REWRITE this form (decision 8): the organiser's own members and a
+   * personal form's owner. The pencil follows it; the bin and the close do not (a regulator keeps them).
+   */
+  canRewrite: boolean;
 }
 
 /**

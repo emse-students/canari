@@ -423,6 +423,22 @@ services:
     depends_on:
       postgres:
         condition: service_started
+    # A GREEN HEALTHCHECK IS THE FACT THAT THE SCHEMA IS BUILT (2026-11-30): the service answers only
+    # after TypeORM `synchronize` ran at boot, so `make local-stack-up` (`up --wait`) replays the
+    # migration files over a schema every service has finished building, never over a half-built one
+    # (infrastructure/local/apply-local-migrations.sh).
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:'+(process.env.PORT||3012)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 50s
 
   # ─────────────────────────────────────────────────────
   # Social Service (NestJS) - port 3014
@@ -510,6 +526,22 @@ services:
         condition: service_started
       media-service:
         condition: service_started
+    # A GREEN HEALTHCHECK IS THE FACT THAT THE SCHEMA IS BUILT (2026-11-30): the service answers only
+    # after TypeORM `synchronize` ran at boot, so `make local-stack-up` (`up --wait`) replays the
+    # migration files over a schema every service has finished building, never over a half-built one
+    # (infrastructure/local/apply-local-migrations.sh).
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:'+(process.env.PORT||3014)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 50s
 
   # ─────────────────────────────────────────────────────
   # ─────────────────────────────────────────────────────
