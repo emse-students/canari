@@ -10,3 +10,5 @@ Fixes of the 1.8.4-alpha.1 readings ([minesweeper](../frontend/modules/minesweep
 - Mi 9T: the HEIC refusal notice (`image_not_cleanable`) disappears when a valid GIF is picked next.
 
 PASS when all four hold. Delete this file on PASS.
+
+**2026-11-30, `1.8.4-alpha.6` (Mi 9T, dark theme, [sitting](../device-verification.md#the-mi-9t-readings-of-2026-11-30-afternoon-184-alpha6-build-100800406-photos-replies-jumps-links-the-sync-notice)): the Mi 9T's first bullet PASSES, the HEIC bullet is not read.** On the basics tab (2 of 5 done) the current node 2 sits clear of Le Pic, who stands beside it on the path with a gap and no overlap; the two done nodes are green checks, the locked ones grey, the lesson bar and the "Continuer" button are above the tab bar. The HEIC refusal notice cleared by a valid GIF needs a picked file (off limits for this lane). Left: the iPhone's two bullets and the HEIC/GIF bullet.
