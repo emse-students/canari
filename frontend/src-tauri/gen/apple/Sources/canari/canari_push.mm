@@ -6709,6 +6709,80 @@ static BOOL CanariCompleteOwedDeletionLocked(void) {
 
 @end
 
+/// THE NOTICE BANNERS OF THE NOTIFICATION CENTER, listed and removed by where their tap leads (owner,
+/// 2026-11-30: a booking or a follow request never left the Notification Center once seen). A social
+/// or form push carries the `deepLink` the server wrote for its tap (`socialDeepLink`), top-level in
+/// `userInfo` like every other key, and the page - which resolves it with the app's own router
+/// (`noticeShade.ts`) - asks for the list and then names the links whose notice it has seen. A remote
+/// push's request identifier is not one the notification plugin's `removeActive` can name, which is why
+/// this is native. A message, a reaction to a message and a call are never listed: only `type` social or
+/// form_reminder with a link. Reached from the page by `list_delivered_notices` and
+/// `remove_delivered_notices` (`commands/notifications.rs`) through the Objective-C runtime, as
+/// `CanariConversationNotifications` is.
+@interface CanariNoticeBanners : NSObject
+/// The deep links of the notice banners now delivered, newline-joined ("" for none), handed to `done`
+/// ONCE, from the center's own completion handler. Nothing here waits: the caller (an async Rust
+/// command) is resumed by the handler, so no thread is held and no clock decides when it ends.
++ (void)deliveredDeepLinksThen:(void (^)(NSString *joined))done;
+/// Removes every delivered notice banner whose link is in `deepLinks` (newline-joined); the badge is
+/// the unread-messages count, which a notice does not move.
++ (BOOL)removeDeliveredWithDeepLinks:(NSString *)deepLinks;
+@end
+
+/// The deep link a delivered request's userInfo names when it is a notice's, nil otherwise.
+static NSString *CanariNoticeDeepLinkOf(NSDictionary *userInfo) {
+  id type = userInfo[@"type"];
+  if (![type isKindOfClass:[NSString class]] ||
+      !([type isEqualToString:@"social"] || [type isEqualToString:@"form_reminder"])) {
+    return nil;
+  }
+  // A reaction to a message rides on `social` too: its banner belongs to its conversation.
+  if ([userInfo[@"reaction"] isKindOfClass:[NSString class]] &&
+      [userInfo[@"reaction"] isEqualToString:@"true"]) {
+    return nil;
+  }
+  id link = userInfo[@"deepLink"];
+  return [link isKindOfClass:[NSString class]] && [(NSString *)link length] > 0 ? link : nil;
+}
+
+@implementation CanariNoticeBanners
+
++ (void)deliveredDeepLinksThen:(void (^)(NSString *joined))done {
+  UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+  [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
+    NSMutableOrderedSet<NSString *> *links = [NSMutableOrderedSet orderedSet];
+    for (UNNotification *n in delivered) {
+      NSString *link = CanariNoticeDeepLinkOf(n.request.content.userInfo);
+      if (link != nil) [links addObject:link];
+    }
+    done([[links array] componentsJoinedByString:@"\n"]);
+  }];
+}
+
++ (BOOL)removeDeliveredWithDeepLinks:(NSString *)deepLinks {
+  if (deepLinks.length == 0) {
+    NSLog(@"[CanariPush] removeDeliveredWithDeepLinks: nothing named - nothing removed");
+    return NO;
+  }
+  NSArray<NSString *> *wanted = [deepLinks componentsSeparatedByString:@"\n"];
+  UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+  [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
+    NSMutableArray<NSString *> *identifiers = [NSMutableArray array];
+    for (UNNotification *n in delivered) {
+      NSString *link = CanariNoticeDeepLinkOf(n.request.content.userInfo);
+      if (link != nil && [wanted containsObject:link]) [identifiers addObject:n.request.identifier];
+    }
+    if (identifiers.count > 0) {
+      [center removeDeliveredNotificationsWithIdentifiers:identifiers];
+    }
+    NSLog(@"[CanariPush] %lu notice banner(s) removed - their notice was seen",
+          (unsigned long)identifiers.count);
+  }];
+  return YES;
+}
+
+@end
+
 void CanariSyncFcmTokenIfApnsReady(void) {
 #if __has_include(<FirebaseMessaging/FirebaseMessaging.h>)
   // The guard, and the reason this needs no timer and no retry count: the APNs token either has

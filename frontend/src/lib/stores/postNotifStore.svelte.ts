@@ -8,8 +8,11 @@
 import {
   getPostNotifications,
   markPostNotificationsRead,
+  markPostNotificationsReadByIds,
   markPostNotificationsReadForPost,
 } from '$lib/posts/api';
+import { withdrawSeenNoticeBanners, routeKeyOf } from '$lib/notifications/noticeShade';
+import { rowBannerKeys, rowRouteKey } from '$lib/notifications/noticeSeen';
 import type { PostNotification } from '$lib/posts/api';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { unreadDeviceNoticeCount } from '$lib/utils/chat/deviceNotices.svelte';
@@ -41,6 +44,8 @@ let fromCopy = $state(false);
 let listOwner: string | null = null;
 /** Whether a server answer has landed in this launch: a copy read after it is never drawn. */
 let answered = false;
+/** Whether `seeRoute` already asked for the list in this sign-in. */
+let listAsked = false;
 
 function isStoredNotification(value: unknown): value is PostNotification {
   return !!value && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string';
@@ -81,6 +86,7 @@ onPeerNamesEnded(() => {
   fromCopy = false;
   listOwner = null;
   answered = false;
+  listAsked = false;
   lastSealed = null;
 });
 
@@ -115,6 +121,46 @@ async function openFor(access: FeedStoreAccess): Promise<void> {
   console.log(`[postNotifStore] ${items.length} notification(s) drawn from the device, no network`);
 }
 onLocalCopiesOpen((access) => void openFor(access));
+
+/**
+ * Marks every row read at the server and here. A list still drawn from the device is not what the
+ * server holds: the receipt goes once an answer has replaced it (the bell page awaits `load` first).
+ */
+async function markRowsRead(): Promise<void> {
+  if (notifications.every((n) => n.read)) return;
+  if (fromCopy) {
+    console.log('[postNotifStore] markAllRead skipped - the list is still the device copy');
+    return;
+  }
+  const owner = getSavedUserId();
+  try {
+    await markPostNotificationsRead();
+    if (getSavedUserId() !== owner) return; // another account's list now: not marked locally
+    notifications = notifications.map((n) => ({ ...n, read: true }));
+    persist();
+  } catch (e) {
+    console.warn('[postNotifStore] markAllRead failed:', e);
+  }
+}
+
+/** Marks the named rows read at the server and here (a page that is their target was seen). */
+async function markIdsRead(ids: string[]): Promise<void> {
+  if (fromCopy) {
+    console.log('[postNotifStore] mark notices read skipped - the list is still the device copy');
+    return;
+  }
+  const owner = getSavedUserId();
+  try {
+    await markPostNotificationsReadByIds(ids);
+    if (getSavedUserId() !== owner) return;
+    const read = new Set(ids);
+    notifications = notifications.map((n) => (read.has(n.id) ? { ...n, read: true } : n));
+    persist();
+    console.log(`[postNotifStore] ${ids.length} notice(s) read - their page was seen`);
+  } catch (e) {
+    console.warn('[postNotifStore] mark notices read failed:', e);
+  }
+}
 
 export const postNotifStore = {
   get notifications(): PostNotification[] {
@@ -182,24 +228,35 @@ export const postNotifStore = {
       loading = false;
     }
   },
-  /** Marks all notifications as read in the backend and locally. */
+  /**
+   * THE LIST WAS OPENED: every row is read AND the banner of every notice the list shows leaves the
+   * system shade - or leads to the list itself; a push with no row here (a live start, a join request)
+   * stays. The banners are taken down even when no row was unread -
+   * a row read on another device leaves this phone's banner standing otherwise.
+   */
   async markAllRead(): Promise<void> {
-    if (notifications.every((n) => n.read)) return;
-    // A list still drawn from the device is not what the server holds: the read receipt goes once an
-    // answer has replaced it (the bell page awaits `load` first).
-    if (fromCopy) {
-      console.log('[postNotifStore] markAllRead skipped - the list is still the device copy');
-      return;
+    await markRowsRead();
+    const shown = ['/notifications', ...notifications.flatMap(rowBannerKeys)];
+    await withdrawSeenNoticeBanners((key) => key !== null && shown.includes(key));
+  },
+  /**
+   * A PAGE WAS SEEN: the unread rows whose tap opens it are read, and the banners whose tap leads
+   * there are taken down - the one mechanism for every kind that has a page (a booking notice on
+   * Reservations, a follow request on its inbox, a comment on its post). Called from the layout on
+   * every navigation; a page no row or banner leads to costs one read of the shade, native only.
+   */
+  async seeRoute(path: string): Promise<void> {
+    const key = routeKeyOf(path);
+    // The rows are the server's: a list not yet answered cannot say what is unread (the same wait
+    // as `markAllRead`), so the answer is awaited, once, before the rows are judged.
+    // ONCE per sign-in: a list that never answers (offline) is not re-asked at every page change.
+    if (!answered && !loading && !listAsked) {
+      listAsked = true;
+      await postNotifStore.load();
     }
-    const owner = getSavedUserId();
-    try {
-      await markPostNotificationsRead();
-      if (getSavedUserId() !== owner) return; // another account's list now: not marked locally
-      notifications = notifications.map((n) => ({ ...n, read: true }));
-      persist();
-    } catch (e) {
-      console.warn('[postNotifStore] markAllRead failed:', e);
-    }
+    const ids = notifications.filter((n) => !n.read && rowRouteKey(n) === key).map((n) => n.id);
+    if (ids.length > 0) await markIdsRead(ids);
+    await withdrawSeenNoticeBanners((bannerKey) => bannerKey === key);
   },
   /** Marks notifications for one post as read in the backend and locally. */
   async markPostRead(postId: string): Promise<void> {

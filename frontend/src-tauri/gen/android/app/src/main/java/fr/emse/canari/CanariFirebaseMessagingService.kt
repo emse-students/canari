@@ -45,6 +45,7 @@ import fr.emse.canari.push.AwaitedReplies
 import fr.emse.canari.push.BackgroundJoinAnswer
 import fr.emse.canari.push.BackgroundWelcomeAnswer
 import fr.emse.canari.push.BlindBannerReport
+import fr.emse.canari.push.NoticeBannerTag
 import fr.emse.canari.push.CallSoundHold
 import fr.emse.canari.push.ChannelBannerAttribution
 import fr.emse.canari.push.ChannelBannerAuthor
@@ -7664,7 +7665,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             .setSilent(callHolds || quiet)
             .build()
         Log.d(TAG, "showSimpleNotification: notifId=$notifId channel=$channel largeIcon=${largeIcon != null} silentForCall=$callHolds quiet=$quiet")
-        manager.notify(notifId, notification)
+        // FILED UNDER ITS DEEP LINK (owner, 2026-11-30): the page that sees the notice takes the banner
+        // down by asking the shade what it holds (`noticeShade.ts`), and the tag is how a banner says
+        // where it leads. Same link = same tag, so a post's collapsed update still replaces in place.
+        manager.notify(NoticeBannerTag.of(deepLink), notifId, notification)
     }
 
     // --- Reaction push -----------------------------------------------------------

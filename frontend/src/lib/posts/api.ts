@@ -1083,6 +1083,17 @@ export async function markPostNotificationsRead(): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>('/api/posts/notifications/read-all', { method: 'POST' });
 }
 
+/**
+ * Marks the named notification rows as read (the reader's own only; the server ignores any other id).
+ * The one call every "the target was seen" event ends in, whatever the kind (`postNotifStore.seeRoute`).
+ */
+export async function markPostNotificationsReadByIds(ids: string[]): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>('/api/posts/notifications/read', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
+}
+
 /** Marks notifications about one post as read. */
 export async function markPostNotificationsReadForPost(postId: string): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(`/api/posts/${postId}/notifications/read`, { method: 'POST' });
