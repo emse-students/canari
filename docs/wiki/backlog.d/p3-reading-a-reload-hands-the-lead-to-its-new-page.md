@@ -16,3 +16,5 @@ On dev, in Chrome AND Firefox, one tab signed in:
 
 With a second tab open, step 1 must leave the second tab a follower (no `Promoted to leader` in it).
 Delete this entry when read.
+
+**Read on dev, `1.8.4-alpha.6`, Chrome only (2026-11-30, two windows of one profile): steps 1 and 3 PASS, step 2 and Firefox not taken.** Step 1: the form editor autosaves and registers no `beforeunload`, so a page-level handler was installed to make F5 prompt; the prompt was answered "Stay" (`Page.javascriptDialogOpening`, `beforeunload`), a message then went out at once, and neither window logged `[TAB] Page left while leading` or `Promoted to leader` (the second window stayed a follower). Step 3: a plain reload of the lead logged `[TAB] Leadership acquired (Web Locks)` on the new page and no `Promoted to leader` followed by a reload; with a second window open that window is promoted and reloads once when the lead really leaves (`Reloaded after a promotion, but another tab serves the lead - this page follows it`), which the entry's text does not mention. **Left:** the `mailto:` link, Firefox, and a prompt from the real unsaved-changes guard (the map editor).
