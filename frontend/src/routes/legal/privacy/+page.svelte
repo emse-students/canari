@@ -2,7 +2,11 @@
   import LegalDocument from '$lib/components/legal/LegalDocument.svelte';
   import { m } from '$lib/paraglide/messages';
   import { onMount } from 'svelte';
-  import { refreshAppVersionCheck, serverRetention } from '$lib/stores/appVersionCheck.svelte';
+  import {
+    refreshAppVersionCheck,
+    serverPushMode,
+    serverRetention,
+  } from '$lib/stores/appVersionCheck.svelte';
   import { retentionInForce } from '$lib/legal/retention';
   import { durationLabel } from '$lib/legal/retentionLabel';
   import { getLocale } from '$lib/paraglide/runtime';
@@ -62,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="27/11/2026"
+  updated="30/11/2026"
   {sections}
 >
   <!-- 1 -->
@@ -814,16 +818,19 @@
         </p>
         <p>
           Acheminent les notifications vers votre téléphone (Google LLC et Apple Inc., États-Unis).
-          Google reçoit le jeton de l'appareil et la notification elle-même : le message chiffré, et
-          <strong>en clair</strong> le nom de l'expéditeur et le nom du groupe ou du salon. Apple reçoit
-          le jeton et le titre affiché (nom de l'expéditeur ou du groupe). Pour une activité sur le fil
-          (commentaire, mention, événement), la notification contient aussi en clair le nom de l'auteur
-          et le début du texte, 60 caractères au plus. Ce choix technique permet d'afficher une notification
-          lisible ; le contenu des messages privés n'y figure jamais en clair. Quand une personne que
-          vous suivez, ou une association dont le public vous comprend, lance un direct, la notification
-          contient en clair son nom, des identifiants techniques (le direct, l'association, l'image affichée)
-          et le titre du direct s'il en a un, sans autre texte ; un avis de coupure, de suspension ou
-          de retrait du droit de diffuser est une phrase fixe, sans nom.
+          <!-- The switch's value, live (`push.mode`): the policy says what the estate does, and a
+               binary shipped before the switch moved cannot outrun it (content-free push, reading 5). -->
+          {#if serverPushMode() === 'wake'}{m.legal_privacy_push_wake_google()}{:else}Google reçoit
+            le jeton de l'appareil et la notification elle-même : le message chiffré, et
+            <strong>en clair</strong> le nom de l'expéditeur et le nom du groupe ou du salon.{/if} Apple
+          reçoit le jeton et le titre affiché (nom de l'expéditeur ou du groupe). Pour une activité sur
+          le fil (commentaire, mention, événement), la notification contient aussi en clair le nom de
+          l'auteur et le début du texte, 60 caractères au plus. Ce choix technique permet d'afficher une
+          notification lisible ; le contenu des messages privés n'y figure jamais en clair. Quand une
+          personne que vous suivez, ou une association dont le public vous comprend, lance un direct,
+          la notification contient en clair son nom, des identifiants techniques (le direct, l'association,
+          l'image affichée) et le titre du direct s'il en a un, sans autre texte ; un avis de coupure,
+          de suspension ou de retrait du droit de diffuser est une phrase fixe, sans nom.
         </p>
       </li>
       <li>
