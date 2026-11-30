@@ -27,7 +27,7 @@ export function isMentionUserId(value: string): boolean {
 /** Extracts user IDs from `@[id]` tokens (deduplicated, normalized). */
 export function extractMentionUserIds(text: string): string[] {
   const ids = new Set<string>();
-  for (const match of text.matchAll(MENTION_UUID_TOKEN_RE)) {
+  for (const match of text.matchAll(mentionTokenInTextRegex())) {
     ids.add(normalizeMentionUserId(match[1]));
   }
   return [...ids];
@@ -39,16 +39,21 @@ export function formatMentionToken(userId: string): string {
 }
 
 /**
- * Regex for `@[id]` in post markdown: the SAME grammar as {@link MENTION_UUID_TOKEN_RE} and the
- * server's `MENTION_TOKEN_RE` (`push-content.ts`), so a token that is drawn is a token that notifies.
+ * THE ONE SOURCE of the mention token as READ IN TEXT (post markdown, comments, chat, notification
+ * rows, previews): `@[` + 64 hex + `]`, not directly after a backslash (an escaped token) or `[` (a
+ * link label `[@[id]](url)`, which must not become a nested link). Group 1 is the id.
  *
- * NO LOOKBEHIND, ON PURPOSE. It was copied from the hashtag pattern, where a preceding word
- * character keeps `a#b` out. `@[` + 64 hex + `]` is no e-mail and no URL, and the guard made
- * `Super film@[id]` (a reply typed before its prefilled token) show raw hex while the server
- * notified the person.
+ * NO GUARD ON WORD CHARACTERS, ON PURPOSE. The old lookbehind `(?<![[\w@./&#(])` was copied from the
+ * hashtag pattern (where a preceding word character keeps `a#b` out); a token is no e-mail, URL or
+ * entity, and the guard made `Super film@[id]` (a reply typed before its prefilled token) show raw
+ * hex while the server notified the person. The server `MENTION_TOKEN_RE` (`push-content.ts`) is
+ * the same pattern, pinned by `mentionGrammar.test.ts`.
  */
+export const MENTION_TOKEN_IN_TEXT_SOURCE = `(?<![\\\\[])@\\[(${MENTION_USER_ID_PATTERN})\\]`;
+
+/** A fresh global regex over {@link MENTION_TOKEN_IN_TEXT_SOURCE} (no shared `lastIndex`). */
 export function mentionTokenInTextRegex(): RegExp {
-  return new RegExp(MENTION_UUID_TOKEN_RE.source, MENTION_UUID_TOKEN_RE.flags);
+  return new RegExp(MENTION_TOKEN_IN_TEXT_SOURCE, 'gi');
 }
 
 /**

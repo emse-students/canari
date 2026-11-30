@@ -564,7 +564,9 @@ function locatePlainTextOffset(root: HTMLElement, target: number): { node: Node;
       if (remaining <= len) {
         const parent = el.parentNode ?? root;
         const index = Array.from(parent.childNodes).indexOf(el);
-        found = { node: parent, offset: Math.max(0, index) };
+        // An atom, like the emoji below: before it with nothing consumed, AFTER it once its whole
+        // token is (a caret at the end of `hi @[id]` must not land in front of the chip).
+        found = { node: parent, offset: Math.max(0, remaining === len ? index + 1 : index) };
         return true;
       }
       remaining -= len;

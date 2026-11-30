@@ -245,7 +245,7 @@ const MENTION_WIDTH = 12;
  * `@[userId]` - the inline mention token of posts and comments: 64 hex characters (the OIDC sub).
  * Global, so every use goes through `matchAll`/`replace` and none keeps a stale `lastIndex`.
  */
-export const MENTION_TOKEN_RE = /@\[([0-9a-f]{64})\]/gi;
+export const MENTION_TOKEN_RE = /(?<![\\[])@\[([0-9a-f]{64})\]/gi;
 
 /**
  * The Markdown of a post or comment as ONE LINE OF PLAIN TEXT, for a notification.

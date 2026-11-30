@@ -1965,11 +1965,26 @@ showed as raw hex, while the server's `MENTION_TOKEN_RE` (no lookbehind) notifie
 (`splitTextWithMentions` never had the guard), notification rows and previews. Stored comments are fixed
 by the renderer alone, no data repair.
 
-**Why dropping the lookbehind is safe.** It protected the HASHTAG pattern (`a#b`, `&#169;`, a URL
-fragment) and an e-mail's `@`; the hashtag pattern keeps its own guard. A mention token is `@[` plus
-exactly 64 hex plus `]`: it is no e-mail (`@` is followed by `[`, never a domain) and no URL or entity,
-so no real case needed protecting. The cases are pinned in `mentions.test.ts`: e-mails, URLs and
-entities are untouched, and a token after `(`, `.`, `/` or a word is drawn.
+**Why dropping the word-character guard is safe, and what stays guarded.** It protected the HASHTAG
+pattern (`a#b`, `&#169;`, URL fragments) and an e-mail's `@`; the hashtag pattern keeps its own. A token is
+`@[` plus exactly 64 hex plus `]`: no e-mail, URL or entity. What still matters for a token is kept, in ONE
+source (`MENTION_TOKEN_IN_TEXT_SOURCE`, `utils/mentions.ts`): not directly after a backslash (`@[id]`,
+escaped) or `[` (a link label holding the token, which would nest a link), and `preprocessPostMarkdown` leaves code spans and
+fences literal. `@@[id]` draws the token after a literal `@`. Pinned by `mentions.test.ts`.
+
+**One grammar, asserted.** The renderers (post markdown, chat `splitTextWithMentions`, the notification row,
+`extractMentionUserIds`) all build from that source. The server's `MENTION_TOKEN_RE` (`push-content.ts`) cannot
+import it, so `mentionGrammar.test.ts` reads it and asserts the same source. The one deliberate
+difference: the account-erasure SQL (`account-erasure.ts`) redacts a specific id wherever the literal
+`@[id]` appears, guard or not (erasing more is the safe side), asserted there too. Residual: the server
+does not know markdown, so a token typed inside a code span notifies though it is not drawn; the picker
+never writes one there.
+
+**The caret.** `locatePlainTextOffset` treated a mention chip as an atom but always returned the index BEFORE
+it, so a value ENDING in a chip (`hi @[id]`, a kept draft) put the caret in front of it and brought the bug
+back; it now mirrors the emoji branch (`remaining === len ? index + 1 : index`). Every caller of
+`setPlainTextSelection` (ChatComposer's caret restore and end-of-text, MarkdownComposerField's snapshot)
+wanted exactly that position, and a caret in front of a chip they had just finished was wrong for them too.
 
 ## Comment media (image + GIF)
 

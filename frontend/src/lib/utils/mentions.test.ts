@@ -142,3 +142,44 @@ describe('what the dropped lookbehind used to guard', () => {
     }
   });
 });
+
+describe('what must NOT become a mention', () => {
+  const id = EXAMPLE_MENTION_USER_ID;
+  const token = `@[${id}]`;
+
+  it('leaves a token inside a code span or a fence as typed', () => {
+    for (const text of [
+      `voir \`${token}\` ici`,
+      `\`\`\`\n${token}\n\`\`\``,
+      `~~~\n${token}\n~~~`,
+    ]) {
+      const out = preprocessPostMarkdown(text);
+      expect(out).toContain(token);
+      expect(out).not.toContain('#mention-');
+    }
+    // ... and the text around a code span is still read.
+    expect(preprocessPostMarkdown(`\`x\` ${token}`)).toContain(`](#mention-${id})`);
+  });
+
+  it('leaves an escaped token alone', () => {
+    const out = preprocessPostMarkdown(`\\${token}`);
+    expect(out).toContain(token);
+    expect(out).not.toContain('#mention-');
+  });
+
+  it('never nests a link inside a link label', () => {
+    const out = preprocessPostMarkdown(`[${token}](https://example.fr)`);
+    expect(out).not.toContain('#mention-');
+  });
+
+  it('draws the token after a doubled "@" and keeps the first one as text', () => {
+    const out = preprocessPostMarkdown(`@${token}`);
+    expect(out).toContain(`](#mention-${id})`);
+    expect(out.startsWith('@[@')).toBe(true);
+  });
+
+  it('splits chat text the same way', () => {
+    expect(splitTextWithMentions(`\\${token}`).some((p) => p.type === 'mention')).toBe(false);
+    expect(splitTextWithMentions(`mot${token}`).some((p) => p.type === 'mention')).toBe(true);
+  });
+});

@@ -23,3 +23,16 @@ describe('PostNotificationsService.resolveMentionedUserIds', () => {
     expect(service.resolveMentionedUserIds('a@[abc] b@[everyone]')).toEqual([]);
   });
 });
+
+describe('the guard the renderer shares (escaped token, link label)', () => {
+  const ID = 'e'.repeat(64);
+  const service = new PostNotificationsService({} as never, {} as never, {} as never, {} as never);
+
+  it.each([`\\@[${ID}]`, `[@[${ID}]](https://example.fr)`])('notifies nobody for %s', (text) => {
+    expect(service.resolveMentionedUserIds(text)).toEqual([]);
+  });
+
+  it('still finds a doubled "@" token', () => {
+    expect(service.resolveMentionedUserIds(`@@[${ID}]`)).toEqual([ID]);
+  });
+});
