@@ -179,25 +179,6 @@ describe('SecurityController - getLinkPreview classifies what it could not do', 
     expect(payload.url).toBe(written);
   });
 
-  it('refuses a shell page (blank og:title) as a 400 that is remembered briefly, never a card', async () => {
-    const url = 'https://shell.example/design';
-    fetchMock.mockResolvedValue({
-      status: 200,
-      ok: true,
-      headers: new Map([['content-type', 'text/html']]) as unknown as Headers,
-      text: async () =>
-        '<title>Unsupported client</title><meta property="og:title" content=""><meta property="og:description" content="Unsupported client">',
-    } as never);
-
-    await expect(controller.getLinkPreview(url, makeRes() as never)).rejects.toBeInstanceOf(
-      BadRequestException
-    );
-    await expect(controller.getLinkPreview(url, makeRes() as never)).rejects.toBeInstanceOf(
-      BadRequestException
-    );
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
   it('sends the bot User-Agent on the page fetch', async () => {
     fetchMock.mockResolvedValueOnce(htmlPage());
     await controller.getLinkPreview('https://events.example/ua', makeRes() as never);

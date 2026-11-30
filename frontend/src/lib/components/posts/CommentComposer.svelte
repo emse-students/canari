@@ -93,20 +93,11 @@
     onKeyDown,
   }: Props = $props();
 
-  let inputRef = $state<{
-    focusEditor: () => void;
-    setSelectionRange: (start: number, end?: number) => void;
-  } | null>(null);
+  let inputRef = $state<{ focusEditor: () => void } | null>(null);
 
-  /**
-   * Puts the caret in the box, AFTER what it holds - on a tap on "Répondre", which used to leave the
-   * reader to find it. A focused contenteditable starts at offset 0, so a reply pre-filled with
-   * `@[id] ` took the typing BEFORE the token (`text@[id] `), glued to it.
-   */
+  /** Puts the caret in the box - on a tap on "Répondre", which used to leave the reader to find it. */
   export function focus(): void {
-    Log.d('CommentComposer', `focus: caret to the end of ${value.length} chars`);
     inputRef?.focusEditor();
-    inputRef?.setSelectionRange(value.length);
   }
 
   // --- Attached media --------------------------------------------------------------------------

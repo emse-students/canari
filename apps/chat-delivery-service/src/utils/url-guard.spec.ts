@@ -13,7 +13,6 @@ import {
   mergeOEmbedIntoPayload,
   galleryWideCoverFor,
   fetchMiGalleryPreview,
-  declaresOnlyBlankOgTitle,
   LINK_PREVIEW_USER_AGENT,
 } from './url-guard';
 
@@ -514,23 +513,27 @@ describe('MiGallery album cover', () => {
   });
 });
 
-describe('declaresOnlyBlankOgTitle', () => {
-  it('recognises a refusal shell by its blank og:title, whatever its wording', () => {
-    const shell =
-      '<title>Client non pris en charge</title><meta property="og:title" content=""><meta property="og:image" content="https://x.example/cover.jpg">';
-    expect(declaresOnlyBlankOgTitle(shell)).toBe(true);
+describe('a blank og:title', () => {
+  it('still gives a card from the fallbacks: a real <title>, description and image', () => {
+    const html =
+      '<title>Arbre</title><meta property="og:title" content=""><meta name="description" content="A tree"><meta property="og:image" content="https://x.example/c.jpg">';
+    const payload = buildLinkPreviewPayload(html, new URL('https://x.example/a'));
+    expect(payload.title).toBe('Arbre');
+    expect(payload.description).toBe('A tree');
+    expect(payload.image).toBe('https://x.example/c.jpg');
   });
 
-  it('accepts a page with a real og:title, and a page with no og:title at all', () => {
-    expect(declaresOnlyBlankOgTitle('<meta property="og:title" content="Arbre">')).toBe(false);
-    expect(declaresOnlyBlankOgTitle('<title>A plain page</title>')).toBe(false);
+  it('takes a later valid og:title over a blank one, whatever the attribute spelling', () => {
+    const html =
+      '<meta property="og:title" content=""><meta name="og:title" content="Second"><meta property=og:title content=Third>';
+    expect(buildLinkPreviewPayload(html, new URL('https://x.example/')).title).toBe('Second');
   });
 });
 
 describe('LINK_PREVIEW_USER_AGENT', () => {
-  it('names the bot and its contact, and impersonates no browser', () => {
+  it('names the bot and its contact, and is a browser-shaped frame carrying our bot name', () => {
     expect(LINK_PREVIEW_USER_AGENT).toContain('CanariLinkPreview/');
     expect(LINK_PREVIEW_USER_AGENT).toContain('+https://');
-    expect(LINK_PREVIEW_USER_AGENT).not.toMatch(/Chrome\//);
+    expect(LINK_PREVIEW_USER_AGENT).toContain('Safari/');
   });
 });

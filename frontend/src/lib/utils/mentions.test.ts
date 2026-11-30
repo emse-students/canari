@@ -3,7 +3,6 @@ import {
   extractMentionUserIds,
   formatMentionToken,
   isMentionUserId,
-  mentionTokenInTextRegex,
 } from './mentions';
 import { formatMentionsForPreview, splitTextWithMentions } from './mentions.parse';
 import { preprocessPostMarkdown } from './posts/postMarkdown';
@@ -99,25 +98,5 @@ describe('preprocessPostMarkdown', () => {
 
   it('preserves line breaks when no mentions', () => {
     expect(preprocessPostMarkdown('Bonjour\nmonde')).toBe('Bonjour  \nmonde');
-  });
-});
-
-describe('a token glued to the word before it (a reply typed before its prefilled token)', () => {
-  it('is linked like any other, so no raw hex is shown', () => {
-    for (const text of [
-      `Super film@[${EXAMPLE_MENTION_USER_ID}]`,
-      `le film est grave bien c'est vrai@[${EXAMPLE_MENTION_USER_ID}] `,
-      `(@[${EXAMPLE_MENTION_USER_ID}])`,
-    ]) {
-      const out = preprocessPostMarkdown(text);
-      expect(out).toContain(`](#mention-${EXAMPLE_MENTION_USER_ID})`);
-      expect(out).not.toContain(`@[${EXAMPLE_MENTION_USER_ID}]`);
-    }
-  });
-
-  it('is the same grammar as the extractor the writer notifies from', () => {
-    const text = `Super film@[${EXAMPLE_MENTION_USER_ID}]`;
-    expect(extractMentionUserIds(text)).toEqual([EXAMPLE_MENTION_USER_ID]);
-    expect(text.match(mentionTokenInTextRegex())).toHaveLength(1);
   });
 });
