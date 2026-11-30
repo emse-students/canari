@@ -35,6 +35,7 @@ import { ProfileCorrectionRequest } from './entities/profile-correction-request.
 import { UsersService } from './users.service';
 import { ProfileEditService } from './profile-edit.service';
 import type { MiconnectEditorClient } from './miconnect-editor.client';
+import type { ReaderFeedPagesClient } from './reader-feed-pages.client';
 import type { UserBlocksService } from './user-blocks.service';
 import { UserRowGoneError } from './user-write';
 import { NotepadChangedException, NotepadMovedException, notepadDigest } from './notepad';
@@ -176,7 +177,9 @@ maybe('a user write against PostgreSQL', () => {
       findUserByUuid: async () => ({ pk: 1, attributes: {} }),
       writeUser: async () => undefined,
     } as unknown as MiconnectEditorClient;
-    profiles = new ProfileEditService(users, ds, editor);
+    profiles = new ProfileEditService(users, ds, editor, {
+      dropFor: async () => undefined,
+    } as unknown as ReaderFeedPagesClient);
 
     await ds.query(PUSH_ENDINGS_MIGRATION);
     const axios = jest.requireMock('axios') as { delete: jest.Mock };

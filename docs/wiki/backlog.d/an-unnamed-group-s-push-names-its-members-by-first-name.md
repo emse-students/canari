@@ -34,3 +34,5 @@ once first on that build (so the name copy holds the members' first names), a me
 group of three titled with the two other members' first names ("Alice et Bob"); then one member
 removed from another device while the phone's app stays dead, and the next push titled with the one
 left. `[GROUP_LABEL]` in the logcat / the extension's log says which way each banner went.
+
+**2026-11-30, `1.8.4-alpha.6` (Mi 9T): NOT taken.** The reading is "app killed" (and a member removed while it stays dead); this lane may neither kill nor force-stop the app, and creating an unnamed group of three on dev for a backgrounded (not dead) app would exercise the web path, not the native title. Owed to a sitting that may kill the app.
