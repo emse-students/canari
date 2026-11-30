@@ -2133,8 +2133,8 @@ step reported a failure - and the survey named `CanariDBMls_<userId>` and `Canar
 survivors, with `CanariDBMls_... is still open elsewhere - delete deferred` one line above it. The
 disk agreed: two databases, `empty: false`.
 
-"Elsewhere" was this application. `hex.ts` caches its handle on the MLS database in a module-level
-`_dbPromise`, opened on first use and **never released** - and `removeMlsState`, which step 3 calls,
+"Elsewhere" was this application. `hex.ts` cached its handle on the MLS database in a module-level
+`_dbPromise` (one `IdbConnection` per account since 2026-11-30), opened on first use and **never released** - and `removeMlsState`, which step 3 calls,
 REOPENS it. So the last thing a revoked device did before step 5 was guarantee the connection step 5
 would block on. `closeMlsDb()` closes it, and it is called from inside `wipeDeviceToFactory` rather
 than passed by a caller: the `closeStorage` parameter exists for the message store, which the session

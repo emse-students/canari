@@ -1,4 +1,5 @@
 import { RowRefusedError } from './rowWriteFailure';
+import { IdbConnection, type IdbVersionChangeAnswer } from './idbConnection';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
 import { appendLog } from '$lib/utils/sessionLog';
@@ -564,7 +565,13 @@ export async function closeOpenIndexedDbStores(): Promise<number> {
 
 export class IndexedDbStorage implements IStorage {
   private readonly dbName: string;
-  private db: IDBDatabase | null = null;
+  /**
+   * The connection to `CanariDB_<userId>`, reopened when the system closes it (a WebView suspended
+   * for hours; `idbConnection.ts`). Its handle is never cached here: every call asks for it.
+   */
+  private readonly connection: IdbConnection;
+  /** `init()` succeeded and neither `close()` nor an upgrade by a newer tab ended this store. */
+  private usable = false;
   /** The bytes of queued attachments, in their own database (see outboxBlob.ts). */
   private readonly blobs: OutboxBlobStore;
   /** One order-key derivation in flight per conversation (`$lib/db/orderKeyDerivation`). */
@@ -574,11 +581,40 @@ export class IndexedDbStorage implements IStorage {
   constructor(userId: string) {
     this.dbName = `CanariDB_${userId}`;
     this.blobs = new OutboxBlobStore(userId);
+    this.connection = new IdbConnection({
+      name: this.dbName,
+      version: IDB_SCHEMA_VERSION,
+      upgrade: (db, tx, oldVersion) => this.upgrade(db, tx, oldVersion),
+      onVersionChange: (event) => this.onVersionChange(event),
+      /**
+       * A BLOCKED OPEN IS THE ONE OUTCOME THAT NEVER ARRIVES ON ITS OWN.
+       *
+       * `onblocked` fires when this open needs a version change and another tab still holds the old
+       * version. It is not an error and it is not a success: before it was handled the open simply
+       * never settled and `init()` hung for as long as the other tab stayed open - a start-up with no
+       * bound, and nothing logged to say why.
+       *
+       * It rejects rather than waiting, because waiting is the caller's decision and there is
+       * something for a person to DO about it. The message says what to do.
+       */
+      onBlocked: () => {
+        console.error(
+          `[DB] IndexedDB upgrade blocked for ${this.dbName} - another tab is holding an older ` +
+            'version of this database open. Close the other tabs and reload.'
+        );
+        return new StorageOpenError(this.dbName, true);
+      },
+      openError: (cause) => new StorageOpenError(this.dbName, false, { cause }),
+      // Registered while a connection is OPEN and nowhere else: an open connection is exactly what
+      // defers a delete, so the set holds what is open rather than what was ever constructed.
+      onOpen: () => openConnections.add(this),
+      onDrop: () => openConnections.delete(this),
+    });
   }
 
   /** Whether the IndexedDB connection is open. See {@link IStorage.isOpen}. */
   get isOpen(): boolean {
-    return this.db !== null;
+    return this.usable;
   }
 
   /**
@@ -589,10 +625,9 @@ export class IndexedDbStorage implements IStorage {
    */
   async close(): Promise<void> {
     openConnections.delete(this);
+    this.usable = false;
     await this.blobs.close();
-    if (!this.db) return;
-    this.db.close();
-    this.db = null;
+    await this.connection.close();
   }
 
   /**
@@ -609,235 +644,203 @@ export class IndexedDbStorage implements IStorage {
    * A DELETE (`newVersion === null`, the revoked-device wipe of another tab) is deliberately left as
    * it was: this tab reopening would re-create the database the wipe is removing.
    */
-  private onVersionChange(event: IDBVersionChangeEvent): void {
+  private onVersionChange(event: IDBVersionChangeEvent): IdbVersionChangeAnswer {
     if (event.newVersion === null) {
       console.warn(
         `[DB] ${this.dbName} is being deleted by another tab - this tab keeps its connection until it closes`
       );
-      return;
+      return 'keep';
     }
     console.warn(
       `[DB] ${this.dbName} is being upgraded to v${event.newVersion} by a newer tab - closing this connection and reloading`
     );
-    openConnections.delete(this);
-    this.db?.close();
-    this.db = null;
+    // Ended, not merely closed: this bundle cannot reopen the upgraded database (it asks for the
+    // version below), so nothing reopens it - the reload does.
+    this.usable = false;
     if (typeof window !== 'undefined') window.location.reload();
+    return 'close';
   }
 
   /** Open (or upgrade) the IndexedDB database, applying the schema migrations up to {@link IDB_SCHEMA_VERSION}. */
   async init(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      // Version 3: conversation.id is now the MLS groupId UUID (was human-readable contactName).
-      // Migration: the conversations store is recreated (same keyPath 'id') and all existing
-      // rows are migrated by setting id = groupId (old rows had a separate groupId field).
-      // Version 5: adds the `outbox` store (queued outbound messages).
-      // Version 6: PBKDF2+salt → deviceKeyB64 (direct AES-256-GCM). Drops all encrypted
-      //            messages/outbox rows — they will be re-fetched from the server.
-      // Version 7: adds the `graine` store (community-channel session seeds).
-      // Version 8: adds the `pendingGroupExits` store (a delete/leave the server has not answered).
-      // Version 9: adds the `distributionGroups` store (which held groups carry Graine seeds).
-      // Version 10: adds the `feedPages` store (the feed's stored first pages, sealed).
-      // Version 11: adds the `byConversationTime` index on messages ([conversationId, timestamp]).
-      // Version 13: adds the `pendingMutations` store (mutations whose message is not here yet).
-      // Version 14: writes each conversation's local read seed (`seedLocalReadPointsInUpgrade`).
-      // Version 15: keys `messages` by `[conversationId, id]` (`rekeyMessagesByConversation`).
-      const request = indexedDB.open(this.dbName, IDB_SCHEMA_VERSION);
+    await this.connection.open();
+    this.usable = true;
+  }
 
-      request.onerror = () =>
-        reject(new StorageOpenError(this.dbName, false, { cause: request.error }));
+  /**
+   * The schema migrations, run inside the `versionchange` transaction of an open that needs one.
+   *
+   * Version 3: conversation.id is now the MLS groupId UUID (was human-readable contactName).
+   * Migration: the conversations store is recreated (same keyPath 'id') and all existing
+   * rows are migrated by setting id = groupId (old rows had a separate groupId field).
+   * Version 5: adds the `outbox` store (queued outbound messages).
+   * Version 6: PBKDF2+salt -> deviceKeyB64 (direct AES-256-GCM). Drops all encrypted
+   *            messages/outbox rows - they will be re-fetched from the server.
+   * Version 7: adds the `graine` store (community-channel session seeds).
+   * Version 8: adds the `pendingGroupExits` store (a delete/leave the server has not answered).
+   * Version 9: adds the `distributionGroups` store (which held groups carry Graine seeds).
+   * Version 10: adds the `feedPages` store (the feed's stored first pages, sealed).
+   * Version 11: adds the `byConversationTime` index on messages ([conversationId, timestamp]).
+   * Version 13: adds the `pendingMutations` store (mutations whose message is not here yet).
+   * Version 14: writes each conversation's local read seed (`seedLocalReadPointsInUpgrade`).
+   * Version 15: keys `messages` by `[conversationId, id]` (`rekeyMessagesByConversation`).
+   */
+  private upgrade(db: IDBDatabase, tx: IDBTransaction, oldVersion: number): void {
+    // Read BEFORE any branch: below v6 every branch recreates `messages`, and a database with no
+    // `messages` store at all is new - in both cases the store this upgrade leaves is a new
+    // lifetime, and it gets a new incarnation (`recordMessageStoreIncarnation`).
+    const messagesAreNew = !db.objectStoreNames.contains('messages') || oldVersion < 6;
 
-      /**
-       * A BLOCKED OPEN IS THE ONE OUTCOME THAT NEVER ARRIVES ON ITS OWN.
-       *
-       * `onblocked` fires when this open needs a version change and another tab still holds the old
-       * version. It is not an error and it is not a success: neither of the two handlers above ever
-       * runs, so before this the promise simply never settled and `init()` hung for as long as the
-       * other tab stayed open - a start-up with no bound, and nothing logged to say why.
-       *
-       * It rejects rather than waiting, because waiting is the caller's decision and there is
-       * something for a person to DO about it. The message says what to do.
-       */
-      request.onblocked = () => {
-        console.error(
-          `[DB] IndexedDB upgrade blocked for ${this.dbName} - another tab is holding an older ` +
-            'version of this database open. Close the other tabs and reload.'
+    if (oldVersion < 2) {
+      // Drop legacy v1 messages store (no conversation support)
+      if (db.objectStoreNames.contains('messages')) {
+        db.deleteObjectStore('messages');
+      }
+
+      if (!db.objectStoreNames.contains('conversations')) {
+        db.createObjectStore('conversations', { keyPath: 'id' });
+      }
+
+      const msgStore = db.createObjectStore('messages', { keyPath: 'id' });
+      msgStore.createIndex('byConversation', 'conversationId', { unique: false });
+    }
+
+    if (oldVersion < 4) {
+      // Encryption format changed from Argon2+ChaCha20 (WASM) to PBKDF2+AES-GCM
+      // (SubtleCrypto). Old ciphertext is unreadable - drop all message rows.
+      // Conversations are kept; messages will be re-fetched from the server.
+      if (db.objectStoreNames.contains('messages')) {
+        db.deleteObjectStore('messages');
+      }
+      const freshMsgStore = db.createObjectStore('messages', { keyPath: 'id' });
+      freshMsgStore.createIndex('byConversation', 'conversationId', { unique: false });
+    }
+
+    if (oldVersion < 5) {
+      // Queued outbound messages (sensitive payload encrypted with the user PIN).
+      if (!db.objectStoreNames.contains('outbox')) {
+        const outboxStore = db.createObjectStore('outbox', { keyPath: 'id' });
+        outboxStore.createIndex('byConversation', 'conversationId', { unique: false });
+        outboxStore.createIndex('bySentAt', 'sentAt', { unique: false });
+      }
+    }
+
+    if (oldVersion < 6) {
+      // v5→v6: PBKDF2+salt replaced by direct deviceKeyB64 AES-256-GCM.
+      // All encrypted rows (messages, outbox) are dropped — messages will be
+      // re-fetched from the server and re-encrypted with the device key.
+      // Conversations (plaintext metadata) are preserved.
+      if (db.objectStoreNames.contains('messages')) {
+        db.deleteObjectStore('messages');
+      }
+      if (db.objectStoreNames.contains('outbox')) {
+        db.deleteObjectStore('outbox');
+      }
+      const freshMsgStore = db.createObjectStore('messages', { keyPath: 'id' });
+      freshMsgStore.createIndex('byConversation', 'conversationId', { unique: false });
+      const freshOutboxStore = db.createObjectStore('outbox', { keyPath: 'id' });
+      freshOutboxStore.createIndex('byConversation', 'conversationId', { unique: false });
+      freshOutboxStore.createIndex('bySentAt', 'sentAt', { unique: false });
+    }
+
+    if (oldVersion < 7) {
+      // Graine session seeds. Purely additive: nothing existing is dropped, because the seeds
+      // this store will hold are the first key material the server cannot re-serve, and a
+      // migration that cleared them would be throwing away history no peer may still have.
+      if (!db.objectStoreNames.contains('graine')) {
+        const graineStore = db.createObjectStore('graine', { keyPath: 'sessionId' });
+        graineStore.createIndex('byChannel', 'channelId', { unique: false });
+        graineStore.createIndex('byWorkspace', 'workspaceId', { unique: false });
+      }
+    }
+
+    if (oldVersion < 8) {
+      // Group exits decided locally and not yet answered by the server. Purely additive, and
+      // EMPTY on every existing database, which is the honest state: a delete lost to a transport
+      // failure before this store existed left nothing behind to recover from, and inventing
+      // rows here would be guessing at intentions no column ever recorded.
+      if (!db.objectStoreNames.contains('pendingGroupExits')) {
+        db.createObjectStore('pendingGroupExits', { keyPath: 'groupId' });
+      }
+    }
+
+    if (oldVersion < 9) {
+      // Key-distribution groups this device holds. Additive and EMPTY on every existing
+      // database, which is safe rather than lossy: the community loop registers each group again
+      // on the first load, which is what writes its row, and the frames refused before it are
+      // re-fetched by that same registration (see `registerDistributionGroup`).
+      if (!db.objectStoreNames.contains('distributionGroups')) {
+        db.createObjectStore('distributionGroups', { keyPath: 'groupId' });
+      }
+    }
+
+    if (oldVersion < 10) {
+      // The feed's stored first pages (`$lib/posts/feedStore`). Additive and EMPTY on every
+      // existing database, which is the honest state: the next feed answer writes the first one.
+      if (!db.objectStoreNames.contains('feedPages')) {
+        db.createObjectStore('feedPages', { keyPath: 'key' });
+      }
+    }
+
+    if (oldVersion < 11) {
+      // The page read's index (see `getMessagesPage`). Built over the rows already stored, inside
+      // this upgrade transaction, so no row exists that it does not cover. Taken from the
+      // TRANSACTION rather than a handle above: a database below v6 recreated `messages` in this
+      // same upgrade, and the index belongs on the store that now exists.
+      const messages = tx.objectStore('messages');
+      if (!messages.indexNames.contains(MESSAGES_BY_CONVERSATION_TIME)) {
+        messages.createIndex(MESSAGES_BY_CONVERSATION_TIME, ['conversationId', 'timestamp'], {
+          unique: false,
+        });
+      }
+    }
+
+    if (oldVersion < 12) {
+      // The page read's index on the ORDER key (see `getMessagesPage`), and the provisional
+      // rows' index. The rows already stored carry no `orderAt` - it is derived from the
+      // ciphertext, which this upgrade cannot read - so they are keyed provisionally on their
+      // `timestamp` and derived behind the page reads (`$lib/db/orderKeyDerivation`).
+      const messages = tx.objectStore('messages');
+      if (!messages.indexNames.contains(MESSAGES_BY_CONVERSATION_ORDER)) {
+        messages.createIndex(MESSAGES_BY_CONVERSATION_ORDER, ['conversationId', 'orderAt', 'id'], {
+          unique: false,
+        });
+      }
+      if (!messages.indexNames.contains(MESSAGES_BY_CONVERSATION_PENDING)) {
+        messages.createIndex(
+          MESSAGES_BY_CONVERSATION_PENDING,
+          ['conversationId', 'orderPending', 'id'],
+          { unique: false }
         );
-        reject(new StorageOpenError(this.dbName, true));
-      };
+      }
+    }
 
-      request.onsuccess = () => {
-        this.db = request.result;
-        this.db.onversionchange = (event) => this.onVersionChange(event);
-        // Registered HERE and nowhere else: an open connection is exactly what defers a delete, so
-        // the set holds what is OPEN rather than what was ever constructed.
-        openConnections.add(this);
-        resolve();
-      };
+    if (oldVersion < 13) {
+      // Mutations whose message is not here yet (`PendingMutation`). Additive and EMPTY on every
+      // existing database, which is the honest state: a mutation dropped before this store
+      // existed left nothing behind to recover. No message row is touched.
+      if (!db.objectStoreNames.contains(PENDING_MUTATIONS)) {
+        // Keyed on TAGS of the message id, the sender and the slot (`pendingMutationCodec.ts`),
+        // never on the values: nothing at rest says who reacted with what to which message.
+        const pending = db.createObjectStore(PENDING_MUTATIONS, {
+          keyPath: ['conversationId', 'messageTag', 'senderTag', 'kind', 'slotTag'],
+        });
+        pending.createIndex(
+          PENDING_BY_SENDER_TIER_AT,
+          ['conversationId', 'senderTag', 'tier', 'at'],
+          { unique: false }
+        );
+      }
+    }
 
-      request.onupgradeneeded = (event) => {
-        const db = (event.target as IDBOpenDBRequest).result;
-        const oldVersion = event.oldVersion;
-        const tx = (event.target as IDBOpenDBRequest).transaction!;
-        // Read BEFORE any branch: below v6 every branch recreates `messages`, and a database with no
-        // `messages` store at all is new - in both cases the store this upgrade leaves is a new
-        // lifetime, and it gets a new incarnation (`recordMessageStoreIncarnation`).
-        const messagesAreNew = !db.objectStoreNames.contains('messages') || oldVersion < 6;
+    // v15 -> v16: the message store's incarnation (`IStorage.messageStoreIncarnation`). The
+    // v15 re-key below carries every row, so it keeps the incarnation; only a store this upgrade
+    // made anew mints one. A future branch that recreates `messages` must set `messagesAreNew`.
+    recordMessageStoreIncarnation(db, tx, messagesAreNew);
 
-        if (oldVersion < 2) {
-          // Drop legacy v1 messages store (no conversation support)
-          if (db.objectStoreNames.contains('messages')) {
-            db.deleteObjectStore('messages');
-          }
-
-          if (!db.objectStoreNames.contains('conversations')) {
-            db.createObjectStore('conversations', { keyPath: 'id' });
-          }
-
-          const msgStore = db.createObjectStore('messages', { keyPath: 'id' });
-          msgStore.createIndex('byConversation', 'conversationId', { unique: false });
-        }
-
-        if (oldVersion < 4) {
-          // Encryption format changed from Argon2+ChaCha20 (WASM) to PBKDF2+AES-GCM
-          // (SubtleCrypto). Old ciphertext is unreadable - drop all message rows.
-          // Conversations are kept; messages will be re-fetched from the server.
-          if (db.objectStoreNames.contains('messages')) {
-            db.deleteObjectStore('messages');
-          }
-          const freshMsgStore = db.createObjectStore('messages', { keyPath: 'id' });
-          freshMsgStore.createIndex('byConversation', 'conversationId', { unique: false });
-        }
-
-        if (oldVersion < 5) {
-          // Queued outbound messages (sensitive payload encrypted with the user PIN).
-          if (!db.objectStoreNames.contains('outbox')) {
-            const outboxStore = db.createObjectStore('outbox', { keyPath: 'id' });
-            outboxStore.createIndex('byConversation', 'conversationId', { unique: false });
-            outboxStore.createIndex('bySentAt', 'sentAt', { unique: false });
-          }
-        }
-
-        if (oldVersion < 6) {
-          // v5→v6: PBKDF2+salt replaced by direct deviceKeyB64 AES-256-GCM.
-          // All encrypted rows (messages, outbox) are dropped — messages will be
-          // re-fetched from the server and re-encrypted with the device key.
-          // Conversations (plaintext metadata) are preserved.
-          if (db.objectStoreNames.contains('messages')) {
-            db.deleteObjectStore('messages');
-          }
-          if (db.objectStoreNames.contains('outbox')) {
-            db.deleteObjectStore('outbox');
-          }
-          const freshMsgStore = db.createObjectStore('messages', { keyPath: 'id' });
-          freshMsgStore.createIndex('byConversation', 'conversationId', { unique: false });
-          const freshOutboxStore = db.createObjectStore('outbox', { keyPath: 'id' });
-          freshOutboxStore.createIndex('byConversation', 'conversationId', { unique: false });
-          freshOutboxStore.createIndex('bySentAt', 'sentAt', { unique: false });
-        }
-
-        if (oldVersion < 7) {
-          // Graine session seeds. Purely additive: nothing existing is dropped, because the seeds
-          // this store will hold are the first key material the server cannot re-serve, and a
-          // migration that cleared them would be throwing away history no peer may still have.
-          if (!db.objectStoreNames.contains('graine')) {
-            const graineStore = db.createObjectStore('graine', { keyPath: 'sessionId' });
-            graineStore.createIndex('byChannel', 'channelId', { unique: false });
-            graineStore.createIndex('byWorkspace', 'workspaceId', { unique: false });
-          }
-        }
-
-        if (oldVersion < 8) {
-          // Group exits decided locally and not yet answered by the server. Purely additive, and
-          // EMPTY on every existing database, which is the honest state: a delete lost to a transport
-          // failure before this store existed left nothing behind to recover from, and inventing
-          // rows here would be guessing at intentions no column ever recorded.
-          if (!db.objectStoreNames.contains('pendingGroupExits')) {
-            db.createObjectStore('pendingGroupExits', { keyPath: 'groupId' });
-          }
-        }
-
-        if (oldVersion < 9) {
-          // Key-distribution groups this device holds. Additive and EMPTY on every existing
-          // database, which is safe rather than lossy: the community loop registers each group again
-          // on the first load, which is what writes its row, and the frames refused before it are
-          // re-fetched by that same registration (see `registerDistributionGroup`).
-          if (!db.objectStoreNames.contains('distributionGroups')) {
-            db.createObjectStore('distributionGroups', { keyPath: 'groupId' });
-          }
-        }
-
-        if (oldVersion < 10) {
-          // The feed's stored first pages (`$lib/posts/feedStore`). Additive and EMPTY on every
-          // existing database, which is the honest state: the next feed answer writes the first one.
-          if (!db.objectStoreNames.contains('feedPages')) {
-            db.createObjectStore('feedPages', { keyPath: 'key' });
-          }
-        }
-
-        if (oldVersion < 11) {
-          // The page read's index (see `getMessagesPage`). Built over the rows already stored, inside
-          // this upgrade transaction, so no row exists that it does not cover. Taken from the
-          // TRANSACTION rather than a handle above: a database below v6 recreated `messages` in this
-          // same upgrade, and the index belongs on the store that now exists.
-          const messages = tx.objectStore('messages');
-          if (!messages.indexNames.contains(MESSAGES_BY_CONVERSATION_TIME)) {
-            messages.createIndex(MESSAGES_BY_CONVERSATION_TIME, ['conversationId', 'timestamp'], {
-              unique: false,
-            });
-          }
-        }
-
-        if (oldVersion < 12) {
-          // The page read's index on the ORDER key (see `getMessagesPage`), and the provisional
-          // rows' index. The rows already stored carry no `orderAt` - it is derived from the
-          // ciphertext, which this upgrade cannot read - so they are keyed provisionally on their
-          // `timestamp` and derived behind the page reads (`$lib/db/orderKeyDerivation`).
-          const messages = tx.objectStore('messages');
-          if (!messages.indexNames.contains(MESSAGES_BY_CONVERSATION_ORDER)) {
-            messages.createIndex(
-              MESSAGES_BY_CONVERSATION_ORDER,
-              ['conversationId', 'orderAt', 'id'],
-              { unique: false }
-            );
-          }
-          if (!messages.indexNames.contains(MESSAGES_BY_CONVERSATION_PENDING)) {
-            messages.createIndex(
-              MESSAGES_BY_CONVERSATION_PENDING,
-              ['conversationId', 'orderPending', 'id'],
-              { unique: false }
-            );
-          }
-        }
-
-        if (oldVersion < 13) {
-          // Mutations whose message is not here yet (`PendingMutation`). Additive and EMPTY on every
-          // existing database, which is the honest state: a mutation dropped before this store
-          // existed left nothing behind to recover. No message row is touched.
-          if (!db.objectStoreNames.contains(PENDING_MUTATIONS)) {
-            // Keyed on TAGS of the message id, the sender and the slot (`pendingMutationCodec.ts`),
-            // never on the values: nothing at rest says who reacted with what to which message.
-            const pending = db.createObjectStore(PENDING_MUTATIONS, {
-              keyPath: ['conversationId', 'messageTag', 'senderTag', 'kind', 'slotTag'],
-            });
-            pending.createIndex(
-              PENDING_BY_SENDER_TIER_AT,
-              ['conversationId', 'senderTag', 'tier', 'at'],
-              { unique: false }
-            );
-          }
-        }
-
-        // v15 -> v16: the message store's incarnation (`IStorage.messageStoreIncarnation`). The
-        // v15 re-key below carries every row, so it keeps the incarnation; only a store this upgrade
-        // made anew mints one. A future branch that recreates `messages` must set `messagesAreNew`.
-        recordMessageStoreIncarnation(db, tx, messagesAreNew);
-
-        // v14 -> v15 FIRST (`rekeyMessagesByConversation`): the store is replaced, so every walk
-        // below runs after it, on the store that now bears the name.
-        rekeyMessagesByConversation(db, tx, () => this.walkStoredRows(tx, oldVersion));
-      };
-    });
+    // v14 -> v15 FIRST (`rekeyMessagesByConversation`): the store is replaced, so every walk
+    // below runs after it, on the store that now bears the name.
+    rekeyMessagesByConversation(db, tx, () => this.walkStoredRows(tx, oldVersion));
   }
 
   /**
@@ -916,19 +919,22 @@ export class IndexedDbStorage implements IStorage {
     }
   }
 
-  /** Throw if init() has not been called yet; otherwise return the open database handle. */
-  private ensureDb(): IDBDatabase {
-    if (!this.db) throw new Error('DB not initialized - call init() first');
-    return this.db;
+  /**
+   * The open database handle - reopened by {@link IdbConnection} when the system closed the last
+   * one. Throws if init() has not been called yet, or this store was closed or ended.
+   */
+  private async ensureDb(): Promise<IDBDatabase> {
+    if (!this.usable) throw new Error('DB not initialized - call init() first');
+    return this.connection.open();
   }
 
   // -- Conversations -------------------------------------------------------
 
   /** Upsert a conversation metadata row (uses IndexedDB put, which overwrites existing keys). */
   async saveConversation(conv: ConversationMeta): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('conversations', 'readwrite');
+      const tx = this.connection.begin(db, 'conversations', 'readwrite');
       const store = tx.objectStore('conversations');
       if (typeof conv.localReadSeed === 'number') {
         store.put(conv);
@@ -1025,9 +1031,9 @@ export class IndexedDbStorage implements IStorage {
    * is written down and where the other implementation already honours it.
    */
   async getConversations(): Promise<ConversationMeta[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('conversations', 'readonly');
+      const tx = this.connection.begin(db, 'conversations', 'readonly');
       const req = tx.objectStore('conversations').getAll();
       req.onsuccess = () => {
         const rows = (req.result as Array<ConversationMeta & { isReady?: boolean }>).map((r) =>
@@ -1048,9 +1054,9 @@ export class IndexedDbStorage implements IStorage {
    * number of conversations, for a question the key path answers directly.
    */
   async getConversation(id: string): Promise<ConversationMeta | null> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('conversations', 'readonly');
+      const tx = this.connection.begin(db, 'conversations', 'readonly');
       const req = tx.objectStore('conversations').get(id);
       req.onsuccess = () => {
         const row = req.result as (ConversationMeta & { isReady?: boolean }) | undefined;
@@ -1062,9 +1068,13 @@ export class IndexedDbStorage implements IStorage {
 
   /** Delete the conversation row and cascade-delete all associated messages via the byConversation index. */
   async deleteConversation(id: string): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['conversations', 'messages', PENDING_MUTATIONS], 'readwrite');
+      const tx = this.connection.begin(
+        db,
+        ['conversations', 'messages', PENDING_MUTATIONS],
+        'readwrite'
+      );
       tx.objectStore('conversations').delete(id);
       this.deleteMessagesInTransaction(tx, id);
       tx.oncomplete = () => resolve();
@@ -1074,9 +1084,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Delete all messages for a conversation; metadata row is kept. */
   async deleteMessagesForConversation(conversationId: string): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['messages', PENDING_MUTATIONS], 'readwrite');
+      const tx = this.connection.begin(db, ['messages', PENDING_MUTATIONS], 'readwrite');
       this.deleteMessagesInTransaction(tx, conversationId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -1085,10 +1095,10 @@ export class IndexedDbStorage implements IStorage {
 
   /** Remove one message row by its key; absent rows resolve without error, as IDB's delete does. */
   async deleteMessage(conversationId: string, id: string): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     invalidateHistoryStateKey(conversationId);
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('messages', 'readwrite');
+      const tx = this.connection.begin(db, 'messages', 'readwrite');
       tx.objectStore('messages').delete([conversationId, id]);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -1126,7 +1136,7 @@ export class IndexedDbStorage implements IStorage {
     const written = new Set<string>();
     if (msgs.length === 0) return written;
     const conversationId = singleConversationOf(msgs);
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     // Sealed BEFORE the transaction: it closes on the first await of anything but IndexedDB.
     const rows = await Promise.all(
       msgs.map(async (msg) => ({
@@ -1139,7 +1149,7 @@ export class IndexedDbStorage implements IStorage {
       }))
     );
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('messages', 'readwrite');
+      const tx = this.connection.begin(db, 'messages', 'readwrite');
       const store = tx.objectStore('messages');
       for (const row of rows) {
         let req: IDBRequest;
@@ -1179,7 +1189,7 @@ export class IndexedDbStorage implements IStorage {
     // Every write through this class passes here - `saveMessage` and `updateMessage` both delegate
     // to it - so this is where the reconciliation's cached state key is dropped.
     for (const msg of msgs) invalidateHistoryStateKey(msg.conversationId);
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const encryptedMessages = await Promise.all(
       msgs.map(async (msg) => {
         const encrypted = await encryptData(toMessagePayload(msg), deviceKeyB64);
@@ -1194,7 +1204,7 @@ export class IndexedDbStorage implements IStorage {
     );
 
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('messages', 'readwrite');
+      const tx = this.connection.begin(db, 'messages', 'readwrite');
       const store = tx.objectStore('messages');
 
       tx.oncomplete = () => resolve();
@@ -1261,10 +1271,10 @@ export class IndexedDbStorage implements IStorage {
    * removed only while its revision and iv are still the ones read.
    */
   private movableRows() {
-    const inOneTransaction = (body: (store: IDBObjectStore) => void): Promise<void> => {
-      const db = this.ensureDb();
+    const inOneTransaction = async (body: (store: IDBObjectStore) => void): Promise<void> => {
+      const db = await this.ensureDb();
       return new Promise<void>((resolve, reject) => {
-        const tx = db.transaction('messages', 'readwrite');
+        const tx = this.connection.begin(db, 'messages', 'readwrite');
         body(tx.objectStore('messages'));
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
@@ -1351,9 +1361,9 @@ export class IndexedDbStorage implements IStorage {
           }))
         );
         const written = new Set<string>();
-        const db = this.ensureDb();
+        const db = await this.ensureDb();
         await new Promise<void>((resolve, reject) => {
-          const tx = db.transaction('messages', 'readwrite');
+          const tx = this.connection.begin(db, 'messages', 'readwrite');
           const store = tx.objectStore('messages');
           // The row whose own put was refused, if one was: what the abort below rejects with, so
           // the writer can tell a row the store will never take from a transaction that failed.
@@ -1403,9 +1413,9 @@ export class IndexedDbStorage implements IStorage {
     const out = { rows: new Map<string, RevisedRow>(), unreadable: new Set<string>() };
     const unique = [...new Set(ids)];
     if (unique.length === 0) return out;
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const found: any[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction('messages', 'readonly');
+      const tx = this.connection.begin(db, 'messages', 'readonly');
       const store = tx.objectStore('messages');
       const rows: any[] = [];
       for (const id of unique) {
@@ -1463,10 +1473,10 @@ export class IndexedDbStorage implements IStorage {
     id: string,
     deviceKeyB64: string
   ): Promise<MessageRowStanding> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const row: any = await new Promise((resolve, reject) => {
-      const req = db
-        .transaction('messages', 'readonly')
+      const req = this.connection
+        .begin(db, 'messages', 'readonly')
         .objectStore('messages')
         .get([conversationId, id]);
       req.onsuccess = () => resolve(req.result);
@@ -1484,11 +1494,11 @@ export class IndexedDbStorage implements IStorage {
 
   /** See {@link IStorage.findMessageConversations}: one read of the id index, nothing opened. */
   async findMessageConversations(id: string): Promise<string[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     // The primary keys only, `[conversationId, id]`: no row, no ciphertext, is read.
     const keys: IDBValidKey[] = await new Promise((resolve, reject) => {
-      const req = db
-        .transaction('messages', 'readonly')
+      const req = this.connection
+        .begin(db, 'messages', 'readonly')
         .objectStore('messages')
         .index(MESSAGES_BY_ID)
         .getAllKeys(IDBKeyRange.only(id));
@@ -1504,9 +1514,9 @@ export class IndexedDbStorage implements IStorage {
     id: string,
     deviceKeyB64: string
   ): Promise<StoredMessage | null> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const existing: any = await new Promise((resolve, reject) => {
-      const tx = db.transaction('messages', 'readonly');
+      const tx = this.connection.begin(db, 'messages', 'readonly');
       const req = tx.objectStore('messages').get([conversationId, id]);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -1529,9 +1539,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Decrypt and return all messages for `conversationId`, sorted oldest-first. Rows that fail decryption (wrong key or corruption) are silently skipped. */
   async getMessages(conversationId: string, deviceKeyB64: string): Promise<StoredMessage[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction('messages', 'readonly');
+      const tx = this.connection.begin(db, 'messages', 'readonly');
       const req = tx
         .objectStore('messages')
         .index('byConversation')
@@ -1567,9 +1577,9 @@ export class IndexedDbStorage implements IStorage {
     deviceKeyB64: string,
     until?: number
   ): Promise<StoredMessage[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction('messages', 'readonly');
+      const tx = this.connection.begin(db, 'messages', 'readonly');
       const index = tx.objectStore('messages').index(MESSAGES_BY_CONVERSATION_TIME);
       const found: any[] = [];
       // The numeric window, then every timestamp the index holds that is NOT a number (a string a
@@ -1629,9 +1639,9 @@ export class IndexedDbStorage implements IStorage {
     const { key, sealed } = await splitPendingMutation(entry, deviceKeyB64);
     const row = { ...key, ...(await encryptData(sealed, deviceKeyB64)) };
     const primaryKey = pendingMutationPrimaryKey(key);
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(PENDING_MUTATIONS, 'readwrite');
+      const tx = this.connection.begin(db, PENDING_MUTATIONS, 'readwrite');
       const store = tx.objectStore(PENDING_MUTATIONS);
       const bySender = store.index(PENDING_BY_SENDER_TIER_AT);
       const out: PendingMutationWrite = { written: false, kept: false, evicted: 0 };
@@ -1706,9 +1716,9 @@ export class IndexedDbStorage implements IStorage {
     const tags = await Promise.all(
       unique.map((id) => pendingMessageTag(deviceKeyB64, conversationId, id))
     );
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction(PENDING_MUTATIONS, 'readonly');
+      const tx = this.connection.begin(db, PENDING_MUTATIONS, 'readonly');
       const store = tx.objectStore(PENDING_MUTATIONS);
       const found: any[] = [];
       for (const tag of tags) {
@@ -1726,10 +1736,10 @@ export class IndexedDbStorage implements IStorage {
     conversationId: string,
     deviceKeyB64: string
   ): Promise<PendingMutationRead> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const req = db
-        .transaction(PENDING_MUTATIONS, 'readonly')
+      const req = this.connection
+        .begin(db, PENDING_MUTATIONS, 'readonly')
         .objectStore(PENDING_MUTATIONS)
         .getAll(conversationMutationsRange(conversationId));
       req.onsuccess = () => resolve(req.result);
@@ -1751,7 +1761,7 @@ export class IndexedDbStorage implements IStorage {
     out: PendingMutationRead,
     removeDead: boolean
   ): Promise<PendingMutationRead> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const dead: any[] = [];
     for (const row of rows) {
       let sealed: Record<string, unknown>;
@@ -1771,7 +1781,7 @@ export class IndexedDbStorage implements IStorage {
     }
     if (dead.length > 0) {
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(PENDING_MUTATIONS, 'readwrite');
+        const tx = this.connection.begin(db, PENDING_MUTATIONS, 'readwrite');
         const store = tx.objectStore(PENDING_MUTATIONS);
         for (const row of dead) {
           const pk = pendingMutationPrimaryKey(row);
@@ -1806,9 +1816,9 @@ export class IndexedDbStorage implements IStorage {
         }),
       }))
     );
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(PENDING_MUTATIONS, 'readwrite');
+      const tx = this.connection.begin(db, PENDING_MUTATIONS, 'readwrite');
       const store = tx.objectStore(PENDING_MUTATIONS);
       for (const { rank, pk } of keys) {
         const held = store.get(pk);
@@ -1832,10 +1842,10 @@ export class IndexedDbStorage implements IStorage {
   ): Promise<PendingMutationReseal> {
     const report: PendingMutationReseal = { resealed: 0, alreadyNew: 0, unreadable: 0 };
     if (oldDeviceKeyB64 === newDeviceKeyB64) return report;
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const req = db
-        .transaction(PENDING_MUTATIONS, 'readonly')
+      const req = this.connection
+        .begin(db, PENDING_MUTATIONS, 'readonly')
         .objectStore(PENDING_MUTATIONS)
         .getAll();
       req.onsuccess = () => resolve(req.result);
@@ -1855,7 +1865,7 @@ export class IndexedDbStorage implements IStorage {
     }
     if (moves.length === 0) return report;
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(PENDING_MUTATIONS, 'readwrite');
+      const tx = this.connection.begin(db, PENDING_MUTATIONS, 'readwrite');
       const store = tx.objectStore(PENDING_MUTATIONS);
       for (const { old, next } of moves) {
         const oldKey = pendingMutationPrimaryKey(old);
@@ -1881,10 +1891,10 @@ export class IndexedDbStorage implements IStorage {
 
   /** See {@link IStorage.messageStoreIncarnation}. */
   async messageStoreIncarnation(): Promise<string | null> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const req = db
-        .transaction(STORE_META, 'readonly')
+      const req = this.connection
+        .begin(db, STORE_META, 'readonly')
         .objectStore(STORE_META)
         .get(MESSAGES_INCARNATION_KEY);
       req.onsuccess = () => resolve((req.result as { value?: string } | undefined)?.value ?? null);
@@ -1894,9 +1904,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Rows held for `conversationId`, counted on the index - nothing is read or decrypted. */
   async countMessages(conversationId: string): Promise<number> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('messages', 'readonly');
+      const tx = this.connection.begin(db, 'messages', 'readonly');
       const req = tx
         .objectStore('messages')
         .index('byConversation')
@@ -1908,10 +1918,10 @@ export class IndexedDbStorage implements IStorage {
 
   /** See {@link IStorage.getMessageConversationIds}: walks the conversation index, one key each. */
   async getMessageConversationIds(prefix: string): Promise<string[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
       const ids: string[] = [];
-      const tx = db.transaction('messages', 'readonly');
+      const tx = this.connection.begin(db, 'messages', 'readonly');
       const req = tx
         .objectStore('messages')
         .index('byConversation')
@@ -2008,13 +2018,13 @@ export class IndexedDbStorage implements IStorage {
   }
 
   /** Up to `limit` rows of `range` in {@link MESSAGES_BY_CONVERSATION_ORDER}, newest first. */
-  private readOrderRange(range: IDBKeyRange, limit: number): Promise<any[]> {
-    const db = this.ensureDb();
+  private async readOrderRange(range: IDBKeyRange, limit: number): Promise<any[]> {
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
       const rows: any[] = [];
       if (limit <= 0) return resolve(rows);
-      const req = db
-        .transaction('messages', 'readonly')
+      const req = this.connection
+        .begin(db, 'messages', 'readonly')
         .objectStore('messages')
         .index(MESSAGES_BY_CONVERSATION_ORDER)
         .openCursor(range, 'prev');
@@ -2030,11 +2040,11 @@ export class IndexedDbStorage implements IStorage {
   }
 
   /** Whether `conversationId` still holds a row keyed provisionally - one key read off the index. */
-  private hasProvisionalOrderKeys(conversationId: string): Promise<boolean> {
-    const db = this.ensureDb();
+  private async hasProvisionalOrderKeys(conversationId: string): Promise<boolean> {
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const req = db
-        .transaction('messages', 'readonly')
+      const req = this.connection
+        .begin(db, 'messages', 'readonly')
         .objectStore('messages')
         .index(MESSAGES_BY_CONVERSATION_PENDING)
         .getKey(conversationPendingRange(conversationId));
@@ -2064,13 +2074,15 @@ export class IndexedDbStorage implements IStorage {
     conversationId: string,
     deviceKeyB64: string
   ): Promise<OrderKeyDerivation> {
-    const db = this.ensureDb();
+    // The handle is asked for PER CHUNK: a derivation spans many transactions, and a connection the
+    // system closed between two of them is reopened rather than reused.
     return deriveOrderKeysInChunks(conversationId, deviceKeyB64, {
-      readChunk: (after, limit) =>
-        new Promise((resolve, reject) => {
+      readChunk: async (after, limit) => {
+        const db = await this.ensureDb();
+        return new Promise((resolve, reject) => {
           const rows: any[] = [];
-          const req = db
-            .transaction('messages', 'readonly')
+          const req = this.connection
+            .begin(db, 'messages', 'readonly')
             .objectStore('messages')
             .index(MESSAGES_BY_CONVERSATION_PENDING)
             .openCursor(conversationPendingRange(conversationId, after));
@@ -2091,11 +2103,13 @@ export class IndexedDbStorage implements IStorage {
             cursor.continue();
           };
           req.onerror = () => reject(req.error);
-        }),
-      writeChunk: (keyed) => {
+        });
+      },
+      writeChunk: async (keyed) => {
         invalidateHistoryStateKey(conversationId);
+        const db = await this.ensureDb();
         return new Promise<void>((resolve, reject) => {
-          const tx = db.transaction('messages', 'readwrite');
+          const tx = this.connection.begin(db, 'messages', 'readwrite');
           const store = tx.objectStore('messages');
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
@@ -2118,9 +2132,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Return all raw encrypted message rows for backup export (no decryption performed). */
   async getAllEncryptedRows(): Promise<EncryptedMessageRow[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('messages', 'readonly');
+      const tx = this.connection.begin(db, 'messages', 'readonly');
       const req = tx.objectStore('messages').getAll();
       req.onsuccess = () => resolve(req.result as EncryptedMessageRow[]);
       req.onerror = () => reject(req.error);
@@ -2129,9 +2143,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Non-destructive insert: write the conversation only if no row with this id already exists. */
   async mergeConversation(conv: ConversationMeta): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('conversations', 'readwrite');
+      const tx = this.connection.begin(db, 'conversations', 'readwrite');
       // `add` throws ConstraintError when the key already exists; `put` would overwrite.
       const req = tx.objectStore('conversations').add(conv);
       req.onsuccess = () => resolve();
@@ -2161,9 +2175,9 @@ export class IndexedDbStorage implements IStorage {
       );
       return;
     }
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('messages', 'readwrite');
+      const tx = this.connection.begin(db, 'messages', 'readwrite');
       // `add` skips on duplicate; `put` would overwrite newer local messages.
       // The row is ciphertext, so its order key is PROVISIONAL - its `timestamp`, flagged - and the
       // next page read of its conversation derives the real one (`$lib/db/orderKeyDerivation`).
@@ -2190,10 +2204,10 @@ export class IndexedDbStorage implements IStorage {
     appendLog(`[GC] deleteOldMessages maxAgeMs=${maxAgeMs}`);
     // Age-based, so it cannot name the conversations it touched: everything goes.
     invalidateAllHistoryStateKeys();
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const cutoff = Date.now() - maxAgeMs;
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['messages', PENDING_MUTATIONS], 'readwrite');
+      const tx = this.connection.begin(db, ['messages', PENDING_MUTATIONS], 'readwrite');
       const store = tx.objectStore('messages');
       // The mutations whose frame predates the cutoff wait for a message older still, which this
       // collection would take the moment it arrived: they go with it (see IStorage).
@@ -2255,7 +2269,7 @@ export class IndexedDbStorage implements IStorage {
     deviceKeyB64: string
   ): Promise<void> {
     invalidateHistoryStateKey(msg.conversationId);
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     // An attachment's bytes are committed to the blob store BEFORE this transaction opens (see
     // `writeOutboxWithBlob`): the pair below stays atomic, and a blob without its row is swept.
     await writeOutboxWithBlob(this.blobs, entry, async (blobKeyB64) => {
@@ -2263,7 +2277,7 @@ export class IndexedDbStorage implements IStorage {
         encryptData(toMessagePayload(msg), deviceKeyB64),
         encryptData(encodeOutboxSensitive(entry, blobKeyB64), deviceKeyB64),
       ]);
-      const tx = db.transaction(['messages', 'outbox'], 'readwrite');
+      const tx = this.connection.begin(db, ['messages', 'outbox'], 'readwrite');
       const done = idbCommitted(tx);
       putMessageRecord(tx.objectStore('messages'), {
         id: msg.id,
@@ -2287,7 +2301,7 @@ export class IndexedDbStorage implements IStorage {
     deviceKeyB64: string
   ): Promise<void> {
     for (const s of sends) invalidateHistoryStateKey(s.message.conversationId);
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     await writeOutboxWithBlob(this.blobs, take, async (blobKeyB64) => {
       const [sealedTake, ...sealedSends] = await Promise.all([
         encryptData(encodeOutboxSensitive(take, blobKeyB64), deviceKeyB64),
@@ -2296,7 +2310,7 @@ export class IndexedDbStorage implements IStorage {
       const sealedMessages = await Promise.all(
         sends.map((s) => encryptData(toMessagePayload(s.message), deviceKeyB64))
       );
-      const tx = db.transaction(['messages', 'outbox'], 'readwrite');
+      const tx = this.connection.begin(db, ['messages', 'outbox'], 'readwrite');
       const done = idbCommitted(tx);
       const outbox = tx.objectStore('outbox');
       outbox.put({ ...outboxClearColumns(take), ...sealedTake });
@@ -2316,12 +2330,12 @@ export class IndexedDbStorage implements IStorage {
 
   /** Encrypt the sensitive payload and upsert a queued outbound message. */
   async saveOutboxEntry(entry: OutboxEntry, deviceKeyB64: string): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     // Blob FIRST, row SECOND: see `writeOutboxWithBlob`.
     await writeOutboxWithBlob(this.blobs, entry, async (blobKeyB64) => {
       const encrypted = await encryptData(encodeOutboxSensitive(entry, blobKeyB64), deviceKeyB64);
       const row = { ...outboxClearColumns(entry), ...encrypted };
-      const tx = db.transaction('outbox', 'readwrite');
+      const tx = this.connection.begin(db, 'outbox', 'readwrite');
       const done = idbCommitted(tx);
       tx.objectStore('outbox').put(row);
       await done;
@@ -2330,9 +2344,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** The queue with `media` rows left undecrypted (clear columns only) - see {@link IStorage.getOutboxQueue}. */
   async getOutboxQueue(deviceKeyB64: string): Promise<OutboxEntry[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction('outbox', 'readonly');
+      const tx = this.connection.begin(db, 'outbox', 'readonly');
       const req = tx.objectStore('outbox').getAll();
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -2349,9 +2363,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** See {@link IStorage.getReelTakeRecords}: the records the queue read leaves out. */
   async getReelTakeRecords(deviceKeyB64: string): Promise<OutboxEntry[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction('outbox', 'readonly');
+      const tx = this.connection.begin(db, 'outbox', 'readonly');
       const req = tx.objectStore('outbox').getAll();
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -2369,9 +2383,9 @@ export class IndexedDbStorage implements IStorage {
     deviceKeyB64: string,
     opts?: { withFile?: boolean }
   ): Promise<OutboxEntry | null> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const row: any = await new Promise((resolve, reject) => {
-      const tx = db.transaction('outbox', 'readonly');
+      const tx = this.connection.begin(db, 'outbox', 'readonly');
       const req = tx.objectStore('outbox').get(id);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -2389,7 +2403,10 @@ export class IndexedDbStorage implements IStorage {
       entry,
       () =>
         new Promise<boolean>((resolve, reject) => {
-          const req = db.transaction('outbox', 'readonly').objectStore('outbox').getKey(id);
+          const req = this.connection
+            .begin(db, 'outbox', 'readonly')
+            .objectStore('outbox')
+            .getKey(id);
           req.onsuccess = () => resolve(req.result !== undefined);
           req.onerror = () => reject(req.error);
         })
@@ -2401,9 +2418,9 @@ export class IndexedDbStorage implements IStorage {
     conversationId: string,
     deviceKeyB64: string
   ): Promise<OutboxEntry[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction('outbox', 'readonly');
+      const tx = this.connection.begin(db, 'outbox', 'readonly');
       const req = tx
         .objectStore('outbox')
         .index('byConversation')
@@ -2420,7 +2437,7 @@ export class IndexedDbStorage implements IStorage {
     patch: Partial<OutboxEntry>,
     deviceKeyB64: string
   ): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     if (isOutboxClearPatch(patch)) {
       // Scheduling columns are clear: rewrite the row as it is, ciphertext untouched, instead of
       // decrypting and re-encrypting a payload that may hold a whole file (see the sqlite twin).
@@ -2428,7 +2445,7 @@ export class IndexedDbStorage implements IStorage {
       // transaction and a put in another could resurrect a row `cancelPending` deleted in between
       // (the flusher would then send a deleted message) or overwrite a fresh `saveOutboxEntry`.
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction('outbox', 'readwrite');
+        const tx = this.connection.begin(db, 'outbox', 'readwrite');
         const store = tx.objectStore('outbox');
         const req = store.get(id);
         req.onsuccess = () => {
@@ -2446,7 +2463,7 @@ export class IndexedDbStorage implements IStorage {
       return;
     }
     const existing: any = await new Promise((resolve, reject) => {
-      const tx = db.transaction('outbox', 'readonly');
+      const tx = this.connection.begin(db, 'outbox', 'readonly');
       const req = tx.objectStore('outbox').get(id);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -2469,7 +2486,7 @@ export class IndexedDbStorage implements IStorage {
     await writeOutboxWithBlob(this.blobs, merged, async (blobKeyB64) => {
       const encrypted = await encryptData(encodeOutboxSensitive(merged, blobKeyB64), deviceKeyB64);
       const row = { ...outboxClearColumns(merged), ...encrypted };
-      const tx = db.transaction('outbox', 'readwrite');
+      const tx = this.connection.begin(db, 'outbox', 'readwrite');
       const done = idbCommitted(tx);
       const store = tx.objectStore('outbox');
       const req = store.getKey(id);
@@ -2493,8 +2510,8 @@ export class IndexedDbStorage implements IStorage {
    * goes first: a kill between the two leaves a blob with no row, which the boot sweep removes.
    */
   async deleteOutboxEntry(id: string): Promise<void> {
-    const db = this.ensureDb();
-    const tx = db.transaction('outbox', 'readwrite');
+    const db = await this.ensureDb();
+    const tx = this.connection.begin(db, 'outbox', 'readwrite');
     const done = idbCommitted(tx);
     const store = tx.objectStore('outbox');
     let kind: string | undefined;
@@ -2517,11 +2534,14 @@ export class IndexedDbStorage implements IStorage {
 
   /** See {@link IStorage.sweepOutboxBlobs}. */
   async sweepOutboxBlobs(): Promise<number> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const removed = await this.blobs.sweep(
       () =>
         new Promise<IDBValidKey[]>((resolve, reject) => {
-          const req = db.transaction('outbox', 'readonly').objectStore('outbox').getAllKeys();
+          const req = this.connection
+            .begin(db, 'outbox', 'readonly')
+            .objectStore('outbox')
+            .getAllKeys();
           req.onsuccess = () => resolve(req.result);
           req.onerror = () => reject(req.error);
         }) as Promise<string[]>
@@ -2533,9 +2553,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Record that this device owes the server an exit for `entry.groupId`. */
   async savePendingGroupExit(entry: PendingGroupExit): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('pendingGroupExits', 'readwrite');
+      const tx = this.connection.begin(db, 'pendingGroupExits', 'readwrite');
       tx.objectStore('pendingGroupExits').put(entry);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -2544,9 +2564,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Every exit still owed, oldest first. */
   async getPendingGroupExits(): Promise<PendingGroupExit[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('pendingGroupExits', 'readonly');
+      const tx = this.connection.begin(db, 'pendingGroupExits', 'readonly');
       const req = tx.objectStore('pendingGroupExits').getAll();
       req.onsuccess = () =>
         // Narrowed as SQLite narrows it (`isPendingGroupExitKind`): an unknown verb is kept, unrun.
@@ -2561,9 +2581,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Forget the exit owed for `groupId`. A groupId that names nothing is not an error. */
   async deletePendingGroupExit(groupId: string): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('pendingGroupExits', 'readwrite');
+      const tx = this.connection.begin(db, 'pendingGroupExits', 'readwrite');
       tx.objectStore('pendingGroupExits').delete(groupId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -2574,9 +2594,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Record that `entry.groupId` is the key-distribution group of `entry`'s scope. */
   async saveDistributionGroup(entry: StoredDistributionGroup): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('distributionGroups', 'readwrite');
+      const tx = this.connection.begin(db, 'distributionGroups', 'readwrite');
       tx.objectStore('distributionGroups').put(entry);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -2585,9 +2605,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Every key-distribution group recorded. */
   async getDistributionGroups(): Promise<StoredDistributionGroup[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('distributionGroups', 'readonly');
+      const tx = this.connection.begin(db, 'distributionGroups', 'readonly');
       const req = tx.objectStore('distributionGroups').getAll();
       req.onsuccess = () => resolve(req.result as StoredDistributionGroup[]);
       req.onerror = () => reject(req.error);
@@ -2596,9 +2616,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Forget `groupId`'s row. A groupId that names nothing is not an error. */
   async deleteDistributionGroup(groupId: string): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('distributionGroups', 'readwrite');
+      const tx = this.connection.begin(db, 'distributionGroups', 'readwrite');
       tx.objectStore('distributionGroups').delete(groupId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -2636,7 +2656,7 @@ export class IndexedDbStorage implements IStorage {
     onlyWhile?: () => boolean,
     sentCountWas?: number
   ): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const encrypted = await encryptData(encodeGraineSensitive(session), deviceKeyB64);
     const row = { ...graineClearColumns(session), ...encrypted };
     // Read in the task that creates the transaction: a transaction created later (another tab's
@@ -2645,7 +2665,7 @@ export class IndexedDbStorage implements IStorage {
       throw new StoreWriteRefusedError(`the Graine session ${session.sessionId}`);
     }
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('graine', 'readwrite');
+      const tx = this.connection.begin(db, 'graine', 'readwrite');
       const store = tx.objectStore('graine');
       let refused: StoreWriteRefusedError | null = null;
       tx.oncomplete = () => resolve();
@@ -2677,9 +2697,9 @@ export class IndexedDbStorage implements IStorage {
   }
 
   async getGraineSessions(channelId: string, deviceKeyB64: string): Promise<StoredGraineSession[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction('graine', 'readonly');
+      const tx = this.connection.begin(db, 'graine', 'readonly');
       const req = tx.objectStore('graine').index('byChannel').getAll(channelId);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -2691,9 +2711,9 @@ export class IndexedDbStorage implements IStorage {
     sessionId: string,
     deviceKeyB64: string
   ): Promise<StoredGraineSession | null> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const row: any = await new Promise((resolve, reject) => {
-      const tx = db.transaction('graine', 'readonly');
+      const tx = this.connection.begin(db, 'graine', 'readonly');
       const req = tx.objectStore('graine').get(sessionId);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -2707,9 +2727,9 @@ export class IndexedDbStorage implements IStorage {
     workspaceId: string,
     deviceKeyB64: string
   ): Promise<StoredGraineSession[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction('graine', 'readonly');
+      const tx = this.connection.begin(db, 'graine', 'readonly');
       const req = tx.objectStore('graine').index('byWorkspace').getAll(workspaceId);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -2719,9 +2739,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** A community's session rows, decryptable or not. See {@link IStorage.countGraineSessionsForWorkspace}. */
   async countGraineSessionsForWorkspace(workspaceId: string): Promise<number> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('graine', 'readonly');
+      const tx = this.connection.begin(db, 'graine', 'readonly');
       const req = tx.objectStore('graine').index('byWorkspace').count(workspaceId);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -2729,10 +2749,10 @@ export class IndexedDbStorage implements IStorage {
   }
 
   async deleteGraineSessionsForWorkspace(workspaceId: string): Promise<number> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
       let deleted = 0;
-      const tx = db.transaction('graine', 'readwrite');
+      const tx = this.connection.begin(db, 'graine', 'readwrite');
       const store = tx.objectStore('graine');
       const req = store.index('byWorkspace').openCursor(IDBKeyRange.only(workspaceId));
       req.onsuccess = () => {
@@ -2749,10 +2769,10 @@ export class IndexedDbStorage implements IStorage {
 
   async deleteGraineSessions(sessionIds: readonly string[]): Promise<number> {
     if (sessionIds.length === 0) return 0;
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
       let deleted = 0;
-      const tx = db.transaction('graine', 'readwrite');
+      const tx = this.connection.begin(db, 'graine', 'readwrite');
       const store = tx.objectStore('graine');
       for (const sessionId of sessionIds) {
         // Read before delete only to COUNT: `delete` succeeds on an absent key, so without this
@@ -2770,9 +2790,9 @@ export class IndexedDbStorage implements IStorage {
   }
 
   async getAllEncryptedGraineRows(): Promise<EncryptedGraineRow[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const tx = db.transaction('graine', 'readonly');
+      const tx = this.connection.begin(db, 'graine', 'readonly');
       const req = tx.objectStore('graine').getAll();
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -2783,9 +2803,9 @@ export class IndexedDbStorage implements IStorage {
   }
 
   async importEncryptedGraineRow(row: EncryptedGraineRow): Promise<void> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('graine', 'readwrite');
+      const tx = this.connection.begin(db, 'graine', 'readwrite');
       const store = tx.objectStore('graine');
       const existing = store.get(row.sessionId);
       existing.onsuccess = () => {
@@ -2801,9 +2821,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** See {@link IStorage.getSealedPayloads}. The object store names ARE the {@link SealedStore} names. */
   async getSealedPayloads(store: SealedStore): Promise<SealedPayload[]> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const rows: any[] = await new Promise((resolve, reject) => {
-      const req = db.transaction(store, 'readonly').objectStore(store).getAll();
+      const req = this.connection.begin(db, store, 'readonly').objectStore(store).getAll();
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
@@ -2827,10 +2847,10 @@ export class IndexedDbStorage implements IStorage {
     if (swaps.length === 0) return 0;
     // A message write must drop the reconciliation's cached state key (see IStorage).
     if (store === 'messages') invalidateAllHistoryStateKeys();
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     let swapped = 0;
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(store, 'readwrite');
+      const tx = this.connection.begin(db, store, 'readwrite');
       const os = tx.objectStore(store);
       for (const swap of swaps) {
         const req = os.get(store === 'messages' ? [swap.conversationId ?? '', swap.id] : swap.id);
@@ -2859,8 +2879,8 @@ export class IndexedDbStorage implements IStorage {
   /** Seal and replace one stored feed page. See {@link IStorage.saveFeedPage}. */
   async saveFeedPage(key: string, payload: unknown, deviceKeyB64: string): Promise<void> {
     const encrypted = await encryptData(payload, deviceKeyB64);
-    const db = this.ensureDb();
-    const tx = db.transaction('feedPages', 'readwrite');
+    const db = await this.ensureDb();
+    const tx = this.connection.begin(db, 'feedPages', 'readwrite');
     const done = idbCommitted(tx);
     tx.objectStore('feedPages').put({ key, ...encrypted });
     await done;
@@ -2868,9 +2888,12 @@ export class IndexedDbStorage implements IStorage {
 
   /** One stored feed page, opened, or `null`. See {@link IStorage.getFeedPage}. */
   async getFeedPage(key: string, deviceKeyB64: string): Promise<unknown> {
-    const db = this.ensureDb();
+    const db = await this.ensureDb();
     const row: any = await new Promise((resolve, reject) => {
-      const req = db.transaction('feedPages', 'readonly').objectStore('feedPages').get(key);
+      const req = this.connection
+        .begin(db, 'feedPages', 'readonly')
+        .objectStore('feedPages')
+        .get(key);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
@@ -2884,8 +2907,8 @@ export class IndexedDbStorage implements IStorage {
 
   /** Delete every stored feed page. See {@link IStorage.deleteFeedPages}. */
   async deleteFeedPages(keyPrefix?: string): Promise<number> {
-    const db = this.ensureDb();
-    const tx = db.transaction('feedPages', 'readwrite');
+    const db = await this.ensureDb();
+    const tx = this.connection.begin(db, 'feedPages', 'readwrite');
     const done = idbCommitted(tx);
     const store = tx.objectStore('feedPages');
     const range =
@@ -2903,8 +2926,8 @@ export class IndexedDbStorage implements IStorage {
 
   /** Delete one stored feed page. See {@link IStorage.deleteFeedPage}. */
   async deleteFeedPage(key: string): Promise<number> {
-    const db = this.ensureDb();
-    const tx = db.transaction('feedPages', 'readwrite');
+    const db = await this.ensureDb();
+    const tx = this.connection.begin(db, 'feedPages', 'readwrite');
     const done = idbCommitted(tx);
     const store = tx.objectStore('feedPages');
     const counted = new Promise<number>((resolve, reject) => {
@@ -2926,8 +2949,9 @@ export class IndexedDbStorage implements IStorage {
    */
   async clear(): Promise<void> {
     invalidateAllHistoryStateKeys();
-    const db = this.ensureDb();
-    const tx = db.transaction(
+    const db = await this.ensureDb();
+    const tx = this.connection.begin(
+      db,
       [
         'conversations',
         'messages',

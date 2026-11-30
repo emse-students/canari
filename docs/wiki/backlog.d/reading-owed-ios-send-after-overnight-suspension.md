@@ -1,0 +1,14 @@
+## Reading owed - a text and an image sent on the iPhone after a night in the background (2026-11-30)
+
+target: 1.8.4
+
+**Built and tested, never run on a device** ([offline-and-weak-network](../frontend/offline-and-weak-network.md#1310-a-connection-the-system-closed-is-reopened-2026-11-30)). A 1.8.3 iPhone log showed iOS closing the WebView's IndexedDB connections after about 8 h in the background; every text then stayed "En attente" (the send ratchet's count could not commit) and every image was handed back to the composer, until a cold start. Every IndexedDB store now opens through `IdbConnection`, which drops a closed connection and reopens it once; vitest proves it on `fake-indexeddb`, which is not WebKit.
+
+**What to read, on the iPhone 12** (a build carrying the fix, the app signed in on a test account):
+
+1. Leave the app in the BACKGROUND overnight (not terminated: swiped away is a cold start and proves nothing).
+2. In the morning, bring it to the front and send a text in a DM: it leaves at once, the bubble passes "En attente" to sent, the peer receives it.
+3. Send an image in the same conversation: it is queued and delivered, never handed back to the composer with "Echec de l'envoi du media".
+4. Export the app log: a `[idbConnection.closedBySystem]` or `[idbConnection.reopen]` line names the database reopened; no `InvalidStateError` line follows it.
+
+**What closes it**: items 2 and 3 pass. Item 4 says which of the two signals the system gave; neither appearing means the night did not close the connection, and the reading is taken again.

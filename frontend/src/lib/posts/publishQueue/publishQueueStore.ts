@@ -23,6 +23,7 @@ import type { CreatePostPayload, PostFeed, PostMediaRef } from '$lib/posts/api';
 import type { OutboxResumableUpload } from '$lib/db/types';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
 import { idbCommitted, idbRequest } from '$lib/db/outboxBlob';
+import { IdbConnection } from '$lib/db/idbConnection';
 import { appendLog } from '$lib/utils/sessionLog';
 
 const DB_PREFIX = 'CanariDBPublish_';
@@ -201,35 +202,35 @@ const fileKey = (postId: string, index: number) => `${postId}/${index}`;
 
 /** The queue's durable store for one account. */
 export class PublishQueueStore {
-  private db: Promise<IDBDatabase> | null = null;
+  /** The connection to the account's queue database, reopened when the system closes it. */
+  private readonly connection: IdbConnection;
 
-  constructor(readonly userId: string) {}
-
-  private open(): Promise<IDBDatabase> {
-    this.db ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open(publishQueueDbName(this.userId), DB_VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
+  constructor(readonly userId: string) {
+    this.connection = new IdbConnection({
+      name: publishQueueDbName(userId),
+      version: DB_VERSION,
+      upgrade: (db) => {
         if (!db.objectStoreNames.contains(POSTS)) db.createObjectStore(POSTS, { keyPath: 'id' });
         if (!db.objectStoreNames.contains(FILES)) db.createObjectStore(FILES);
-      };
-      req.onsuccess = () => {
-        const db = req.result;
-        // A `deleteDatabase` (the device wipe) asks every connection to go: this one does, so the
-        // delete completes instead of blocking on it.
-        db.onversionchange = () => {
-          appendLog('[PUBLISH-QUEUE] store closed: the database is being deleted');
-          db.close();
-          this.db = null;
-        };
-        resolve(db);
-      };
-      req.onerror = () => {
-        this.db = null;
-        reject(req.error);
-      };
+      },
+      // A `deleteDatabase` (the device wipe) asks every connection to go: this one does, so the
+      // delete completes instead of blocking on it - and ENDS, so no later call of this store
+      // re-creates the wiped database. The next account's queue is a new store
+      // (`startPublishQueue`), which opens afresh.
+      onVersionChange: (event) => {
+        if (event.newVersion !== null) return 'close';
+        appendLog('[PUBLISH-QUEUE] store closed: the database is being deleted');
+        return 'end';
+      },
     });
-    return this.db;
+  }
+
+  /** A transaction on the queue's database (see {@link IdbConnection.transaction}). */
+  private transaction(
+    stores: string | string[],
+    mode: IDBTransactionMode
+  ): Promise<IDBTransaction> {
+    return this.connection.transaction(stores, mode);
   }
 
   /**
@@ -239,8 +240,7 @@ export class PublishQueueStore {
    */
   async enqueue(post: QueuedPost, files: File[]): Promise<void> {
     const buffers = await Promise.all(files.map((f) => f.arrayBuffer()));
-    const db = await this.open();
-    const tx = db.transaction([POSTS, FILES], 'readwrite');
+    const tx = await this.transaction([POSTS, FILES], 'readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(POSTS).put(post);
     files.forEach((f, i) => {
@@ -252,17 +252,15 @@ export class PublishQueueStore {
 
   /** Every queued post, oldest first. */
   async list(): Promise<QueuedPost[]> {
-    const db = await this.open();
-    const all = (await idbRequest(
-      db.transaction(POSTS, 'readonly').objectStore(POSTS).getAll()
-    )) as QueuedPost[];
+    const tx = await this.transaction(POSTS, 'readonly');
+    const all = (await idbRequest(tx.objectStore(POSTS).getAll())) as QueuedPost[];
     return all.sort((a, b) => a.queuedAt - b.queuedAt || a.id.localeCompare(b.id));
   }
 
   /** One queued post, or `null` once it is gone (published or deleted). */
   async get(postId: string): Promise<QueuedPost | null> {
-    const db = await this.open();
-    const row = await idbRequest(db.transaction(POSTS, 'readonly').objectStore(POSTS).get(postId));
+    const tx = await this.transaction(POSTS, 'readonly');
+    const row = await idbRequest(tx.objectStore(POSTS).get(postId));
     return (row as QueuedPost | undefined) ?? null;
   }
 
@@ -272,10 +270,10 @@ export class PublishQueueStore {
    * @throws QueuedFileMissingError when the record is there and its bytes are not.
    */
   async readFile(postId: string, index: number): Promise<QueuedFile> {
-    const db = await this.open();
-    const file = (await idbRequest(
-      db.transaction(FILES, 'readonly').objectStore(FILES).get(fileKey(postId, index))
-    )) as QueuedFile | undefined;
+    const tx = await this.transaction(FILES, 'readonly');
+    const file = (await idbRequest(tx.objectStore(FILES).get(fileKey(postId, index)))) as
+      | QueuedFile
+      | undefined;
     if (!file) throw new QueuedFileMissingError(postId, index);
     return file;
   }
@@ -289,8 +287,7 @@ export class PublishQueueStore {
    * @returns `false` when the post is no longer queued and nothing was written.
    */
   async update(post: QueuedPost, bytes?: { index: number; file: QueuedFile }): Promise<boolean> {
-    const db = await this.open();
-    const tx = db.transaction([POSTS, FILES], 'readwrite');
+    const tx = await this.transaction([POSTS, FILES], 'readwrite');
     const done = idbCommitted(tx);
     const posts = tx.objectStore(POSTS);
     let written = false;
@@ -311,8 +308,7 @@ export class PublishQueueStore {
    * @returns the record as written, or `null` when the post is no longer queued.
    */
   async mark(postId: string, marks: MemberMarks): Promise<QueuedPost | null> {
-    const db = await this.open();
-    const tx = db.transaction(POSTS, 'readwrite');
+    const tx = await this.transaction(POSTS, 'readwrite');
     const done = idbCommitted(tx);
     const posts = tx.objectStore(POSTS);
     let written: QueuedPost | null = null;
@@ -328,8 +324,7 @@ export class PublishQueueStore {
 
   /** Removes a post and every byte it named (published, or deleted by the member). */
   async remove(postId: string): Promise<void> {
-    const db = await this.open();
-    const tx = db.transaction([POSTS, FILES], 'readwrite');
+    const tx = await this.transaction([POSTS, FILES], 'readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(POSTS).delete(postId);
     tx.objectStore(FILES).delete(IDBKeyRange.bound(`${postId}/`, `${postId}/￿`));
@@ -338,8 +333,6 @@ export class PublishQueueStore {
 
   /** Closes the connection (sign-out); the next call opens it again. */
   async close(): Promise<void> {
-    const db = this.db;
-    this.db = null;
-    if (db) (await db.catch(() => null))?.close();
+    await this.connection.close();
   }
 }
