@@ -49,6 +49,13 @@
  * `visibilitychange` nor `pagehide`. The report is ONE line naming the last line that reached
  * disk, which bounds when the session died.
  *
+ * A LOSS AT A RECORD SEAM IS REPORTED, NOT INFERRED. Every line gets a sequence number (per session,
+ * from 1) when it is captured, and every record carries its session, its first and last number and
+ * its line count. {@link countSeamGaps} compares two consecutive records of ONE session (another
+ * tab's records interleave and are read apart) and the export header says how many lines are missing
+ * between them (`gapLines`). A failed write that is re-queued keeps its numbers, so it leaves no gap;
+ * a memory-bound drop does (those lines are also in `droppedLines`).
+ *
  * A BROWSER TAB TAGS ITS LINES (`[tab ab12]`, {@link tabLogTag}): tabs share this database, so a
  * leader's and a follower's lines interleave in one export and must say whose they are.
  *
@@ -96,13 +103,47 @@ const LEVEL_LETTER: Record<CapturedLevel, string> = { log: 'L', info: 'I', warn:
 interface Chunk {
   chars: number;
   text: string;
+  /** The writing session (one page load); absent from a record an older build stored. */
+  session?: string;
+  /** The sequence numbers of the first and last line, and how many lines the record holds. */
+  firstSeq?: number;
+  lastSeq?: number;
+  count?: number;
+}
+
+/**
+ * The lines missing between consecutive records of ONE session: for each record, its first number
+ * minus the previous record's last number minus one, when positive. A record without numbers (an
+ * older build's) and the first record of a session are never counted. Pure, so the seam rule is
+ * tested without a database.
+ */
+export function countSeamGaps(
+  chunks: ReadonlyArray<Pick<Chunk, 'session' | 'firstSeq' | 'lastSeq'>>
+): number {
+  const lastBySession = new Map<string, number>();
+  let missing = 0;
+  for (const { session, firstSeq, lastSeq } of chunks) {
+    if (session === undefined || firstSeq === undefined || lastSeq === undefined) continue;
+    const previousLast = lastBySession.get(session);
+    if (previousLast !== undefined && firstSeq > previousLast + 1) {
+      missing += firstSeq - previousLast - 1;
+    }
+    lastBySession.set(session, lastSeq);
+  }
+  return missing;
 }
 
 /** Why nothing is being written, when nothing is. Shown in the export header. */
 export type PersistenceState = 'ok' | 'unavailable' | 'failed' | 'discarded';
 
 let pending: string[] = [];
+/** The sequence number of each pending line, parallel to {@link pending}. */
+let pendingSeqs: number[] = [];
 let pendingChars = 0;
+/** The last number handed to a line this session; a line's number is fixed when it is captured. */
+let lastSeq = 0;
+/** This page load's id: the key under which {@link countSeamGaps} reads its records as one run. */
+const SESSION = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 let droppedLines = 0;
 let redactedValues = 0;
 let persistence: PersistenceState = 'ok';
@@ -146,11 +187,13 @@ function stamp(now: Date): string {
 }
 
 /** Appends one finished line to the batch, keeping the batch inside its memory bound. */
-function push(line: string): void {
+function push(line: string, seq: number): void {
   pending.push(line);
+  pendingSeqs.push(seq);
   pendingChars += line.length + 1;
   while (pendingChars > MAX_PENDING_CHARS && pending.length > 1) {
     const oldest = pending.shift() ?? '';
+    pendingSeqs.shift();
     pendingChars -= oldest.length + 1;
     droppedLines++;
   }
@@ -198,7 +241,7 @@ export function captureConsoleLine(level: CapturedLevel, args: readonly unknown[
     const { line, redactions } = redactLogLine(renderArgs(args));
     redactedValues += redactions;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once, never stored
-    push(`${stamp(new Date())} ${LEVEL_LETTER[level]} ${tabLogTag()}${line}`);
+    push(`${stamp(new Date())} ${LEVEL_LETTER[level]} ${tabLogTag()}${line}`, ++lastSeq);
     if (level === 'error') requestEventFlush();
   } catch {
     droppedLines++;
@@ -226,6 +269,7 @@ const logDb = new IdbConnection({
     if (event.newVersion !== null) return 'close';
     persistence = 'discarded';
     pending = [];
+    pendingSeqs = [];
     pendingChars = 0;
     return 'end';
   },
@@ -283,13 +327,22 @@ export function flushAppLog(): Promise<void> {
     eventFlushQueued = false;
     if (persistence !== 'ok' || pending.length === 0) return;
     const lines = pending;
+    const seqs = pendingSeqs;
     const chars = pendingChars;
     const offScreenAtStart = offScreen;
     pending = [];
+    pendingSeqs = [];
     pendingChars = 0;
     try {
       const tx = await logDb.transaction(STORE, 'readwrite');
-      await writeChunk(tx, { chars, text: lines.join('\n') });
+      await writeChunk(tx, {
+        chars,
+        text: lines.join('\n'),
+        session: SESSION,
+        firstSeq: seqs[0],
+        lastSeq: seqs[seqs.length - 1],
+        count: lines.length,
+      });
     } catch (error) {
       // The wipe closed the connection under this write: the lines were asked to go, so they go,
       // and the state stays `discarded` rather than reading as a storage failure.
@@ -300,7 +353,9 @@ export function flushAppLog(): Promise<void> {
       dropConnection();
       // The lines go back in front of whatever arrived meanwhile, under the same memory bound.
       const arrived = pending;
+      const arrivedSeqs = pendingSeqs;
       pending = [];
+      pendingSeqs = [];
       pendingChars = 0;
       if (offScreenAtStart || offScreen) {
         // Cut short by the suspension (module doc). WebKit delivers that abort on RESUME, so the
@@ -308,7 +363,7 @@ export function flushAppLog(): Promise<void> {
         // background. Held only while still off screen; otherwise written again at once.
         const stillOff = offScreen;
         holdingForScreen = stillOff;
-        for (const line of [...lines, ...arrived]) push(line);
+        requeue(lines, seqs, arrived, arrivedSeqs);
         console.info(
           `[APPLOG] a write was cut short as the app left the screen (${reason}) - ${lines.length} lines kept, ${stillOff ? 'for the return' : 'written again now'}`
         );
@@ -318,7 +373,7 @@ export function flushAppLog(): Promise<void> {
       // Stop FIRST, so re-queuing below cannot ask for another flush.
       persistence = typeof indexedDB === 'undefined' ? 'unavailable' : 'failed';
       persistenceError = reason;
-      for (const line of [...lines, ...arrived]) push(line);
+      requeue(lines, seqs, arrived, arrivedSeqs);
       // Once, outside any capture (this runs after an await), so it enters the log like any line.
       console.error(
         `[APPLOG] the in-app log is no longer written to disk (${persistence}): ${persistenceError}`
@@ -328,11 +383,25 @@ export function flushAppLog(): Promise<void> {
   return flushChain;
 }
 
+/** Puts a failed write's lines back in front of the ones that arrived meanwhile, numbers kept. */
+function requeue(
+  lines: readonly string[],
+  seqs: readonly number[],
+  arrived: readonly string[],
+  arrivedSeqs: readonly number[]
+): void {
+  const all = [...lines, ...arrived];
+  const allSeqs = [...seqs, ...arrivedSeqs];
+  for (let i = 0; i < all.length; i++) push(all[i], allSeqs[i]);
+}
+
 /** Everything in the log, oldest first, and what is known about its gaps. */
 export interface AppLogSnapshot {
   text: string;
   lines: number;
   droppedLines: number;
+  /** Lines missing between two consecutive stored records of one session ({@link countSeamGaps}). */
+  gapLines: number;
   redactedValues: number;
   persistence: PersistenceState;
   persistenceError: string;
@@ -375,13 +444,18 @@ async function readChunks(): Promise<Chunk[]> {
 export async function readAppLog(): Promise<AppLogSnapshot> {
   await flushAppLog();
   const parts: string[] = [];
+  let gapLines = 0;
   // A ring that stopped being WRITTEN still holds what was written before: an export after a failed
   // write carried only the memory tail (19 KB) while 191 KB sat on disk (iPhone, 1.2.9-alpha.3).
   if (persistence === 'ok') {
-    for (const chunk of await readChunks()) parts.push(chunk.text);
+    const chunks = await readChunks();
+    gapLines = countSeamGaps(chunks);
+    for (const chunk of chunks) parts.push(chunk.text);
   } else if (persistence === 'failed') {
     try {
-      for (const chunk of await readChunks()) parts.push(chunk.text);
+      const chunks = await readChunks();
+      gapLines = countSeamGaps(chunks);
+      for (const chunk of chunks) parts.push(chunk.text);
     } catch (error) {
       // The storage that refused the write refuses the read too: the memory tail is all there is.
       // Printed after the awaits above, so outside any capture.
@@ -411,10 +485,15 @@ export async function readAppLog(): Promise<AppLogSnapshot> {
       `[APPLOG] ${reRedacted} values redacted at read, in ${linesChanged} lines an older build stored`
     );
   }
+  if (gapLines > 0) {
+    // After the awaits above, so outside any capture: a seam that lost lines accuses itself.
+    console.warn(`[APPLOG] ${gapLines} lines are missing between stored records of one session`);
+  }
   return {
     text,
     lines: text === '' ? 0 : text.split('\n').length,
     droppedLines,
+    gapLines,
     redactedValues: redactedValues + reRedacted,
     persistence,
     persistenceError,
@@ -429,6 +508,7 @@ export async function readAppLog(): Promise<AppLogSnapshot> {
 export function discardAppLog(): void {
   persistence = 'discarded';
   pending = [];
+  pendingSeqs = [];
   pendingChars = 0;
   dropConnection();
 }

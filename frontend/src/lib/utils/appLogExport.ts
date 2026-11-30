@@ -44,7 +44,7 @@ export function formatAppLogExport(
     '# Canari in-app log',
     `# version ${meta.version} - ${meta.platform}`,
     `# exported ${meta.exportedAt.toISOString()} - local times below are UTC${utcOffset(meta.exportedAt)}`,
-    `# ${snapshot.lines} lines - ${snapshot.redactedValues} values redacted - ${snapshot.droppedLines} lines dropped`,
+    `# ${snapshot.lines} lines - ${snapshot.redactedValues} values redacted - ${snapshot.droppedLines} lines dropped - ${snapshot.gapLines} lines missing at a record seam`,
     `# stored: ${snapshot.persistence}${snapshot.persistenceError ? ` (${snapshot.persistenceError})` : ''}`,
     '# levels: L log, I info, W warn, E error. Debug lines and workers are not recorded.',
     '',

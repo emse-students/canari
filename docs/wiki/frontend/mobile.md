@@ -651,6 +651,27 @@ removing the read-side call fails it; a line this build stored, capped or not, n
 writer's amplification test pins at zero, and it would buy nothing: the read-side pass already
 covers every line, and it also covers whatever a FUTURE rule change finds in lines stored today.
 
+### A line lost at a record seam is counted, not inferred (1.8.4)
+
+**The question.** In the iPhone ring pulled on 2026-11-26 the line naming a sweep's cause was absent
+while the pass's own line was present, with a record seam at that exact spot. The audit of
+`appLog.ts` found no defect (a batch is one record, a failed write re-queues its lines in front of the
+ones that arrived, the only silent drops are the memory bound and the capture re-entrancy guard, both
+counted in the header) - but nothing PROVED it, and a pulled ring did not carry the counters.
+
+**The proof, in the ring.** Every line gets a sequence number when it is captured (per session, from 1,
+kept through a re-queue); every record stores its `session`, `firstSeq`, `lastSeq` and `count`.
+`readAppLog` compares each record with the previous one of THE SAME session (two tabs interleave; an
+older build's record has no numbers and is skipped) and `countSeamGaps` sums what is missing between
+them. The export header says it: `# N lines - ... - D lines dropped - G lines missing at a record seam`,
+and a non-zero `G` is also one `[APPLOG]` warning at the read, naming the count. A memory-bound drop
+shows in BOTH `D` and `G` (its lines are missing from the record that follows); a seam that loses
+lines with `D` at 0 is a defect of the writer, and the next iPhone pull now says which it was.
+
+Tests (`appLog.test.ts`): the pure seam rule, a record removed from the middle reported with the lines
+it held, and a failed write whose lines are re-queued leaving no gap. Reading owed:
+[reading entry](../backlog.d/reading-owed-the-in-app-log-reports-a-lost-line-at-a-record-seam.md).
+
 ### The push service's lines in the in-app log (2026-11-04)
 
 **The log above is the WebView's console, and the Android push service is not in it.** The FCM

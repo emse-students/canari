@@ -21,6 +21,7 @@ const snapshot: AppLogSnapshot = {
   text: '2026-10-13 09:11:51.157 W [SELECT] 67fde7aa… dropped',
   lines: 1,
   droppedLines: 0,
+  gapLines: 0,
   redactedValues: 3,
   persistence: 'ok',
   persistenceError: '',
@@ -35,7 +36,9 @@ describe('formatAppLogExport', () => {
       exportedAt: new Date('2026-10-13T10:00:00Z'),
     });
     expect(text).toContain('# version 1.2.7 - android-app');
-    expect(text).toContain('# 1 lines - 3 values redacted - 0 lines dropped');
+    expect(text).toContain(
+      '# 1 lines - 3 values redacted - 0 lines dropped - 0 lines missing at a record seam'
+    );
     expect(text).toContain('# stored: ok\n');
     expect(text).toContain('Debug lines and workers are not recorded');
     expect(text.trimEnd().endsWith(snapshot.text)).toBe(true);

@@ -642,3 +642,74 @@ describe('a browser tab', () => {
     }
   });
 });
+
+describe('a loss at a record seam is reported, not inferred', () => {
+  /** Deletes the record under `key` straight from the database, as a lost write would. */
+  async function removeRecord(key: number): Promise<void> {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const r = indexedDB.open('CanariDBLog');
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction('chunks', 'readwrite');
+      tx.objectStore('chunks').delete(key);
+      tx.oncomplete = () => resolve();
+    });
+    db.close();
+  }
+
+  it('countSeamGaps counts a hole between two records of one session, and nothing else', () => {
+    const rec = (session: string | undefined, firstSeq?: number, lastSeq?: number) => ({
+      session,
+      firstSeq,
+      lastSeq,
+    });
+    expect(appLog.countSeamGaps([rec('a', 1, 3), rec('a', 4, 9)])).toBe(0);
+    expect(appLog.countSeamGaps([rec('a', 1, 3), rec('a', 5, 9)])).toBe(1);
+    // Another tab's record in between is another run; an older build's record has no numbers.
+    expect(
+      appLog.countSeamGaps([rec('a', 1, 3), rec('b', 1, 40), rec(undefined), rec('a', 4, 6)])
+    ).toBe(0);
+    // The first record of a session never counts, whatever its number.
+    expect(appLog.countSeamGaps([rec('a', 12, 15)])).toBe(0);
+  });
+
+  it('a record removed from the middle is reported with the lines it held', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const batch of ['one', 'two', 'three']) {
+      appLog.captureConsoleLine('log', [`[SEAM] ${batch} a`]);
+      appLog.captureConsoleLine('log', [`[SEAM] ${batch} b`]);
+      await appLog.flushAppLog();
+    }
+    expect((await appLog.readAppLog()).gapLines).toBe(0);
+
+    const stored = await records();
+    expect(stored).toHaveLength(3);
+    await removeRecord(2);
+    const snapshot = await appLog.readAppLog();
+    expect(snapshot.gapLines).toBe(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('2 lines are missing'));
+  });
+
+  it('a failed write whose lines are re-queued leaves no gap', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[SEAM] before']);
+    await appLog.flushAppLog();
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+      throw new DOMException('Transaction aborted', 'AbortError');
+    });
+    appLog.captureConsoleLine('log', ['[SEAM] cut short']);
+    screen.change(false);
+    await appLog.flushAppLog();
+    // A line that arrives while the kept ones wait goes behind them, numbers intact.
+    appLog.captureConsoleLine('log', ['[SEAM] meanwhile']);
+    screen.change(true);
+    await appLog.flushAppLog();
+
+    const snapshot = await appLog.readAppLog();
+    expect(snapshot.text).toMatch(/before[\s\S]*cut short[\s\S]*meanwhile/);
+    expect(snapshot.gapLines).toBe(0);
+  });
+});
