@@ -55,6 +55,10 @@
     onEditComment: (commentId: string, text: string) => Promise<void>;
     /** Called when the user deletes a comment (after the confirmation this section asks). */
     onDeleteComment: (commentId: string) => Promise<void>;
+    /** Called when the post's publisher hides a comment under it (`comment.canHide`). */
+    onHideComment?: (commentId: string) => Promise<void>;
+    /** Called when whoever may restore a hidden comment shows it again (`comment.canRestore`). */
+    onRestoreComment?: (commentId: string) => Promise<void>;
     /** Called when the user reports a comment. */
     onReport?: (commentId: string) => void;
     /** Bearer token forwarded to the comment media for decrypting comment media. */
@@ -115,6 +119,8 @@
     onLikeComment,
     onEditComment,
     onDeleteComment,
+    onHideComment,
+    onRestoreComment,
     onReport,
     onLoadOlder,
     hasMoreComments,
@@ -323,6 +329,8 @@
               onEditStart={dropReplyForEdit}
               onEdit={onEditComment}
               onDelete={onDeleteComment}
+              onHide={onHideComment}
+              onRestore={onRestoreComment}
               {onReport}
               {readOnly}
               {canLike}

@@ -17,6 +17,7 @@ import {
 import type { StoredComment as RemovableComment } from '../posts/comment-identity';
 import { idsOfRows, planCommentRemoval, rowsReleasedBy } from '../posts/comment-removal';
 import { forgetCommentNotices, writeComments } from '../posts/comment-write';
+import { hideAfterReports } from '../posts/comment-auto-hide';
 import { commentMediaIds } from '../posts/post-media-retention.service';
 import { applyMediaRetentionClass } from '../internal/media-retention-class';
 import { HttpService } from '@nestjs/axios';
@@ -64,7 +65,7 @@ export interface ModerationScope {
 }
 
 /** Number of distinct pending reports on the same content that triggers automatic hiding. */
-const AUTO_HIDE_THRESHOLD = 5;
+export const AUTO_HIDE_THRESHOLD = 5;
 
 export interface CreateReportData {
   reporterId: string;
@@ -247,7 +248,9 @@ export class ModerationService {
       // The writer is read from the stored comment, never taken from the client: an anonymous
       // comment is served WITHOUT its account, so the reporter cannot name it - and the mute that
       // follows a report needs it. It is held for moderators and never served to anyone else.
-      reportedUserId = await this.assertReportableComment(data.reporterId, data.contentId);
+      const reportable = await this.assertReportableComment(data.reporterId, data.contentId);
+      reportedUserId = reportable.writerId;
+      return this.fileCommentReport(data, reportedUserId, reportable.postId);
     }
     const saved = await this.insertReport(this.reportRepo, { ...data, reportedUserId });
 
@@ -272,6 +275,41 @@ export class ModerationService {
     }
 
     return saved;
+  }
+
+  /**
+   * Files a comment's report and, when it is the one that reaches `AUTO_HIDE_THRESHOLD` pending
+   * reports, hides the comment in the SAME transaction (owner, 2026-11-15, decision 17): the count and
+   * the mark are one commit, taken under the post's lock, so no reader sees five reports and a shown comment. The mark is written by
+   * `writeComments` under the post's lock, so it cannot lose or resurrect a concurrent reply, and
+   * `hideAfterReports` never overwrites a hide already there. Nothing is told to anyone: no one acted.
+   */
+  private async fileCommentReport(
+    data: CreateReportData,
+    reportedUserId: string | null,
+    postId: string
+  ): Promise<ContentReport> {
+    return this.reportRepo.manager.transaction(async (tx) => {
+      const repo = tx.getRepository(ContentReport);
+      // THE POST'S LOCK FIRST, then the report and the count: reports of one comment are serialised
+      // on it, so the report that makes the fifth always counts the four before it - two reports at
+      // four pending cannot each count four and leave the comment shown (lead's review of #4300).
+      await tx.query(`SELECT 1 FROM posts WHERE id = $1 FOR UPDATE`, [postId]);
+      const saved = await this.insertReport(repo, { ...data, reportedUserId });
+      const pendingCount = await repo.count({
+        where: { contentType: 'comment', contentId: data.contentId, status: 'pending' },
+      });
+      if (pendingCount >= AUTO_HIDE_THRESHOLD) {
+        const hid = await writeComments(tx, postId, (comments) => {
+          const next = hideAfterReports(comments, data.contentId, new Date().toISOString());
+          return { next, result: next !== undefined };
+        });
+        this.logger.log(
+          `[AUTOHIDE] comment ${sanitizeLog(data.contentId).slice(0, 12)} of post ${postId.slice(0, 8)}: ${pendingCount} pending reports, ${hid ? 'hidden' : 'already hidden or gone'}`
+        );
+      }
+      return saved;
+    });
   }
 
   /**
@@ -302,12 +340,12 @@ export class ModerationService {
    * the rule every comment read applies). Same 404 `CONTENT_NOT_FOUND` otherwise.
    *
    * @returns the real account that wrote it, or `null` when it has none (erased) - read in the same
-   *   scan, for the report's `reportedUserId`.
+   *   scan, for the report's `reportedUserId` - and the post it sits under, for the auto-hide.
    */
   private async assertReportableComment(
     reporterId: string,
     commentId: string
-  ): Promise<string | null> {
+  ): Promise<{ writerId: string | null; postId: string }> {
     const rows: (OpenablePost & { comment: StoredComment })[] = await this.reportRepo.manager.query(
       `SELECT ${OPENABLE_POST_COLUMNS}, elem AS comment
            FROM posts p, jsonb_array_elements(COALESCE(p.comments, '[]'::jsonb)) elem
@@ -321,7 +359,7 @@ export class ModerationService {
     if (!commentShownDespiteBlocks(row.comment, new Set(blockedIds))) {
       throw this.unreportable('comment', commentId, reporterId, 'a block with its writer');
     }
-    return row.comment.userId || null;
+    return { writerId: row.comment.userId || null, postId: row.id };
   }
 
   /**

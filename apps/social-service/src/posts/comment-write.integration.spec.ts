@@ -19,8 +19,10 @@ import { ContentReport } from '../moderation/entities/content-report.entity';
 import { ModerationService } from '../moderation/moderation.service';
 import { Post } from './entities/post.entity';
 import { PostInteractionsService } from './post-interactions.service';
-import type { StoredComment } from './comment-identity';
+import type { CommentViewer, StoredComment } from './comment-identity';
 import { ACTIVITY_DUMP_SQL, untilWaiting } from '../common/lock-wait.it-fixture';
+import { hiddenCommentTextWithheldSql } from './post-notifications.service';
+import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -31,6 +33,8 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
   let ds: DataSource;
   let interactions: PostInteractionsService;
   let moderation: ModerationService;
+  /** The standing `viewerFor` answers: the comment rights themselves are proven in `comment-identity.spec.ts`. */
+  let standing: Partial<CommentViewer> = {};
 
   const stored = async (postId: string) =>
     (await client.query(`SELECT comments FROM posts WHERE id = $1`, [postId])).rows[0]
@@ -120,7 +124,20 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       notifications as never,
       { notifyContent: jest.fn(() => Promise.resolve()) } as never,
       { release: jest.fn(() => Promise.resolve()) } as never,
-      { serve: jest.fn((rows: unknown[]) => Promise.resolve(rows)) } as never
+      {
+        serve: jest.fn((rows: unknown[]) => Promise.resolve(rows)),
+        viewerFor: jest.fn(() =>
+          Promise.resolve({
+            viewerId: 'author',
+            isGlobalAdmin: false,
+            isModerator: false,
+            managedAssociationIds: new Set<string>(),
+            moderatedAssociationIds: new Set<string>(),
+            moderatedInstitutionIds: new Set<string>(),
+            ...standing,
+          })
+        ),
+      } as never
     );
     // The trend's evaluation after a comment reads tables this schema does not build; it is proven
     // in `campus-trend.integration.spec.ts`.
@@ -183,6 +200,201 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
     const reply = outcomes[1] as { status?: number; comment?: unknown };
     expect(reply.comment !== undefined || reply.status === 404).toBe(true);
     expect(await stored(postId)).toEqual([]);
+  });
+
+  it('a hide racing a reply under the held lock: the mark and the reply both stay, in either order', async () => {
+    standing = { isPostPublisher: true };
+    for (const [n, order] of [
+      ['08', 'hide first'],
+      ['09', 'reply first'],
+    ] as const) {
+      const postId = `40000000-0000-4000-8000-0000000000${n}`;
+      await seed(postId, [{ id: 'c1', userId: 'u1', text: 'out of place', parentId: null }]);
+      const hide = () => interactions.hideComment(postId, 'c1', 'author');
+      const reply = () =>
+        interactions.addComment(postId, { userId: 'u4', text: 'a reply', parentId: 'c1' });
+      await raceUnderHeldLock<unknown>(
+        postId,
+        order === 'hide first' ? [hide, reply] : [reply, hide]
+      );
+      const after = await stored(postId);
+      expect(after).toHaveLength(2);
+      const c1 = after.find((c) => c.id === 'c1')!;
+      expect(c1.hidden).toEqual({ by: 'author', at: expect.any(String) });
+      // Never a delete: the words and the writer are still stored, to be restored.
+      expect(c1.text).toBe('out of place');
+      expect(c1.userId).toBe('u1');
+      expect(after.some((c) => c.parentId === 'c1')).toBe(true);
+    }
+  });
+
+  it('a restore clears the mark and keeps the rest; a repeat of either direction changes nothing', async () => {
+    standing = { isPostPublisher: true };
+    const postId = '40000000-0000-4000-8000-000000000010';
+    await seed(postId, [{ id: 'c1', userId: 'u1', text: 'words', likes: ['x'], parentId: null }]);
+    await interactions.hideComment(postId, 'c1', 'author');
+    const hiddenAt = (await stored(postId))[0].hidden;
+    await interactions.hideComment(postId, 'c1', 'author');
+    expect((await stored(postId))[0].hidden).toEqual(hiddenAt);
+    await interactions.restoreComment(postId, 'c1', 'author');
+    expect((await stored(postId))[0]).toEqual({
+      id: 'c1',
+      userId: 'u1',
+      text: 'words',
+      likes: ['x'],
+      parentId: null,
+    });
+    await interactions.restoreComment(postId, 'c1', 'author');
+  });
+
+  it('a reader who publishes nothing, and is no moderator, can neither hide nor restore; nothing is written', async () => {
+    standing = {};
+    const postId = '40000000-0000-4000-8000-000000000011';
+    await seed(postId, [
+      { id: 'c1', userId: 'u1', text: 'a', parentId: null },
+      { id: 'c2', userId: 'u1', text: 'b', parentId: null, hidden: { by: 'author', at: 'x' } },
+    ]);
+    await expect(interactions.hideComment(postId, 'c1', 'reader')).rejects.toMatchObject({
+      response: { code: 'COMMENT_HIDE_FORBIDDEN' },
+    });
+    await expect(interactions.restoreComment(postId, 'c2', 'reader')).rejects.toMatchObject({
+      response: { code: 'COMMENT_RESTORE_FORBIDDEN' },
+    });
+    takeLogged('warn', /^\[PERM\] comment hide refused user=reader /);
+    takeLogged('warn', /^\[PERM\] comment restore refused user=reader /);
+    const after = await stored(postId);
+    expect(after[0]).not.toHaveProperty('hidden');
+    expect(after[1].hidden).toEqual({ by: 'author', at: 'x' });
+  });
+
+  /** The private half of `createReport` that files a comment's report and applies the auto-hide. */
+  const fileCommentReport = (reporter: string, commentId: string, postId: string) =>
+    (
+      moderation as unknown as {
+        fileCommentReport(d: object, u: string | null, p: string): Promise<unknown>;
+      }
+    ).fileCommentReport(
+      { reporterId: reporter, contentType: 'comment', contentId: commentId, reason: 'spam' },
+      'u1',
+      postId
+    );
+
+  it('the fifth pending report hides the comment in the same transaction; fewer leave it, and a hide already there is kept', async () => {
+    const postId = '40000000-0000-4000-8000-000000000012';
+    await seed(postId, [
+      { id: 'cm', userId: 'u1', text: 'reported', parentId: null },
+      { id: 'other', userId: 'u1', text: 'untouched', parentId: null },
+    ]);
+    for (const r of ['r1', 'r2', 'r3', 'r4']) await fileCommentReport(r, 'cm', postId);
+    expect((await stored(postId))[0]).not.toHaveProperty('hidden');
+    await fileCommentReport('r5', 'cm', postId);
+    const after = await stored(postId);
+    expect(after[0].hidden).toEqual({ by: 'reports', at: expect.any(String) });
+    expect(after[0].text).toBe('reported');
+    // Another comment of the same post is untouched.
+    expect(after[1]).not.toHaveProperty('hidden');
+    const at = after[0].hidden!.at;
+    await fileCommentReport('r6', 'cm', postId);
+    expect((await stored(postId))[0].hidden!.at).toBe(at);
+    // The reports are all kept for review.
+    const { rows } = await client.query(
+      `SELECT count(*)::int AS n FROM content_reports WHERE "contentId" = 'cm' AND status = 'pending'`
+    );
+    expect(rows[0].n).toBe(6);
+  });
+
+  it('two reports racing at three pending: the fifth is counted under the post lock, so the comment is hidden', async () => {
+    const postId = '40000000-0000-4000-8000-000000000014';
+    await seed(postId, [{ id: 'cr', userId: 'u1', text: 'reported', parentId: null }]);
+    for (const r of ['b1', 'b2', 'b3']) await fileCommentReport(r, 'cr', postId);
+    // Both reporters are queued on the post's lock before either runs: whichever goes second counts
+    // the first's report, whatever order the scheduler picks.
+    await raceUnderHeldLock(postId, [
+      () => fileCommentReport('b4', 'cr', postId),
+      () => fileCommentReport('b5', 'cr', postId),
+    ]);
+    expect((await stored(postId))[0].hidden).toEqual({ by: 'reports', at: expect.any(String) });
+    const { rows } = await client.query(
+      `SELECT count(*)::int AS n FROM content_reports WHERE "contentId" = 'cr' AND status = 'pending'`
+    );
+    expect(rows[0].n).toBe(5);
+  });
+
+  it('the publisher hides, then the fifth report arrives: the hide is kept as the publisher own', async () => {
+    standing = { isPostPublisher: true };
+    const postId = '40000000-0000-4000-8000-000000000015';
+    await seed(postId, [{ id: 'ch', userId: 'u1', text: 'reported', parentId: null }]);
+    await interactions.hideComment(postId, 'ch', 'author');
+    for (const r of ['d1', 'd2', 'd3', 'd4', 'd5']) await fileCommentReport(r, 'ch', postId);
+    expect((await stored(postId))[0].hidden).toEqual({ by: 'author', at: expect.any(String) });
+    // Restoring it is then the publisher's own, since its hide is the one standing.
+    await interactions.restoreComment(postId, 'ch', 'author');
+    expect((await stored(postId))[0]).not.toHaveProperty('hidden');
+    standing = {};
+  });
+
+  it('an auto-hide is restored by a moderator, never by the publisher; a refused caller is told 403 whatever the state', async () => {
+    const postId = '40000000-0000-4000-8000-000000000016';
+    await seed(postId, [{ id: 'ca', userId: 'u1', text: 'reported', parentId: null }]);
+    for (const r of ['e1', 'e2', 'e3', 'e4', 'e5']) await fileCommentReport(r, 'ca', postId);
+    standing = { isPostPublisher: true };
+    await expect(interactions.restoreComment(postId, 'ca', 'author')).rejects.toMatchObject({
+      response: { code: 'COMMENT_RESTORE_FORBIDDEN' },
+    });
+    takeLogged('warn', /^\[PERM\] comment restore refused user=author /);
+    expect((await stored(postId))[0].hidden?.by).toBe('reports');
+    // A reader who may not hide is refused even on a comment that is already hidden (no state oracle).
+    standing = {};
+    await expect(interactions.hideComment(postId, 'ca', 'reader')).rejects.toMatchObject({
+      response: { code: 'COMMENT_HIDE_FORBIDDEN' },
+    });
+    takeLogged('warn', /^\[PERM\] comment hide refused user=reader /);
+    standing = { isModerator: true, isGlobalAdmin: true };
+    await interactions.restoreComment(postId, 'ca', 'admin');
+    expect((await stored(postId))[0]).not.toHaveProperty('hidden');
+    standing = {};
+  });
+
+  it('the bell keeps no preview of a hidden comment, and gets it back on a restore (read-time)', async () => {
+    const postId = '40000000-0000-4000-8000-000000000017';
+    await seed(postId, [
+      { id: 'cb1', userId: 'u1', text: 'words', parentId: null, hidden: { by: 'author', at: 'x' } },
+      { id: 'cb2', userId: 'u1', text: 'plain', parentId: null },
+    ]);
+    const row = async (commentId: string | null) =>
+      (
+        await client.query(
+          `INSERT INTO post_notifications ("postId", "commentId", text) VALUES ($1, $2, 'preview') RETURNING id`,
+          [postId, commentId]
+        )
+      ).rows[0].id as number;
+    const hiddenRow = await row('cb1');
+    const plainRow = await row('cb2');
+    const postRow = await row(null);
+    const withheld = async () =>
+      (
+        await client.query(
+          `SELECT n.id FROM post_notifications n WHERE n."postId" = $1 AND ${hiddenCommentTextWithheldSql('n')}`,
+          [postId]
+        )
+      ).rows.map((r) => r.id as number);
+    expect(await withheld()).toEqual([hiddenRow]);
+    expect(await withheld()).not.toContain(plainRow);
+    expect(await withheld()).not.toContain(postRow);
+    await client.query(`UPDATE posts SET comments = (comments #- '{0,hidden}') WHERE id = $1`, [
+      postId,
+    ]);
+    expect(await withheld()).toEqual([]);
+  });
+
+  it('a duplicate report is the typed 409 and never pushes the count over the threshold', async () => {
+    const postId = '40000000-0000-4000-8000-000000000013';
+    await seed(postId, [{ id: 'cd', userId: 'u1', text: 'reported', parentId: null }]);
+    for (const r of ['a1', 'a2', 'a3', 'a4']) await fileCommentReport(r, 'cd', postId);
+    await expect(fileCommentReport('a1', 'cd', postId)).rejects.toMatchObject({
+      response: { code: 'ALREADY_REPORTED' },
+    });
+    expect((await stored(postId))[0]).not.toHaveProperty('hidden');
   });
 
   it('two likes on the same comment both count', async () => {

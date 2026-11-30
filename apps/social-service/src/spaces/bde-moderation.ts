@@ -93,6 +93,12 @@ export const COMMENT_EDIT_AUTHOR_ONLY = 'COMMENT_EDIT_AUTHOR_ONLY';
  */
 export const COMMENT_DELETE_FORBIDDEN = 'COMMENT_DELETE_FORBIDDEN';
 
+/** 403 `code`: the caller may not hide this comment (it is not the publisher of the post, or the comment is its own). */
+export const COMMENT_HIDE_FORBIDDEN = 'COMMENT_HIDE_FORBIDDEN';
+
+/** 403 `code`: the caller may not restore this hidden comment (neither the post's publisher nor a moderator of it). */
+export const COMMENT_RESTORE_FORBIDDEN = 'COMMENT_RESTORE_FORBIDDEN';
+
 /**
  * User `moderator` holds `MODERATE` in the BDE of a space that user `target` belongs to. Both are SQL
  * expressions (a placeholder, or a column).
