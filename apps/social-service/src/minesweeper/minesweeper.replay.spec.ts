@@ -65,8 +65,7 @@ function build() {
       async (row: Partial<MinesweeperChallenge>) => void savedChallenges.push({ ...row })
     ),
     create: jest.fn((row: Partial<MinesweeperChallenge>) => ({ id: 'new', ...row })),
-    count: jest.fn(async () => 0),
-    query: jest.fn(async () => [[], 0]),
+    query: jest.fn(async (..._args: unknown[]): Promise<unknown> => [[], 0]),
     manager: {
       transaction: async (work: (m: typeof em) => Promise<void>) => {
         const before = savedChallenges.length;
@@ -394,40 +393,50 @@ describe('submitting a timed log', () => {
   });
 });
 
-describe('bounding the challenges (board shopping) and counting the started ones', () => {
+describe('issuing and starting challenges: nothing is voided, shopping is visible', () => {
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
   });
 
-  it('voids the older unplayed challenges at a start, never a reported-started one, and says so at info', async () => {
+  /** A start whose "issued in the last hour without a score" count is `n`. */
+  async function startWithRecentCount(n: number) {
     const { service, challenges } = build();
-    challenges.query.mockResolvedValue([[], 2]);
-    const info = jest.spyOn(Logger.prototype, 'log');
+    challenges.query.mockResolvedValue([{ n }]);
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    warn.mockClear();
     await service.startChallenge('user-1', 2);
-    const [sql, params] = challenges.query.mock.calls[0] as unknown as [string, string[]];
-    // Only unplayed ones are voided; the newest two (plus the new one) are kept; `played` is not in the set.
-    expect(sql).toContain("SET status = 'void'");
-    expect(sql).toContain("status IN ('open', 'expired')\n");
-    expect(sql).toContain('LIMIT 2');
-    expect(sql).not.toMatch(/SET status = 'void'[^)]*'played'\)\s+AND id/);
-    expect(params).toEqual(['user-1']);
-    expect(info).toHaveBeenCalledWith(expect.stringContaining('voided 2'));
+    return { warn, challenges };
+  }
+
+  it('never voids or expires an earlier challenge at a start (a held spare of another device stays)', async () => {
+    const { challenges } = await startWithRecentCount(0);
+    const updates = challenges.query.mock.calls.filter(([sql]) => /UPDATE/i.test(String(sql)));
+    expect(updates).toEqual([]);
   });
 
-  it('a void challenge cannot be submitted', async () => {
-    const { service, challenges } = build();
-    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'void' });
-    await expect(
-      service.submit('user-1', 'challenge-1', { moves: winningLog(), claimedDurationMs: 9_000 })
-    ).rejects.toThrow(/is void/);
+  it('stays quiet for 10 challenges without a score in the hour, warns at 11', async () => {
+    expect((await startWithRecentCount(10)).warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('many challenges issued')
+    );
+    const eleven = await startWithRecentCount(11);
+    expect(eleven.warn).toHaveBeenCalledWith(expect.stringContaining('last_hour=11'));
   });
 
-  it('a reported-started challenge stays submittable, whatever its age', async () => {
+  it('counts boards FETCHED in the last hour that hold no score: a player losing many games is not shopping', async () => {
+    const { challenges } = await startWithRecentCount(0);
+    const [sql, params] = challenges.query.mock.calls[0] as unknown as [string, unknown[]];
+    expect(sql).toContain('NOT EXISTS (SELECT 1 FROM minesweeper_scores');
+    expect(sql).toContain('"startedAt" >');
+    expect(sql).not.toContain('status');
+    expect(params[0]).toBe('user-1');
+  });
+
+  it('an old started or unplayed challenge stays submittable, whatever its age', async () => {
     const { service, challenges } = build();
     challenges.findOne.mockResolvedValue({
       ...challengeRow(),
-      status: 'played',
+      status: 'open',
       startedAt: new Date(Date.now() - 30 * 86_400_000),
     });
     const moves = winningLog();
@@ -438,31 +447,16 @@ describe('bounding the challenges (board shopping) and counting the started ones
     expect(result.accepted).toBe(true);
   }, 60_000);
 
-  it('warns, without refusing, when a user holds more than 5 started challenges with no score', async () => {
+  it('marks a challenge started with a conditional update, idempotently, never overwriting a final one', async () => {
     const { service, challenges } = build();
     challenges.findOne.mockResolvedValue(challengeRow());
-    const warn = jest.spyOn(Logger.prototype, 'warn');
-    warn.mockClear();
-    challenges.count.mockResolvedValue(5);
-    await service.markStarted('user-1', 'challenge-1');
-    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('many started challenges'));
-    challenges.findOne.mockResolvedValue(challengeRow());
-    challenges.count.mockResolvedValue(6);
     expect(await service.markStarted('user-1', 'challenge-1')).toEqual({ status: 'played' });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('many started challenges'));
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('count=6'));
-  });
-
-  it('marks a challenge started once, idempotently, and refuses a void or foreign one', async () => {
-    const { service, challenges, savedChallenges } = build();
-    challenges.findOne.mockResolvedValue(challengeRow());
-    expect(await service.markStarted('user-1', 'challenge-1')).toEqual({ status: 'played' });
-    expect(savedChallenges[0]?.status).toBe('played');
-    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'played' });
-    expect(await service.markStarted('user-1', 'challenge-1')).toEqual({ status: 'played' });
-    expect(savedChallenges).toHaveLength(1);
-    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'void' });
-    await expect(service.markStarted('user-1', 'challenge-1')).rejects.toThrow(/void/);
+    const [sql, params] = challenges.query.mock.calls[0] as unknown as [string, unknown[]];
+    expect(sql).toContain("SET status = 'played'");
+    expect(sql).toContain("status IN ('open', 'expired')");
+    expect(params).toEqual(['challenge-1', 'user-1']);
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'submitted' });
+    expect(await service.markStarted('user-1', 'challenge-1')).toEqual({ status: 'submitted' });
     challenges.findOne.mockResolvedValue(challengeRow());
     await expect(service.markStarted('user-2', 'challenge-1')).rejects.toThrow(/not found/);
   });

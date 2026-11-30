@@ -153,11 +153,24 @@ export function keepPendingStarted(userId: string, challengeId: string): void {
   write(userId, [...owed, { kind: 'started', challengeId }]);
 }
 
-function clearPendingSubmit(userId: string, challengeId: string, why: string): void {
-  console.debug('[minesweeper] pending submit cleared', { challengeId, why });
+const kindOf = (e: PendingEntry): 'submit' | 'started' =>
+  e.kind === 'started' ? 'started' : 'submit';
+
+/**
+ * Removes the entry of `challengeId` of THIS kind only: a settled first-dig report must never take a
+ * win with it (the report is replaced by the win when both are kept, and a slow report settling
+ * afterwards finds the win under the same challenge id).
+ */
+function clearPendingSubmit(
+  userId: string,
+  challengeId: string,
+  kind: 'submit' | 'started',
+  why: string
+): void {
+  console.debug('[minesweeper] pending entry cleared', { challengeId, kind, why });
   write(
     userId,
-    read(userId).filter((e) => e.challengeId !== challengeId)
+    read(userId).filter((e) => !(e.challengeId === challengeId && kindOf(e) === kind))
   );
 }
 
@@ -180,7 +193,7 @@ export function onPendingSettled(listener: (s: SettledSubmit) => void): () => vo
   return () => settledListeners.delete(listener);
 }
 
-/** The delivery in flight per `userId:challengeId`: a live submit and a resend never overlap. */
+/** The delivery in flight per `userId:challengeId:kind`: a live submit and a resend never overlap. */
 const inFlight = new Map<string, Promise<DeliveryOutcome | null>>();
 
 /**
@@ -196,26 +209,26 @@ export function deliverPendingSubmit(
     announce = false,
   }: { send?: SubmitFn; sendStarted?: StartedFn; announce?: boolean } = {}
 ): Promise<DeliveryOutcome | null> {
-  const scope = `${userId}:${challengeId}`;
+  const entry = read(userId).find((e) => e.challengeId === challengeId);
+  if (!entry) return Promise.resolve(null);
+  const entryKind = kindOf(entry);
+  // KEYED BY KIND: a slow first-dig report and the win of the same challenge are two deliveries.
+  const scope = `${userId}:${challengeId}:${entryKind}`;
   const running = inFlight.get(scope);
   if (running) return running;
-  let entryKind: 'submit' | 'started' = 'submit';
   const run = (async (): Promise<DeliveryOutcome | null> => {
-    const entry = read(userId).find((e) => e.challengeId === challengeId);
-    if (!entry) return null;
-    entryKind = entry.kind === 'started' ? 'started' : 'submit';
     try {
       if (entry.kind === 'started') {
         await sendStarted(challengeId);
-        clearPendingSubmit(userId, challengeId, 'started reported');
+        clearPendingSubmit(userId, challengeId, 'started', 'started reported');
         return { kind: 'started' };
       }
       const result = await send(entry);
-      clearPendingSubmit(userId, challengeId, 'accepted');
+      clearPendingSubmit(userId, challengeId, 'submit', 'accepted');
       return { kind: 'accepted', result };
     } catch (error) {
       if (isTerminalRefusal(error)) {
-        clearPendingSubmit(userId, challengeId, `refused ${error.status}`);
+        clearPendingSubmit(userId, challengeId, entryKind, `refused ${error.status}`);
         if (entry.kind === 'started') return { kind: 'started' };
         return { kind: 'refused', status: error.status, error };
       }

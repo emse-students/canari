@@ -83,6 +83,35 @@ describe('the first dig, owed to the server', () => {
     expect(pendingSubmits('alice')).toEqual([]);
   });
 
+  it('a slow report settling AFTER the win was kept never takes the win with it', async () => {
+    let settle!: () => void;
+    const slow = vi.fn(() => new Promise<void>((r) => (settle = r)));
+    keepPendingStarted('alice', 'c1');
+    const report = deliverPendingSubmit('alice', 'c1', { sendStarted: slow });
+    // The win is kept (it replaces the report) and delivered while the report is still in flight.
+    keepPendingSubmit('alice', entry('c1'));
+    const send = vi.fn(async () => answer);
+    const win = await deliverPendingSubmit('alice', 'c1', { send });
+    expect(win?.kind).toBe('accepted');
+    expect(send).toHaveBeenCalledTimes(1);
+    // The report settles last: the (already delivered) win is not resurrected or doubled.
+    settle();
+    await report;
+    expect(pendingSubmits('alice')).toEqual([]);
+  });
+
+  it('a win still owed survives a report settling meanwhile', async () => {
+    let settle!: () => void;
+    keepPendingStarted('alice', 'c1');
+    const report = deliverPendingSubmit('alice', 'c1', {
+      sendStarted: () => new Promise<void>((r) => (settle = r)),
+    });
+    keepPendingSubmit('alice', entry('c1'));
+    settle();
+    await report;
+    expect(pendingSubmits('alice').map((e) => e.kind ?? 'submit')).toEqual(['submit']);
+  });
+
   it('is replaced by the win of the same challenge, and never doubles an entry', () => {
     keepPendingStarted('alice', 'c1');
     keepPendingStarted('alice', 'c1');

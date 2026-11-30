@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   HttpException,
   Injectable,
@@ -36,15 +35,20 @@ const MIN_DURATION_MS = 8_000;
 const CHALLENGE_TTL_MS = 2 * 60 * 60 * 1000;
 /** Claimed time may exceed server elapsed by at most this (clock / ms jitter). */
 const CLIENT_CLOCK_SKEW_MS = 1_500;
-/** Unsubmitted challenges kept besides the one being issued (so 3 in all stay submittable). */
-const KEPT_UNSUBMITTED = 2;
-/** Started-but-unscored challenges a user may hold before it is logged as possible board shopping. */
-const MAX_UNSCORED_PLAYED = 5;
+/** Challenges without a score a user may be issued in an hour before it is logged as board shopping. */
+const MAX_ISSUED_PER_HOUR = 10;
+const ISSUE_WINDOW_MS = 60 * 60 * 1000;
+/**
+ * `stats` counts an `open` challenge issued BEFORE this instant as played: until then every challenge
+ * was issued at the first dig (no spare), so an old `open` row WAS a started game. The deploy of the
+ * spare challenge, as a fixed date so the history of the stats never moves.
+ */
+const STATS_STARTED_CUTOFF = '2026-12-01T00:00:00Z';
 const LEADERBOARD_LIMIT = 25;
 /** How many of a player's latest wins `stats` returns. */
 const RECENT_WINS_LIMIT = 10;
 
-/** Statuses a submit may verify: `rejected`, `submitted` and `void` are final. */
+/** Statuses a submit may verify: `rejected` and `submitted` are final. */
 const SUBMITTABLE: ReadonlyArray<string> = ['open', 'played', 'expired'];
 
 /** Ranked Minesweeper: issue seeds, verify solves by replay, store best times. */
@@ -102,32 +106,9 @@ export class MinesweeperService {
   }
 
   /**
-   * BOARD SHOPPING IS BOUNDED: at most the newest `KEPT_UNSUBMITTED` (2, plus the one being issued =
-   * 3) unsubmitted challenges stay submittable. Older `open` / `expired` ones become `void`, which
-   * is final. A challenge the client REPORTED STARTED (`played`) is never voided: its win may be
-   * pending, and a win is never lost. Info, not warn: voiding is the design working.
-   */
-  private async voidOlderChallenges(userId: string): Promise<void> {
-    const result: unknown = await this.challenges.query(
-      `UPDATE minesweeper_challenges SET status = 'void'
-       WHERE "userId" = $1 AND status IN ('open', 'expired')
-         AND id NOT IN (
-           SELECT id FROM minesweeper_challenges
-           WHERE "userId" = $1 AND status IN ('open', 'expired', 'played')
-           ORDER BY "startedAt" DESC LIMIT ${KEPT_UNSUBMITTED}
-         )`,
-      [userId]
-    );
-    // The pg driver answers an UPDATE as [rows, affectedCount].
-    const voided = Array.isArray(result) && typeof result[1] === 'number' ? result[1] : 0;
-    if (voided > 0) {
-      this.logger.log(`minesweeper voided ${voided} older unplayed challenge(s) user=${userId}`);
-    }
-  }
-
-  /**
    * The client reports the first dig of a challenge: `open` / `expired` become `played` (idempotent;
-   * a submit implies it). A final challenge (`void`) answers 409 so the client's owed write ends.
+   * a submit implies it). A CONDITIONAL UPDATE, so it can never overwrite `submitted` or `rejected`
+   * whatever raced it.
    */
   async markStarted(userId: string, challengeId: string) {
     const challenge = await this.challenges.findOne({ where: { id: challengeId } });
@@ -135,34 +116,45 @@ export class MinesweeperService {
     if (!challenge || challenge.userId !== userId) {
       throw new NotFoundException('Challenge not found');
     }
-    if (challenge.status === 'void') throw new ConflictException('Challenge is void');
-    if (challenge.status === 'open' || challenge.status === 'expired') {
-      challenge.status = 'played';
-      await this.challenges.save(challenge);
-      this.logger.debug(`minesweeper challenge played user=${userId} id=${challengeId}`);
-      await this.warnManyUnscoredPlayed(userId);
-    }
-    return { status: challenge.status };
+    await this.challenges.query(
+      `UPDATE minesweeper_challenges SET status = 'played'
+       WHERE id = $1 AND "userId" = $2 AND status IN ('open', 'expired')`,
+      [challengeId, userId]
+    );
+    this.logger.debug(`minesweeper challenge started reported user=${userId} id=${challengeId}`);
+    return {
+      status:
+        challenge.status === 'open' || challenge.status === 'expired' ? 'played' : challenge.status,
+    };
   }
 
   /**
-   * WARN when a user holds more than `MAX_UNSCORED_PLAYED` challenges reported started that never
-   * became a score. A started challenge is never voided (its win may be pending), so a client that
-   * reports every board started keeps them all submittable: this count is the moderation signal.
+   * BOARD SHOPPING IS VISIBLE, NOT BOUNDED (owner, 2026-11-30: a win is never lost, so no challenge is
+   * ever voided or refused for its age): WARN when this user has been issued more than
+   * `MAX_ISSUED_PER_HOUR` challenges in the last hour that hold no score. It counts boards FETCHED,
+   * not games lost, so a player losing many games stays quiet and a hoarder or shopper does not. The
+   * hour is a window for a signal, not a timer anything depends on.
    */
-  private async warnManyUnscoredPlayed(userId: string): Promise<void> {
-    const unscored = await this.challenges.count({ where: { userId, status: 'played' } });
-    if (unscored > MAX_UNSCORED_PLAYED) {
+  private async warnIssuedWithoutScore(userId: string, now: Date): Promise<void> {
+    const since = new Date(now.getTime() - ISSUE_WINDOW_MS);
+    const rows = (await this.challenges.query(
+      `SELECT COUNT(*)::int AS n FROM minesweeper_challenges c
+       WHERE c."userId" = $1 AND c."startedAt" > $2
+         AND NOT EXISTS (SELECT 1 FROM minesweeper_scores s WHERE s."challengeId" = c.id)`,
+      [userId, since]
+    )) as Array<{ n: number | string }>;
+    const issued = Number(rows[0]?.n ?? 0);
+    if (issued > MAX_ISSUED_PER_HOUR) {
       this.logger.warn(
-        `minesweeper many started challenges without a score user=${userId} count=${unscored}`
+        `minesweeper many challenges issued without a score user=${userId} last_hour=${issued}`
       );
     }
   }
 
   /**
-   * Issues a ranked challenge and bounds the unplayed ones (`voidOlderChallenges`).
-   * `startedAt` is the ISSUE time: a client may hold the challenge before playing it. A client that cannot make the
-   * latest generator is refused (`426`, `generator_update_required`).
+   * Issues a ranked challenge, never voiding an earlier one (a held spare of another device must stay
+   * playable). `startedAt` is the ISSUE time: a client may hold the challenge before playing it. A
+   * client that cannot make the latest generator is refused (`426`, `generator_update_required`).
    */
   async startChallenge(userId: string, maxGeneratorVersion?: number) {
     await this.assertNotBanned(userId);
@@ -182,7 +174,6 @@ export class MinesweeperService {
       );
     }
     const now = new Date();
-    await this.voidOlderChallenges(userId);
 
     const seed = randomBytes(16).toString('hex');
     const row = this.challenges.create({
@@ -197,6 +188,7 @@ export class MinesweeperService {
       status: 'open',
     });
     await this.challenges.save(row);
+    await this.warnIssuedWithoutScore(userId, now);
     this.logger.log(
       `minesweeper challenge started user=${userId} id=${row.id} generator=${generatorVersion}`
     );
@@ -613,16 +605,18 @@ export class MinesweeperService {
   /**
    * The caller's own ranked record. Only RANKED games are known to the server: a casual game never
    * opens a challenge, so "played" is the challenges ACTUALLY STARTED (`played`, `submitted`,
-   * `rejected`, and the legacy `expired` of builds that issued at the first dig) - never an unplayed
-   * spare (`open`) or a voided one - and "won" their stored scores; the difference is every ranked
+   * `rejected`, the legacy `expired`, and the `open` rows issued before `STATS_STARTED_CUTOFF`, which
+   * were started games: the history does not move) - never an unplayed spare - and "won" their stored scores; the difference is every ranked
    * game that was lost, abandoned or rejected.
    */
   async stats(userId: string) {
     const [challengeRows, aggregateRows, recent, standing] = await Promise.all([
       this.challenges.query(
         `SELECT COUNT(*)::int AS played FROM minesweeper_challenges
-         WHERE "userId" = $1 AND status IN ('played', 'submitted', 'rejected', 'expired')`,
-        [userId]
+         WHERE "userId" = $1
+           AND (status IN ('played', 'submitted', 'rejected', 'expired')
+                OR (status = 'open' AND "startedAt" < $2))`,
+        [userId, STATS_STARTED_CUTOFF]
       ) as Promise<Array<{ played: number | string }>>,
       this.scores.query(
         `

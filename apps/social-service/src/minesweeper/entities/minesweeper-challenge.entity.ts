@@ -3,16 +3,10 @@ import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 /**
  * Lifecycle of a ranked Minesweeper attempt. `open` is issued (possibly a spare held in advance),
  * `played` is reported started by the client, `submitted` has its score, `rejected` failed
- * verification, `void` was an unplayed challenge beyond the newest few (final). `expired` is the
+ * verification. Nothing is ever voided or refused for its age (a win is never lost). `expired` is the
  * label of builds before 2026-11-30 and is submittable like `open`. A free-text column: no migration.
  */
-export type MinesweeperChallengeStatus =
-  | 'open'
-  | 'played'
-  | 'submitted'
-  | 'rejected'
-  | 'expired'
-  | 'void';
+export type MinesweeperChallengeStatus = 'open' | 'played' | 'submitted' | 'rejected' | 'expired';
 
 /**
  * Server-issued ranked challenge. The client never invents the seed: anti-cheat
