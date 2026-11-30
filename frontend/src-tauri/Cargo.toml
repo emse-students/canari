@@ -147,6 +147,9 @@ tauri = { version = "2.12", features = ["test"] }
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21", default-features = false }
 log = "0.4"
+# The process logger's fallback sink (`process_logger.rs`): the same `android_logger::log` call the log
+# plugin's own stdout target makes, at the version it already locks.
+android_logger = "0.15"
 
 
 # `flock` for the Graine seed mirror (`commands::push::with_graine_mirror`). std's `File::lock`

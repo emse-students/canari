@@ -569,6 +569,7 @@ name = "canari"
 version = "1.8.4-alpha.7"
 dependencies = [
  "aes-gcm",
+ "android_logger",
  "base64 0.22.1",
  "block2",
  "hkdf 0.12.4",
