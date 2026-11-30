@@ -65,6 +65,7 @@ function build() {
       async (row: Partial<MinesweeperChallenge>) => void savedChallenges.push({ ...row })
     ),
     create: jest.fn((row: Partial<MinesweeperChallenge>) => ({ id: 'new', ...row })),
+    count: jest.fn(async () => 0),
     query: jest.fn(async () => [[], 0]),
     manager: {
       transaction: async (work: (m: typeof em) => Promise<void>) => {
@@ -436,6 +437,21 @@ describe('bounding the challenges (board shopping) and counting the started ones
     });
     expect(result.accepted).toBe(true);
   }, 60_000);
+
+  it('warns, without refusing, when a user holds more than 5 started challenges with no score', async () => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue(challengeRow());
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    warn.mockClear();
+    challenges.count.mockResolvedValue(5);
+    await service.markStarted('user-1', 'challenge-1');
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('many started challenges'));
+    challenges.findOne.mockResolvedValue(challengeRow());
+    challenges.count.mockResolvedValue(6);
+    expect(await service.markStarted('user-1', 'challenge-1')).toEqual({ status: 'played' });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('many started challenges'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('count=6'));
+  });
 
   it('marks a challenge started once, idempotently, and refuses a void or foreign one', async () => {
     const { service, challenges, savedChallenges } = build();

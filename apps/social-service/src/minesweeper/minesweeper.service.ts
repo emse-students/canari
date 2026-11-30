@@ -38,6 +38,8 @@ const CHALLENGE_TTL_MS = 2 * 60 * 60 * 1000;
 const CLIENT_CLOCK_SKEW_MS = 1_500;
 /** Unsubmitted challenges kept besides the one being issued (so 3 in all stay submittable). */
 const KEPT_UNSUBMITTED = 2;
+/** Started-but-unscored challenges a user may hold before it is logged as possible board shopping. */
+const MAX_UNSCORED_PLAYED = 5;
 const LEADERBOARD_LIMIT = 25;
 /** How many of a player's latest wins `stats` returns. */
 const RECENT_WINS_LIMIT = 10;
@@ -138,8 +140,23 @@ export class MinesweeperService {
       challenge.status = 'played';
       await this.challenges.save(challenge);
       this.logger.debug(`minesweeper challenge played user=${userId} id=${challengeId}`);
+      await this.warnManyUnscoredPlayed(userId);
     }
     return { status: challenge.status };
+  }
+
+  /**
+   * WARN when a user holds more than `MAX_UNSCORED_PLAYED` challenges reported started that never
+   * became a score. A started challenge is never voided (its win may be pending), so a client that
+   * reports every board started keeps them all submittable: this count is the moderation signal.
+   */
+  private async warnManyUnscoredPlayed(userId: string): Promise<void> {
+    const unscored = await this.challenges.count({ where: { userId, status: 'played' } });
+    if (unscored > MAX_UNSCORED_PLAYED) {
+      this.logger.warn(
+        `minesweeper many started challenges without a score user=${userId} count=${unscored}`
+      );
+    }
   }
 
   /**
