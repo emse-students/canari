@@ -36,6 +36,7 @@ import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { Throttle } from '@nestjs/throttler';
 import {
+  canonicalDeviceKey,
   canonicalUserId,
   sanitizeQueryValue,
   sanitizeOptionalQueryValue,
@@ -1083,6 +1084,79 @@ export class MembersController {
     const outside = pairs.length - inGroup.length;
     const line = `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} asked=${pairs.length} outside=${outside} revoked=${revoked.length}`;
     say(line, revoked.length === 0 && outside === 0);
+    return { revoked };
+  }
+
+  /**
+   * The revoked devices among the members of `groupId`, as a SHORT list - the same allowlist as
+   * {@link getRevokedLeaves}, asked without sending the tree (weak-network audit 4.3, 2026-11-30).
+   *
+   * **WHY A `GET`.** The `POST` carries every leaf identity of the key group (up to 1000, tens of
+   * kB for a community), which nginx buffers to a temp file and a thin link uploads before the
+   * server can answer - for an answer that is usually empty. The answer is a property of the group
+   * and of the revocation table, not of what the caller sends, so the caller asks for it and
+   * intersects it with its own tree: `{ revoked: [{ userId, deviceId }] }`.
+   *
+   * **THE SAME BINDING, NOTHING WIDER.** Only a device of a user bound to THIS group is named: the
+   * user holds a device row in it (any status) or a seat in it, or that exact device is recorded as
+   * having held the key group when its revocation purged its rows (`dm_revoked_device_groups`). The
+   * caller must be an admitted member (`assertCallerActsOnGroup`). A member of one group still
+   * cannot read the revocations of people outside it. Throttled per user like the `POST`.
+   */
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
+  @Throttle({ default: { limit: REVOKED_LEAVES_LIMIT_PER_MINUTE, ttl: 60_000 } })
+  @Get('mls/groups/:groupId/revoked-leaves')
+  async listRevokedLeaves(
+    @Param('groupId') groupId: string,
+    @Headers('x-user-id') headerUserId?: string
+  ): Promise<{ revoked: { userId: string; deviceId: string }[] }> {
+    const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
+    const caller = sanitizeQueryValue(headerUserId ?? '', 'x-user-id');
+    await assertCallerActsOnGroup(
+      { groups: this.groupRepo, seats: this.groupMemberRepo, devices: this.deviceGroupRepo },
+      this.logger,
+      'REVOKED_LEAVES',
+      safeGroupId,
+      caller
+    );
+    const [deviceRows, seatRows, revokedHeldRows] = await Promise.all([
+      this.deviceGroupRepo.find({ where: { groupId: safeGroupId }, select: { userId: true } }),
+      this.groupMemberRepo.find({ where: { groupId: safeGroupId }, select: { userId: true } }),
+      this.revokedDeviceGroupRepo.find({
+        where: { groupId: safeGroupId },
+        select: { userId: true, deviceId: true },
+      }),
+    ]);
+    const bound = new Set([...deviceRows, ...seatRows].map((r) => r.userId.toLowerCase()));
+    const heldWhenRevoked = new Set(
+      revokedHeldRows.map((r) => canonicalDeviceKey(r.userId, r.deviceId))
+    );
+    // The column holds whichever casing was written: ask for the lowercased and the stored spelling.
+    const users = [
+      ...new Set(
+        [...deviceRows, ...seatRows, ...revokedHeldRows].flatMap((r) => [
+          r.userId,
+          r.userId.toLowerCase(),
+        ])
+      ),
+    ];
+    const rows =
+      users.length === 0
+        ? []
+        : await this.revokedDeviceRepo.find({
+            where: activeRevocationWhere({ userId: In(users) }),
+            select: { userId: true, deviceId: true },
+          });
+    const revoked = rows
+      .filter(
+        (r) =>
+          bound.has(r.userId.toLowerCase()) ||
+          heldWhenRevoked.has(canonicalDeviceKey(r.userId, r.deviceId))
+      )
+      .map((r) => ({ userId: r.userId.toLowerCase(), deviceId: r.deviceId }));
+    const line = `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed members=${bound.size} revoked=${revoked.length}`;
+    if (revoked.length === 0) this.logger.debug(line);
+    else this.logger.log(line);
     return { revoked };
   }
 

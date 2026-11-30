@@ -228,6 +228,16 @@ an unhandled rejection before the component mounts. Nothing is a timer.
   to the `POST` for an older server (a shim with a removal date in
   [legacy-compatibility](../legacy-compatibility.md)) and a spec: a server change of its own.
 
+**Built 2026-11-30 - `revoked-leaves` as a `GET`.** `GET mls/groups/:groupId/revoked-leaves` answers the
+revoked devices among the group's bound users (the `POST`'s binding, unchanged: a device row of any
+status, a seat, or the exact device a revocation recorded), `{ revoked: [{ userId, deviceId }] }`; the
+client (`fetchRevokedLeaves`) intersects it with its own tree by `lower(user):device`, so the tens of kB
+of leaf identities no longer leave the phone and the answer is one request whatever the tree's size
+(the 1000-identity chunking belonged to the body). A server without the route answers `404` and the
+client falls back to the `POST` (a dated shim). Pinned by `members.controller.revoked-leaves.spec.ts`
+and `mlsDeliveryApi.revokedLeaves.test.ts`. Not measured on a phone: the saving is the upload of the
+body on a thin link (a community of a few hundred devices); owed, with the rig's boot probe below.
+
 ### 3.9 The request gate, investigated (owner's question, 2026-11-11)
 
 *Can a slow media request hold a slot that a screen's small API read waits behind?* **No, in the app.**
@@ -352,7 +362,7 @@ Also fixed in `requestGate.ts`: a needless spread (`unicorn/no-useless-spread`) 
 | 8 | C4: the key-package path reads its own device list once | designed | 2 RTT per boot |
 | 9 | C1, C2, C3 (bookings, Pour toi, association page) | **built** (1 RTT each, 3.8); C2's follow statuses and C3's slug routes owed to the server | 1 RTT each |
 | 10 | History restore stops on the first transport failure mid-loop (section 4.2) | **built** (3.8) | N warn lines and N dead requests per drop |
-| 11 | `revoked-leaves` as a short server answer (section 4.3) | designed | a tree-sized body per key group per session |
+| 11 | `revoked-leaves` as a short server answer (section 4.3) | **built 2026-11-30** (`GET`, [legacy-compatibility](../legacy-compatibility.md)) | a tree-sized body per key group per session |
 | 12 | C7, C8 (profile + photo in one read; form summary in the feed row) | designed | 1-2 requests per face batch / per form card |
 
 **Expected boot after the built fixes, same bench:** 15 -> 11 serial levels (-3 for the status

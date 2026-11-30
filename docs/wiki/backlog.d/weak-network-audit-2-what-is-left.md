@@ -27,6 +27,15 @@ sub-reads), one round trip each; the boot restore stopping at the conversation t
 known down; the request gate checked (API reads never queue behind media, no lane needed) -
 [audit 3.8-3.9](../frontend/weak-network-audit-2026-11-10.md).
 
+**Built (third PR, 2026-11-30):** `revoked-leaves` as a `GET` (the server names the revoked devices of the
+group's members, the client intersects it with its tree; the `POST` stays as a dated shim -
+[legacy-compatibility](../legacy-compatibility.md)). **Read again 2026-11-30, C7 not built as written:** the
+audit's "`users/batch` answers `hasPhoto`" contradicts a standing decision of
+[core-service](../services/core-service.md) ("Not on `users/batch`, deliberately": names would wait on
+MiGallery's health, a 4 s budget per batch during an outage). It needs that decision reopened, or the
+pair removed on the client alone (a presence request waiting for the profile batch has nothing to wait
+FOR without the server carrying the fact).
+
 **Owed:**
 - the same probe re-run on dev after the pre-release: the boot's level count (15 -> ~11 expected),
   a profile at 2 RTT, and no repeated `avatar-presence`;
@@ -35,5 +44,5 @@ known down; the request gate checked (API reads never queue behind media, no lan
 - the designed items, in the page's ranked order: C5 (one bulk read for the per-community key-group
   triplet), the encrypted thumbnail variant (WP-W7 of the first pass), C4 (the key-package path
   reads its device list once), the server halves: C2's follow statuses in the feed row, C3's slug-keyed sub-reads, C4
-  (`register-device` answering the published count), `revoked-leaves` as a `GET`, C7-C8; and one
+  (`register-device` answering the published count), C7-C8 (C7 needs the decision above reopened); and one
   phone reading of the bandwidth share between media and API reads.

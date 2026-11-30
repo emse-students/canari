@@ -288,3 +288,110 @@ describe('POST /mls/groups/:groupId/revoked-leaves rate limit', () => {
     );
   });
 });
+
+/**
+ * `GET /mls/groups/:groupId/revoked-leaves` is the same allowlist asked WITHOUT the tree (audit 4.3):
+ * the body of the `POST` is tens of kB for a community, for an answer that is usually empty.
+ */
+describe('MembersController.listRevokedLeaves', () => {
+  const GROUP = '00000000-0000-4000-8000-00000000c0a1';
+  let devices: { findOne: jest.Mock; find: jest.Mock };
+  let seats: { findOne: jest.Mock; find: jest.Mock };
+  let revoked: { find: jest.Mock };
+  let heldWhenRevoked: { find: jest.Mock };
+  let controller: MembersController;
+
+  beforeEach(() => {
+    devices = {
+      findOne: jest.fn().mockResolvedValue({ groupId: GROUP, userId: 'alice' }),
+      find: jest.fn().mockResolvedValue([{ userId: 'alice' }, { userId: 'Bob' }]),
+    };
+    seats = { findOne: jest.fn().mockResolvedValue(null), find: jest.fn().mockResolvedValue([]) };
+    revoked = { find: jest.fn().mockResolvedValue([{ userId: 'bob', deviceId: 'phone-1' }]) };
+    heldWhenRevoked = { find: jest.fn().mockResolvedValue([]) };
+    controller = new MembersController(
+      seats as never,
+      {} as never,
+      {
+        findOne: jest.fn().mockResolvedValue({
+          id: GROUP,
+          distributionWorkspaceId: 'ws-1',
+          distributionChannelId: null,
+        }),
+      } as never,
+      {} as never,
+      devices as never,
+      {} as never,
+      {} as never,
+      revoked as never,
+      heldWhenRevoked as never,
+      {} as never,
+      {} as never
+    );
+    jest.spyOn(controller['logger'], 'log').mockImplementation(() => undefined);
+    jest.spyOn(controller['logger'], 'debug').mockImplementation(() => undefined);
+    jest.spyOn(controller['logger'], 'warn').mockImplementation(() => undefined);
+  });
+
+  it('names the revoked devices of the group members, lowercased, in ONE revocation read', async () => {
+    const got = await controller.listRevokedLeaves(GROUP, 'alice');
+
+    expect(got).toEqual({ revoked: [{ userId: 'bob', deviceId: 'phone-1' }] });
+    expect(revoked.find).toHaveBeenCalledTimes(1);
+    expect(revoked.find.mock.calls[0][0].where.revokedAt).toBeDefined();
+  });
+
+  it('names nothing of a user bound to no device row or seat of this group', async () => {
+    revoked.find.mockResolvedValue([{ userId: 'stranger', deviceId: 'lost-1' }]);
+
+    expect(await controller.listRevokedLeaves(GROUP, 'alice')).toEqual({ revoked: [] });
+  });
+
+  it('names a seat holder, and the EXACT device a revocation recorded, and none of its user others', async () => {
+    devices.find.mockResolvedValue([{ userId: 'alice' }]);
+    seats.find.mockResolvedValue([{ userId: 'carol' }]);
+    heldWhenRevoked.find.mockResolvedValue([{ userId: 'bob', deviceId: 'phone-1' }]);
+    revoked.find.mockResolvedValue([
+      { userId: 'bob', deviceId: 'phone-1' },
+      { userId: 'bob', deviceId: 'tablet-9' },
+      { userId: 'Carol', deviceId: 'old-3' },
+    ]);
+
+    expect(await controller.listRevokedLeaves(GROUP, 'alice')).toEqual({
+      revoked: [
+        { userId: 'bob', deviceId: 'phone-1' },
+        { userId: 'carol', deviceId: 'old-3' },
+      ],
+    });
+  });
+
+  it('refuses a caller who holds no seat in the group, before reading any revocation', async () => {
+    devices.findOne.mockResolvedValue(null);
+
+    await expect(controller.listRevokedLeaves(GROUP, 'mallory')).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    expect(revoked.find).not.toHaveBeenCalled();
+  });
+
+  it('answers an empty group without reading the revocations', async () => {
+    devices.find.mockResolvedValue([]);
+
+    expect(await controller.listRevokedLeaves(GROUP, 'alice')).toEqual({ revoked: [] });
+    expect(revoked.find).not.toHaveBeenCalled();
+  });
+
+  it('is guarded and throttled like the POST', () => {
+    const handler = Object.getOwnPropertyDescriptor(
+      MembersController.prototype,
+      'listRevokedLeaves'
+    )?.value as object;
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([
+      HeaderAuthGuard,
+      UserThrottlerGuard,
+    ]);
+    expect(Reflect.getMetadata('THROTTLER:LIMITdefault', handler)).toBe(
+      REVOKED_LEAVES_LIMIT_PER_MINUTE
+    );
+  });
+});

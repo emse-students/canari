@@ -63,6 +63,22 @@ measured backfill.
 - **Measured by.** Nothing needed; the floor is enforced by the update gate. Optionally the
   `[PUSH_UNREGISTER]` line count, which falls to zero as clients update.
 
+### The revoked-leaves read by `POST` (2026-11-30)
+
+- **What.** `GET /api/mls/groups/:groupId/revoked-leaves` (`listRevokedLeaves`) names the revoked devices
+  among a group's members and the client intersects it with its tree; before, the tree travelled in a
+  `POST` body ([audit 4.3](frontend/weak-network-audit-2026-11-10.md)). Two halves stay for the old side:
+  the server's `POST` route (`getRevokedLeaves`, for a client of `1.8.3` or before), and the client's
+  fallback to it (`postRevokedLeaves` in `mlsDeliveryApi.ts`, one `[LEGACY]` warn per session) for a
+  server whose `GET` answers `404`. The fallback is what proves the route is the missing part: it
+  is skipped for the rest of the session only after a `POST` ANSWERED.
+- **Removal condition.** The server's `POST`: `minClientVersion` >= the first stable carrying the client
+  `GET` (`1.8.4` expected) on both estates. The client fallback: both estates serve the `GET` (read
+  `GET .../revoked-leaves` on each, never inferred), which makes it dead on the next client release.
+  Then delete `getRevokedLeaves`, its spec cases, `REVOKED_LEAVES_MAX_IDENTITIES` on both sides and the
+  `api-surface.md` line.
+- **Measured by.** The `[LEGACY] revoked-leaves` warn from clients (zero once both estates serve the `GET`).
+
 ### A legacy shape at rest: a carte directory line with no roster (2026-11-14)
 
 - **What.** A carte published before the structured roster stores each directory entry as

@@ -39,6 +39,7 @@ import {
 } from '$lib/utils/apiJson';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { readServerInstant, type ServerInstant } from './serverInstant';
+import { canonicalIdentity, canonicalUserId } from './leafIdentity';
 import { RefusedRenewedToken, renewingOn401, resendAfter401 } from '$lib/utils/renewOn401';
 import { RefreshFailedError, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
 import { DEVICE_REVOKED_BY_OWNER, REVIEW_COHORT_BOUNDARY_CODE } from '$lib/utils/refusalCodes';
@@ -1228,6 +1229,12 @@ export class MlsDeliveryApi {
   } | null;
   /** Key-package 404 reasons this build did not know and has already warned about (once each). */
   private readonly unknownKeyPackageReasonsWarned = new Set<string>();
+  /**
+   * Whether the server this client talks to has no `GET .../revoked-leaves` (an older build): set
+   * once, by a `POST` that ANSWERED after the `GET` was a `404` - the proof that the route and not
+   * the group was missing - so the rest of the session asks the `POST` straight away.
+   */
+  private revokedLeavesGetMissing = false;
 
   constructor(opts: MlsDeliveryApiOptions) {
     this.historyUrl = opts.historyUrl;
@@ -3176,11 +3183,15 @@ export class MlsDeliveryApi {
 
   /**
    * Which of `identities` - leaves of `groupId`'s tree, as `userId:deviceId` - belong to a revoked
-   * device, `REVOKED_LEAVES_MAX_IDENTITIES` per `POST /api/mls/groups/:groupId/revoked-leaves`. The
-   * one revocation read a KEY group has: `group-rosters` never answers one.
+   * device. The one revocation read a KEY group has: `group-rosters` never answers one.
    *
-   * THROWS on any answer that is not one (a refusal, a 404 from a server that predates the route, a
-   * transport failure): the caller then removes nobody, and an unanswered question must not reach
+   * ASKED WITHOUT THE TREE (weak-network audit 4.3): `GET /api/mls/groups/:groupId/revoked-leaves`
+   * names the revoked devices among the group's members, a short list (usually empty), and the
+   * intersection with `identities` is made here. The tree used to travel in a `POST` body - tens of
+   * kB for a community, buffered by nginx and uploaded on a thin link for an empty answer - which
+   * remains the path for a server with no `GET` ({@link postRevokedLeaves}, a dated shim).
+   *
+   * THROWS on any answer that is not one (a refusal, a transport failure): the caller then removes nobody, and an unanswered question must not reach
    * it looking like "none revoked". AN ALLOWLIST: only an identity this call SENT can come back.
    *
    * Under the `read` head deadline (`DEADLINE_MS.read`, `requestDeadline.ts`), though it is a POST:
@@ -3189,6 +3200,58 @@ export class MlsDeliveryApi {
    * on, releasing the lane.
    */
   async fetchRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
+    if (identities.length === 0) return [];
+    if (!this.revokedLeavesGetMissing) {
+      const listed = await this.listRevokedDevices(groupId);
+      if (listed !== null) {
+        // THE INTERSECTION IS HERE: the server names the revoked devices of the group's members, and
+        // only a leaf this call SENT can come back - the same allowlist the POST answered.
+        return identities.filter((id) => {
+          const key = canonicalIdentity(id);
+          return key !== null && listed.has(key);
+        });
+      }
+    }
+    return this.postRevokedLeaves(groupId, identities);
+  }
+
+  /**
+   * `GET .../revoked-leaves`: the revoked devices among the group's members as canonical identities,
+   * or `null` when the server has no such route (its `404`; see {@link revokedLeavesGetMissing}).
+   * THROWS on any other answer that is not one, like the POST.
+   */
+  private async listRevokedDevices(groupId: string): Promise<Set<string> | null> {
+    const res = await trackedFetch(
+      this.f,
+      `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves`,
+      { method: 'GET', headers: await this.auth() },
+      { requestClass: 'read' }
+    );
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(
+        `revoked-leaves of ${groupId.slice(0, 8)}... not answered: ${res.status} body=${(await res.text()).slice(0, 200)}`
+      );
+    }
+    const data = (await res.json()) as { revoked?: unknown };
+    if (!Array.isArray(data.revoked)) {
+      throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered no list`);
+    }
+    const keys = new Set<string>();
+    for (const entry of data.revoked as Array<{ userId?: unknown; deviceId?: unknown }>) {
+      if (typeof entry?.userId !== 'string' || typeof entry.deviceId !== 'string') continue;
+      keys.add(`${canonicalUserId(entry.userId)}:${entry.deviceId}`);
+    }
+    return keys;
+  }
+
+  /**
+   * LEGACY SHIM (docs/wiki/legacy-compatibility.md, "The revoked-leaves read by `POST`"): the
+   * question asked with the tree in the body, `REVOKED_LEAVES_MAX_IDENTITIES` per request, for a
+   * server that has no `GET`. Its success is what proves the `GET` route is the missing part
+   * rather than the group, and only then is the `GET` skipped for the rest of the session.
+   */
+  private async postRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
     const sent = new Set(identities);
     const revoked: string[] = [];
     for (let i = 0; i < identities.length; i += REVOKED_LEAVES_MAX_IDENTITIES) {
@@ -3215,6 +3278,12 @@ export class MlsDeliveryApi {
       for (const id of data.revoked) {
         if (typeof id === 'string' && sent.has(id)) revoked.push(id);
       }
+    }
+    if (!this.revokedLeavesGetMissing) {
+      this.revokedLeavesGetMissing = true;
+      console.warn(
+        '[LEGACY] revoked-leaves: the server has no GET - the tree is sent in a POST body (older server)'
+      );
     }
     return revoked;
   }
