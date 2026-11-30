@@ -806,7 +806,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       );
       const seed = admissionSeed(admittedAt, joinedGroupId, log);
 
-      // FIX 1 — Add the conversation to the map early, to avoid the race between the Welcome
+      // FIX 1 - Add the conversation to the map early, to avoid the race between the Welcome
       // (which adds the group to WASM) and the arrival of system messages
       // (a channel invitation card, say) that need handleKnownGroup to find the conversation.
       if (!deps.conversations.has(joinedGroupId)) {
@@ -833,7 +833,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
         saveConversation(joinedGroupId).catch(() => {});
       }
 
-      // FIX 4 — Drain the orphan messages that arrived before the conversation was in the map
+      // FIX 4 - Drain the orphan messages that arrived before the conversation was in the map
       // (system message / Welcome race).
       deps.drainOrphanMessages?.(joinedGroupId);
 
@@ -942,7 +942,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
                   settleRow();
                 } else if (appMsg.system) {
                   if (!keepsRowOwed(appMsg)) settleRow();
-                  // FIX 2 — Replay the system messages buffered before the Welcome
+                  // FIX 2 - Replay the system messages buffered before the Welcome
                   const event = appMsg.system.event ?? '';
                   let data: any = {};
                   try {

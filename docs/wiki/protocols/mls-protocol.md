@@ -1,10 +1,10 @@
 # MLS protocol
 
-Canari implements end-to-end encryption using **MLS (Messaging Layer Security, RFC 9420)**. All encryption and decryption happens inside a **Rust/OpenMLS** WASM module (browser) or a Tauri native binary (desktop/mobile). The server stores and routes only ciphertext — it never sees plaintext.
+Canari implements end-to-end encryption using **MLS (Messaging Layer Security, RFC 9420)**. All encryption and decryption happens inside a **Rust/OpenMLS** WASM module (browser) or a Tauri native binary (desktop/mobile). The server stores and routes only ciphertext - it never sees plaintext.
 
 **Living docs** (do not archive, actively updated):
-- [`mls-desync-prevention.md`](mls-desync-prevention.md) — desync root causes and countermeasures
-- [`mls-recovery-ladder.md`](mls-recovery-ladder.md) — step-by-step recovery ladder (rung-1 commit replay → rung-2 external join → welcome_request fallback)
+- [`mls-desync-prevention.md`](mls-desync-prevention.md) - desync root causes and countermeasures
+- [`mls-recovery-ladder.md`](mls-recovery-ladder.md) - step-by-step recovery ladder (rung-1 commit replay → rung-2 external join → welcome_request fallback)
 
 ## Key properties
 
@@ -510,7 +510,7 @@ now picks its severity from the classification instead of from the bare fact tha
 for the member it was meant for (without which the classification could be right for the wrong
 reason: a malformed frame would pass the first assertion too).
 
-`requestReAdd(groupId)`: tries `externalJoin(groupId)` first (fetch the stored GroupInfo -> build a native external commit -> submit under the epoch gate -> merge, or discard + retry on an epoch race); falls back to a single `welcome_request` when no GroupInfo is available. **A 403 on the GroupInfo read is a membership ANSWER, not a failed attempt**: it arrives typed (`NotAGroupMemberError`) and retires the conversation instead of falling back, which is what makes this seam terminate on a proof rather than on its throttle — see [mls-recovery-ladder](mls-recovery-ladder.md). Self-throttled to one attempt per `RECOVERY_TIMEOUT_MS`; the SYNC_WATCHDOG drives the cadence. No reboot/CAS/successor.
+`requestReAdd(groupId)`: tries `externalJoin(groupId)` first (fetch the stored GroupInfo -> build a native external commit -> submit under the epoch gate -> merge, or discard + retry on an epoch race); falls back to a single `welcome_request` when no GroupInfo is available. **A 403 on the GroupInfo read is a membership ANSWER, not a failed attempt**: it arrives typed (`NotAGroupMemberError`) and retires the conversation instead of falling back, which is what makes this seam terminate on a proof rather than on its throttle - see [mls-recovery-ladder](mls-recovery-ladder.md). Self-throttled to one attempt per `RECOVERY_TIMEOUT_MS`; the SYNC_WATCHDOG drives the cadence. No reboot/CAS/successor.
 
 ### Our own frame from a PAST epoch was called a loss (2026-10-25)
 

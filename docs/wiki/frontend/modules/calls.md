@@ -39,7 +39,7 @@
 >    store or from an alert push - **never by restoring the fields**, which would put every
 >    student's name back in front of Google on every read receipt.
 >    ([push-payload](../../../../apps/chat-delivery-service/src/services/push-payload.ts),
->    [chat-delivery](../../services/chat-delivery.md#transport--single-gateway-fcm))
+>    [chat-delivery](../../services/chat-delivery.md#transport---single-gateway-fcm))
 > 2. **A conversation at `none` sends every frame silent, a call invite included (2026-10-14).**
 >    At `none` it arrives silent and will NOT ring; at `mentions` it still rings, because both
 >    native handlers branch on `call_invite` BEFORE the level gate. **DECIDED 2026-10-18: a ring
@@ -4291,7 +4291,7 @@ VoIP push tokens are persisted to `voip_token.txt` and registered via `/api/mls/
 
 `POST /api/calls/ring-end` with reason (`answered` / `cancelled` / `ended`) is sent to **all** members including the caller's own devices. Both platforms also arm a local 60 s timeout for the NATIVE ring; **the iOS generic FCM alert has none** - a delivered banner stays until it is removed, which `call_ring_end` does best effort (by `canariCallId`) and app activation does (`CanariPushCancelMessageNotifications` clears every chat-deep-linked banner).
 
-Ordering: `call_ring_end` must be processed **before** the foreground guard — a stale ring must clear even if the user opened the app.
+Ordering: `call_ring_end` must be processed **before** the foreground guard - a stale ring must clear even if the user opened the app.
 
 ## Sibling device awareness
 
@@ -4336,10 +4336,10 @@ Ordering: `call_ring_end` must be processed **before** the foreground guard — 
 
 ## See also
 
-- [`services/call-service.md`](../../services/call-service.md) — SFU WebRTC relay
-- [`services/chat-delivery.md#calls`](../../services/chat-delivery.md#calls) — Backend call endpoints
-- [`protocols/mls-protocol.md`](../../protocols/mls-protocol.md) — E2E encryption for call signaling
-- [`live.md`](live.md) — the livestream plan, built on this SFU once calls are revived
+- [`services/call-service.md`](../../services/call-service.md) - SFU WebRTC relay
+- [`services/chat-delivery.md#calls`](../../services/chat-delivery.md#calls) - Backend call endpoints
+- [`protocols/mls-protocol.md`](../../protocols/mls-protocol.md) - E2E encryption for call signaling
+- [`live.md`](live.md) - the livestream plan, built on this SFU once calls are revived
 
 ## The SFU runs six webrtc majors it has never placed a call on (2026-08-27)
 

@@ -153,7 +153,7 @@ and a kept one is what a later push RESURRECTS - pushed and UNSHIPPED), update S
 - Docs: JSDoc/Rustdoc required for exports. Explain WHAT and WHY, never restate types.
 - Factorization: extract and export reusable logic. Zero duplication.
 - Language: code, comments, docs and dev-facing strings MUST be English. **User-visible strings use Paraglide (`messages/fr.json`, `en.json`) on the FIRST draft** - no inline literals, ALWAYS, even in a plain `.ts` util, and even when a nearby call site already has raw strings. Nothing types a string as user-visible, so no compiler enforces it.
-- Punctuation: ASCII (`'`, `"`, `-`) everywhere; escape quotes in code. Keep French accents ONLY in localized strings and French comments.
+- Punctuation: ASCII (`'`, `"`, `-`) everywhere; escape quotes in code. Keep French accents ONLY in localized strings and French comments. **No long dash anywhere (en dash, em dash, bullet): `-` and the middle dot `·` only** (owner, 2026-11-30, [durable-rules](docs/wiki/durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts)); `no-long-dashes.test.mjs` enforces it.
 - Tests: changing logic requires changing the associated test.
 - UI: `src/app.css` holds the tokens, and **COLOUR, TYPE AND RADIUS ARE ALL SCALED SINCE #447** - seven `--text-*` steps replacing 36 sizes, and `--radius-*` replacing 14 corners with FOUR meanings (8px card / 12px larger card / 18px bubble / 999px pill). **Read the scale before reaching for a number**: `rounded-2xl` is 12px here, not Tailwind's 16px. The measured target, and the Messenger/Facebook numbers it copies, are in [design-reference](docs/wiki/frontend/design-reference.md), the only copy. No raw hex/px. `@lucide/svelte` only (NOT `lucide-svelte`, the old name - both resolve).
 

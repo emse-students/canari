@@ -5,6 +5,7 @@ import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { Post } from './entities/post.entity';
 import type { ModerationTarget } from '../spaces/bde-moderation';
+import { blockedUserIdsFor } from '../common/blocked-user-ids';
 
 /**
  * WHO A COMMENT SPEAKS AS, AND WHAT EACH READER MAY KNOW OF IT (2026-10-21).
@@ -54,6 +55,19 @@ export interface CommentViewer {
    * content WHEREVER it sits, so it is moderated without the post (owner, 2026-11-15, decision 4).
    */
   moderatedInstitutionIds: ReadonlySet<string>;
+  /**
+   * The reader is the PUBLISHER of the post these comments sit under (`isPublisherOf`: its author,
+   * or a `POST_AS_ASSO` holder for an association's post) - the one who may hide a comment under
+   * it. Never a platform admin as such; absent means false.
+   */
+  isPostPublisher?: boolean;
+  /**
+   * The writers of this page's HIDDEN comments the reader has a block with (either way), asked only
+   * when such a comment is there ({@link CommentIdentityService.blockedHiddenWriters}): the hidden
+   * comment is exempt from the block filter because it is served as a trace, so a reader who would
+   * be served it WHOLE and has blocked its writer gets the trace too (lead's review of #4300).
+   */
+  blockedWriterIds?: ReadonlySet<string>;
 }
 
 /** The facts about the post a comment sits under. */
@@ -81,7 +95,20 @@ export interface StoredComment {
   associationId?: string | null;
   /** A moderation tombstone (`comment-removal.ts`): kept only so its replies keep their context. */
   removedByModeration?: boolean;
+  /**
+   * A comment HIDDEN, never deleted: its text, media and writer stay stored (so a restore brings
+   * it back whole) and are served only to those who may restore it and to its writer. `by`
+   * says who: the post's publisher (`author`, owner 2026-11-15, decision 5) or five pending reports
+   * (`reports`, decision 17).
+   */
+  hidden?: CommentHidden;
   [key: string]: unknown;
+}
+
+/** Why and when a comment is hidden ({@link StoredComment.hidden}). */
+export interface CommentHidden {
+  by: 'author' | 'reports';
+  at: string;
 }
 
 /** The associations these comments speak for. */
@@ -152,6 +179,70 @@ export function commentRights(
   return { canEdit: author, canDelete: author || moderatesComment(c, v) };
 }
 
+/** True for a comment that is hidden, whoever hid it. */
+export function isHiddenComment(c: StoredComment): boolean {
+  return !!c.hidden && c.removedByModeration !== true;
+}
+
+/** Whether `v` wrote comment `c`: the writer's own name, or any holder of the association it speaks for. */
+function isWriterOf(c: StoredComment, v: CommentViewer): boolean {
+  return c.associationId
+    ? v.managedAssociationIds.has(c.associationId)
+    : !!v.viewerId && c.userId === v.viewerId;
+}
+
+/**
+ * May `v` HIDE comment `c`, whatever its state: the post's publisher, on a comment that is not its
+ * own - never one it wrote, nor one in the name of an association it holds `POST_AS_ASSO` in (those
+ * it edits or deletes as their author) - and never a tombstone. A hide is not a delete.
+ */
+export function mayHideComment(c: StoredComment, v: CommentViewer): boolean {
+  return c.removedByModeration !== true && v.isPostPublisher === true && !isWriterOf(c, v);
+}
+
+/**
+ * May `v` SHOW comment `c` again, whatever its state. An AUTO-hide (five reports, `by: 'reports'`)
+ * is restorable by the comment's moderators alone - the platform admin, BDE moderators
+ * (`moderatesComment`) - never by the post's publisher, who could otherwise undo the community's
+ * reports on a comment under their own post (lead, 2026-11-30, reversible). The publisher's own
+ * hide (`by: 'author'`) is theirs to undo, and a moderator's too.
+ */
+export function mayRestoreComment(c: StoredComment, v: CommentViewer): boolean {
+  if (c.removedByModeration === true) return false;
+  if (c.hidden?.by === 'reports') return moderatesComment(c, v);
+  return v.isPostPublisher === true || moderatesComment(c, v);
+}
+
+/**
+ * WHO MAY HIDE AND RESTORE A COMMENT (owner, 2026-11-15, decisions 5, 15, 17), as served per comment:
+ * `canHide` on a comment that is shown, `canRestore` on one that is hidden ({@link mayHideComment},
+ * {@link mayRestoreComment}).
+ */
+export function commentHideRights(
+  c: StoredComment,
+  v: CommentViewer
+): { canHide: boolean; canRestore: boolean } {
+  if (isHiddenComment(c)) return { canHide: false, canRestore: mayRestoreComment(c, v) };
+  return { canHide: mayHideComment(c, v), canRestore: false };
+}
+
+/** What a reader who may not see a hidden comment is served: where it sits and when, never its words or writer. */
+function hiddenTrace(c: StoredComment): Record<string, unknown> {
+  return {
+    id: c.id,
+    parentId: c.parentId ?? null,
+    createdAt: c.createdAt,
+    text: '',
+    likes: [],
+    hidden: true,
+    hiddenBy: c.hidden?.by,
+    canEdit: false,
+    canDelete: false,
+    canHide: false,
+    canRestore: false,
+  };
+}
+
 /** Whether this reader may see the real account behind a masked comment. */
 function seesAccount(c: StoredComment, v: CommentViewer): boolean {
   // Reading who wrote an association's comment is moderating that association's content.
@@ -180,7 +271,20 @@ export function serveComment<T extends StoredComment>(
       ...commentRights(c, v),
     };
   }
-  const out: Record<string, unknown> = { ...c, ...commentRights(c, v) };
+  const hideRights = commentHideRights(c, v);
+  if (isHiddenComment(c) && !isWriterOf(c, v)) {
+    const blockedWriter = !isMaskedComment(c) && v.blockedWriterIds?.has(c.userId ?? '') === true;
+    if (!hideRights.canRestore || blockedWriter) return hiddenTrace(c);
+  }
+  const out: Record<string, unknown> = { ...c, ...commentRights(c, v), ...hideRights };
+  // Silent for its writer (decision 15): they read their own words and nothing here tells them.
+  // Whoever may restore it is told it is hidden, and by what.
+  if (isHiddenComment(c) && hideRights.canRestore) {
+    out.hidden = true;
+    out.hiddenBy = c.hidden?.by;
+  } else {
+    delete out.hidden;
+  }
   delete out.associationId;
   if (c.associationId) {
     out.association = cards.get(c.associationId) ?? null;
@@ -206,6 +310,18 @@ export function commentIdentityOf(data: { anonymous?: boolean; associationId?: s
 } {
   const associationId = data.associationId || null;
   return { associationId, anonymous: !!data.anonymous && !associationId };
+}
+
+/** Whether `viewerId` publishes `post`: its author, or - for an association's post - a `POST_AS_ASSO` holder there. */
+export function publishesPost(
+  post: CommentPostFacts | undefined,
+  viewerId: string | undefined,
+  managedAssociationIds: ReadonlySet<string>
+): boolean {
+  if (!post || !viewerId) return false;
+  return post.associationId
+    ? managedAssociationIds.has(post.associationId)
+    : post.authorId === viewerId;
 }
 
 /** Resolves a reader's standing and the association cards, then serves comments through `serveComment`. */
@@ -235,10 +351,28 @@ export class CommentIdentityService {
    */
   async viewerFor(
     comments: StoredComment[],
-    who: { viewerId?: string; isGlobalAdmin?: boolean; isModerator?: boolean; postId?: string }
+    who: {
+      viewerId?: string;
+      isGlobalAdmin?: boolean;
+      isModerator?: boolean;
+      postId?: string;
+      /** The post itself, to tell whether the reader publishes it ({@link CommentViewer.isPostPublisher}). */
+      post?: CommentPostFacts;
+      /** Associations of the posts of a page, when the comments of several are served at once. */
+      postAssociationIds?: readonly string[];
+    }
   ): Promise<CommentViewer> {
     const isGlobalAdmin = who.isGlobalAdmin === true;
     const assocIds = associationIdsOf(comments);
+    // The post's own association is asked in the same membership read: publishing it is holding
+    // `POST_AS_ASSO` there, and an ordinary reader pays no query more.
+    const standingIds = [
+      ...new Set([
+        ...assocIds,
+        ...(who.post?.associationId ? [who.post.associationId] : []),
+        ...(who.postAssociationIds ?? []),
+      ]),
+    ];
     const [isModerator, standings] = await Promise.all([
       // A platform admin moderates everywhere: nothing to ask of the post.
       who.isModerator !== undefined
@@ -249,7 +383,7 @@ export class CommentIdentityService {
       // No admin tier: the pencil is the author's alone (owner, 2026-11-02). The same membership
       // read names the institutions whose MODERATE the reader holds (decision 4), so an ordinary
       // reader pays nothing more for them.
-      this.associations.commentStandings(who.viewerId, assocIds),
+      this.associations.commentStandings(who.viewerId, standingIds),
     ]);
     const moderatedAssociationIds = await this.moderatedPublishers(
       who.viewerId,
@@ -263,6 +397,7 @@ export class CommentIdentityService {
       managedAssociationIds: standings.postAs,
       moderatedAssociationIds,
       moderatedInstitutionIds: standings.moderatedInstitutions,
+      isPostPublisher: publishesPost(who.post, who.viewerId, standings.postAs),
     };
   }
 
@@ -292,6 +427,25 @@ export class CommentIdentityService {
     return new Map(rows.map((r) => [r.id, r]));
   }
 
+  /**
+   * Of the hidden, unmasked comments among `comments`, the writers `viewerId` has a block with. ONE
+   * query, and only when such a comment is there and the reader is signed in.
+   */
+  private async blockedHiddenWriters(
+    comments: readonly StoredComment[],
+    viewerId: string | undefined
+  ): Promise<ReadonlySet<string>> {
+    if (!viewerId) return new Set();
+    const writers = new Set(
+      comments
+        .filter((c) => isHiddenComment(c) && !isMaskedComment(c) && c.userId)
+        .map((c) => c.userId as string)
+    );
+    if (writers.size === 0) return new Set();
+    const blocked = await blockedUserIdsFor(this.postRepo.manager, viewerId);
+    return new Set(blocked.filter((id) => writers.has(id)));
+  }
+
   /** `comments` of one post, served to one reader. */
   async serve(
     comments: StoredComment[] | null | undefined,
@@ -300,10 +454,12 @@ export class CommentIdentityService {
   ): Promise<Record<string, unknown>[]> {
     const list = comments ?? [];
     if (list.length === 0) return [];
-    const [viewer, cards] = await Promise.all([
-      this.viewerFor(list, { ...who, postId: post.id }),
+    const [viewer, cards, blockedWriterIds] = await Promise.all([
+      this.viewerFor(list, { ...who, postId: post.id, post }),
       this.cardsFor(list),
+      this.blockedHiddenWriters(list, who.viewerId),
     ]);
+    viewer.blockedWriterIds = blockedWriterIds;
     return list.map((c) => serveComment(c, viewer, post, cards));
   }
 
@@ -327,11 +483,12 @@ export class CommentIdentityService {
     if (all.length === 0) return;
     // The standing is read once for the page; the moderator half is per ROW, each post's own scope,
     // and the publishers it moderates are read once too - only when it moderates some row at all.
-    const [base, cards, moderatedAssociationIds] = await Promise.all([
+    const [base, cards, moderatedAssociationIds, blockedWriterIds] = await Promise.all([
       this.viewerFor(all, {
         viewerId: who.viewerId,
         isGlobalAdmin: who.isGlobalAdmin,
         isModerator: false,
+        postAssociationIds: rows.map((r) => r.associationId).filter((id): id is string => !!id),
       }),
       this.cardsFor(all),
       this.moderatedPublishers(
@@ -339,6 +496,7 @@ export class CommentIdentityService {
         who.isGlobalAdmin !== true && who.moderatedPostIds.size > 0,
         associationIdsOf(all)
       ),
+      this.blockedHiddenWriters(all, who.viewerId),
     ]);
     for (const row of rows) {
       if (!Array.isArray(row.comments)) continue;
@@ -346,6 +504,8 @@ export class CommentIdentityService {
         ...base,
         isModerator: !!row.id && who.moderatedPostIds.has(row.id),
         moderatedAssociationIds,
+        isPostPublisher: publishesPost(row, who.viewerId, base.managedAssociationIds),
+        blockedWriterIds,
       };
       row.comments = (row.comments as StoredComment[]).map((c) =>
         serveComment(c, viewer, row, cards)

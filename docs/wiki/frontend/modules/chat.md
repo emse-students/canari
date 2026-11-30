@@ -10,7 +10,7 @@
 - Real-time message delivery via WebSocket (chat-gateway).
 - Offline message delivery via pull on reconnect (`fetchPendingMessages`).
 - Message reactions, edits, deletes.
-- Media attachments (images, files — CEK in MLS ciphertext).
+- Media attachments (images, files - CEK in MLS ciphertext).
   A generic file is a COMPACT ROW (2026-11-09, design audit M6): bubble-tone fill, no border, 36 px tile, ~56 dp tall (was a 70 dp bordered card); the 44 dp download button sets the floor (`MessageMediaRenderer`).
 - Read receipts.
 - In-chat message search.
@@ -6482,7 +6482,7 @@ sidebar order kept when they answer in reverse, and no retry while a sibling is 
   nodes inside a bubble are `select-text` for a mouse but `pointer-coarse:select-none` (a child's
   `select-text` beats the bubble's `select-none`, which let iOS select a word under the sheet);
   "Copier" is the touch way to copy. **The quick-reaction strip above the row is a `role="group"` named "React"** (`data-quick-reactions`), each emoji a 44 px button named "React with X" with `aria-pressed`, the glyph `aria-hidden` (S17, 2026-11-20: the iOS accessibility tree did not list the emojis; read again on the phone).
-- **Read receipts**: three states — sent / delivered / read — with distinct icons. In a DM the
+- **Read receipts**: three states - sent / delivered / read - with distinct icons. In a DM the
   reader's "Lu" marker sits under the NEWEST message of the conversation the peer has read, which must
   be the viewer's own (`dmReadAnchorId`, owner, 2026-11-13, the Messenger placement - it reuses
   `seenByAnchors`, so a DM and a group agree on "the last thing they saw"): everything read puts it

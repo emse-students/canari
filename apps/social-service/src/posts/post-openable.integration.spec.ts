@@ -758,7 +758,13 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
   describe('a report (`ModerationService.createReport`)', () => {
     const service = () => {
       const reportRepo = {
-        manager,
+        // A comment's report is filed in a transaction (`fileCommentReport`): the same client
+        // stands for it, and the transaction's repository is the report stub below.
+        manager: {
+          query: manager.query.bind(manager),
+          transaction: (run: (tx: unknown) => Promise<unknown>) =>
+            run({ query: manager.query.bind(manager), getRepository: () => reportRepo }),
+        },
         findOne: jest.fn(() => Promise.resolve(null)),
         create: jest.fn((r: unknown) => r),
         save: jest.fn((r: object) => Promise.resolve({ id: 'r1', ...r })),

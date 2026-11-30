@@ -124,6 +124,17 @@ export interface PostComment {
    * may not remove still answer it, so its row stays with no text, author or media.
    */
   removedByModeration?: boolean;
+  /**
+   * A comment HIDDEN, never deleted (owner, 2026-11-15, decisions 5 and 17): by the post's publisher
+   * (`hiddenBy: 'author'`) or after five reports (`'reports'`). Served with no text, writer or media
+   * to a reader who may not restore it (a trace, like a tombstone); with the words to one who may
+   * (`canRestore`), who sees the mark. Its writer reads it as any comment and is told nothing.
+   */
+  hidden?: boolean;
+  hiddenBy?: 'author' | 'reports';
+  /** Whether THIS reader may hide it (the post's publisher, on another's comment) / show it again. */
+  canHide?: boolean;
+  canRestore?: boolean;
 }
 
 /** The longest comment, in characters. The server copy is `COMMENT_MAX_LENGTH` in `apps/social-service/src/posts/comment-page.ts`. */
@@ -833,6 +844,25 @@ export async function editComment(
     method: 'PATCH',
     body: JSON.stringify({ text }),
   });
+}
+
+/**
+ * Hides a comment under a post the reader publishes: never a delete, and its writer is not told.
+ * A refusal is the typed 403 `COMMENT_HIDE_FORBIDDEN`.
+ */
+export async function hideComment(
+  postId: string,
+  commentId: string
+): Promise<{ ok: boolean; comment: PostComment }> {
+  return request(`/api/posts/${postId}/comments/${commentId}/hide`, { method: 'POST' });
+}
+
+/** Shows a hidden comment again: the post's publisher, or a moderator of the comment. */
+export async function restoreComment(
+  postId: string,
+  commentId: string
+): Promise<{ ok: boolean; comment: PostComment }> {
+  return request(`/api/posts/${postId}/comments/${commentId}/restore`, { method: 'POST' });
 }
 
 /** The server's answer to a comment's delete: what it dropped, and what it kept as a tombstone. */

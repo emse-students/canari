@@ -37,7 +37,7 @@
   import { reactionTypeToEmoji } from '$lib/posts/reactions';
   import { formatRelative } from '$lib/utils/time';
   import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
-  import { MENTION_USER_ID_PATTERN, normalizeMentionUserId } from '$lib/utils/mentions';
+  import { mentionTokenInTextRegex, normalizeMentionUserId } from '$lib/utils/mentions';
   import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import type { PostNotification } from '$lib/posts/api';
   import {
@@ -146,7 +146,7 @@
   // Warm the display-name cache for anyone mentioned in this row, then re-render.
   $effect(() => {
     if (!notif.text) return;
-    const re = new RegExp(`@\\[(${MENTION_USER_ID_PATTERN})\\]`, 'gi');
+    const re = mentionTokenInTextRegex();
     // A plain record rather than a Set: this is a local dedupe inside one effect run, and a Set
     // here trips `svelte/prefer-svelte-reactivity`, which cannot tell that nothing reads it.
     const seen: Record<string, true> = {};
@@ -682,7 +682,7 @@
       {:else if isLydiaPaymentsNotif || isLydiaRefundNotif || isAdminQueueNotif}
         <!-- The whole sentence is the first span above; nothing follows it. -->
       {:else if isLiveModerationNotif}
-        {#if liveModerationReason}&#8212; {liveModerationReason}{/if}
+        {#if liveModerationReason}- {liveModerationReason}{/if}
       {:else if isEventNotif}
         <!-- Built HERE, in the reader's own locale, from a type and a title - never printed back
              from a sentence the server composed. That is the whole repair. -->
@@ -703,7 +703,7 @@
                     : notif.type === 'event_coorganiser_accepted'
                       ? m.notif_event_coorganiser_accepted_text()
                       : m.notif_event_deleted_text()}
-        <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;&#8212; <EmojiText
+        <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;- <EmojiText
             text={eventReason}
           />{/if}
       {:else if isProfileNotif}

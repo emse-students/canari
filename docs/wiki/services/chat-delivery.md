@@ -666,11 +666,11 @@ is verified only by the prod deploy log.
 
 First real use, hours after it shipped. The hourly line named
 `web-d82cd226…-msi13yl3-ytaa=1419`, and a follow-up `GROUP BY` showed it climbing to 1 513 with its
-oldest row timestamped **02:00:46 that same morning** — i.e. the queue had reconstituted itself from
+oldest row timestamped **02:00:46 that same morning** - i.e. the queue had reconstituted itself from
 zero since the storm rows were purged overnight, at roughly 2.4 frames a minute of ordinary traffic.
 
 It reads exactly like WP-PENDING-1's symptom: a device receiving and never draining. It is not, and
-the thing that settled it in one query was the evidence the WARN carries — a **last `KeyPackage` of
+the thing that settled it in one query was the evidence the WARN carries - a **last `KeyPackage` of
 2026-08-10 19:47**, against a live browser on that same account whose device id is
 `…msgm5z5j-136y`. Different generation, so nobody will ever drain it: debris, not a client bug.
 
@@ -681,7 +681,7 @@ Two things follow, and both are the point of building the report rather than a c
   that differ in eight characters.
 - **The reaper still cannot touch it.** A valid key package is what disqualifies it from every ghost
   predicate, so the frames accumulate until the 90-day `RETENTION_WINDOW_MS` takes them. That is the
-  open half, and it is the one a future GC has to answer — with a predicate re-measured on the
+  open half, and it is the one a future GC has to answer - with a predicate re-measured on the
   population it will actually run against, not the one that named the last incident.
 
 #### The answer was a REVOCATION, not a sweep (2026-08-11)
@@ -699,24 +699,24 @@ Settings > Appareils connectés; measured immediately after, on prod:
 
 **A DELETE WOULD HAVE BEEN THE WRONG SHAPE, AND IT WOULD HAVE LOOKED RIGHT FOR A DAY.** The rows were
 the symptom; the cause is that the device is still a valid fan-out target. Emptying the table leaves
-the six routing memberships in place, so the next message re-queues to it and the count starts over —
+the six routing memberships in place, so the next message re-queues to it and the count starts over -
 which is precisely what the report had already caught happening once, the queue reconstituting itself
 from zero at ~2.4 frames a minute after the overnight purge. The revoke removes the membership, the
 key packages and the queue together, and records the fact in `revoked_device` so nothing re-adds it.
 
 The generalisation, and the reason this is filed as a rule rather than an incident: **when a resource
-keeps refilling, the disposal is not the fix — find the mechanism that keeps naming it as a
+keeps refilling, the disposal is not the fix - find the mechanism that keeps naming it as a
 destination, and use the product's own control over that mechanism.** A GC predicate written for this
 would have had to distinguish "a generation the user replaced" from "a device that is merely offline",
 which is a judgement the server cannot make and the user already made by replacing it.
 
 What the remaining 847 rows say is that there was nothing else of this shape: the deepest per-device
-queue is **84**, on a real user's phone whose key package predates it — the ordinary profile the
+queue is **84**, on a real user's phone whose key package predates it - the ordinary profile the
 threshold was set against, not a second runaway.
 
 #### The placeholder that took a conversation's first seat, cleaned by hand (2026-08-30)
 
-The `(userId='unknown', deviceId='pending')` member — cause, guards and story in `CHANGELOG.md` — had
+The `(userId='unknown', deviceId='pending')` member - cause, guards and story in `CHANGELOG.md` - had
 no product control that could revoke it: the revoke path above needs a real device to revoke, and this
 was not one. It was removed by hand on prod with the owner's go-ahead, in the order the rule above
 gives, and the counts are here because the frames are gone and this is the only record of what they
@@ -730,24 +730,24 @@ were.
 | `queued_message` | 194 | **0** |
 | real device rows in that DM | 8 | **8** |
 
-**The allowlist is an IDENTITY, and that is what made it safe** — the mistake the defect itself was:
+**The allowlist is an IDENTITY, and that is what made it safe** - the mistake the defect itself was:
 a shape allowlist is not an identity allowlist. `unknown` and `pending` are two literals no client can
 produce, since a real `userId` is 64 hex characters and a real `deviceId` is `web-<64 hex>-…` or
 `tauri-<64 hex>-…`. The post-check used `OR` where the delete used `AND`, a deliberately WIDER
 predicate, so it proves no row of that shape survives anywhere rather than merely that the delete ran.
 
-**What the frames were**, read before deletion: 194 in a single group from two senders — 117 commits
+**What the frames were**, read before deletion: 194 in a single group from two senders - 117 commits
 and 77 application frames, **no Welcome at all**, spanning 2026-08-27 22:04 to 2026-08-30 15:28.
 Bodies are ciphertext no device could ever open, so the shape is the entire evidence.
 
 **A CLOCK NEARLY SAID THE BLEEDING HAD STOPPED.** The newest frame was 2 h 47 old at measurement,
 which reads like the guards had closed it. Bucketed by hour against ALL traffic to the same group,
-the ghost took 2 frames where real members took 6, then 5 against 15, then 1 against 3 — about one in
+the ghost took 2 frames where real members took 6, then 5 against 15, then 1 against 3 - about one in
 four, **unchanged across the deploy that shipped the guards**. The quiet was nobody writing in the
 conversation. The guards stop a NEW placeholder; only removing the membership row stopped this one.
 
 **What this did NOT do.** The server row is not the MLS tree. If the placeholder ever took a leaf,
-only a Remove commit from a member drops it, and no server query can tell — the group sat at epoch
+only a Remove commit from a member drops it, and no server query can tell - the group sat at epoch
 118 and the placeholder held a `key_package`, so an Add is likely to have happened. That question is
 answered from a member's own client, not from here.
 
@@ -771,14 +771,14 @@ polled every 4 s. Both halves agree:
 | final depth `0`; 0 ACK failures, 0 transport failures, 0 SQLite errors | the backlog is discharged |
 
 The depth *rises* through the first 48 s (`693 → 795`) because the fan-out lags the last send by
-minutes at this volume — which is also why the harness now polls until the depth stops growing
+minutes at this volume - which is also why the harness now polls until the depth stops growing
 instead of reading it once after a fixed pause. A single read 8 s after the last send reported 615
 of the ~1 100 on their way; it cost nothing here, but it is the number a verdict quotes.
 
 **What this run does NOT establish, stated because the tempting claim is the wrong one:** 1 100 rows
 is two pages and a few seconds of transfer, so the *old* code would very likely have finished inside
 its 10 s budget too. The original timeout is not reproduced. What is established is the structural
-property the fix is made of, which is independent of link speed — partial progress, page by page —
+property the fix is made of, which is independent of link speed - partial progress, page by page -
 and reproducing the timeout would need a backlog no composer can build in under an hour.
 
 #### A page is a unit of transfer, so it is bounded in BYTES (2026-08-13)
@@ -2324,14 +2324,14 @@ for it), `migrations/054_push_delivery_records.integration.spec.ts` (the SQL aga
 counts add, concurrent writes lose nothing, the recorder's burst lands whole, the stamp never goes
 back, the 90-day sweep, the erasure takes the dates).
 
-#### Transport — single gateway (FCM)
+#### Transport - single gateway (FCM)
 
 Both platforms are delivered through **Firebase Cloud Messaging**; there is no direct
 APNs provider in the backend. For each `PushToken`, `MessagingService` issues one
 `getMessaging().send()` carrying **only the half that token's platform reads**:
 
-- an Android token gets the `data` map — read by `onMessageReceived` (fires foreground **and**
-  background) — plus an `android` block (`priority: high`, 24 h TTL);
+- an Android token gets the `data` map - read by `onMessageReceived` (fires foreground **and**
+  background) - plus an `android` block (`priority: high`, 24 h TTL);
 - an iOS token gets the `apns` block alone, shaped by `buildApnsRequest` in `push-payload.ts`,
   which spreads the same fields into a self-contained APNs payload.
 
@@ -2441,10 +2441,10 @@ APNs** for iOS tokens, using the APNs `.p8` auth key uploaded in the Firebase co
 **One send, two payload builders.** Every push leaving this service goes through
 `MessagingService` and carries an `apns` block: `buildApnsRequest` shapes the MLS one,
 `buildInternalApnsRequest` the non-MLS one (community channel messages and their silent
-`channel_read` frames, posts, form reminders — everything arriving from social-service on
+`channel_read` frames, posts, form reminders - everything arriving from social-service on
 `POST /api/internal/push/notify`). That endpoint **delegates to `sendPushToUser` and sends nothing
 itself**: it used to hold a second copy of the send loop, identical minus the `apns` block, and FCM
-turns a message with no `apns` block into a data-only push — never surfaced by iOS, never handed to
+turns a message with no `apns` block into a data-only push - never surfaced by iOS, never handed to
 the NSE. Every salon message, post, form reminder and cross-device read frame was therefore dropped
 by every iPhone while the endpoint answered `sent` (fixed 2026-08-16; `internal.controller.push.spec.ts`
 asserts the block on the message that actually reaches FCM, because `push-payload.spec.ts` had
@@ -2467,7 +2467,7 @@ forms the system default (`canari_social`, `canari_forms`). `frontend/src/lib/mo
 seam.
 
 **Client config & build:** the Firebase client config files are gitignored and injected by CI
-from secrets — `GOOGLE_SERVICES_JSON` (Android → `google-services.json`) and
+from secrets - `GOOGLE_SERVICES_JSON` (Android → `google-services.json`) and
 `GOOGLE_SERVICE_INFO_PLIST` (iOS → `canari_iOS/GoogleService-Info.plist`). The iOS Firebase
 SDK is pulled via **Swift Package Manager** (not CocoaPods). The APNs↔FCM token bridge relies
 on Firebase's App Delegate Proxy (`FirebaseAppDelegateProxyEnabled`, which must stay enabled).
@@ -2480,7 +2480,7 @@ iOS peer is a **`BGProcessingTask`** (`fr.emse.canari.cleanup`, listed in
 `BGTaskSchedulerPermittedIdentifiers`): its launch handler is registered in `canari_ios_bootstrap`
 (before `UIApplicationMain`, as `BGTaskScheduler` demands) and runs
 `canari_native_cleanup_pending_db` to clear `mls_pending.db`. A request is re-submitted on every
-background entry (`willResignActive`) and after each run, but iOS decides when — there is no
+background entry (`willResignActive`) and after each run, but iOS decides when - there is no
 guaranteed cadence.
 
 **Force-quit is terminal on iOS:** once the user swipes the app away, iOS delivers **no** silent
@@ -2754,21 +2754,21 @@ An FCM token can rotate while the phone is off; `onNewToken` only fires on **cha
 process observes**, so a rotation missed during downtime leaves the backend pushing to a dead
 token until the app is manually opened. Outbox messages queued before a reboot wait just as long.
 
-- **Android** — `CanariBootReceiver` (manifest receiver, `BOOT_COMPLETED` +
-  `MY_PACKAGE_REPLACED`, `exported="false"` — both are protected system broadcasts; requires
+- **Android** - `CanariBootReceiver` (manifest receiver, `BOOT_COMPLETED` +
+  `MY_PACKAGE_REPLACED`, `exported="false"` - both are protected system broadcasts; requires
   `RECEIVE_BOOT_COMPLETED`). On fire (`goAsync` + wake lock + worker thread, like
   `CanariNotificationActionReceiver`):
   1. Force-reads the current FCM token (`Tasks.await(FirebaseMessaging.getInstance().token)`),
      persists it (`fcm_token.txt` + prefs) and re-registers it on the backend via the PushSecret
      endpoint `POST /api/mls/push/refresh-token`
      (`CanariFirebaseMessagingService.refreshTokenOnBackend`, now a companion function). The
-     backend refresh is unconditional — even an unchanged token heals a server-side entry that
+     backend refresh is unconditional - even an unchanged token heals a server-side entry that
      expired while the device was off.
   2. Drains the outbox mirror through the shared `drainOutboxBackground` path (which also warms
      the MLS state via the JNI). Skipped silently when the device is not enrolled
      (`push_context.json` / pushSecret absent).
   `BOOT_COMPLETED` is delivered post-unlock, so credential-encrypted storage is available.
-- **iOS** — no OS boot hook exists, and the equivalent CANNOT be a launch-time fetch. Until
+- **iOS** - no OS boot hook exists, and the equivalent CANNOT be a launch-time fetch. Until
   2026-08-28 `canari_push.mm` `CanariPushSetup` called `tokenWithCompletion` at the bottom of
   `canari_ios_bootstrap()`, as the declared mirror of Android's step 1 - but FIRMessaging cannot mint
   an FCM token before an APNs token exists, and that only arrives after
@@ -2887,16 +2887,16 @@ group summary, avatar/initials fallback, and sender-name subtitles inside group 
 
 **Per-conversation stacking**
 
-- **Android** — `NotificationCompat.MessagingStyle` already stacks successive messages of the same
+- **Android** - `NotificationCompat.MessagingStyle` already stacks successive messages of the same
   conversation into a single notification since the initial implementation. Each conversation gets a
   stable `notifId` (`getStableNotifId(groupId)`); rebuilding from the active notification (bounded to
   `MAX_NOTIF_MESSAGES = 6`) preserves history across pushes. All conversation notifications carry
   `.setGroup(GROUP_KEY_MESSAGES)` so Android bundles them under one expandable group.
-- **iOS** — two paths, unified under the same `threadIdentifier = groupId` model:
+- **iOS** - two paths, unified under the same `threadIdentifier = groupId` model:
   - **App killed** (`NotificationService.swift`): the NSE already set per-conversation
     `threadIdentifier` (WP-iOS-7), so successive pushes from the same groupId stack naturally.
   - **App alive** (`canari_push.mm`): `CanariShowMessageNotification` previously passed the flat
-    `@"canari_messages"` thread for every chat notification — successive messages overwrote each
+    `@"canari_messages"` thread for every chat notification - successive messages overwrote each
     other regardless of conversation. Now it passes `groupId` as `threadIdentifier` (fallback
     `@"canari_messages"` when empty), mirroring the NSE. Social/form notifications keep their own
     threads (`canari_social`/`canari_forms`).
@@ -2909,7 +2909,7 @@ Client detail: [mobile](../frontend/mobile.md#the-face-on-a-notification-and-wha
 
 **Group summary**
 
-- **Android** — `refreshBadgeSummary` builds a group-summary notification (`.setGroupSummary(true)`)
+- **Android** - `refreshBadgeSummary` builds a group-summary notification (`.setGroupSummary(true)`)
   on `GROUP_KEY_MESSAGES` every time a message notification is posted or cancelled. The summary
   carries the unread-conversation count via `.setNumber(count)` which also serves as the launcher
   badge (WP-XP-2). When the count hits 0 the summary is cancelled.
@@ -2942,7 +2942,7 @@ The fix is that neither caller asks a layer that has not caught up about a recor
 `countUnreadConversations` adds or removes it from the set it counts. A reaction passes nothing -
 it is deliberately not part of the messages bundle. *Never learn by failing what a fact could have
 told you.*
-- **iOS 15+** — `UNMutableNotificationContent.summaryArgument` is set to the conversation title
+- **iOS 15+** - `UNMutableNotificationContent.summaryArgument` is set to the conversation title
   (group name for groups, sender name for DMs, `"Canari"` fallback). The system shows this text in
   the stacked-notification group summary line. Set by both paths:
   - App alive: `CanariShowLocalNotification` (new `summaryArgument` parameter).
@@ -2950,9 +2950,9 @@ told you.*
 
 **Subtitle (group chats)**
 
-- **Android** — `MessagingStyle.Message` already carries the sender `Person` object, so the sender
+- **Android** - `MessagingStyle.Message` already carries the sender `Person` object, so the sender
   name is shown inline with each stacked message.
-- **iOS** — `UNMutableNotificationContent.subtitle` is set to the sender name inside group
+- **iOS** - `UNMutableNotificationContent.subtitle` is set to the sender name inside group
   conversations (when `isGroup && senderName` is non-empty). Both the app-alive path
   (`CanariShowLocalNotification` new `subtitle` parameter) and the NSE path
   (`applyMessageContent`) set it. Flat DMs already have the sender as the title, so no subtitle is
@@ -2971,7 +2971,7 @@ When the opportunistic outbox drain (FCM push, Welcome join, boot receiver) leav
 (network down, server unreachable), a shared deferred-retry engine automatically retries with
 exponential backoff on both platforms.
 
-- **Android** — `OutboxRetryWorker` (WorkManager): expedited one-shot work request with exponential
+- **Android** - `OutboxRetryWorker` (WorkManager): expedited one-shot work request with exponential
   backoff (30s → 60s → 120s …), constrained to `NetworkType.CONNECTED` like the iOS twin. It is
   enqueued as ONE unique work (`canari_outbox_retry`, `APPEND_OR_REPLACE`, so each enqueue is owed a
   drain after it). The plain requests of earlier builds were unconstrained; they are cancelled once
@@ -2986,14 +2986,14 @@ exponential backoff on both platforms.
   The flag resets when the user opens the app (`MainActivity.onResume`). A run that finds the app in
   front ENDS its request (the outbox is the page's), and the app's move to the background enqueues a
   fresh one when the mirror still holds an entry.
-- **iOS** — `BGTaskScheduler` handler `fr.emse.canari.outboxRetry`: `BGProcessingTaskRequest` with
+- **iOS** - `BGTaskScheduler` handler `fr.emse.canari.outboxRetry`: `BGProcessingTaskRequest` with
   `requiresNetworkConnectivity = YES`. The handler drains the outbox mirror and re-submits the
   request on failure so a window always stays queued. Unlike Android WorkManager, iOS
-  BGTaskScheduler offers no guaranteed cadence — the "open the app" nudge (`CanariShowPendingSyncNotification`)
+  BGTaskScheduler offers no guaranteed cadence - the "open the app" nudge (`CanariShowPendingSyncNotification`)
   remains the safety net. The existing cleanup handler (`fr.emse.canari.cleanup`) is unchanged.
 
 Both platforms trigger the retry from the same seam: `maybeNotifyPendingSync` /
-`CanariMaybeNotifyPendingSync` — when the opportunistic drain leaves `remaining > 0`, it shows the
+`CanariMaybeNotifyPendingSync` - when the opportunistic drain leaves `remaining > 0`, it shows the
 nudge AND schedules the next automatic retry. This closes the "Foreground/background service"
 parity row.
 

@@ -11,7 +11,7 @@ The call-service is a **Selective Forwarding Unit (SFU)** for WebRTC calls. It:
 - Accepts WebSocket connections from call participants.
 - Validates room access via short-lived tokens issued by [`chat-delivery-service`](chat-delivery.md).
 - Forwards encrypted RTP streams between peers in a room (one peer per user, sibling eviction).
-- Relies on Cloudflare TURN for NAT traversal — the SFU itself is relay-only.
+- Relies on Cloudflare TURN for NAT traversal - the SFU itself is relay-only.
 - Provides on-demand and periodic keyframe recovery for video tracks.
 
 The SFU does **not** decrypt media: RTP packets are forwarded opaquely (E2E encryption happens at the browser/MLS layer). It cannot read audio/video content.
@@ -325,7 +325,7 @@ the dev seed writes `call-service`.
 
 - Rooms are created on first `Join` and evicted when the last seat is freed.
 - Stale rooms (no signal activity > 30 minutes) are cleaned up by a background tokio task (every 5 minutes).
-- **Every path that drops a peer calls `RTCPeerConnection::close()` first** — the ordinary hangup,
+- **Every path that drops a peer calls `RTCPeerConnection::close()` first** - the ordinary hangup,
   sibling eviction and the stale-room reaper alike. webrtc-rs holds the ICE agent and its TURN
   allocation until told to let go, and a relay allocation left running is billed against the same
   monthly budget [`getIceServers`](chat-delivery.md#calls) refuses credentials to protect. It is
@@ -344,13 +344,13 @@ that ambiguity readable only from the source - [backlog P3](../backlog.md).
 
 The credentials come from:
 
-- `CLOUDFLARE_CALLS_API_TOKEN` — API token for Cloudflare
-- `CLOUDFLARE_TURN_KEY_ID` — TURN key identifier
-- `CLOUDFLARE_TURN_TTL_SECONDS` — Credential TTL (default: 7200)
+- `CLOUDFLARE_CALLS_API_TOKEN` - API token for Cloudflare
+- `CLOUDFLARE_TURN_KEY_ID` - TURN key identifier
+- `CLOUDFLARE_TURN_TTL_SECONDS` - Credential TTL (default: 7200)
 
 If Cloudflare is not configured, it falls back to `TURN_URL` / `TURN_USERNAME` / `TURN_CREDENTIAL` env vars (dev only). Without any TURN configuration, falls back to Google STUN only.
 
-The SFU filters out TURN URLs incompatible with webrtc-rs (TCP, TLS, port 53, 80, 443) — only TURN/UDP is usable.
+The SFU filters out TURN URLs incompatible with webrtc-rs (TCP, TLS, port 53, 80, 443) - only TURN/UDP is usable.
 
 ## Video keyframe recovery
 
@@ -404,9 +404,9 @@ identity must not become two values.
 | `[call] ice Failed\|Disconnected room= peer= connected_ms= …` | ICE left `connected` | `Failed` is terminal (negotiation gave up); `Disconnected` is NOT - webrtc-rs reports it on missed consent checks and may return to `connected`. Carries the counts |
 | `[call] session end room= peer= disposition= …` | socket closed | **the record** |
 
-`peer` is `{user_id}:{uuid}` — one socket, not one user, so a user's two devices are two records.
+`peer` is `{user_id}:{uuid}` - one socket, not one user, so a user's two devices are two records.
 
-### Disposition — why the session ended
+### Disposition - why the session ended
 
 Set **once, first cause wins**. An evicted device sends a `Close` frame moments later and a reaped
 room's socket errors out afterwards; recording the last event would report the consequence and hide
@@ -415,16 +415,16 @@ the cause. The tokens are a contract the campaign greps on, pinned by
 
 | Token | Meaning | Level |
 |---|---|---|
-| `client-close` | the client sent a `Close` frame — a hangup | info |
+| `client-close` | the client sent a `Close` frame - a hangup | info |
 | `sibling-evicted` | the same user joined from another device; this one was replaced | info |
 | `resumed` | p2p: the same device took its seat back on a new socket before this one was seen to die | info |
-| `transport-error` | the socket errored mid-call — the network went away (p2p: the seat stays away for a resume) | warn |
-| `stream-ended` | the stream ended with no `Close` frame — a client that died | warn |
+| `transport-error` | the socket errored mid-call - the network went away (p2p: the seat stays away for a resume) | warn |
+| `stream-ended` | the stream ended with no `Close` frame - a client that died | warn |
 | `rate-limited` | > 50 frames/s; the SFU disconnected it | warn |
 | `send-failed` | the SFU could not write to this peer | warn |
 | `room-reaped` | the room was still held when the 30-minute reaper ran | warn |
-| `keepalive-lost` | the peer answered none of the last two keepalive pings — a half-open socket, the network gone (p2p: the seat stays away for a resume) | warn |
-| `unknown` | no branch classified the ending — a hole in `main.rs`, not in the call | warn |
+| `keepalive-lost` | the peer answered none of the last two keepalive pings - a half-open socket, the network gone (p2p: the seat stays away for a resume) | warn |
+| `unknown` | no branch classified the ending - a hole in `main.rs`, not in the call | warn |
 
 Only the first three are endings the design intends; everything else accuses. In p2p mode `transport-error`, `stream-ended`, `send-failed` and `keepalive-lost` keep the seat away for a resume ([peer-to-peer mode](#peer-to-peer-mode-2026-10-17)) - the record still accuses, because the network went.
 
@@ -437,14 +437,14 @@ Only the first three are endings the design intends; everything else accuses. In
 ```
 
 - **`duration_ms` next to `connected_ms`** is the pair that answers "was the call short, or did it
-  never happen". `connected_ms=-` means media never flowed at all — it is rendered as a dash rather
+  never happen". `connected_ms=-` means media never flowed at all - it is rendered as a dash rather
   than a zero precisely so it cannot be read as a very short call.
 - **`offer_in` / `answer_out` / `offer_out` / `answer_in`** say *which side sent* and *which side
   never arrived*. A peer with `offer_in=1 answer_out=0` was answered by nobody; `offer_out=3
   answer_in=0` is a client that ignored renegotiation.
 - **`ice_in` vs `ice_out`** separate a TURN fault from a client that never trickled: candidates
   gathered on both sides with no pair formed is the former, `ice_in=0` is the latter. They look
-  identical without the counts, which is why the terminal ICE line carries them too — built out of
+  identical without the counts, which is why the terminal ICE line carries them too - built out of
   the same helper as the record so the two cannot disagree.
 - **`ice_buffered`** counts candidates that arrived before the offer was applied (normal trickle
   ordering); `ice_in_failed` counts ones that were rejected.
@@ -453,7 +453,7 @@ Only the first three are endings the design intends; everything else accuses. In
 
 **No line per ICE candidate.** A call gathers dozens, on every socket, and a per-candidate line at
 info level would bury the eight lines that answer a question. The count at the end of negotiation is
-the figure; the trickle is not. Likewise, no log line carries an SDP blob or a candidate string —
+the figure; the trickle is not. Likewise, no log line carries an SDP blob or a candidate string -
 `SignalMessage::kind()` exists so a line can name the frame without its payload.
 
 `resolve_peer` also stays **silent when the disposition is already set**: an evicted device keeps
@@ -464,7 +464,7 @@ noise about a cause already named.
 
 `apps/call-service/src/main.rs` `#[cfg(test)] mod tests` (10 tests) for the ledger and the token
 contract, and `apps/chat-delivery-service/src/services/calls.service.spec.ts`
-(`the server-side call record`) for the invite half. Neither asserts a wall clock — only whether a
+(`the server-side call record`) for the invite half. Neither asserts a wall clock - only whether a
 duration is present or absent.
 
 ## The end-to-end call in CI
@@ -619,6 +619,6 @@ and this call is what any port would have to pass.
 
 ## See also
 
-- [`chat-delivery-service` calls API](chat-delivery.md#calls) — room token issuance, ring signaling
-- [`protocols/mls-protocol.md`](../protocols/mls-protocol.md) — MLS E2E encryption for call signaling
-- [`frontend/modules/calls.md`](../frontend/modules/calls.md) — Call UI module
+- [`chat-delivery-service` calls API](chat-delivery.md#calls) - room token issuance, ring signaling
+- [`protocols/mls-protocol.md`](../protocols/mls-protocol.md) - MLS E2E encryption for call signaling
+- [`frontend/modules/calls.md`](../frontend/modules/calls.md) - Call UI module

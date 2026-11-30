@@ -830,7 +830,7 @@ export interface EncryptedGraineRow {
  * Two implementations exist: IndexedDbStorage (browser / PWA) and SqliteStorage (Tauri desktop/mobile).
  * Conversation metadata is stored as plaintext; message content is encrypted with the user's
  * device key (32-byte key derived from the PIN via Argon2id once at first login) using AES-256-GCM.
- * No PBKDF2 or per-message salt is needed — the device key is imported directly as a CryptoKey.
+ * No PBKDF2 or per-message salt is needed - the device key is imported directly as a CryptoKey.
  */
 /**
  * The local store.

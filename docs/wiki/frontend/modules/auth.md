@@ -2684,14 +2684,14 @@ in-memory list goes too (`forgetAccount` in the sign-out handler), which it neve
 
 Driven by `startLoginFlow()` in `components/layout/ChatBackgroundService.svelte`.
 
-**First sign-in** — OIDC, then the PIN sheet (with the "stay signed in" opt-in). Immediately after
+**First sign-in** - OIDC, then the PIN sheet (with the "stay signed in" opt-in). Immediately after
 the PIN is accepted, `BiometricEnrollSheet` offers biometric unlock, but only if the hardware is
 available, biometrics are not already configured, and the offer was not previously declined. It
 cannot be offered earlier: the device key does not exist until the first PIN entry. Declining is
 permanent (`canari_biometric_prompt_dismissed` in `localStorage` **and** the native flag
 `biometricPromptDismissed`, so it survives an Android process kill).
 
-**Later sign-ins** — with biometrics enrolled, `BiometricBottomSheet` opens alongside the OS prompt.
+**Later sign-ins** - with biometrics enrolled, `BiometricBottomSheet` opens alongside the OS prompt.
 On failure or cancellation there is no silent fallback: the PIN sheet opens, keeping the "use
 fingerprint" button so the prompt can be retried (the button is hidden when no biometric is
 usable). With a stored key and no biometrics, login is silent; the PIN sheet only appears if it

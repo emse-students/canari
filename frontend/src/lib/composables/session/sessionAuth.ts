@@ -2125,7 +2125,7 @@ export async function loginImpl(
     mlsService.logKeyPackageCensus();
 
     // Fire-and-forget: saveDeviceKey is independent of conversation loading.
-    // The device key is always saved — on Tauri it feeds push_context.json for
+    // The device key is always saved - on Tauri it feeds push_context.json for
     // background FCM decryption; on web it powers auto-login.
     // Biometric mode derives nothing: the keystore holds the key, so there is nothing to vault.
     //
@@ -3245,7 +3245,7 @@ export async function nativeStorageLoginImpl(
  *
  * When the keystore is empty (first launch, app reinstall), the biometric prompt
  * still appears (user-presence check) but loginImpl will surface a clean
- * "keystore empty" error — the caller should then fall back to the PIN modal
+ * "keystore empty" error - the caller should then fall back to the PIN modal
  * without showing an error to the user.
  *
  * `opts.unattended` reads the key with NO sheet. The CALLER decides it, because only the caller
@@ -3270,7 +3270,7 @@ export async function biometricLoginImpl(
     }
     cb.log(`[BIOMETRIC] Authenticating for userId=${savedUser.slice(0, 8)} via device keystore...`);
     ctx.setUserId(savedUser);
-    // Pass an empty PIN AND an empty device key — loginImpl selects its mode from that pair,
+    // Pass an empty PIN AND an empty device key - loginImpl selects its mode from that pair,
     // and only (deviceKey === '' && pin === '') means biometric. Clearing the device key is
     // required, not cosmetic: after a failed PIN attempt the session still holds the derived
     // key, which would put loginImpl in vault mode and silently retry that same key instead
