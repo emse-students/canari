@@ -169,6 +169,9 @@ export function countSeamGaps(
 let pending: string[] = [];
 /** The sequence number of each pending line, parallel to {@link pending}. */
 let pendingSeqs: number[] = [];
+/** Why nothing is being written, when nothing is. Shown in the export header. */
+export type PersistenceState = 'ok' | 'unavailable' | 'failed' | 'discarded';
+
 /** Numbers the memory bound dropped from the front of the pending lines since they were last taken. */
 let pendingDroppedFront = 0;
 let pendingChars = 0;
