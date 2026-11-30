@@ -12,6 +12,18 @@ export const BIO_ERASURE_CODES = {
   scopeUnavailable: 'BIO_ERASURE_SCOPE_UNAVAILABLE',
 } as const;
 
+/**
+ * The typed codes of a refused moderation act that social-service may answer a scope question with
+ * (`apps/social-service/src/spaces/bde-moderation.ts`, pinned by `bio-erasure.spec.ts`). A 403 carrying
+ * anything else is no verdict on the scope.
+ */
+export const BIO_SCOPE_REFUSAL_CODES: readonly string[] = [
+  'MODERATOR_REQUIRED',
+  'MODERATION_OUT_OF_SCOPE',
+  'MODERATION_OUTSIDE_OWN_INSTITUTION',
+  'MODERATION_RESERVED_TO_PLATFORM_ADMIN',
+];
+
 /** A bio is ERASED, never rewritten (owner, 2026-11-15, decision 16): any field but `reason` is refused. */
 export class BioErasureTakesNoTextError extends BadRequestException {
   constructor(readonly fields: string[]) {

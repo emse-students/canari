@@ -31,3 +31,5 @@ added to the page without a test - or a test without a row - fails `make test-ci
 
 **Proof.** The two specs and the parity guard pass on `main`, and the parity guard asserts that the
 number of `it.todo` rows per tag equals the number of grid cells carrying that tag on the page.
+
+_2026-11-30: the `[BIO]` rows are no longer a gap: the bio erasure is built and asserted by `bio-erasure.spec.ts` (core-service), `internal-moderation.controller.spec.ts` and the `assertModeratesUser` case of `bde-moderation.integration.spec.ts` (social-service). The grid spec, when written, takes them as rows rather than as `it.todo`._

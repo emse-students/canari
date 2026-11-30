@@ -2,7 +2,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
 import { socialUrl } from '../internal/service-urls';
 import { internalSocialRequestConfig } from '../payment/social-internal-client';
-import { BioErasureOutOfScopeError, BioErasureScopeUnavailableError } from './bio-erasure.errors';
+import {
+  BIO_SCOPE_REFUSAL_CODES,
+  BioErasureOutOfScopeError,
+  BioErasureScopeUnavailableError,
+} from './bio-erasure.errors';
+import type { BioErasureActorRole } from './entities/bio-erasure.entity';
 import { UsersService } from './users.service';
 
 /** The internal route on social-service that answers whether a moderator moderates a person. */
@@ -10,12 +15,12 @@ export function internalMayModerateUserUrl(targetUserId: string): string {
   return socialUrl(`internal/moderation/users/${encodeURIComponent(targetUserId)}/may-moderate`);
 }
 
-/** Who erases, over whom, and why (the reason is held for the journal, never stored on the row). */
+/** Who erases, over whom, and why (the reason is required: it is recorded with the erased text). */
 export interface BioErasure {
   actorId: string;
   isGlobalAdmin: boolean;
   targetId: string;
-  reason?: string;
+  reason: string;
 }
 
 /**
@@ -23,8 +28,12 @@ export interface BioErasure {
  *
  * The platform admin is global. A BDE moderator is judged by social-service - the ONE predicate
  * `mayModerateUser`, asked over the internal channel and never re-implemented here: core-service
- * holds no association membership, so a copy would drift from the mute's. Its typed refusal is
- * forwarded as is; no answer at all refuses the erasure (503), since a failure to ask is not "yes".
+ * holds no association membership, so a copy would drift from the mute's. Permission is granted ONLY
+ * on a `200 { allowed: true }`; its typed refusal is forwarded; ANYTHING else is "could not ask" (503),
+ * since a failure to ask is not "yes".
+ *
+ * RECORDED AND RECOVERABLE (lead, 2026-11-30): the erased text, the actor, their role and the reason are
+ * written to `bio_erasures` in the same transaction as the erasure (`UsersService.eraseBio`).
  */
 @Injectable()
 export class BioErasureService {
@@ -35,35 +44,47 @@ export class BioErasureService {
   /** Erases the bio of `erasure.targetId`, or throws a typed refusal; answers nothing on success. */
   async erase(erasure: BioErasure): Promise<void> {
     const { actorId, isGlobalAdmin, targetId, reason } = erasure;
-    const actor = actorId.slice(0, 8);
-    const target = targetId.slice(0, 8);
-    this.logger.debug(`[BIO_ERASURE] asked actor=${actor} target=${target} admin=${isGlobalAdmin}`);
+    const actorRole: BioErasureActorRole = isGlobalAdmin ? 'platform-admin' : 'bde-moderator';
+    this.logger.debug(`[BIO_ERASURE] asked actor=${actorId} role=${actorRole} target=${targetId}`);
     if (!isGlobalAdmin) await this.assertModeratesUser(actorId, targetId);
-    await this.users.eraseBio(targetId);
+    const erased = await this.users.eraseBio(targetId, { actorId, actorRole, reason });
+    // Full ids and the role, NEVER the bio text: the text lives only in the `bio_erasures` row.
     this.logger.log(
-      `[BIO_ERASURE] erased actor=${actor} target=${target} via=${isGlobalAdmin ? 'admin' : 'bde'} reasonChars=${reason?.length ?? 0}`
+      `[BIO_ERASURE] ${erased ? 'erased' : 'nothing to erase'} actor=${actorId} role=${actorRole} target=${targetId} reasonChars=${reason.length}`
     );
   }
 
-  /** Asks social-service; returns on `200`, throws the forwarded 403 or a 503. */
+  /** Asks social-service; returns only on `200 { allowed: true }`, else throws the forwarded 403 or a 503. */
   private async assertModeratesUser(moderatorId: string, targetId: string): Promise<void> {
+    let status: number;
+    let data: unknown;
     try {
-      await axios.post(
+      const res = await axios.post<unknown>(
         internalMayModerateUserUrl(targetId),
         { moderatorId },
         { ...internalSocialRequestConfig(), timeout: 5_000 }
       );
+      status = res.status;
+      data = res.data;
     } catch (err) {
       if (axios.isAxiosError(err) && err.response?.status === 403) {
-        const body = err.response.data as { code?: unknown; message?: unknown } | undefined;
-        const code = typeof body?.code === 'string' ? body.code : 'MODERATOR_REQUIRED';
-        this.logger.log(
-          `[BIO_ERASURE] refused by scope actor=${moderatorId.slice(0, 8)} target=${targetId.slice(0, 8)} code=${code}`
+        const code = (err.response.data as { code?: unknown } | undefined)?.code;
+        if (typeof code === 'string' && BIO_SCOPE_REFUSAL_CODES.includes(code)) {
+          const message = (err.response.data as { message?: unknown }).message;
+          this.logger.log(
+            `[BIO_ERASURE] refused by scope actor=${moderatorId} target=${targetId} code=${code}`
+          );
+          throw new BioErasureOutOfScopeError(
+            code,
+            typeof message === 'string' ? message : 'Outside the spaces you moderate'
+          );
+        }
+        // A 403 with no known code is no verdict on the scope: a bad internal secret, a WAF. It
+        // ACCUSES a misconfiguration, so it is an error and an unanswered question.
+        this.logger.error(
+          `[BIO_ERASURE] social-service answered 403 with no moderation code (internal secret or proxy misconfigured?) code=${typeof code === 'string' ? code : 'none'}`
         );
-        throw new BioErasureOutOfScopeError(
-          code,
-          typeof body?.message === 'string' ? body.message : 'Outside the spaces you moderate'
-        );
+        throw new BioErasureScopeUnavailableError('status=403 without a moderation code');
       }
       const detail = axios.isAxiosError(err)
         ? `status=${err.response?.status ?? 'none'} code=${err.code ?? 'none'}`
@@ -71,5 +92,12 @@ export class BioErasureService {
       this.logger.error(`[BIO_ERASURE] scope question unanswered: ${detail}`);
       throw new BioErasureScopeUnavailableError(detail);
     }
+    if (status === 200 && (data as { allowed?: unknown } | null | undefined)?.allowed === true) {
+      return;
+    }
+    this.logger.error(
+      `[BIO_ERASURE] scope answer is not a verdict status=${status} - refusing (contract drift between the two services?)`
+    );
+    throw new BioErasureScopeUnavailableError(`unexpected answer status=${status}`);
   }
 }

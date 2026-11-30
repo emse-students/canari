@@ -264,14 +264,14 @@ export async function muteUser(userId: string, reason?: string): Promise<MutedUs
 
 /**
  * Erases a person's bio (owner, 2026-11-15, decision 16): emptied, never rewritten - the request
- * carries a reason and no text. The platform admin, or a BDE moderator of one of the person's
- * spaces (the same reach as the mute). The route is core-service's, which asks social-service for
- * the scope. Throws {@link ModerationApiError}; `describeModerationRefusal` words its code.
+ * carries a REQUIRED reason (recorded with the erased text) and no text. The platform admin, or a
+ * BDE moderator of one of the person's spaces (the same reach as the mute). The route is
+ * core-service's, which asks social-service for the scope. Throws {@link ModerationApiError}; `describeModerationRefusal` words its code.
  */
-export async function eraseUserBio(userId: string, reason?: string): Promise<void> {
+export async function eraseUserBio(userId: string, reason: string): Promise<void> {
   const res = await apiFetch(`${coreUrl()}/api/users/${encodeURIComponent(userId)}/bio/erase`, {
     method: 'POST',
-    body: JSON.stringify(reason ? { reason } : {}),
+    body: JSON.stringify({ reason }),
   } as any);
   await throwIfRefused(res);
 }

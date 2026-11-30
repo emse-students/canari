@@ -5,16 +5,18 @@ import {
   type PipeTransform,
   ValidationPipe,
 } from '@nestjs/common';
-import { IsOptional, IsString, MaxLength, type ValidationError } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsNotEmpty, IsString, MaxLength, type ValidationError } from 'class-validator';
 import { BioErasureTakesNoTextError } from '../bio-erasure.errors';
 
-/** Body of `POST /users/:id/bio/erase`: a reason, and NOTHING else - the route takes no text. */
+/** Body of `POST /users/:id/bio/erase`: a REQUIRED reason, and NOTHING else - the route takes no text. */
 export class EraseBioDto {
-  /** Why the bio was erased; held for the moderation journal, never written to the profile. */
-  @IsOptional()
+  /** Why the bio was erased: REQUIRED, recorded with the erased text (`bio_erasures`). */
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
+  @IsNotEmpty()
   @MaxLength(500)
-  reason?: string;
+  reason!: string;
 }
 
 /**

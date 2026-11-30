@@ -42,7 +42,11 @@ describe('ModerationController - admin paths refuse a non-moderator', () => {
     listMutedUsers: jest.fn(),
     deleteCommentById: jest.fn(),
   };
-  const assoc = { isContentModerator: jest.fn().mockResolvedValue(false) };
+  const refusal = () => Promise.reject(new ForbiddenException({ code: 'MODERATOR_REQUIRED' }));
+  const assoc = {
+    isContentModerator: jest.fn().mockResolvedValue(false),
+    assertModeratesUser: jest.fn(refusal),
+  };
   const controller = new ModerationController(
     service as never,
     assoc as never,
@@ -89,8 +93,10 @@ describe('ModerationController - the BDE scope', () => {
     };
     const assoc = {
       isContentModerator: jest.fn().mockResolvedValue(true),
-      mayModerateUser: jest.fn((_u: string, target: string, o?: { isGlobalAdmin?: boolean }) =>
-        Promise.resolve(o?.isGlobalAdmin === true || target === IN)
+      assertModeratesUser: jest.fn((_u: string, target: string, o?: { isGlobalAdmin?: boolean }) =>
+        o?.isGlobalAdmin === true || target === IN
+          ? Promise.resolve()
+          : Promise.reject(new ForbiddenException({ code: 'MODERATION_OUT_OF_SCOPE' }))
       ),
       moderatedUserIds: jest.fn((_u: string, ids: string[], o?: { isGlobalAdmin?: boolean }) =>
         Promise.resolve(new Set(ids.filter((id) => o?.isGlobalAdmin === true || id === IN)))

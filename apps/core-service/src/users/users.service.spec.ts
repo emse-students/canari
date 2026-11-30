@@ -313,27 +313,66 @@ describe('UsersService.update', () => {
 });
 
 describe('UsersService.eraseBio', () => {
-  it('sets the bio column to NULL and nothing else, never a save', async () => {
-    const update = jest.fn().mockResolvedValue({ affected: 1 });
-    const save = jest.fn();
-    const service = new UsersService(
-      { update, save } as unknown as Repository<User>,
-      {} as DataSource,
-      makeBlocksStub()
+  const record = { actorId: 'actor-1', actorRole: 'bde-moderator' as const, reason: 'insult' };
+
+  /** A DataSource whose transaction runs on a manager holding `bio` for `u1` (or no row at all). */
+  function make(bio: string | null | undefined, affected = 1) {
+    const query = jest.fn(async () => (bio === undefined ? [] : [{ bio }]));
+    const save = jest.fn(async (_e: unknown, row: unknown) => row);
+    const update = jest.fn().mockResolvedValue({ affected });
+    const manager = {
+      query,
+      save,
+      create: jest.fn((_e: unknown, row: unknown) => row),
+      getRepository: jest.fn(() => ({ update })),
+    };
+    const dataSource = {
+      transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
+    } as unknown as DataSource;
+    return {
+      service: new UsersService({} as Repository<User>, dataSource, makeBlocksStub()),
+      query,
+      save,
+      update,
+    };
+  }
+
+  it('records the erased text, actor, role and reason, and sets the bio to NULL, in ONE transaction', async () => {
+    const { service, save, update, query } = make('an offensive bio');
+    await expect(service.eraseBio('u1', record)).resolves.toBe(true);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('FOR UPDATE'), ['u1']);
+    expect(save).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        targetUserId: 'u1',
+        actorUserId: 'actor-1',
+        actorRole: 'bde-moderator',
+        erasedBio: 'an offensive bio',
+        reason: 'insult',
+      })
     );
-    await service.eraseBio('u1');
     expect(update).toHaveBeenCalledWith({ id: 'u1' }, { bio: null });
+  });
+
+  it('writes nothing for a bio already empty', async () => {
+    for (const empty of [null, '', '  ']) {
+      const { service, save, update } = make(empty);
+      await expect(service.eraseBio('u1', record)).resolves.toBe(false);
+      expect(save).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('answers 404 for a row that is gone, and records nothing', async () => {
+    const { service, save } = make(undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(UserRowGoneError);
     expect(save).not.toHaveBeenCalled();
   });
 
-  it('answers 404 for a row that is gone', async () => {
-    const service = new UsersService(
-      { update: jest.fn().mockResolvedValue({ affected: 0 }) } as unknown as Repository<User>,
-      {} as DataSource,
-      makeBlocksStub()
-    );
+  it('fails as a whole when the update finds no row (the transaction rolls the record back)', async () => {
+    const { service } = make('text', 0);
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    await expect(service.eraseBio('u1')).rejects.toBeInstanceOf(UserRowGoneError);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(UserRowGoneError);
     warn.mockRestore();
   });
 });

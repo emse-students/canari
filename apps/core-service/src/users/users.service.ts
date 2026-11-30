@@ -11,6 +11,7 @@ import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { User } from './entities/user.entity';
+import { BioErasure, type BioErasureActorRole } from './entities/bio-erasure.entity';
 import {
   CreateUserDto,
   UpdateUserDto,
@@ -161,12 +162,47 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
-   * Empties a person's bio (a moderator's erasure, owner 2026-11-15, decision 16): the column goes to
-   * NULL, never to a text. One column-scoped update like every user write, so a deleted row is the
-   * typed `UserRowGoneError` (404) and nothing is inserted. Idempotent on an already empty bio.
+   * Empties a person's bio (a moderator's erasure, owner 2026-11-15, decision 16) and RECORDS it: the
+   * `bio_erasures` row - the erased text, the actor, their role, the reason - and `bio = NULL` are ONE
+   * transaction, so there is never an erasure without its recoverable text nor a record of one that did
+   * not happen. The row is read `FOR UPDATE`, so two erasures cannot both record the same text. The
+   * column goes to NULL, never to a text, as one column-scoped update like every user write; a deleted
+   * row is the typed `UserRowGoneError` (404). A bio already empty writes nothing and answers `false`.
    */
-  async eraseBio(id: string): Promise<void> {
-    await updateUserColumns(this.userRepository, id, { bio: null }, 'users.eraseBio', this.logger);
+  async eraseBio(
+    id: string,
+    record: { actorId: string; actorRole: BioErasureActorRole; reason: string }
+  ): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      const rows: { bio: string | null }[] = await manager.query(
+        'SELECT bio FROM users WHERE id = $1 FOR UPDATE',
+        [id]
+      );
+      if (rows.length === 0) throw new UserRowGoneError(id);
+      const bio = rows[0].bio;
+      if (bio === null || bio.trim() === '') {
+        this.logger.debug(`[users.eraseBio] user=${id.slice(0, 8)} bio already empty`);
+        return false;
+      }
+      await manager.save(
+        BioErasure,
+        manager.create(BioErasure, {
+          targetUserId: id,
+          actorUserId: record.actorId,
+          actorRole: record.actorRole,
+          erasedBio: bio,
+          reason: record.reason,
+        })
+      );
+      await updateUserColumns(
+        manager.getRepository(User),
+        id,
+        { bio: null },
+        'users.eraseBio',
+        this.logger
+      );
+      return true;
+    });
   }
 
   /**

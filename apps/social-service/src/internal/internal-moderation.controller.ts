@@ -43,7 +43,8 @@ export class InternalModerationController {
       this.logger.warn('[MODERATION_SCOPE] refused: no moderatorId in the question');
       throw new BadRequestException('moderatorId is required');
     }
-    // The ids are stored lowercase (`NginxAuthGuard`); a platform admin never reaches this route.
+    // The ids are stored lowercase (`NginxAuthGuard`). The question is asked WITHOUT the admin override:
+    // core-service answers the platform admin itself, so an admin id asked here is judged as a member.
     await this.associations.assertModeratesUser(moderatorId.toLowerCase(), userId.toLowerCase());
     this.logger.debug(
       `[MODERATION_SCOPE] moderator=${moderatorId.slice(0, 8)} moderates user=${userId.slice(0, 8)}`

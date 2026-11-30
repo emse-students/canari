@@ -411,7 +411,7 @@ of one of the person's spaces may now EMPTY it ([moderation-authority](moderatio
 erased, never rewritten).
 
 - **The route** is core-service's, because `users.bio` is its column: `POST /api/users/:id/bio/erase`
-  (`users/bio-erasure.controller.ts`), 204, body `{ reason? }` and NOTHING else. A `bio` or any other field is a
+  (`users/bio-erasure.controller.ts`), 204, body `{ reason }` (required) and NOTHING else. A `bio` or any other field is a
   400 `BIO_ERASURE_TAKES_NO_TEXT` (the route's own pipe, `dto/erase-bio.dto.ts`: the global pipe would strip it
   silently), so the route can never become a rewrite. The write is `UsersService.eraseBio`, one column-scoped
   `UPDATE ... SET bio = NULL`; an erased bio reads empty everywhere (`bio: null`), a deleted person is a 404, an
@@ -423,18 +423,28 @@ erased, never rewritten).
   (`isContentModerator`), then `mayModerateUser` (`bdeModeratesUserSql`), the predicate of the mute. A refusal is the
   mute's typed 403 (`MODERATOR_REQUIRED`, `MODERATION_OUT_OF_SCOPE`, `MODERATION_OUTSIDE_OWN_INSTITUTION`), forwarded
   untouched, so the one client wording (`describeModerationRefusal`) covers it. **A failure to ASK** (social-service
-  down, a timeout, the secret refused) is a typed 503 `BIO_ERASURE_SCOPE_UNAVAILABLE` and nothing is erased.
+  down, a timeout, the secret refused, ANY answer but `200 { allowed: true }`, a 403 carrying no known moderation code - a bad secret or a proxy - which also logs at ERROR) is a typed 503 `BIO_ERASURE_SCOPE_UNAVAILABLE` and nothing is erased.
 - **The reports queue.** A `user` report offers *Effacer la bio* beside the mutes, drawn from the same
   `canMuteReportedUser` the server serves (the reach of the two acts is the same, per the grid); the act then
-  reviews the report. A failed erasure leaves it pending. A post or a comment report does not offer it: the bio is a
+  reviews the report. A failed erasure leaves it pending; an erasure that succeeded and a review that then failed says so ("bio effacée, signalement toujours ouvert"). The button is drawn on a pending report only. A post or a comment report does not offer it: the bio is a
   person's text, and the report to file is the person's.
-- **The reason** (optional, 500 characters) is accepted and logged by length only: it has no home until
-  [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) (1.8.6). Nor is the person told
-  until [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) (1.8.7), which also covers
-  mutes. No migration.
+- **Recorded and recoverable** (lead's decision, 2026-11-30, reversible; [principe 2](../principes.md), the essential
+  is never lost): the erasure writes ONE row of `bio_erasures` (core-service migration 035) - the target, the actor,
+  their role (`platform-admin` or `bde-moderator`), a REQUIRED reason and THE ERASED TEXT - in the SAME transaction as
+  `bio = NULL` (`UsersService.eraseBio`, the user row read `FOR UPDATE`), so a wrongful erasure is put back by hand
+  from the row and no record exists of an erasure that did not happen. A bio already empty writes nothing. The
+  reason is mandatory in the DTO and asked by the queue's dialog. [The journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)
+  (1.8.6) adopts this row rather than adding a store. Logs carry the full ids and the role, never the text.
+- **Retention**: the row lives as long as the target's account; the erased text is deleted WITH the account
+  (`bio_erasures_target` in `erasure-policy.ts`), and the actor's id is blanked to `[deleted]` when the actor's
+  account goes (`bio_erasures_actor`). It is a moderation record of the same category as reports
+  ([register](compliance/register-of-processing.md), row C12, and the privacy policy, both updated). Nobody reads it
+  in the app yet; the journal will show it to the moderator's peers.
+- **The person may re-post a bio**: nothing blocks it. The record makes repeated abuse VISIBLE (several rows for one
+  target), which is the lever; the person is told by [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) (1.8.7).
 - **Only the bio**: the name, the cursus and the posts are MiConnect's, rewritten at every sign-in, and are not
-  covered. `ModerationController.assertModeratesUser` (the mute's) composes the same three calls inline;
-  folding it onto `AssociationsService.assertModeratesUser` is left for the journal's change to that controller.
+  covered. The mute's own guard (`ModerationController.assertModeratesUser`) delegates to the same
+  `AssociationsService.assertModeratesUser`: one answer for the mute and the erasure.
 
 ### Anonymous posts - the fourth control that predicate now gates
 

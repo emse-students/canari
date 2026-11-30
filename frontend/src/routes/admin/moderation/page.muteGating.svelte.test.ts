@@ -5,7 +5,8 @@
  * `canMuteReportedUser`. Only `true` draws the control - `false` draws none, as an absent field
  * would - so the queue never offers a mute the server would refuse.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
 import type { ContentReport } from '$lib/moderation/api';
@@ -48,6 +49,9 @@ vi.mock('$lib/live/api', async (orig) => ({
 }));
 
 import Page from './+page.svelte';
+
+// The erase dialog's outro is cut short by the unmount: the shim owns the animation's rejection.
+afterAll(adoptTransitionAnimations());
 
 function report(canMuteReporter: boolean, canMuteReportedUser: boolean): ContentReport {
   return {
@@ -134,13 +138,43 @@ describe('the moderation queue bio erasure (owner, 2026-11-15, decision 16)', ()
     expect(buttonLabelled(m.moderation_effacer_bio())).toBeUndefined();
   });
 
-  it('erases the bio of the reported person, then reviews the report', async () => {
-    moderationApi.eraseUserBio.mockResolvedValue(undefined);
-    moderationApi.reviewReport.mockResolvedValue({ ...report(false, true), status: 'reviewed' });
+  /** Opens the dialog from the row's button, types the reason and presses the dialog's own confirm. */
+  async function eraseWith(reason: string) {
+    await vi.waitFor(() => expect(buttonLabelled(m.moderation_effacer_bio())).toBeDefined());
+    buttonLabelled(m.moderation_effacer_bio())!.click();
+    await vi.waitFor(() => expect(document.querySelector('textarea')).not.toBeNull());
+    const field = document.querySelector('textarea')!;
+    field.value = reason;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    flushSync();
+    const confirm = [...document.querySelectorAll('button')]
+      .filter((b) => b.textContent?.trim() === m.moderation_erase_bio_confirm_button())
+      .at(-1)!;
+    await vi.waitFor(() => expect(confirm.disabled).toBe(false));
+    confirm.click();
+  }
+
+  it('asks a REQUIRED reason: the confirm button stays disabled until one is typed', async () => {
     await openWith(report(false, true));
     await vi.waitFor(() => expect(buttonLabelled(m.moderation_effacer_bio())).toBeDefined());
     buttonLabelled(m.moderation_effacer_bio())!.click();
-    await vi.waitFor(() => expect(moderationApi.eraseUserBio).toHaveBeenCalledWith('author'));
+    await vi.waitFor(() => expect(document.querySelector('textarea')).not.toBeNull());
+    const confirm = [...document.querySelectorAll('button')]
+      .filter((b) => b.textContent?.trim() === m.moderation_erase_bio_confirm_button())
+      .at(-1)!;
+    expect(confirm.disabled).toBe(true);
+    expect(moderationApi.eraseUserBio).not.toHaveBeenCalled();
+  });
+
+  it('erases the bio with the reason, then reviews the report', async () => {
+    moderationApi.eraseUserBio.mockResolvedValue(undefined);
+    moderationApi.reviewReport.mockResolvedValue({ ...report(false, true), status: 'reviewed' });
+    await openWith(report(false, true));
+    await eraseWith('insulting');
+    await vi.waitFor(() =>
+      expect(moderationApi.eraseUserBio).toHaveBeenCalledWith('author', 'insulting')
+    );
     await vi.waitFor(() =>
       expect(moderationApi.reviewReport).toHaveBeenCalledWith('r1', 'reviewed')
     );
@@ -153,11 +187,26 @@ describe('the moderation queue bio erasure (owner, 2026-11-15, decision 16)', ()
       new ApiRefusalError(403, 'MODERATION_OUT_OF_SCOPE', 'x')
     );
     await openWith(report(false, true));
-    await vi.waitFor(() => expect(buttonLabelled(m.moderation_effacer_bio())).toBeDefined());
-    buttonLabelled(m.moderation_effacer_bio())!.click();
+    await eraseWith('insulting');
     await vi.waitFor(() =>
       expect(document.body.textContent).toContain(m.moderation_refusal_out_of_scope())
     );
     expect(moderationApi.reviewReport).not.toHaveBeenCalled();
+  });
+
+  it('says the bio IS erased and the report still open when the review then fails', async () => {
+    moderationApi.eraseUserBio.mockReset().mockResolvedValue(undefined);
+    moderationApi.reviewReport.mockReset().mockRejectedValue(new Error('network'));
+    await openWith(report(false, true));
+    await eraseWith('insulting');
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(m.moderation_erase_bio_review_failed())
+    );
+    expect(document.body.textContent).not.toContain(m.moderation_erase_bio_error());
+  });
+
+  it('draws none on a report already reviewed', async () => {
+    await openWith({ ...report(false, true), status: 'reviewed' });
+    expect(buttonLabelled(m.moderation_effacer_bio())).toBeUndefined();
   });
 });

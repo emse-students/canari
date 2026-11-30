@@ -108,7 +108,7 @@ describe('moderation refusal codes', () => {
     ).toBe(m.moderation_refusal_bio_scope_unavailable());
   });
 
-  it('erases a bio through core-service with a reason and NO text, and reads its typed refusals', async () => {
+  it('erases a bio through core-service with a REQUIRED reason and NO text, and reads its typed refusals', async () => {
     vi.spyOn(console, 'debug').mockImplementation(() => {});
     apiFetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await expect(eraseUserBio('u 1', 'insult')).resolves.toBeUndefined();
@@ -119,16 +119,10 @@ describe('moderation refusal codes', () => {
     expect(url).toBe('https://core.test/api/users/u%201/bio/erase');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body)).toEqual({ reason: 'insult' });
-    apiFetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await eraseUserBio('u1');
-    expect(
-      JSON.parse((apiFetchMock.mock.calls.at(-1) as [string, { body: string }])[1].body)
-    ).toEqual({});
-
     apiFetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ code: 'MODERATION_OUT_OF_SCOPE' }), { status: 403 })
     );
-    const refusal = await eraseUserBio('u1').catch((e: unknown) => e);
+    const refusal = await eraseUserBio('u1', 'why').catch((e: unknown) => e);
     expect(describeModerationRefusal(refusal)).toBe(m.moderation_refusal_out_of_scope());
   });
 
