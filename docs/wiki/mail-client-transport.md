@@ -355,7 +355,27 @@ context does not contain `libs/contracts`, so nothing reads the file at run time
 `mail_socket_write`, `mail_socket_close` and `mail_socket_close_all`, to ONE compile-time destination
 (`MAIL_HOST`, `MAIL_PORT` = `partage.emse.fr:443`); nothing the page sends names a host. The reads
 arrive on a `Channel<InvokeResponseBody>` as raw bytes, never as JSON number arrays
-([durable-rules](durable-rules.md)).
+([durable-rules](durable-rules.md)), and **THE END ARRIVES ON THAT SAME CHANNEL, as its last message**
+(a JSON object, `end_message`; `mail_socket_open` takes ONE channel, `onEvent`). Tauri orders the
+messages of ONE channel by index, and nothing orders two: a raw payload of 1 KiB or more reaches the
+page through an asynchronous `fetch` (`MAX_RAW_DIRECT_EXECUTE_THRESHOLD`, tauri 2.12 `ipc/channel.rs`)
+while a small JSON is evaluated at once. With the end on a channel of its own it OVERTOOK the last
+bytes, and `tauriSocketTransport.ts` dropped them as "after the end": a WRONG PASSWORD's answer (a
+~1 KB fault the server sends right before it closes) was cut, the HTTP layer saw the stream end
+inside the response (`ended`), and the sign-in said "Vérifie ta connexion" (`transport`) instead of
+the wrong-password text - on some attempts and not others, which is the signature of a race between
+a fetched payload and a direct one. The classification was right (`AUTH_FAILED` is `bad_credentials`
+by code, never by message); the bytes never arrived. Pinned by the transport test (bytes then end on
+the one channel are handed over in that order) and by `the_end_rides_the_data_channel_as_json_never_as_raw_bytes`.
+
+**Known residual, deliberately not timed out.** Tauri's JS `Channel` buffers a message that arrives
+ahead of its index until the missing one comes. If a message were LOST (a failed `fetch` of a raw
+payload: Tauri only `console.error`s it), the end would be buffered behind it and the socket would
+hang silently. There is no clean detection point: the buffer is private to `Channel`, and Rust cannot
+see the page's fetch fail. A timer would be the answer the rules refuse (a socket's liveness is not
+a clock), so the hang is the visible end of a Tauri IPC fault; the real-`Channel` ordering test
+(`tauriSocketTransport.channel.test.ts`) pins the ordering this relies on, and a new-document open
+closes every stale socket (`mail_socket_close_all`).
 
 **The write's wire format, ONE on every platform**: `mail_socket_write({ id, data })`, `data` the
 bytes in standard padded base64 (`toBase64` in `tauriSocketTransport.ts`, decoded once by
@@ -837,6 +857,38 @@ read the claim before the stable that ships it**: the prefill and the relay's cl
 estate only once the blueprints are applied (`infrastructure/authentik/apply-blueprints.sh`). The
 two-field screen removes the loop either way; the relay still refuses (4005) every account until the
 class is written.
+
+### The graphic-consistency pass (2026-11-30, `1.8.4`)
+
+An audit of every reachable Mail screen on the Mi 9T against the Messages and Feed tabs and the
+Settings pages, fixed in one pull request:
+
+- **One header, one avatar.** The app header carries the member's avatar; the list's own header
+  (hamburger, the folder's name) no longer draws a second, red one that did nothing when tapped.
+  The folder drawer's account line keeps its avatar: it names the MAILBOX, and is the drawer's header.
+- **The list ends clear of the floating "Écrire" button** (`fabClearance`, `pb-20`: the button's
+  height and its 1rem offset, plus a gap) so the last row and the error line under it are readable.
+- **The sign-in's password has an eye** (`Input`'s `reveal` prop: Paraglide names for "show" and
+  "hide"; only a `password` field given them draws one - the app had no reveal pattern before).
+- **Canari's register is "tu" everywhere, like the Mail screens, Sky, Le Cercle and MiConnect**
+  (lead decision, 2026-11-30, reversible; the ecosystem's register,
+  [authentik](infrastructure/authentik.md#one-language-french-in-the-ecosystems-tu-2026-09-25)).
+  This pass converted every string rendered in the Settings pages and their sections (Preferences,
+  Notifications, Security with the change-PIN, Backup, Blocked, About, Storage, the minesweeper
+  rows) and the two dashboard summaries beside the Settings tile. The remaining older "vous"
+  strings (the profile page's own rows, the chat, the legal pages) are planned in
+  [backlog](backlog.d/p3-the-app-says-tu-everywhere.md) for 1.8.5.
+- **"Notifications de nouveaux mails" is a row of the Notifications list**, drawn by the same
+  `Toggle` (`layout="row"`) as every other: no icon tile, no divider, the switch on the right at the
+  same geometry (the other rows had a hand-rolled 3rem switch beside `Toggle`'s 2.75rem one; they all
+  use `Toggle` now). On Android a line under it says the persistent notification can be hidden from
+  the system settings and the reception continues.
+- **A mail banner says it is a mail on the web, a desktop and an iPhone** ("Mail de {sender}",
+  `mailNotify.ts` `raise`): those banners carry no app-owned header, so a bare sender read as a chat
+  message. Android's native builder draws its own "Mail" header and keeps the bare sender.
+- **The sign-in's address is empty on a device that never saw a MiConnect sign-in granting
+  `school_mail`: expected, not a defect** (the claim is live on production only with the `1.8.4`
+  stable; see "Production MiConnect takes the claim from a STABLE only").
 
 ### The screens (`frontend/src/lib/components/mail/`)
 

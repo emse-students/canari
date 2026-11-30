@@ -1560,6 +1560,7 @@ What must not be forgotten between the pages:
 
 ## Mobile and native -> [frontend/mobile](frontend/mobile.md)
 
+- **TAURI ORDERS THE MESSAGES OF ONE CHANNEL, NEVER OF TWO: A STREAM'S BYTES AND ITS END TRAVEL ON THE SAME CHANNEL.** A raw payload of 1 KiB or more reaches the page through an asynchronous `fetch`, a small JSON is evaluated at once, so an "end" event on a channel of its own overtook the last bytes of the mail socket and cut the answer to a wrong password into a "check your connection" (`mail_socket_open` now takes ONE channel and the end is its last message). Anything that streams bytes natively and reports its end separately has this race, whatever its payload sizes in testing. [mail-client-transport](mail-client-transport.md#the-native-socket-tauri)
 - **A READING NEEDING A PUSH TO A KILLED PHONE RUNS ON DEV, AND IS NEVER MARKED WAITS OR OWNER FOR LACK OF A SENDER.** Dev sends push since 2026-10-21 (FCM) and 2026-10-23 (APNs VoIP key), measured 2026-11-14 (`[PUSH_SEND] ... FCM sent`), and a pre-release store build points at dev ([dev-environment](infrastructure/dev-environment.md)). The one real exception is a DEVELOPMENT-signed iOS build, whose sandbox token needs the APNs key in Firebase's development slot.
 - **A NEW SYSTEM FRAMEWORK IMPORTED BY AN `.mm` FILE IS ADDED TO `canari_iOS`'S FRAMEWORKS PHASE IN
   `project.pbxproj` IN THE SAME COMMIT.** Objective-C++ gets no module auto-linking, so the

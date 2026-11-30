@@ -8,7 +8,11 @@
 //!   or a port, so nothing the page sends can point the socket anywhere else;
 //! - the connect races IPv6 and IPv4 ([`crate::happy_eyeballs::connect`], the chat socket's rule);
 //! - received bytes go to the page as RAW channel messages, never as a JSON array of numbers
-//!   (an IPC bridge serialises: durable-rules, "Mobile and native"), and the end as one typed event;
+//!   (an IPC bridge serialises: durable-rules, "Mobile and native"), and the end as one typed event
+//!   on THE SAME channel: Tauri orders the messages of ONE channel by index, but a raw payload over
+//!   1 KiB reaches the page through an asynchronous fetch while a small JSON is evaluated at once, so
+//!   an end on a channel of its own could overtake the last bytes (a wrong password's answer, sent
+//!   right before the server closes) and cut the response ([`end_message`]);
 //! - bytes sent come as ONE JSON argument, base64, on every platform ([`mail_socket_write`]): Android's
 //!   IPC never delivers a raw invoke body, and a JSON array of numbers is 3-4 characters a byte.
 //!
@@ -159,13 +163,21 @@ impl MailSockets {
     }
 }
 
-/// Opens the socket to [`MAIL_HOST`]:[`MAIL_PORT`]. Received bytes arrive on `on_data` as raw
-/// messages; the end arrives once on `on_end`. Answers the socket's id.
+/// The end of a socket as the channel's last message: JSON, among the raw bytes, so that the
+/// channel's own ordering puts it after every byte read before it.
+fn end_message(end: &MailSocketEnd) -> InvokeResponseBody {
+    InvokeResponseBody::Json(
+        serde_json::to_string(end).expect("a MailSocketEnd always serialises to JSON"),
+    )
+}
+
+/// Opens the socket to [`MAIL_HOST`]:[`MAIL_PORT`]. Received bytes arrive on `on_event` as raw
+/// messages; the end arrives once, as the last message, a JSON object ([`end_message`]). Answers
+/// the socket's id.
 #[tauri::command]
 pub(crate) async fn mail_socket_open(
     sockets: State<'_, std::sync::Arc<MailSockets>>,
-    on_data: Channel<InvokeResponseBody>,
-    on_end: Channel<MailSocketEnd>,
+    on_event: Channel<InvokeResponseBody>,
 ) -> Result<u64, MailSocketError> {
     log::debug!("[MAIL-SOCKET] open {MAIL_HOST}:{MAIL_PORT}");
     let generation = sockets.reserve().inspect_err(|_| {
@@ -210,12 +222,12 @@ pub(crate) async fn mail_socket_open(
     tauri::async_runtime::spawn(async move {
         let outcome = run(stream, rx, |bytes| {
             // A page that is gone takes no more bytes: the socket ends as if it had closed it.
-            on_data.send(InvokeResponseBody::Raw(bytes)).is_ok()
+            on_event.send(InvokeResponseBody::Raw(bytes)).is_ok()
         })
         .await;
         registry.forget(id);
         log::debug!("[MAIL-SOCKET] {id} ended: {outcome:?}");
-        if let Err(e) = on_end.send(outcome) {
+        if let Err(e) = on_event.send(end_message(&outcome)) {
             log::debug!("[MAIL-SOCKET] {id}: the page took no end event: {e}");
         }
     });
@@ -566,5 +578,22 @@ mod tests {
             serde_json::to_value(MailSocketError::ConnectFailed { detail: "d".into() }).unwrap(),
             serde_json::json!({ "kind": "connect_failed", "detail": "d" })
         );
+    }
+
+    #[test]
+    fn the_end_rides_the_data_channel_as_json_never_as_raw_bytes() {
+        // One channel, so Tauri's per-channel index puts it after every byte read before it.
+        match end_message(&MailSocketEnd::PeerClosed) {
+            InvokeResponseBody::Json(json) => assert_eq!(json, r#"{"reason":"peer_closed"}"#),
+            InvokeResponseBody::Raw(_) => panic!("the end must be JSON, a raw body is bytes"),
+        }
+    }
+
+    #[test]
+    fn the_end_has_no_channel_of_its_own() {
+        // The race this guards (an end overtaking a fetched payload) has no unit test: it needs a
+        // webview. So the SIGNATURE is pinned: `mail_socket_open` takes the one channel.
+        let source = include_str!("mail_socket.rs");
+        assert!(!source.contains(concat!("on_", "end: Channel")));
     }
 }
