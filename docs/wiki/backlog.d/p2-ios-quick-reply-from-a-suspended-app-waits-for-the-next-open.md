@@ -56,3 +56,6 @@ Not closed here: a leave whose checkpoint failed still releases the guard
 **If step 4 says `route PAGE` with the app on the home screen**, the leave did not release the guard
 (its `pause_mls_foreground` never ran, or the heartbeat still refreshed it): read the page's `[MLS]`
 leave lines in the exported log before changing anything.
+
+
+**2026-11-30 night, `1.8.4-alpha.8` (iPhone 12): BLOCKED by the bench account ([sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** Three DMs sent to the app on the Home screen produced no banner, no `[CanariNSE]` line and no push line in the syslog. The account has hit `DeviceLimitReachedError: The account already uses all 15 device slots` and every iPhone conversation shows "Waiting to be added": the device is in no group, so nothing reaches it. Revoke the stale devices of that test account on dev, then take steps 1 to 6.

@@ -90,3 +90,6 @@ be made - only the next account's first push runs the extension.
 
 PASS closes the entry, with the window of step 2 recorded as "until the next account's first push".
 If the erase line is in step 4 and `beta` stays, (2b) holds: the entry stays open with that evidence.
+
+
+**2026-11-30 night, `1.8.4-alpha.8` (iPhone 12): BLOCKED by the same bench state ([sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** Step 1 needs a push to the device and step 2 a sign-out after a day of DMs; the bench account holds 15 devices and receives no push, and a sign-out could not be re-admitted. Unblock the account first (see the quick-reply entry).
