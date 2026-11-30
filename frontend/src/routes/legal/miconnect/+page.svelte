@@ -20,7 +20,7 @@
    * 45-consent.yaml, so every account is asked once more; a MINOR revision moves `updated` alone and
    * asks nobody. check-consent-version.sh pins this value to the other four places.
    */
-  const acceptedVersion = '2026-11-29';
+  const acceptedVersion = '2026-11-30';
   const acceptedVersionLabel = acceptedVersion.split('-').reverse().join('/');
 </script>
 
@@ -90,30 +90,33 @@
     </ul>
     <p>
       MiConnect ne reçoit ni ne stocke jamais ton mot de passe : il reste chez le CAS ou les Alumni.
-      Les services reçoivent une adresse e-mail technique, pas ton adresse personnelle, à une
-      exception près : si ton compte a été créé par le CAS et que son adresse e-mail est en
+      Les services reçoivent une adresse e-mail technique, pas ton adresse personnelle, à deux
+      exceptions près. Canari : si ton compte a été créé par le CAS et que son adresse e-mail est en
       <code>etu.emse.fr</code> (élèves) ou en <code>emse.fr</code> (personnel), Canari la reçoit, pour
       te proposer la messagerie de l'École ; son serveur n'en garde que la catégorie, élève ou personnel.
-      Aucun service ne reçoit l'adresse enregistrée chez les Alumni.
+      Le "Jeu BDE" : si tu t'y connectes, il reçoit l'adresse e-mail réelle de ton compte, quelle que
+      soit son origine - celle du CAS, ou celle enregistrée chez les Alumni si ton compte a été créé par
+      les Alumni.
     </p>
     <p>
-      Ta qualité de cotisant et ton adresse e-mail des Alumni ne sont transmises à aucun service, à
-      une exception près : si ton compte a été créé par les Alumni, les administrateurs de Canari
-      peuvent le rattacher à ton compte existant. Pour en décider, ils voient l'adresse e-mail et la
-      dernière connexion à MiConnect des deux comptes quand ton nom et ta promo n'en désignent
-      qu'un, ou, s'ils le rattachent à la main, de chaque compte qu'une recherche par nom leur
-      propose ; ces informations sont lues chez MiConnect sans être conservées. Le rattachement ne
-      se fait qu'à ta connexion Alumni suivante, et seulement si le compte existant est lié au CAS
-      et que les noms vus par l'administrateur sont toujours ceux des deux comptes ; chaque
-      rattachement, ou son refus, est journalisé avec l'adresse IP de la connexion. Sky, MiGallery
-      et Le Cercle reçoivent alors, dans un jeton signé, les identifiants techniques des deux
-      comptes, pour y rattacher ou effacer le compte en double. MiConnect se sert de ta qualité de
-      cotisant : après tes cinq premières années à l'École (jusqu'au 31 août de ton année d'entrée
-      plus cinq), MiGallery, Le Cercle et le wiki Mino sont réservés aux cotisants de l'année en
-      cours, aux personnels et aux personnes que les administrateurs y autorisent. Canari reçoit le
-      fait que ton compte Alumni est lié, pour te rappeler de le lier ; et quand tu ouvres MiGallery
-      ou Le Cercle depuis Canari, son serveur lit cette même règle chez MiConnect, sans la
-      conserver, pour ne t'y ouvrir déjà connecté que si MiConnect t'y laisserait entrer.
+      Ta qualité de cotisant n'est transmise à aucun service, et ton adresse e-mail des Alumni à
+      aucun autre que le "Jeu BDE" (ci-dessus), à une exception près : si ton compte a été créé par
+      les Alumni, les administrateurs de Canari peuvent le rattacher à ton compte existant. Pour en
+      décider, ils voient l'adresse e-mail et la dernière connexion à MiConnect des deux comptes
+      quand ton nom et ta promo n'en désignent qu'un, ou, s'ils le rattachent à la main, de chaque
+      compte qu'une recherche par nom leur propose ; ces informations sont lues chez MiConnect sans
+      être conservées. Le rattachement ne se fait qu'à ta connexion Alumni suivante, et seulement si
+      le compte existant est lié au CAS et que les noms vus par l'administrateur sont toujours ceux
+      des deux comptes ; chaque rattachement, ou son refus, est journalisé avec l'adresse IP de la
+      connexion. Sky, MiGallery et Le Cercle reçoivent alors, dans un jeton signé, les identifiants
+      techniques des deux comptes, pour y rattacher ou effacer le compte en double. MiConnect se
+      sert de ta qualité de cotisant : après tes cinq premières années à l'École (jusqu'au 31 août
+      de ton année d'entrée plus cinq), MiGallery, Le Cercle et le wiki Mino sont réservés aux
+      cotisants de l'année en cours, aux personnels et aux personnes que les administrateurs y
+      autorisent. Canari reçoit le fait que ton compte Alumni est lié, pour te rappeler de le lier ;
+      et quand tu ouvres MiGallery ou Le Cercle depuis Canari, son serveur lit cette même règle chez
+      MiConnect, sans la conserver, pour ne t'y ouvrir déjà connecté que si MiConnect t'y laisserait
+      entrer.
     </p>
   </section>
 
@@ -149,8 +152,9 @@
     <p>
       Le "Jeu BDE", un jeu du bureau des élèves, est ouvert à tout compte MiConnect. Il ne reçoit
       des données que si tu t'y connectes, et reçoit alors ton adresse e-mail réelle (pas l'adresse
-      technique que MiConnect donne à certains services). Ta connexion y reste valable jusqu'à 30
-      jours sans te redemander de te connecter.
+      technique que MiConnect donne à certains services), ton nom, ton identifiant et le nom des
+      groupes MiConnect dont tu fais partie. Ta connexion y reste valable jusqu'à 30 jours sans te
+      redemander de te connecter.
     </p>
     <p>
       MiConnect fonctionne sur le serveur partagé de l'École, administré avec sa direction des

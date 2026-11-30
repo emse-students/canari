@@ -46,8 +46,18 @@ Recorded so no question answered here is asked again. Most were given during the
    unused.
 
 10. **A MiConnect application created by hand on 2026-11-29 (a game of the student office) is KEPT**
-    (owner, 2026-11-30): it is absorbed into the blueprints as it is live, its client secret read
-    through `!Env` like every other one, per item 5 (slug `jeu-bde`). Every account may sign in to it; it
+    (LEAD, 2026-11-30, taken on the owner's yes to keeping it): it is absorbed into the blueprints as it
+    runs on production, per item 5 (slug `jeu-bde`, provider `miconnect-jeu-bde`); its client secret is
+    not named there, like every provider's - authentik generated it and no apply rotates it. Every account may sign in to it; it
     receives the member's real e-mail address and its refresh tokens last 30 days - recorded as a
-    recipient in [register M1](../compliance/register-of-processing.md) and named by the minor revision of
-    `/legal/miconnect` of 2026-11-30 (no one is asked again, [2026-11-27](owner-decisions-of-2026-11-27.md) item 3).
+    recipient in [register M1](../compliance/register-of-processing.md) and named by `/legal/miconnect`
+    (item 11).
+
+11. **The Jeu BDE is a MATERIAL change of the MiConnect terms, folded into the `1.8.4` re-acceptance** (LEAD,
+    2026-11-30, under the owner's full-autonomy grant of item 2; reversible). Sending the member's REAL e-mail
+    address to a new recipient is a new disclosure, not a minor revision under the reading of
+    [2026-11-27](owner-decisions-of-2026-11-27.md) item 3. Since the `1.8.4` stable already asks every account
+    once (the version moved to `2026-11-29` on `main` while production still reads `2026-11-24`), the version
+    becomes `2026-11-30` everywhere it is written, so members accept ONE text that includes it and nobody is
+    asked twice. Charter principle 1 ([principes](../../principes.md)): a person learns where their address goes
+    before it goes there.

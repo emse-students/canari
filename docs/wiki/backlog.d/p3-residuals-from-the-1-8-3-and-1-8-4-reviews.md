@@ -36,3 +36,14 @@ deleted when it ships; a line that grows becomes its own entry.
    `MainChatPage.svelte`, a weak test: replace it with a behavioural one.
 8. **A chunk-count cap in `scanPng` (review of #4226).** The walk to the first `IDAT` goes "however
    far"; refuse a PNG with more than a few hundred chunks before `IDAT`, with a test on a crafted file.
+9. **A `set-caches` run killed between its `.env` write and the recreate (1.8.4).** The `.env` then
+   holds `AUTHENTIK_CACHE__TIMEOUT_*=0` lines that no running container carries, and a rerun is REFUSED
+   by the "nothing staged by hand rides along" check (fail-safe, the hand step shown;
+   [authentik](../infrastructure/authentik.md)). The fix: `set-caches` treats those exact lines at `0`
+   as the value it is about to write, not as a staged change, so the rerun completes by itself;
+   `authentik-release.test.sh` plants a killed run and asserts the rerun recreates and passes.
+10. **Known behaviour, not a defect (review of #4282):** a name removed by hand from both the `.env`
+    and the sibling container counts as "sibling" and is carried, which is what the sibling rule
+    intends. To be written as such into #4282's wiki section (the `set-caches` paragraph of
+    authentik.md) once #4282 merges - it edits that same paragraph, so this pull request does not -
+    and this line deleted then.

@@ -94,16 +94,22 @@ Sources: `infrastructure/authentik/blueprints/`, [authentik](../infrastructure/a
 the wiki Mino (Wiki.js - [mino-access](../infrastructure/mino-access.md); the Omeka archives were retired on
 2026-11-27, their provider deleted by the next stable), and since 2026-11-25
 the Rootz association's MDE network console, for the members of `acces-reseau` only; and since
-2026-11-30 the "Jeu BDE", a game of the student office (application slug `jeu-bde`, created by hand
-on 2026-11-29 and kept by the owner, [decisions](../decisions/owner-decisions-of-2026-11-30.md) item 10,
-absorbed into the blueprints): EVERY account may sign in to it, and for whoever does it receives the
-member's REAL e-mail address (not the synthetic one other clients get), with refresh tokens valid
-30 days; the school's CAS is the source. **The public face is `/legal/miconnect`, the ONE detailed copy** (the notice of
+2026-11-30 the "Jeu BDE" (application slug `jeu-bde`, [decisions](../decisions/owner-decisions-of-2026-11-30.md)
+items 10-11). **Purpose:** signing members in to the student office's game. **Who:** every account may
+sign in to it, and only those who do are sent anything. **What:** authentik's default `openid`, `email` and `profile`
+claims - the member's REAL e-mail address (the CAS one, or the Alumni one for an account created
+through Alumni - not the synthetic address our sites get), the name, the username and the names of
+the member's MiConnect groups ([50-providers.yaml](../../../infrastructure/authentik/blueprints/50-providers.yaml),
+`miconnect-jeu-bde`). **Retention:** MiConnect keeps the client's refresh tokens 30 days at most; what
+the game keeps is its operator's (the student office) to state, an open item of
+[the register entry](../backlog.d/p2-gdpr-compliance-the-open-items-of-the-register-2026-10-16.md)
+(n) until answered. A MATERIAL change of the terms, folded into the one re-acceptance of the `1.8.4`
+stable (version `2026-11-30`). The school's CAS is the source. **The public face is `/legal/miconnect`, the ONE detailed copy** (the notice of
 `45-consent.yaml` is two sentences and its link since 2026-11-27). Its revision of 2026-11-27 names
 every recipient above - the console and what it receives, and the two OIDC subjects Sky, MiGallery and
 Le Cercle receive in a signed token at an Alumni merge - describes the manual merge (D55: the e-mail
 and last sign-in of every eligible account a name search finds, read and not kept; the names re-checked
-at the sign-in), drops the archives, and says the cotisant rule opens MiGallery, Le Cercle and MinoWiki. Its minor revision of 2026-11-30 (`updated` only) names the Jeu BDE and what it receives; Canari's own privacy policy lists no MiConnect client, so it is unchanged. **Only a MATERIAL change asks every account
+at the sign-in), drops the archives, and says the cotisant rule opens MiGallery, Le Cercle and MinoWiki. Its revision of 2026-11-30 names the Jeu BDE and what it receives, as a MATERIAL change (version `2026-11-30`, asked once with the `1.8.4` stable); Canari's own privacy policy lists no MiConnect client, so it is unchanged. **Only a MATERIAL change asks every account
 again** (owner, 2026-11-27, [decisions](../decisions/owner-decisions-of-2026-11-27.md)): a minor revision
 moves the page's `updated` date and not `acceptedVersion`, which stays `2026-11-24` for this one. Backups: `authentik_db.sql.gz`, 14 days (section 7); the release's rollback copies, 3 copies
 and 30 days at most (M3). The public face is the MiConnect terms (`/legal/miconnect`, section 5),
