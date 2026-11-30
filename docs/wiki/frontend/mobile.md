@@ -5923,10 +5923,15 @@ service's own log (`FcmLog`, the file the page takes into the in-app log as `[NA
   (importance at or below `perceptible`); a CACHED or service process reclaimed is the system working
   as designed and an `I`, recorded on purpose (`FcmLog.iRecorded`). A stop the user, the app or an
   update asked for is an `I`.
-- **Once per death.** The instant of the last death reported is durable state
-  (`canari_process_exit` / `last_reported_ms`), written after the line: a start that finds the same
-  death says nothing, and so does a device with no record. Before Android 11 nothing is read.
-- **Never fatal, never noisy.** A failed read is one error line by class; a locked (direct boot) start
+- **Once per death, by identity.** The `pid:instant` of the newest death reported is durable state
+  (`canari_one_time_steps` / `last_process_exit_reported`), compared for EQUALITY, never ordered: a clock
+  corrected backwards cannot silence a later death. Every record in front of it in the system's list
+  (newest first, at most five) is reported, oldest first, so several deaths during direct boot are all
+  said. The marker moves only once the line REACHED the in-app log (`NativePushLog.recordLine` answers
+  its success); a refused append is tried again at the next start. Each silent return (before Android
+  11, no manager, no main-process record, already reported) leaves a logcat-only `Log.d`. A low-memory
+  kill is `W` for a `top-sleeping` process too. The time carries its UTC offset.
+- **Never fatal, never noisy.** A failed read is one error line by class (`FcmLog.e`, so it reaches the in-app log); a locked (direct boot) start
   defers with the rest of the storage-backed work.
 
 Tests: `ProcessExitLineTest` (the line, every documented reason named, the importance thresholds, the

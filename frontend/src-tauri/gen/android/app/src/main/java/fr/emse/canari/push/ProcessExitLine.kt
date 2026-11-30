@@ -30,9 +30,15 @@ import java.time.format.DateTimeFormatter
 object ProcessExitLine {
 
     /** What the system recorded of one process death; the fields the line carries. */
-    data class Exit(val reason: Int, val importance: Int, val status: Int, val atMs: Long)
+    data class Exit(val reason: Int, val importance: Int, val status: Int, val atMs: Long, val pid: Int = 0) {
+        /** The identity of this record: the process id and the instant, compared for EQUALITY only. */
+        val key: String get() = "$pid:$atMs"
+    }
 
-    // ApplicationExitInfo.REASON_* (API 30; FREEZER 31; PACKAGE_STATE_CHANGE and PACKAGE_UPDATED 34).
+    /** One line to write: its level, its text, and the record it reports. */
+    data class Report(val level: Char, val line: String, val key: String)
+
+    // ApplicationExitInfo.REASON_* (API 30; checked against android.jar 36: the codes are stable).
     private const val EXIT_SELF = 1
     private const val SIGNALED = 2
     private const val LOW_MEMORY = 3
@@ -53,7 +59,13 @@ object ProcessExitLine {
     /** RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE: at or below it the user could see or hear the app. */
     private const val IMPORTANCE_PERCEPTIBLE = 230
 
-    private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+    /** IMPORTANCE_TOP_SLEEPING: the app was the top one with the screen off - still the user's. */
+    private const val IMPORTANCE_TOP_SLEEPING = 325
+
+    /** IMPORTANCE_CANT_SAVE_STATE: a heavy-weight process the system must not kill. */
+    private const val IMPORTANCE_CANT_SAVE_STATE = 350
+
+    private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss xxx")
 
     /** The system's name for a reason code; an unknown code (a newer Android) keeps its number. */
     fun reasonName(reason: Int): String = when (reason) {
@@ -84,6 +96,8 @@ object ProcessExitLine {
         importance <= 200 -> "visible"
         importance <= 230 -> "perceptible"
         importance <= 300 -> "service"
+        importance == IMPORTANCE_TOP_SLEEPING -> "top-sleeping"
+        importance == IMPORTANCE_CANT_SAVE_STATE -> "cant-save-state"
         importance <= 400 -> "cached"
         else -> "gone"
     }
@@ -91,15 +105,25 @@ object ProcessExitLine {
     /** `W` for a death that is a defect, `I` for one that accuses nothing (see the class doc). */
     fun level(exit: Exit): Char = when (exit.reason) {
         CRASH, CRASH_NATIVE, ANR, INITIALIZATION_FAILURE, EXCESSIVE_RESOURCE_USAGE -> 'W'
-        LOW_MEMORY, SIGNALED, DEPENDENCY_DIED -> if (exit.importance <= IMPORTANCE_PERCEPTIBLE) 'W' else 'I'
+        LOW_MEMORY, SIGNALED, DEPENDENCY_DIED ->
+            if (exit.importance <= IMPORTANCE_PERCEPTIBLE || exit.importance == IMPORTANCE_TOP_SLEEPING) 'W' else 'I'
         else -> 'I'
     }
 
     /**
-     * True when this death was not reported yet. Idempotence comes from durable state: the instant
-     * of the last death reported, kept by the caller - never from a clock or from a count of starts.
+     * The deaths not reported yet, OLDEST first. `records` is the system's list, newest first; the
+     * ones in front of `lastKey` (the identity of the newest record already reported) are new. The
+     * test is EQUALITY of an identity, never an ordering of wall-clock times: a clock corrected
+     * backwards cannot silence later deaths. A `lastKey` absent from the list (evicted, or never
+     * set) reports every record given (at most what the caller read), which also covers several
+     * deaths during direct boot.
      */
-    fun isNew(exit: Exit, lastReportedMs: Long): Boolean = exit.atMs > lastReportedMs
+    fun unreported(records: List<Exit>, lastKey: String?): List<Exit> =
+        records.takeWhile { it.key != lastKey }.asReversed()
+
+    /** What to write for a list of records: one [Report] per unreported death, oldest first. */
+    fun plan(records: List<Exit>, lastKey: String?, zone: ZoneId): List<Report> =
+        unreported(records, lastKey).map { Report(level(it), format(it, zone), it.key) }
 
     /** The line: one sentence, ASCII, the instant in the device's zone. */
     fun format(exit: Exit, zone: ZoneId): String {

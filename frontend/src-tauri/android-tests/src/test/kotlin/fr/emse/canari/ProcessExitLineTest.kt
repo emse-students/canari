@@ -17,7 +17,7 @@ class ProcessExitLineTest {
     fun `a line names the reason, the importance, the status and the instant`() {
         val line = ProcessExitLine.format(Exit(reason = 3, importance = 100, status = 0, atMs = 0L), utc)
         assertEquals(
-            "[PROCESS_EXIT] the previous process ended at 1970-01-01 00:00:00: reason=low-memory importance=foreground status=0",
+            "[PROCESS_EXIT] the previous process ended at 1970-01-01 00:00:00 +00:00: reason=low-memory importance=foreground status=0",
             line,
         )
     }
@@ -65,11 +65,45 @@ class ProcessExitLineTest {
     }
 
     @Test
-    fun `a death is reported once - only one newer than the last reported`() {
-        val exit = Exit(3, 400, 0, atMs = 5_000L)
-        assertTrue(ProcessExitLine.isNew(exit, lastReportedMs = 0L))
-        assertTrue(ProcessExitLine.isNew(exit, lastReportedMs = 4_999L))
-        assertFalse(ProcessExitLine.isNew(exit, lastReportedMs = 5_000L))
-        assertFalse(ProcessExitLine.isNew(exit, lastReportedMs = 9_000L))
+    fun `top-sleeping and cant-save-state have names, and a low-memory kill while top-sleeping accuses`() {
+        assertEquals("top-sleeping", ProcessExitLine.importanceName(325))
+        assertEquals("cant-save-state", ProcessExitLine.importanceName(350))
+        assertEquals('W', ProcessExitLine.level(Exit(3, importance = 325, status = 9, atMs = 1L)))
+        assertEquals('I', ProcessExitLine.level(Exit(3, importance = 350, status = 9, atMs = 1L)))
+    }
+
+    private fun exit(pid: Int, at: Long) = Exit(3, 400, 9, at, pid)
+
+    @Test
+    fun `only the records in front of the stored identity are new, oldest first`() {
+        val list = listOf(exit(30, 300), exit(20, 200), exit(10, 100))
+        assertEquals(listOf("20:200", "30:300"), ProcessExitLine.unreported(list, "10:100").map { it.key })
+        assertEquals(listOf("30:300"), ProcessExitLine.unreported(list, "20:200").map { it.key })
+        assertTrue(ProcessExitLine.unreported(list, "30:300").isEmpty())
+    }
+
+    @Test
+    fun `a stored identity absent from the list reports every record read`() {
+        val list = listOf(exit(30, 300), exit(20, 200))
+        assertEquals(2, ProcessExitLine.unreported(list, "99:999").size)
+        assertEquals(2, ProcessExitLine.unreported(list, null).size)
+    }
+
+    @Test
+    fun `a clock corrected backwards does not silence a later death - equality, not ordering`() {
+        // The stored death carried a LATER wall-clock time than the new one.
+        val list = listOf(exit(31, 100), exit(30, 9_000))
+        assertEquals(listOf("31:100"), ProcessExitLine.unreported(list, "30:9000").map { it.key })
+    }
+
+    @Test
+    fun `the plan carries one report per new death with its level, line and key`() {
+        val list = listOf(Exit(5, 400, 0, 2_000L, 7), Exit(10, 100, 0, 1_000L, 6))
+        val plan = ProcessExitLine.plan(list, "6:1000", utc)
+        assertEquals(1, plan.size)
+        assertEquals('W', plan[0].level)
+        assertEquals("7:2000", plan[0].key)
+        assertTrue(plan[0].line.contains("reason=native-crash"))
+        assertTrue(ProcessExitLine.plan(list, "7:2000", utc).isEmpty())
     }
 }

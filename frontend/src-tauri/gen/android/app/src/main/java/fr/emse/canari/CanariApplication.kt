@@ -183,24 +183,46 @@ class CanariApplication : Application() {
      * the page takes into the in-app log - so a death `[APPLOG]` can only call "killed or crashed"
      * names its cause (`ActivityManager.getHistoricalProcessExitReasons`, Android 11+). The line and
      * its level are [ProcessExitLine]'s. Only the main process counts (a secondary process dying is
-     * another story), and a death is reported once: the instant of the last one reported is durable
-     * state, written after the line. Nothing on an older Android, and never fatal.
+     * another story), and a death is reported once: the IDENTITY (pid and instant) of the newest one reported
+     * is durable state, compared for equality and written only after the line reached the in-app log;
+     * every record newer than it in the system's list is reported, oldest first. Nothing on an older Android, and never fatal.
      */
     internal fun reportPreviousProcessExit() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            Log.d(TAG, "reportPreviousProcessExit: before Android 11, no exit record to read")
+            return
+        }
         try {
-            val manager = getSystemService(ActivityManager::class.java) ?: return
-            val newest = manager.getHistoricalProcessExitReasons(packageName, 0, EXIT_HISTORY_READ)
+            val manager = getSystemService(ActivityManager::class.java)
+            if (manager == null) {
+                Log.d(TAG, "reportPreviousProcessExit: no ActivityManager")
+                return
+            }
+            // The system's list is newest first; only the main process counts.
+            val records = manager.getHistoricalProcessExitReasons(packageName, 0, EXIT_HISTORY_READ)
                 .filter { it.processName == packageName }
-                .maxByOrNull { it.timestamp } ?: return
-            val exit = ProcessExitLine.Exit(newest.reason, newest.importance, newest.status, newest.timestamp)
-            val prefs = getSharedPreferences(PROCESS_EXIT_PREFS, Context.MODE_PRIVATE)
-            if (!ProcessExitLine.isNew(exit, prefs.getLong(LAST_EXIT_REPORTED_MS, 0L))) return
-            val line = ProcessExitLine.format(exit, ZoneId.systemDefault())
-            if (ProcessExitLine.level(exit) == 'W') FcmLog.w(TAG, line) else FcmLog.iRecorded(TAG, line)
-            prefs.edit().putLong(LAST_EXIT_REPORTED_MS, exit.atMs).apply()
+                .map { ProcessExitLine.Exit(it.reason, it.importance, it.status, it.timestamp, it.pid) }
+            if (records.isEmpty()) {
+                Log.d(TAG, "reportPreviousProcessExit: no main-process record among those read")
+                return
+            }
+            val steps = getSharedPreferences(MIGRATIONS_PREFS, Context.MODE_PRIVATE)
+            val reports = ProcessExitLine.plan(records, steps.getString(LAST_EXIT_REPORTED, null), ZoneId.systemDefault())
+            if (reports.isEmpty()) {
+                Log.d(TAG, "reportPreviousProcessExit: the newest death was already reported")
+                return
+            }
+            for (report in reports) {
+                // The line reaches logcat as well; the marker moves only once it reached the in-app log.
+                if (report.level == 'W') Log.w(TAG, report.line) else Log.i(TAG, report.line) // log-safe: a ProcessExitLine text, names of system constants and numbers only
+                if (!NativePushLog.recordLine(report.level, TAG, report.line)) {
+                    Log.w(TAG, "reportPreviousProcessExit: a line did not reach the in-app log - asked again at the next start")
+                    return
+                }
+                steps.edit().putString(LAST_EXIT_REPORTED, report.key).apply()
+            }
         } catch (e: Exception) {
-            Log.e(TAG, "reportPreviousProcessExit: exception: ${e.javaClass.simpleName}")
+            FcmLog.e(TAG, "reportPreviousProcessExit: exception: ${e.javaClass.simpleName}")
         }
     }
 
@@ -295,9 +317,8 @@ class CanariApplication : Application() {
     companion object {
         private const val TAG = "CanariApp"
 
-        /** The instant of the last process death reported, so the same one is never said twice. */
-        private const val PROCESS_EXIT_PREFS = "canari_process_exit"
-        private const val LAST_EXIT_REPORTED_MS = "last_reported_ms"
+        /** Identity (`pid:instant`) of the newest process death reported, so none is said twice. */
+        private const val LAST_EXIT_REPORTED = "last_process_exit_reported"
 
         /** How many of the system's kept deaths are read: enough to find the main process's. */
         private const val EXIT_HISTORY_READ = 5
