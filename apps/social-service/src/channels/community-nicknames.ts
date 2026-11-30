@@ -19,6 +19,12 @@ export {
 /** 403 `code`: only a moderator names somebody in a community; a member may only clear their own. */
 export const NICKNAME_REQUIRES_MODERATION = 'NICKNAME_REQUIRES_MODERATION';
 
+/**
+ * 403 `code`: the actor is MUTED (owner, 2026-11-15, decision 6 and 9): a muted person names nobody
+ * in a community - the one thing left to them is clearing their own nickname.
+ */
+export const NICKNAME_ACTOR_MUTED = 'NICKNAME_ACTOR_MUTED';
+
 /** 404 `code`: the person named is not a member of this community. */
 export const NICKNAME_TARGET_NOT_MEMBER = 'NICKNAME_TARGET_NOT_MEMBER';
 
@@ -34,6 +40,20 @@ export function mayWriteCommunityNickname(input: {
 }): boolean {
   if (input.actorCanModerate) return true;
   return input.actorIsTarget && input.isReset;
+}
+
+/**
+ * Whether a MUTED actor's write is refused: any write but clearing their own nickname. The mute is
+ * the platform's sanction ([moderation-authority](docs/wiki/moderation-authority.md#sanctions)); a
+ * community moderator who is muted keeps no power to rename a member, and can still take back the
+ * name they carry themselves.
+ */
+export function mutedActorRefused(input: {
+  actorMuted: boolean;
+  actorIsTarget: boolean;
+  isReset: boolean;
+}): boolean {
+  return input.actorMuted && !(input.actorIsTarget && input.isReset);
 }
 
 /**

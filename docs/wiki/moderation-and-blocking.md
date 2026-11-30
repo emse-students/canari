@@ -62,11 +62,9 @@ stays anonymous to the one who reported it (charter, principle 1).
 `nickname` arrived on 2026-11-08 ("Modifier les pseudos"): reportable by a member of that community
 only, its `reportedUserId` the setter read from the membership row, every refusal the `404
 CONTENT_NOT_FOUND` of a post. Only global admins see it in the queue: a BDE's scope
-(`reportInBdeScopeSql`) does not name it. A community moderator reverses one by clearing it. An MLS
-group's nicknames never reach a server and are not reportable. **A gap**: no community moderator
-sees the report, and the platform admin who does has no route to clear the nickname (owner,
-2026-11-15: it goes to the community's moderators,
-[moderation-authority](moderation-authority.md#people-profile-mute-community-nicknames)). More
+(`reportInBdeScopeSql`) does not name it - the BDE's door is not the community's. The report goes
+to THAT community's moderators ([below](#community-nickname-reports)). An MLS
+group's nicknames never reach a server and are not reportable. More
 generally the encrypted world - communities, salons, DMs, groups - has NO platform authority: neither
 the platform admin nor a BDE has a route there, and each community regulates itself by its own roles.
 
@@ -109,6 +107,35 @@ checked nothing - and five reports hide a post (auto-hide, below), so a post its
 never read could still be hidden by them. Lives already had this rule (`reportableLive`). Proven
 against PostgreSQL in `post-openable.integration.spec.ts`; the same gate also decides who a mention
 may notify ([posts](frontend/modules/posts.md#a-write-or-a-notification-follows-the-reads-predicate-2026-11-02)).
+
+### Community nickname reports
+
+Built 2026-11-30 (owner, 2026-11-15, decision 6 of [moderation-authority](moderation-authority.md)). A
+reported community nickname reaches the moderators of ITS community, by a route under the community and
+gated by the community's own grant (`memberCanModerate`) - not under `/api/moderation/*`:
+
+- `GET /channels/workspaces/:workspaceId/nickname-reports` lists the pending `nickname` reports whose
+  member row belongs to that workspace, with the reported version's text while that version is still
+  the one shown (the version is the report's subject, `<member row>@<set-at ms>`). The reporter is never
+  served. A member who does not moderate gets the typed 403 `NICKNAME_REQUIRES_MODERATION`.
+- **Clearing the nickname** (the existing `PUT .../nicknames/:userId`, `null`) reviews the pending reports
+  on the version it replaces, in the SAME transaction and under the member row's lock
+  (`CommunityNicknamesService.writeNickname`): a report filed while the write waits is judged against the
+  version really replaced. A moderator's rename does the same; a member clearing their own nickname does
+  not (the report stays, with no text, for a moderator to dismiss).
+- `POST .../nickname-reports/:reportId/dismiss` dismisses one (a community moderator). A report of another
+  community, handled already or absent is one answer, 404 `NICKNAME_REPORT_NOT_FOUND`.
+- **The platform admin keeps the global queue as recourse** and gains the act it lacked:
+  `POST /channels/nickname-reports/:reportId/clear` (`GlobalAdminGuard`) clears the reported version if it
+  is still shown and reviews the report; a version already changed only reviews it (`cleared: false`). The
+  queue draws an "Effacer le pseudo" button on a report with a preview.
+- **A muted person cannot set nicknames** (decision 9): `set` reads `user_moderation` and refuses a muted
+  actor with 403 `NICKNAME_ACTOR_MUTED` on anything but clearing their OWN nickname
+  (`mutedActorRefused`). The client words it from the code (`chat_nicknames_error_muted`).
+- The client: the community's "Modifier les pseudos" screen draws a "Pseudos signalés" section to a
+  moderator, with a clear and a dismiss control per report.
+- The journal and the notice of these acts wait for their own entries
+  ([journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)).
 
 ### One reason list, everywhere
 

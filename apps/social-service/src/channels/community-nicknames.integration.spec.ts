@@ -239,4 +239,152 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
       })
     ).rejects.toMatchObject({ response: { code: 'CONTENT_NOT_FOUND' } });
   });
+
+  /** A second community with its own moderator and member: nothing of the first reaches it. */
+  const WS2 = '00000000-0000-4000-8000-0000000002a2';
+  const MOD_ROLE2 = '00000000-0000-4000-8000-0000000002b2';
+  const MOD2 = 'moderator-two';
+  const MEMBER2 = 'member-two';
+  const reportNickname = (reporter: string, subject: string) =>
+    moderation.createReport({
+      reporterId: reporter,
+      contentType: 'nickname',
+      contentId: subject,
+      reason: 'harassment',
+    });
+  const statusOf = async (reportId: string) =>
+    (await q(`SELECT status, "reviewedBy" FROM content_reports WHERE id = $1`, [reportId]))[0];
+
+  it('a community moderator lists the pending nickname reports of ITS community, never another one', async () => {
+    const members = ds.getRepository(ChannelMember);
+    await q(
+      `INSERT INTO channel_workspaces (id, name, slug, "createdBy") VALUES ($1, 'W2', 'w2', 'owner')`,
+      [WS2]
+    );
+    await q(
+      `INSERT INTO channel_roles (id, "workspaceId", name, priority, permissions)
+       VALUES ($1, $2, 'Moderateur', 10, 'channel.moderate')`,
+      [MOD_ROLE2, WS2]
+    );
+    await members.save(members.create({ workspaceId: WS2, userId: MOD2, roleIds: [MOD_ROLE2] }));
+    await members.save(members.create({ workspaceId: WS2, userId: MEMBER2, roleIds: [] }));
+
+    const version = await service.set(WS, MOD, MEMBER, 'Insulte du jour');
+    const report = await reportNickname(TARGET, version.reportSubject);
+
+    const mine = await service.listReports(WS, MOD);
+    expect(mine).toEqual([
+      expect.objectContaining({
+        reportId: report.id,
+        userId: MEMBER,
+        nickname: 'Insulte du jour',
+        setBy: MOD,
+        reason: 'harassment',
+      }),
+    ]);
+    // The reporter is never served.
+    expect(JSON.stringify(mine)).not.toContain(TARGET);
+    // The other community's moderator reads its own queue: empty.
+    expect(await service.listReports(WS2, MOD2)).toEqual([]);
+    // A member who does not moderate is refused, typed - and so is a moderator of another community.
+    await expect(service.listReports(WS, TARGET)).rejects.toMatchObject({
+      response: { code: 'NICKNAME_REQUIRES_MODERATION' },
+    });
+    await expect(service.listReports(WS, MOD2)).rejects.toThrow('Not a member of this workspace');
+    takeLogged(
+      'warn',
+      /^\[NICKNAME\] reports refused workspace=[0-9a-f-]{36} user=target: no moderation grant$/
+    );
+    takeLogged(
+      'warn',
+      /^\[NICKNAME\] refused workspace=[0-9a-f-]{36} user=moderato: not a member$/
+    );
+    // The other community's moderator can neither dismiss nor see it.
+    await expect(service.dismissReport(WS2, MOD2, report.id)).rejects.toMatchObject({
+      response: { code: 'NICKNAME_REPORT_NOT_FOUND' },
+    });
+    expect((await statusOf(report.id)).status).toBe('pending');
+  });
+
+  it('clearing a reported nickname reviews the pending reports on that version; a later version is untouched', async () => {
+    const version = await service.set(WS, MOD, TARGET, 'Mauvais pseudo');
+    const a = await reportNickname(MEMBER, version.reportSubject);
+    const b = await reportNickname(BLOCKER, version.reportSubject);
+
+    const cleared = await service.set(WS, MOD, TARGET, '');
+    expect(cleared.nickname).toBeNull();
+    for (const r of [a, b]) {
+      expect(await statusOf(r.id)).toEqual({ status: 'reviewed', reviewedBy: MOD });
+    }
+    // A later version is a new subject: a report on it stays pending after a plain clear by its owner.
+    const next = await service.set(WS, MOD, TARGET, 'Autre pseudo');
+    const c = await reportNickname(MEMBER, next.reportSubject);
+    await service.set(WS, TARGET, TARGET, '');
+    expect((await statusOf(c.id)).status).toBe('pending');
+    expect(
+      (await service.listReports(WS, MOD)).find((r) => r.reportId === c.id)?.nickname
+    ).toBeNull();
+  });
+
+  it('a community moderator dismisses a report of its community', async () => {
+    const version = await service.set(WS, MOD, TARGET, 'Pas une insulte');
+    const report = await reportNickname(MEMBER, version.reportSubject);
+    await service.dismissReport(WS, MOD, report.id);
+    expect(await statusOf(report.id)).toEqual({ status: 'dismissed', reviewedBy: MOD });
+    await expect(service.dismissReport(WS, MOD, report.id)).rejects.toMatchObject({
+      response: { code: 'NICKNAME_REPORT_NOT_FOUND' },
+    });
+  });
+
+  it('the platform admin clears a reported nickname from the queue; a version already gone is only reviewed', async () => {
+    const version = await service.set(WS, MOD, MEMBER, 'A effacer');
+    const report = await reportNickname(TARGET, version.reportSubject);
+    publishChannelEvent.mockClear();
+
+    expect(await service.clearReported(report.id, 'platform-admin')).toEqual({ cleared: true });
+    expect(await statusOf(report.id)).toEqual({ status: 'reviewed', reviewedBy: 'platform-admin' });
+    const [row] = await q(
+      `SELECT nickname FROM channel_members WHERE "workspaceId" = $1 AND "userId" = $2`,
+      [WS, MEMBER]
+    );
+    expect(row.nickname).toBeNull();
+    expect(publishChannelEvent).toHaveBeenCalledWith(
+      'workspace.updated',
+      { workspaceId: WS, nickname: expect.objectContaining({ userId: MEMBER, nickname: null }) },
+      expect.arrayContaining([MOD, MEMBER])
+    );
+
+    const second = await service.set(WS, MOD, TARGET, 'Version un');
+    const stale = await reportNickname(MEMBER, second.reportSubject);
+    await service.set(WS, TARGET, TARGET, '');
+    // Not touched by the clear of its own owner: still pending, its version gone.
+    expect(await service.clearReported(stale.id, 'platform-admin')).toEqual({ cleared: false });
+    expect((await statusOf(stale.id)).status).toBe('reviewed');
+    await expect(service.clearReported(stale.id, 'platform-admin')).rejects.toMatchObject({
+      response: { code: 'NICKNAME_REPORT_NOT_FOUND' },
+    });
+  });
+
+  it('a muted moderator names nobody and can still clear their own nickname', async () => {
+    await q(`INSERT INTO user_moderation ("userId", "isMuted") VALUES ($1, true)`, [MOD]);
+    try {
+      await expect(service.set(WS, MOD, MEMBER, 'Pirate')).rejects.toMatchObject({
+        response: { code: 'NICKNAME_ACTOR_MUTED' },
+      });
+      // Not even a clear of somebody else's: only their own.
+      await expect(service.set(WS, MOD, MEMBER, '')).rejects.toMatchObject({
+        response: { code: 'NICKNAME_ACTOR_MUTED' },
+      });
+      takeLogged('warn', /^\[NICKNAME\] refused workspace=[0-9a-f-]{36} actor=moderato: muted$/, 2);
+      // Naming oneself is a write, refused; clearing oneself is not.
+      await expect(service.set(WS, MOD, MOD, 'Moi')).rejects.toMatchObject({
+        response: { code: 'NICKNAME_ACTOR_MUTED' },
+      });
+      takeLogged('warn', /^\[NICKNAME\] refused workspace=[0-9a-f-]{36} actor=moderato: muted$/);
+      const own = await service.set(WS, MOD, MOD, '');
+      expect(own).toMatchObject({ userId: MOD, nickname: null, setBy: MOD });
+    } finally {
+      await q(`DELETE FROM user_moderation WHERE "userId" = $1`, [MOD]);
+    }
+  });
 });
