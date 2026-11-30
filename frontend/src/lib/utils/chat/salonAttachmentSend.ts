@@ -26,8 +26,14 @@
  * transport failure while the device is offline is owed to the reconnect (`salonOwed.ts`), the event
  * that changes the answer - never a timer.
  *
- * MEMORY ONLY, as the salon text's in-flight registry: the file lives in this page's `File`. A reload
- * mid-upload loses the row and the file together - it never leaves a row that names nothing.
+ * DURABLE SINCE 2026-11-30 (owner: everything doable offline must survive): at the tap the FILE is
+ * kept in the outbox blob store and an entry naming it is written to the salon unsent ledger
+ * (`salonAttachmentBlob.ts`, `salonUnsent.ts`) BEFORE the first upload. A kill or a reload leaves both
+ * on the device, and the next session draws the row again and uploads the kept file under the same
+ * message id (`resumeUnsentSalonSends`); the server answers a repeat of that client id with the row it
+ * holds, so a message that did land is not posted twice. The entry goes when the server has the
+ * message or the member cancels or discards it. A device that cannot keep the file says so
+ * ({@link SalonAttachmentDeps.notKept}) and the attachment then lives in memory only, as before.
  */
 import type { OutboxEntry } from '$lib/db';
 import type { MediaRef } from '$lib/media';
@@ -43,6 +49,8 @@ import { isTransportFailure } from '$lib/utils/transportFailure';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import type { SalonGateOutcome } from '$lib/utils/graine/salonSendGate';
 import { forgetOwedSalonWrite, oweSalonWrite } from './salonOwed';
+import { clearUnsentSalonText, recordUnsentSalonText } from './salonUnsent';
+import { keepSalonAttachment } from './salonAttachmentBlob';
 import { buildMediaMessage } from './outbox';
 import {
   clearUpload,
@@ -65,6 +73,8 @@ export interface SalonAttachmentDeps {
   withdraw: () => void;
   /** Says a refusal on the banner of the conversation still on screen (the caller checks that). */
   refused: (sentence: string) => void;
+  /** Says the file could NOT be kept for a restart (`quota`: the device is out of space). */
+  notKept: (quota: boolean) => void;
   /** Whether the device is known to be offline right now (`connectivity.isOffline`). */
   isOffline: () => boolean;
   /** The member-facing sentence for a refusal, or for a gate that will never open. */
@@ -102,6 +112,10 @@ interface Attachment {
   /** The message this attachment answers, carried into its proto and its envelope. */
   replyTo?: OutboxEntry['replyTo'];
   deps: SalonAttachmentDeps;
+  /** The account whose ledger and blob store keep the file. */
+  userId: string;
+  /** The file's write to the device (ends before the first upload); null when already kept. */
+  kept: Promise<void> | null;
   attempts: number;
   /** The running attempt's abort; null while none runs. */
   control: AbortController | null;
@@ -128,8 +142,12 @@ export function startSalonAttachment(input: {
   /** The reply armed when the file was sent: the attachment goes out as that reply. */
   replyTo?: OutboxEntry['replyTo'];
   deps: SalonAttachmentDeps;
+  userId: string;
+  /** True for one a past page life left in the ledger: its file and entry are already kept. */
+  alreadyKept?: boolean;
 }): void {
-  const item: Attachment = { ...input, attempts: 0, control: null };
+  const { alreadyKept, ...rest } = input;
+  const item: Attachment = { ...rest, kept: null, attempts: 0, control: null };
   if (signOutGeneration() !== item.generation) {
     // Signed out between the tap and here (the echo write is an await): nothing of the leaving
     // account may start, and its row goes.
@@ -148,7 +166,42 @@ export function startSalonAttachment(input: {
   item.deps.log(
     `[MEDIA] salon attachment ${item.messageId.slice(0, 8)}… drawn at the tap (${item.file.size} bytes), queued behind its salon's uploads`
   );
+  if (!alreadyKept) item.kept = keepForRestart(item);
   enqueue(item);
+}
+
+/**
+ * Writes the file, then its ledger entry, so a kill from here on leaves both. Never throws: a device
+ * that cannot keep it says so and the attachment goes on in memory only - logged at warn, because a
+ * fallback is a signal.
+ */
+async function keepForRestart(item: Attachment): Promise<void> {
+  const { deps, messageId, userId } = item;
+  try {
+    const blobKeyB64 = await keepSalonAttachment(userId, messageId, item.file);
+    // The member may have cancelled while the file was written: nothing is left to keep.
+    if (attachments.get(messageId) !== item) {
+      deps.log(
+        `[MEDIA] ${messageId.slice(0, 8)}… cancelled while its file was kept - entry not written`
+      );
+      return;
+    }
+    recordUnsentSalonText(userId, {
+      messageId,
+      conversationKey: item.conversationKey,
+      text: '',
+      sentAt: item.sentAt,
+      ...(item.replyTo ? { replyTo: item.replyTo } : {}),
+      attachment: { media: item.media, blobKeyB64 },
+    });
+    deps.log(`[MEDIA] ${messageId.slice(0, 8)}… file and ledger entry kept: a restart resumes it`);
+  } catch (error) {
+    const quota = (error as { quota?: boolean } | null)?.quota === true;
+    console.warn(
+      `[MEDIA] ${messageId.slice(0, 8)}… NOT kept for a restart (quota=${quota}) - memory only: ${String(error)}`
+    );
+    deps.notKept(quota);
+  }
 }
 
 /** Chains one attempt behind the salon's previous upload. */
@@ -159,6 +212,11 @@ function enqueue(item: Attachment): void {
   void next.finally(() => {
     if (tails.get(item.conversationKey) === next) tails.delete(item.conversationKey);
   });
+}
+
+/** The ids of the attachments this page life still owns (before their POST): not orphans of a past one. */
+export function livingSalonAttachmentIds(): string[] {
+  return [...attachments.keys()];
 }
 
 /** Whether `messageId` is an attachment this module still owns (before its POST). */
@@ -189,6 +247,8 @@ export function cancelSalonAttachment(messageId: string): void {
   if (!item) return;
   item.deps.log(`[MEDIA] salon attachment ${messageId.slice(0, 8)}… cancelled by its author`);
   forget(item);
+  // Nothing of it is owed any more: its entry and its kept file go.
+  clearUnsentSalonText(item.userId, messageId);
   item.control?.abort('cancel');
   item.deps.withdraw();
 }
@@ -240,6 +300,8 @@ async function runAttempt(messageId: string): Promise<void> {
   const control = new AbortController();
   item.control = control;
   try {
+    // THE FILE IS ON THE DEVICE BEFORE THE FIRST BYTE LEAVES: a kill during the upload resumes it.
+    if (item.kept) await item.kept;
     const gate = await deps.gate();
     if (control.signal.aborted || attachments.get(messageId) !== item) return;
     if (endedSession(item, 'while its salon was loading')) return;

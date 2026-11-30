@@ -18,6 +18,7 @@
   import { readyOnFirstNavigation } from '$lib/navigation/routerReady';
   import { themeStore } from '$lib/stores/themeStore.svelte';
   import ChatBackgroundService from '$lib/components/layout/ChatBackgroundService.svelte';
+  import OwedWritesService from '$lib/components/layout/OwedWritesService.svelte';
   import CallBanner from '$lib/components/layout/CallBanner.svelte';
   import Navbar from '$lib/components/navigation/Navbar.svelte';
   import MobileHeader from '$lib/components/navigation/MobileHeader.svelte';
@@ -938,6 +939,10 @@
         onerror={(e) => console.error('[ChatBackgroundService] crash recovered:', e)}
       >
         <ChatBackgroundService />
+      </svelte:boundary>
+      <!-- The writes owed to the server (a salon edit or reaction, a report) go whatever the page. -->
+      <svelte:boundary onerror={(e) => console.error('[OwedWritesService] crash recovered:', e)}>
+        <OwedWritesService />
       </svelte:boundary>
 
       <!-- Sidebar (navigation principale) -->

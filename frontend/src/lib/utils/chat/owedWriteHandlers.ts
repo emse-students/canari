@@ -1,0 +1,125 @@
+/**
+ * THE HANDLERS OF EVERY KIND THE DURABLE OWED-WRITES BASE (`owedWrites.ts`) CARRIES.
+ *
+ * One place where a kind is bound to the request that delivers it, so the base stays generic and a
+ * new SET write (a like, a vote, a follow, a preference) joins by adding one `registerOwedHandler`
+ * here and one payload type beside it. Registered once at session start, BEFORE the first flush.
+ *
+ * Each handler rebuilds its request from the entry alone - nothing it needs lives in a closure a
+ * kill would have destroyed - and answers by the base's contract: resolve = delivered, throw
+ * {@link OwedWriteNotReadyError} = keep it, throw a transport failure = keep it, throw anything
+ * else = the server refused, drop it.
+ */
+import { currentUserId } from '$lib/stores/userState.svelte';
+import { createReport, ModerationApiError } from '$lib/moderation/api';
+import { whenSalonSendable, SalonNotLoadableError } from '$lib/utils/graine/salonSendGate';
+import { sendChannelEdit, sendChannelReaction } from './channelCrypto';
+import {
+  OwedWriteNotReadyError,
+  registerOwedHandler,
+  type OwedHandler,
+  type OwedWrite,
+} from './owedWrites';
+import type { ReportReason } from '$lib/moderation/reasons';
+
+/** Owed kind of a salon edit; target is the edited message id. */
+export const OWED_SALON_EDIT = 'salon-edit';
+/** Owed kind of a salon reaction; target is `<message id>:<emoji>`. */
+export const OWED_SALON_REACTION = 'salon-reaction';
+/** Owed kind of a moderation report; target is `<content type>:<content id>`. */
+export const OWED_REPORT = 'report';
+
+/** Payload of an owed salon edit. */
+export interface SalonEditPayload {
+  channelId: string;
+  messageId: string;
+  text: string;
+  editedAt: number;
+}
+
+/** Payload of an owed salon reaction. */
+export interface SalonReactionPayload {
+  channelId: string;
+  messageId: string;
+  emoji: string;
+  at: number;
+  removed: boolean;
+  targetAuthorId?: string;
+}
+
+/** Payload of an owed report on a post or a comment. */
+export interface ReportPayload {
+  contentType: 'post' | 'comment';
+  contentId: string;
+  reason: ReportReason;
+}
+
+/**
+ * Waits for the salon to be sealable on THIS device, as a salon send does, and checks the session
+ * is the account that owes the write: a write of one account is never sent under another's session.
+ */
+async function awaitSalonFor(channelId: string, userId: string): Promise<void> {
+  if ((currentUserId() ?? '').toLowerCase() !== userId.toLowerCase()) {
+    throw new OwedWriteNotReadyError('the session is not this account');
+  }
+  const gate = await whenSalonSendable(channelId);
+  if (gate.kind === 'ready') {
+    if ((currentUserId() ?? '').toLowerCase() !== userId.toLowerCase()) {
+      throw new OwedWriteNotReadyError('the session changed while the salon loaded');
+    }
+    return;
+  }
+  // A salon that could not be listed or a session that ended may come back; a salon this account
+  // left or does not hold never will, so what is owed for it is refused for good.
+  if (gate.reason === 'session-ended' || gate.reason === 'listing-failed') {
+    throw new OwedWriteNotReadyError(`salon gate ${gate.reason}`);
+  }
+  throw new SalonNotLoadableError(gate.reason);
+}
+
+const salonEdit: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  const p = entry.payload as SalonEditPayload;
+  await awaitSalonFor(p.channelId, userId);
+  await sendChannelEdit(p.channelId, p.messageId, p.text, p.editedAt, entry.clientId);
+};
+
+const salonReaction: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  const p = entry.payload as SalonReactionPayload;
+  await awaitSalonFor(p.channelId, userId);
+  await sendChannelReaction(
+    p.channelId,
+    p.messageId,
+    p.emoji,
+    p.at,
+    p.removed,
+    entry.clientId,
+    p.targetAuthorId
+  );
+};
+
+/**
+ * A report is delivered once per reporter and content: the server answers a repeat with
+ * `ALREADY_REPORTED`, and content that is gone with `CONTENT_NOT_FOUND` - both are a settled report.
+ */
+const report: OwedHandler = async (entry: OwedWrite) => {
+  const p = entry.payload as ReportPayload;
+  try {
+    await createReport(p.contentType, p.contentId, p.reason);
+  } catch (error) {
+    if (
+      error instanceof ModerationApiError &&
+      (error.isAlreadyReported || error.isContentNotFound)
+    ) {
+      console.log(`[OWED] ${entry.key}: the server already settles it (duplicate or gone)`);
+      return;
+    }
+    throw error;
+  }
+};
+
+/** Binds every kind to its handler. Idempotent. */
+export function registerOwedWriteHandlers(): void {
+  registerOwedHandler(OWED_SALON_EDIT, salonEdit);
+  registerOwedHandler(OWED_SALON_REACTION, salonReaction);
+  registerOwedHandler(OWED_REPORT, report);
+}

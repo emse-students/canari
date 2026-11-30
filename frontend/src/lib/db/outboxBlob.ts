@@ -323,9 +323,19 @@ export class OutboxBlobStore {
    * another tab. Both cases are blobs written seconds ago, and only the age test excludes them; the
    * set and the read order narrow the window, they do not close it.
    */
-  async sweep(listRowIds: () => Promise<Iterable<string>>, now = Date.now()): Promise<string[]> {
+  async sweep(
+    listRowIds: () => Promise<Iterable<string>>,
+    now = Date.now(),
+    /**
+     * Owners that are not outbox rows but hold bytes here all the same: the salon attachments the
+     * unsent ledger keeps across a kill (`salonAttachmentBlob.ts`). Without them the sweep would
+     * delete a file the next start is about to send.
+     */
+    otherOwners: () => Iterable<string> = () => []
+  ): Promise<string[]> {
     const stored = await this.list();
     const rowIds = new Set(await listRowIds());
+    for (const id of otherOwners()) rowIds.add(id);
     const garbage = stored.filter((b) => {
       const owner = outboxBlobOwner(b.id);
       return (

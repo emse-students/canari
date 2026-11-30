@@ -1,0 +1,143 @@
+// @vitest-environment happy-dom
+/**
+ * A SALON ATTACHMENT SURVIVES A KILL: its file is kept in the outbox blob store and an entry naming it
+ * is written to the salon unsent ledger BEFORE the first byte leaves; the entry goes when the author
+ * cancels it (or, in `messaging.ts`, when the server answers or the member discards it), and stays
+ * through a sign-out for the account's next session. A device that cannot keep the file says so.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({
+  keep: vi.fn(),
+  drop: vi.fn(),
+  generation: { now: 1 },
+}));
+
+vi.mock('./salonAttachmentBlob', () => ({
+  keepSalonAttachment: h.keep,
+  dropSalonAttachment: h.drop,
+  readSalonAttachment: vi.fn(),
+}));
+vi.mock('$lib/stores/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/stores/auth')>()),
+  signOutGeneration: () => h.generation.now,
+}));
+
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import {
+  cancelSalonAttachment,
+  forgetSalonAttachments,
+  livingSalonAttachmentIds,
+  startSalonAttachment,
+  type SalonAttachmentDeps,
+} from './salonAttachmentSend';
+import { heldSalonAttachmentIds } from './salonUnsent';
+
+const USER = 'member-1';
+const KEY = 'channel_c1';
+const file = { size: 3, name: 'a.png', type: 'image/png' } as unknown as File;
+const media = { kind: 1, mimeType: 'image/png', size: 3, fileName: 'a.png' };
+
+function deps(over: Partial<SalonAttachmentDeps> = {}): SalonAttachmentDeps {
+  return {
+    // The salon never opens here: the upload is held at the gate, which is where the kill lands.
+    gate: () => new Promise(() => {}),
+    upload: vi.fn(),
+    showContent: vi.fn(),
+    deliver: vi.fn(),
+    withdraw: vi.fn(),
+    refused: vi.fn(),
+    notKept: vi.fn(),
+    isOffline: () => false,
+    describe: () => 'refused',
+    log: vi.fn(),
+    ...over,
+  };
+}
+
+const ledger = () =>
+  JSON.parse(localStorage.getItem(ACCOUNT_KEY.salonUnsent(USER)) ?? '[]') as Array<
+    Record<string, unknown>
+  >;
+
+beforeEach(() => {
+  localStorage.clear();
+  h.keep.mockReset().mockResolvedValue('key-b64');
+  h.drop.mockReset().mockResolvedValue(undefined);
+  h.generation.now = 1;
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'debug').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  forgetSalonAttachments();
+  vi.restoreAllMocks();
+});
+
+const start = (id: string, d: SalonAttachmentDeps, extra: object = {}) =>
+  startSalonAttachment({
+    generation: 1,
+    messageId: id,
+    conversationKey: KEY,
+    sentAt: 77,
+    file,
+    media,
+    replyTo: { id: 'q', senderId: 'u', preview: 'quote' },
+    deps: d,
+    userId: USER,
+    ...extra,
+  });
+
+describe('a salon attachment kept for a restart', () => {
+  it('writes the file, then a ledger entry naming it, before the upload starts', async () => {
+    const d = deps();
+    start('att-1', d);
+    await vi.waitFor(() => expect(ledger()).toHaveLength(1));
+    expect(h.keep).toHaveBeenCalledWith(USER, 'att-1', file);
+    expect(ledger()[0]).toMatchObject({
+      messageId: 'att-1',
+      conversationKey: KEY,
+      text: '',
+      sentAt: 77,
+      replyTo: { id: 'q', senderId: 'u', preview: 'quote' },
+      attachment: { blobKeyB64: 'key-b64', media },
+    });
+    // The blob sweep must read it as owned, or it would delete the file the next start sends.
+    expect(heldSalonAttachmentIds(USER)).toEqual(['att-1']);
+    expect(d.upload).not.toHaveBeenCalled();
+  });
+
+  it('a kill leaves the entry: forgetting the page`s memory does not touch the ledger', async () => {
+    start('att-2', deps());
+    await vi.waitFor(() => expect(ledger()).toHaveLength(1));
+    forgetSalonAttachments();
+    expect(livingSalonAttachmentIds()).toEqual([]);
+    expect(ledger()).toHaveLength(1);
+    expect(h.drop).not.toHaveBeenCalled();
+  });
+
+  it('the author`s cancel removes the entry and the kept file', async () => {
+    start('att-3', deps());
+    await vi.waitFor(() => expect(ledger()).toHaveLength(1));
+    cancelSalonAttachment('att-3');
+    expect(ledger()).toEqual([]);
+    await vi.waitFor(() => expect(h.drop).toHaveBeenCalledWith(USER, 'att-3'));
+  });
+
+  it('one a past page life left (alreadyKept) is not written again', async () => {
+    start('att-4', deps(), { alreadyKept: true });
+    await Promise.resolve();
+    expect(h.keep).not.toHaveBeenCalled();
+  });
+
+  it('a device that cannot keep the file SAYS so, and the attachment goes on in memory', async () => {
+    h.keep.mockRejectedValueOnce(Object.assign(new Error('full'), { quota: true }));
+    const d = deps();
+    start('att-5', d);
+    await vi.waitFor(() => expect(d.notKept).toHaveBeenCalledWith(true));
+    expect(ledger()).toEqual([]);
+    expect(console.warn).toHaveBeenCalled();
+    expect(livingSalonAttachmentIds()).toEqual(['att-5']);
+  });
+});

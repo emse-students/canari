@@ -27,6 +27,8 @@
  */
 
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import type { OutboxMediaPayload } from '$lib/db/types';
+import { dropSalonAttachment } from './salonAttachmentBlob';
 
 const OWNER_LOCK_PREFIX = 'canari.salon-unsent.owner.';
 
@@ -84,6 +86,15 @@ export interface UnsentSalonText {
    * the server's row - which removes the entry - or the member's Retry ends the run.
    */
   unavailableAnswers?: number;
+  /**
+   * Present on an entry that is a FILE, not a text (`text` is then empty): what rebuilds its echo and
+   * its upload after a kill - the descriptor and the key that opens the file kept in the outbox blob
+   * store under this entry's message id (`salonAttachmentBlob.ts`). `replyTo` is the quote it answers.
+   */
+  attachment?: {
+    media: Omit<OutboxMediaPayload, 'fileBytes' | 'blob'>;
+    blobKeyB64: string;
+  };
 }
 
 function keyFor(userId: string): string {
@@ -163,12 +174,27 @@ export function clearUnsentSalonTexts(userId: string, messageIds: Iterable<strin
   if (ids.size === 0) return;
   const all = readAll(userId);
   const kept = all.filter((e) => !ids.has(e.messageId));
+  // A FILE's bytes go with its entry: nothing of the message is owed any more.
+  for (const gone of all.filter((e) => ids.has(e.messageId) && e.attachment)) {
+    void dropSalonAttachment(userId, gone.messageId).catch((e: unknown) =>
+      console.warn(
+        `[SALON-UNSENT] file of ${gone.messageId.slice(0, 8)}… not deleted: ${String(e)}`
+      )
+    );
+  }
   if (kept.length !== all.length) {
     console.debug(
       `[SALON-UNSENT] ${all.length - kept.length} entr(y/ies) forgotten: the server holds them`
     );
     writeAll(userId, kept);
   }
+}
+
+/** The message ids whose FILE the ledger keeps in the blob store - what the blob sweep must not delete. */
+export function heldSalonAttachmentIds(userId: string): string[] {
+  return readAll(userId)
+    .filter((e) => e.attachment)
+    .map((e) => e.messageId);
 }
 
 /** The page lives whose owner lock is held or queued right now, or null without Web Locks. */

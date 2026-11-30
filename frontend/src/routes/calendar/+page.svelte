@@ -53,6 +53,7 @@
   } from '$lib/calendar/agendaSelection';
   import { createSubscriptionLink } from '$lib/calendar/subscriptionLink.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
+  import { showToast } from '$lib/stores/toast.svelte';
   import Card from '$lib/components/ui/Card.svelte';
   import MonthCalendarGridRich from '$lib/components/calendar/MonthCalendarGridRich.svelte';
   import CalendarDayEventsPanel from '$lib/components/calendar/CalendarDayEventsPanel.svelte';
@@ -387,8 +388,11 @@
     try {
       await deleteAssociationCalendarEvent(target.associationId, id);
       await agenda.reload();
-    } catch {
-      agenda.loadError = m.common_generic_error_label();
+    } catch (e) {
+      // SAID AND LOGGED, never swallowed: a delete needs the server's verdict (permissions and
+      // co-organisers), so it is not queued - the event is still in the agenda and the admin knows.
+      console.error(`[CALENDAR] delete of event ${id.slice(0, 8)} failed:`, e);
+      showToast(m.asso_calendar_delete_failed(), 'warning');
     }
   }
 
