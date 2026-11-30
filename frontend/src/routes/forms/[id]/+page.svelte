@@ -32,6 +32,7 @@
     type Form,
     type ResumableAnswer,
   } from '$lib/forms/api';
+  import { clearAnswersDraft, keepAnswersDraft, loadAnswersDraft } from '$lib/forms/answersDraft';
   import { failedPaymentOffer } from '$lib/forms/paymentResume';
   import { overCapacityDescription } from '$lib/forms/paymentReturn';
   import { intlLocale } from '$lib/utils/intlLocale';
@@ -167,6 +168,12 @@
   const isClosed = $derived(win.closed);
   const reminder = useFormReminder(() => formId ?? '');
   let selections = $state<Record<string, any>>({});
+  /**
+   * The empty answers of the form being filled, once its typed ones are KEPT on the device (owner,
+   * 2026-11-30, offline rule - `$lib/forms/answersDraft`); `null` while nothing may be kept (a preview,
+   * an answer already given, a form not read). Set where the load decides the member is answering.
+   */
+  let answersDraftBase = $state<Record<string, any> | null>(null);
   let submitted = $state(false);
   let paymentPending = $state(false);
   /**
@@ -449,6 +456,7 @@
     form = null;
     win.clear();
     selections = {};
+    answersDraftBase = null;
     submitted = false;
     ownAnswers = null;
     shownAnswer = null;
@@ -636,6 +644,16 @@
             err
           );
         }
+      } else {
+        // Answering: what was typed before and never sent comes back (a failed send, a kill).
+        const empty = initialSelections(f.items);
+        const kept = loadAnswersDraft(f.id, empty);
+        if (kept) {
+          selections = kept;
+          Log.d('FormView', `answers of ${f.id} restored from the device`);
+          showToast(m.local_draft_restored(), 'info');
+        }
+        answersDraftBase = empty;
       }
     } catch (e: any) {
       if (stale()) return;
@@ -1005,6 +1023,14 @@
     Log.d('FormView', `test send accepted: total ${testSendReport.total}`);
   }
 
+  /** Every typed change is kept on the device while the member is answering (see `answersDraftBase`). */
+  $effect(() => {
+    const base = answersDraftBase;
+    const current = $state.snapshot(selections);
+    if (!base || !form || editing || submitted || preview) return;
+    keepAnswersDraft(form.id, base, current);
+  });
+
   async function handleSubmit(payerEmail?: string) {
     if (!form || submitting) return;
     if (preview) {
@@ -1059,6 +1085,9 @@
         // The form is full and its list open: the answer waits in line if no place freed meanwhile.
         ...(joinOffered ? { joinWaitlist: true } : {}),
       });
+      // The server holds the answer now (sent, waiting or at the checkout): the device copy is done.
+      answersDraftBase = null;
+      clearAnswersDraft(form.id);
       if (res.waiting) {
         // In line, nothing charged: the page stays, with the rank and the way out of the list.
         Log.d('FormView', `answer put on the waiting list at rank ${res.waitlistRank}`);

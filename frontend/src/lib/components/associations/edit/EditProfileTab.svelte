@@ -15,6 +15,14 @@
   import { Check } from '@lucide/svelte';
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import { clearLocalDraft, keepOrClearLocalDraft, loadLocalDraft } from '$lib/utils/localDraft';
+  import {
+    ASSOCIATION_EDIT_DRAFT_KIND,
+    associationEditDraftOf,
+    differsFromSaved,
+    readAssociationEditDraft,
+  } from '$lib/associations/associationFormDraft';
   import { wordingFor } from '$lib/associations/kindWording';
   import { dependencyRefusalMessage } from '$lib/associations/dependencies';
   import { Log } from '$lib/utils/Log';
@@ -82,6 +90,51 @@
    */
   const showParent = $derived(isList && canEditParent);
   let editParentId = $state(initial.parentAssociationId ?? '');
+
+  // What was typed and never saved (a failed save, a kill, no network) is kept on the device
+  // (`$lib/utils/localDraft`, owner 2026-11-30) and laid back over the saved values at the next open.
+  const keptEdit = loadLocalDraft(
+    ASSOCIATION_EDIT_DRAFT_KIND,
+    initial.id,
+    readAssociationEditDraft
+  );
+  if (keptEdit) {
+    editName = keptEdit.name;
+    editDescription = keptEdit.description;
+    editBioMarkdown = keptEdit.bio;
+    editContactEmail = keptEdit.contactEmail;
+    editPromo = keptEdit.promo === '' ? '' : Number(keptEdit.promo);
+    editName2 = keptEdit.name2;
+  }
+  /** The values the server holds: the draft is what differs from them. */
+  let savedEditDraft = $state(
+    associationEditDraftOf({
+      name: initial.name,
+      description: initial.description ?? '',
+      bio: initial.bioMarkdown ?? '',
+      contactEmail: initial.contactEmail ?? '',
+      promo: initial.promo ?? '',
+      name2: initial.name2 ?? '',
+    })
+  );
+
+  $effect(() => {
+    if (!canEdit) return;
+    const typed = associationEditDraftOf({
+      name: editName,
+      description: editDescription,
+      bio: editBioMarkdown,
+      contactEmail: editContactEmail,
+      promo: editPromo,
+      name2: editName2,
+    });
+    keepOrClearLocalDraft(
+      ASSOCIATION_EDIT_DRAFT_KIND,
+      initial.id,
+      typed,
+      differsFromSaved(typed, savedEditDraft)
+    );
+  });
   /**
    * Candidate GOVERNING parents: the BDEs (WP-D1, reform 2.2 - an association governing a space).
    * A list shown under a non-BDE (G3) is set on `/admin/spaces`, the only place labels are written.
@@ -93,6 +146,10 @@
   ]);
 
   onMount(async () => {
+    if (keptEdit) {
+      Log.d('asso.profile edit restored from the device');
+      showToast(m.local_draft_restored(), 'info');
+    }
     if (initial.isBDE && untrack(() => canEdit)) {
       try {
         storedNeutralColor = await getNeutralEventColour(initial.id);
@@ -191,6 +248,16 @@
       editPromo = updated.promo ?? '';
       editName2 = updated.name2 ?? '';
       editParentId = updated.parentAssociationId ?? '';
+      // The server holds what the fields show now: nothing is left to keep.
+      savedEditDraft = associationEditDraftOf({
+        name: editName,
+        description: editDescription,
+        bio: editBioMarkdown,
+        contactEmail: editContactEmail,
+        promo: editPromo,
+        name2: editName2,
+      });
+      clearLocalDraft(ASSOCIATION_EDIT_DRAFT_KIND, initial.id);
       onUpdated(updated);
       saveSuccess = true;
       setTimeout(() => (saveSuccess = false), 3500);

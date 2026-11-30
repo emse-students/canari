@@ -61,3 +61,27 @@ Recorded so no question answered here is asked again. Most were given during the
     becomes `2026-11-30` everywhere it is written, so members accept ONE text that includes it and nobody is
     asked twice. Charter principle 1 ([principes](../../principes.md)): a person learns where their address goes
     before it goes there.
+
+12. **The offline rule** (owner, 2026-11-30: *"tout ce qui peut se faire hors ligne dans Canari doit pouvoir se
+    faire hors ligne. L'app hors ligne doit être parfaitement utilisable, sauf que tout ce qui a besoin
+    d'internet est mis en attente."*). Every action that can finish later is queued durably, every one that
+    cannot says so before the tap, and a screen opens on what the device has. The audit, the fixes and the
+    versions that carry the rest are in [offline](../offline.md); the durable line is in
+    [durable-rules](../durable-rules.md#offline---offline). Charter principle 2, *the essential is never
+    lost* ([principes](../../principes.md)): what a member typed is never lost to a lost network or a kill.
+
+13. **Ranked Minesweeper is playable offline, and a late win is accepted** (owner, 2026-11-30). A weaker
+    anti-cheat was accepted knowingly, in exchange for a game that never refuses to start; the change is
+    PR #4326.
+
+14. **School mail may be kept on the device** (owner, 2026-11-30). An ENCRYPTED copy of the latest ~50 mails
+    per folder, plus drafts and pending sends, sealed under the device key like the remembered password and
+    erased at sign-out and at account deletion. The first piece is built: what is being typed is kept sealed
+    (`lib/mail/mailLocalDraft.ts`); the mail copy and the queued send are planned for 1.8.7
+    ([offline](../offline.md)). It extends D8 of [mail-client](../mail-client.md) (the allowlist a closed
+    account erases) to these keys, and to nothing else.
+
+15. **The web stays an online client** (owner, 2026-11-30): there is NO service worker, and the offline
+    rule of item 12 applies to the native apps, which embed the frontend. The web service worker (WP-W6 of
+    [offline-and-weak-network](../frontend/offline-and-weak-network.md)) is declined. **Item 12 supersedes the
+    words "no offline queue is added" of 2026-10-15** in [posts](../frontend/modules/posts.md), edited to say so.

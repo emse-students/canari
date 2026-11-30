@@ -7655,5 +7655,7 @@
     }
   ],
   "mail_sent": "Mail sent",
-  "mail_draft_saved": "Draft saved"
+  "mail_draft_saved": "Draft saved",
+  "local_draft_restored": "Draft found on this device",
+  "mail_local_draft_restored": "Mail found: your draft was not lost"
 }

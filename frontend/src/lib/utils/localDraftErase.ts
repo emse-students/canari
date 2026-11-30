@@ -1,0 +1,31 @@
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+
+/** The plain drafts (`localDraft.ts`) and the sealed mails being written (`mail/mailLocalDraft.ts`). */
+const PREFIXES = [ACCOUNT_KEY.localDraft('', ''), ACCOUNT_KEY.mailLocalDraft('', '')].map(
+  // The builders end `<id>:<slot>`: with both empty, the key is the prefix of EVERY account's plus
+  // one colon - dropped, so the prefix names every account's.
+  (key) => key.slice(0, -1)
+);
+
+/**
+ * Ends EVERY account's drafts at sign-out, by the key prefix alone (nothing else in storage is
+ * touched): after a sign-out no account is signed in here, and no text may wait for the next one.
+ *
+ * @returns how many drafts were erased, for the caller's log.
+ */
+export function clearLocalDrafts(): number {
+  if (typeof localStorage === 'undefined') return 0;
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && PREFIXES.some((prefix) => key.startsWith(prefix))) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch (e) {
+    console.warn(`[LOCAL-DRAFT] ERROR: could not erase the drafts at sign-out: ${String(e)}`);
+    return 0;
+  }
+  if (keys.length > 0) console.log(`[LOCAL-DRAFT] ${keys.length} draft(s) erased at sign-out`);
+  return keys.length;
+}

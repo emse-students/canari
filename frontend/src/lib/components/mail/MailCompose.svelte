@@ -8,6 +8,11 @@
    * uploaded as it is attached (`MailApi.upload`) and sent by its upload id. "Envoyer" sends ONCE -
    * the message carries its own `suid`, so a second press or a resend cannot send it twice. Closing a
    * composer with something written saves it as a draft (`SaveDraft`) instead of losing it.
+   *
+   * WHAT IS TYPED IS ALSO KEPT ON THE DEVICE, sealed (`mailLocalDraft.ts`, owner 2026-11-30: whatever
+   * can be done offline must be doable offline): a lost network, a failed send or an app kill leaves
+   * the text, and the next open of the same composer puts it back. The copy is erased the moment the
+   * server holds the message (sent, or saved as a draft).
    */
   import { Paperclip, Send, X } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -22,11 +27,24 @@
   import { formatFileSize } from '$lib/utils/fileSize';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
+  import { onMount } from 'svelte';
+  import {
+    clearMailLocalDraft,
+    loadMailLocalDraft,
+    localDraftOf,
+    mailDraftSlot,
+    saveMailLocalDraft,
+    type MailLocalDraft,
+  } from '$lib/mail/mailLocalDraft';
 
   interface Props {
     api: Pick<MailApi, 'send' | 'saveDraft' | 'upload' | 'directory'>;
     /** The message the composer opens with. */
     initial: OutgoingMessage;
+    /** The Canari account whose device copy of the typed text is kept; none: nothing is kept. */
+    userId?: string | null;
+    /** The device key the copy is sealed under, or `null` while the session is locked. */
+    deviceKey?: () => string | null;
     /** The account's address, shown as "De". */
     from: string;
     /** The composer's title ("Nouveau message", "Répondre", "Transférer"). */
@@ -35,7 +53,16 @@
     onSent: () => void;
   }
 
-  let { api, initial, from, title, onClose, onSent }: Props = $props();
+  let {
+    api,
+    initial,
+    userId = null,
+    deviceKey = () => null,
+    from,
+    title,
+    onClose,
+    onSent,
+  }: Props = $props();
 
   // The composer works on its own copy; `initial` is only where it starts.
   // svelte-ignore state_referenced_locally
@@ -51,6 +78,66 @@
 
   const recipientCount = $derived(draft.to.length + draft.cc.length + draft.bcc.length);
   const dirty = $derived(composeDirty(draft, initial));
+
+  // --- The device copy of what is typed (sealed, `mailLocalDraft.ts`) ---
+  // svelte-ignore state_referenced_locally
+  const localSlot = mailDraftSlot(initial);
+  /** The open has looked for a kept copy: before that nothing is written, nothing is cleared. */
+  let localChecked = $state(false);
+  /** The server holds the message (sent, or saved as a draft): the device copy is over. */
+  let localSettled = false;
+  let localWriting = false;
+  let localLatest: MailLocalDraft | null = null;
+
+  onMount(() => {
+    void (async () => {
+      const key = deviceKey();
+      if (userId && key) {
+        const kept = await loadMailLocalDraft(userId, key, localSlot);
+        if (kept && !composeDirty(draft, initial)) {
+          Log.d('MAIL-UI', 'composer restored from the copy kept on this device');
+          draft = { ...draft, ...kept, html: null };
+          showCopies = showCopies || kept.cc.length > 0 || kept.bcc.length > 0;
+          showToast(m.mail_local_draft_restored(), 'info');
+        }
+      }
+      localChecked = true;
+    })();
+  });
+
+  /** Seals the latest typed text; one write in flight, the next one carries whatever came since. */
+  async function keepOnDevice(next: MailLocalDraft): Promise<void> {
+    localLatest = next;
+    const key = deviceKey();
+    if (!userId || !key || localWriting) return;
+    localWriting = true;
+    try {
+      while (localLatest && !localSettled) {
+        const writing = localLatest;
+        localLatest = null;
+        await saveMailLocalDraft(userId, key, localSlot, writing);
+      }
+    } finally {
+      localWriting = false;
+    }
+    // A send or a saved draft that settled while the write ran: its copy must not survive it.
+    if (localSettled) clearMailLocalDraft(userId, localSlot);
+  }
+
+  /** The server holds the message: the device copy goes, and nothing writes it again. */
+  function settleLocalCopy(why: string): void {
+    localSettled = true;
+    if (userId) clearMailLocalDraft(userId, localSlot);
+    Log.d('MAIL-UI', `the device copy of the mail is over (${why})`);
+  }
+
+  $effect(() => {
+    // Tracks every typed field: the snapshot reads them all.
+    const typed = dirty ? localDraftOf(outgoing()) : null;
+    if (!localChecked || localSettled || !userId) return;
+    if (typed) void keepOnDevice(typed);
+    else clearMailLocalDraft(userId, localSlot);
+  });
 
   async function attach(event: Event & { currentTarget: HTMLInputElement }) {
     const files = [...(event.currentTarget.files ?? [])];
@@ -92,6 +179,7 @@
     failure = null;
     try {
       await api.send(outgoing());
+      settleLocalCopy('sent');
       showToast(m.mail_sent(), 'info');
       onSent();
     } catch (err) {
@@ -121,6 +209,7 @@
     Log.d('MAIL-UI', 'composer closed with content - saved as a draft');
     try {
       draft.draftId = await api.saveDraft(outgoing());
+      settleLocalCopy('saved as a draft');
       showToast(m.mail_draft_saved(), 'info');
     } catch (err) {
       const kind = classifyMailFailure(err).kind;

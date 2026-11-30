@@ -63,6 +63,14 @@ export class MailClient {
     this.eligibilityRead = true;
   }
 
+  /**
+   * The device key the kept mail being written is sealed under (`mailLocalDraft.ts`), or `null`
+   * while the Canari session is locked - nothing is then kept, and the composer says nothing.
+   */
+  deviceKey(): string | null {
+    return this.context.deviceKey();
+  }
+
   /** The account's own school address, as the sign-in screen prefills it (`null`: not handed yet). */
   ownAddress(): Promise<string | null> {
     return this.context.mailAddress();

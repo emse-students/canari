@@ -1,5 +1,6 @@
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { Log } from '$lib/utils/Log';
+import { mailLocalDraftKeys } from './mailLocalDraft';
 import { forgetNativeMailWatch } from './mailWatchCursor';
 
 /**
@@ -30,7 +31,9 @@ export function mailLocalKeys(userId: string): string[] {
  */
 export function eraseMailLocalData(userId: string, store: Storage = localStorage): string[] {
   const removed: string[] = [];
-  for (const key of mailLocalKeys(userId)) {
+  // The kept mails being written (`mailLocalDraft.ts`) go with the mailbox: one key per composer slot,
+  // so they are enumerated by their own account-scoped prefix, never a pattern wider than that.
+  for (const key of [...mailLocalKeys(userId), ...mailLocalDraftKeys(userId, store)]) {
     if (store.getItem(key) === null) continue;
     store.removeItem(key);
     removed.push(key);

@@ -64,6 +64,16 @@ export const ACCOUNT_KEY = {
   postCommentDraft: (userId: string, postId: string) =>
     `canari_post_comment_draft:${userId}:${postId}`,
   /**
+   * `localDraft.ts`: what the account was typing on one screen (`<kind>:<scope>`) and no server holds
+   * yet - one key per screen and target. Called with `''` it is the prefix every sign-out erases.
+   */
+  localDraft: (userId: string, slot: string) => `canari_local_draft:v1:${userId}:${slot}`,
+  /**
+   * `mail/mailLocalDraft.ts`: a mail being written, SEALED under the device key (a school mail is
+   * private text). Called with `''` it is the prefix the mailbox closing and every sign-out erase.
+   */
+  mailLocalDraft: (userId: string, slot: string) => `canari_mail_local_draft:v1:${userId}:${slot}`,
+  /**
    * `workspaceSnapshot.ts`: the account's last community list, drawn before the network answers.
    * Called with `''` it is the prefix every sign-out erases.
    */
@@ -360,6 +370,8 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.leafRefresh(userId, ''),
     ACCOUNT_KEY.refusedDevices(userId, ''),
     ACCOUNT_KEY.postCommentDraft(userId, ''),
+    ACCOUNT_KEY.localDraft(userId, ''),
+    ACCOUNT_KEY.mailLocalDraft(userId, ''),
   ];
 }
 

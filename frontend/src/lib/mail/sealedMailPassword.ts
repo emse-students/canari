@@ -51,13 +51,13 @@ export type RememberedRead =
    */
   | { kind: 'unopenable' };
 
-function toB64(bytes: Uint8Array): string {
+export function toB64(bytes: Uint8Array): string {
   let binary = '';
   for (const b of bytes) binary += String.fromCharCode(b);
   return btoa(binary);
 }
 
-function fromB64(b64: string): Uint8Array {
+export function fromB64(b64: string): Uint8Array {
   return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 }
 

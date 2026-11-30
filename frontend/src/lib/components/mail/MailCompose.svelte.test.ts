@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { emptyMessage } from '$lib/mail/mailCompose';
 import type { OutgoingMessage } from '$lib/mail/mailTypes';
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import MailCompose from './MailCompose.svelte';
 
 const mounted: (() => void)[] = [];
@@ -27,7 +28,9 @@ function prefilledReply(): OutgoingMessage {
   };
 }
 
-function render(initial: OutgoingMessage) {
+const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+
+function render(initial: OutgoingMessage, device?: { userId: string }) {
   const api = {
     send: vi.fn(async (_message: OutgoingMessage) => 'sent-1'),
     saveDraft: vi.fn(async (_message: OutgoingMessage) => 'draft-1'),
@@ -39,11 +42,20 @@ function render(initial: OutgoingMessage) {
   document.body.appendChild(target);
   const app = mount(MailCompose, {
     target,
-    props: { api, initial, from: 'ada@etu.emse.fr', title: 'Répondre', onClose, onSent: vi.fn() },
+    props: {
+      api,
+      initial,
+      ...(device ? { userId: device.userId, deviceKey: () => KEY } : {}),
+      from: 'ada@etu.emse.fr',
+      title: 'Répondre',
+      onClose,
+      onSent: vi.fn(),
+    },
   });
-  mounted.push(() => void unmount(app));
+  const stop = () => void unmount(app);
+  mounted.push(stop);
   flushSync();
-  return { app, api, onClose, target };
+  return { app, api, onClose, target, stop };
 }
 
 describe('MailCompose close', () => {
@@ -82,5 +94,38 @@ describe('MailCompose close', () => {
     await Promise.all([first, second]);
     expect(api.saveDraft).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('MailCompose device copy (offline rule, 2026-11-30)', () => {
+  const typeBody = (target: HTMLElement, text: string) => {
+    const body = target.querySelector('textarea')!;
+    body.value = text;
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+
+  it('a mail typed offline survives a kill: the next open puts it back, and a send clears it', async () => {
+    localStorage.clear();
+    const first = render(emptyMessage(), { userId: 'user-a' });
+    await vi.waitFor(() => expect(first.target.querySelector('textarea')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 0));
+    typeBody(first.target, 'Bonjour, ceci est un brouillon');
+    first.api.saveDraft.mockRejectedValue(new Error('offline'));
+    await first.app.close();
+    expect(first.onClose).not.toHaveBeenCalled(); // the server save failed: the composer stays open
+    await vi.waitFor(() =>
+      expect(localStorage.getItem(ACCOUNT_KEY.mailLocalDraft('user-a', 'new'))).not.toBeNull()
+    );
+    // The app is killed and reopened: nothing of the page remains, only the device.
+    first.stop();
+    const second = render(emptyMessage(), { userId: 'user-a' });
+    await vi.waitFor(() =>
+      expect(second.target.querySelector('textarea')!.value).toBe('Bonjour, ceci est un brouillon')
+    );
+    // The server takes it as a draft: the device copy is gone.
+    await second.app.close();
+    expect(second.api.saveDraft).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(ACCOUNT_KEY.mailLocalDraft('user-a', 'new'))).toBeNull();
   });
 });

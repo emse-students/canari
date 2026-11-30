@@ -21,6 +21,7 @@
 import { openSealedBytes, sealBytes } from '$lib/encryption';
 import { resealDeviceRecoveryCode } from '$lib/crypto/deviceRecoveryCode';
 import { resealMailPassword } from '$lib/mail/sealedMailPassword';
+import { resealMailLocalDrafts } from '$lib/mail/mailLocalDraft';
 import { getStorage, type IStorage, type SealedPayloadSwap, type SealedStore } from '$lib/db';
 import {
   KeyChangeSupersededError,
@@ -356,6 +357,12 @@ export async function moveRememberedMailPassword(
     log(
       `[DEVICEKEY_CHANGE] ERROR: the remembered mailbox password was not re-sealed: ${String(e)}`
     );
+  }
+  // The mails kept on the device while being written (`mail/mailLocalDraft.ts`) are under the same key.
+  try {
+    await resealMailLocalDrafts(userId, oldDeviceKeyB64, newDeviceKeyB64, log);
+  } catch (e) {
+    log(`[DEVICEKEY_CHANGE] ERROR: the kept mails were not re-sealed: ${String(e)}`);
   }
 }
 

@@ -511,6 +511,8 @@
     <MailCompose
       bind:this={composer}
       api={client.api}
+      userId={client.userId}
+      deviceKey={() => client.deviceKey()}
       initial={compose.initial}
       from={account?.address ?? address ?? ''}
       title={compose.title}
