@@ -15,3 +15,5 @@ then once on a phone on a pre-release:
 3. As the platform admin, clear a reported nickname from the queue: it is gone in the community's list.
 4. Mute the moderator (admin queue): naming a member now says "Ton compte est restreint ...", while clearing the
    moderator's own nickname still works.
+5. A moderator never sees, nor can dismiss, a report about their own nickname or one they set: a second
+   moderator sees it, and the admin queue holds it.

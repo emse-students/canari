@@ -117,7 +117,14 @@ gated by the community's own grant (`memberCanModerate`) - not under `/api/moder
 - `GET /channels/workspaces/:workspaceId/nickname-reports` lists the pending `nickname` reports whose
   member row belongs to that workspace, with the reported version's text while that version is still
   the one shown (the version is the report's subject, `<member row>@<set-at ms>`). The reporter is never
-  served. A member who does not moderate gets the typed 403 `NICKNAME_REQUIRES_MODERATION`.
+  served - **but `details`, the reporter's free text, is: it may identify the reporter** (a name, a
+  situation), which is why a report is read by moderators and never shown to the person it names. At most
+  100 are served, OLDEST FIRST: the rest appear as those are handled. A member who does not moderate gets
+  the typed 403 `NICKNAME_REQUIRES_MODERATION`.
+- **A moderator never judges their own case** (lead, 2026-11-30, reversible): a report about the reader's
+  OWN nickname, or about a nickname the reader SET, is neither listed to them nor dismissible by them (the
+  same 404); it stays in the platform admin's queue, which clears or dismisses it. A second moderator of
+  the community sees it.
 - **Clearing the nickname** (the existing `PUT .../nicknames/:userId`, `null`) reviews the pending reports
   on the version it replaces, in the SAME transaction and under the member row's lock
   (`CommunityNicknamesService.writeNickname`): a report filed while the write waits is judged against the
@@ -127,11 +134,18 @@ gated by the community's own grant (`memberCanModerate`) - not under `/api/moder
   community, handled already or absent is one answer, 404 `NICKNAME_REPORT_NOT_FOUND`.
 - **The platform admin keeps the global queue as recourse** and gains the act it lacked:
   `POST /channels/nickname-reports/:reportId/clear` (`GlobalAdminGuard`) clears the reported version if it
-  is still shown and reviews the report; a version already changed only reviews it (`cleared: false`). The
+  is still shown and reviews the report; a version already changed only reviews it (`cleared: false`).
+  **The clear is conditional, decided UNDER THE MEMBER ROW'S LOCK** (`writeNickname`'s `onlyIfReported`):
+  the report must still be pending and its version still current when the write runs, so a replace that
+  committed while the clear waited is never undone - the new nickname the report never named stays. The
   queue draws an "Effacer le pseudo" button on a report with a preview.
 - **A muted person cannot set nicknames** (decision 9): `set` reads `user_moderation` and refuses a muted
   actor with 403 `NICKNAME_ACTOR_MUTED` on anything but clearing their OWN nickname
   (`mutedActorRefused`). The client words it from the code (`chat_nicknames_error_muted`).
+- **A report on a departed member is closed** (lead, 2026-11-30, reversible): the member's row goes by a
+  departure, a kick, an erasure or the community's deletion, and `closeNicknameReportsOfLeaving` marks its
+  pending reports `reviewed` (by `system:member-left`) in the SAME transaction that deletes the row, so no
+  pending report names a member row that no longer exists.
 - The client: the community's "Modifier les pseudos" screen draws a "Pseudos signalés" section to a
   moderator, with a clear and a dismiss control per report.
 - The journal and the notice of these acts wait for their own entries

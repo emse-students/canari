@@ -74,3 +74,51 @@ export function parseNicknameReportSubject(
   if (!match) return null;
   return { memberRowId: match[1].toLowerCase(), setAtMs: Number(match[2]) };
 }
+
+/**
+ * The join condition of a nickname report `r` (a `content_reports` row) to the member row `m` it
+ * names. The uuid is cast inside a CASE, so only a nickname report's subject is ever cast (another
+ * type's `contentId` is no uuid), and the comparison is on the primary key's own type, so the member
+ * lookup uses its index rather than a text cast of every row.
+ */
+export function nicknameReportMemberSql(r: string, m: string): string {
+  return `${m}.id = (CASE WHEN ${r}."contentType" = 'nickname' THEN split_part(${r}."contentId", '@', 1)::uuid END)`;
+}
+
+/**
+ * SQL: `r`'s subject is the version `m` shows NOW (member row id and set-at instant, both). One
+ * definition, for the moderators' list, the clear and its re-check under the lock.
+ */
+export function nicknameReportIsCurrentSql(r: string, m: string): string {
+  return `(${m}.nickname IS NOT NULL AND ${r}."contentId" = ${m}.id::text || '@'
+      || floor(extract(epoch FROM ${m}."nicknameSetAt") * 1000)::bigint::text)`;
+}
+
+/**
+ * The reviewer a report is closed under when no person closed it: its subject left with the member row
+ * (a departure, an erasure, a deleted community). Not an account id, so it names nobody.
+ */
+export const NICKNAME_REPORT_CLOSED_BY_DEPARTURE = 'system:member-left';
+
+/**
+ * Closes (reviewed) the pending nickname reports of the member rows that are about to go - one
+ * member (`userId`) or the whole community - IN THE TRANSACTION THAT DELETES THEM, so no pending report
+ * ever names a member row that no longer exists (lead, 2026-11-30, reversible: a report on a departed
+ * member's nickname has nothing left to moderate; it is closed, not left for a queue nobody can act
+ * on). `manager` is the deleting transaction's own.
+ */
+export async function closeNicknameReportsOfLeaving(
+  manager: { query(sql: string, params?: unknown[]): Promise<unknown> },
+  workspaceId: string,
+  userId?: string
+): Promise<void> {
+  await manager.query(
+    `UPDATE content_reports r
+        SET status = 'reviewed', "reviewedBy" = $3, "reviewedAt" = now()
+       FROM channel_members m
+      WHERE r."contentType" = 'nickname' AND r.status = 'pending'
+        AND ${nicknameReportMemberSql('r', 'm')}
+        AND m."workspaceId" = $1 AND ($2::text IS NULL OR m."userId" = $2)`,
+    [workspaceId, userId ?? null, NICKNAME_REPORT_CLOSED_BY_DEPARTURE]
+  );
+}

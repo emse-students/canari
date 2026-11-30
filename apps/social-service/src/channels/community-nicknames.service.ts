@@ -15,6 +15,8 @@ import { memberCanModerate } from './moderation-grant';
 import {
   mayWriteCommunityNickname,
   mutedActorRefused,
+  nicknameReportIsCurrentSql,
+  nicknameReportMemberSql,
   NICKNAME_ACTOR_MUTED,
   NICKNAME_REQUIRES_MODERATION,
   NICKNAME_TARGET_NOT_MEMBER,
@@ -127,10 +129,11 @@ export class CommunityNicknamesService {
         message: 'Not a member of this community',
       });
     }
+    const moderating = await memberCanModerate(this.roleRepo, actorMember);
     const allowed = mayWriteCommunityNickname({
       actorIsTarget: actor === target,
       isReset: normalized.value === null,
-      actorCanModerate: await memberCanModerate(this.roleRepo, actorMember),
+      actorCanModerate: moderating,
     });
     if (!allowed) {
       this.logger.warn(
@@ -166,12 +169,11 @@ export class CommunityNicknamesService {
       });
     }
 
-    const moderating = await memberCanModerate(this.roleRepo, actorMember);
     const rows = await this.writeNickname(workspaceId, actor, target, normalized.value, {
       // A moderator's write replaces the version a report may name: those reports are handled.
       reviewReportsOnReplaced: moderating,
     });
-    if (!rows[0]) {
+    if (!rows?.[0]) {
       // The target left between the read above and this write: the membership is gone, and the
       // nickname with it.
       throw new NotFoundException({
@@ -200,13 +202,33 @@ export class CommunityNicknamesService {
     actor: string,
     target: string,
     value: string | null,
-    opts: { reviewReportsOnReplaced: boolean }
-  ): Promise<NicknameRow[]> {
+    opts: { reviewReportsOnReplaced: boolean; onlyIfReported?: string }
+  ): Promise<NicknameRow[] | null> {
     return this.memberRepo.manager.transaction(async (tx) => {
       await tx.query(
         `SELECT 1 FROM channel_members WHERE "workspaceId" = $1 AND "userId" = $2 FOR UPDATE`,
         [workspaceId, target]
       );
+      if (opts.onlyIfReported) {
+        // THE CLEAR OF A REPORTED VERSION IS CONDITIONAL, decided UNDER THE ROW LOCK: the version the
+        // report names must still be the one shown, and the report still pending. A replace that
+        // committed while this waited has already reviewed it - the clear then does nothing, and
+        // never empties the NEW nickname the report never named.
+        const current: unknown[] = await tx.query(
+          `SELECT 1 FROM content_reports r JOIN channel_members m ON ${nicknameReportMemberSql('r', 'm')}
+            WHERE m."workspaceId" = $1 AND m."userId" = $2 AND r.id = $3::uuid AND r.status = 'pending'
+              AND ${nicknameReportIsCurrentSql('r', 'm')}`,
+          [workspaceId, target, opts.onlyIfReported]
+        );
+        if (current.length === 0) {
+          await tx.query(
+            `UPDATE content_reports SET status = 'reviewed', "reviewedBy" = $2, "reviewedAt" = now()
+              WHERE id = $1::uuid AND status = 'pending'`,
+            [opts.onlyIfReported, actor]
+          );
+          return null;
+        }
+      }
       if (opts.reviewReportsOnReplaced) {
         await tx.query(
           `UPDATE content_reports r
@@ -229,6 +251,16 @@ export class CommunityNicknamesService {
       // node-postgres answers an UPDATE ... RETURNING through TypeORM as [rows, count].
       return (Array.isArray(updated[0]) ? updated[0] : updated) as NicknameRow[];
     });
+  }
+
+  /**
+   * THE COMMUNITY MODERATOR NEVER JUDGES THEIR OWN CASE (lead, 2026-11-30, reversible): a report
+   * about the reader's own nickname, or about a nickname the reader set, is not served to them and
+   * cannot be dismissed by them - it goes to the platform admin's queue. `reader` is the placeholder
+   * of the reader's id.
+   */
+  private static selfHandledExcluded(reader: string): string {
+    return `m."userId" <> ${reader} AND m."nicknameSetBy" IS DISTINCT FROM ${reader}`;
   }
 
   /** Whether the platform has muted `userId` (`user_moderation`, the one store of the sanction). */
@@ -258,17 +290,15 @@ export class CommunityNicknamesService {
       createdAt: Date | string;
     }[] = await this.memberRepo.query(
       `SELECT r.id::text AS "reportId", m."userId",
-              CASE WHEN m.nickname IS NOT NULL
-                    AND r."contentId" = m.id::text || '@'
-                          || floor(extract(epoch FROM m."nicknameSetAt") * 1000)::bigint::text
-                   THEN m.nickname END AS nickname,
+              CASE WHEN ${nicknameReportIsCurrentSql('r', 'm')} THEN m.nickname END AS nickname,
               m."nicknameSetBy" AS "setBy", r.reason, r.details, r."createdAt"
          FROM content_reports r
-         JOIN channel_members m ON m.id::text = split_part(r."contentId", '@', 1)
+         JOIN channel_members m ON ${nicknameReportMemberSql('r', 'm')}
         WHERE r."contentType" = 'nickname' AND r.status = 'pending' AND m."workspaceId" = $1
+          AND ${CommunityNicknamesService.selfHandledExcluded('$2')}
         ORDER BY r."createdAt" ASC
         LIMIT 100`,
-      [workspaceId]
+      [workspaceId, viewerId.trim().toLowerCase()]
     );
     return rows.map((r) => ({ ...r, createdAt: new Date(r.createdAt).toISOString() }));
   }
@@ -285,8 +315,9 @@ export class CommunityNicknamesService {
       `UPDATE content_reports r
           SET status = 'dismissed', "reviewedBy" = $3, "reviewedAt" = now()
          FROM channel_members m
-        WHERE r.id::text = $2 AND r."contentType" = 'nickname' AND r.status = 'pending'
-          AND m.id::text = split_part(r."contentId", '@', 1) AND m."workspaceId" = $1
+        WHERE r.id = $2::uuid AND r."contentType" = 'nickname' AND r.status = 'pending'
+          AND ${nicknameReportMemberSql('r', 'm')} AND m."workspaceId" = $1
+          AND ${CommunityNicknamesService.selfHandledExcluded('$3')}
         RETURNING r.id`,
       [workspaceId, reportId.toLowerCase(), actor]
     );
@@ -311,37 +342,33 @@ export class CommunityNicknamesService {
    */
   async clearReported(reportId: string, adminId: string): Promise<{ cleared: boolean }> {
     const admin = adminId.trim().toLowerCase();
-    const found: { workspaceId: string; userId: string; shown: boolean }[] =
-      await this.memberRepo.query(
-        `SELECT m."workspaceId"::text AS "workspaceId", m."userId",
-                (m.nickname IS NOT NULL AND r."contentId" = m.id::text || '@'
-                   || floor(extract(epoch FROM m."nicknameSetAt") * 1000)::bigint::text) AS shown
-           FROM content_reports r
-           JOIN channel_members m ON m.id::text = split_part(r."contentId", '@', 1)
-          WHERE r.id::text = $1 AND r."contentType" = 'nickname' AND r.status = 'pending'`,
-        [reportId.toLowerCase()]
-      );
+    const found: { workspaceId: string; userId: string }[] = await this.memberRepo.query(
+      `SELECT m."workspaceId"::text AS "workspaceId", m."userId"
+         FROM content_reports r
+         JOIN channel_members m ON ${nicknameReportMemberSql('r', 'm')}
+        WHERE r.id = $1::uuid AND r."contentType" = 'nickname' AND r.status = 'pending'`,
+      [reportId.toLowerCase()]
+    );
     if (!found[0]) {
       throw new NotFoundException({
         code: 'NICKNAME_REPORT_NOT_FOUND',
         message: 'No such pending nickname report',
       });
     }
-    const { workspaceId, userId, shown } = found[0];
-    if (!shown) {
-      await this.memberRepo.query(
-        `UPDATE content_reports SET status = 'reviewed', "reviewedBy" = $2, "reviewedAt" = now()
-          WHERE id::text = $1 AND status = 'pending'`,
-        [reportId.toLowerCase(), admin]
-      );
+    const { workspaceId, userId } = found[0];
+    // The clear is conditional on the version still being the reported one and the report still
+    // pending, decided under the member row's lock (`writeNickname`): `null` is "nothing to clear",
+    // the report reviewed in the same transaction.
+    const rows = await this.writeNickname(workspaceId, admin, userId, null, {
+      reviewReportsOnReplaced: true,
+      onlyIfReported: reportId.toLowerCase(),
+    });
+    if (!rows) {
       this.logger.log(
         `[NICKNAME] report=${reportId.slice(0, 8)} reviewed by admin=${admin.slice(0, 8)}: its version was already gone`
       );
       return { cleared: false };
     }
-    const rows = await this.writeNickname(workspaceId, admin, userId, null, {
-      reviewReportsOnReplaced: true,
-    });
     if (rows[0]) await this.announce(workspaceId, toEntry(rows[0]));
     this.logger.log(
       `[NICKNAME] workspace=${workspaceId} target=${userId.slice(0, 8)} cleared from the queue by admin=${admin.slice(0, 8)}`
