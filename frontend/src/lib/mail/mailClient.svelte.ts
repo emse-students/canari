@@ -209,7 +209,7 @@ export function watchMailTab(): void {
  * missing is now present, so the ask is answered without the member. Any other state is left as it
  * is - a mailbox already open, a password refused, nothing remembered. Exported for its test.
  */
-export function resumeOnDeviceKey(keyHeld: boolean): void {
+function resumeOnDeviceKey(keyHeld: boolean): void {
   const client = current;
   if (!keyHeld || !client) return;
   const state = client.session.state;
