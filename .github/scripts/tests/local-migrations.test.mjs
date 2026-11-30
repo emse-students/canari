@@ -6,7 +6,8 @@
 // silently replayed over a developer's data, and nothing that creates schema is silently missed.
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { classify, migrationFiles } from '../../../infrastructure/local/migration-class.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -60,17 +61,31 @@ const mustSkip = {
   'a RENAME': 'ALTER TABLE t RENAME TO u;',
   'an unbalanced BEGIN': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int);',
   'a psql meta-command': '\\gexec',
+  'an E-string whose \' hides a DELETE (reviewed repro)': "COMMENT ON TABLE t IS E'it\\''; DELETE FROM t; COMMENT ON TABLE t IS 'x';",
+  'an e-string': "COMMENT ON TABLE t IS e'x';",
+  'a backslash inside a plain string': "COMMENT ON TABLE t IS 'a\\b';",
+  'an unterminated string': "COMMENT ON TABLE t IS 'x;",
+  'an unterminated quoted identifier': 'CREATE TABLE IF NOT EXISTS "t (a int);',
+  'a meta-command mid-line': 'CREATE TABLE IF NOT EXISTS t (a int); SELECT 1 \gexec',
+  'a function (an older body must never overwrite a newer one)': 'CREATE OR REPLACE FUNCTION f() RETURNS void AS $$ BEGIN END $$ LANGUAGE plpgsql;',
   'a DELETE hidden after a comment': '-- harmless\nDELETE FROM t; -- x',
   'a DELETE after a string holding a semicolon': "SELECT ';'; DELETE FROM t;",
 };
 for (const [name, sql] of Object.entries(mustSkip)) check(classify(sql).kind === 'other', `${name} is skipped`);
 const mustReplay = {
   'a table, an index and a column': 'CREATE TABLE IF NOT EXISTS t (a int); CREATE UNIQUE INDEX IF NOT EXISTS i ON t (a); ALTER TABLE t ADD COLUMN IF NOT EXISTS b int NOT NULL DEFAULT 0;',
-  'a function whose body writes (never run at creation)': "CREATE OR REPLACE FUNCTION f() RETURNS void AS $$ BEGIN DELETE FROM t; END $$ LANGUAGE plpgsql;",
   'a wrapped table': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int); COMMIT;',
   'a statement with no final semicolon': 'CREATE INDEX IF NOT EXISTS i ON t (a)',
 };
 for (const [name, sql] of Object.entries(mustReplay)) check(classify(sql).kind === 'schema', `${name} is replayed`);
+
+// An unterminated quote must END, not loop: run it in a child with a bound.
+const hang = spawnSync(
+  process.execPath,
+  ['-e', `import('${pathToFileURL(join(ROOT, 'infrastructure/local/migration-class.mjs')).href}').then(m => process.exit(m.classify('CREATE TABLE "t').kind === 'other' ? 0 : 1))`],
+  { timeout: 10000 }
+);
+check(hang.status === 0, 'an unterminated double quote classifies as other and terminates (no hang)');
 
 console.log(failed ? `${failed} of ${pass + failed} checks FAILED` : `all ${pass} checks passed`);
 process.exit(failed ? 1 : 0);

@@ -9,7 +9,7 @@
 //
 // ALLOWED statements (conservative: when unsure, OTHER - a skipped file is reported, a destroyed row is not):
 //   CREATE TABLE IF NOT EXISTS (not `AS SELECT`), CREATE [UNIQUE] INDEX IF NOT EXISTS,
-//   CREATE [OR REPLACE] FUNCTION, CREATE EXTENSION IF NOT EXISTS, COMMENT ON, SET lock_timeout /
+//   CREATE EXTENSION IF NOT EXISTS, COMMENT ON, SET lock_timeout /
 //   statement_timeout, BEGIN/COMMIT around them, and ALTER TABLE ... ADD COLUMN IF NOT EXISTS (nothing else in the statement).
 // Anything else - INSERT, UPDATE, DELETE, DROP, TRUNCATE, DO, BEGIN/COMMIT, ADD CONSTRAINT, TYPE changes,
 // RENAME, a backslash meta-command - makes the whole file OTHER.
@@ -41,16 +41,25 @@ export function statements(sql) {
       }
       out += ' ';
     } else if (c === "'") {
+      // An E'...' string reads backslash escapes (' does not end it), so this scanner cannot know where
+      // it ends: unreadable. A backslash in ANY string, or a string never closed, is unreadable too.
+      if (/[Ee]/.test(sql[i - 1] ?? '') && !/[A-Za-z0-9_$]/.test(sql[i - 2] ?? ' ')) return null;
       i++;
+      let closed = false;
       while (i < sql.length) {
+        if (sql[i] === '\\') return null;
         if (sql[i] === "'" && sql[i + 1] === "'") i += 2;
-        else if (sql[i] === "'") break;
-        else i++;
+        else if (sql[i] === "'") {
+          closed = true;
+          break;
+        } else i++;
       }
+      if (!closed) return null;
       i++;
       out += "''";
     } else if (c === '"') {
       const j = sql.indexOf('"', i + 1);
+      if (j < 0) return null; // unterminated: unreadable (indexOf -1 would also rewind the loop)
       out += sql.slice(i, j + 1);
       i = j + 1;
     } else if (c === '$' && /^\$[A-Za-z_0-9]*\$/.test(sql.slice(i))) {
@@ -64,6 +73,8 @@ export function statements(sql) {
       i++;
     }
   }
+  // Strings, comments and dollar quotes are gone: a backslash left is a psql meta-command (\gexec, \!).
+  if (out.includes('\\')) return null;
   return out
     .split(';')
     .map((s) => s.replace(/\s+/g, ' ').trim())
@@ -73,7 +84,6 @@ export function statements(sql) {
 const ALLOWED = [
   [/^CREATE TABLE IF NOT EXISTS /i, 'CREATE TABLE', (s) => !/\bAS SELECT\b/i.test(s)],
   [/^CREATE (UNIQUE )?INDEX (CONCURRENTLY )?IF NOT EXISTS /i, 'CREATE INDEX'],
-  [/^CREATE (OR REPLACE )?FUNCTION /i, 'CREATE FUNCTION'],
   [/^CREATE EXTENSION IF NOT EXISTS /i, 'CREATE EXTENSION'],
   [/^COMMENT ON /i, 'COMMENT'],
   // A transaction wrapper changes no data; what is inside it is judged statement by statement.
@@ -91,9 +101,8 @@ const ALLOWED = [
 
 /** @returns {{kind: 'schema'|'other', reason: string}} */
 export function classify(sql) {
-  if (sql.includes('\\') && /(^|\n)\s*\\/.test(sql)) return { kind: 'other', reason: 'a psql meta-command' };
   const list = statements(sql);
-  if (list === null) return { kind: 'other', reason: 'an unterminated dollar quote' };
+  if (list === null) return { kind: 'other', reason: 'unreadable (an E-string, a backslash, or an unterminated quote or dollar quote)' };
   if (list.length === 0) return { kind: 'other', reason: 'no statement' };
   const opens = list.filter((s) => /^(BEGIN|START TRANSACTION)/i.test(s)).length;
   const closes = list.filter((s) => /^COMMIT/i.test(s)).length;
@@ -141,9 +150,11 @@ export function render(root = ROOT) {
 }
 
 if (process.argv[1] && relative(process.argv[1], fileURLToPath(import.meta.url)) === '') {
+  const at = process.argv.indexOf('--root');
+  const root = at > 0 ? process.argv[at + 1] : ROOT;
   if (process.argv.includes('--write')) {
-    writeFileSync(join(ROOT, 'infrastructure/local/migrations-local-replay.txt'), render());
+    writeFileSync(join(root, 'infrastructure/local/migrations-local-replay.txt'), render(root));
   } else {
-    process.stdout.write(render());
+    process.stdout.write(render(root));
   }
 }

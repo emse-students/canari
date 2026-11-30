@@ -136,7 +136,7 @@ skip apps/social-service/src/migrations/040_channel_message_silent.sql ALTER TAB
 skip apps/social-service/src/migrations/041_drop_server_channel_keys.sql ALTER TABLE channel_messages is not schema-only
 skip apps/social-service/src/migrations/042_the_cut_communities.sql DELETE FROM channel_messages is not schema-only
 replay apps/social-service/src/migrations/043_channel_message_retention.sql transaction wrapper, CREATE INDEX
-skip apps/social-service/src/migrations/044_drop_unenforced_channel_permissions.sql UPDATE channel_roles SET is not schema-only
+skip apps/social-service/src/migrations/044_drop_unenforced_channel_permissions.sql unreadable (an E-string, a backslash, or an unterminated quote or dollar quote)
 replay apps/social-service/src/migrations/045_channel_distribution_group.sql ADD COLUMN IF NOT EXISTS
 skip apps/social-service/src/migrations/046_channels_are_deleted_not_archived.sql DELETE FROM channel_messages is not schema-only
 replay apps/social-service/src/migrations/047_partnerships.sql transaction wrapper, CREATE TABLE, CREATE INDEX
@@ -224,7 +224,7 @@ skip apps/social-service/src/migrations/131_dependency_triggers.sql LOCK TABLE a
 skip apps/social-service/src/migrations/132_read_grant_readers.sql ALTER TABLE read_grant_journal is not schema-only
 skip apps/social-service/src/migrations/133_post_students_only.sql ALTER TABLE posts is not schema-only
 skip apps/social-service/src/migrations/134_drop_posts_pinned.sql ALTER TABLE posts is not schema-only
-skip apps/social-service/src/migrations/135_deleted_post_ids.sql DROP TRIGGER IF is not schema-only
+skip apps/social-service/src/migrations/135_deleted_post_ids.sql CREATE OR REPLACE is not schema-only
 replay apps/social-service/src/migrations/136_form_item_images.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/137_submissions_lines.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/138_forms_guest_identity.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS
