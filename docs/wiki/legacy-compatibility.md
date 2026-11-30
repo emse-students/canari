@@ -65,18 +65,18 @@ measured backfill.
 
 ### The revoked-leaves read by `POST` (2026-11-30)
 
-- **What.** `GET /api/mls/groups/:groupId/revoked-leaves` (`listRevokedLeaves`) names the revoked devices
-  THIS GROUP HELD (exact device rows, never a whole user) and the client intersects it with its tree; before, the tree travelled in a
-  `POST` body ([audit 4.3](frontend/weak-network-audit-2026-11-10.md)). Two halves stay for the old side:
-  the server's `POST` route (`getRevokedLeaves`, for a client of `1.8.3` or before), and the client's
-  fallback to it (`postRevokedLeaves` in `mlsDeliveryApi.ts`, one `[LEGACY]` warn per session) for a
-  server whose `GET` answers `404`. The fallback is what proves the route is the missing part: it
-  is skipped for the rest of the session only after a `POST` ANSWERED.
-- **Removal condition.** The server's `POST`: `minClientVersion` >= the first stable carrying the client
-  `GET` (`1.8.4` expected) on both estates. The client fallback: both estates serve the `GET` (read
-  `GET .../revoked-leaves` on each, never inferred), which makes it dead on the next client release.
-  Then delete `getRevokedLeaves`, its spec cases, `REVOKED_LEAVES_MAX_IDENTITIES` on both sides and the
-  `api-surface.md` line.
+- **What.** `GET /api/mls/groups/:groupId/revoked-leaves` (`listRevokedLeaves`) answers the group's own
+  device keys (`held`) and the revoked devices among them; the client intersects it with its tree and
+  asks the `POST` about the leaves outside `held` only ([audit 4.3](frontend/weak-network-audit-2026-11-10.md)).
+  **The server's `POST` is NOT the shim and stays:** it answers those uncovered leaves (a pending row
+  cleaned up before a revocation, a Welcome never delivered, a purge that recorded nothing...) and a
+  group the `GET` refuses with `413`. The shim is the client sending the WHOLE tree to a server whose
+  `GET` answers `404` (`fetchRevokedLeaves` in `mlsDeliveryApi.ts`, one `[LEGACY]` warn per session).
+  A `404` is what proves the route is the missing part: the `GET` is skipped for the rest of the
+  session only after the `POST` that followed it ANSWERED.
+- **Removal condition.** Both estates serve the `GET` (read `GET .../revoked-leaves` on each, never
+  inferred), which makes the `404` branch dead on the next client release: delete it, the
+  `revokedLeavesGetMissing` flag and its spec cases.
 - **Measured by.** The `[LEGACY] revoked-leaves` warn from clients (zero once both estates serve the `GET`).
 
 ### A legacy shape at rest: a carte directory line with no roster (2026-11-14)

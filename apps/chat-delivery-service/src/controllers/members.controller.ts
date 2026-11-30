@@ -31,12 +31,13 @@ import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
-import { activeRevocationCutoff, activeRevocationWhere } from '../utils/revocation';
+import { activeRevocationWhere } from '../utils/revocation';
 import { addInFlightOf, readPendingMembershipFacts } from '../utils/pending-membership-facts';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { Throttle } from '@nestjs/throttler';
 import {
+  asciiLowercase,
   canonicalDeviceKey,
   canonicalUserId,
   sanitizeQueryValue,
@@ -91,9 +92,9 @@ export const GROUP_ROSTERS_MAX_GROUPS = 200;
 export const REVOKED_LEAVES_MAX_IDENTITIES = 1000;
 
 /**
- * The most revoked devices `GET .../revoked-leaves` answers: an answer longer than this is REFUSED
- * (`413`), never truncated. Each entry is a device this group held or a seat holder's revocation, so
- * it is far above any real group (the 1000-identity tree of the `POST` it replaces is the scale).
+ * The most rows `GET .../revoked-leaves` reads - the group's device rows plus its held-when-revoked
+ * rows: past it the answer is REFUSED (`413`), never truncated, and the client asks the chunked
+ * `POST` instead. A community of a few hundred members holds a few hundred to a thousand rows.
  */
 export const REVOKED_LEAVES_LIST_MAX = 5000;
 
@@ -1024,7 +1025,7 @@ export class MembersController {
     const pairs = [...leaves.values()].map(({ identity, userId, deviceId }) => ({
       identity,
       sentUser: userId,
-      user: userId.toLowerCase(),
+      user: asciiLowercase(userId),
       device: deviceId,
     }));
     // A current client filters what this skips (`isAddressableLeafIdentity`), so a skipped one
@@ -1060,9 +1061,9 @@ export class MembersController {
         select: { userId: true, deviceId: true },
       }),
     ]);
-    const bound = new Set([...deviceRows, ...seatRows].map((r) => r.userId.toLowerCase()));
+    const bound = new Set([...deviceRows, ...seatRows].map((r) => asciiLowercase(r.userId)));
     const heldWhenRevoked = new Set(
-      revokedHeldRows.map((r) => `${r.userId.toLowerCase()}:${r.deviceId}`)
+      revokedHeldRows.map((r) => canonicalDeviceKey(r.userId, r.deviceId))
     );
     const inGroup = pairs.filter(
       (p) => bound.has(p.user) || heldWhenRevoked.has(`${p.user}:${p.device}`)
@@ -1081,7 +1082,7 @@ export class MembersController {
       where: activeRevocationWhere({ userId: In(users) }),
       select: { userId: true, deviceId: true },
     });
-    const banned = new Set(rows.map((r) => `${r.userId.toLowerCase()}:${r.deviceId}`));
+    const banned = new Set(rows.map((r) => canonicalDeviceKey(r.userId, r.deviceId)));
     const revoked = inGroup
       .filter((p) => banned.has(`${p.user}:${p.device}`))
       .map((p) => p.identity);
@@ -1096,30 +1097,46 @@ export class MembersController {
   }
 
   /**
-   * The revoked devices THIS GROUP HELD, as a short list - the same allowlist as
-   * {@link getRevokedLeaves}, asked without sending the tree (weak-network audit 4.3, 2026-11-30).
+   * The revoked devices among THIS GROUP'S OWN DEVICE ROWS, and the device keys those rows cover -
+   * the `POST` ({@link getRevokedLeaves}) asked without sending the tree whenever the tree is made of
+   * devices the group has rows for, the ordinary case (weak-network audit 4.3, 2026-11-30).
    *
-   * **WHY A `GET`.** The `POST` carries every leaf identity of the key group (up to 1000, tens of
-   * kB for a community), which nginx buffers to a temp file and a thin link uploads before the
-   * server can answer - for an answer that is usually empty. The answer is a property of the group
-   * and of the revocation table, not of what the caller sends, so the caller asks for it and
-   * intersects it with its own tree: `{ revoked: [{ userId, deviceId }] }`.
+   * **WHY A `GET`.** The `POST` carries every leaf identity of the key group (up to 1000 per request,
+   * tens of kB for a community), which nginx buffers to a temp file and a thin link uploads before
+   * the server can answer - for an answer that is usually empty.
    *
-   * **WHAT IT NAMES: A DEVICE THIS GROUP ACTUALLY HELD, AND NOTHING ELSE** (charter principle 1: an
-   * admitted member learns nothing about a device that was never here). A revoked device is named
-   * when (a) this group holds a device row for that EXACT `userId:deviceId` (any status), or (b) a
-   * `dm_revoked_device_groups` row records that this exact device held it when its revocation purged
-   * its rows. A revoked device of a member that never held this group is NOT named, nor is a seat
-   * holder's (a conversation's revocations are `group-rosters`' to name; this route is the KEY
-   * group's), and a revocation past the ban window (`activeRevocationWhere`) is not named. It is
-   * therefore NARROWER than the `POST`, which binds a whole user: it never names more. The user half is
-   * compared without case in the database (`LOWER`), the device half exact.
+   * **WHAT IT ANSWERS: `{ revoked, held }`.**
+   * - `held` - the canonical key ({@link canonicalDeviceKey}) of every device this group has a
+   *   `dm_device_group_memberships` row for, any status. A leaf whose key is here is ANSWERED by
+   *   `revoked` exactly as the `POST` answers it: the row binds its user to the group.
+   * - `revoked` - the devices under an active revocation (`activeRevocationWhere`) among `held`, and
+   *   among the devices a `dm_revoked_device_groups` row records as having held this group when their
+   *   revocation purged their rows.
    *
-   * **THE BOUND.** The answer is at most {@link REVOKED_LEAVES_LIST_MAX} entries: each is a device row
-   * or a held-when-revoked row of this group, so it can only grow with the group's own history, and past the bound the request is refused
-   * (`413`, nothing removed that pass, said at warn) rather than truncated - an answer silently
-   * missing its tail would read as "not revoked". The caller must be an admitted member
-   * (`assertCallerActsOnGroup`: refused `403 NOT_A_MEMBER`, never `404`). Throttled like the `POST`.
+   * **A LEAF OUTSIDE BOTH IS NOT ANSWERED HERE, AND THE CLIENT ASKS THE `POST` ABOUT IT - ONLY IT.**
+   * Such leaves exist: a pending row deleted by `runStalePendingCleanup` before a revocation, an Add
+   * whose Welcome never arrived, a device GC or a PIN reset that purged without recording the group,
+   * a revocation older than migration 041, an old client's commit with no `admits`. Answering them
+   * here would mean binding a whole user (the `POST`'s rule) without being told which device is
+   * asked - listing every revocation of every member. The `POST` of the few leaves outside the set
+   * keeps both answers what they were: GET plus POST of the remainder equals the `POST` of the whole
+   * tree, leaf for leaf (`members.controller.revoked-leaves.spec.ts`).
+   *
+   * **WHAT IT DISCLOSES: NOTHING WIDER THAN THE GROUP'S OWN DEVICE ROWS** (charter principle 1). A
+   * revoked device of a member that never held this group is not named, nor is a seat holder's (a
+   * conversation's revocations are `group-rosters`' to name; this route is the KEY group's). The
+   * caller must be an admitted member (`assertCallerActsOnGroup`: refused `403 NOT_A_MEMBER`, never
+   * `404`). Throttled like the `POST`.
+   *
+   * **THE QUERY USES THE `(userId, deviceId)` UNIQUE INDEX.** The user half is matched as the rows
+   * spell it and ASCII-lowercased (a revocation is written under the guard's lowercased caller, a row
+   * under whatever spelling its writer had) - never `LOWER(column)`, which no index serves - and the
+   * exact pair is then checked under {@link canonicalDeviceKey}, the twin of the client's
+   * `canonicalIdentity`.
+   *
+   * **THE BOUND.** More than {@link REVOKED_LEAVES_LIST_MAX} rows is REFUSED (`413`), never
+   * truncated - an answer missing its tail would read as "not revoked" - and the client then asks
+   * the chunked `POST` about the whole tree.
    */
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Throttle({ default: { limit: REVOKED_LEAVES_LIMIT_PER_MINUTE, ttl: 60_000 } })
@@ -1137,7 +1154,7 @@ export class MembersController {
       safeGroupId,
       caller
     );
-    const [deviceRows, heldRows] = await Promise.all([
+    const [deviceRows, revokedHeldRows] = await Promise.all([
       this.deviceGroupRepo.find({
         where: { groupId: safeGroupId },
         select: { userId: true, deviceId: true },
@@ -1147,41 +1164,42 @@ export class MembersController {
         select: { userId: true, deviceId: true },
       }),
     ]);
-    const held = [...deviceRows, ...heldRows];
-    const heldKeys = new Set(held.map((r) => canonicalDeviceKey(r.userId, r.deviceId)));
-    const heldUsers = [...new Set(held.map((r) => r.userId.toLowerCase()))];
-    const heldDevices = [...new Set(held.map((r) => r.deviceId))];
-
-    let rows: RevokedDevice[] = [];
-    if (heldUsers.length > 0) {
-      rows = await this.revokedDeviceRepo
-        .createQueryBuilder('r')
-        .select(['r.userId', 'r.deviceId'])
-        .where('r.revokedAt > :cutoff', { cutoff: activeRevocationCutoff() })
-        // Cross product of held users and held devices: an over-approximation the exact pair check
-        // below narrows (a device id embeds its user, so the two rarely meet by accident).
-        .andWhere('LOWER(r."userId") IN (:...heldUsers) AND r."deviceId" IN (:...heldDevices)', {
-          heldUsers,
-          heldDevices,
-        })
-        .getMany();
-    }
-    const revoked = rows
-      .filter((r) => heldKeys.has(canonicalDeviceKey(r.userId, r.deviceId)))
-      .map((r) => ({ userId: r.userId.toLowerCase(), deviceId: r.deviceId }));
-    if (revoked.length > REVOKED_LEAVES_LIST_MAX) {
+    const rowCount = deviceRows.length + revokedHeldRows.length;
+    if (rowCount > REVOKED_LEAVES_LIST_MAX) {
       this.logger.warn(
-        `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed revoked=${revoked.length} over the bound ${REVOKED_LEAVES_LIST_MAX} - refused, nothing removed this pass`
+        `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed rows=${rowCount} over the bound ${REVOKED_LEAVES_LIST_MAX} - refused 413, the client asks the POST`
       );
       throw new PayloadTooLargeException(
-        `More than ${REVOKED_LEAVES_LIST_MAX} revoked devices in this group`
+        `More than ${REVOKED_LEAVES_LIST_MAX} device rows in this group`
       );
     }
+    const held = [...new Set(deviceRows.map((r) => canonicalDeviceKey(r.userId, r.deviceId)))];
+    const candidates = [...deviceRows, ...revokedHeldRows];
+    const candidateKeys = new Set(candidates.map((r) => canonicalDeviceKey(r.userId, r.deviceId)));
+
+    let rows: Pick<RevokedDevice, 'userId' | 'deviceId'>[] = [];
+    if (candidates.length > 0) {
+      const users = [...new Set(candidates.flatMap((r) => [r.userId, asciiLowercase(r.userId)]))];
+      const devices = [...new Set(candidates.map((r) => r.deviceId))];
+      rows = await this.revokedDeviceRepo.find({
+        // Users x devices over-approximates the pairs; the exact pair is checked just below.
+        where: activeRevocationWhere({ userId: In(users), deviceId: In(devices) }),
+        select: { userId: true, deviceId: true },
+      });
+    }
+    const named = new Set<string>();
+    const revoked: { userId: string; deviceId: string }[] = [];
+    for (const r of rows) {
+      const key = canonicalDeviceKey(r.userId, r.deviceId);
+      if (!candidateKeys.has(key) || named.has(key)) continue;
+      named.add(key);
+      revoked.push({ userId: asciiLowercase(r.userId), deviceId: r.deviceId });
+    }
     // A CONVERGED ANSWER IS DEBUG (the noise rule), like the POST's: "none revoked" is the ordinary one.
-    const line = `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed held=${held.length} revoked=${revoked.length}`;
+    const line = `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed held=${held.length} heldWhenRevoked=${revokedHeldRows.length} revoked=${revoked.length}`;
     if (revoked.length === 0) this.logger.debug(line);
     else this.logger.log(line);
-    return { revoked };
+    return { revoked, held };
   }
 
   @UseGuards(HeaderAuthGuard)

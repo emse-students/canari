@@ -2098,8 +2098,11 @@ export interface IMlsService {
   getGroupRosters(groupIds: string[]): Promise<GroupRosterBatch>;
   /**
    * Which of `identities` (leaves of `groupId`'s tree, `userId:deviceId`) belong to a revoked device
-   * (`POST /api/mls/groups/:groupId/revoked-leaves`) - the revocation read a KEY group has. Throws
-   * when the server did not answer; only an identity sent can come back.
+   * - the revocation read a KEY group has. Asked by `GET /api/mls/groups/:groupId/revoked-leaves`
+   * (the group's device keys and the revoked ones among them, no tree sent), and by the chunked
+   * `POST` of the same path for the leaves the `GET` does not cover only - or for the whole tree when
+   * the `GET` is absent (`404`) or refuses the group as too large (`413`). Throws when the server did
+   * not answer; only an identity sent can come back.
    */
   getRevokedLeaves(groupId: string, identities: string[]): Promise<string[]>;
   /** Returns all groups the given user belongs to according to the delivery service. */

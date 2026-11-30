@@ -27,8 +27,9 @@ sub-reads), one round trip each; the boot restore stopping at the conversation t
 known down; the request gate checked (API reads never queue behind media, no lane needed) -
 [audit 3.8-3.9](../frontend/weak-network-audit-2026-11-10.md).
 
-**Built (third PR, 2026-11-30):** `revoked-leaves` as a `GET` (the server names the revoked devices of the
-group's members, the client intersects it with its tree; the `POST` stays as a dated shim -
+**Built (third PR, 2026-11-30):** `revoked-leaves` as a `GET` (the server answers the group's device keys
+and the revoked ones among them, the client intersects it with its tree and posts only the leaves no
+device row covers; the whole-tree `POST` to a server with no `GET` is a dated shim -
 [legacy-compatibility](../legacy-compatibility.md)). **Read again 2026-11-30, C7 not built as written:** the
 audit's "`users/batch` answers `hasPhoto`" contradicts a standing decision of
 [core-service](../services/core-service.md) ("Not on `users/batch`, deliberately": names would wait on

@@ -10,8 +10,11 @@ import { DEADLINE_MS, RequestDeadlineError } from '$lib/utils/requestDeadline';
  * so it is an ALLOWLIST (only an identity it sent can come back) and it THROWS on anything that is
  * not an answer - an unanswered question must never reach the caller looking like "none revoked".
  *
- * It asks `GET` (the revoked devices among the group's members, intersected with the tree HERE, so
- * no tree travels) and falls back to the `POST` of an older server (weak-network audit 4.3).
+ * It asks `GET` (the group's device keys and the revoked ones among them, intersected with the tree
+ * HERE, so no tree travels) and the `POST` about the leaves outside those keys only; the whole tree
+ * goes by `POST` to a server with no `GET` (`404`) or for a group it refuses to list (`413`)
+ * (weak-network audit 4.3). The server-side twin of the equivalence is
+ * `members.controller.revoked-leaves.spec.ts`.
  */
 interface Call {
   method: string;
@@ -46,7 +49,7 @@ const json = (v: unknown) =>
 const URL_OF = 'https://test.local/api/mls/groups/kg-1/revoked-leaves';
 
 describe('fetchRevokedLeaves - the GET', () => {
-  it('sends NO tree: one GET, intersected with the leaves it was asked about, user half without case', async () => {
+  it('sends NO tree when every leaf has a row: one GET, intersected here, user half ASCII-folded', async () => {
     const { api: a, calls } = api(() =>
       json({
         revoked: [
@@ -54,6 +57,7 @@ describe('fetchRevokedLeaves - the GET', () => {
           { userId: 'mallory', deviceId: 'x' },
           { userId: 7, deviceId: 'y' },
         ],
+        held: ['bob:phone-1', 'bob:web-2', 'alice:phone-1', 42],
       })
     );
 
@@ -63,28 +67,99 @@ describe('fetchRevokedLeaves - the GET', () => {
     expect(calls).toEqual([{ method: 'GET', url: URL_OF, body: null }]);
   });
 
-  it('answers a tree of any size in ONE request - the cap belongs to the POST body', async () => {
+  it('asks the POST about the leaves the GET does not cover - those only - and merges, in tree order', async () => {
+    const { api: a, calls } = api((c) =>
+      c.method === 'GET'
+        ? json({ revoked: [{ userId: 'bob', deviceId: 'b-1' }], held: ['bob:b-1', 'alice:a-1'] })
+        : // The POST binds Bob through b-1's row and names b-old; it may not name what it was not sent.
+          json({ revoked: ['bob:b-old', 'alice:a-1'] })
+    );
+
+    await expect(
+      a.fetchRevokedLeaves('kg-1', ['bob:b-old', 'alice:a-1', 'bob:b-1', 'bob:b-live'])
+    ).resolves.toEqual(['bob:b-old', 'bob:b-1']);
+    expect(calls.map((c) => [c.method, c.body?.identities ?? null])).toEqual([
+      ['GET', null],
+      ['POST', ['bob:b-old', 'bob:b-live']],
+    ]);
+  });
+
+  it('a leaf the GET names revoked is covered even with no row (held when revoked): no POST', async () => {
+    const { api: a, calls } = api(() =>
+      json({ revoked: [{ userId: 'dave', deviceId: 'd-1' }], held: [] })
+    );
+
+    await expect(a.fetchRevokedLeaves('kg-1', ['Dave:d-1'])).resolves.toEqual(['Dave:d-1']);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('folds only ASCII, like the server and mls-core: a non-ASCII capital is another user', async () => {
+    const { api: a, calls } = api((c) =>
+      c.method === 'GET' ? json({ revoked: [], held: ['Änne:x-1'] }) : json({ revoked: [] })
+    );
+
+    await a.fetchRevokedLeaves('kg-1', ['ÄNNE:x-1', 'änne:x-1']);
+
+    // 'ÄNNE' folds to 'Änne' (held); 'änne' is not it, so only that leaf is asked by POST.
+    expect(calls[1]?.body?.identities).toEqual(['änne:x-1']);
+  });
+
+  it('answers a tree of any size in ONE request when the rows cover it', async () => {
     const ids = Array.from({ length: REVOKED_LEAVES_MAX_IDENTITIES * 3 }, (_, i) => `u:${i}`);
-    const { api: a, calls } = api(() => json({ revoked: [{ userId: 'u', deviceId: '4' }] }));
+    const { api: a, calls } = api(() =>
+      json({ revoked: [{ userId: 'u', deviceId: '4' }], held: ids })
+    );
 
     await expect(a.fetchRevokedLeaves('kg-1', ids)).resolves.toEqual(['u:4']);
     expect(calls).toHaveLength(1);
   });
 
   it('asks nothing of an empty tree', async () => {
-    const { api: a, calls } = api(() => json({ revoked: [] }));
+    const { api: a, calls } = api(() => json({ revoked: [], held: [] }));
 
     await expect(a.fetchRevokedLeaves('kg-1', [])).resolves.toEqual([]);
     expect(calls).toHaveLength(0);
   });
 
-  it('throws on a refusal and on an answer that is not a list', async () => {
+  it('throws on a refusal and on an answer that is not a list - `held` included', async () => {
     const refused = api(() => new Response('{"code":"NOT_A_MEMBER"}', { status: 403 }));
     await expect(refused.api.fetchRevokedLeaves('kg-1', ['bob:x'])).rejects.toThrow('403');
     expect(refused.calls).toHaveLength(1);
 
-    const malformed = api(() => json({ revoked: 'everyone' }));
+    const malformed = api(() => json({ revoked: 'everyone', held: [] }));
     await expect(malformed.api.fetchRevokedLeaves('kg-1', ['bob:x'])).rejects.toThrow('no list');
+
+    const noHeld = api(() => json({ revoked: [] }));
+    await expect(noHeld.api.fetchRevokedLeaves('kg-1', ['bob:x'])).rejects.toThrow('no list');
+    expect(noHeld.calls).toHaveLength(1);
+  });
+
+  it('a 413 (a group past the list bound) asks the whole tree by chunked POST, says so once, keeps the GET', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const ids = Array.from({ length: REVOKED_LEAVES_MAX_IDENTITIES + 1 }, (_, i) => `u:${i}`);
+      const { api: a, calls } = api((c) =>
+        c.method === 'GET'
+          ? new Response('{"statusCode":413}', { status: 413 })
+          : json({ revoked: ['u:7'] })
+      );
+
+      await expect(a.fetchRevokedLeaves('kg-1', ids)).resolves.toEqual(['u:7']);
+      await a.fetchRevokedLeaves('kg-1', ['u:1']);
+
+      expect(calls.map((c) => [c.method, c.body?.identities.length ?? 0])).toEqual([
+        ['GET', 0],
+        ['POST', REVOKED_LEAVES_MAX_IDENTITIES],
+        ['POST', 1],
+        // The GET is asked again: a 413 is this group's size, not a missing route.
+        ['GET', 0],
+        ['POST', 1],
+      ]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain('413');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('a HUNG read ends on the typed read deadline - it runs inside a lane that must terminate', async () => {
