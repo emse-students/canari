@@ -88,10 +88,23 @@ else
 fi
 bash "$here/apply-blueprints.sh" apply "$worker"
 
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=ak-shell.sh
+. "$here/ak-shell.sh"
+# Every provider's client secret is set to one no apply could write, so the second apply also proves it
+# never rotates or blanks a live one (infrastructure/authentik/test-secrets-kept.py).
+if ! { echo 'MODE = "set"'; cat "$here/test-secrets-kept.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'SECRETS-SET' >/dev/null; then
+  echo "::error::the providers' client secrets could not be set before the second apply"
+  exit 1
+fi
 echo "second apply: must change nothing"
 second="$(bash "$here/apply-blueprints.sh" apply "$worker" 2>&1 | tee >(cat >&2) | grep -E '^\[miconnect-blueprints\] [0-9]+ change\(s\)$')"
 if [ "$second" != "[miconnect-blueprints] 0 change(s)" ]; then
   echo "::error::the blueprints are not idempotent - a second apply reported: ${second:-no change count at all}"
+  exit 1
+fi
+if ! { echo 'MODE = "check"'; cat "$here/test-secrets-kept.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'SECRETS-KEPT' >/dev/null; then
+  echo "::error::an apply rewrote a provider's client secret - a live client would be locked out"
   exit 1
 fi
 echo "blueprints apply to a fresh instance and are idempotent"
@@ -101,9 +114,6 @@ echo "blueprints apply to a fresh instance and are idempotent"
 # redirect, renamed in place, must point at the wiki and be the flow's ONE stage. Proven on the
 # UPGRADE leg, whose previous tree still built them (a fresh instance never had them, so there it only
 # shows nothing brings them back and the redirect is built under its new name).
-# shellcheck source-path=SCRIPTDIR
-# shellcheck source=ak-shell.sh
-. "$here/ak-shell.sh"
 echo "archives retired: the application and its provider are gone, MinoWiki's sign-out returns to the wiki"
 if ! run_ak_shell "$worker" 2>&1 <<'PY' | tee >(cat >&2) | grep -x 'ARCHIVES-RETIRED-OK' >/dev/null; then
 from authentik.core.models import Application

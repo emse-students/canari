@@ -12,6 +12,9 @@ are written to the account and whether a second sign-in skips the page are all t
 executor shows.
 
 What it proves, in order:
+  0. every flow's page carries its title AS WRITTEN: authentik prints it on the loading card from a JS
+     string filled through Django's HTML escape, so an ASCII apostrophe reached the screen as `&#x27;`
+     (owner, 2026-11-29);
   1. a user with no `cgu_version` is shown the prompt: the notice with the link, the required box,
      the hidden version and date;
   2. a POST without the tick is REFUSED, and nothing is written - authentik does NOT enforce a
@@ -19,7 +22,10 @@ What it proves, in order:
   3. a POST with the tick writes `cgu_version` and an ISO `cgu_accepted_at` (the hidden field's
      initial-value expression, evaluated - a placeholder expression would have written its source
      text) and nothing else, then the authorization ends on the redirect URI with a code;
-  4. a second authorization for the same user skips the page and ends on the code at once;
+  4. a second authorization for the same user, in the SAME session right after the acceptance, is
+     answered by the authorize endpoint ITSELF with the code - no flow page at all, whose loading card
+     flashed the terms' title on every sign-in (owner, 2026-11-29): every binding is decided at plan
+     time and nothing owed is planned, and no cached plan or policy result outlives the acceptance.
      The person's other attributes (the enrolment profile) survive the write unchanged;
   5. a user whose `cgu_version` is an older text is asked again, and FORGED hidden values in the
      POST are ignored for the server's; an IMPERSONATED session is neither shown nor written;
@@ -89,9 +95,10 @@ TERMS_URL = "https://canari.emse.fr/legal/miconnect"
 PASSWORD = "consent-test-Password-0123456789"
 PREFIX = "consent-e2e-"
 # The providers that ask for the terms (50-providers.yaml): every one since the hold of 2026-10-17 was
-# lifted on 2026-11-20 (eight since Archives MINO was retired, 2026-11-27). Holding one again is removing it
-# here and in that file, in one pull request.
-BOUND = {"miconnect-canari", "miconnect-canari-dev", "miconnect-canari-local", "miconnect-cercle", "miconnect-migallery", "miconnect-mino-wiki", "miconnect-reseau", "miconnect-sky"}
+# lifted on 2026-11-20 (eight since Archives MINO was retired, 2026-11-27; nine since Jeu BDE, made by hand
+# on production and kept, was written down, 2026-11-30). Holding one again is removing it here and in
+# that file, in one pull request.
+BOUND = {"miconnect-canari", "miconnect-canari-dev", "miconnect-canari-local", "miconnect-cercle", "miconnect-jeu-bde", "miconnect-migallery", "miconnect-mino-wiki", "miconnect-reseau", "miconnect-sky"}
 PRODUCTION = "miconnect-canari"
 # What enrolment leaves on an account; the consent write must keep every key of it unchanged.
 # A post, so the cotisant gate of MiGallery, Le Cercle and MinoWiki (60-applications.yaml) admits them in step 6; no
@@ -100,6 +107,23 @@ PROFILE = {"profile": {"version": 1, "campus": "saint-etienne", "cursus": [], "p
 PROMPT_KEYS =["cgu_notice", "cgu_accept", "attributes.cgu_version", "attributes.cgu_accepted_at"]
 # libs/contracts/alumni-access.json, handed in by test-blueprints.sh (see the docstring).
 ALUMNI_ACCESS = json.loads(base64.b64decode(ALUMNI_ACCESS_B64))  # noqa: F821
+
+# "TODAY" FOR THE ALUMNI STEP, PUT WHERE THE AUTHORIZE VIEW PUTS ITS OWN CONTEXT: into the context the
+# planner receives. The step's bindings are decided when the authorization is PLANNED (45-consent.yaml),
+# so a date written into the plan afterwards would come too late; this wraps the planner's entry point,
+# for this flow only and only while `authorize_on` asks for it. Nothing in MiConnect reads it but the
+# two policies, which take a `date` from the plan context before the Paris wall clock.
+PLAN_TODAY = []
+_planner_plan = FlowPlanner.plan
+
+
+def _plan_with_today(self, request, default_context=None):
+    if PLAN_TODAY and self.flow.slug == SLUG:
+        default_context = dict(default_context or {}, miconnect_today=PLAN_TODAY[-1])
+    return _planner_plan(self, request, default_context)
+
+
+FlowPlanner.plan = _plan_with_today
 
 
 def check(condition, message):
@@ -215,17 +239,36 @@ def authorize(client, provider):
 
 
 def authorize_on(client, provider, today):
-    """An authorization whose plan carries `miconnect_today` = `today` before its first stage is evaluated:
-    the authorize view plans the flow into the session and redirects; the date goes into that plan."""
+    """An authorization planned with `miconnect_today` = `today` in its context (PLAN_TODAY above), as the
+    authorize view would plan it on that day."""
+    PLAN_TODAY.append(today)
+    try:
+        return authorize(client, provider)
+    finally:
+        PLAN_TODAY.pop()
+
+
+def answer_of(client, provider):
+    """The authorize endpoint's OWN answer, not followed: "code" when it redirects straight to the
+    client's redirect URI with a code (no flow page at all), "flow page" when it sends the browser to
+    this flow's page, else the status and location."""
     redirect = next(uri.url for uri in provider.redirect_uris if uri.redirect_uri_type == RedirectURIType.AUTHORIZATION)
     query = urlencode({"client_id": provider.client_id, "redirect_uri": redirect, "response_type": "code", "scope": "openid profile", "state": "consent-e2e"})
-    first = client.get(f"/application/o/authorize/?{query}")
-    store = import_module(settings.SESSION_ENGINE).SessionStore(SessionMiddleware.decode_session_key(client.cookies[settings.SESSION_COOKIE_NAME].value))
-    plan = store[SESSION_KEY_PLAN]
-    plan.context["miconnect_today"] = today
-    store[SESSION_KEY_PLAN] = plan
-    store.save()
-    return redirect, follow(client, first), query
+    response = client.get(f"/application/o/authorize/?{query}")
+    location = response.get("Location", "") if response.status_code in (301, 302) else ""
+    if location.startswith(redirect) and parse_qs(urlparse(location).query).get("code"):
+        return "code"
+    if urlparse(location).path == f"/if/flow/{SLUG}/":
+        return "flow page"
+    return f"{response.status_code} {location}"
+
+
+def served_title(slug):
+    """The title as the flow page hands it to its loading card: the `title` of `window.authentik.flow`,
+    read as the browser's JS engine reads that string literal (JSON is close enough for these)."""
+    html = Client(HTTP_HOST="localhost").get(f"/if/flow/{slug}/").content.decode("utf-8")
+    literal = re.search(r'window\.authentik\.flow = \{.*?"title": ("(?:[^"\\]|\\.)*")', html, re.S)
+    return json.loads(literal.group(1)) if literal else None
 
 
 def admitted(slug, user, today):
@@ -282,9 +325,17 @@ with Tenant.objects.get(ready=True):
     check({p.name for p in providers} == BOUND, f"exactly {sorted(BOUND)} authorize through {SLUG} ({', '.join(p.name for p in providers)})")
     canari = OAuth2Provider.objects.get(name="miconnect-canari-local")
 
+    # 0 - every flow page carries its title as written (the loading card prints it before any stage).
+    for flow in Flow.objects.all().order_by("slug"):
+        if "%(" in flow.title:
+            continue
+        shown_title = served_title(flow.slug)
+        check(shown_title == flow.title, f"{flow.slug}: the loading card reads {shown_title!r}, as written")
+
     try:
         # 1 - a person who never accepted is shown the page, with everything on it.
         user, client = signed_in(PREFIX + "a", copy.deepcopy(PROFILE))
+        check(answer_of(client, canari) == "flow page", "a person who owes the terms is sent to the flow page")
         redirect, page, query = authorize(client, canari)
         check(page.get("component") == "ak-stage-prompt", f"a first authorization stops on the prompt (got {page.get('component') or page})")
         shown = fields(page)
@@ -316,8 +367,8 @@ with Tenant.objects.get(ready=True):
         check(kept == PROFILE, f"the profile attributes survive the write unchanged ({kept})")
 
         # 4 - a second authorization does not ask again.
-        _, again, _ = authorize(client, canari)
-        check(ended_on_code(again, redirect), f"a second authorization skips the page and ends on a code ({again.get('external') or again.get('component')})")
+        answered = answer_of(client, canari)
+        check(answered == "code", f"a second authorization, in the same session right after the acceptance, is answered with the code by the authorize endpoint itself - no flow page ({answered})")
         user.refresh_from_db()
         check(user.attributes["cgu_accepted_at"] == accepted.isoformat(), "a second authorization does not rewrite the date")
 
@@ -354,8 +405,8 @@ with Tenant.objects.get(ready=True):
             if not Application.objects.filter(provider=provider).exists():
                 print(f"  skip {provider.name}: no application", flush=True)
                 continue
-            target, result, _ = authorize(client, provider)
-            check(ended_on_code(result, target), f"{provider.name} ends on a code for an accepted user ({result.get('external') or result.get('component')})")
+            answered = answer_of(client, provider)
+            check(answered == "code", f"{provider.name} answers an accepted user with the code at once, no flow page ({answered})")
 
         # 7 - production: its provider shows the page to a person who never accepted, and writes nothing yet.
         production = OAuth2Provider.objects.get(name=PRODUCTION)
@@ -440,6 +491,12 @@ with Tenant.objects.get(ready=True):
         # and a new session is reminded again.
         again, page, _ = met(date(2026, 1, 15))
         check(again == "code", f"the reminder does not show twice in one session ({again})")
+        PLAN_TODAY.append(date(2026, 1, 15))
+        try:
+            answered = answer_of(student_client, local)
+        finally:
+            PLAN_TODAY.pop()
+        check(answered == "code", f"and that session's next authorization has no flow page at all ({answered})")
         again, _, _ = met(date(2026, 1, 15), new_session(student.username))
         check(again == "alumni_link_reminder", f"a new session is reminded again ({again})")
 
