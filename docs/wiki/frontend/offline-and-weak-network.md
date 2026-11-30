@@ -1715,7 +1715,7 @@ that ends the window.
 **The sites read the mark** (`isSuspendedFailure`, never a message): the connectivity store; the history
 batch and the pending pull (no `notifyServerUnreachable`; `[PENDING] ... cut by the app's suspension ...
 stays queued until the return`, info); `[SYNC] the user group list was cut by the app's suspension`;
-`[ROSTER] batch ... cut by the app's suspension` (info); `[KP] Publication cut by the app's suspension`;
+`[ROSTER] batch ... cut by the app's suspension` (info); `[KP] Publication cut by the app's suspension` (the key package round's own typed deadline, `DeliveryDeadlineError`, keeps its class and is marked where it is thrown, `markDeadlineIfSuspended`); `[CATCHUP] getUserGroups was cut ...` and `[CATCHUP] batch history was cut ...` (info; the catch-up no longer reads a cut as a link known down);
 `[DELIVERY] send ... cut by the app's suspension` (info, kept for a retry). The consequence each line
 names is unchanged.
 

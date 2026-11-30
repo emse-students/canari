@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { TransportFailureError } from '$lib/utils/transportFailure';
-import { MlsDeliveryApi } from './mlsDeliveryApi';
+import { DeliveryDeadlineError, MlsDeliveryApi, raceDeadline } from './mlsDeliveryApi';
 import { readGroupSweepSnapshot } from '$lib/utils/chat/groupSweep';
 
 function foregroundEdge(foreground: boolean): void {
@@ -99,5 +99,38 @@ describe('a request cut by the suspension on a raw route of the delivery API', (
       .getUserGroups('u1')
       .catch(() => undefined);
     expect(connectivity.isOffline).toBe(false);
+  });
+});
+
+describe('a key package round cut by the suspension', () => {
+  it("marks its typed deadline error as the suspension's and keeps its class", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const raced = raceDeadline('key-package-round', new Promise<number>(() => {}), 1000, vi.fn());
+      const settled = raced.catch((e: unknown) => e);
+      foregroundEdge(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      const thrown = await settled;
+      expect(thrown).toBeInstanceOf(DeliveryDeadlineError);
+      expect(isSuspendedFailure(thrown)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves a deadline with no suspension in between as the server's", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const raced = raceDeadline('key-package-round', new Promise<number>(() => {}), 1000, vi.fn());
+      const settled = raced.catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(1000);
+      const thrown = await settled;
+      expect(thrown).toBeInstanceOf(DeliveryDeadlineError);
+      expect(isSuspendedFailure(thrown)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

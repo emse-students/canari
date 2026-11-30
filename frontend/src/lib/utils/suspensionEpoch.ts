@@ -132,6 +132,21 @@ export function markIfSuspended(stamp: SuspensionStamp, failure: unknown): boole
   if (!(failure instanceof TransportFailureError || failure instanceof RequestDeadlineError)) {
     return false;
   }
+  return markExposedFailure(stamp, failure);
+}
+
+/**
+ * Marks a DEADLINE EXPIRY that is not a {@link RequestDeadlineError} (the key package round's own typed
+ * deadline error, which must keep its class: a caller reads it as "unanswered", never as a transport
+ * failure). The caller guarantees `failure` is a deadline expiry; the rule is the same as
+ * {@link markIfSuspended}'s. Never throws.
+ */
+export function markDeadlineIfSuspended(stamp: SuspensionStamp, failure: Error): boolean {
+  return markExposedFailure(stamp, failure);
+}
+
+/** The shared rule: an exposed request, no answer since the last edge. */
+function markExposedFailure(stamp: SuspensionStamp, failure: object): boolean {
   if (suspendedFailures.has(failure)) return true;
   install();
   const exposed = stamp.epoch !== epoch || stamp.offScreen;

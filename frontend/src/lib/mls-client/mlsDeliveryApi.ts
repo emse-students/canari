@@ -28,7 +28,12 @@ import {
   TransportFailureError,
   transportFailureEvidence,
 } from '$lib/utils/transportFailure';
-import { guardFetchAcrossSuspension, isSuspendedFailure } from '$lib/utils/suspensionEpoch';
+import {
+  guardFetchAcrossSuspension,
+  isSuspendedFailure,
+  markDeadlineIfSuspended,
+  suspensionStamp,
+} from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from '$lib/utils/apiRefusal';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -546,6 +551,7 @@ export function raceDeadline<T>(
   ms: number,
   onLate: (outcome: { ok: true } | { ok: false; error: unknown }) => void
 ): Promise<T> {
+  const stamp = suspensionStamp();
   return new Promise<T>((resolve, reject) => {
     let abandoned = false;
     const timer = setTimeout(() => {
@@ -553,7 +559,10 @@ export function raceDeadline<T>(
       console.error(
         `[DELIVERY] ${operation} abandoned after ${ms} ms - the work may still finish in the background`
       );
-      reject(new DeliveryDeadlineError(operation, ms));
+      const deadline = new DeliveryDeadlineError(operation, ms);
+      // A round the app's suspension cut is not a deadline of the server (`suspensionEpoch.ts`).
+      markDeadlineIfSuspended(stamp, deadline);
+      reject(deadline);
     }, ms);
     work.then(
       (value) => {
@@ -1265,6 +1274,7 @@ export class MlsDeliveryApi {
     operation: string,
     run: (signal: AbortSignal) => Promise<T>
   ): Promise<T> {
+    const stamp = suspensionStamp();
     const abort = new AbortController();
     let expired = false;
     const timer = setTimeout(() => {
@@ -1278,7 +1288,10 @@ export class MlsDeliveryApi {
         console.warn(
           `[DELIVERY] ${operation} abandoned after ${KEY_PACKAGE_REQUEST_DEADLINE_MS} ms - a hang is reported as a failure, never healed`
         );
-        throw new DeliveryDeadlineError(operation, KEY_PACKAGE_REQUEST_DEADLINE_MS);
+        const deadline = new DeliveryDeadlineError(operation, KEY_PACKAGE_REQUEST_DEADLINE_MS);
+        // A request the app's suspension cut is not a deadline of the server (`suspensionEpoch.ts`).
+        markDeadlineIfSuspended(stamp, deadline);
+        throw deadline;
       }
       throw e;
     } finally {
