@@ -88,16 +88,19 @@ export class MailClient {
   }
 
   /**
-   * Retires the screens' connection EVERY TIME THE APP LEAVES THE SCREEN (`ZimbraSoapClient.retire`):
-   * off screen the process may be frozen and the network path cut without a word, so the connection
-   * the next call would reuse on return is not proven alive - and a request written on a silently
-   * dead one fails only after the kernel's retransmission timeout, ~2 min on the bench Mi 9T
+   * Retires the screens' connection AT EVERY SCREEN EDGE, the leave and the return
+   * (`ZimbraSoapClient.retire`): off screen the process may be frozen and the network path cut
+   * without a word, so no connection opened before an edge is proven alive after it - one the page
+   * opened off screen (an iOS background refresh, a watcher's delta, a renewal) included. A request
+   * written on a silently dead one fails only once the kernel gives up, ~2 min on the bench Mi 9T
    * (1.8.4-alpha.7, 2026-11-30). The calls in flight finish; the next call opens a fresh connection.
+   * On the web and the desktop the same code follows `visibilitychange`: a hidden tab's connection
+   * is retired too, which costs one handshake on its return and nothing else.
    */
   retireConnectionOffScreen(retire: (reason: string) => void): void {
     this.stopFollowingScreen?.();
     this.stopFollowingScreen = onAppScreenChange((onScreen) => {
-      if (!onScreen) retire('the app left the screen');
+      retire(onScreen ? 'the app came back on screen' : 'the app left the screen');
     });
   }
 

@@ -150,7 +150,7 @@ describe('TlsConnection', () => {
       connectTls(transport.open, () => new FakeEngine(), abort.signal)
     ).rejects.toMatchObject({ kind: 'closed' });
     expect(transport.sent).toEqual([]);
-    expect(transport.closed).toBe(true);
+    expect(transport.opens).toBe(0);
   });
 });
 

@@ -380,8 +380,9 @@ is wedge the mailbox until a cold start**: on 1.8.4-alpha.7 a retry's connection
 46 ms), its answer never came, and every later "Réessayer" joined the pending call or the pending
 open - no new socket, the error on screen, until the app was killed. A "Réessayer" now starts on a
 new connection (`MailSession.restartConnection`, [below](#a-connection-is-reused-only-while-its-liveness-is-followed-2026-11-30)):
-`ZimbraSoapClient.close` fails what the old one carried and ABORTS an open in flight
-(`connectTls`'s `signal`), which closes its transport and gives the native socket back.
+`ZimbraSoapClient.restart` retires the current connection (a call still in flight on it finishes,
+never cut), closes the connections still draining from before a screen edge, and ABORTS every open
+in flight (`connectTls`'s `signal`), which closes its transport and gives the native socket back.
 
 **The write's wire format, ONE on every platform**: `mail_socket_write({ id, data })`, `data` the
 bytes in standard padded base64 (`toBase64` in `tauriSocketTransport.ts`, decoded once by
@@ -447,21 +448,32 @@ idempotent).
 
 **The fix is two facts, neither a clock.**
 
-- **Off screen, the connection is retired** (`ZimbraSoapClient.retire`, subscribed by
-  `MailClient.retireConnectionOffScreen` to `onAppScreenChange`, the one signal that does not lie
-  on Android). The app leaving the screen is the moment its liveness stops being followable: the
-  process may be frozen, the network cut and changed. An idle connection is closed at once; one
-  carrying a call finishes it and closes after (`Http1Connection.retire` drains). A connection
-  whose open was in flight serves the calls waiting on it and is retired by the next call. So the
-  first call after a return - the inbox, or a notice's tap opening its thread - always opens a
-  fresh connection, one handshake, and nothing is shown but the mail
-  (`mailClient.backgroundReturn.svelte.test.ts`).
-- **On screen, the kernel proves the path** (TCP keepalive on the native socket, `KEEPALIVE_IDLE`
-  45 s, then a probe every 15 s, 4 unanswered end it; `mail_socket.rs`). A dead path is an END the
-  page reads before it writes a call (`usable` false, the next call opens a new connection), and the
-  probes keep the path's NAT state alive meanwhile; a page watcher's wait, a request already written,
-  ends instead of hanging and is retried by its ladder. The numbers decide no outcome: shorter costs
-  a few 0-byte packets, longer learns a death later. The web needs none: the relay closes an idle
+- **Every screen edge retires the connection, the leave AND the return** (`ZimbraSoapClient.retire`,
+  subscribed by `MailClient.retireConnectionOffScreen` to `onAppScreenChange`, the one signal that
+  does not lie on Android). An edge is the moment liveness stops being followable: off screen the
+  process may be frozen, the network cut and changed. The guarantee: **a connection is handed a new
+  call only if it was opened since the last edge** - so a connection the page opened OFF screen (an
+  iOS background refresh's check, a page watcher's delta read, a renewal or a `not_sent` resend that
+  ran past the leave) is retired at the return too, never reused by the tap. An idle connection is
+  closed at once; one carrying a call finishes it and closes after (`Http1Connection.retire` drains,
+  and the draining streams are kept so that `close` - a sign-out - and `restart` - a retry - close
+  them and fail what they carry). An open begun before an edge is not joined by a call after it: it
+  serves its own waiters and is closed after them. So the first call after a return - the inbox, or
+  a notice's tap opening its thread - always opens a fresh connection, one handshake, and nothing is
+  shown but the mail (`mailClient.backgroundReturn.svelte.test.ts`, `soapClient.test.ts`). **On the
+  web and the desktop it is the same code**, following `visibilitychange`: a hidden tab's
+  connection is retired too, which costs one handshake when it is shown again and nothing else.
+- **On screen, the kernel proves the path** (`mail_socket.rs`). TCP keepalive (`KEEPALIVE_IDLE`
+  45 s, then a probe every 15 s, 4 unanswered end it) covers an IDLE connection: a dead path becomes
+  an end the page reads before its next call (`usable` false, a new connection), and the probes keep
+  the path's NAT state alive meanwhile; a page watcher's wait, once its request is acknowledged,
+  idles the same way and ends instead of hanging. Keepalive does not probe while sent bytes wait for
+  their acknowledgement, so a request written onto a path that just died is ended by
+  `TCP_USER_TIMEOUT` (`USER_TIMEOUT`, Linux and Android only: 105 s, the keepalive's own bound
+  45 + 15 x 4), below the Mi 9T's retransmission give-up (~115 s): that call still fails `ended`
+  (below), only sooner. The numbers decide no outcome: shorter costs a few 0-byte packets, longer
+  learns a death later. iOS and the desktops have no user timeout through this crate: there the
+  kernel's retransmission give-up stands. The web needs none of it: the relay closes an idle
   connection itself at 90 s, as an end the page reads (4004).
 
 **What is still reported**: a connection that dies UNDER a call on screen (a Wi-Fi to mobile

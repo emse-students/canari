@@ -79,6 +79,30 @@ describe('a notice tapped after a stay in the background', () => {
     await client.end('test');
   });
 
+  it('a connection opened OFF screen (a background refresh) is not the one a tap uses after the return', async () => {
+    await rememberMailPassword('user-bg3', KEY, { account: ADDRESS, password: 'pw' });
+    const zimbra = mailbox();
+    const soap = new ZimbraSoapClient(zimbra.openStream);
+    const client = new MailClient(soap, {
+      userId: 'user-bg3',
+      deviceKey: () => KEY,
+      mailAddress: async () => ADDRESS,
+    });
+    client.retireConnectionOffScreen((reason) => soap.retire(reason));
+    await client.session.resume();
+    foreground(false);
+    // Off screen, the iOS background refresh (or a watcher's delta) reads the mailbox.
+    await client.api.conversation('-40');
+    expect(zimbra.streams).toHaveLength(2);
+    const offScreen = zimbra.streams[1];
+    foreground(true);
+    expect(offScreen.ended).toBe(true);
+    await client.api.conversation('-40');
+    expect(zimbra.streams).toHaveLength(3);
+    expect(offScreen.written).toHaveLength(1);
+    await client.end('test');
+  });
+
   it('a call in flight when the app leaves finishes; the next call after the return opens a new connection', async () => {
     await rememberMailPassword('user-bg2', KEY, { account: ADDRESS, password: 'pw' });
     let release!: () => void;

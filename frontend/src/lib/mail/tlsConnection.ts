@@ -163,12 +163,16 @@ export async function connectTls(
   // An abort while it opens or handshakes CLOSES it: the transport is given back (a native socket
   // counts against its cap) and the handshake rejects `closed` - nothing waits on an answer that
   // may never come once its caller gave up.
+  if (signal?.aborted) {
+    // Abandoned before it began: no transport is opened at all (a native socket is never made).
+    connection.close();
+    throw new MailTransportError('closed', 'abandoned before its open');
+  }
   const abandon = () => {
     Log.d('MAIL-TLS', 'the open was abandoned by its caller - closing');
     connection.close();
   };
-  if (signal?.aborted) abandon();
-  else signal?.addEventListener('abort', abandon, { once: true });
+  signal?.addEventListener('abort', abandon, { once: true });
   try {
     await connection.start(open);
   } finally {

@@ -291,6 +291,95 @@ describe('ZimbraSoapClient', () => {
       expect(streams[0].ended).toBe(true);
     });
 
+    it('a connection opened OFF screen is not reused after the return (every edge retires)', async () => {
+      // An iOS background refresh, a watcher's delta or a renewal opens one while the app is away.
+      const { soap, streams } = client((s) => s.push(answer(200, '{"Body":{"R":{}}}')));
+      await soap.call({ A: {} });
+      soap.retire('the app left the screen');
+      await soap.call({ OffScreen: {} });
+      expect(streams).toHaveLength(2);
+      soap.retire('the app came back on screen');
+      expect(streams[1].ended).toBe(true);
+      await soap.call({ B: {} });
+      expect(streams).toHaveLength(3);
+      expect(streams[2].written).toHaveLength(1);
+    });
+
+    it('an open begun before an edge is not joined by a call after it', async () => {
+      const gates: Array<() => void> = [];
+      const streams: FakeStream[] = [];
+      const soap = new ZimbraSoapClient(async () => {
+        await new Promise<void>((r) => gates.push(r));
+        const stream = new FakeStream();
+        stream.onWrite = () => stream.push(answer(200, '{"Body":{"R":{}}}'));
+        streams.push(stream);
+        return stream;
+      });
+      const before = soap.call({ A: {} });
+      soap.retire('the app came back on screen');
+      const after = soap.call({ B: {} });
+      expect(gates).toHaveLength(2);
+      gates[0]();
+      await before;
+      gates[1]();
+      await after;
+      expect(streams.map((s) => s.written.length)).toEqual([1, 1]);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(streams[0].ended).toBe(true);
+      expect(streams[1].ended).toBe(false);
+    });
+
+    it('close fails and closes a call left in flight across a leave', async () => {
+      const { soap, streams } = client(() => undefined);
+      const inFlight = soap.call({ A: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      soap.retire('the app left the screen');
+      expect(streams[0].ended).toBe(false);
+      soap.close();
+      expect(streams[0].ended).toBe(true);
+      await expect(inFlight).rejects.toMatchObject({ kind: 'ended' });
+    });
+
+    it('a restart never cuts a call in flight on the current connection (a SendMsg), and the retry goes out on a new one', async () => {
+      const { soap, streams } = client((s, request) => {
+        if (request.includes('SendMsgRequest')) return; // held: the server has not answered yet
+        s.push(answer(200, '{"Body":{"R":{}}}'));
+      });
+      const send = soap.call({ SendMsgRequest: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      soap.restart('a retry after a failure');
+      expect(streams[0].ended).toBe(false);
+      await expect(soap.call({ GetFolderRequest: {} })).resolves.toEqual({ R: {} });
+      expect(streams).toHaveLength(2);
+      streams[0].push(answer(200, '{"Body":{"SendMsgResponse":{}}}'));
+      await expect(send).resolves.toEqual({ SendMsgResponse: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(streams[0].ended).toBe(true);
+    });
+
+    it('a restart closes what drained from before a screen edge, and aborts an open in flight', async () => {
+      const signals: AbortSignal[] = [];
+      const streams: FakeStream[] = [];
+      let hang = false;
+      const soap = new ZimbraSoapClient((signal) => {
+        signals.push(signal!);
+        if (hang) return new Promise(() => undefined);
+        const stream = new FakeStream();
+        streams.push(stream);
+        return Promise.resolve(stream);
+      });
+      const acrossLeave = soap.call({ A: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      soap.retire('the app left the screen');
+      soap.retire('the app came back on screen');
+      hang = true;
+      void soap.call({ B: {} });
+      soap.restart('a retry after a failure');
+      expect(streams[0].ended).toBe(true);
+      await expect(acrossLeave).rejects.toMatchObject({ kind: 'ended' });
+      expect(signals[1].aborted).toBe(true);
+    });
+
     it('close fails a call whose answer never came, so a retry opens a fresh connection instead of queueing behind it', async () => {
       // The same reading: a retry's connection opened, its answer never came, and every later
       // "Réessayer" joined it - only a cold start recovered.

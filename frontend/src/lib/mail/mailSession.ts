@@ -93,7 +93,7 @@ export type MailSessionState =
   | { kind: 'closed'; account: string | null };
 
 /** The part of `ZimbraSoapClient` the session uses (a test double needs only these). */
-export type MailSoap = Pick<ZimbraSoapClient, 'call' | 'exchange' | 'close'>;
+export type MailSoap = Pick<ZimbraSoapClient, 'call' | 'exchange' | 'close' | 'restart'>;
 
 /** Reads one HTTP answer of the session (an upload, a download), or throws it typed. */
 export type HttpAnswerReader<T> = (response: HttpResponse) => T;
@@ -286,13 +286,14 @@ export class MailSession {
   /**
    * A RETRY STARTS ON A NEW CONNECTION. The member pressed "Réessayer" after a failure: nothing
    * proves the connection the next call would reuse is alive, and a call still pending on it (an
-   * answer that never came) would hold every call queued behind it, so a retry over it could fail or
-   * hang the same way. Closing it fails what it still carried (`closed`) and the next call opens a
-   * fresh one; the session's token is untouched.
+   * answer that never came) would hold every call queued behind it. `ZimbraSoapClient.restart`
+   * retires it - a call still in flight on it, a `SendMsg`, finishes, never cut - closes what drains
+   * from before a screen edge and aborts an open in flight; the retry opens a fresh connection. The
+   * session's token is untouched.
    */
   restartConnection(reason: string): void {
     Log.i('MAIL', `the connection is restarted (${reason})`);
-    this.soap.close();
+    this.soap.restart(reason);
   }
 
   /**

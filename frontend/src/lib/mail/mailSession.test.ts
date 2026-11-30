@@ -119,6 +119,7 @@ function holding(name: string) {
     },
     exchange: (request) => real.exchange(request),
     close: () => real.close(),
+    restart: (reason) => real.restart(reason),
   });
   return { wrap, arrived, release };
 }

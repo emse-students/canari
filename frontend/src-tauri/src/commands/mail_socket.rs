@@ -46,10 +46,13 @@ const CONNECT_DEADLINE: Duration = Duration::from_secs(15);
 /// dropped its state answers nothing either. Without a probe the socket stays "open" over a dead
 /// path, and the NEXT request written on it waits for the kernel's retransmission timeout (~115 s on
 /// the bench Mi 9T, `tcp_retries2` = 8) before failing - which the page showed as "the mail server
-/// does not answer" (1.8.4-alpha.7). The probe makes the path's death a FACT, an end the page reads
-/// at once (the connection is then spent and the next call opens a new one), and its traffic keeps
-/// the path's NAT state alive meanwhile. A page watcher's wait, which is a request already written,
-/// is covered the same way: a wait over a dead path ends instead of hanging.
+/// does not answer" (1.8.4-alpha.7). The probe makes an IDLE path's death a FACT, an end the page
+/// reads (the connection is then spent and the next call opens a new one), and its traffic keeps the
+/// path's NAT state alive meanwhile. A page watcher's wait - a request already written AND
+/// acknowledged, so the connection is idle while the server holds it - is covered the same way.
+///
+/// The probe does not run while sent bytes wait for their acknowledgement: a request written onto a
+/// dead path is ended by [`USER_TIMEOUT`] instead, where the platform has it.
 ///
 /// The numbers decide no outcome: shorter costs a few more 0-byte packets on an idle connection,
 /// longer learns a death later. Neither delivers a request twice or loses one.
@@ -57,8 +60,16 @@ const KEEPALIVE_IDLE: Duration = Duration::from_secs(45);
 /// See [`KEEPALIVE_IDLE`].
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 /// See [`KEEPALIVE_IDLE`].
-#[cfg(not(windows))]
 const KEEPALIVE_PROBES: u32 = 4;
+/// `TCP_USER_TIMEOUT` (Linux, so Android): how long sent bytes may stay unacknowledged before the
+/// kernel ends the connection - the case keepalive does not probe (a request written onto a path
+/// that died). The same bound as the keepalive's, 45 + 15 x 4 = 105 s, so a dead path is learnt as
+/// fast whether the connection was idle or carrying a request; below the phone's own retransmission
+/// give-up (~115 s on the Mi 9T), well above any answer Partage takes (its longest, a held wait, is
+/// ~63 s and is acknowledged on arrival). It decides no outcome: a request it ends failed `ended`
+/// anyway, later.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+const USER_TIMEOUT: Duration = Duration::from_secs(105);
 /// Bytes read at a time, and so the largest message the page receives.
 const READ_CHUNK: usize = 64 * 1024;
 /// The most bytes one write may carry, DECODED. The page slices a larger send into writes of this
@@ -266,15 +277,16 @@ fn keepalive() -> socket2::TcpKeepalive {
     let keepalive = socket2::TcpKeepalive::new()
         .with_time(KEEPALIVE_IDLE)
         .with_interval(KEEPALIVE_INTERVAL);
-    // Windows takes no probe count (its stack sends 10); every app target does.
-    #[cfg(not(windows))]
-    let keepalive = keepalive.with_retries(KEEPALIVE_PROBES);
-    keepalive
+    keepalive.with_retries(KEEPALIVE_PROBES)
 }
 
-/// Arms [`keepalive`] on `stream`.
+/// Arms [`keepalive`] on `stream`, and [`USER_TIMEOUT`] where the platform has it.
 fn arm_keepalive(stream: &tokio::net::TcpStream) -> std::io::Result<()> {
-    socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive())
+    let sock = socket2::SockRef::from(stream);
+    sock.set_tcp_keepalive(&keepalive())?;
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    sock.set_tcp_user_timeout(Some(USER_TIMEOUT))?;
+    Ok(())
 }
 
 /// Writes `data`, base64, to socket `id`. ONE wire format on every platform: Android's IPC carries
@@ -613,6 +625,19 @@ mod tests {
             assert_eq!(sock.tcp_keepalive_interval().unwrap(), KEEPALIVE_INTERVAL);
             assert_eq!(sock.tcp_keepalive_retries().unwrap(), KEEPALIVE_PROBES);
         }
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        assert_eq!(sock.tcp_user_timeout().unwrap(), Some(USER_TIMEOUT));
+    }
+
+    #[test]
+    fn the_user_timeout_is_the_keepalive_bound() {
+        // One bound for a dead path, idle or carrying a request.
+        assert_eq!(
+            KEEPALIVE_IDLE + KEEPALIVE_INTERVAL * KEEPALIVE_PROBES,
+            Duration::from_secs(105)
+        );
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        assert_eq!(USER_TIMEOUT, Duration::from_secs(105));
     }
 
     #[test]

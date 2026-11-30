@@ -352,15 +352,15 @@ export class Http1Connection {
 
   /**
    * Takes the connection out of service WITHOUT cutting what it carries: the requests already
-   * handed to it finish, and the promise resolves once the last of them settled (at once when none
-   * is pending) - the moment its stream can be closed without cutting anybody's answer. Used when
-   * the connection's liveness can no longer be followed (the app left the screen: the process may be
-   * frozen and the path cut under it, and a request written on a silently dead connection waits for
-   * the kernel's retransmission timeout, ~100 s on a phone, before failing `ended`).
+   * handed to it finish, and the promise resolves once the last of them settled - the moment its
+   * stream can be closed without cutting anybody's answer. With nothing pending it resolves at once,
+   * unless `afterUse`: then it waits for the requests about to be handed to it (the calls that
+   * waited on its open) to settle. Used when the connection's liveness can no longer be followed (a
+   * screen edge: `ZimbraSoapClient.retire`).
    */
-  retire(): Promise<void> {
+  retire(afterUse = false): Promise<void> {
     this.retiring = true;
-    if (this.pending === 0) return Promise.resolve();
+    if (this.pending === 0 && !afterUse) return Promise.resolve();
     return new Promise<void>((resolve) => {
       this.drained = resolve;
     });
