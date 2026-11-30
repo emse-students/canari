@@ -25,7 +25,7 @@ import { UserFollow } from '../follows/entities/user-follow.entity';
 import { short } from '../follows/follows.service';
 import { ChannelService } from '../channels/channel.service';
 import { RedisService } from '../common/redis/redis.service';
-import { invalidatePostListCache } from '../posts/post-list-cache';
+import { invalidatePostListCache, invalidatePostListCacheFor } from '../posts/post-list-cache';
 import { PostMediaRetentionService } from '../posts/post-media-retention.service';
 import {
   type ErasureDb,
@@ -103,6 +103,31 @@ export class InternalController {
     assertInternalSecret(headerSecret);
     const dropped = await invalidatePostListCache(this.redis);
     this.logger.log(`[INTERNAL_FEED_CACHE_DROP] keys=${dropped}`);
+    return { ok: true, dropped };
+  }
+
+  /**
+   * Throws away the cached feed pages of ONE reader, nobody else's.
+   *
+   * Called by core-service when an administrator corrects that person's profile
+   * (`ProfileEditService`): the campus and the cursus decide which spaces the person reads
+   * (`reader-spaces.ts`), so a feed cached under the previous profile answers a question that has
+   * changed - the audit of 2026-11-14 left it served for up to the 30 s TTL. What a profile says
+   * decides its own reader's pages only, so the per-reader generation moves
+   * (`invalidatePostListCacheFor`, as a follow's does) and every other reader keeps their cache.
+   * Idempotent; the count is logged either way, because a drop that reports nothing is one nobody
+   * can tell ran.
+   */
+  @HttpPost('users/:userId/feed-pages/invalidate')
+  async invalidateReaderFeedPages(
+    @Param('userId') userId: string,
+    @Headers('x-internal-secret') headerSecret: string
+  ) {
+    assertInternalSecret(headerSecret);
+    const dropped = await invalidatePostListCacheFor(this.redis, [userId]);
+    this.logger.log(
+      `[INTERNAL_FEED_PAGES_DROP] reader=${sanitizeLog(userId.slice(0, 8))} keys=${dropped}`
+    );
     return { ok: true, dropped };
   }
 
