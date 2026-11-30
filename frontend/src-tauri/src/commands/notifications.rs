@@ -342,6 +342,121 @@ pub(crate) fn cancel_conversation_notifications(group_id: String, reason: String
     }
 }
 
+/// iOS: the deep links of the notice banners (social and form pushes) now in the Notification Center -
+/// what the page resolves with its own router to decide which ones it has seen (`noticeShade.ts`).
+/// ASYNC: the center answers through a completion handler, which resumes this command - no thread is
+/// held (this is not the main thread's to block) and no clock decides when it ends. Empty off iOS.
+#[tauri::command]
+pub(crate) async fn list_delivered_notices() -> Vec<String> {
+    #[cfg(target_os = "ios")]
+    {
+        use block2::RcBlock;
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+        use std::ffi::{c_char, CStr};
+        use std::sync::Mutex;
+
+        let Some(class) = AnyClass::get(c"CanariNoticeBanners") else {
+            log::error!(
+                "[NOTIF] CanariNoticeBanners is not loaded - the notice banners cannot be listed"
+            );
+            return Vec::new();
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel::<Vec<String>>();
+        let tx = Mutex::new(Some(tx));
+        // The block (not Send) lives in this inner scope, which ends BEFORE the await: the command's
+        // future must be Send.
+        {
+            let block = RcBlock::new(move |joined: *mut AnyObject| {
+                let links = if joined.is_null() {
+                    Vec::new()
+                } else {
+                    // SAFETY: `joined` is the NSString the handler passes, alive for this call.
+                    let utf8: *const c_char = unsafe { msg_send![joined, UTF8String] };
+                    if utf8.is_null() {
+                        Vec::new()
+                    } else {
+                        // SAFETY: a non-null UTF8String is NUL-terminated and lives as long as `joined`.
+                        unsafe { CStr::from_ptr(utf8) }
+                            .to_string_lossy()
+                            .split('\n')
+                            .filter(|l| !l.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    }
+                };
+                if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+                    let _ = tx.send(links);
+                }
+            });
+            // SAFETY: `deliveredDeepLinksThen:` is a class method declared `+ (void)` taking one block in
+            // canari_push.mm; the block is copied by the callee and called once.
+            unsafe {
+                let _: () = msg_send![class, deliveredDeepLinksThen: &*block];
+            }
+        }
+        // The handler is the only sender: a dropped one (never called) ends the wait as an error.
+        rx.await.unwrap_or_else(|_| {
+            log::error!("[NOTIF] the notice listing was dropped without an answer - banners stay");
+            Vec::new()
+        })
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        Vec::new()
+    }
+}
+
+/// iOS: takes down the notice banners whose deep link is in `deep_links` - the page saw their notice.
+/// Returns whether the removal was asked; `false` off iOS (Android removes through the notification
+/// plugin, by tag) and for an empty ask.
+#[tauri::command]
+pub(crate) fn remove_delivered_notices(deep_links: Vec<String>) -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+        use std::ffi::CString;
+
+        if deep_links.is_empty() {
+            return false;
+        }
+        let Ok(joined) = CString::new(deep_links.join("\n")) else {
+            log::error!("[NOTIF] a notice link with a NUL byte - nothing taken down");
+            return false;
+        };
+        let (Some(class), Some(str_class)) = (
+            AnyClass::get(c"CanariNoticeBanners"),
+            AnyClass::get(c"NSString"),
+        ) else {
+            log::error!(
+                "[NOTIF] CanariNoticeBanners is not loaded - the seen notices' banners stay"
+            );
+            return false;
+        };
+        objc2::rc::autoreleasepool(|_| {
+            // SAFETY: `stringWithUTF8String:` takes a NUL-terminated C string that outlives the call
+            // (`joined`), and `removeDeliveredWithDeepLinks:` is a class method declared `+ (BOOL)`
+            // taking one NSString in canari_push.mm; it only schedules work on the notification centre.
+            unsafe {
+                let ns: *mut AnyObject =
+                    msg_send![str_class, stringWithUTF8String: joined.as_ptr()];
+                let queued: bool = msg_send![class, removeDeliveredWithDeepLinks: ns];
+                log::debug!(
+                    "[NOTIF] taking down {} seen notice banner(s): queued={queued}",
+                    deep_links.len()
+                );
+                queued
+            }
+        })
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = deep_links;
+        false
+    }
+}
+
 /// What the page's ask of the announced-messages ledger answered (`mobile::announced`).
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

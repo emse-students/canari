@@ -77,7 +77,8 @@ use crate::commands::native_push_log::take_native_push_log;
 use crate::commands::notification_delivery_state::notification_delivery_state;
 use crate::commands::notifications::{
     cancel_conversation_notifications, claim_message_announcement, end_conversation_notifications,
-    notify_native_message, record_read_elsewhere, store_avatar_mirror,
+    list_delivered_notices, notify_native_message, record_read_elsewhere, remove_delivered_notices,
+    store_avatar_mirror,
 };
 use crate::commands::nse_outcomes::take_nse_outcomes;
 use crate::commands::outbox_mirror::{read_outbox_mirror, store_outbox_mirror};
@@ -2019,6 +2020,8 @@ pub fn run() {
             notify_native_message,
             record_read_elsewhere,
             cancel_conversation_notifications,
+            list_delivered_notices,
+            remove_delivered_notices,
             claim_message_announcement,
             end_conversation_notifications,
             store_avatar_mirror,

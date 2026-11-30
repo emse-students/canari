@@ -14,7 +14,7 @@
   } from '$lib/navigation/navigationMemory';
   import { cancelRestore } from '$lib/navigation/scrollMemory';
   import { preloadRouteCodeOnce } from '$lib/navigation/routeCodePreload';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { readyOnFirstNavigation } from '$lib/navigation/routerReady';
   import { themeStore } from '$lib/stores/themeStore.svelte';
   import ChatBackgroundService from '$lib/components/layout/ChatBackgroundService.svelte';
@@ -122,6 +122,8 @@
   import { drainOwedDmReadMarksOnOutbox } from '$lib/utils/chat/messaging';
   import { publishTextZoom, followIosDynamicType } from '$lib/utils/textZoom';
   import { m } from '$lib/paraglide/messages';
+  import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
+  import { Log } from '$lib/utils/Log';
 
   let { children } = $props();
 
@@ -406,6 +408,18 @@
     const userId = !inAppBrowser && globalSession.isLoggedIn ? globalSession.userId : null;
     if (userId) startPublishQueue(userId);
     else stopPublishQueue();
+  });
+
+  // -- A notice is seen when its page is: its bell row is read, its system banner goes -------
+  // ONE mechanism for every kind with a page (`postNotifStore.seeRoute`, docs/wiki/notice-seen.md);
+  // keyed on the path and the session, so a cold start into a deep link counts once signed in.
+  $effect(() => {
+    if (inAppBrowser || !globalSession.isLoggedIn) return;
+    const path = pathname;
+    // Untracked: the store's own reads must not re-run this on every poll.
+    void untrack(() => postNotifStore.seeRoute(path)).catch((e: unknown) => {
+      Log.w('notifications', `seeing ${path} failed: ${String(e)}`);
+    });
   });
 
   // -- Today's birthdays: the ring every avatar draws (docs/wiki/birthdays.md) -----------------
