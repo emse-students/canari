@@ -250,19 +250,52 @@ describe('a tap reaches the page through durable state', () => {
   });
 });
 
-describe('a quick reply over a page holding the MLS state is handed to the page', () => {
-  it('decides on the fact before any encrypt, with no native second path', () => {
+describe('a quick reply is routed on the foreground guard, as on Android', () => {
+  it('hands it to the page only while the guard holds, decided before any encrypt', () => {
     const q = body('static void CanariHandleQuickReplyAction(');
-    const fact = q.indexOf('if (canari_ios_page_holds_mls()) {');
+    const fact = q.indexOf('BOOL guardHolds = canari_ios_foreground_guard_holds();');
     expect(fact).toBeGreaterThan(-1);
     expect(fact).toBeLessThan(q.indexOf('CanariSendQuickReplyNatively('));
-    const branch = q.slice(fact, q.indexOf('\n  }\n', fact));
+    const held = q.indexOf('if (guardHolds) {', fact);
+    expect(held).toBeGreaterThan(fact);
+    const branch = q.slice(held, q.indexOf('\n  }\n', held));
     expect(branch).toContain(
       'CanariHandQuickReplyToPage(recipientId, groupId, text, notifiedAt, completion);'
     );
     expect(branch.trimEnd().endsWith('return;')).toBe(true);
-    expect(bridge).toContain('bool canari_ios_page_holds_mls(void);');
+    // The route is said in the log, both ways.
+    expect(q).toContain('route %@ (foreground guard %@)');
+    // THE fact the refusal reads, never "a manager is loaded" alone: that one stays true for an app
+    // in the background, where the page is suspended and has parked its sends (1.6.12-alpha.2).
+    expect(q).not.toContain('if (canari_ios_page_holds_mls()) {');
+    expect(bridge).toContain('bool canari_ios_foreground_guard_holds(void);');
+    expect(ffiRs).toMatch(
+      /fn canari_ios_foreground_guard_holds\(\) -> bool \{\s*crate::concurrency::foreground_is_active\(\)/
+    );
+  });
+
+  it('with the guard released, hands the page only a reply the native side has no context for', () => {
+    const q = body('static void CanariHandleQuickReplyAction(');
+    const noContext = q.indexOf(
+      'if ((ctx == nil || ![ctx.userId isEqualToString:recipientId]) && canari_ios_page_holds_mls()) {'
+    );
+    expect(noContext).toBeGreaterThan(q.indexOf('if (guardHolds) {'));
+    expect(noContext).toBeLessThan(q.indexOf('CanariSendQuickReplyNatively('));
+    const branch = q.slice(noContext, q.indexOf('\n  }\n', noContext));
+    expect(branch).toContain(
+      'CanariHandQuickReplyToPage(recipientId, groupId, text, notifiedAt, completion);'
+    );
+    expect(branch.trimEnd().endsWith('return;')).toBe(true);
     expect(ffiRs).toContain('crate::concurrency::live_manager_in_process()');
+  });
+
+  it('a reply the native drain could not deliver says it waits and schedules the retry', () => {
+    const n = body('static BOOL CanariSendQuickReplyNatively(');
+    const undelivered = n.indexOf('} else {');
+    expect(undelivered).toBeGreaterThan(-1);
+    expect(n.indexOf('CanariMaybeNotifyPendingSync(remaining);', undelivered)).toBeGreaterThan(
+      undelivered
+    );
   });
 
   it('holds the process before the line is written, appends it, then tells the page', () => {
@@ -401,7 +434,8 @@ describe('a reply is sent as the account its notification was addressed to (revi
     const q = body('static void CanariHandleQuickReplyAction(');
     const none = q.slice(q.indexOf('if (recipientId.length == 0) {'));
     expect(none.slice(0, none.indexOf('return;'))).toContain('CanariShowQuickReplyNotSent();');
-    const other = q.slice(q.indexOf('![ctx.userId isEqualToString:recipientId]'));
+    // The LAST test of the context: the earlier one hands a warm page what the native side cannot send.
+    const other = q.slice(q.lastIndexOf('![ctx.userId isEqualToString:recipientId]'));
     expect(other.slice(0, other.indexOf('return;'))).toContain('CanariShowQuickReplyNotSent();');
   });
 

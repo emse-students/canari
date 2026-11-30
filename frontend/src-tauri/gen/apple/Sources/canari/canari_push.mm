@@ -2639,6 +2639,8 @@ static void CanariSendCallDecline(NSString *groupId, NSString *callId) {
   NSLog(@"[CanariCallKit] decline call=%@ sent=%d", callId, sent);
 }
 
+static void CanariMaybeNotifyPendingSync(int remaining);
+
 /**
  * Notification quick action (WP-XP-1): builds a plaintext text `AppMessage` proto for the typed
  * reply (via the Rust FFI, no TS runtime involved), queues it into the same `outbox_pending.ndjson`
@@ -2695,11 +2697,14 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
     CanariSendReadWatermark(groupId, notifiedAt);
   } else {
     // Not delivered: NO cache entry, or the app would show as sent a message that never left.
-    // The notification stays up, which is the only retry affordance - `store_outbox_mirror`
-    // rewrites outbox_pending.ndjson from the TypeScript queue, so this entry is wiped by the
-    // next foreground outbox mutation rather than flushed (WP-NOTIF-1).
-    NSLog(@"[CanariPush] handleQuickReplyAction: reply still queued (remaining=%d) - notification left as-is, entry NOT persisted",
+    // The entry stays a NATIVE line of the mirror - the page's write keeps it (`merge_outbox_mirror`)
+    // and adopts it when it returns to the front. The member is told it waits, and the outbox retry
+    // is scheduled (`CanariMaybeNotifyPendingSync`), as for a reply the page left pending. The
+    // notification stays up.
+    NSLog(@"[CanariPush] handleQuickReplyAction: reply still queued (remaining=%d) - notification "
+          @"left as-is, the entry stays in the outbox mirror",
           remaining);
+    CanariMaybeNotifyPendingSync(remaining);
   }
   return YES;
 }
@@ -2718,16 +2723,16 @@ static NSString *const kPendingQuickRepliesFileName = @"pending_quick_replies.nd
 
 // --- A quick reply handed to the page holds the process until the page SETTLES it ----------------
 //
-// THE PAGE MAY BE SUSPENDED. `canari_ios_page_holds_mls()` is true from the manager's load to the
-// session's end, so it is true for an app in the background too - and there the native encrypt
-// stays forbidden for the same reason (a write under a warm manager is persisted over), so the
-// decision cannot move to "the app is active". What changes is the WAIT: the notification response
-// used to be completed at once, the process re-suspended, and the reply sat unsent and unannounced
-// until the next opening (review of #2843, A1). So the response and a background task are HELD
-// until the page says how its outbox SETTLED the reply - sent, failed, or still pending - never
-// merely that it queued it (H1): `acknowledge_quick_reply` -> `CanariPageSettledQuickReply`.
+// A reply reaches the page only while the foreground guard holds - the page running in front, or
+// its leave still in flight (`canari_ios_foreground_guard_holds`, 2026-11-30). The notification
+// response used to be completed at once, the process re-suspended, and the reply sat unsent and
+// unannounced until the next opening (review of #2843, A1). So the response and a background task
+// are HELD until the page says how its outbox SETTLED the reply - sent, failed, or still pending -
+// never merely that it queued it (H1): `acknowledge_quick_reply` -> `CanariPageSettledQuickReply`.
 // The background task's expiration handler is iOS's own end of that time, not a clock of ours: it
-// is read as "still pending" and accuses the page that did not answer.
+// is read as "still pending" and accuses the page that did not answer. With the guard released the
+// page is no longer the sender (it parked its sends at the hand-over), so it gets no reply then,
+// except one the native side has no push context to send.
 
 /// What became of a quick reply. The codes are `QuickReplyOutcome` in `commands/push.rs`.
 typedef NS_ENUM(int32_t, CanariQuickReplyOutcome) {
@@ -3046,11 +3051,11 @@ static BOOL CanariAppendQuickReplyLine(NSString *sealed) {
  * The line names `recipientId`, the notification's own account - so no `push_context.json` is needed
  * here, and a session whose context was never written still gets its reply sent (review of #2843, L2).
  *
- * WHY: with a manager loaded, the native encrypt is refused by the foreground guard, and the entry
- * this file used to leave in `outbox_pending.ndjson` was erased by the page's next
- * `store_outbox_mirror` - a reply typed in Notification Center over an open app was lost (review of
- * #2843, F7). No second path when this fails: the native encrypt would be refused for the same
- * manager, so a failure is LOST and the user is told it is not sent - in front too.
+ * WHY: while the foreground guard holds, the native encrypt is refused, and the entry this file used
+ * to leave in `outbox_pending.ndjson` was erased by the page's next `store_outbox_mirror` - a reply
+ * typed in Notification Center over an open app was lost (review of #2843, F7). No second path when
+ * this fails: the native encrypt would be refused for the same guard, so a failure is LOST and the
+ * user is told it is not sent - in front too.
  */
 static void CanariHandQuickReplyToPage(NSString *recipientId, NSString *groupId, NSString *text,
                                        long long notifiedAt, void (^completion)(void)) {
@@ -3089,13 +3094,30 @@ static void CanariHandleQuickReplyAction(NSString *recipientId, NSString *groupI
     completion();
     return;
   }
-  // DECIDED ON THE FACT, before any encrypt: a page holding a manager owns the state, and a native
-  // encrypt would only be refused (never learn by failing what a fact could tell).
-  if (canari_ios_page_holds_mls()) {
+  // DECIDED ON THE FACT THE REFUSAL READS, before any encrypt, as on Android (`QuickReplyRoute`):
+  // while the foreground guard holds, a native encrypt would only be refused (never learn by failing
+  // what a fact could tell) and the page is running - it sends the reply. Released, the page has
+  // handed the state over at its leave (checkpoint, then `pause_mls_foreground`) and parks its own
+  // sends until the return: the native drain is the sender. Routed on "a manager is loaded" until
+  // 2026-11-30, a reply typed over an app in the background was handed to a suspended page and
+  // waited for the next opening (iPhone 12, `1.6.12-alpha.2`).
+  BOOL guardHolds = canari_ios_foreground_guard_holds();
+  NSLog(@"[CanariPush] handleQuickReplyAction: route %@ (foreground guard %@)",
+        guardHolds ? @"PAGE" : @"NATIVE", guardHolds ? @"held" : @"released");
+  if (guardHolds) {
     CanariHandQuickReplyToPage(recipientId, groupId, text, notifiedAt, completion);
     return;
   }
   CanariPushContext *ctx = CanariLoadPushContext();
+  if ((ctx == nil || ![ctx.userId isEqualToString:recipientId]) && canari_ios_page_holds_mls()) {
+    // No context for the reply's account, so the native drain cannot send it; the page holds a
+    // manager and needs none (L2): it sends the reply once it runs again, and the hold's end says
+    // the reply is still pending meanwhile. Decided on two facts before anything is attempted.
+    NSLog(@"[CanariPush] handleQuickReplyAction: no push context for the reply's account - handed to "
+          @"the page, which sends it once it runs again");
+    CanariHandQuickReplyToPage(recipientId, groupId, text, notifiedAt, completion);
+    return;
+  }
   if (ctx == nil || ![ctx.userId isEqualToString:recipientId]) {
     NSLog(@"[CanariPush] ERROR the reply's account has no push context here (%@) - NOT sent, and the "
           @"user is told",
