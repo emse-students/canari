@@ -45,7 +45,7 @@ vi.mock('$lib/notifications/noticeShade', async (importActual) => {
 import { KNOWN_NOTIFICATION_TYPES } from '$lib/posts/notificationTarget';
 import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
 import { bannerRouteKey } from './noticeShade';
-import { isPushOnlyBannerRoute, rowRouteKey } from './noticeSeen';
+import { rowBannerKeys, rowRouteKey } from './noticeSeen';
 
 /** Kinds whose tap opens a PAGE: seen the moment that page is. */
 const SEEN_ON_PAGE = [
@@ -193,16 +193,23 @@ describe('seeing a notice reads its row and takes its banner down - one mechanis
     expect(shade.standing.map((b) => b.deepLink)).toEqual(['fr.emse.canari://follow-requests']);
   });
 
-  it('opening the list takes down every notice banner but a live start, which has no row', async () => {
+  it('opening the list takes down the banner of each notice it shows, and leaves a push with no row (live, join ask)', async () => {
     shade.standing = [
       { deepLink: 'fr.emse.canari://bookings', handle: null },
       { deepLink: 'fr.emse.canari://notifications', handle: null },
-      { deepLink: 'fr.emse.canari://proposals/assoc-1', handle: null },
+      {
+        deepLink: 'fr.emse.canari://proposals/subject-' + ALL_KINDS.indexOf('repost_proposed'),
+        handle: null,
+      },
       { deepLink: 'fr.emse.canari://live/l1', handle: null },
+      { deepLink: 'fr.emse.canari://chat/group-1', handle: null },
     ];
     await withEveryKindUnread();
     await postNotifStore.markAllRead();
-    expect(shade.standing.map((b) => b.deepLink)).toEqual(['fr.emse.canari://live/l1']);
+    expect(shade.standing.map((b) => b.deepLink)).toEqual([
+      'fr.emse.canari://live/l1',
+      'fr.emse.canari://chat/group-1',
+    ]);
   });
 
   it('opening the list takes the banner down even when every row was already read', async () => {
@@ -246,9 +253,8 @@ describe('the push link of a kind and its row reach the same page', () => {
     expect(rowKey === bannerRouteKey(link)).toBe(sameKey);
   });
 
-  it('a live start is the one banner the list leaves alone', () => {
-    expect(isPushOnlyBannerRoute(bannerRouteKey('fr.emse.canari://live/abc'))).toBe(true);
-    expect(isPushOnlyBannerRoute(bannerRouteKey('fr.emse.canari://bookings'))).toBe(false);
-    expect(isPushOnlyBannerRoute(null)).toBe(false);
+  it('a row names its page, its post and (by slug) its proposal queue', () => {
+    expect(rowBannerKeys(row('booking_added', 1))).toEqual(['/bookings', '/posts/subject-1']);
+    expect(rowBannerKeys(row('repost_proposed', 2))).toContain('proposals:subject-2');
   });
 });

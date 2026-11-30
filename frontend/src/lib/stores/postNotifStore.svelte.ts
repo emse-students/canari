@@ -12,7 +12,7 @@ import {
   markPostNotificationsReadForPost,
 } from '$lib/posts/api';
 import { withdrawSeenNoticeBanners, routeKeyOf } from '$lib/notifications/noticeShade';
-import { isPushOnlyBannerRoute, rowRouteKey } from '$lib/notifications/noticeSeen';
+import { rowBannerKeys, rowRouteKey } from '$lib/notifications/noticeSeen';
 import type { PostNotification } from '$lib/posts/api';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { unreadDeviceNoticeCount } from '$lib/utils/chat/deviceNotices.svelte';
@@ -44,6 +44,8 @@ let fromCopy = $state(false);
 let listOwner: string | null = null;
 /** Whether a server answer has landed in this launch: a copy read after it is never drawn. */
 let answered = false;
+/** Whether `seeRoute` already asked for the list in this sign-in. */
+let listAsked = false;
 
 function isStoredNotification(value: unknown): value is PostNotification {
   return !!value && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string';
@@ -84,6 +86,7 @@ onPeerNamesEnded(() => {
   fromCopy = false;
   listOwner = null;
   answered = false;
+  listAsked = false;
   lastSealed = null;
 });
 
@@ -142,6 +145,10 @@ async function markRowsRead(): Promise<void> {
 
 /** Marks the named rows read at the server and here (a page that is their target was seen). */
 async function markIdsRead(ids: string[]): Promise<void> {
+  if (fromCopy) {
+    console.log('[postNotifStore] mark notices read skipped - the list is still the device copy');
+    return;
+  }
   const owner = getSavedUserId();
   try {
     await markPostNotificationsReadByIds(ids);
@@ -222,13 +229,15 @@ export const postNotifStore = {
     }
   },
   /**
-   * THE LIST WAS OPENED: every row is read AND every notice banner in the system shade goes (a live's
-   * start excepted, which has no row here). The banners are taken down even when no row was unread -
+   * THE LIST WAS OPENED: every row is read AND the banner of every notice the list shows leaves the
+   * system shade - or leads to the list itself; a push with no row here (a live start, a join request)
+   * stays. The banners are taken down even when no row was unread -
    * a row read on another device leaves this phone's banner standing otherwise.
    */
   async markAllRead(): Promise<void> {
     await markRowsRead();
-    await withdrawSeenNoticeBanners((key) => !isPushOnlyBannerRoute(key));
+    const shown = ['/notifications', ...notifications.flatMap(rowBannerKeys)];
+    await withdrawSeenNoticeBanners((key) => key !== null && shown.includes(key));
   },
   /**
    * A PAGE WAS SEEN: the unread rows whose tap opens it are read, and the banners whose tap leads
@@ -240,7 +249,11 @@ export const postNotifStore = {
     const key = routeKeyOf(path);
     // The rows are the server's: a list not yet answered cannot say what is unread (the same wait
     // as `markAllRead`), so the answer is awaited, once, before the rows are judged.
-    if (!answered && !loading) await postNotifStore.load();
+    // ONCE per sign-in: a list that never answers (offline) is not re-asked at every page change.
+    if (!answered && !loading && !listAsked) {
+      listAsked = true;
+      await postNotifStore.load();
+    }
     const ids = notifications.filter((n) => !n.read && rowRouteKey(n) === key).map((n) => n.id);
     if (ids.length > 0) await markIdsRead(ids);
     await withdrawSeenNoticeBanners((bannerKey) => bannerKey === key);

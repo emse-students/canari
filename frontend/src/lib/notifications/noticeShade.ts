@@ -99,6 +99,7 @@ export async function withdrawNoticeBanners(banners: readonly NoticeBanner[]): P
       });
       if (!queued) {
         console.error('[noticeShade] the native side refused to remove the notice banners');
+        return;
       }
     }
     console.log(

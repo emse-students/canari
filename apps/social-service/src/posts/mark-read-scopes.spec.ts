@@ -39,3 +39,24 @@ describe('markReadUnderLock scopes', () => {
     expect(update.params).toEqual(['reader', ids]);
   });
 });
+
+describe('MarkNotificationsReadDto (POST /api/posts/notifications/read)', () => {
+  const check = async (ids: unknown) => {
+    const { validate } = await import('class-validator');
+    const { plainToInstance } = await import('class-transformer');
+    const { MarkNotificationsReadDto } = await import('./dto/post.dto');
+    return validate(plainToInstance(MarkNotificationsReadDto, { ids }));
+  };
+  const uuid = '11111111-1111-4111-8111-111111111111';
+
+  it('accepts a list of row ids up to the bell page', async () => {
+    expect(await check([uuid])).toEqual([]);
+    expect(await check(Array.from({ length: 50 }, () => uuid))).toEqual([]);
+  });
+
+  it('refuses a missing list, a non-uuid, and more rows than the bell shows', async () => {
+    expect((await check(undefined)).length).toBeGreaterThan(0);
+    expect((await check(['not-a-uuid'])).length).toBeGreaterThan(0);
+    expect((await check(Array.from({ length: 51 }, () => uuid))).length).toBeGreaterThan(0);
+  });
+});

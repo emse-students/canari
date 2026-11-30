@@ -6720,10 +6720,10 @@ static BOOL CanariCompleteOwedDeletionLocked(void) {
 /// `remove_delivered_notices` (`commands/notifications.rs`) through the Objective-C runtime, as
 /// `CanariConversationNotifications` is.
 @interface CanariNoticeBanners : NSObject
-/// The deep links of the notice banners now delivered, newline-joined ("" for none). Blocks the caller's
-/// (non-main) thread until the center answers, bounded at 3 s: an answer that never came is logged and
-/// read as "none" - the banners stay, which is the safe side.
-+ (NSString *)deliveredDeepLinks;
+/// The deep links of the notice banners now delivered, newline-joined ("" for none), handed to `done`
+/// ONCE, from the center's own completion handler. Nothing here waits: the caller (an async Rust
+/// command) is resumed by the handler, so no thread is held and no clock decides when it ends.
++ (void)deliveredDeepLinksThen:(void (^)(NSString *joined))done;
 /// Removes every delivered notice banner whose link is in `deepLinks` (newline-joined); the badge is
 /// the unread-messages count, which a notice does not move.
 + (BOOL)removeDeliveredWithDeepLinks:(NSString *)deepLinks;
@@ -6747,24 +6747,16 @@ static NSString *CanariNoticeDeepLinkOf(NSDictionary *userInfo) {
 
 @implementation CanariNoticeBanners
 
-+ (NSString *)deliveredDeepLinks {
++ (void)deliveredDeepLinksThen:(void (^)(NSString *joined))done {
   UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-  dispatch_semaphore_t answered = dispatch_semaphore_create(0);
-  __block NSString *joined = @"";
   [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
     NSMutableOrderedSet<NSString *> *links = [NSMutableOrderedSet orderedSet];
     for (UNNotification *n in delivered) {
       NSString *link = CanariNoticeDeepLinkOf(n.request.content.userInfo);
       if (link != nil) [links addObject:link];
     }
-    joined = [[links array] componentsJoinedByString:@"\n"];
-    dispatch_semaphore_signal(answered);
+    done([[links array] componentsJoinedByString:@"\n"]);
   }];
-  if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) != 0) {
-    NSLog(@"[CanariPush] listing the delivered notices got no answer in 3 s - read as none, the banners stay");
-    return @"";
-  }
-  return joined;
 }
 
 + (BOOL)removeDeliveredWithDeepLinks:(NSString *)deepLinks {

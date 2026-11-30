@@ -344,14 +344,17 @@ pub(crate) fn cancel_conversation_notifications(group_id: String, reason: String
 
 /// iOS: the deep links of the notice banners (social and form pushes) now in the Notification Center -
 /// what the page resolves with its own router to decide which ones it has seen (`noticeShade.ts`).
-/// Empty off iOS, and when the center cannot answer (logged natively): the banners stay, never a guess.
+/// ASYNC: the center answers through a completion handler, which resumes this command - no thread is
+/// held (this is not the main thread's to block) and no clock decides when it ends. Empty off iOS.
 #[tauri::command]
-pub(crate) fn list_delivered_notices() -> Vec<String> {
+pub(crate) async fn list_delivered_notices() -> Vec<String> {
     #[cfg(target_os = "ios")]
     {
+        use block2::RcBlock;
         use objc2::msg_send;
         use objc2::runtime::{AnyClass, AnyObject};
         use std::ffi::{c_char, CStr};
+        use std::sync::Mutex;
 
         let Some(class) = AnyClass::get(c"CanariNoticeBanners") else {
             log::error!(
@@ -359,25 +362,39 @@ pub(crate) fn list_delivered_notices() -> Vec<String> {
             );
             return Vec::new();
         };
-        objc2::rc::autoreleasepool(|_| {
-            // SAFETY: `deliveredDeepLinks` is a class method declared `+ (NSString *)` in canari_push.mm,
-            // taking nothing; the NSString it returns is autoreleased and read before the pool drains.
-            unsafe {
-                let joined: *mut AnyObject = msg_send![class, deliveredDeepLinks];
-                if joined.is_null() {
-                    return Vec::new();
-                }
-                let utf8: *const c_char = msg_send![joined, UTF8String];
+        let (tx, rx) = tokio::sync::oneshot::channel::<Vec<String>>();
+        let tx = Mutex::new(Some(tx));
+        let block = RcBlock::new(move |joined: *mut AnyObject| {
+            let links = if joined.is_null() {
+                Vec::new()
+            } else {
+                // SAFETY: `joined` is the NSString the handler passes, alive for this call.
+                let utf8: *const c_char = unsafe { msg_send![joined, UTF8String] };
                 if utf8.is_null() {
-                    return Vec::new();
+                    Vec::new()
+                } else {
+                    // SAFETY: a non-null UTF8String is NUL-terminated and lives as long as `joined`.
+                    unsafe { CStr::from_ptr(utf8) }
+                        .to_string_lossy()
+                        .split('\n')
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_owned)
+                        .collect()
                 }
-                CStr::from_ptr(utf8)
-                    .to_string_lossy()
-                    .split('\n')
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_owned)
-                    .collect()
+            };
+            if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+                let _ = tx.send(links);
             }
+        });
+        // SAFETY: `deliveredDeepLinksThen:` is a class method declared `+ (void)` taking one block in
+        // canari_push.mm; the block is copied by the callee and called once.
+        unsafe {
+            let _: () = msg_send![class, deliveredDeepLinksThen: &*block];
+        }
+        // The handler is the only sender: a dropped one (never called) ends the wait as an error.
+        rx.await.unwrap_or_else(|_| {
+            log::error!("[NOTIF] the notice listing was dropped without an answer - banners stay");
+            Vec::new()
         })
     }
     #[cfg(not(target_os = "ios"))]

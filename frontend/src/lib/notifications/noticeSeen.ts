@@ -10,7 +10,7 @@
  *
  * This file holds only the two comparable keys and the one exclusion, pure.
  */
-import { notificationHref } from '$lib/posts/notificationTarget';
+import { notificationHref, postHref } from '$lib/posts/notificationTarget';
 import type { PostNotification } from '$lib/posts/api';
 import { routeKeyOf } from './noticeShade';
 
@@ -23,11 +23,18 @@ export function rowRouteKey(
 }
 
 /**
- * A banner the notifications list does NOT take down when it opens: a live's start or mention. Those
- * two pushes have no bell row (`PUSH_ONLY_NOTIFICATION_TYPES`, a live does not outlive its moment), so
- * the list never showed what the banner says; the live's own page does, and `seeRoute` takes it down
- * there.
+ * EVERY ROUTE KEY A BANNER OF THIS ROW'S NOTICE CAN LEAD TO: its page, the post its subject names (the
+ * link `socialDeepLink` falls back to when the push names nothing else), and - for the two kinds whose
+ * page is reached by slug - the proposal queue of its association. The list opening takes down only
+ * the banners these name (an ALLOWLIST, never "everything but"): a push with no bell row, a live start
+ * or a join request, is none of them and stays.
  */
-export function isPushOnlyBannerRoute(routeKey: string | null): boolean {
-  return routeKey?.startsWith('/lives/') ?? false;
+export function rowBannerKeys(
+  row: Pick<PostNotification, 'type' | 'postId' | 'meta' | 'commentId'>
+): string[] {
+  const keys = [rowRouteKey(row), routeKeyOf(postHref(row.postId))];
+  if (row.type === 'repost_proposed' || row.type === 'coorganise_proposed') {
+    keys.push(`proposals:${row.postId}`);
+  }
+  return keys.filter((k): k is string => k !== null);
 }
