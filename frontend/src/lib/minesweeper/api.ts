@@ -156,15 +156,13 @@ export async function startMinesweeperChallenge(): Promise<MinesweeperChallengeR
 export async function submitMinesweeperChallenge(
   challengeId: string,
   moves: TimedMove[],
-  claimedDurationMs: number,
-  challengeRoundTripMs?: number
+  claimedDurationMs: number
 ): Promise<MinesweeperSubmitResponse> {
   const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/submit`, {
     method: 'POST',
     body: JSON.stringify({
       moves,
       claimedDurationMs,
-      ...(challengeRoundTripMs !== undefined ? { challengeRoundTripMs } : {}),
     }),
   });
   if (!res.ok) {

@@ -14,9 +14,9 @@
  * Anything else is no answer (offline, a 5xx, a 401/408/429, a page of the edge's own) and the entry
  * stays for the next trigger: the page mounting, the browser's `online`, the app's foreground.
  *
- * The server expires a user's open challenge when a new ranked game starts, so a pending win is sent
- * BEFORE the next challenge is asked for ({@link flushPendingSubmits}); a submit first delivered after
- * the 2 h window stays lost, which is the anti-cheat bound and is not extended.
+ * A WIN IS NEVER LOST TO A CLOCK (owner, 2026-11-30): the server verifies a log by replay and timings
+ * whenever it arrives - after the 2 h window, or after a later start labelled its challenge expired -
+ * so this entry only ever leaves on an answer.
  *
  * Per account, in `localStorage` like every per-account record (`accountLocalKeys.ts`).
  */
@@ -30,7 +30,6 @@ export interface PendingSubmit {
   challengeId: string;
   moves: TimedMove[];
   claimedDurationMs: number;
-  challengeRoundTripMs?: number;
 }
 
 /** What delivering one pending submit came to. */
@@ -45,7 +44,7 @@ export type DeliveryOutcome =
 export type SubmitFn = (entry: PendingSubmit) => Promise<MinesweeperSubmitResponse>;
 
 const sendEntry: SubmitFn = (e) =>
-  submitMinesweeperChallenge(e.challengeId, e.moves, e.claimedDurationMs, e.challengeRoundTripMs);
+  submitMinesweeperChallenge(e.challengeId, e.moves, e.claimedDurationMs);
 
 /** Statuses that are about the REQUEST, not a verdict on the submit: asked again later. */
 const RETRYABLE_4XX = new Set([401, 408, 425, 429]);
@@ -71,8 +70,7 @@ function isPending(v: unknown): v is PendingSubmit {
   return (
     typeof e.challengeId === 'string' &&
     Array.isArray(e.moves) &&
-    typeof e.claimedDurationMs === 'number' &&
-    (e.challengeRoundTripMs === undefined || typeof e.challengeRoundTripMs === 'number')
+    typeof e.claimedDurationMs === 'number'
   );
 }
 
@@ -127,6 +125,23 @@ function clearPendingSubmit(userId: string, challengeId: string, why: string): v
   );
 }
 
+/** One delivery that came to a conclusion, as {@link onPendingSettled} listeners hear it. */
+export interface SettledSubmit {
+  userId: string;
+  challengeId: string;
+  outcome: DeliveryOutcome;
+  /** False when the live game of this page asked for it and shows the outcome itself. */
+  announce: boolean;
+}
+
+const settledListeners = new Set<(s: SettledSubmit) => void>();
+
+/** Hears every delivery that settles (accepted, refused or unanswered); returns the unsubscribe. */
+export function onPendingSettled(listener: (s: SettledSubmit) => void): () => void {
+  settledListeners.add(listener);
+  return () => settledListeners.delete(listener);
+}
+
 /** The delivery in flight per `userId:challengeId`: a live submit and a resend never overlap. */
 const inFlight = new Map<string, Promise<DeliveryOutcome | null>>();
 
@@ -137,7 +152,7 @@ const inFlight = new Map<string, Promise<DeliveryOutcome | null>>();
 export function deliverPendingSubmit(
   userId: string,
   challengeId: string,
-  send: SubmitFn = sendEntry
+  { send = sendEntry, announce = false }: { send?: SubmitFn; announce?: boolean } = {}
 ): Promise<DeliveryOutcome | null> {
   const scope = `${userId}:${challengeId}`;
   const running = inFlight.get(scope);
@@ -160,7 +175,20 @@ export function deliverPendingSubmit(
       });
       return { kind: 'unanswered', error };
     }
-  })().finally(() => inFlight.delete(scope));
+  })()
+    .then((outcome) => {
+      if (outcome) {
+        for (const listener of settledListeners) {
+          try {
+            listener({ userId, challengeId, outcome, announce });
+          } catch (e) {
+            console.error('[minesweeper] a settled-submit listener threw', e);
+          }
+        }
+      }
+      return outcome;
+    })
+    .finally(() => inFlight.delete(scope));
   inFlight.set(scope, run);
   return run;
 }
@@ -171,13 +199,13 @@ export function deliverPendingSubmit(
  */
 export async function flushPendingSubmits(
   userId: string,
-  send: SubmitFn = sendEntry
+  send?: SubmitFn
 ): Promise<Array<{ challengeId: string; outcome: DeliveryOutcome }>> {
   const owed = read(userId);
   if (owed.length > 0) console.debug('[minesweeper] resending pending submits', owed.length);
   const done: Array<{ challengeId: string; outcome: DeliveryOutcome }> = [];
   for (const { challengeId } of owed) {
-    const outcome = await deliverPendingSubmit(userId, challengeId, send);
+    const outcome = await deliverPendingSubmit(userId, challengeId, { send, announce: true });
     if (outcome) done.push({ challengeId, outcome });
   }
   return done;

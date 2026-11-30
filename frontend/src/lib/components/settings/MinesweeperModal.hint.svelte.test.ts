@@ -23,6 +23,7 @@ vi.mock('$lib/minesweeper/api', () => ({
 }));
 vi.mock('$lib/minesweeper/hint', () => ({ findHint }));
 
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import MinesweeperModal from './MinesweeperModal.svelte';
 import { flushMacrotask } from '../../../test/flush';
 
@@ -31,6 +32,7 @@ afterAll(adoptTransitionAnimations());
 const mounted: (() => void)[] = [];
 
 beforeEach(() => {
+  setCurrentUserId('alice');
   localStorage.clear();
   startChallenge.mockReset();
   findHint.mockReset();
@@ -91,7 +93,8 @@ describe('MinesweeperModal - the miner lamp (was the bulb)', () => {
     await open();
     expect(bulb()).toBeNull();
     await firstDig();
-    expect(startChallenge).toHaveBeenCalledOnce();
+    // A ranked game asks for its challenge in advance (the spare) as well as at the first dig.
+    expect(startChallenge).toHaveBeenCalled();
     expect(bulb()).toBeNull();
     expect(findHint).not.toHaveBeenCalled();
   });

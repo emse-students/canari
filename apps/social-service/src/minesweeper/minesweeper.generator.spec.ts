@@ -94,7 +94,7 @@ describe('the replay honours the challenge version', () => {
           type: 'reveal',
           x: i % board.width,
           y: Math.floor(i / board.width),
-          t: moves.length * 10,
+          t: moves.length * 40,
         });
     });
     return moves;

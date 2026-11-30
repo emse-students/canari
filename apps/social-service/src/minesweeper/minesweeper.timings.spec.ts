@@ -6,7 +6,7 @@
  * runs backwards, and one whose last move is not the claimed game length - each of which is no record
  * of one play of one game, and would make the replay a moderator watches meaningless.
  */
-import { timingsFault, type TimedMove } from './minesweeper.timings';
+import { implausiblePace, timingsFault, type TimedMove } from './minesweeper.timings';
 
 const at = (...times: number[]): TimedMove[] =>
   times.map((t, i) => ({ type: i % 2 === 0 ? 'reveal' : 'flag', x: i, y: 0, t }));
@@ -40,5 +40,17 @@ describe('timingsFault', () => {
     ['longer than the game', 9_500],
   ])('refuses a log that ends %s as timings_length', (_name, claimed) => {
     expect(timingsFault(at(0, 400, 9_000), claimed)).toBe('timings_length');
+  });
+});
+
+describe('implausiblePace', () => {
+  it('is empty for a human pace', () => {
+    expect(implausiblePace(at(0, 600, 1_300, 2_000), 2_000, 3_000)).toEqual([]);
+  });
+  it('names a median gap under 120 ms', () => {
+    expect(implausiblePace(at(0, 50, 100, 150), 150, null)).toEqual(['median_gap']);
+  });
+  it('names a game under half the record', () => {
+    expect(implausiblePace(at(0, 600, 1_300, 2_000), 2_000, 5_000)).toEqual(['beats_record']);
   });
 });

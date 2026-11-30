@@ -25,7 +25,6 @@ const entry = (challengeId = 'c1'): PendingSubmit => ({
   challengeId,
   moves: [{ type: 'reveal', x: 1, y: 1, t: 0 }],
   claimedDurationMs: 0,
-  challengeRoundTripMs: 40,
 });
 
 const answer = { accepted: true, durationMs: 61_000 } as MinesweeperSubmitResponse;
@@ -64,15 +63,17 @@ describe('a kept win', () => {
       expect(pendingSubmits('alice')).toHaveLength(1);
       return answer;
     });
-    const outcome = await deliverPendingSubmit('alice', 'c1', send);
+    const outcome = await deliverPendingSubmit('alice', 'c1', { send });
     expect(outcome).toEqual({ kind: 'accepted', result: answer });
     expect(pendingSubmits('alice')).toEqual([]);
   });
 
   it('is cleared by a terminal refusal', async () => {
     keepPendingSubmit('alice', entry());
-    const outcome = await deliverPendingSubmit('alice', 'c1', async () => {
-      throw refusal(400);
+    const outcome = await deliverPendingSubmit('alice', 'c1', {
+      send: async () => {
+        throw refusal(400);
+      },
     });
     expect(outcome).toMatchObject({ kind: 'refused', status: 400 });
     expect(pendingSubmits('alice')).toEqual([]);
@@ -84,8 +85,10 @@ describe('a kept win', () => {
     ['a 429', () => refusal(429)],
   ])('survives %s and is sent again by the next pass', async (_n, fail) => {
     keepPendingSubmit('alice', entry());
-    const first = await deliverPendingSubmit('alice', 'c1', async () => {
-      throw fail();
+    const first = await deliverPendingSubmit('alice', 'c1', {
+      send: async () => {
+        throw fail();
+      },
     });
     expect(first?.kind).toBe('unanswered');
     expect(pendingSubmits('alice')).toHaveLength(1);
@@ -98,8 +101,8 @@ describe('a kept win', () => {
     keepPendingSubmit('alice', entry());
     const send = vi.fn(async () => answer);
     const [a, b] = await Promise.all([
-      deliverPendingSubmit('alice', 'c1', send),
-      deliverPendingSubmit('alice', 'c1', send),
+      deliverPendingSubmit('alice', 'c1', { send }),
+      deliverPendingSubmit('alice', 'c1', { send }),
     ]);
     expect(send).toHaveBeenCalledTimes(1);
     expect(a).toBe(b);
@@ -115,7 +118,7 @@ describe('a kept win', () => {
 
   it('answers null for a challenge nothing is owed on', async () => {
     const send = vi.fn();
-    expect(await deliverPendingSubmit('alice', 'gone', send)).toBeNull();
+    expect(await deliverPendingSubmit('alice', 'gone', { send })).toBeNull();
     expect(send).not.toHaveBeenCalled();
   });
 

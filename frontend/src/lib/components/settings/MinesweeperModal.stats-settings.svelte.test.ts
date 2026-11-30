@@ -305,6 +305,35 @@ describe('the timed move log of a ranked game', () => {
   }, 60_000);
 });
 
+describe('a ranked start with no network', () => {
+  it('plays ranked on the spare challenge held in advance, and says nothing is wrong', async () => {
+    localStorage.setItem('canari.minesweeper.unranked', '0');
+    localStorage.setItem(
+      'canari_minesweeper_spare_challenge:v1:alice',
+      JSON.stringify({
+        challengeId: 'spare-1',
+        seed: '8601e326fcef5ef936a1c69d6ab6ac41',
+        generatorVersion: 2,
+        config: CHALLENGE,
+        startedAt: '2026-11-30T10:00:00Z',
+        expiresAt: '2026-11-30T12:00:00Z',
+        serverNow: '2026-11-30T10:00:00Z',
+      })
+    );
+    vi.mocked(startMinesweeperChallenge).mockRejectedValue(new TypeError('Failed to fetch'));
+    await open();
+    const cell = document.querySelector<HTMLButtonElement>('[data-cell="0"]')!;
+    cell.click();
+    for (let i = 0; i < 12; i++) {
+      await flushMacrotask();
+      flushSync();
+    }
+    expect(document.body.textContent).not.toContain('Impossible de lancer');
+    // The spare was taken (played once), and the ask for the next one failed quietly.
+    expect(localStorage.getItem('canari_minesweeper_spare_challenge:v1:alice')).toBeNull();
+  });
+});
+
 describe('a ranked start that fails', () => {
   it('says the game is not ranked instead of falling back in silence', async () => {
     localStorage.setItem('canari.minesweeper.unranked', '0');

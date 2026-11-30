@@ -22,6 +22,7 @@ vi.mock('$lib/minesweeper/api', () => ({
   MinesweeperUpdateRequiredError: class extends Error {},
 }));
 
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import MinesweeperModal from './MinesweeperModal.svelte';
 import { flushMacrotask } from '../../../test/flush';
 
@@ -30,6 +31,7 @@ afterAll(adoptTransitionAnimations());
 const mounted: (() => void)[] = [];
 
 beforeEach(() => {
+  setCurrentUserId('alice');
   localStorage.clear();
   startChallenge.mockReset();
   vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -173,7 +175,8 @@ describe('MinesweeperModal - unranked levels', () => {
     });
     await open();
     await digFirst();
-    expect(startChallenge).toHaveBeenCalledOnce();
+    // The spare is fetched in advance and again after the start: asked, never once-only.
+    expect(startChallenge).toHaveBeenCalled();
     expect(startChallenge).toHaveBeenCalledWith();
     expect(cells()).toBe(18 * 32);
     expect(generatedTarget()).toBe(60);

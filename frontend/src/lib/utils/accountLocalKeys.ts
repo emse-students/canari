@@ -276,6 +276,11 @@ export const ACCOUNT_KEY = {
    * challenge id and the timed move log, resent until answered.
    */
   minesweeperPendingSubmits: (userId: string) => `canari_minesweeper_pending_submits:v1:${userId}`,
+  /**
+   * `minesweeper/spareChallenge.ts`: the ONE ranked challenge this device holds in advance, so a
+   * ranked game can start offline - its id and seed, no secret (the seed is the client's to see).
+   */
+  minesweeperSpareChallenge: (userId: string) => `canari_minesweeper_spare_challenge:v1:${userId}`,
 } as const;
 
 /** The Tauri store (`@tauri-apps/plugin-store`) that mirrors {@link ACCOUNT_KEY}`.lastActive`. */
@@ -347,6 +352,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailWatchCursor(userId),
     ACCOUNT_KEY.mailNotifications(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
+    ACCOUNT_KEY.minesweeperSpareChallenge(userId),
   ];
 }
 

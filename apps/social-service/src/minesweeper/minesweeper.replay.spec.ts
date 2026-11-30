@@ -195,6 +195,67 @@ describe('submitting a timed log', () => {
     await expect(service.submit('user-2', 'challenge-1', dto)).rejects.toThrow(/Not your/);
   });
 
+  it.each([
+    ['past its window', { expiresAt: new Date(Date.now() - 3_600_000) }],
+    ['superseded by a later start (labelled expired)', { status: 'expired' as const }],
+    [
+      'issued long before it was played (a spare)',
+      { startedAt: new Date(Date.now() - 86_400_000) },
+    ],
+  ])(
+    'accepts a verified win on a challenge %s, scored by the claimed time',
+    async (_n, patch) => {
+      const { service, challenges } = build();
+      challenges.findOne.mockResolvedValue({ ...challengeRow(), ...patch });
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      const moves = winningLog();
+      const claimedDurationMs = moves[moves.length - 1].t;
+      const result = await service.submit('user-1', 'challenge-1', { moves, claimedDurationMs });
+      expect(result.durationMs).toBe(claimedDurationMs);
+      if (patch.status || patch.expiresAt) {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('late submit accepted'));
+      }
+    },
+    60_000
+  );
+
+  it('still refuses an unverifiable log on a late challenge, and stores it rejected', async () => {
+    const { service, challenges, savedChallenges } = build();
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'expired' });
+    const moves = winningLog().slice(0, 3);
+    await expect(
+      service.submit('user-1', 'challenge-1', { moves, claimedDurationMs: moves[2].t })
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(savedChallenges[savedChallenges.length - 1]?.status).toBe('rejected');
+  });
+
+  it('refuses a claim under the minimum game length, whatever the server clock says', async () => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'expired' });
+    await expect(
+      service.submit('user-1', 'challenge-1', {
+        moves: [{ type: 'reveal', x, y, t: 0 }],
+        claimedDurationMs: 0,
+      })
+    ).rejects.toThrow(/too fast/);
+  });
+
+  it('warns, without refusing, when the pace of a verified win is implausible', async () => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue(challengeRow());
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    const log = winningLog();
+    // The same game compressed to a 9 s clock: every gap is a few ms.
+    const scale = 9_000 / log[log.length - 1].t;
+    const moves = log.map((mv) => ({ ...mv, t: Math.round(mv.t * scale) }));
+    const result = await service.submit('user-1', 'challenge-1', {
+      moves,
+      claimedDurationMs: moves[moves.length - 1].t,
+    });
+    expect(result.accepted).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('implausible pace'));
+  }, 60_000);
+
   it('refuses with a 400, not a server error', async () => {
     const { service, challenges } = build();
     challenges.findOne.mockResolvedValue(challengeRow());

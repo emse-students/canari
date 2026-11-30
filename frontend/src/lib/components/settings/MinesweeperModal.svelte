@@ -12,7 +12,6 @@
     type MinesweeperBoard,
   } from '$lib/minesweeper/game';
   import {
-    startMinesweeperChallenge,
     formatDurationMs,
     MinesweeperBannedError,
     MinesweeperUpdateRequiredError,
@@ -33,12 +32,11 @@
     deliverPendingSubmit,
     flushPendingSubmits,
     keepPendingSubmit,
-    pendingSubmits,
+    onPendingSettled,
     type DeliveryOutcome,
   } from '$lib/minesweeper/pendingSubmits';
+  import { acquireChallenge, prefetchSpareChallenge } from '$lib/minesweeper/spareChallenge';
   import { currentUserId } from '$lib/stores/userState.svelte';
-  import { showToast } from '$lib/stores/toast.svelte';
-  import { onAppForegroundChange } from '$lib/utils/appForeground';
   import { findHint, type MinesweeperHint } from '$lib/minesweeper/hint';
   import {
     LEVEL_SPECS,
@@ -260,7 +258,6 @@
   }
 
   /** Measured RTT of POST /challenges; sent on submit to size network credit. */
-  let challengeRoundTripMs = $state<number | undefined>(undefined);
   /** True while the first-dig challenge request is in flight, to guard against double-taps. */
   let firstClickBusy = $state(false);
 
@@ -441,7 +438,6 @@
     winDurationMs = null;
     challengeId = null;
     rankedMode = false;
-    challengeRoundTripMs = undefined;
     firstClickBusy = false;
     pendingCell = null;
     lastTap = null;
@@ -482,7 +478,6 @@
     installBoard(createBoard(spec.config, null, spec.generator, spec.targetScore));
     challengeId = null;
     rankedMode = false;
-    challengeRoundTripMs = undefined;
   }
 
   /** Logs what the board's generator did; a fall-back to an unproven layout is a warning, never silent. */
@@ -514,11 +509,11 @@
         startCasualBoard(LEVEL_SPECS[level]);
       } else {
         try {
-          // A win still owed to the server goes first: starting a challenge expires the open one.
-          await resendPending(true);
-          const t0 = performance.now();
-          const challenge = await startMinesweeperChallenge();
-          challengeRoundTripMs = Math.round(performance.now() - t0);
+          // The spare this device holds in advance, so a ranked game starts offline; a fresh one from
+          // the server only when there is none (and then a failure is TOLD below).
+          const userId = currentUserId();
+          if (!userId) throw new Error('no signed-in account for a ranked game');
+          const challenge = await acquireChallenge(userId);
           // The server names the generator it will replay with; one that predates versions says nothing,
           // and replays with the first.
           installBoard(
@@ -528,8 +523,9 @@
           rankedMode = true;
           console.debug('[minesweeper] ranked challenge started', {
             challengeId: challenge.challengeId,
-            challengeRoundTripMs,
           });
+          // The NEXT game's challenge, fetched in the background while this one is played.
+          void prefetchSpareChallenge(userId);
         } catch (err) {
           console.debug('[minesweeper] ranked start failed, falling back to casual', err);
           // EVERY failure is TOLD, never a silent unranked game: a start whose answer was lost may
@@ -592,28 +588,6 @@
           m.minesweeper_submit_fail());
   }
 
-  /**
-   * Sends every win still owed (this game's included) and tells the player what came of an EARLIER
-   * game's (all of them when `startingNext`: the board on screen is already over): the page mounting, the link returning and the app coming back all call it.
-   */
-  async function resendPending(startingNext = false) {
-    const userId = currentUserId();
-    if (!userId || pendingSubmits(userId).length === 0) return;
-    const done = await flushPendingSubmits(userId);
-    for (const { challengeId: id, outcome } of done) {
-      if (id === challengeId && !startingNext) {
-        applyOutcome(outcome);
-      } else if (outcome.kind === 'accepted') {
-        showToast(
-          m.minesweeper_resent_ok({ time: formatDurationMs(outcome.result.durationMs) }),
-          'info'
-        );
-      } else if (outcome.kind === 'refused') {
-        showToast(m.minesweeper_resent_refused(), 'error');
-      }
-    }
-  }
-
   async function submitRankedResult() {
     if (!challengeId) return;
     const userId = currentUserId();
@@ -630,10 +604,9 @@
       challengeId,
       moveCount: moves.length,
       claimedDurationMs,
-      challengeRoundTripMs,
     });
     // DURABLE BEFORE SENT: it leaves this device only once the server has answered.
-    keepPendingSubmit(userId, { challengeId, moves, claimedDurationMs, challengeRoundTripMs });
+    keepPendingSubmit(userId, { challengeId, moves, claimedDurationMs });
     submitPending = true;
     winRank = null;
     winRanksGained = 0;
@@ -665,16 +638,21 @@
   onMount(() => {
     startGame();
     void afterBoardChange();
-    void resendPending();
-    // The link returning and the app coming back are triggers to TRY again, never proofs of either.
-    const onOnline = () => void resendPending();
-    window.addEventListener('online', onOnline);
-    const stopForeground = onAppForegroundChange((foreground) => {
-      if (foreground) void resendPending();
+    const userId = currentUserId();
+    // A resend that settles THIS game's win while the page is open is shown inline (the app-wide
+    // resend, `pendingResend.ts`, toasts the others and runs the online/foreground triggers).
+    const stopSettled = onPendingSettled((settled) => {
+      if (settled.userId === userId && settled.announce && settled.challengeId === challengeId) {
+        applyOutcome(settled.outcome);
+      }
     });
+    if (userId) {
+      // Wins still owed go now, and the spare is topped up while online; neither blocks the board.
+      void flushPendingSubmits(userId);
+      if (!unranked) void prefetchSpareChallenge(userId);
+    }
     return () => {
-      window.removeEventListener('online', onOnline);
-      stopForeground();
+      stopSettled();
       stopTimer();
       stopGlide();
       clearLongPressTimer();

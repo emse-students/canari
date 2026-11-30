@@ -15,7 +15,7 @@ import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
-import { timingsFault, type TimedMove } from './minesweeper.timings';
+import { implausiblePace, timingsFault, type TimedMove } from './minesweeper.timings';
 import {
   CHALLENGE as BOARD_CONFIG,
   LATEST_GENERATOR_VERSION,
@@ -34,42 +34,13 @@ const CHALLENGE_TTL_MS = 2 * 60 * 60 * 1000;
 /** Claimed time may exceed server elapsed by at most this (clock / ms jitter). */
 const CLIENT_CLOCK_SKEW_MS = 1_500;
 /**
- * Max amount by which we may credit the client timer below server wall-clock
- * (covers challenge RTT + mine generation + submit travel). Hard cap so a
- * forged short claim cannot collapse a long server window.
+ * A submit whose server elapsed time exceeds the claimed game by more than this was not played right
+ * after the challenge was issued (a spare held in advance, or a win sent late): logged, never refused.
  */
-const MAX_NETWORK_CREDIT_MS = 4_000;
-/** Extra slack beyond measured challenge RTT for submit hop + generation. */
-const NETWORK_CREDIT_SLACK_MS = 1_000;
+const OFFLINE_GAP_MS = 4_000;
 const LEADERBOARD_LIMIT = 25;
 /** How many of a player's latest wins `stats` returns. */
 const RECENT_WINS_LIMIT = 10;
-
-/**
- * Picks the scored duration: prefer the client timer when it sits in
- * `[server - credit, server + skew]`, otherwise fall back to server elapsed.
- *
- * The server cannot know true request emit time - only arrival - so limited
- * trust in `claimedDurationMs` is the practical way to strip network lag.
- */
-function resolveScoredDurationMs(
-  serverDurationMs: number,
-  claimedDurationMs: number,
-  challengeRoundTripMs: number | undefined
-): number {
-  const measuredCredit =
-    challengeRoundTripMs === undefined
-      ? MAX_NETWORK_CREDIT_MS
-      : challengeRoundTripMs + NETWORK_CREDIT_SLACK_MS;
-  const credit = Math.min(MAX_NETWORK_CREDIT_MS, Math.max(0, measuredCredit));
-  const floor = Math.max(MIN_DURATION_MS, serverDurationMs - credit);
-  const ceiling = serverDurationMs + CLIENT_CLOCK_SKEW_MS;
-
-  if (claimedDurationMs >= floor && claimedDurationMs <= ceiling) {
-    return Math.max(MIN_DURATION_MS, claimedDurationMs);
-  }
-  return serverDurationMs;
-}
 
 /** Ranked Minesweeper: issue seeds, verify solves by replay, store best times. */
 /**
@@ -126,8 +97,9 @@ export class MinesweeperService {
   }
 
   /**
-   * Starts a ranked run: cancels prior open challenges for this user and returns
-   * a fresh seed. Duration is measured from `startedAt` on the server. A client that cannot make the
+   * Issues a ranked challenge: labels the user's prior open ones `expired` (a label - they stay
+   * submittable, so a held spare or a pending win is never destroyed) and returns a fresh seed.
+   * `startedAt` is the ISSUE time: a client may hold the challenge before playing it. A client that cannot make the
    * latest generator is refused (`426`, `generator_update_required`).
    */
   async startChallenge(userId: string, maxGeneratorVersion?: number) {
@@ -188,8 +160,16 @@ export class MinesweeperService {
   }
 
   /**
-   * Verifies a claimed clear: regenerates the board from the challenge seed,
-   * replays moves, and records server-measured `durationMs` when valid.
+   * Verifies a claimed clear: regenerates the board from the challenge seed, replays the moves, checks
+   * the timings, and records the CLAIMED duration when valid.
+   *
+   * A WIN IS NEVER LOST TO A CLOCK (owner, 2026-11-30: ranked Minesweeper is playable offline). The
+   * server's elapsed time is no evidence of how long a game took - the challenge may be a spare
+   * issued in advance, and the win may arrive hours later - so the scored time is the claimed one, and
+   * the checks that still mean something remain: the replay, the timings, the minimum, and a claim
+   * never longer than the time since issue. A challenge is submittable while `open` or `expired`
+   * (a label a later start or the clock gives it: it refuses nothing); only `rejected` and
+   * `submitted` are final.
    */
   async submit(userId: string, challengeId: string, dto: SubmitMinesweeperDto) {
     await this.assertNotBanned(userId);
@@ -203,23 +183,17 @@ export class MinesweeperService {
       const replayed = await this.answerResubmit(userId, challenge);
       if (replayed) return replayed;
     }
-    if (challenge.status !== 'open') {
+    if (challenge.status !== 'open' && challenge.status !== 'expired') {
       throw new BadRequestException(`Challenge is ${challenge.status}`);
     }
 
     const now = new Date();
-    if (now.getTime() > challenge.expiresAt.getTime()) {
-      challenge.status = 'expired';
-      await this.challenges.save(challenge);
-      throw new BadRequestException('Challenge expired');
-    }
-
     const serverDurationMs = now.getTime() - challenge.startedAt.getTime();
-    if (serverDurationMs < MIN_DURATION_MS) {
+    if (dto.claimedDurationMs < MIN_DURATION_MS) {
       challenge.status = 'rejected';
       await this.challenges.save(challenge);
       this.logger.warn(
-        `minesweeper reject too_fast user=${userId} id=${challengeId} ms=${serverDurationMs}`
+        `minesweeper reject too_fast user=${userId} id=${challengeId} claimed=${dto.claimedDurationMs}`
       );
       throw new BadRequestException('Solve too fast to be plausible');
     }
@@ -292,11 +266,20 @@ export class MinesweeperService {
       throw new BadRequestException(`Solve verification failed: ${result.reason ?? 'invalid'}`);
     }
 
-    const durationMs = resolveScoredDurationMs(
-      serverDurationMs,
-      dto.claimedDurationMs,
-      dto.challengeRoundTripMs
-    );
+    const durationMs = dto.claimedDurationMs;
+    const gapMs = serverDurationMs - durationMs;
+    if (challenge.status === 'expired' || now.getTime() > challenge.expiresAt.getTime()) {
+      // Accepted, and visible: a win delivered after the window or after a later start superseded
+      // its challenge. Moderators see the gap here and the replay on the score.
+      this.logger.warn(
+        `minesweeper late submit accepted user=${userId} id=${challengeId} status=${challenge.status} gap=${gapMs}ms`
+      );
+    } else if (gapMs > OFFLINE_GAP_MS) {
+      this.logger.log(
+        `minesweeper submit long after issue user=${userId} id=${challengeId} gap=${gapMs}ms`
+      );
+    }
+    await this.warnImplausiblePace(userId, challengeId, dto.moves, durationMs);
 
     // Snapshot standing before insert so we can report ranks gained.
     const previousBest = await this.getPersonalBest(userId);
@@ -317,7 +300,7 @@ export class MinesweeperService {
     await this.scores.save(score);
     await this.keepReplay(score.id, dto.moves);
     this.logger.log(
-      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} rtt=${dto.challengeRoundTripMs ?? 'n/a'} moves=${moves.length}`
+      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} moves=${moves.length}`
     );
 
     const personalBestMs = previousBest
@@ -338,6 +321,24 @@ export class MinesweeperService {
       previousRank,
       ranksGained,
     };
+  }
+
+  /**
+   * WARN, never refuse, when a verified win's pace looks inhuman (`implausiblePace`): with the server
+   * clock no longer bounding a game, this line is how a moderator sees what that costs.
+   */
+  private async warnImplausiblePace(
+    userId: string,
+    challengeId: string,
+    moves: ReadonlyArray<TimedMove>,
+    durationMs: number
+  ): Promise<void> {
+    const record = await this.scores.findOne({ where: {}, order: { durationMs: 'ASC' } });
+    const reasons = implausiblePace(moves, durationMs, record?.durationMs ?? null);
+    if (reasons.length === 0) return;
+    this.logger.warn(
+      `minesweeper implausible pace user=${userId} id=${challengeId} duration=${durationMs} reasons=${reasons.join(',')}`
+    );
   }
 
   /**
