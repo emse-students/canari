@@ -38,6 +38,7 @@ import {
   fetchYouTubeOEmbed,
   fetchMiGalleryPreview,
   buildLinkPreviewPayload,
+  LINK_PREVIEW_USER_AGENT,
   extractOEmbedEndpoint,
   fetchOEmbedData,
   OEmbedUnavailable,
@@ -966,7 +967,7 @@ export class SecurityController {
           method: 'GET',
           redirect: 'manual', // every hop comes back here to be judged
           signal: options.signal,
-          headers: { 'user-agent': 'CanariLinkPreview/1.0', accept: options.accept },
+          headers: { 'user-agent': LINK_PREVIEW_USER_AGENT, accept: options.accept },
         })
       );
 
