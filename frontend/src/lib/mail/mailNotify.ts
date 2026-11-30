@@ -64,7 +64,7 @@ export function mailNotice(mail: NewMail): MailNotice | null {
     publicTitle: m.mail_notif_public_title(),
     route: mail.conversationId ? `/mail/${encodeURIComponent(mail.conversationId)}` : '/mail',
     link: mailAppLink(mail.conversationId),
-    senderMember: canariSenderOf(mail.from?.address) ?? null,
+    senderMember: canariSenderOf(mail.from?.address) || null,
   };
 }
 

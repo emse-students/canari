@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 
 const faces = vi.hoisted(() => ({
-  members: new Map<string, string | null>(),
+  members: new Map<string, string | null | false>(),
   wanted: [] as Array<string | null>,
   gravatars: new Map<string, string | null>(),
   gravatarWanted: [] as Array<string | null>,
@@ -114,6 +114,17 @@ describe('MailSenderAvatar', () => {
     const el = render('x@example.com');
     expect(el.querySelector('[data-mail-sender-gravatar]')).toBeNull();
     expect(el.textContent).toContain('JD');
+    expect(faces.gravatarWanted).toEqual([]);
+  });
+
+  it('asks Gravatar NOTHING when Canari cannot tell (false): unknown is not "no member"', () => {
+    faces.members.set('x@etu.emse.fr', false);
+    faces.gravatars.set('x@etu.emse.fr', 'blob:should-not-show');
+    const el = render('x@etu.emse.fr');
+    expect(el.querySelector('[data-mail-sender-member]')).toBeNull();
+    expect(el.querySelector('[data-mail-sender-gravatar]')).toBeNull();
+    expect(el.textContent).toContain('JD');
+    expect(faces.wanted).toEqual([]);
     expect(faces.gravatarWanted).toEqual([]);
   });
 

@@ -864,7 +864,7 @@ describe('UsersService.mailSendersOf', () => {
 
   it('builds its answer as own data properties: an address named `__proto__` pollutes nothing', async () => {
     const { service } = makeService(student, [{ id: 'u1', address: '__proto__@etu.emse.fr' }]);
-    const senders = await service.mailSendersOf('me', ['__proto__@etu.emse.fr']);
+    const senders = (await service.mailSendersOf('me', ['__proto__@etu.emse.fr']))!;
     expect(Object.getPrototypeOf(senders)).toBe(Object.prototype);
     expect(Object.hasOwn(senders, '__proto__@etu.emse.fr')).toBe(true);
   });
@@ -952,11 +952,11 @@ describe('UsersService.mailSendersOf', () => {
     warn.mockRestore();
   });
 
-  it('matches nothing on an estate with no digest key', async () => {
+  it('answers "cannot tell" (null), never "no member", on an estate with no digest key', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     delete process.env.SCHOOL_MAIL_DIGEST_KEY;
     const { service, find } = makeService(student, []);
-    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toEqual({});
+    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toBeNull();
     expect(find).not.toHaveBeenCalled();
     warn.mockRestore();
   });

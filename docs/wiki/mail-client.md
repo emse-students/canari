@@ -241,6 +241,17 @@ with its negative answers, ON by default. Planned for `1.8.5`, stacked on D13
 
 **The order of a face** (`MailSenderAvatar`): the Canari photo (D13) first; then, once Canari has
 ANSWERED "no member" and while the reader's switch is on, the Gravatar; then the coloured initials.
+
+**"Unknown" is not "no member"** (review of #4323). Canari has three answers, and only one opens the
+way to Gravatar: a member's id (the Canari face), `null` - NOT RECOGNISED as a member - and `false`,
+CANNOT TELL. `false` is what an estate without `SCHOOL_MAIL_DIGEST_KEY` answers (`{ senders: {},
+unknown: true }`, never an empty match) and what a 403 means (an account without a mail class): such
+a sender gets the initials and nothing is asked of Gravatar. `null` covers more than strangers, by
+design: an outside address (never asked, it cannot be a verified member), a school address that
+matches nobody, and three cases D13 answers exactly like a stranger so the reply reveals nothing - a
+block either way, the review cohort's boundary, and a digest two accounts hold. Those three can
+therefore send a MEMBER's hash to Gravatar; that is the price of not telling a blocked person they
+were blocked, and the privacy policy says "pas reconnu comme membre", not "pas membre".
 A school sender whose Canari answer is still out asks Gravatar nothing, so a member's hash never
 reaches Gravatar for a face Canari would draw. A member with no Canari photo keeps the initials of
 `Avatar` (seeded by their id): the Canari answer decides, never a mix. The initials are drawn at
@@ -271,17 +282,24 @@ URL, never as an `<img src>`.
   (the largest face drawn is 44 CSS px, 132 device px at 3x); redirects refused, 5 s for the whole
   request;
 - caches Gravatar's ANSWER per hash for 24 h - a face, or "none" (a 404, a type outside the
-  allowlist, a face over the cap) - so an address is asked at most once a day whoever reads it;
+  allowlist, a face over the cap) - so an address is asked about once a day whoever reads it (a restart or an LRU eviction asks again);
   identical misses share one request; a failure to answer (5xx, redirect, timeout, unreachable) is
   NOT cached and answers 502/504;
 - serves only PNG, JPEG, GIF or WebP whose BYTES are the type declared (magic number), 256 KiB at
   most (declared or streamed); never SVG; `nosniff`, and `Cache-Control: private, max-age=86400` on
   the face and on the 404 alike;
 - 120 lookups a minute per account (`UserThrottlerGuard`, after `HeaderAuthGuard`);
-- no hash in full in any log: 8 characters in its lines, and nginx drops the route's query from its
-  access line (`Dockerfile.frontend`, `access-log-redaction.test.mjs`);
+- NO HASH IN ANY LOG, NOT EVEN A PREFIX (review of #4323: 8 hex characters are 32 bits, enough to
+  pick one address out of the school directory): the lines count outcomes instead - hits, misses,
+  shared requests - once per kind and then at each power of ten (`RepeatCounter`). nginx drops the
+  route's query from its access line, whatever its case or a trailing slash, and the route has its
+  own `location` with `error_log ... crit`, so an upstream failure cannot print the request line
+  (`Dockerfile.frontend`, `access-log-redaction.test.mjs`). On the device, a request line logged by
+  the connectivity tracker (`trackedFetch.ts`) keeps its path and drops its query, since that log is
+  uploaded;
 - a failure is a signal: `[GRAVATAR] FALLBACK to initials` at warn, once per reason and then at each
-  power of ten (`RepeatCounter`), never per request.
+  power of ten, never per request; so is an ANOMALOUS answer (not an image, over the cap, bytes that
+  are not the declared type), which is cached like a "none" but said.
 
 The cache is in process memory, like the GIF caches: chat-delivery runs as one instance, and a
 restart only costs a lower hit rate. No Redis or table was added.
@@ -289,11 +307,19 @@ restart only costs a lower hit rate. No Redis or table was added.
 **The client** (`mailGravatarFaces.svelte.ts`, `mailGravatarSwitch.svelte.ts`). An answer - a face
 or none - is held for the life of the page, keyed by the normalised address, and forgotten when the
 reader changes (object URLs revoked). A failure is held as "none" for the page, said once per status:
-the initials until the next load, never a retry loop. At most 4 requests are out at once.
+the initials until the next load, never a retry loop - except a 429 from our own limiter, which is
+no answer about the sender: nothing is held, and the face asks again the next time it is drawn. At
+most 4 requests are out at once. Every ask carries the reader's switch, read again just before the
+request leaves; turning the switch OFF drops the queue and aborts the requests in flight
+(`stopMailGravatarAsks`), so no hash leaves the device after the gesture.
 
 **The switch** "Photos Gravatar des expéditeurs" (Preferences, shown with the Mail tab): ON by
 default (the owner's choice: Gmail-like convenience), per account and per device; the storage holds
-only its OFF (`canari_mail_gravatar:v1:<id>`), one of the D8 keys. Off, no hash leaves the device.
+only its OFF (`canari_mail_gravatar:v1:<id>`). Off, no hash leaves the device. **The OFF survives**
+a closed mailbox (it is NOT one of the D8 keys) and a sign-out (review of #4323): the key names one
+account and reveals nothing to another reader, and wiping an opt-out would turn the sending back on
+behind the member's back (charter 1 and 3). Only the account's deletion sweeps it, with everything
+else of an account that no longer exists (`accountLocalStorageKeysIn`).
 
 **The accepted residual, said plainly.** Gravatar (Automattic, USA) sees the SHA-256 of each
 sender's address it is asked about. A SHA-256 of an e-mail address is not anonymous: anyone who

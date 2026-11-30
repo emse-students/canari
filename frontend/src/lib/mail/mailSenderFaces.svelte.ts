@@ -48,8 +48,13 @@ function isAskable(address: string | null | undefined): address is string {
   return !!address && address.length <= MAX_ASKED_ADDRESS_LENGTH && mailClassOf(address) !== null;
 }
 
-/** normalised address -> the member's id, or `null` when the server said "no member". */
-const answers = new SvelteMap<string, string | null>();
+/**
+ * normalised address -> the member's id, `null` when the server said "no member", `false` when it
+ * said it CANNOT TELL (no digest key on the estate, or a 403: this account may not ask). `false` is
+ * held like an answer - it is not asked again - but it is NOT "no member": nothing is asked of any
+ * third party about that sender (D14, review of #4323).
+ */
+const answers = new SvelteMap<string, string | null | false>();
 /** Addresses waiting for the burst's request. */
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a screen
 const queued = new Set<string>();
@@ -72,10 +77,12 @@ onBlocksChanged(() => {
 
 /**
  * The Canari member `address` belongs to: their id, `null` when it is none (or not a school
- * address), `undefined` while nobody has answered yet. Reactive: a `$derived` reading it follows the
- * answer.
+ * address), `false` when Canari cannot tell, `undefined` while nobody has answered yet. Reactive: a
+ * `$derived` reading it follows the answer.
  */
-export function canariSenderOf(address: string | null | undefined): string | null | undefined {
+export function canariSenderOf(
+  address: string | null | undefined
+): string | null | false | undefined {
   if (!isAskable(address)) return null;
   void generation;
   return answers.get(normalizeMailAddress(address));
@@ -132,17 +139,23 @@ async function askOnce(chunk: string[]): Promise<void> {
       return;
     }
     if (res.status === 403) {
-      // An ANSWER: this account has no mail class, so no sender has a face for it. Held like any
-      // other answer; a new reader forgets it.
+      // An ANSWER, but "cannot tell", not "no member": this account has no mail class, so Canari
+      // says nothing of these senders. Held, so it is not asked again; a new reader forgets it.
       Log.w('MAIL-FACE', `${chunk.length} sender(s) refused: this account has no mail class`);
-      for (const a of chunk) answers.set(a, null);
+      for (const a of chunk) answers.set(a, false);
       return;
     }
     if (!res.ok) {
       Log.w('MAIL-FACE', `ERROR: ${chunk.length} sender(s) not looked up (status ${res.status})`);
       return;
     }
-    const body = (await res.json()) as { senders?: Record<string, unknown> };
+    const body = (await res.json()) as { senders?: Record<string, unknown>; unknown?: unknown };
+    if (body.unknown === true) {
+      // The estate cannot match anybody (no digest key): "cannot tell" for every sender asked.
+      Log.w('MAIL-FACE', `${chunk.length} sender(s) unknown: this estate cannot match members`);
+      for (const a of chunk) answers.set(a, false);
+      return;
+    }
     const senders = body.senders ?? {};
     let matched = 0;
     for (const a of chunk) {

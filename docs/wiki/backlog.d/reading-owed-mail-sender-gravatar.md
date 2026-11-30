@@ -15,8 +15,11 @@ the initials, a non-member sender gets their Gravatar, through chat-delivery's
 2. The device's network log holds requests to `/api/mls/mail/gravatar?h=` only - none to any
    `gravatar.com` host - each carrying a 64-hex hash and no `@`.
 3. Reloading and reopening the inbox within the day: chat-delivery's log shows `cache hit` for those
-   hashes and no new Gravatar request; its lines carry 8 characters of a hash, never 64; nginx's
+   hashes and no new Gravatar request; its lines carry no hash and no prefix of one; nginx's
    access line reads `/api/mls/mail/gravatar?query-redacted`.
 4. Switched OFF in Preferences: every non-member shows initials, and no `/api/mls/mail/gravatar`
    request leaves the device; switched back on, the faces return.
 5. No row jumps when a Gravatar lands (the initials are replaced in the same box).
+6. Switched OFF while a long inbox is still loading faces: the network log shows no
+   `/api/mls/mail/gravatar` request after the gesture. Closing the mailbox (D8) or signing out and
+   back in leaves the switch OFF.

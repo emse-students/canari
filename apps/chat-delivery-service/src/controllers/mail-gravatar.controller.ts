@@ -11,7 +11,6 @@ import {
   GRAVATAR_TTL_MS,
   type GravatarFace,
   GravatarUnavailableError,
-  cutHash,
   fetchGravatarFace,
   isSha256Hex,
 } from '../utils/gravatar';
@@ -33,14 +32,14 @@ const NONE_WEIGHT = 64;
  * reaches this server; Gravatar sees this server's address, the hash and nothing of the reader.
  *
  * - CACHED, "NONE" INCLUDED: one entry per hash for {@link GRAVATAR_TTL_MS}, so Gravatar is asked
- *   about an address at most once a day whoever reads it; identical misses share one request
- *   (single-flight). A failure to answer is NOT cached.
+ *   about an address about once a day whoever reads it (a restart or an eviction asks again);
+ *   identical misses share one request (single-flight). A failure to answer is NOT cached.
  * - AUTHENTICATED AND COUNTED PER ACCOUNT (`HeaderAuthGuard`, then `UserThrottlerGuard`): the route
  *   is not a free Gravatar oracle. The client fetches it with its Bearer, never as an `<img src>`.
- * - NO HASH IN FULL IN ANY LOG: 8 characters here; nginx drops the query from its access line
- *   (`Dockerfile.frontend`, `access-log-redaction.test.mjs`).
- * - A FAILURE IS A SIGNAL, SAID ONCE: per reason, then at each power of ten (`RepeatCounter`); the
- *   reader gets the initials.
+ * - NO HASH IN ANY LOG, NOT EVEN A PREFIX: the lines count outcomes (`RepeatCounter`); nginx drops
+ *   the query from its access line and keeps this route out of its error log (`Dockerfile.frontend`).
+ * - A FAILURE IS A SIGNAL, SAID ONCE: per reason, then at each power of ten; the reader gets the
+ *   initials. So is an ANOMALOUS answer (not an image, over the cap): cached like a "none", but said.
  */
 @Controller()
 export class MailGravatarController {
@@ -55,10 +54,10 @@ export class MailGravatarController {
   /** The request already on its way per hash: what an identical miss awaits. */
   static readonly inFlight = new Map<string, Promise<GravatarFace>>();
 
-  /** Gravatar's failures, said once per reason and then at each power of ten. */
-  static failures = new RepeatCounter(16);
+  /** Every recurring line of the relay, said once per subject and then at each power of ten. */
+  static said = new RepeatCounter(64);
 
-  /** Gravatar asked by this process: what the tests and the debug line count. */
+  /** Gravatar asked by this process: what the tests count. */
   static upstreamRequests = 0;
 
   /**
@@ -71,14 +70,14 @@ export class MailGravatarController {
   @Get('mls/mail/gravatar')
   async face(@Query('h') rawHash: unknown, @Res() res: ExpressResponse): Promise<void> {
     if (!isSha256Hex(rawHash)) {
-      this.logger.warn('[GRAVATAR] refused (400): not a lowercase SHA-256');
+      this.say('warn', 'refused', 'refused (400): not a lowercase SHA-256');
       res.status(400).end();
       return;
     }
     const hash = rawHash;
     const cached = MailGravatarController.cache.get(hash);
     if (cached) {
-      this.logger.debug(`[GRAVATAR] ${cutHash(hash)} cache hit (${cached.kind})`);
+      this.say('debug', `hit:${cached.kind}`, `cache hit (${cached.kind})`);
       return this.answer(res, cached);
     }
     let face: GravatarFace;
@@ -86,13 +85,11 @@ export class MailGravatarController {
       face = await this.lookup(hash);
     } catch (error) {
       if (!(error instanceof GravatarUnavailableError)) throw error;
-      const nth = MailGravatarController.failures.hit(error.reason);
-      if (nth !== null) {
-        this.logger.warn(
-          `[GRAVATAR] FALLBACK to initials: Gravatar did not answer (${error.message}) - ` +
-            `${nth === 1 ? 'first time in this process' : `${nth} times in this process`}`
-        );
-      }
+      this.say(
+        'warn',
+        `failure:${error.reason}`,
+        `FALLBACK to initials: Gravatar did not answer (${error.message})`
+      );
       res.status(error.status).end();
       return;
     }
@@ -103,21 +100,40 @@ export class MailGravatarController {
   private lookup(hash: string): Promise<GravatarFace> {
     const leader = MailGravatarController.inFlight.get(hash);
     if (leader) {
-      this.logger.debug(`[GRAVATAR] ${cutHash(hash)} waits on an identical request`);
+      this.say('debug', 'shared', 'a miss waits on an identical request');
       return leader;
     }
     MailGravatarController.upstreamRequests += 1;
     const request = fetchGravatarFace(hash)
       .then((face) => {
         MailGravatarController.cache.set(hash, face, GRAVATAR_TTL_MS);
-        this.logger.debug(
-          `[GRAVATAR] ${cutHash(hash)} asked: ${face.kind === 'image' ? `${face.contentType}, ${face.body.length} bytes` : face.reason} (cached)`
-        );
+        if (face.kind === 'image') {
+          this.say('debug', 'asked:image', `asked: a face (${face.contentType}), cached`);
+        } else if (face.reason === 'not-found') {
+          this.say('debug', 'asked:not-found', 'asked: no Gravatar, cached');
+        } else {
+          // Gravatar ANSWERED, but with something no face is made of: cached like a "none" (the
+          // same hash would get the same answer), and said - a run of these is Gravatar changing.
+          this.say(
+            'warn',
+            `anomaly:${face.reason}`,
+            `FALLBACK to initials: Gravatar answered a ${face.reason} body, cached as no face`
+          );
+        }
         return face;
       })
       .finally(() => MailGravatarController.inFlight.delete(hash));
     MailGravatarController.inFlight.set(hash, request);
     return request;
+  }
+
+  /** Says `sentence` the first time `subject` occurs in this process, then at each power of ten. */
+  private say(level: 'warn' | 'debug', subject: string, sentence: string): void {
+    const nth = MailGravatarController.said.hit(subject);
+    if (nth === null) return;
+    this.logger[level](
+      `[GRAVATAR] ${sentence} - ${nth === 1 ? 'first time in this process' : `${nth} times in this process`}`
+    );
   }
 
   /** A face is served with its sniffed type; a "none" is a bodyless 404 the browser may keep too. */

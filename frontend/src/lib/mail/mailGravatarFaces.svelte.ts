@@ -24,6 +24,11 @@ import { normalizeMailAddress } from './eligibility';
  *   the next load, never a retry loop.
  * - AT MOST {@link MAX_IN_FLIGHT} REQUESTS AT ONCE: a screen of fifty rows is a queue, not a burst
  *   against the account's quota.
+ * - THE SWITCH IS READ AT EVERY STEP (review of #4323): each ask carries the reader's switch, read
+ *   again before the request leaves; switching OFF (`stopMailGravatarAsks`) drops the queue and
+ *   aborts what is in flight, so no hash leaves the device after the gesture.
+ * - A 429 (our own limiter) IS NOT AN ANSWER about the sender: nothing is held, and the face asks
+ *   again the next time it is drawn.
  */
 
 /** Requests out at once, at most; the rest wait in order. */
@@ -34,10 +39,17 @@ const faces = new SvelteMap<string, string | null>();
 /** Addresses asked or waiting. */
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a screen
 const pending = new Set<string>();
-/** Addresses waiting for a free slot, in the order they were wanted. */
-const queue: string[] = [];
+/** One ask: the address, and the reader's switch as it stands NOW (read again before sending). */
+interface Ask {
+  key: string;
+  stillWanted: () => boolean;
+}
+/** Asks waiting for a free slot, in the order they were wanted. */
+const queue: Ask[] = [];
 let inFlight = 0;
-/** Bumped by every forget: an answer to a request sent before it is dropped. */
+/** Aborts the requests in flight: a forget or the switch turned off. */
+let aborter = new AbortController();
+/** Bumped by every forget or stop: an answer to a request sent before it is dropped. */
 let generation = 0;
 /** The failure statuses already said in this page (a failure is a signal, said once). */
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a screen
@@ -61,34 +73,60 @@ export function gravatarFaceOf(address: string | null | undefined): string | nul
   return faces.get(normalizeMailAddress(address));
 }
 
-/** Asks for the face of `address` - a no-op when already answered, asked or waiting. */
-export function wantGravatar(address: string | null | undefined): void {
+/**
+ * Asks for the face of `address` - a no-op when already answered, asked or waiting, or when
+ * `stillWanted` (the reader's switch) says no. `stillWanted` is read again before the request leaves.
+ */
+export function wantGravatar(address: string | null | undefined, stillWanted: () => boolean): void {
   if (!address) return;
   const key = normalizeMailAddress(address);
   if (faces.has(key) || pending.has(key)) return;
+  if (!stillWanted()) {
+    Log.d('MAIL-FACE', 'a Gravatar was not asked: the switch is off');
+    return;
+  }
   pending.add(key);
-  queue.push(key);
+  queue.push({ key, stillWanted });
+  Log.d('MAIL-FACE', `a Gravatar is wanted (${queue.length} waiting, ${inFlight} out)`);
   pump();
 }
 
-/** Starts queued requests while a slot is free. */
+/** Starts queued asks while a slot is free, dropping those whose switch has turned off. */
 function pump(): void {
   while (inFlight < MAX_IN_FLIGHT && queue.length > 0) {
-    const key = queue.shift()!;
+    const ask = queue.shift()!;
+    if (!ask.stillWanted()) {
+      Log.d('MAIL-FACE', 'a queued Gravatar was dropped: the switch is off');
+      pending.delete(ask.key);
+      continue;
+    }
     inFlight++;
-    void askOnce(key).finally(() => {
+    void askOnce(ask).finally(() => {
       inFlight--;
       pump();
     });
   }
 }
 
-async function askOnce(key: string): Promise<void> {
+async function askOnce({ key, stillWanted }: Ask): Promise<void> {
   const sentIn = generation;
+  const signal = aborter.signal;
   let face: string | null = null;
   try {
     const hash = await gravatarHashOf(key);
-    const res = await apiFetch(`${deliveryUrl()}/api/mls/mail/gravatar?h=${hash}`);
+    // The switch, read again: the hash is computed, but nothing has left the device yet.
+    if (sentIn !== generation || !stillWanted()) {
+      Log.d('MAIL-FACE', 'a Gravatar was not sent: switched off or forgotten meanwhile');
+      if (sentIn === generation) pending.delete(key);
+      return;
+    }
+    const res = await apiFetch(`${deliveryUrl()}/api/mls/mail/gravatar?h=${hash}`, { signal });
+    if (res.status === 429) {
+      // Our own limiter, not an answer about this sender: nothing held, asked again when drawn.
+      sayFailure('status 429');
+      if (sentIn === generation) pending.delete(key);
+      return;
+    }
     if (res.ok) {
       face = URL.createObjectURL(await res.blob());
     } else if (res.status !== 404) {
@@ -97,6 +135,10 @@ async function askOnce(key: string): Promise<void> {
       sayFailure(`status ${res.status}`);
     }
   } catch (err) {
+    if (sentIn !== generation) {
+      Log.d('MAIL-FACE', 'a Gravatar request was aborted: switched off or forgotten');
+      return;
+    }
     sayFailure(err instanceof Error ? err.name : 'error');
   }
   if (sentIn !== generation) {
@@ -116,12 +158,28 @@ function sayFailure(what: string): void {
   );
 }
 
-/** Forgets every face and revokes its object URL: a new reader, or a test. */
-export function forgetMailGravatarFaces(): void {
+/** Drops every waiting ask and aborts those in flight; answers already held stay. */
+function abandonAsks(): void {
   generation++;
-  for (const url of faces.values()) if (url) URL.revokeObjectURL(url);
-  faces.clear();
+  aborter.abort();
+  aborter = new AbortController();
   pending.clear();
   queue.length = 0;
+}
+
+/**
+ * The switch turned OFF: nothing waiting is sent and nothing in flight is kept
+ * (`mailGravatarSwitch.svelte.ts`). The faces already held stay, unshown while the switch is off.
+ */
+export function stopMailGravatarAsks(): void {
+  Log.i('MAIL-FACE', `Gravatar asks stopped: ${queue.length} waiting dropped, ${inFlight} aborted`);
+  abandonAsks();
+}
+
+/** Forgets every face and revokes its object URL: a new reader, or a test. */
+export function forgetMailGravatarFaces(): void {
+  abandonAsks();
+  for (const url of faces.values()) if (url) URL.revokeObjectURL(url);
+  faces.clear();
   failuresSaid.clear();
 }

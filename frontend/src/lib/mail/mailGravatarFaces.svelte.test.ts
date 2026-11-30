@@ -33,10 +33,13 @@ import {
   MAX_IN_FLIGHT,
   forgetMailGravatarFaces,
   gravatarFaceOf,
+  stopMailGravatarAsks,
   gravatarHashOf,
   wantGravatar,
 } from './mailGravatarFaces.svelte';
 
+const switchState = { on: true };
+const on = () => switchState.on;
 const JANE_SHA256 = '86e0b9e56c17cc4d12387e1949b85053fbe73bc3ce5a1188713a9d300cc6133d';
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
@@ -47,6 +50,7 @@ beforeEach(() => {
   net.urls = [];
   net.answer = () => new Response(null, { status: 404 });
   logs.warned = [];
+  switchState.on = true;
 });
 
 describe('mailGravatarFaces', () => {
@@ -55,7 +59,7 @@ describe('mailGravatarFaces', () => {
   });
 
   it('asks the relay with the hash only, never the address', async () => {
-    wantGravatar('Jane.Doe@example.com');
+    wantGravatar('Jane.Doe@example.com', on);
     await settle();
     expect(net.urls).toEqual([`/api/mls/mail/gravatar?h=${JANE_SHA256}`]);
     expect(net.urls[0]).not.toContain('@');
@@ -64,16 +68,16 @@ describe('mailGravatarFaces', () => {
   it('holds a face as an object URL, and asks no more', async () => {
     net.answer = () => new Response(new Uint8Array([0x89, 0x50]), { status: 200 });
     expect(gravatarFaceOf('jane.doe@example.com')).toBeUndefined();
-    wantGravatar('jane.doe@example.com');
+    wantGravatar('jane.doe@example.com', on);
     await settle();
     expect(gravatarFaceOf('jane.doe@example.com')).toMatch(/^blob:/);
-    wantGravatar('JANE.DOE@example.com');
+    wantGravatar('JANE.DOE@example.com', on);
     await settle();
     expect(net.urls).toHaveLength(1);
   });
 
   it('holds a 404 as "no face", silently', async () => {
-    wantGravatar('jane.doe@example.com');
+    wantGravatar('jane.doe@example.com', on);
     await settle();
     expect(gravatarFaceOf('jane.doe@example.com')).toBeNull();
     expect(logs.warned).toEqual([]);
@@ -81,9 +85,9 @@ describe('mailGravatarFaces', () => {
 
   it('a failure gives the initials and is said once, not per sender', async () => {
     net.answer = () => new Response(null, { status: 502 });
-    wantGravatar('a@example.com');
-    wantGravatar('b@example.com');
-    wantGravatar('c@example.com');
+    wantGravatar('a@example.com', on);
+    wantGravatar('b@example.com', on);
+    wantGravatar('c@example.com', on);
     await settle();
     expect(gravatarFaceOf('a@example.com')).toBeNull();
     expect(gravatarFaceOf('c@example.com')).toBeNull();
@@ -96,7 +100,7 @@ describe('mailGravatarFaces', () => {
     const releases: Array<() => void> = [];
     net.answer = () =>
       new Promise((resolve) => releases.push(() => resolve(new Response(null, { status: 404 }))));
-    for (let i = 0; i < MAX_IN_FLIGHT + 3; i++) wantGravatar(`s${i}@example.com`);
+    for (let i = 0; i < MAX_IN_FLIGHT + 3; i++) wantGravatar(`s${i}@example.com`, on);
     await settle();
     expect(net.urls).toHaveLength(MAX_IN_FLIGHT);
     releases.splice(0).forEach((r) => r());
@@ -106,9 +110,83 @@ describe('mailGravatarFaces', () => {
     await settle();
   });
 
+  it('switching OFF drops the queue and aborts what is in flight: nothing more is sent', async () => {
+    const aborted: string[] = [];
+    net.answer = (url) =>
+      new Promise<Response>(() => {
+        // Never answers by itself: only an abort can end it (asserted through the signal below).
+        void url;
+      });
+    const { apiFetch } = await import('$lib/utils/apiFetch');
+    vi.mocked(apiFetch).mockImplementation(async (url: string, init?: RequestInit) => {
+      net.urls.push(url);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted.push(url);
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+      });
+    });
+    for (let i = 0; i < MAX_IN_FLIGHT + 3; i++) wantGravatar(`q${i}@example.com`, on);
+    await settle();
+    expect(net.urls).toHaveLength(MAX_IN_FLIGHT);
+    switchState.on = false;
+    stopMailGravatarAsks();
+    await settle();
+    expect(aborted).toHaveLength(MAX_IN_FLIGHT);
+    expect(net.urls).toHaveLength(MAX_IN_FLIGHT);
+    // Nothing is held for an aborted ask, and nothing is asked while the switch is off.
+    expect(gravatarFaceOf('q0@example.com')).toBeUndefined();
+    wantGravatar('q0@example.com', on);
+    await settle();
+    expect(net.urls).toHaveLength(MAX_IN_FLIGHT);
+    vi.mocked(apiFetch).mockImplementation(async (url: string) => {
+      net.urls.push(url);
+      return net.answer(url);
+    });
+  });
+
+  it('a queued ask whose switch turned off meanwhile is never sent', async () => {
+    const releases: Array<() => void> = [];
+    net.answer = () =>
+      new Promise((resolve) => releases.push(() => resolve(new Response(null, { status: 404 }))));
+    for (let i = 0; i < MAX_IN_FLIGHT + 2; i++) wantGravatar(`r${i}@example.com`, on);
+    await settle();
+    switchState.on = false;
+    releases.splice(0).forEach((r) => r());
+    await settle();
+    expect(net.urls).toHaveLength(MAX_IN_FLIGHT);
+  });
+
+  it('a 429 from our limiter holds nothing: the face asks again when drawn', async () => {
+    net.answer = () => new Response(null, { status: 429 });
+    wantGravatar('jane.doe@example.com', on);
+    await settle();
+    expect(gravatarFaceOf('jane.doe@example.com')).toBeUndefined();
+    net.answer = () => new Response(null, { status: 404 });
+    wantGravatar('jane.doe@example.com', on);
+    await settle();
+    expect(net.urls).toHaveLength(2);
+    expect(gravatarFaceOf('jane.doe@example.com')).toBeNull();
+  });
+
+  it('a forget while a request is in flight drops its answer', async () => {
+    let release!: () => void;
+    net.answer = () =>
+      new Promise(
+        (resolve) => (release = () => resolve(new Response(new Uint8Array([1]), { status: 200 })))
+      );
+    wantGravatar('jane.doe@example.com', on);
+    await settle();
+    forgetMailGravatarFaces();
+    release();
+    await settle();
+    expect(gravatarFaceOf('jane.doe@example.com')).toBeUndefined();
+  });
+
   it('forgets every face when the reader changes', async () => {
     net.answer = () => new Response(new Uint8Array([1]), { status: 200 });
-    wantGravatar('jane.doe@example.com');
+    wantGravatar('jane.doe@example.com', on);
     await settle();
     expect(gravatarFaceOf('jane.doe@example.com')).toMatch(/^blob:/);
     hooks.reader.forEach((f) => f());

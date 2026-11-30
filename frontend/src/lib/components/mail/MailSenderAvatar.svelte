@@ -3,8 +3,9 @@
    * THE FACE OF A MAIL SENDER, in this order (docs/wiki/mail-client.md, D13 then D14):
    * 1. the sender's Canari profile photo when their school address belongs to a member the reader
    *    may see, as in a chat (D13);
-   * 2. else, once Canari answered "no member" and while the reader's Gravatar switch is on (the
-   *    default), the Gravatar of their address, fetched through Canari's server (D14);
+   * 2. else, once Canari answered "no member" (`null`; never while it is out, nor when Canari said it
+   *    CANNOT TELL, `false`) and while the reader's Gravatar switch is on (the default), the Gravatar
+   *    of their address, fetched through Canari's server (D14);
    * 3. else the coloured initials the mail screens always drew.
    * The caller owns size and shape through `class`, exactly as with `AvatarPlaceholder`.
    *
@@ -54,7 +55,11 @@
   });
 
   $effect(() => {
-    if (gravatarAllowed && near && gravatar === undefined) wantGravatar(address);
+    if (gravatarAllowed && near && gravatar === undefined) {
+      // The switch travels with the ask and is read again before anything leaves the device.
+      const reader = readerId;
+      wantGravatar(address, () => reader !== null && mailGravatarWanted(reader));
+    }
   });
 </script>
 

@@ -65,11 +65,12 @@ export function isSha256Hex(raw: unknown): raw is string {
   return typeof raw === 'string' && SHA256_HEX.test(raw);
 }
 
-/**
- * The first 8 characters of a hash, for a log line: enough to correlate two lines, nothing that
- * names an address (never log a hash in full - it is the address to whoever guesses it).
+/*
+ * NO LOG LINE CARRIES A HASH, NOT EVEN A PREFIX (review of #4323). A hash of an address from a
+ * public directory IS that address to whoever holds the directory, and an 8-hex prefix (32 bits) is
+ * enough to pick one address out of the school's few thousand. The relay counts its outcomes
+ * instead (`RepeatCounter`); which sender was asked is never a log's business.
  */
-export const cutHash = (hash: string): string => hash.slice(0, 8);
 
 /** The image types relayed. SVG is not one: it can carry script, and Gravatar never serves it. */
 export type GravatarImageType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';

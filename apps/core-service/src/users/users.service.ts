@@ -469,6 +469,8 @@ export class UsersService implements OnModuleInit {
    *   unique, by decision), said at warn once per digest per process.
    * - A BLOCK EITHER WAY, OR THE REVIEW COHORT'S BOUNDARY, ANSWERS "NO MEMBER": the same answer as a
    *   stranger, so the reply never tells a blocked person they were blocked.
+   * - NO KEY ON THIS ESTATE ANSWERS `null`, "CANNOT TELL", never "no member" (review of #4323): the
+   *   client must not treat a sender it could not match as a stranger and ask Gravatar about them.
    * - AN ACCOUNT PAST {@link MAIL_SENDER_DAILY_WARN} DISTINCT SENDERS IN A DAY IS SAID at warn, once
    *   (`mail-sender-volume.ts`): the throttle bounds the pace, not a walk of the whole directory.
    *
@@ -477,7 +479,10 @@ export class UsersService implements OnModuleInit {
    * (register C1), already says by name. What it tells the SERVER is said in D13: which school
    * addresses wrote to the mailbox on the caller's screen, at the moment of the request.
    */
-  async mailSendersOf(requesterId: string, addresses: string[]): Promise<Record<string, string>> {
+  async mailSendersOf(
+    requesterId: string,
+    addresses: string[]
+  ): Promise<Record<string, string> | null> {
     const caller = await this.userRepository.findOne({
       where: { id: requesterId },
       select: { id: true, mailClass: true },
@@ -495,8 +500,9 @@ export class UsersService implements OnModuleInit {
       const school = readSchoolMail(raw);
       if (!school) continue;
       const digest = schoolMailDigestOf(school.address);
-      // No key on this estate: said once by the digest; nothing can match.
-      if (digest === null) return {};
+      // No key on this estate: said once by the digest. Nothing can match, and that is "cannot
+      // tell", not "no member" - the client then asks nobody else about these senders.
+      if (digest === null) return null;
       addressOf.set(digest, school.address);
     }
     if (addressOf.size === 0) {

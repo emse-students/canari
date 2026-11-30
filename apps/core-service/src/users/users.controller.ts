@@ -350,7 +350,7 @@ export class UsersController {
   async mailSenders(
     @Body() body: { addresses?: unknown },
     @Headers('x-user-id') requesterId: string
-  ): Promise<{ senders: Record<string, string> }> {
+  ): Promise<{ senders: Record<string, string>; unknown?: true }> {
     const addresses = body?.addresses;
     if (!Array.isArray(addresses) || addresses.some((a) => typeof a !== 'string')) {
       throw new BadRequestException('addresses must be a list of e-mail addresses');
@@ -368,7 +368,10 @@ export class UsersController {
         `[MAIL_SENDER] ${requesterId.slice(0, 8)}: ${addresses.length - lookedUp.length} over-long sender(s) answered as no member`
       );
     }
-    return { senders: await this.usersService.mailSendersOf(requesterId, lookedUp) };
+    const senders = await this.usersService.mailSendersOf(requesterId, lookedUp);
+    // `unknown`: this estate cannot match anybody (no digest key) - an answer distinct from "none
+    // of them is a member", so the client asks no third party about these senders.
+    return senders === null ? { senders: {}, unknown: true } : { senders };
   }
 
   /**

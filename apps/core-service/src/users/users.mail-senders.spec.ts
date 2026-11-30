@@ -66,6 +66,14 @@ describe('POST /users/mail-senders', () => {
     expect(mailSendersOf).toHaveBeenCalledWith('me', ['jane.doe@etu.emse.fr']);
   });
 
+  it('answers `unknown` when the service cannot tell (no digest key), never an empty match', async () => {
+    const { controller, mailSendersOf } = makeController();
+    mailSendersOf.mockResolvedValueOnce(null);
+    await expect(
+      controller.mailSenders({ addresses: ['jane.doe@etu.emse.fr'] }, 'me')
+    ).resolves.toEqual({ senders: {}, unknown: true });
+  });
+
   it('refuses a body that is not a list of strings', async () => {
     const { controller, mailSendersOf } = makeController();
     for (const addresses of [undefined, 'a@etu.emse.fr', [1], [{}]]) {

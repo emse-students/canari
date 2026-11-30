@@ -145,8 +145,8 @@ map $request_uri $route_redacted_request_uri {\n\
     "~^/api/ws/?[?]" "/api/ws?query-redacted";\n\
     "~^(?<form_head>/api/(?:public/)?forms/)[^/?]+(?<form_tail>/submit)/?(?:[?].*)?$" "${form_head}redacted${form_tail}";\n\
     "~^/api/presence[?]" "/api/presence?query-redacted";\n\
-    "~^/api/mls/gifs/media(?:[?]|$)" "/api/mls/gifs/media?query-redacted";\n\
-    "~^/api/mls/mail/gravatar(?:[?]|$)" "/api/mls/mail/gravatar?query-redacted";\n\
+    "~*^/api/mls/gifs/media/?(?:[?]|$)" "/api/mls/gifs/media?query-redacted";\n\
+    "~*^/api/mls/mail/gravatar/?(?:[?]|$)" "/api/mls/mail/gravatar?query-redacted";\n\
     "~^/api/mls/gifs(?:[?/]|$)" "/api/mls/gifs?query-redacted";\n\
     "~^(?<receipt_path>/f/[^/?]+/receipt)[?]" "${receipt_path}?query-redacted";\n\
     "~^(?<link_path>/api/mls/link-(?:preview|preview/image|safety))[?]" "${link_path}?query-redacted";\n\
@@ -913,6 +913,29 @@ server {\n\
     proxy_send_timeout 3600s;\n\
     }\n\
     \n\
+    location ~* ^/api/mls/mail/gravatar/?$ {\n\
+    # THE ERROR LOG MUST NOT RECORD THIS REQUEST LINE (2026-11-30, review of #4323): its query is the\n\
+    # SHA-256 of a mail sender address, which the access log drops ($logged_request_uri) but the\n\
+    # error log would print whole on an upstream failure. `crit` records only what stops nginx itself.\n\
+    error_log /var/log/nginx/error.log crit;\n\
+    auth_request /internal/auth/verify;\n\
+    auth_request_set $user_id $upstream_http_x_user_id;\n\
+    auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
+    auth_request_set $global_admin $upstream_http_x_global_admin;\n\
+    auth_request_set $internal_token $upstream_http_x_internal_token;\n\
+    auth_request_set $session_id $upstream_http_x_session_id;\n\
+    proxy_set_header X-User-Id $user_id;\n\
+    proxy_set_header X-User-Logged-In $user_logged_in;\n\
+    proxy_set_header X-Global-Admin $global_admin;\n\
+    proxy_set_header X-Internal-Token $internal_token;\n\
+    proxy_set_header X-Session-Id $session_id;\n\
+    proxy_set_header X-Internal-Secret "";\n\
+    proxy_pass http://$target_chat_delivery_service;\n\
+    proxy_set_header Host $host;\n\
+    proxy_set_header X-Real-IP $remote_addr;\n\
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
+    }\n\
     location /api/mls/ {\n\
     # nginx spools a request body larger than client_body_buffer_size to a temp file and warns each\n\
     # time (~4300 a day on production, 2026-11-13): MLS commit and Welcome bodies are above the 16k default but small,\n\

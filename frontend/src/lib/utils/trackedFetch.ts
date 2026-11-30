@@ -74,8 +74,10 @@ export async function trackRequestOutcome(
     if (responseOrigin(res) === 'gateway') {
       tracked.answered(bytes < LATENCY_BODY_CEILING_BYTES, stackOfAnswer(res));
     } else {
+      // The PATH only: a query can carry what no log may (a sender's address hash, a search), and
+      // this line reaches the uploaded log (review of #4323).
       tracked.unproven(
-        `${method} ${url} answered ${res.status} with ${res.headers.get('content-type') ?? 'no content type'}`
+        `${method} ${url.split('?')[0]} answered ${res.status} with ${res.headers.get('content-type') ?? 'no content type'}`
       );
     }
     return res;

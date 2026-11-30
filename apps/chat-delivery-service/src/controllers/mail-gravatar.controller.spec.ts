@@ -22,8 +22,11 @@ import { GRAVATAR_CACHE_CONTROL, MailGravatarController } from './mail-gravatar.
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import {
+  GRAVATAR_CACHE_MAX_ENTRIES,
+  GRAVATAR_FETCH_DEADLINE_MS,
   GRAVATAR_LIMIT_PER_MINUTE,
   GRAVATAR_MAX_BYTES,
+  type GravatarFace,
   GRAVATAR_SIZE_PX,
   sniffImageType,
 } from '../utils/gravatar';
@@ -32,12 +35,13 @@ import { ssrfSafeFetch } from '../utils/url-guard';
 
 const fetchMock = ssrfSafeFetch as jest.MockedFunction<typeof ssrfSafeFetch>;
 
-const HASH = 'a'.repeat(64);
-const OTHER = 'b'.repeat(64);
+const HASH = '0123456789abcdef'.repeat(4);
+const OTHER = 'fedcba9876543210'.repeat(4);
 const PNG = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
   Buffer.alloc(40, 1),
 ]);
+const NONE: GravatarFace = { kind: 'none', reason: 'not-found' };
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 2)]);
 
 /** A Gravatar answer, as undici would hand it. */
@@ -75,7 +79,7 @@ describe('MailGravatarController', () => {
     MailGravatarController.cache.clear();
     MailGravatarController.inFlight.clear();
     MailGravatarController.upstreamRequests = 0;
-    MailGravatarController.failures = new RepeatCounter(16);
+    MailGravatarController.said = new RepeatCounter(64);
     fetchMock.mockReset();
     logged = [];
     for (const level of ['log', 'debug', 'warn', 'error'] as const) {
@@ -180,6 +184,17 @@ describe('MailGravatarController', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('says an anomalous answer once per reason, not per hash', async () => {
+    fetchMock.mockImplementation(async () =>
+      upstream(200, Buffer.from('<html>'), { 'content-type': 'text/html' })
+    );
+    await controller.face(HASH, makeRes().res);
+    await controller.face(OTHER, makeRes().res);
+    const said = logged.filter((l) => l.includes('not-image'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('FALLBACK');
+  });
+
   it('refuses a face over the cap, declared or streamed', async () => {
     const big = Buffer.concat([PNG, Buffer.alloc(GRAVATAR_MAX_BYTES)]);
     fetchMock.mockResolvedValueOnce(
@@ -208,6 +223,73 @@ describe('MailGravatarController', () => {
     expect(logged.filter((l) => l.includes('FALLBACK to initials'))).toHaveLength(1);
   });
 
+  it('identical misses share ONE failure too: one request, both 502, not cached', async () => {
+    let resolve!: (r: never) => void;
+    fetchMock.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const a = makeRes();
+    const b = makeRes();
+    const pa = controller.face(HASH, a.res);
+    const pb = controller.face(HASH, b.res);
+    resolve(upstream(503, null));
+    await Promise.all([pa, pb]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect([a.rec.statusCode, b.rec.statusCode]).toEqual([502, 502]);
+    expect(MailGravatarController.cache.get(HASH)).toBeUndefined();
+    expect(MailGravatarController.inFlight.size).toBe(0);
+  });
+
+  it('evicts the least recently used answer past the entry ceiling, which is then asked again', async () => {
+    fetchMock.mockResolvedValue(upstream(404, null));
+    await controller.face(HASH, makeRes().res);
+    for (let i = 0; i < GRAVATAR_CACHE_MAX_ENTRIES; i++) {
+      MailGravatarController.cache.set(i.toString(16).padStart(64, '0'), NONE, 60_000);
+    }
+    expect(MailGravatarController.cache.get(HASH)).toBeUndefined();
+    fetchMock.mockResolvedValueOnce(upstream(404, null));
+    await controller.face(HASH, makeRes().res);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  describe('the deadline', () => {
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] }));
+    afterEach(() => jest.useRealTimers());
+
+    /** An upstream that never answers until the relay aborts it. */
+    function stalledUntilAbort(_url: string, init?: { signal?: AbortSignal | null }) {
+      return new Promise<never>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    }
+
+    it('a response that never comes is a 504, not cached', async () => {
+      fetchMock.mockImplementationOnce(stalledUntilAbort as never);
+      const { rec, res } = makeRes();
+      const pending = controller.face(HASH, res);
+      await jest.advanceTimersByTimeAsync(GRAVATAR_FETCH_DEADLINE_MS + 1);
+      await pending;
+      expect(rec.statusCode).toBe(504);
+      expect(MailGravatarController.cache.get(HASH)).toBeUndefined();
+    });
+
+    it('a body that stalls is a 504, not cached', async () => {
+      fetchMock.mockImplementationOnce((async (_url: string, init?: { signal?: AbortSignal }) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(PNG.subarray(0, 8)));
+            init?.signal?.addEventListener('abort', () => controller.error(new Error('aborted')));
+          },
+        });
+        return new Response(body, { status: 200, headers: { 'content-type': 'image/png' } });
+      }) as never);
+      const { rec, res } = makeRes();
+      const pending = controller.face(HASH, res);
+      await jest.advanceTimersByTimeAsync(GRAVATAR_FETCH_DEADLINE_MS + 1);
+      await pending;
+      expect(rec.statusCode).toBe(504);
+      expect(MailGravatarController.cache.get(HASH)).toBeUndefined();
+    });
+  });
+
   it('a redirect is refused, not followed', async () => {
     fetchMock.mockResolvedValueOnce(
       upstream(302, null, { location: 'https://elsewhere.example/x.png' })
@@ -226,16 +308,23 @@ describe('MailGravatarController', () => {
     expect(MailGravatarController.cache.get(HASH)).toBeUndefined();
   });
 
-  it('never logs a hash in full', async () => {
+  it('never logs a hash, not even a prefix of one', async () => {
     fetchMock.mockResolvedValueOnce(upstream(200, PNG, { 'content-type': 'image/png' }));
     await controller.face(HASH, makeRes().res);
     await controller.face(HASH, makeRes().res);
     fetchMock.mockResolvedValueOnce(upstream(500, null));
     await controller.face(OTHER, makeRes().res);
-    expect(logged.length).toBeGreaterThan(0);
+    fetchMock.mockResolvedValueOnce(
+      upstream(200, Buffer.from('x'), { 'content-type': 'text/html' })
+    );
+    await controller.face('9'.repeat(64), makeRes().res);
+    await controller.face('not-a-hash', makeRes().res);
+    expect(logged.length).toBeGreaterThan(3);
     for (const line of logged) {
-      expect(line).not.toContain(HASH);
-      expect(line).not.toContain(OTHER);
+      for (const hash of [HASH, OTHER, '9'.repeat(64)]) {
+        expect(line).not.toContain(hash.slice(0, 4));
+      }
+      expect(line).not.toMatch(/[0-9a-f]{8}/i);
     }
   });
 });

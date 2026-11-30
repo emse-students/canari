@@ -13,7 +13,6 @@ describe('the D8 erasure', () => {
       ACCOUNT_KEY.mailSealedPassword('u1'),
       ACCOUNT_KEY.mailWatchCursor('u1'),
       ACCOUNT_KEY.mailNotifications('u1'),
-      ACCOUNT_KEY.mailGravatar('u1'),
     ]);
   });
 

@@ -217,7 +217,11 @@ export const ACCOUNT_KEY = {
   mailNotifications: (userId: string) => `canari_mail_notifications:v1:${userId}`,
   /**
    * `mail/mailGravatarSwitch.svelte.ts`: `'0'` when this account turned OFF the Gravatar of non-member
-   * mail senders on THIS device (on by default, so absent = on). Erased with the mail data (D8).
+   * mail senders on THIS device (on by default, so absent = on). DELIBERATELY KEPT by the D8 erasure of
+   * a closed mailbox and by a sign-out (review of #4323): it names one account and reveals nothing to
+   * another reader, and wiping an opt-out would turn the sending back on behind the member's back
+   * (charter 1 and 3, D14). Only the ACCOUNT's deletion sweeps it, with everything else of an
+   * account that no longer exists.
    */
   mailGravatar: (userId: string) => `canari_mail_gravatar:v1:${userId}`,
   /**

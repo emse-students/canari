@@ -17,11 +17,13 @@ vi.mock('$lib/mail/mailClient.svelte', () => ({
 }));
 
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
-import { forgetMailGravatarSwitch, mailGravatarWanted } from '$lib/mail/mailGravatarSwitch.svelte';
+import { mailGravatarWanted } from '$lib/mail/mailGravatarSwitch.svelte';
 import { m } from '$lib/paraglide/messages';
 import MailGravatarSetting from './MailGravatarSetting.svelte';
 
 let component: ReturnType<typeof mount> | null = null;
+let readers = 0;
+const me = () => mail.client.userId;
 
 async function settle() {
   for (let i = 0; i < 5; i++) {
@@ -45,7 +47,8 @@ const box = (root: HTMLElement) =>
 beforeEach(() => {
   mail.visible = true;
   localStorage.clear();
-  forgetMailGravatarSwitch('u1');
+  // A fresh account per test: the switch module remembers what this document set, per account.
+  mail.client.userId = `u${++readers}`;
 });
 
 afterEach(() => {
@@ -59,7 +62,7 @@ describe('MailGravatarSetting', () => {
     const root = render();
     await settle();
     expect(box(root).checked).toBe(true);
-    expect(localStorage.getItem(ACCOUNT_KEY.mailGravatar('u1'))).toBeNull();
+    expect(localStorage.getItem(ACCOUNT_KEY.mailGravatar(me()))).toBeNull();
   });
 
   it("says in its hint that addresses are checked with Gravatar through Canari's server", async () => {
@@ -74,17 +77,17 @@ describe('MailGravatarSetting', () => {
     await settle();
     box(root).click();
     await settle();
-    expect(localStorage.getItem(ACCOUNT_KEY.mailGravatar('u1'))).toBe('0');
+    expect(localStorage.getItem(ACCOUNT_KEY.mailGravatar(me()))).toBe('0');
     expect(box(root).checked).toBe(false);
-    expect(mailGravatarWanted('u1')).toBe(false);
+    expect(mailGravatarWanted(me())).toBe(false);
     box(root).click();
     await settle();
-    expect(localStorage.getItem(ACCOUNT_KEY.mailGravatar('u1'))).toBeNull();
+    expect(localStorage.getItem(ACCOUNT_KEY.mailGravatar(me()))).toBeNull();
     expect(box(root).checked).toBe(true);
   });
 
   it('draws the stored OFF', async () => {
-    localStorage.setItem(ACCOUNT_KEY.mailGravatar('u1'), '0');
+    localStorage.setItem(ACCOUNT_KEY.mailGravatar(me()), '0');
     const root = render();
     await settle();
     expect(box(root).checked).toBe(false);

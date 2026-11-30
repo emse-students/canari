@@ -188,6 +188,11 @@ if (routeMap && tokenMap && refererMap) {
       // A mail sender's Gravatar: the hash of a sender's address, beside the reader's (2026-11-30).
       [`/api/mls/mail/gravatar?h=${'a'.repeat(64)}`, '/api/mls/mail/gravatar?query-redacted'],
       ['/api/mls/mail/gravatars?h=keep', '/api/mls/mail/gravatars?h=keep'],
+      // Whatever its case or a trailing slash: the route a client may spell either way (review of #4323).
+      [`/API/MLS/Mail/Gravatar?h=${'a'.repeat(64)}`, '/api/mls/mail/gravatar?query-redacted'],
+      [`/api/mls/mail/gravatar/?h=${'a'.repeat(64)}`, '/api/mls/mail/gravatar?query-redacted'],
+      ['/api/mls/gifs/media/?url=x&t=y', '/api/mls/gifs/media?query-redacted'],
+      ['/API/MLS/GIFS/MEDIA?url=x&t=y', '/api/mls/gifs/media?query-redacted'],
       // A paying guest's receipt, its only proof of the answer (2026-10-22): the query goes.
       [
         '/f/abc-123/receipt?receipt=Q2FuYXJpU0VDUkVUcmVjZWlwdA',
@@ -427,20 +432,26 @@ for (const path of ['/api/ws', '/api/call']) {
   }
 }
 
-// THE CALENDAR FEED'S ERROR LOG (2026-11-14). It upgrades nothing, but a calendar app polls it with a
-// bearer subscription token in the query, so its request line must stay out of the error log too.
-const ICS_FEED = 'location = /api/associations/calendar/feed.ics {';
-const icsAt = lines.indexOf(ICS_FEED);
-if (icsAt === -1) {
-  fail(`no \`${ICS_FEED}\` was found - the check below would see nothing`);
-} else {
-  let end = lines.findIndex((l, j) => j > icsAt && /^location\s/.test(l));
+// THE QUIET LOCATIONS' ERROR LOG. They upgrade nothing, but their query carries what the error log
+// must not print: the calendar feed a bearer subscription token (2026-11-14), the mail sender
+// Gravatar the SHA-256 of a sender address (2026-11-30).
+const QUIET_LOCATIONS = [
+  ['location = /api/associations/calendar/feed.ics {', 'its token'],
+  ['location ~* ^/api/mls/mail/gravatar/?$ {', 'the hash of a sender address'],
+];
+for (const [opening, what] of QUIET_LOCATIONS) {
+  const at = lines.indexOf(opening);
+  if (at === -1) {
+    fail(`no \`${opening}\` was found - the check below would see nothing`);
+    continue;
+  }
+  let end = lines.findIndex((l, j) => j > at && /^location\s/.test(l));
   if (end === -1) end = lines.length;
-  const icsErrorLogs = lines.slice(icsAt + 1, end).filter((l) => /^error_log\s/.test(l));
-  if (icsErrorLogs.length !== 1 || !LOUD_ENOUGH_LEVEL.test(icsErrorLogs[0])) {
+  const errorLogs = lines.slice(at + 1, end).filter((l) => /^error_log\s/.test(l));
+  if (errorLogs.length !== 1 || !LOUD_ENOUGH_LEVEL.test(errorLogs[0])) {
     fail(
-      `the calendar feed location does not set its own error_log at crit or above ` +
-        `(found: ${icsErrorLogs.join(' | ') || 'none'}) - the error log would record its token`
+      `\`${opening}\` does not set its own error_log at crit or above ` +
+        `(found: ${errorLogs.join(' | ') || 'none'}) - the error log would record ${what}`
     );
   }
 }

@@ -91,10 +91,12 @@ describe('mailSenderFaces', () => {
     expect(net.calls.map((c) => c.length)).toEqual([MAX_ASKED_PER_REQUEST, 3]);
   });
 
-  it('holds a 403 as an answer (no class), and a failure as no answer at all', async () => {
+  it('holds a 403 as "cannot tell" (false, not "no member"), and a failure as no answer at all', async () => {
     net.answer = () => new Response('', { status: 403 });
     await askCanariSenders(['a@etu.emse.fr']);
-    expect(canariSenderOf('a@etu.emse.fr')).toBeNull();
+    expect(canariSenderOf('a@etu.emse.fr')).toBe(false);
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(net.calls).toHaveLength(1);
 
     net.answer = () => new Response('', { status: 503 });
     await askCanariSenders(['b@etu.emse.fr']);
@@ -108,6 +110,14 @@ describe('mailSenderFaces', () => {
     net.answer = () => json({ 'b@etu.emse.fr': 'u2' });
     await askCanariSenders(['b@etu.emse.fr']);
     expect(canariSenderOf('b@etu.emse.fr')).toBe('u2');
+  });
+
+  it('holds an estate that cannot match (`unknown`) as "cannot tell" for every sender asked', async () => {
+    net.answer = () =>
+      new Response(JSON.stringify({ senders: {}, unknown: true }), { status: 200 });
+    await askCanariSenders(['a@etu.emse.fr', 'b@emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBe(false);
+    expect(canariSenderOf('b@emse.fr')).toBe(false);
   });
 
   it('a block changed here, or a new reader, forgets every answer', async () => {

@@ -1,15 +1,18 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { Log } from '$lib/utils/Log';
+import { stopMailGravatarAsks } from './mailGravatarFaces.svelte';
 
 /**
  * "PHOTOS GRAVATAR DES EXPEDITEURS" - ONE SWITCH PER ACCOUNT, PER DEVICE, ON BY DEFAULT
  * (owner, 2026-11-30: *"J'aimerais que ce soit pratique comme GMail"*; docs/wiki/mail-client.md D14,
  * charter principle 3: switched off in one gesture).
  *
- * ON by default, so the storage holds only the OFF: `'0'` under `ACCOUNT_KEY.mailGravatar`, one of
- * the D8 keys (a closed mailbox forgets it, and the next reader starts on again). Reactive: the
- * settings row and every sender face read the same value.
+ * ON by default, so the storage holds only the OFF: `'0'` under `ACCOUNT_KEY.mailGravatar`, kept on
+ * purpose when a mailbox is closed or the member signs out (an opt-out survives them); only the
+ * account's deletion sweeps it. Reactive: the
+ * settings row and every sender face read the same value. Turning it OFF also drops every ask
+ * waiting or in flight (`stopMailGravatarAsks`), so no hash leaves after the gesture.
  */
 
 const values = new SvelteMap<string, boolean>();
@@ -43,12 +46,5 @@ export function setMailGravatarWanted(
   if (on) store.removeItem(ACCOUNT_KEY.mailGravatar(userId));
   else store.setItem(ACCOUNT_KEY.mailGravatar(userId), '0');
   values.set(userId, on);
-}
-
-/**
- * Forgets what this module read for `userId` - the D8 erasure removed the key underneath it, so the
- * next read is the storage's (on).
- */
-export function forgetMailGravatarSwitch(userId: string): void {
-  values.delete(userId);
+  if (!on) stopMailGravatarAsks();
 }
