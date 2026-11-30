@@ -22,23 +22,48 @@
  */
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
-import { submitMinesweeperChallenge, type MinesweeperSubmitResponse } from './api';
+import {
+  reportMinesweeperChallengeStarted,
+  submitMinesweeperChallenge,
+  type MinesweeperSubmitResponse,
+} from './api';
 import type { TimedMove } from './replay';
 
-/** One won game whose submit has not been answered. */
+/**
+ * One won game whose submit has not been answered.
+ */
 export interface PendingSubmit {
+  /** Absent in entries written before 2026-11-30: a submit. */
+  kind?: 'submit';
   challengeId: string;
   moves: TimedMove[];
   claimedDurationMs: number;
 }
 
-/** What delivering one pending submit came to. */
+/**
+ * The first dig of a challenge, owed to the server (it counts as played and is never voided). Written
+ * offline like a win, and dropped when a submit for the same challenge is kept (a submit implies it).
+ */
+export interface PendingStarted {
+  kind: 'started';
+  challengeId: string;
+}
+
+/** Everything the durable store owes the server. */
+export type PendingEntry = PendingSubmit | PendingStarted;
+
+/** What delivering one pending entry came to. */
 export type DeliveryOutcome =
+  /** A first-dig report was answered (accepted or refused for good): the entry is cleared. */
+  | { kind: 'started' }
   | { kind: 'accepted'; result: MinesweeperSubmitResponse }
   /** The server answered with a verdict: the entry is cleared. */
   | { kind: 'refused'; status: number; error: ApiRefusalError }
   /** No answer: the entry stays, for the next trigger. */
   | { kind: 'unanswered'; error: unknown };
+
+/** Reports one first dig; the real one is {@link reportMinesweeperChallengeStarted}. */
+export type StartedFn = (challengeId: string) => Promise<void>;
 
 /** Sends one entry; the real one is {@link submitMinesweeperChallenge}. */
 export type SubmitFn = (entry: PendingSubmit) => Promise<MinesweeperSubmitResponse>;
@@ -47,11 +72,12 @@ const sendEntry: SubmitFn = (e) =>
   submitMinesweeperChallenge(e.challengeId, e.moves, e.claimedDurationMs);
 
 /** Statuses that are about the REQUEST, not a verdict on the submit: asked again later. */
-const RETRYABLE_4XX = new Set([401, 408, 425, 429]);
+const RETRYABLE_4XX = new Set([401, 403, 408, 425, 429]);
 
 /**
  * Whether `error` is the server's final word on a submit. A 4xx from the app other than the
- * transient ones is; a 5xx, a non-app answer (the edge's own page), or no status at all is not.
+ * transient ones is - a 403 is NOT (a ban the owner may lift, or a session that is not this
+ * account's: the win waits); a 5xx, a non-app answer (the edge's own page), or no status at all is not.
  * The status is the type: no message is read.
  */
 export function isTerminalRefusal(error: unknown): error is ApiRefusalError {
@@ -64,9 +90,10 @@ export function isTerminalRefusal(error: unknown): error is ApiRefusalError {
   );
 }
 
-function isPending(v: unknown): v is PendingSubmit {
+function isPending(v: unknown): v is PendingEntry {
   if (!v || typeof v !== 'object') return false;
   const e = v as Record<string, unknown>;
+  if (e.kind === 'started') return typeof e.challengeId === 'string';
   return (
     typeof e.challengeId === 'string' &&
     Array.isArray(e.moves) &&
@@ -74,7 +101,7 @@ function isPending(v: unknown): v is PendingSubmit {
   );
 }
 
-function read(userId: string): PendingSubmit[] {
+function read(userId: string): PendingEntry[] {
   let raw: string | null;
   try {
     raw = localStorage.getItem(ACCOUNT_KEY.minesweeperPendingSubmits(userId));
@@ -92,7 +119,7 @@ function read(userId: string): PendingSubmit[] {
   }
 }
 
-function write(userId: string, entries: PendingSubmit[]): void {
+function write(userId: string, entries: PendingEntry[]): void {
   try {
     const key = ACCOUNT_KEY.minesweeperPendingSubmits(userId);
     if (entries.length === 0) localStorage.removeItem(key);
@@ -104,7 +131,7 @@ function write(userId: string, entries: PendingSubmit[]): void {
 }
 
 /** The entries `userId` still owes the server an answer for. */
-export function pendingSubmits(userId: string): PendingSubmit[] {
+export function pendingSubmits(userId: string): PendingEntry[] {
   return read(userId);
 }
 
@@ -114,7 +141,16 @@ export function keepPendingSubmit(userId: string, entry: PendingSubmit): void {
     challengeId: entry.challengeId,
     moveCount: entry.moves.length,
   });
+  // A submit implies the first dig: it replaces the report for the same challenge.
   write(userId, [...read(userId).filter((e) => e.challengeId !== entry.challengeId), entry]);
+}
+
+/** Keeps the first dig of a challenge to report, unless an entry for it is already kept. */
+export function keepPendingStarted(userId: string, challengeId: string): void {
+  const owed = read(userId);
+  if (owed.some((e) => e.challengeId === challengeId)) return;
+  console.debug('[minesweeper] pending first-dig report kept', { challengeId });
+  write(userId, [...owed, { kind: 'started', challengeId }]);
 }
 
 function clearPendingSubmit(userId: string, challengeId: string, why: string): void {
@@ -130,6 +166,8 @@ export interface SettledSubmit {
   userId: string;
   challengeId: string;
   outcome: DeliveryOutcome;
+  /** Which kind of entry it was: only a `submit` is told to the player. */
+  entry: 'submit' | 'started';
   /** False when the live game of this page asked for it and shows the outcome itself. */
   announce: boolean;
 }
@@ -152,21 +190,33 @@ const inFlight = new Map<string, Promise<DeliveryOutcome | null>>();
 export function deliverPendingSubmit(
   userId: string,
   challengeId: string,
-  { send = sendEntry, announce = false }: { send?: SubmitFn; announce?: boolean } = {}
+  {
+    send = sendEntry,
+    sendStarted = reportMinesweeperChallengeStarted,
+    announce = false,
+  }: { send?: SubmitFn; sendStarted?: StartedFn; announce?: boolean } = {}
 ): Promise<DeliveryOutcome | null> {
   const scope = `${userId}:${challengeId}`;
   const running = inFlight.get(scope);
   if (running) return running;
+  let entryKind: 'submit' | 'started' = 'submit';
   const run = (async (): Promise<DeliveryOutcome | null> => {
     const entry = read(userId).find((e) => e.challengeId === challengeId);
     if (!entry) return null;
+    entryKind = entry.kind === 'started' ? 'started' : 'submit';
     try {
+      if (entry.kind === 'started') {
+        await sendStarted(challengeId);
+        clearPendingSubmit(userId, challengeId, 'started reported');
+        return { kind: 'started' };
+      }
       const result = await send(entry);
       clearPendingSubmit(userId, challengeId, 'accepted');
       return { kind: 'accepted', result };
     } catch (error) {
       if (isTerminalRefusal(error)) {
         clearPendingSubmit(userId, challengeId, `refused ${error.status}`);
+        if (entry.kind === 'started') return { kind: 'started' };
         return { kind: 'refused', status: error.status, error };
       }
       console.debug('[minesweeper] pending submit unanswered, kept for the next trigger', {
@@ -180,7 +230,7 @@ export function deliverPendingSubmit(
       if (outcome) {
         for (const listener of settledListeners) {
           try {
-            listener({ userId, challengeId, outcome, announce });
+            listener({ userId, challengeId, outcome, entry: entryKind, announce });
           } catch (e) {
             console.error('[minesweeper] a settled-submit listener threw', e);
           }
@@ -194,18 +244,47 @@ export function deliverPendingSubmit(
 }
 
 /**
+ * Reports the first dig of a challenge: kept first (durable, so it survives offline), then sent. The
+ * server counts it as played and never voids it.
+ */
+export function reportStarted(
+  userId: string,
+  challengeId: string,
+  sendStarted?: StartedFn
+): Promise<DeliveryOutcome | null> {
+  keepPendingStarted(userId, challengeId);
+  return deliverPendingSubmit(userId, challengeId, { sendStarted });
+}
+
+/** What a flush pass needs; every field is optional (the real API, always signed in). */
+export interface FlushOptions {
+  send?: SubmitFn;
+  sendStarted?: StartedFn;
+  /** Asked before each delivery: false ends the pass (the session is no longer this account's). */
+  stillSignedIn?: () => boolean;
+}
+
+/**
  * One pass over everything `userId` owes: each entry is delivered once, sequentially, and the
- * outcomes are returned for the caller to tell the player about.
+ * outcomes are returned. The pass ends early, with a log, when the session stops being the account's.
  */
 export async function flushPendingSubmits(
   userId: string,
-  send?: SubmitFn
+  { send, sendStarted, stillSignedIn = () => true }: FlushOptions = {}
 ): Promise<Array<{ challengeId: string; outcome: DeliveryOutcome }>> {
   const owed = read(userId);
-  if (owed.length > 0) console.debug('[minesweeper] resending pending submits', owed.length);
+  if (owed.length > 0) console.debug('[minesweeper] resending pending entries', owed.length);
   const done: Array<{ challengeId: string; outcome: DeliveryOutcome }> = [];
   for (const { challengeId } of owed) {
-    const outcome = await deliverPendingSubmit(userId, challengeId, { send, announce: true });
+    if (!stillSignedIn()) {
+      console.debug('[minesweeper] resend pass ended: the session is no longer this account');
+      break;
+    }
+    const outcome = await deliverPendingSubmit(userId, challengeId, {
+      send,
+      sendStarted,
+      announce: true,
+    });
     if (outcome) done.push({ challengeId, outcome });
   }
   return done;

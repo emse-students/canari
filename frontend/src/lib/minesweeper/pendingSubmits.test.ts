@@ -14,12 +14,17 @@ import {
   deliverPendingSubmit,
   flushPendingSubmits,
   isTerminalRefusal,
+  keepPendingStarted,
   keepPendingSubmit,
+  reportStarted,
   pendingSubmits,
   type PendingSubmit,
 } from './pendingSubmits';
 
-vi.mock('./api', () => ({ submitMinesweeperChallenge: vi.fn() }));
+vi.mock('./api', () => ({
+  submitMinesweeperChallenge: vi.fn(),
+  reportMinesweeperChallengeStarted: vi.fn(),
+}));
 
 const entry = (challengeId = 'c1'): PendingSubmit => ({
   challengeId,
@@ -34,11 +39,11 @@ const refusal = (status: number, origin: 'gateway' | 'edge' = 'gateway') =>
 beforeEach(() => localStorage.clear());
 
 describe('isTerminalRefusal', () => {
-  it.each([400, 403, 404, 410, 422])('a %i from the app is the final word', (status) => {
+  it.each([400, 404, 409, 410, 422])('a %i from the app is the final word', (status) => {
     expect(isTerminalRefusal(refusal(status))).toBe(true);
   });
 
-  it.each([401, 408, 425, 429, 500, 502, 503])('a %i is no verdict: asked again', (status) => {
+  it.each([401, 403, 408, 425, 429, 500, 502, 503])('a %i is no verdict: asked again', (status) => {
     expect(isTerminalRefusal(refusal(status))).toBe(false);
   });
 
@@ -52,6 +57,66 @@ describe('isTerminalRefusal', () => {
 
   it('is decided by the type, whatever the message says', () => {
     expect(isTerminalRefusal(new Error('Challenge is submitted (400)'))).toBe(false);
+  });
+});
+
+describe('the first dig, owed to the server', () => {
+  it('is kept offline, reported when the link returns, and cleared once answered', async () => {
+    const sendStarted = vi.fn().mockRejectedValueOnce(new TypeError('offline'));
+    const first = await reportStarted('alice', 'c1', sendStarted);
+    expect(first?.kind).toBe('unanswered');
+    expect(pendingSubmits('alice')).toEqual([{ kind: 'started', challengeId: 'c1' }]);
+    sendStarted.mockResolvedValue(undefined);
+    const done = await flushPendingSubmits('alice', { sendStarted });
+    expect(done).toEqual([{ challengeId: 'c1', outcome: { kind: 'started' } }]);
+    expect(pendingSubmits('alice')).toEqual([]);
+  });
+
+  it('a 409 (a void challenge) ends the owed report without a refusal to tell', async () => {
+    keepPendingStarted('alice', 'c1');
+    const done = await flushPendingSubmits('alice', {
+      sendStarted: async () => {
+        throw refusal(409);
+      },
+    });
+    expect(done[0].outcome).toEqual({ kind: 'started' });
+    expect(pendingSubmits('alice')).toEqual([]);
+  });
+
+  it('is replaced by the win of the same challenge, and never doubles an entry', () => {
+    keepPendingStarted('alice', 'c1');
+    keepPendingStarted('alice', 'c1');
+    expect(pendingSubmits('alice')).toHaveLength(1);
+    keepPendingSubmit('alice', entry('c1'));
+    expect(pendingSubmits('alice').map((e) => e.kind ?? 'submit')).toEqual(['submit']);
+    keepPendingStarted('alice', 'c1');
+    expect(pendingSubmits('alice')).toHaveLength(1);
+  });
+});
+
+describe('a resend pass', () => {
+  it('ends when the session stops being the account, leaving the rest owed', async () => {
+    keepPendingSubmit('alice', entry('c1'));
+    keepPendingSubmit('alice', entry('c2'));
+    const send = vi.fn(async () => answer);
+    let calls = 0;
+    const done = await flushPendingSubmits('alice', {
+      send,
+      stillSignedIn: () => ++calls <= 1,
+    });
+    expect(done).toHaveLength(1);
+    expect(pendingSubmits('alice')).toHaveLength(1);
+  });
+
+  it('keeps a win refused with a 403 (a ban may be lifted)', async () => {
+    keepPendingSubmit('alice', entry('c1'));
+    const outcome = await deliverPendingSubmit('alice', 'c1', {
+      send: async () => {
+        throw refusal(403);
+      },
+    });
+    expect(outcome?.kind).toBe('unanswered');
+    expect(pendingSubmits('alice')).toHaveLength(1);
   });
 });
 
@@ -92,7 +157,7 @@ describe('a kept win', () => {
     });
     expect(first?.kind).toBe('unanswered');
     expect(pendingSubmits('alice')).toHaveLength(1);
-    const done = await flushPendingSubmits('alice', async () => answer);
+    const done = await flushPendingSubmits('alice', { send: async () => answer });
     expect(done).toEqual([{ challengeId: 'c1', outcome: { kind: 'accepted', result: answer } }]);
     expect(pendingSubmits('alice')).toEqual([]);
   });

@@ -79,6 +79,15 @@ describe('the spare challenge', () => {
     expect(fresh.challengeId).toBe('fresh');
   });
 
+  it('does NOT reuse the spare when storage refuses to remove it (one seed, one game)', async () => {
+    await prefetchSpareChallenge('alice', async () => challenge('spare-1'));
+    const remove = vi.spyOn(localStorage, 'removeItem').mockImplementation(() => {
+      throw new Error('storage refused');
+    });
+    await expect(acquireChallenge('alice', offline)).rejects.toThrow('storage refused');
+    remove.mockRestore();
+  });
+
   it('is per account', async () => {
     await prefetchSpareChallenge('alice', async () => challenge('spare-1'));
     expect(holdsSpareChallenge('bob')).toBe(false);

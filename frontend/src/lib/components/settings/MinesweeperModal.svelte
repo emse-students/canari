@@ -33,10 +33,12 @@
     flushPendingSubmits,
     keepPendingSubmit,
     onPendingSettled,
+    reportStarted,
     type DeliveryOutcome,
   } from '$lib/minesweeper/pendingSubmits';
   import { acquireChallenge, prefetchSpareChallenge } from '$lib/minesweeper/spareChallenge';
   import { currentUserId } from '$lib/stores/userState.svelte';
+  import { isTransportFailure } from '$lib/utils/transportFailure';
   import { findHint, type MinesweeperHint } from '$lib/minesweeper/hint';
   import {
     LEVEL_SPECS,
@@ -524,7 +526,9 @@
           console.debug('[minesweeper] ranked challenge started', {
             challengeId: challenge.challengeId,
           });
-          // The NEXT game's challenge, fetched in the background while this one is played.
+          // The first dig is REPORTED (durably: it is kept offline), so the server counts the game as
+          // played and never voids it; then the NEXT game's challenge is fetched in the background.
+          void reportStarted(userId, challenge.challengeId);
           void prefetchSpareChallenge(userId);
         } catch (err) {
           console.debug('[minesweeper] ranked start failed, falling back to casual', err);
@@ -538,7 +542,15 @@
             submitError = true;
             submitMessage = m.minesweeper_update_required();
           } else {
-            console.warn('[minesweeper] ranked start failed, this game is not ranked', err);
+            // Offline is EXPECTED play (the spare covers a held one): debug. Anything else is a defect.
+            if (isTransportFailure(err)) {
+              console.debug(
+                '[minesweeper] ranked start failed offline, this game is not ranked',
+                err
+              );
+            } else {
+              console.warn('[minesweeper] ranked start failed, this game is not ranked', err);
+            }
             submitError = true;
             submitMessage = m.minesweeper_start_failed();
           }
@@ -561,6 +573,8 @@
 
   /** Tells the player how the server answered the CURRENT game's submit. */
   function applyOutcome(outcome: DeliveryOutcome) {
+    // A first-dig report is not the win: nothing to tell.
+    if (outcome.kind === 'started') return;
     if (outcome.kind === 'accepted') {
       const result = outcome.result;
       winDurationMs = result.durationMs;
@@ -642,13 +656,18 @@
     // A resend that settles THIS game's win while the page is open is shown inline (the app-wide
     // resend, `pendingResend.ts`, toasts the others and runs the online/foreground triggers).
     const stopSettled = onPendingSettled((settled) => {
-      if (settled.userId === userId && settled.announce && settled.challengeId === challengeId) {
+      if (
+        settled.userId === userId &&
+        settled.announce &&
+        settled.entry === 'submit' &&
+        settled.challengeId === challengeId
+      ) {
         applyOutcome(settled.outcome);
       }
     });
     if (userId) {
       // Wins still owed go now, and the spare is topped up while online; neither blocks the board.
-      void flushPendingSubmits(userId);
+      void flushPendingSubmits(userId, { stillSignedIn: () => currentUserId() === userId });
       if (!unranked) void prefetchSpareChallenge(userId);
     }
     return () => {

@@ -171,6 +171,19 @@ export async function submitMinesweeperChallenge(
   return res.json();
 }
 
+/**
+ * Tells the server the player made the first dig of a challenge (idempotent; a submit implies it).
+ * It keeps a played game out of the cleanup of unplayed spares and counts it in the stats.
+ */
+export async function reportMinesweeperChallengeStarted(challengeId: string): Promise<void> {
+  const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/started`, {
+    method: 'POST',
+  });
+  if (!res.ok) {
+    throw await refusalFromResponse(res, 'Failed to report the first dig');
+  }
+}
+
 /** One promo that has a ranking, with how many ranked players it holds. */
 export interface MinesweeperPromo {
   promo: number;

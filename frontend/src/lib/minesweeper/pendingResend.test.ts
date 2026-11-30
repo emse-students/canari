@@ -10,8 +10,10 @@ import { submitMinesweeperChallenge } from './api';
 import { keepPendingSubmit, pendingSubmits } from './pendingSubmits';
 import { startMinesweeperResend } from './pendingResend';
 
+vi.mock('$lib/stores/sessionAnswer.svelte', () => ({ sessionAnsweredFor: () => 'alice' }));
 vi.mock('./api', () => ({
   submitMinesweeperChallenge: vi.fn(),
+  reportMinesweeperChallengeStarted: vi.fn(),
   formatDurationMs: (ms: number) => `${ms}ms`,
 }));
 const toast = vi.hoisted(() => vi.fn());

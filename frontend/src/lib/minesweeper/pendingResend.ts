@@ -9,13 +9,14 @@ import { m } from '$lib/paraglide/messages';
 import { showToast } from '$lib/stores/toast.svelte';
 import { onAppForegroundChange } from '$lib/utils/appForeground';
 import { formatDurationMs } from './api';
+import { sessionAnsweredFor } from '$lib/stores/sessionAnswer.svelte';
 import { flushPendingSubmits, onPendingSettled, pendingSubmits } from './pendingSubmits';
 
 /** One pass for `userId`; never throws. */
 function pass(userId: string): void {
   if (pendingSubmits(userId).length === 0) return;
-  flushPendingSubmits(userId).catch((e: unknown) =>
-    console.error(`[minesweeper] pending resend pass failed: ${String(e)}`)
+  flushPendingSubmits(userId, { stillSignedIn: () => sessionAnsweredFor() === userId }).catch(
+    (e: unknown) => console.error(`[minesweeper] pending resend pass failed: ${String(e)}`)
   );
 }
 
@@ -30,7 +31,7 @@ export function startMinesweeperResend(userId: string): () => void {
     if (foreground) pass(userId);
   });
   const stopListening = onPendingSettled((s) => {
-    if (s.userId !== userId || !s.announce) return;
+    if (s.userId !== userId || !s.announce || s.entry !== 'submit') return;
     if (s.outcome.kind === 'accepted') {
       showToast(
         m.minesweeper_resent_ok({ time: formatDurationMs(s.outcome.result.durationMs) }),

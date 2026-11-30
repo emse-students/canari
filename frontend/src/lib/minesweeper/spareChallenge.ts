@@ -58,6 +58,11 @@ function writeSpare(userId: string, challenge: MinesweeperChallengeResponse | nu
   }
 }
 
+/** Removes the spare, THROWING when storage refuses: a spare that stays would be played twice. */
+function removeSpare(userId: string): void {
+  localStorage.removeItem(ACCOUNT_KEY.minesweeperSpareChallenge(userId));
+}
+
 /**
  * The spare, or null. One issued with an OLDER generator than this build makes is dropped: ranked is
  * open only to the latest generator, and a stale spare would put its player on an easier board.
@@ -113,7 +118,8 @@ export async function acquireChallenge(
   await inFlight.get(userId);
   const spare = usableSpare(userId);
   if (spare) {
-    writeSpare(userId, null);
+    // If this throws the spare is NOT used: one seed must be one game.
+    removeSpare(userId);
     console.debug('[minesweeper] ranked game starts on the spare challenge', spare.challengeId);
     return spare;
   }

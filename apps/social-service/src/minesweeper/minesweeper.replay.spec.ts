@@ -17,7 +17,8 @@ import { CHALLENGE, createBoard, revealCell } from './engine/game';
 import type { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import type { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
-import type { MinesweeperScore } from './entities/minesweeper-score.entity';
+import { MinesweeperScore } from './entities/minesweeper-score.entity';
+import { QueryFailedError } from 'typeorm';
 
 const seed = '8601e326fcef5ef936a1c69d6ab6ac41';
 const [x, y] = [9, 16];
@@ -63,6 +64,30 @@ function build() {
     save: jest.fn(
       async (row: Partial<MinesweeperChallenge>) => void savedChallenges.push({ ...row })
     ),
+    create: jest.fn((row: Partial<MinesweeperChallenge>) => ({ id: 'new', ...row })),
+    query: jest.fn(async () => [[], 0]),
+    manager: {
+      transaction: async (work: (m: typeof em) => Promise<void>) => {
+        const before = savedChallenges.length;
+        try {
+          await work(em);
+        } catch (e) {
+          savedChallenges.length = before; // rolled back
+          throw e;
+        }
+      },
+    },
+  };
+  // The transaction a verified win is written in: the status and the score, or neither.
+  const failScoreSave: { error: Error | null } = { error: null };
+  const em = {
+    save: async (entity: unknown, row: never) => {
+      if (entity === MinesweeperScore) {
+        if (failScoreSave.error) throw failScoreSave.error;
+        return scores.save(row);
+      }
+      return challenges.save(row);
+    },
   };
   const scores = {
     create: (row: Partial<MinesweeperScore>) => ({ id: 'score-1', ...row }) as MinesweeperScore,
@@ -103,7 +128,16 @@ function build() {
     bans as unknown as Repository<MinesweeperBan>,
     replays as unknown as Repository<MinesweeperReplay>
   );
-  return { service, challenges, scores, replays, savedChallenges, savedReplays, storedScores };
+  return {
+    service,
+    challenges,
+    scores,
+    replays,
+    savedChallenges,
+    savedReplays,
+    storedScores,
+    failScoreSave,
+  };
 }
 
 describe('submitting a timed log', () => {
@@ -187,11 +221,13 @@ describe('submitting a timed log', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('resubmit of a submitted challenge'));
   }, 60_000);
 
-  it('still refuses a submitted challenge that holds no score, and one that is not the caller own', async () => {
+  it('refuses another user submit, and a score-less submitted challenge with an unverifiable log', async () => {
     const { service, challenges } = build();
     challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'submitted' });
-    const dto = { moves: winningLog(), claimedDurationMs: 0 };
-    await expect(service.submit('user-1', 'challenge-1', dto)).rejects.toThrow(/is submitted/);
+    const dto = { moves: winningLog().slice(0, 3), claimedDurationMs: 80 };
+    await expect(service.submit('user-1', 'challenge-1', dto)).rejects.toBeInstanceOf(
+      BadRequestException
+    );
     await expect(service.submit('user-2', 'challenge-1', dto)).rejects.toThrow(/Not your/);
   });
 
@@ -207,17 +243,108 @@ describe('submitting a timed log', () => {
     async (_n, patch: Partial<MinesweeperChallenge>) => {
       const { service, challenges } = build();
       challenges.findOne.mockResolvedValue({ ...challengeRow(), ...patch });
-      const warn = jest.spyOn(Logger.prototype, 'warn');
       const moves = winningLog();
       const claimedDurationMs = moves[moves.length - 1].t;
       const result = await service.submit('user-1', 'challenge-1', { moves, claimedDurationMs });
       expect(result.durationMs).toBe(claimedDurationMs);
-      if (patch.status || patch.expiresAt) {
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('late submit accepted'));
-      }
     },
     60_000
   );
+
+  it('warns about a late win only for its REAL age: past the challenge window', async () => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue({
+      ...challengeRow(),
+      expiresAt: new Date(Date.now() - 3_600_000),
+    });
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    warn.mockClear();
+    const moves = winningLog();
+    await service.submit('user-1', 'challenge-1', {
+      moves,
+      claimedDurationMs: moves[moves.length - 1].t,
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('late submit accepted'));
+  }, 60_000);
+
+  it('logs NO warning for a normal win whose challenge a later start labelled expired', async () => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'expired' });
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    warn.mockClear();
+    const moves = winningLog();
+    await service.submit('user-1', 'challenge-1', {
+      moves,
+      claimedDurationMs: moves[moves.length - 1].t,
+    });
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('late submit'));
+  }, 60_000);
+
+  it('leaves the challenge submittable when the score cannot be stored: the retry is verified, not refused', async () => {
+    const { service, challenges, savedChallenges, failScoreSave } = build();
+    const row = challengeRow();
+    challenges.findOne.mockResolvedValue(row);
+    failScoreSave.error = new Error('connection lost');
+    const moves = winningLog();
+    const dto = { moves, claimedDurationMs: moves[moves.length - 1].t };
+    await expect(service.submit('user-1', 'challenge-1', dto)).rejects.toThrow('connection lost');
+    // Rolled back: no `submitted` was stored without its score.
+    expect(savedChallenges.some((c) => c.status === 'submitted')).toBe(false);
+    failScoreSave.error = null;
+    const retried = await service.submit('user-1', 'challenge-1', dto);
+    expect(retried.accepted).toBe(true);
+  }, 60_000);
+
+  it('verifies a challenge found `submitted` with no score instead of refusing it', async () => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'submitted' });
+    const moves = winningLog();
+    const result = await service.submit('user-1', 'challenge-1', {
+      moves,
+      claimedDurationMs: moves[moves.length - 1].t,
+    });
+    expect(result.accepted).toBe(true);
+  }, 60_000);
+
+  it('answers the loser of a two-device race with the stored score, never a 500', async () => {
+    const { service, challenges, failScoreSave, storedScores } = build();
+    challenges.findOne.mockResolvedValue(challengeRow());
+    const moves = winningLog();
+    const claimedDurationMs = moves[moves.length - 1].t;
+    // The other device's score is already stored when ours hits the unique index.
+    storedScores.set('score-0', {
+      id: 'score-0',
+      challengeId: 'challenge-1',
+      userId: 'user-1',
+      durationMs: claimedDurationMs,
+      moveCount: moves.length,
+    } as MinesweeperScore);
+    failScoreSave.error = new QueryFailedError(
+      'INSERT',
+      [],
+      Object.assign(new Error('duplicate'), { code: '23505' })
+    );
+    const result = await service.submit('user-1', 'challenge-1', { moves, claimedDurationMs });
+    expect(result).toMatchObject({ accepted: true, durationMs: claimedDurationMs });
+  }, 60_000);
+
+  it('warns when a re-submit claims another length than the stored score', async () => {
+    const { service, challenges, storedScores } = build();
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'submitted' });
+    storedScores.set('score-0', {
+      id: 'score-0',
+      challengeId: 'challenge-1',
+      userId: 'user-1',
+      durationMs: 20_000,
+      moveCount: 3,
+    } as MinesweeperScore);
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    await service.submit('user-1', 'challenge-1', {
+      moves: winningLog(),
+      claimedDurationMs: 9_000,
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('DIFFERENT claimed=9000'));
+  });
 
   it('still refuses an unverifiable log on a late challenge, and stores it rejected', async () => {
     const { service, challenges, savedChallenges } = build();
@@ -263,6 +390,65 @@ describe('submitting a timed log', () => {
     await expect(
       service.submit('user-1', 'challenge-1', { moves, claimedDurationMs: 1 })
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('bounding the challenges (board shopping) and counting the started ones', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+
+  it('voids the older unplayed challenges at a start, never a reported-started one, and says so at info', async () => {
+    const { service, challenges } = build();
+    challenges.query.mockResolvedValue([[], 2]);
+    const info = jest.spyOn(Logger.prototype, 'log');
+    await service.startChallenge('user-1', 2);
+    const [sql, params] = challenges.query.mock.calls[0] as unknown as [string, string[]];
+    // Only unplayed ones are voided; the newest two (plus the new one) are kept; `played` is not in the set.
+    expect(sql).toContain("SET status = 'void'");
+    expect(sql).toContain("status IN ('open', 'expired')\n");
+    expect(sql).toContain('LIMIT 2');
+    expect(sql).not.toMatch(/SET status = 'void'[^)]*'played'\)\s+AND id/);
+    expect(params).toEqual(['user-1']);
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('voided 2'));
+  });
+
+  it('a void challenge cannot be submitted', async () => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'void' });
+    await expect(
+      service.submit('user-1', 'challenge-1', { moves: winningLog(), claimedDurationMs: 9_000 })
+    ).rejects.toThrow(/is void/);
+  });
+
+  it('a reported-started challenge stays submittable, whatever its age', async () => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue({
+      ...challengeRow(),
+      status: 'played',
+      startedAt: new Date(Date.now() - 30 * 86_400_000),
+    });
+    const moves = winningLog();
+    const result = await service.submit('user-1', 'challenge-1', {
+      moves,
+      claimedDurationMs: moves[moves.length - 1].t,
+    });
+    expect(result.accepted).toBe(true);
+  }, 60_000);
+
+  it('marks a challenge started once, idempotently, and refuses a void or foreign one', async () => {
+    const { service, challenges, savedChallenges } = build();
+    challenges.findOne.mockResolvedValue(challengeRow());
+    expect(await service.markStarted('user-1', 'challenge-1')).toEqual({ status: 'played' });
+    expect(savedChallenges[0]?.status).toBe('played');
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'played' });
+    expect(await service.markStarted('user-1', 'challenge-1')).toEqual({ status: 'played' });
+    expect(savedChallenges).toHaveLength(1);
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'void' });
+    await expect(service.markStarted('user-1', 'challenge-1')).rejects.toThrow(/void/);
+    challenges.findOne.mockResolvedValue(challengeRow());
+    await expect(service.markStarted('user-2', 'challenge-1')).rejects.toThrow(/not found/);
   });
 });
 
