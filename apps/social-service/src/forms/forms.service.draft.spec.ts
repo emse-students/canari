@@ -353,12 +353,21 @@ describe('FormsService - drafts', () => {
       expect(formRepo.save).not.toHaveBeenCalled();
     });
 
-    it('lets a global admin move a draft without membership', async () => {
+    it('refuses a global admin moving a draft: a rewrite is the organiser own (decision 8), typed', async () => {
       const { service, formRepo, associations } = makeService();
       memberOf(associations);
-      await service.update('f1', moveTo(A2), STRANGER, true);
-      expect(formRepo.save.mock.calls.at(-1)[0].associationId).toBe(A2);
-      expect(associations.mayAct).not.toHaveBeenCalled();
+      await expect(service.update('f1', moveTo(A2), STRANGER, true)).rejects.toMatchObject({
+        status: 403,
+        response: { code: 'FORM_REWRITE_OWNER_ONLY' },
+      });
+      expect(formRepo.save).not.toHaveBeenCalled();
+      // Read through the member's own flags: the platform admin tier is never offered.
+      expect(associations.mayAct).toHaveBeenCalledWith(
+        STRANGER,
+        expect.any(String),
+        AssociationPermissionFlag.MANAGE_FORMS,
+        { withoutGoverningBde: true }
+      );
     });
 
     it('asks no membership when the association does not change, or is not sent', async () => {
