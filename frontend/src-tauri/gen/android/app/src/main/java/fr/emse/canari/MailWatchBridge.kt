@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import fr.emse.canari.mail.MAIL_CHANNEL_ID
 import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_TAG
 import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
 import fr.emse.canari.mail.MAIL_SUMMARY_TAG
@@ -20,9 +21,13 @@ import fr.emse.canari.mail.MailNotice
 import fr.emse.canari.mail.MailNoticeError
 import fr.emse.canari.mail.MailSummary
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.OldMailChannel
+import fr.emse.canari.mail.SUPERSEDED_MAIL_CHANNEL_IDS
 import fr.emse.canari.mail.armMailOp
 import fr.emse.canari.mail.nativeAddress
 import fr.emse.canari.mail.mailBridgeMessageAccepted
+import fr.emse.canari.mail.mailChannelImportance
+import fr.emse.canari.mail.mailGroupSummaryPostWanted
 import fr.emse.canari.mail.mailNoticeOf
 import fr.emse.canari.mail.mailTabShownAfter
 import fr.emse.canari.mail.mailSummaryOf
@@ -54,8 +59,11 @@ object MailWatchBridge {
     /** The DOM event the page listens to. Its twin is `NATIVE_MAIL_EVENT` in `androidMailWatch.ts`. */
     const val EVENT = "canari:mail-native"
 
-    /** The new-mail channel: an ordinary sound and a shade entry, the reader's own switch. */
-    const val CHANNEL_ID = "canari_mail"
+    /**
+     * The new-mail channel: HIGH, so a new mail pops up as a chat message does (owner, 2026-11-30) -
+     * the reader turned the switch on to be told, and the channel stays theirs to lower.
+     */
+    const val CHANNEL_ID = MAIL_CHANNEL_ID
 
     /** The group the new-mail notifications are bundled under in the shade. */
     private const val GROUP = "canari_mail"
@@ -131,7 +139,7 @@ object MailWatchBridge {
             .build()
         try {
             manager.notify(MAIL_NOTIFICATION_TAG, notice.itemId, notification)
-            postGroupSummary(context, manager, notice.publicTitle)
+            if (mailGroupSummaryPostWanted(groupSummaryShown(context))) postGroupSummary(context, manager, notice.publicTitle)
             Log.i(TAG, "item ${notice.itemId} notified (silent=$silent)")
         } catch (e: SecurityException) {
             Log.e(TAG, "item ${notice.itemId} not notified: ${e.javaClass.simpleName}")
@@ -167,9 +175,17 @@ object MailWatchBridge {
         }
     }
 
+    /** Whether the group summary is in the shade already: then it is left alone, never re-posted. */
+    private fun groupSummaryShown(context: Context): Boolean {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return manager.activeNotifications.any { it.tag == MAIL_GROUP_SUMMARY_TAG && it.id == 0 }
+    }
+
     /**
      * The shade's group summary of the single notices: Android bundles a group only under one, and
      * without it four mail notices are four loose rows. Silent: the notice it bundles already alerted.
+     * Posted ONCE, while absent ([mailGroupSummaryPostWanted]): its content never changes, and a
+     * re-post at every mail moved its `when` and re-sorted the bundle (the flicker, 1.8.4-alpha.7).
      */
     private fun postGroupSummary(context: Context, manager: NotificationManagerCompat, publicTitle: String) {
         val summary = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -179,6 +195,7 @@ object MailWatchBridge {
             .setGroup(GROUP)
             .setGroupSummary(true)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setContentIntent(tapIntent(context, MAIL_INBOX_LINK, 0))
             .build()
@@ -207,19 +224,41 @@ object MailWatchBridge {
         )
     }
 
-    /** Created on the first new mail, so a phone that never turns the switch on never shows it. */
-    private fun ensureChannel(context: Context) {
+    /**
+     * Created when the watch starts ([MailWatchService]) and before a notice, so a phone that never
+     * turns the switch on never shows it. A channel's importance is fixed once created, so the HIGH
+     * channel is a NEW id: the superseded `canari_mail` is read first - an importance the reader set
+     * there is carried over ([mailChannelImportance]), with its sound, vibration, lock-screen and badge
+     * choices - then deleted. Deleting it takes down the mail notices still shown on it, once.
+     */
+    fun ensureChannel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val old = SUPERSEDED_MAIL_CHANNEL_IDS.firstNotNullOfOrNull { manager.getNotificationChannel(it) }
+        val oldChoice = old?.let {
+            OldMailChannel(
+                it.importance,
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) it.hasUserSetImportance() else null,
+            )
+        }
+        val importance = mailChannelImportance(oldChoice)
         // The language chosen in the app, not the phone's - the rule every native string follows.
         val res = appLocaleContext(context)
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            res.getString(R.string.notif_channel_mail_name),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply { description = res.getString(R.string.notif_channel_mail_desc) }
+        val channel = NotificationChannel(CHANNEL_ID, res.getString(R.string.notif_channel_mail_name), importance).apply {
+            description = res.getString(R.string.notif_channel_mail_desc)
+            if (old != null) {
+                if (old.sound == null) setSound(null, null)
+                enableVibration(old.shouldVibrate())
+                lockscreenVisibility = old.lockscreenVisibility
+                setShowBadge(old.canShowBadge())
+            }
+        }
         manager.createNotificationChannel(channel)
-        Log.d(TAG, "created channel $CHANNEL_ID")
+        for (id in SUPERSEDED_MAIL_CHANNEL_IDS) {
+            if (manager.getNotificationChannel(id) == null) continue
+            manager.deleteNotificationChannel(id)
+        }
+        Log.i(TAG, "created channel $CHANNEL_ID at importance $importance (superseded: ${old?.id}, its importance ${oldChoice?.importance}, set by the reader: ${oldChoice?.userSetImportance})") // log-safe: channel ids, importances and a boolean
     }
 
     /**

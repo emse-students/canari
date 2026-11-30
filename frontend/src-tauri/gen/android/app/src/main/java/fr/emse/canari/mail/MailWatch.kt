@@ -16,8 +16,12 @@ package fr.emse.canari.mail
  * Compiled by the JVM test project too, so nothing here may import Android (see `PushRecoveryLadder`).
  */
 
-/** The persistent notification while the service holds the foreground: the native resources' text. */
-data class MailWatchSpec(val title: String, val text: String)
+/**
+ * The persistent notification while the service holds the foreground: a TITLE ONLY, from the native
+ * resources (owner, 2026-11-30: no explanatory line). The title names the running service, which is
+ * all a foreground-service notification owes the reader.
+ */
+data class MailWatchSpec(val title: String)
 
 /** Who watches while the service holds the foreground (lot 4b). */
 enum class MailWatchMode {
@@ -237,6 +241,43 @@ const val MAIL_SUMMARY_TAG = "canari_mail_summary"
 
 /** The tag of the shade's group summary that bundles the single notices (Android draws it as a stack). */
 const val MAIL_GROUP_SUMMARY_TAG = "canari_mail_group"
+
+/**
+ * Whether the group summary must be posted with this notice: only when it is not in the shade already
+ * ([groupSummaryShown], read from the manager's active notifications). Re-posting it at every mail gave
+ * it a new `when` each time and re-sorted the bundle under the reader's eyes - the "flicker" of two
+ * mails 20 s apart (1.8.4-alpha.7, Mi 9T). Its content never changes, so there is nothing to update.
+ */
+fun mailGroupSummaryPostWanted(groupSummaryShown: Boolean): Boolean = !groupSummaryShown
+
+/** The new-mail channel (heads-up, owner 2026-11-30). `canari_mail` was created DEFAULT and cannot be raised. */
+const val MAIL_CHANNEL_ID = "canari_mail_v2"
+
+/** The channels [MAIL_CHANNEL_ID] replaces: read for the user's choice, then deleted. */
+val SUPERSEDED_MAIL_CHANNEL_IDS: List<String> = listOf("canari_mail")
+
+/** `NotificationManager.IMPORTANCE_*`, spelled here because this file may not import Android. */
+const val MAIL_IMPORTANCE_DEFAULT = 3
+const val MAIL_IMPORTANCE_HIGH = 4
+
+/**
+ * What the reader left on a superseded mail channel. [userSetImportance] is
+ * `NotificationChannel.hasUserSetImportance()` (Android 10+), `null` where the platform cannot say
+ * (Android 9).
+ */
+data class OldMailChannel(val importance: Int, val userSetImportance: Boolean?)
+
+/**
+ * The importance [MAIL_CHANNEL_ID] is created with. A new mail pops up like a chat message
+ * ([MAIL_IMPORTANCE_HIGH]) - UNLESS the reader chose otherwise on the old channel: an importance they
+ * set (lowered, silenced, blocked, or already raised) is carried over, never overridden. On Android 9,
+ * which cannot say who set it, anything but the DEFAULT the app created is read as the reader's.
+ */
+fun mailChannelImportance(old: OldMailChannel?): Int {
+    if (old == null) return MAIL_IMPORTANCE_HIGH
+    val readersChoice = old.userSetImportance ?: (old.importance != MAIL_IMPORTANCE_DEFAULT)
+    return if (readersChoice) old.importance else MAIL_IMPORTANCE_HIGH
+}
 
 /** Every tag a mail notice is posted under: what a Canari sign-out takes down (`clearAccountNotifications`). */
 val MAIL_NOTICE_TAGS: Set<String> = setOf(MAIL_NOTIFICATION_TAG, MAIL_SUMMARY_TAG, MAIL_GROUP_SUMMARY_TAG)

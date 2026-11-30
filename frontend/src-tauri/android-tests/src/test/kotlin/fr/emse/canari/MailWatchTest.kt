@@ -26,6 +26,13 @@ import fr.emse.canari.mail.mailBridgeMessageAccepted
 import fr.emse.canari.mail.mailBridgeOrigins
 import fr.emse.canari.mail.mailNoticeOf
 import fr.emse.canari.mail.mailSummaryOf
+import fr.emse.canari.mail.MAIL_CHANNEL_ID
+import fr.emse.canari.mail.MAIL_IMPORTANCE_DEFAULT
+import fr.emse.canari.mail.MAIL_IMPORTANCE_HIGH
+import fr.emse.canari.mail.OldMailChannel
+import fr.emse.canari.mail.SUPERSEDED_MAIL_CHANNEL_IDS
+import fr.emse.canari.mail.mailChannelImportance
+import fr.emse.canari.mail.mailGroupSummaryPostWanted
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,7 +44,7 @@ import org.junit.Test
  * link a new-mail notice opens is an allowlist of the app's own Mail tab.
  */
 class MailWatchTest {
-    private val spec = MailWatchSpec("Réception des mails", "Canari te prévient dès qu'un mail de l'école arrive. Masquer cette notification n'arrête pas la réception.")
+    private val spec = MailWatchSpec("Réception des mails")
 
     private val off = MailWatchMode.OFF
     private val native = MailWatchMode.NATIVE
@@ -165,6 +172,37 @@ class MailWatchTest {
         // Off screen the Mail tab the page last said is not looked at: the notice is posted.
         assertTrue(nativeNoticesPosted(appOnScreen = false, mailTabShown = true))
         assertTrue(nativeNoticesPosted(appOnScreen = false, mailTabShown = false))
+    }
+
+    @Test
+    fun `a new mail pops up on a fresh install and on an old channel the reader never touched`() {
+        assertEquals(MAIL_IMPORTANCE_HIGH, mailChannelImportance(null))
+        assertEquals(MAIL_IMPORTANCE_HIGH, mailChannelImportance(OldMailChannel(MAIL_IMPORTANCE_DEFAULT, userSetImportance = false)))
+        // Android 9 cannot say who set it: the DEFAULT the app created is not the reader's choice.
+        assertEquals(MAIL_IMPORTANCE_HIGH, mailChannelImportance(OldMailChannel(MAIL_IMPORTANCE_DEFAULT, userSetImportance = null)))
+    }
+
+    @Test
+    fun `an importance the reader set on the old mail channel is carried over, never raised`() {
+        // Lowered, blocked, or kept at DEFAULT by hand: theirs.
+        assertEquals(2, mailChannelImportance(OldMailChannel(2, userSetImportance = true)))
+        assertEquals(0, mailChannelImportance(OldMailChannel(0, userSetImportance = true)))
+        assertEquals(MAIL_IMPORTANCE_DEFAULT, mailChannelImportance(OldMailChannel(MAIL_IMPORTANCE_DEFAULT, userSetImportance = true)))
+        // Android 9: anything but the app's DEFAULT was the reader's.
+        assertEquals(2, mailChannelImportance(OldMailChannel(2, userSetImportance = null)))
+        assertEquals(0, mailChannelImportance(OldMailChannel(0, userSetImportance = null)))
+    }
+
+    @Test
+    fun `the heads-up mail channel is a new id that supersedes the DEFAULT one`() {
+        assertEquals(listOf("canari_mail"), SUPERSEDED_MAIL_CHANNEL_IDS)
+        assertFalse(MAIL_CHANNEL_ID in SUPERSEDED_MAIL_CHANNEL_IDS)
+    }
+
+    @Test
+    fun `the group summary is posted once, never re-posted at each mail`() {
+        assertTrue(mailGroupSummaryPostWanted(groupSummaryShown = false))
+        assertFalse(mailGroupSummaryPostWanted(groupSummaryShown = true))
     }
 
     @Test
