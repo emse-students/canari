@@ -94,9 +94,10 @@ the value and that both hooks are tracked with the executable bit.
 
 | Target | What it does |
 |---|---|
-| `make run-services` | `docker compose up -d` with local dev compose file |
-| `make reload-services` | Down + up (restart) |
-| `make reset-services` | Down -v + up (wipe volumes) |
+| `make run-services` | Down, `up -d --wait` (every service healthy), then `make apply-local-migrations` |
+| `make reload-services` | Down + the same up and replay |
+| `make reset-services` | Down -v + the same up and replay (wipe volumes) |
+| `make apply-local-migrations` | Replays every `apps/*/src/migrations/*.sql` over the running stack's database ([why](#the-local-database-replays-the-migration-files-2026-11-30)) |
 
 ### Testing
 
@@ -352,6 +353,40 @@ visible in the output; each is found by reading a value back.
 `CC_aarch64_linux_android=aarch64-linux-android24-clang.cmd`, then
 `cargo check --target aarch64-linux-android`. It is the only local check of `#[cfg(android)]` code -
 and it proves COMPILATION, never that a JNI `FindClass` resolves at runtime.
+
+## The local database replays the migration files (2026-11-30)
+
+The local schema is built by TypeORM `synchronize` (`TYPEORM_SYNCHRONIZE=1`, set by the compose file
+only); the migration files are DELTAS, and nothing applied them there. A table only a migration creates
+therefore never existed locally: on 2026-10-22 every salon send failed on
+`channel_message_client_tombstones` (migration 090). Now `make run-services`, `reload-services` and
+`reset-services` all come up through ONE target, `local-stack-up`: `docker compose up -d --wait` (the
+core, social and chat-delivery services carry a healthcheck on `/api/health`, answered only after
+`synchronize` built their tables), then `infrastructure/local/apply-local-migrations.sh`.
+
+- **Why not `apply_migrations`.** That loop is the guard of a database that matters (ledger, the owner's
+  hold, a backup before an approved file). A local database has no ledger, so the hold saw every file as
+  unrecorded and refused (27 held, measured 2026-11-25), correctly for production and pointlessly for a
+  database that is a `down -v` away. A ledger would also be wrong here: `synchronize` runs again at each
+  restart and drops what it does not know, so "applied" could outlive the object. So the script replays
+  EVERY file EVERY run, in one psql session, in the deploy's own order (`list_migration_files`, shared),
+  and the precondition is the deploy's own (`require_orm_schema`, with a `local` remedy). The files are
+  idempotent by rule; the replay is what proves it. The production hold is untouched and a test asserts
+  no deploy or reset script reaches this path.
+- **Measured 2026-11-30**, on PostgreSQL 18 (production's digest) with the three services booted by
+  their `boot-spec` against ONE database (the shared `auth_db`, as locally): of 272 files, 269 replay
+  cleanly, twice in a row. Three read a column a later migration dropped (046 `channels.archived`, 071
+  `isBDE`, 128 `posts.pinned`): they are listed with their reason in
+  `infrastructure/local/migrations-replayed-leniently.txt` and replayed with the stop-on-error off for
+  their own statements only. Any other failing file stops the replay and is NAMED: a defect in that file.
+  Per service in isolation (the shape of CI's `boot-nest-apps` job) social's 187 needs core's `users`,
+  so no per-service CI replay gate exists; `local-migrations.test.sh` asserts the outcome against a psql
+  stub, the lenient list and the wiring (`make test-ci-scripts`).
+- **What it cannot do.** A replay over the FINAL schema reproduces objects, not history: data seeded
+  by an early migration can be refused by a later CHECK (071's ten `spaces` rows name `FSSS`, which 187
+  narrowed), so a local database has no `spaces` rows - the dev seed (`tools/dev-seed`) writes them for
+  dev. The first full replay takes about three minutes on Windows, a re-run about one (process spawning
+  in the file loop, not psql).
 
 ## Local services (Docker Compose)
 
