@@ -66,7 +66,11 @@ export function isTabCommitAccountWiped(userId: string): boolean {
   return wipedAccounts.has(userId);
 }
 
-/** The account is signed in here again (a revoked device's account still exists): its store may open. */
+/**
+ * The account is SIGNED IN in this document again (a revoked device's account still exists): its
+ * store may open. Called by `saveUserLocally` on a sign-in, never because the document still names
+ * the account - that is what a stale tab does after another tab's wipe.
+ */
 export function readmitTabCommitAccount(userId: string): void {
   wipedAccounts.delete(userId);
 }

@@ -943,11 +943,11 @@ because `indexedDB.open` creates a database it does not find:
 
 | Store | On another document's delete | What lets it open again |
 | --- | --- | --- |
-| MLS (`CanariDBMls_<user>`) | ends | `closeMlsDb()` (this document's wipe or sign-out) forgets it |
+| MLS (`CanariDBMls_<user>`) | ends | `closeMlsDb()` (this document's own wipe: `accountLocalWipe`, `deviceReset`), or a reload |
 | outbox blobs | ends | the next storage layer of the account builds a new store |
 | publish queue | ends | the next `startPublishQueue` builds a new store |
-| form draft copies | ends | `eraseFormDraftCopies` drops the cached store; the next sign-in builds one |
-| tab-commit requests | ends, and the account counts as wiped here | `readmitTabCommitAccount` (signed in again) |
+| form draft copies | ends, and the module forgets the store | the next lookup builds a fresh store, gated by the signed-in guard |
+| tab-commit requests | ends, and the account counts as wiped here | a SIGN-IN in this document (`saveUserLocally`, its account changing) - never the account merely still being named, which is what a stale tab does |
 | app log | ends, and this document stops writing (as `discardAppLog`) | a reload |
 | web message store | keeps its connection until it closes (unchanged; reopening would re-create it) | - |
 

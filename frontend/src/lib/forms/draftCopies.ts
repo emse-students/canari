@@ -103,11 +103,13 @@ export class FormDraftCopyStore {
       },
       // A `deleteDatabase` (sign-out, the account wipe) asks every connection to go: this one
       // does, so the delete completes instead of blocking on it - and ENDS, so a caller holding
-      // this store never re-creates the erased database. The erase drops the module's cached store
-      // (`eraseFormDraftCopies`), so the account's next sign-in builds a fresh one.
+      // this store never re-creates the erased database. The module forgets this store too, so a
+      // sign-in in THIS document after another tab's erase builds a fresh one, whose open the
+      // signed-in guard still gates.
       onVersionChange: (event) => {
         if (event.newVersion !== null) return 'close';
         appendLog('[FORM-DRAFT-COPY] store closed: the database is being deleted');
+        if (cached === this) cached = null;
         return 'end';
       },
     });

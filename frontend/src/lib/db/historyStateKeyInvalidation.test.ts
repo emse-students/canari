@@ -61,14 +61,20 @@ describe.each([
     // statement in `sqliteBatch.ts`, so matching only literal SQL would miss the busiest site.
     writes:
       /(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|DELETE\s+FROM|UPDATE|DROP\s+TABLE)\s+messages\b|messageInsertSql\(/,
+    // Its `deleteConversation` delegates the row delete (`deleteMessagesForConversation`).
+    known: ['clear', 'saveMessages', 'deleteMessagesForConversation'],
   },
   {
     file: 'indexeddb.ts',
     // A readwrite transaction naming the message store. A `readonly` one cannot change anything.
     // Begun through `IdbConnection.begin(db, ...)`, which classifies a closed connection.
-    writes: /begin\(db,\s*(?:\[[^\]]*'messages'[^\]]*\]|'messages')\s*,\s*'readwrite'\)/,
+    // `\s*` everywhere a formatter may break the call across lines: `clear` and
+    // `deleteConversation` name their stores on lines of their own.
+    writes: /begin\(\s*db,\s*(?:\[[^\]]*'messages'[^\]]*\]|'messages')\s*,\s*'readwrite'\s*\)/,
+    // Write sites the regex MUST see - the two a single-line pattern went blind to included.
+    known: ['deleteConversation', 'clear', 'saveMessages'],
   },
-])('$file', ({ file, writes }) => {
+])('$file', ({ file, writes, known }) => {
   it('invalidates the cached state key in every method that writes messages', () => {
     const offenders: string[] = [];
     for (const [name, body] of methodsOf(file)) {
@@ -91,5 +97,8 @@ describe.each([
     // Five, today: the batch insert, the two per-conversation deletes, the import, and the two
     // whole-store sweeps - minus whichever of them delegates rather than writing itself.
     expect(writers.length).toBeGreaterThanOrEqual(5);
+    // And by NAME: a count can stay at five while the sites it counts change underneath it.
+    const seen = new Set(writers.map(([name]) => name));
+    for (const name of known) expect(seen, `${file}: ${name} is a write site`).toContain(name);
   });
 });
