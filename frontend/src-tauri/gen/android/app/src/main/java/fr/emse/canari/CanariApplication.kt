@@ -1,5 +1,6 @@
 package fr.emse.canari
 
+import android.app.ActivityManager
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,7 +16,9 @@ import app.tauri.gallery.ConversationShortcuts
 import app.tauri.gallery.ShortcutIcons
 import fr.emse.canari.call.IncomingRing
 import fr.emse.canari.push.KeystoreHealth
+import fr.emse.canari.push.ProcessExitLine
 import java.io.File
+import java.time.ZoneId
 
 /**
  * Custom Application loaded BEFORE any Android component (including the FCM services).
@@ -73,6 +76,7 @@ class CanariApplication : Application() {
         checkKeystoreHealth(adoptionFailed = processPendingPushSecret())
         recordInstallerPackage()
         logWebViewVersion()
+        reportPreviousProcessExit()
         // Before any push can be handled by this process: the key that seals the native caches,
         // created here and nowhere else ([NativeCacheKey]).
         try {
@@ -174,6 +178,32 @@ class CanariApplication : Application() {
         }
     }
 
+    /**
+     * Says how the PREVIOUS process of this app ended, once, in the push service's own log - the file
+     * the page takes into the in-app log - so a death `[APPLOG]` can only call "killed or crashed"
+     * names its cause (`ActivityManager.getHistoricalProcessExitReasons`, Android 11+). The line and
+     * its level are [ProcessExitLine]'s. Only the main process counts (a secondary process dying is
+     * another story), and a death is reported once: the instant of the last one reported is durable
+     * state, written after the line. Nothing on an older Android, and never fatal.
+     */
+    internal fun reportPreviousProcessExit() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        try {
+            val manager = getSystemService(ActivityManager::class.java) ?: return
+            val newest = manager.getHistoricalProcessExitReasons(packageName, 0, EXIT_HISTORY_READ)
+                .filter { it.processName == packageName }
+                .maxByOrNull { it.timestamp } ?: return
+            val exit = ProcessExitLine.Exit(newest.reason, newest.importance, newest.status, newest.timestamp)
+            val prefs = getSharedPreferences(PROCESS_EXIT_PREFS, Context.MODE_PRIVATE)
+            if (!ProcessExitLine.isNew(exit, prefs.getLong(LAST_EXIT_REPORTED_MS, 0L))) return
+            val line = ProcessExitLine.format(exit, ZoneId.systemDefault())
+            if (ProcessExitLine.level(exit) == 'W') FcmLog.w(TAG, line) else FcmLog.iRecorded(TAG, line)
+            prefs.edit().putLong(LAST_EXIT_REPORTED_MS, exit.atMs).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "reportPreviousProcessExit: exception: ${e.javaClass.simpleName}")
+        }
+    }
+
     private fun createNotificationChannels() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         ensureChannels(this, manager)
@@ -264,6 +294,13 @@ class CanariApplication : Application() {
 
     companion object {
         private const val TAG = "CanariApp"
+
+        /** The instant of the last process death reported, so the same one is never said twice. */
+        private const val PROCESS_EXIT_PREFS = "canari_process_exit"
+        private const val LAST_EXIT_REPORTED_MS = "last_reported_ms"
+
+        /** How many of the system's kept deaths are read: enough to find the main process's. */
+        private const val EXIT_HISTORY_READ = 5
 
         /** One-time steps this install has done, each a durable flag - see `initStorageBackedState`. */
         private const val MIGRATIONS_PREFS = "canari_one_time_steps"
