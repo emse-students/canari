@@ -10,7 +10,10 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 
 const client = vi.hoisted(() => ({
   userId: 'u1',
-  store: { eligibility: 'eligible' },
+  store: {
+    eligibility: 'eligible',
+    sessionState: { kind: 'ready', remembered: true } as { kind: string; remembered?: boolean },
+  },
 }));
 vi.mock('$lib/mail/mailClient.svelte', () => ({
   mailTabVisible: () => true,
@@ -53,6 +56,7 @@ const box = (root: HTMLElement) =>
 
 beforeEach(() => {
   runtime.android = false;
+  client.store.sessionState = { kind: 'ready', remembered: true };
   localStorage.clear();
   forgetMailNotificationsSwitch('u1');
 });
@@ -111,5 +115,28 @@ describe('MailNotificationsSetting', () => {
     expect(root.querySelector('[data-mail-notifications-hide]')?.textContent).toContain(
       m.mail_notif_setting_hide_android()
     );
+  });
+
+  it('on Android with the password not remembered, says alerts come only while Canari is open', async () => {
+    // 1.8.4-alpha.6: only the native watcher watches off screen, and it needs the sealed copy.
+    runtime.android = true;
+    client.store.sessionState = { kind: 'ready', remembered: false };
+    localStorage.setItem(ACCOUNT_KEY.mailNotifications('u1'), '1');
+    const root = render();
+    await settle();
+    const text = root.querySelector('[data-mail-notifications]')!.textContent ?? '';
+    expect(text).toContain(m.mail_notif_setting_hint_android_not_remembered());
+    expect(text).not.toContain(m.mail_notif_setting_hint_android());
+    // No persistent notification is held then: nothing to say about hiding it.
+    expect(root.querySelector('[data-mail-notifications-hide]')).toBeNull();
+  });
+
+  it('on Android with the password remembered, keeps the background hint', async () => {
+    runtime.android = true;
+    const root = render();
+    await settle();
+    const text = root.querySelector('[data-mail-notifications]')!.textContent ?? '';
+    expect(text).toContain(m.mail_notif_setting_hint_android());
+    expect(text).not.toContain(m.mail_notif_setting_hint_android_not_remembered());
   });
 });

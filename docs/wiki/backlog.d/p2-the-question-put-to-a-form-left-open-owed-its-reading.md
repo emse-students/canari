@@ -24,3 +24,5 @@ Fixer une date; each answer takes the card AND the bell row away; a second sweep
 followed by 21 silent days asks once more. A fail is a second row, a push, or a row surviving its answer.
 **On production, after the stable:** the first sweep should claim the 7 forms measured on 2026-11-21
 (20 rows, 12 people, to be re-measured the day before).
+
+**Second web sitting, dev `1.8.4-alpha.6` (2026-11-30): "Fixer une date" PASSES.** On an association form's card (read by a platform-admin account) "Fixer une date" offered a date field (default 21 dec. 23:59) and "Fixer la date": the card went, "Date de cloture enregistree" showed, and the form's closing date was stored. **Still left:** Fermer, the second sweep, the re-ask after a new answer and 21 silent days (these need a form backdated on the dev database and the 09:30 sweep, not taken here), a holder of `MANAGE_FORMS` who is not an administrator, and the production claim.
