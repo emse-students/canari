@@ -94,7 +94,13 @@ elif ! docker info >/dev/null 2>&1; then
 else
   CONTAINER="canari-local-migrations-test-$$"
   docker run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=t "$IMAGE" >/dev/null
-  psql_in() { docker exec -i "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"; }
+  # OVER TCP, NEVER THE SOCKET: the image's entrypoint first runs a TEMPORARY server for its init,
+  # listening on the unix socket only, then stops it and starts the real one. A `SELECT 1` on the
+  # socket answered by the temporary server read as "ready", and the next statement met no server
+  # at all (CI, 2026-11-30: `connection to server on socket ... failed`). Only the real server
+  # listens on 127.0.0.1, so an answer there proves it is the one up.
+  pg_exec="docker exec -i -e PGPASSWORD=t $CONTAINER psql -h 127.0.0.1 -X -v ON_ERROR_STOP=1 -U postgres -d postgres"
+  psql_in() { $pg_exec -q "$@"; }
   ready=0
   for _ in $(seq 1 60); do
     if psql_in -c 'SELECT 1' >/dev/null 2>&1; then
@@ -113,7 +119,7 @@ else
     if grep -q "^skip $M/042_the_cut_communities.sql" "$LIST"; then ok "the real 042 is classified skip by the generated list"; else fail "the real 042 is not skipped: $(grep 042 "$LIST")"; fi
     psql_in -c "CREATE TABLE channel_messages (id int); INSERT INTO channel_messages VALUES (5);" >/dev/null
     psql_in -c "CREATE TABLE dm_group_members (id int); CREATE TABLE seeded (k int, v int); INSERT INTO seeded VALUES (1, 11), (2, 22); INSERT INTO dm_group_members VALUES (7);" >/dev/null
-    real="docker exec -i $CONTAINER psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres"
+    real="$pg_exec"
     out="$(cd "$TMP" && LOCAL_PSQL="$real" bash infrastructure/local/apply-local-migrations.sh 2>&1)"
     rc=$?
     if [ "$rc" -eq 0 ]; then ok "the replay runs on PostgreSQL"; else fail "the replay failed on PostgreSQL ($rc): $out"; fi
