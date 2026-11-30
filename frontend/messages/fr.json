@@ -7496,7 +7496,7 @@
   "mail_notif_summary_title": "{count} nouveaux mails",
   "mail_notif_summary_body": "Dans ta boîte de réception",
   "mail_watch_ongoing_title": "Réception des mails",
-  "mail_watch_ongoing_text": "Canari attend tes nouveaux mails de l'école.",
+  "mail_watch_ongoing_text": "Canari te prévient dès qu'un mail de l'école arrive. Masquer cette notification n'arrête pas la réception.",
   "mail_notif_setting_label": "Notifications de nouveaux mails",
   "mail_notif_setting_hint_android": "Garde une connexion ouverte avec la messagerie de l'école : une notification reste affichée et la batterie s'use un peu plus.",
   "mail_notif_setting_hint_ios": "Ton iPhone vérifie les nouveaux mails quand il le permet, sans délai garanti.",
