@@ -682,7 +682,7 @@
       {:else if isLydiaPaymentsNotif || isLydiaRefundNotif || isAdminQueueNotif}
         <!-- The whole sentence is the first span above; nothing follows it. -->
       {:else if isLiveModerationNotif}
-        {#if liveModerationReason}&#8212; {liveModerationReason}{/if}
+        {#if liveModerationReason}- {liveModerationReason}{/if}
       {:else if isEventNotif}
         <!-- Built HERE, in the reader's own locale, from a type and a title - never printed back
              from a sentence the server composed. That is the whole repair. -->
@@ -703,7 +703,7 @@
                     : notif.type === 'event_coorganiser_accepted'
                       ? m.notif_event_coorganiser_accepted_text()
                       : m.notif_event_deleted_text()}
-        <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;&#8212; <EmojiText
+        <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;- <EmojiText
             text={eventReason}
           />{/if}
       {:else if isProfileNotif}

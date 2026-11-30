@@ -8,25 +8,25 @@ NestJS microservice for authentication, user management, and Lydia payments. Run
 
 Handles the full OIDC login flow via Authentik:
 
-- **Code exchange**: `POST /api/auth/oidc/callback` — exchanges Authentik authorization code for JWT access token + HttpOnly refresh cookie. Upserts the local user and opens a session row on first login.
-- **Refresh rotation**: `POST /api/auth/refresh` — rotates the session's `jti`, issues a new access token, and revokes the session on a replayed token.
-- **Logout**: `POST /api/auth/logout` — deletes the session row, then clears the refresh cookie.
+- **Code exchange**: `POST /api/auth/oidc/callback` - exchanges Authentik authorization code for JWT access token + HttpOnly refresh cookie. Upserts the local user and opens a session row on first login.
+- **Refresh rotation**: `POST /api/auth/refresh` - rotates the session's `jti`, issues a new access token, and revokes the session on a replayed token.
+- **Logout**: `POST /api/auth/logout` - deletes the session row, then clears the refresh cookie.
 - **Session management**: `GET /api/auth/sessions`, `DELETE /api/auth/sessions` (all but the current one), `DELETE /api/auth/sessions/:id`.
-- **Account restore (Android)**: `POST /api/auth/restore/{registration,assertion}[/options]` — a WebAuthn restore key bound to the session that registered it; a verified restore moves that session to the new phone ([account-restore](../../docs/wiki/account-restore.md)).
-- **Nginx verification**: `GET /api/auth/verify` — validates the JWT Bearer token for Nginx `auth_request`. Injects `X-User-Id`, `X-Logged-In`, `X-Global-Admin` headers on success.
+- **Account restore (Android)**: `POST /api/auth/restore/{registration,assertion}[/options]` - a WebAuthn restore key bound to the session that registered it; a verified restore moves that session to the new phone ([account-restore](../../docs/wiki/account-restore.md)).
+- **Nginx verification**: `GET /api/auth/verify` - validates the JWT Bearer token for Nginx `auth_request`. Injects `X-User-Id`, `X-Logged-In`, `X-Global-Admin` headers on success.
 
 **Token model**:
 
 | Token | Location | TTL | Rotation |
 |---|---|---|---|
-| Access token | In-memory only (never localStorage) | 1 hour | — (stateless) |
+| Access token | In-memory only (never localStorage) | 1 hour | - (stateless) |
 | Refresh token | HttpOnly cookie, backed by an `auth_sessions` row | 7 days idle | Rotated on each use |
-| WebSocket auth | Cookie `canari_ws_token` | 1 hour | — |
+| WebSocket auth | Cookie `canari_ws_token` | 1 hour | - |
 
 All tokens use JWT HS256 signed with a shared `JWT_SECRET`.
 
 The refresh cookie carries `sid` (the session row) and `jti` (the only token that row accepts), so
-a valid signature is no longer sufficient — the token must also name a live session and be the one
+a valid signature is no longer sufficient - the token must also name a live session and be the one
 it expects. That is what lets `logout` actually revoke, lets a user sign one device out from
 another, and turns a replayed refresh token into a destroyed session rather than a log line. The
 access token deliberately stays stateless: making it a row would put a database round trip in front
@@ -42,14 +42,14 @@ User profiles, search, and directory:
 
 - **Profile**: public profile with `displayName`, `promo`, `formation`, `bio`, avatar. `GET /api/users/:id` (use `me` for caller).
 - **Edit profile**: `PATCH /api/users/me`.
-- **Account deletion**: `DELETE /api/users/me` — deactivates the account at once and queues a guaranteed, retried erasure in every service ([account-erasure](../../docs/wiki/account-erasure.md)).
+- **Account deletion**: `DELETE /api/users/me` - deactivates the account at once and queues a guaranteed, retried erasure in every service ([account-erasure](../../docs/wiki/account-erasure.md)).
 - **Avatar**: fetched from an external service, proxied through `GET /api/users/:id/avatar`.
 - **Private notepad**: Markdown notes per user (`GET/PUT /api/users/me/notes`).
-- **Search**: `GET /api/users/search?q=...` — autocomplete, accent- and case-insensitive, typo-tolerant via `pg_trgm` trigram similarity. Excludes accounts a block stands between, in either direction.
+- **Search**: `GET /api/users/search?q=...` - autocomplete, accent- and case-insensitive, typo-tolerant via `pg_trgm` trigram similarity. Excludes accounts a block stands between, in either direction.
 - **Blocking**: `GET/POST /api/users/me/blocks`, `DELETE /api/users/me/blocks/:blockedId`, and `GET /api/users/:otherUserId/block-status`. A block closes the 1-to-1, group-add and salon-invitation paths between two people and leaves everything already shared untouched; it is enforced at the mutations in chat-delivery and social-service, never by the search exclusion alone. Nothing about a block reaches a moderator. See [moderation-and-blocking](../../docs/wiki/moderation-and-blocking.md).
-- **Directory**: `GET /api/users/directory` — paginated, filterable by promo, formation, association. Reuses the same fuzzy name search as the autocomplete endpoint.
-- **Admin list**: `GET /api/users/admin/list` — all users with their admin status.
-- **Admin toggle**: `PATCH /api/users/:id/admin` — set or clear the global admin flag (cannot self-revoke).
+- **Directory**: `GET /api/users/directory` - paginated, filterable by promo, formation, association. Reuses the same fuzzy name search as the autocomplete endpoint.
+- **Admin list**: `GET /api/users/admin/list` - all users with their admin status.
+- **Admin toggle**: `PATCH /api/users/:id/admin` - set or clear the global admin flag (cannot self-revoke).
 
 Both `unaccent` and `pg_trgm` PostgreSQL extensions are enabled on boot.
 
@@ -57,9 +57,9 @@ Both `unaccent` and `pg_trgm` PostgreSQL extensions are enabled on boot.
 
 Global platform configuration:
 
-- **Get config**: `GET /api/users/admin/platform` — maintenance mode, minimum client version.
-- **Update config**: `PATCH /api/users/admin/platform` — set maintenance message, toggle maintenance, bump minimum version.
-- **Version endpoint**: `GET /api/version` — public, returns the latest app version and platform gates (used by clients for forced-update checks).
+- **Get config**: `GET /api/users/admin/platform` - maintenance mode, minimum client version.
+- **Update config**: `PATCH /api/users/admin/platform` - set maintenance message, toggle maintenance, bump minimum version.
+- **Version endpoint**: `GET /api/version` - public, returns the latest app version and platform gates (used by clients for forced-update checks).
 
 ### Payments (Lydia)
 
@@ -74,7 +74,7 @@ Online payments run on Lydia ("Paiement Canari"); Stripe left on 2026-10-07 ([ar
 
 ### Health
 
-- `GET /` — basic health check (returns "Hello World!").
+- `GET /` - basic health check (returns "Hello World!").
 
 ## Database
 
@@ -120,7 +120,7 @@ Requires a running PostgreSQL instance, Authentik OIDC provider, and Lydia (opti
 
 ## See also
 
-- [Wiki: core-service](../../docs/wiki/services/core-service.md) — Full API table, auth model, name search algorithm
-- [Wiki: Authentik (OIDC)](../../docs/wiki/infrastructure/authentik.md) — Identity provider setup
-- [Wiki: Architecture](../../docs/wiki/architecture.md) — Service topology and Nginx routing
-- [Wiki: Payments module](../../docs/wiki/frontend/modules/payments.md) — Frontend payment flow
+- [Wiki: core-service](../../docs/wiki/services/core-service.md) - Full API table, auth model, name search algorithm
+- [Wiki: Authentik (OIDC)](../../docs/wiki/infrastructure/authentik.md) - Identity provider setup
+- [Wiki: Architecture](../../docs/wiki/architecture.md) - Service topology and Nginx routing
+- [Wiki: Payments module](../../docs/wiki/frontend/modules/payments.md) - Frontend payment flow

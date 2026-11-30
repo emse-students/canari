@@ -3439,7 +3439,7 @@ class NotificationService: UNNotificationServiceExtension {
     // WP-SEC-1: the device key is no longer in the JSON; source it from the Keychain.
     // Ordering constraint: the account name needs userId + deviceId from the JSON, so
     // parse the JSON first, then hit the Keychain. An empty key means the Keychain is
-    // unavailable — the push falls back to the generic text (acceptable one-push cost).
+    // unavailable - the push falls back to the generic text (acceptable one-push cost).
     let deviceKeyB64 = Self.retrieveDeviceKey(userId: userId, deviceId: deviceId) ?? ""
     let locale = json["locale"] as? String ?? ""
     return PushContext(

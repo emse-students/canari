@@ -535,7 +535,7 @@ static CanariPushContext *_Nullable CanariLoadPushContext(void) {
   // WP-SEC-1: the device key is no longer in the JSON; source it from the Keychain.
   // Ordering constraint: the account name needs userId + deviceId from the JSON, so
   // parse the JSON first, then hit the Keychain. An empty key means the Keychain is
-  // unavailable — the push falls back to the generic text, but that is the acceptable
+  // unavailable - the push falls back to the generic text, but that is the acceptable
   // one-push cost (see B5 migration).
   NSString *deviceKeyB64 = CanariRetrieveDeviceKey(userId, deviceId) ?: @"";
   CanariPushContext *ctx = [[CanariPushContext alloc] init];

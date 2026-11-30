@@ -1033,7 +1033,7 @@ export interface HistoryBatchResponse {
   heads: Record<string, string>;
 }
 
-/** Redis stream MAXLEN (~1000) — upper bound for a full catch-up page. */
+/** Redis stream MAXLEN (~1000) - upper bound for a full catch-up page. */
 const HISTORY_FULL_PAGE_LIMIT = 1000;
 
 /** What dates a caller's arrival in one group: its row, and the caller's earliest device row there. */
@@ -7949,7 +7949,7 @@ export class MessagingService {
   }
 
   /**
-   * Reads one page from `history:{groupId}` (no auth — caller must gate access).
+   * Reads one page from `history:{groupId}` (no auth - caller must gate access).
    *
    * `after` is an exclusive Redis stream ID (`(${after}` in XRANGE); `until` is an INCLUSIVE upper
    * bound, so a caller that passes back the `head` it was given walks exactly the rows that existed

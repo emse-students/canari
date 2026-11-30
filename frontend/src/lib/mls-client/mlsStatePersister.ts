@@ -44,7 +44,7 @@ export interface MlsStatePersister {
   markStructural(): void;
   /** Flushes encrypted checkpoint immediately if dirty. */
   flush(): Promise<void>;
-  /** Alias for {@link flush} — encrypted checkpoint for backgrounding / logout. */
+  /** Alias for {@link flush} - encrypted checkpoint for backgrounding / logout. */
   flushEncrypted(): Promise<void>;
   /** Called when bulk message ingest starts - defers disk writes until ingest ends. */
   onBulkIngestStart(): void;

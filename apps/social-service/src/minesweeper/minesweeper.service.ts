@@ -49,7 +49,7 @@ const RECENT_WINS_LIMIT = 10;
  * Picks the scored duration: prefer the client timer when it sits in
  * `[server - credit, server + skew]`, otherwise fall back to server elapsed.
  *
- * The server cannot know true request emit time — only arrival — so limited
+ * The server cannot know true request emit time - only arrival - so limited
  * trust in `claimedDurationMs` is the practical way to strip network lag.
  */
 function resolveScoredDurationMs(

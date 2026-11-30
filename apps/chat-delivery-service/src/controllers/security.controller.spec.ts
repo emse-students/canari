@@ -356,7 +356,7 @@ describe('SecurityController - checkPinVerifier', () => {
   });
 
   /**
-   * Test 3 — PIN correct (match)
+   * Test 3 - PIN correct (match)
    *
    * When the submitted verifier matches the stored one, the endpoint returns
    * { status: 'ok' }.
@@ -375,7 +375,7 @@ describe('SecurityController - checkPinVerifier', () => {
   });
 
   /**
-   * Test 4 — PIN incorrect (mismatch)
+   * Test 4 - PIN incorrect (mismatch)
    *
    * When the submitted verifier differs from the stored one, the endpoint returns
    * { status: 'mismatch' }.

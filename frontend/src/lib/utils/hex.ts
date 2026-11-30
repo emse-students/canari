@@ -80,7 +80,7 @@ const IDB_STORE = 'state';
 export const MLS_STATE_ENCRYPTED_KEY = 'mls_autosave';
 /** IndexedDB key for the monotonic write version guarding against stale overwrites. */
 export const MLS_STATE_VERSION_KEY = 'mls_autosave_ver';
-/** @deprecated Legacy plain autosave key — purged on load; never written anymore. */
+/** @deprecated Legacy plain autosave key - purged on load; never written anymore. */
 const MLS_STATE_PLAIN_KEY_LEGACY = 'mls_autosave_plain';
 
 // Monotonic snapshot versioning (write-if-newer). The live MLS client is epoch-monotonic, so a

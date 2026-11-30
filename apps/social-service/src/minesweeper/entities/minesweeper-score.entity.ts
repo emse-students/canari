@@ -3,7 +3,7 @@ import { MinesweeperChallenge } from './minesweeper-challenge.entity';
 
 /**
  * Verified personal-best (or attempt) time. `durationMs` is always measured on
- * the server (`submittedAt - startedAt`) — never taken from the client claim.
+ * the server (`submittedAt - startedAt`) - never taken from the client claim.
  */
 @Entity('minesweeper_scores')
 export class MinesweeperScore {

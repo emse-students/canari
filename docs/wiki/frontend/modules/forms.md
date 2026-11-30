@@ -109,10 +109,10 @@ expects the 409 and the row still there.
 
 The single form submission page handles the three payment flows. Key state:
 
-- `form` — form definition loaded on mount
-- `answers` — user-provided field values
-- `paymentStep` — `'form' | 'payment' | 'confirmation'`
-- `memberPricing` — a BOOLEAN returned by the API, never derived here. The fill page has no idea
+- `form` - form definition loaded on mount
+- `answers` - user-provided field values
+- `paymentStep` - `'form' | 'payment' | 'confirmation'`
+- `memberPricing` - a BOOLEAN returned by the API, never derived here. The fill page has no idea
   which tag or tier decides it, which is why swapping that rule server-side needed no change here.
 
 ### The submit response names no outcome, because a service with no locale cannot (2026-09-23)
@@ -995,13 +995,13 @@ axis; migration `051_form_price_matrix.sql` drops them, because a cotisation tie
 dimension a price grid may be divided on, alongside promo, formation and an answer. Production held
 one form, with `memberPriceEnabled` false and `basePriceMember` null, so nothing needed migrating.
 
-The predecessors — `pricingTagName`, `grantedTagName`, `tagExpiresAt` — stored a literal tag string
+The predecessors - `pricingTagName`, `grantedTagName`, `tagExpiresAt` - stored a literal tag string
 typed into the admin screen, and were dropped. Three things were wrong with a literal, all silent:
 
 1. **It went stale.** A dated cotisation's tag carries the academic year. A form configured in June
    stored `cotisant:bde-2025-2026`; submitted in October it granted a tag for a year that was over.
    `provisionCotisationProduct` resyncs the association's products on every slug or mode change;
-   nothing resynced a form, and nothing could — the form did not record which tier it meant.
+   nothing resynced a form, and nothing could - the form did not record which tier it meant.
 2. **It could not name a tier.** A multi-tier association got the base tag or a hand-typed guess,
    which is the "cotisant nobody can see" that `grantCotisant` refuses to mint.
 3. **It bypassed the XOR.** Granting a raw tag through `grantOrRenew` skipped
@@ -2414,7 +2414,7 @@ status away from them disagreeing about the same row.
 would look saved and then do nothing:
 
 - a grant with no beneficiary association, or a price grid divided on a cotisation tier without one;
-- a grant on a form that does not require payment — a zero-total submission is stored `free` and
+- a grant on a form that does not require payment - a zero-total submission is stored `free` and
   never reaches `markPaid`, so the grant could not fire;
 - either of those on an association with no cotisation;
 - a `variantKey` the association does not sell;
