@@ -145,19 +145,34 @@ export async function writePostActivityRow(
   });
 }
 
-/** Marks rows read under the reader's lock (`POST_ACTIVITY_LOCK_SQL`), so a claim never races it. */
+/**
+ * Marks rows read under the reader's lock (`POST_ACTIVITY_LOCK_SQL`), so a claim never races it:
+ * every unread row (`scope` null), the rows about one post (`{ postId }`), or exactly the named rows
+ * (`{ ids }` - the reader's own only: the recipient is in the statement, so another account's id
+ * matches nothing). The last is the one every "its page was seen" event ends in.
+ */
 export async function markReadUnderLock(
   manager: Pick<EntityManager, 'transaction'>,
   recipientId: string,
-  postId: string | null
+  scope: string | { ids: string[] } | null
 ): Promise<void> {
   await manager.transaction(async (tx) => {
     await tx.query(POST_ACTIVITY_LOCK_SQL, [recipientId]);
-    await tx.query(
-      postId === null
-        ? `UPDATE post_notifications SET read = true WHERE "recipientId" = $1 AND NOT read`
-        : `UPDATE post_notifications SET read = true WHERE "recipientId" = $1 AND "postId" = $2 AND NOT read`,
-      postId === null ? [recipientId] : [recipientId, postId]
-    );
+    if (scope === null) {
+      await tx.query(
+        `UPDATE post_notifications SET read = true WHERE "recipientId" = $1 AND NOT read`,
+        [recipientId]
+      );
+    } else if (typeof scope === 'string') {
+      await tx.query(
+        `UPDATE post_notifications SET read = true WHERE "recipientId" = $1 AND "postId" = $2 AND NOT read`,
+        [recipientId, scope]
+      );
+    } else {
+      await tx.query(
+        `UPDATE post_notifications SET read = true WHERE "recipientId" = $1 AND id = ANY($2::uuid[]) AND NOT read`,
+        [recipientId, scope.ids]
+      );
+    }
   });
 }

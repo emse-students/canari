@@ -152,6 +152,7 @@
 - [Retention settings](retention-settings.md) - every retention duration in the code, the four an admin sets (stamped at creation, so a lowered one applies to new content only), and how the privacy policy renders the values in force
 - [Live replays](live-replays.md) - a finished live kept three days as a CanaReel: the measured cost, the live's own segments served as a replay post, the owner's eight decisions of 2026-11-09, the 20 GB cap, WP-R1..WP-R6 (WP-R1 built)
 - [Engagement](engagement.md) - the owner's decisions of 2026-11-07: who a live and a post notify, follow suggestions (the query, measured), the per-account bell, the daily push cap, what each surface reveals, WP-1..WP-10
+- [When a notice is seen](notice-seen.md) - a notice is seen when its target page is: its bell row is read and its banner leaves the Android shade / iOS Notification Center, one mechanism for every kind, with the table of how each kind is seen
 - [Birthdays](birthdays.md) - day and month on the profile, who sees the date, the ring on the day for everyone, the followers' morning notice: the data, the rules, the proofs
 
 ### Compliance (GDPR)

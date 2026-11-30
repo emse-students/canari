@@ -8,6 +8,7 @@ import { join } from 'path';
  */
 const EXEMPT: Record<string, string> = {
   markAllRead: 'reads the reader own bell: adds nothing for anybody',
+  markRowsRead: 'reads the reader own bell: adds nothing for anybody',
   markPostRead: 'reads the reader own bell: adds nothing for anybody',
   updatePost: 'corrects what the reader already published, behind the publisher check',
   withdrawPost: 'takes back the reader own post',

@@ -238,6 +238,17 @@ export class PollInputDto {
  * The publish queue's withdrawal of a post it queued (`POST /posts/:id/withdraw`): the media it
  * uploaded for it, which social-service deletes unless a live row cites them.
  */
+/**
+ * The bell rows a page seen takes off the unread count (`POST /posts/notifications/read`). The cap is
+ * the bell's own page (`BELL_PAGE_MAX`, 50), so a request names no more rows than a reader is ever shown.
+ */
+export class MarkNotificationsReadDto {
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('all', { each: true })
+  ids!: string[];
+}
+
 export class WithdrawPostDto {
   @IsOptional()
   @IsArray()
