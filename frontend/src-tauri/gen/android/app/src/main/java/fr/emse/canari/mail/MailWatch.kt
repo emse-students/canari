@@ -148,13 +148,44 @@ fun decideHandToNative(mode: MailWatchMode, armed: Boolean, appOnScreen: Boolean
 
 /**
  * Whether a return on screen RESUMES the native watch (`MainActivity.onResume`): nothing held, a copy
- * sealed, and the page not holding the watch for its own on-screen run. The durable state decides,
- * never a page round trip: a hand-over refused off screen, a native run that ended by itself (a crash,
- * an inactive account) with the copy still sealed, or a relaunch whose page cannot arm yet (the device
- * key locked) are all watched again from here. A copy that should not be sealed is the page's to forget.
+ * sealed and not [suspended], and the page not holding the watch for its own on-screen run. The
+ * durable state decides, never a page round trip: a hand-over refused off screen, or a relaunch whose
+ * page cannot arm yet (the device key locked), is watched again from here. A copy that should not be
+ * sealed is the page's to forget.
+ *
+ * [suspended]: a native run on THIS copy ended in a way the copy itself cannot change
+ * ([nativeEndSuspendsCopy]: the account inactive, a crash). Resuming it at every return on screen
+ * would flash the persistent notification, sign in to Partage and leave again - each time. It stays
+ * suspended until the page arms again (a new document, or its facts moving), which clears the mark.
  */
-fun resumeOnScreen(mode: MailWatchMode, armed: Boolean, pageHolds: Boolean): Boolean =
-    mode == MailWatchMode.OFF && armed && !pageHolds
+fun resumeOnScreen(mode: MailWatchMode, armed: Boolean, pageHolds: Boolean, suspended: Boolean): Boolean =
+    mode == MailWatchMode.OFF && armed && !pageHolds && !suspended
+
+/** The word a native run that threw ends with (`NativeMailWatcher`): not a [NativeRunEnd]. */
+const val NATIVE_END_CRASHED = "crashed"
+
+/**
+ * Whether a native run's [end] SUSPENDS the copy it ran on ([resumeOnScreen]): an end the copy keeps
+ * (nothing erased) and that a retry with the same copy would only repeat - the account inactive at the
+ * school, or a crash. The ends that erase the copy (refused, closed) need no mark; a stop is no end.
+ */
+fun nativeEndSuspendsCopy(end: String): Boolean =
+    end == NativeRunEnd.UNAVAILABLE.name.lowercase() || end == NATIVE_END_CRASHED
+
+/**
+ * Whether the held notification is drawn again at a return on screen: only when the app's language
+ * changed since it was drawn ([drawn] `null`: never drawn by this process) - not at every resume.
+ */
+fun redrawWanted(mode: MailWatchMode, drawn: String?, current: String): Boolean =
+    mode == MailWatchMode.NATIVE && drawn != current
+
+/**
+ * What the Mail tab flag becomes on a bridge op: only `view` changes it. A new document (`page`) does
+ * NOT reset it - that document's Mail route may already have said `true` (a notice tap that cold-starts
+ * onto the Mail tab). The WebView attached or detached resets it, outside this table.
+ */
+fun mailTabShownAfter(op: MailBridgeOp, current: Boolean, sent: Boolean): Boolean =
+    if (op == MailBridgeOp.VIEW) sent else current
 
 /**
  * Whether the native watcher posts the notices it found: not while the reader is looking at the Mail

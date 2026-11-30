@@ -12,6 +12,11 @@ import fr.emse.canari.mail.NativeHand
 import fr.emse.canari.mail.decideHandToNative
 import fr.emse.canari.mail.nativeNoticesPosted
 import fr.emse.canari.mail.resumeOnScreen
+import fr.emse.canari.mail.NATIVE_END_CRASHED
+import fr.emse.canari.mail.NativeRunEnd
+import fr.emse.canari.mail.mailTabShownAfter
+import fr.emse.canari.mail.nativeEndSuspendsCopy
+import fr.emse.canari.mail.redrawWanted
 import fr.emse.canari.mail.MAIL_NOTICE_TAGS
 import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
 import fr.emse.canari.mail.MAIL_SUMMARY_TAG
@@ -75,19 +80,51 @@ class MailWatchTest {
         // S1: the hand-over arrives with the app already in the background - deferred, not retried by
         // the page; the next onResume finds the copy sealed and nobody watching, and resumes.
         assertEquals(NativeHand.DEFERRED_OFF_SCREEN, decideHandToNative(off, armed = true, appOnScreen = false))
-        assertTrue(resumeOnScreen(off, armed = true, pageHolds = false))
+        assertTrue(resumeOnScreen(off, armed = true, pageHolds = false, suspended = false))
         assertEquals(MailWatchEffect.EnterForeground(spec), decideMailWatch(off, MailWatchCommand.Resume(spec), armed = true))
     }
 
     @Test
     fun `a return on screen resumes only a sealed watch nobody runs and the page does not hold`() {
-        // S2/S3: a run that ended by itself (crashed, inactive) with the copy sealed, or a relaunch whose
-        // page cannot arm yet (the device key locked), leaves OFF with a copy: resumed here.
-        assertTrue(resumeOnScreen(off, armed = true, pageHolds = false))
-        assertFalse(resumeOnScreen(off, armed = false, pageHolds = false))
-        assertFalse(resumeOnScreen(native, armed = true, pageHolds = false))
+        // S1/S3: a hand-over refused off screen, or a relaunch whose page cannot arm yet (the device key
+        // locked), leaves OFF with a copy nothing suspended: resumed here.
+        assertTrue(resumeOnScreen(off, armed = true, pageHolds = false, suspended = false))
+        assertFalse(resumeOnScreen(off, armed = false, pageHolds = false, suspended = false))
+        assertFalse(resumeOnScreen(native, armed = true, pageHolds = false, suspended = false))
         // The page's own on-screen run holds the watch: never a second writer.
-        assertFalse(resumeOnScreen(off, armed = true, pageHolds = true))
+        assertFalse(resumeOnScreen(off, armed = true, pageHolds = true, suspended = false))
+    }
+
+    @Test
+    fun `an inactive account or a crash suspends the copy - no resume loop at every return on screen`() {
+        // Re-review S-new-1: the copy stays sealed after these ends, and resuming it at each onResume
+        // would flash the notification, sign in to Partage and leave again, every time.
+        assertTrue(nativeEndSuspendsCopy(NativeRunEnd.UNAVAILABLE.name.lowercase()))
+        assertTrue(nativeEndSuspendsCopy(NATIVE_END_CRASHED))
+        // The ends that erase the copy need no mark, and a stop is no end.
+        for (end in listOf(NativeRunEnd.STOPPED, NativeRunEnd.REFUSED, NativeRunEnd.ACCOUNT_CLOSED, NativeRunEnd.DISARMED, NativeRunEnd.NOTHING_SEALED)) {
+            assertFalse(end.name, nativeEndSuspendsCopy(end.name.lowercase()))
+        }
+        assertFalse(resumeOnScreen(off, armed = true, pageHolds = false, suspended = true))
+        // The page arms again (its facts left `unavailable`, or a new document): the mark is cleared.
+        assertTrue(resumeOnScreen(off, armed = true, pageHolds = false, suspended = false))
+    }
+
+    @Test
+    fun `a new document keeps the Mail tab flag its route already sent - only view changes it`() {
+        // Re-review S-new-2: a notice tap cold-starts onto /mail - `view true`, then the `page` op.
+        assertTrue(mailTabShownAfter(MailBridgeOp.PAGE, current = true, sent = false))
+        assertTrue(mailTabShownAfter(MailBridgeOp.VIEW, current = false, sent = true))
+        assertFalse(mailTabShownAfter(MailBridgeOp.VIEW, current = true, sent = false))
+        assertTrue(mailTabShownAfter(MailBridgeOp.NOTIFY, current = true, sent = false))
+    }
+
+    @Test
+    fun `the held notification is redrawn only when the app's language changed`() {
+        assertFalse(redrawWanted(native, drawn = "fr", current = "fr"))
+        assertTrue(redrawWanted(native, drawn = "fr", current = "en"))
+        assertTrue(redrawWanted(native, drawn = null, current = "fr"))
+        assertFalse(redrawWanted(off, drawn = "fr", current = "en"))
     }
 
     @Test

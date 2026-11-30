@@ -17,3 +17,7 @@ not stopped and the same mail is NOT notified again. On the Mail tab, a new mail
 (`the Mail tab is on screen, nothing posted`). Then sign in with "remember" unticked: the hint says
 alerts come only while Canari is open, the page watches on screen (`claim`, `watching for new mail`)
 and stops at HOME.
+Throughout, `adb logcat -s MailWatchService MailWatchBridge NativeMailWatcher`: no double
+`startForegroundService(Resume)` (one `Resume in OFF` per hand-over or return on screen, never two
+back to back) and no foreground-service timeout (`ForegroundServiceDidNotStartInTimeException` or
+`did not then call Service.startForeground`). Force-stop then reopen: `the native watch resumes` once.

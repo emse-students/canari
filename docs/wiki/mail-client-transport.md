@@ -1310,11 +1310,15 @@ so turning it on again takes a new baseline: nothing that came while it was off 
     durable state, never from a page round trip**: at every `MainActivity.onResume` (the one moment a
     foreground start is always allowed), `MailWatchService.onAppOnScreen` resumes the native watch when
     nothing is held, a copy is sealed and the page does not hold the watch (`resumeOnScreen`). That
-    covers a hand-over that arrived off screen (`decideHandToNative`: `DEFERRED_OFF_SCREEN`), a native
-    run that ended by itself with the copy kept (a crash, an account the school reports inactive - one
-    sign-in per return on screen then, never a loop), and a relaunch whose page cannot arm yet (the
-    device key locked). With the watch held, the same hook redraws its notification in the app's
-    language (`Redraw`), so an in-app language change reaches it at the next return on screen.
+    covers a hand-over that arrived off screen (`decideHandToNative`: `DEFERRED_OFF_SCREEN`) and a
+    relaunch whose page cannot arm yet (the device key locked). **A run that ended in a way the copy
+    cannot change SUSPENDS that copy** (`nativeEndSuspendsCopy`: the account inactive at the school,
+    a crash): a mark beside it (`suspended_<id>`, written only if no newer copy was sealed since the
+    run opened it) makes `resumeOnScreen` skip it, so a return on screen does not flash the
+    notification, sign in to Partage and leave again each time. The next arm clears the mark (a new
+    document, or the page's facts moving), and so does a forget. With the watch held, the same hook
+    redraws its notification only when the app's language changed since it was drawn (`Redraw`,
+    `redrawWanted`), so an in-app language change reaches it at the next return on screen.
   - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail`,
     bundled under one silent group summary. They are silent while a call holds the sound.
   - **The page reaches the native side through one web message listener**, `window.canariMail`
@@ -1328,8 +1332,10 @@ so turning it on again takes a new baseline: nothing that came while it was off 
     and the native watcher posts nothing while it is shown AND the app is on screen
     (`nativeNoticesPosted`); the cursor is written all the same. The flag belongs to ONE document,
     so the native side resets it whenever that document may be gone without its teardown having run
-    (a WebView attached or detached, a new document's `page`): a stale `true` would otherwise silence
-    every notice of an app relaunched in front, its cursor advancing past them.
+    (a WebView attached or detached): a stale `true` would otherwise silence
+    every notice of an app relaunched in front, its cursor advancing past them. A new document's `page`
+    does NOT reset it (`mailTabShownAfter`): a notice tap that cold-starts onto the Mail tab has its
+    route say `view true` first.
   - Pure decisions live in `mail/MailWatch.kt`, tested by `MailWatchTest.kt`.
 - **iOS: `BGAppRefreshTask` `fr.emse.canari.mailRefresh`**, best effort (`canari_ios.mm`).
   - In the foreground, the watcher runs as anywhere else.

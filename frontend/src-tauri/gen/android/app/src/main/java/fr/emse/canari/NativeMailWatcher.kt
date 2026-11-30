@@ -26,6 +26,8 @@ import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.mail.mailSummaryOf
 import fr.emse.canari.mail.nativeNoticeOf
 import fr.emse.canari.mail.nativeNoticesPosted
+import fr.emse.canari.mail.NATIVE_END_CRASHED
+import fr.emse.canari.mail.nativeEndSuspendsCopy
 import fr.emse.canari.mail.soapEnvelope
 import fr.emse.canari.push.throwableSite
 import org.json.JSONObject
@@ -146,14 +148,21 @@ object NativeMailWatcher {
             val holder = arrayOfNulls<Run>(1)
             val thread = Thread(guardedMailOp(threw("native run")) {
                 val run = holder[0]!!
+                val seenAtStart = MailWatchVault.order.writeSeen()
+                val ports = Ports(app, run)
                 val end = try {
-                    NativeMailRun(Ports(app, run)).watch().name.lowercase()
+                    NativeMailRun(ports).watch().name.lowercase()
                 } catch (t: Throwable) {
                     // Every run ends through here, whatever it threw: the service is told and leaves.
                     Log.e(TAG, "native run ${run.id} failed unexpectedly: ${t.javaClass.simpleName}")
-                    "crashed"
+                    NATIVE_END_CRASHED
                 }
                 Log.i(TAG, "native run ${run.id} ended: $end") // log-safe: an enum constant's name or a fixed word
+                if (nativeEndSuspendsCopy(end)) {
+                    // Not retried at every return on screen with the same copy: the next arm clears it.
+                    val account = run.account ?: MailWatchVault.armed(app)?.userId
+                    if (account != null) MailWatchVault.suspendCopy(app, account, ports.seenAtOpen ?: seenAtStart)
+                }
                 lock.withLock { if (watchRun === run) watchRun = null }
                 if (end != NativeRunEnd.STOPPED.name.lowercase()) ended.onEnded(run.id, end)
             }, "canari-mail-native")
@@ -270,7 +279,8 @@ object NativeMailWatcher {
     /** The platform side of one [Run]. */
     private class Ports(private val context: Context, private val run: Run) : NativeMailPorts {
         /** The copy's writes seen at the last open: the run's own erase never removes a newer copy. */
-        private var seenAtOpen: Long? = null
+        var seenAtOpen: Long? = null
+            private set
 
         override fun call(body: JSONObject, token: String?): JSONObject {
             checkStopped()

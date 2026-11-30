@@ -22,6 +22,7 @@ import fr.emse.canari.mail.MailWatchMode
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.NativeHand
 import fr.emse.canari.mail.decideHandToNative
+import fr.emse.canari.mail.redrawWanted
 import fr.emse.canari.mail.resumeOnScreen
 import fr.emse.canari.mail.decideMailWatch
 import fr.emse.canari.mail.guardedMailOp
@@ -81,6 +82,13 @@ class MailWatchService : Service() {
 
         /** The id of the native run this service started last: an earlier run's end ends nothing. */
         @Volatile private var currentRun: Long = 0
+
+        /** The app's language the held notification was last drawn in (`null`: not drawn by this process). */
+        @Volatile private var drawnLocale: String? = null
+
+        /** The app's chosen language, as the native strings read it ([appLocaleContext]). */
+        private fun appLocaleTag(context: Context): String =
+            appLocaleContext(context).resources.configuration.locales[0].toLanguageTag()
 
         /** The persistent notification's text: the app's resources, in the app's language. */
         fun resumeSpec(context: Context): MailWatchSpec {
@@ -185,11 +193,14 @@ class MailWatchService : Service() {
             val app = context.applicationContext
             MailWatchVault.ops.execute(guardedMailOp(NativeMailWatcher.threw("on screen")) {
                 if (mode == MailWatchMode.NATIVE) {
-                    app.startService(intentFor(app, MailWatchCommand.Redraw(resumeSpec(app))))
+                    if (redrawWanted(mode, drawnLocale, appLocaleTag(app))) {
+                        app.startService(intentFor(app, MailWatchCommand.Redraw(resumeSpec(app))))
+                    }
                     return@guardedMailOp
                 }
-                val armed = MailWatchVault.armed(app) != null
-                if (!resumeOnScreen(mode, armed, NativeMailWatcher.pageHolding)) return@guardedMailOp
+                val copy = MailWatchVault.armed(app)
+                val suspended = copy != null && MailWatchVault.suspended(app, copy.userId)
+                if (!resumeOnScreen(mode, copy != null, NativeMailWatcher.pageHolding, suspended)) return@guardedMailOp
                 try {
                     app.startForegroundService(intentFor(app, MailWatchCommand.Resume(resumeSpec(app))))
                     Log.i(TAG, "back on screen with a copy sealed and nobody watching - the native watch resumes")
@@ -243,7 +254,10 @@ class MailWatchService : Service() {
         }
         when (effect) {
             is MailWatchEffect.EnterForeground -> enterForeground(effect.spec, startId)
-            is MailWatchEffect.Refresh -> notificationManager().notify(NOTIFICATION_ID, notification(effect.spec))
+            is MailWatchEffect.Refresh -> {
+                notificationManager().notify(NOTIFICATION_ID, notification(effect.spec))
+                drawnLocale = appLocaleTag(this)
+            }
             MailWatchEffect.HandToNative -> if (!startNative()) leave("the page holds the watch", startId)
             is MailWatchEffect.Leave -> leave(effect.reason, startId)
             is MailWatchEffect.Ignore -> {
@@ -299,6 +313,7 @@ class MailWatchService : Service() {
     /** Holds the foreground with [spec]; `false` (said to the page, the service stopped) when refused. */
     private fun enterForegroundOnly(spec: MailWatchSpec, startId: Int): Boolean {
         ensureChannel()
+        drawnLocale = appLocaleTag(this)
         try {
             ServiceCompat.startForeground(
                 this,

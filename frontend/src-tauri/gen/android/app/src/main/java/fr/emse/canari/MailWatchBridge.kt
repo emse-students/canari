@@ -24,6 +24,7 @@ import fr.emse.canari.mail.armMailOp
 import fr.emse.canari.mail.nativeAddress
 import fr.emse.canari.mail.mailBridgeMessageAccepted
 import fr.emse.canari.mail.mailNoticeOf
+import fr.emse.canari.mail.mailTabShownAfter
 import fr.emse.canari.mail.mailSummaryOf
 import org.json.JSONException
 import org.json.JSONObject
@@ -64,9 +65,10 @@ object MailWatchBridge {
     /**
      * Whether the page said its Mail tab is shown (`view`): with the app on screen, the native watcher
      * then posts nothing ([fr.emse.canari.mail.nativeNoticesPosted]) - the reader sees the mail land.
-     * It belongs to ONE document, so it is reset whenever that document may be gone without its
-     * teardown having run: a WebView attached or detached, and a new document (`page`). A stale `true`
-     * would silence every notice of an app relaunched in front with its cursor advancing past them.
+     * It is reset whenever the WebView is attached or detached (the document may be gone without its
+     * teardown having run): a stale `true` would silence every notice of an app relaunched in front,
+     * its cursor advancing past them. A new document (`page`) does not reset it
+     * ([fr.emse.canari.mail.mailTabShownAfter]): its Mail route may already have said `true`.
      */
     @Volatile var mailTabShown: Boolean = false
         private set
@@ -266,14 +268,12 @@ object MailWatchBridge {
                 o.optString("publicTitle", ""),
                 o.optString("link", ""),
             ).fold(onSuccess = { postSummary(context, it) }, onFailure = ::refused)
-            MailBridgeOp.PAGE -> {
-                // A new document: its Mail route says `view` again if it is shown.
-                mailTabShown = false
-                MailWatchService.stopForPageGone(context)
-            }
+            // A new document does NOT reset the Mail tab flag (`mailTabShownAfter`): its Mail route may
+            // already have said `true`. The WebView attached or detached resets it.
+            MailBridgeOp.PAGE -> MailWatchService.stopForPageGone(context)
             MailBridgeOp.NATIVE -> MailWatchService.handToNative(context)
             MailBridgeOp.VIEW -> {
-                mailTabShown = o.optBoolean("mailTab", false)
+                mailTabShown = mailTabShownAfter(MailBridgeOp.VIEW, mailTabShown, o.optBoolean("mailTab", false))
                 Log.d(TAG, "the Mail tab is shown: $mailTabShown") // log-safe: a boolean the page sent, never content
             }
             MailBridgeOp.CLAIM -> claim(context, o.optString("id", ""))
