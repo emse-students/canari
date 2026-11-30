@@ -21,7 +21,7 @@
 import * as crypto from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { ForbiddenException, HttpException, Logger, NotFoundException } from '@nestjs/common';
+import { HttpException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import {
@@ -29,6 +29,11 @@ import {
   CHANNEL_GRANTEE_NOT_MEMBER,
   ChannelService,
 } from './channel.service';
+import {
+  CHANNEL_NOT_FOUND,
+  COMMUNITY_PERMISSION_MISSING,
+  NOT_A_COMMUNITY_MEMBER,
+} from './community-refusals';
 import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
@@ -480,7 +485,7 @@ maybe('a removal against PostgreSQL', () => {
     const outcome = await started(
       service.inviteToChannel(id, { targetUserId: 'invitee-gone', actorUserId: 'owner' })
     ).outcome;
-    expect(outcome).toBeInstanceOf(NotFoundException);
+    expect(outcome).toBe(CHANNEL_NOT_FOUND);
     expect(published).not.toHaveBeenCalled();
     // And no half-made invitation: the membership the call created is taken back.
     const rows: unknown[] = await q(
@@ -514,7 +519,7 @@ maybe('a removal against PostgreSQL', () => {
       const join = started(service.joinPrivateChannelAsAdmin(id, 'admin-x'));
       await blockedBy(demotion.pid, join.settled);
       await demotion.client.query('COMMIT');
-      expect(await join.outcome).toBeInstanceOf(ForbiddenException);
+      expect(await join.outcome).toBe(COMMUNITY_PERMISSION_MISSING);
       expect(await allowedOn(id)).toEqual(['owner']);
     } finally {
       await demotion.client.query('ROLLBACK').catch(() => undefined);
@@ -723,7 +728,7 @@ maybe('a removal against PostgreSQL', () => {
       const flip = started(service.updateChannelAccess(id, 'flip-admin', true, [], undefined, 0));
       await blockedBy(kick.pid, flip.settled);
       await kick.client.query('COMMIT');
-      expect(await flip.outcome).toBeInstanceOf(ForbiddenException);
+      expect(await flip.outcome).toBe(NOT_A_COMMUNITY_MEMBER);
       expect(await channels.findOneByOrFail({ id })).toMatchObject({
         isPrivate: false,
         accessRevision: 0,

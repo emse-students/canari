@@ -62,7 +62,10 @@ import { m } from '$lib/paraglide/messages';
 import { resolveDisplayNames } from '$lib/utils/users/displayName';
 import { channelMemberAddedData } from '$lib/utils/chat/channelNotice';
 import { notifyReaction } from '$lib/utils/chat/reactionNotify';
-import { describeCommunityRefusal } from '$lib/utils/chat/communityErrors';
+import {
+  describeCommunityRefusal,
+  permissionsOfRefusalBody,
+} from '$lib/utils/chat/communityErrors';
 import {
   ensureCommunityDistributionGroup,
   enterPrivateSalonGroup,
@@ -933,12 +936,14 @@ export function useChannelWorkspaces() {
   function classifyApiError(error: unknown): {
     status?: number;
     code?: string;
+    permissions: string[];
     detail: string | null;
   } {
     if (error instanceof ChannelApiError) {
       return {
         status: error.status,
         code: error.code ?? undefined,
+        permissions: permissionsOfRefusalBody(error.message),
         detail: readErrorDetail(error.message),
       };
     }
@@ -947,7 +952,7 @@ export function useChannelWorkspaces() {
     // message is English and is not a sentence for a reader - it used to be interpolated straight
     // into `channel_action_error_generic`, so a `TypeError: x is not a function` was shown to a
     // member as the reason their community would not load.
-    return { detail: null };
+    return { permissions: [], detail: null };
   }
 
   /**
@@ -972,10 +977,10 @@ export function useChannelWorkspaces() {
     // THE USER IS SIGNING OUT: the action stopped because of what they chose, so no error toast is
     // raised over the sign-out. The session line is still returned, for the log and an inline field.
     if (error instanceof SignOutInProgressError) return m.channel_action_error_session({ action });
-    const { status, code, detail } = classifyApiError(error);
+    const { status, code, permissions, detail } = classifyApiError(error);
 
     // A typed refusal is answered from its code, which is more precise than any status.
-    const coded = describeCommunityRefusal(code);
+    const coded = describeCommunityRefusal(code, permissions);
     if (coded) {
       if (toast) showToast(coded, 'error');
       return coded;
