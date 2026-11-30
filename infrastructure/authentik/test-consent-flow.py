@@ -12,6 +12,9 @@ are written to the account and whether a second sign-in skips the page are all t
 executor shows.
 
 What it proves, in order:
+  0. every flow's page carries its title AS WRITTEN: authentik prints it on the loading card from a JS
+     string filled through Django's HTML escape, so an ASCII apostrophe reached the screen as `&#x27;`
+     (owner, 2026-11-29);
   1. a user with no `cgu_version` is shown the prompt: the notice with the link, the required box,
      the hidden version and date;
   2. a POST without the tick is REFUSED, and nothing is written - authentik does NOT enforce a
@@ -19,13 +22,10 @@ What it proves, in order:
   3. a POST with the tick writes `cgu_version` and an ISO `cgu_accepted_at` (the hidden field's
      initial-value expression, evaluated - a placeholder expression would have written its source
      text) and nothing else, then the authorization ends on the redirect URI with a code;
-  0. every flow's page carries its title AS WRITTEN: authentik prints it on the loading card from a JS
-     string filled through Django's HTML escape, so an ASCII apostrophe reached the screen as `&#x27;`
-     (owner, 2026-11-29);
   4. a second authorization for the same user, in the SAME session right after the acceptance, is
      answered by the authorize endpoint ITSELF with the code - no flow page at all, whose loading card
      flashed the terms' title on every sign-in (owner, 2026-11-29): every binding is decided at plan
-     time and nothing owed is planned, and no cached plan or policy result outlives the acceptance;
+     time and nothing owed is planned, and no cached plan or policy result outlives the acceptance.
      The person's other attributes (the enrolment profile) survive the write unchanged;
   5. a user whose `cgu_version` is an older text is asked again, and FORGED hidden values in the
      POST are ignored for the server's; an IMPERSONATED session is neither shown nor written;
@@ -62,7 +62,6 @@ import copy
 import json
 import re
 from html import unescape
-from json import loads as json_loads
 from datetime import date, datetime
 from importlib import import_module
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -268,7 +267,7 @@ def served_title(slug):
     read as the browser's JS engine reads that string literal (JSON is close enough for these)."""
     html = Client(HTTP_HOST="localhost").get(f"/if/flow/{slug}/").content.decode("utf-8")
     literal = re.search(r'window\.authentik\.flow = \{.*?"title": ("(?:[^"\\]|\\.)*")', html, re.S)
-    return json_loads(literal.group(1)) if literal else None
+    return json.loads(literal.group(1)) if literal else None
 
 
 def admitted(slug, user, today):

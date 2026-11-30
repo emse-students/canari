@@ -81,12 +81,16 @@ services:
       AUTHENTIK_POSTGRESQL__PASSWORD: ${PG_PASS}
       AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?secret key required}
       AUTHENTIK_URL_DOMAIN: auth.canari-emse.fr
-      # NO CACHED DECISION (2026-11-29): a flow plan is cached per flow and account, a policy result per
-      # session and account, 300 s each by default, and saving the account invalidates neither. The
-      # authorization flow decides at PLAN time whether the terms or the Alumni step is owed
-      # (45-consent.yaml), so a cached answer would ask again right after an acceptance, or skip a new
-      # session's reminder. 0 = never served from the cache: every plan reads the account as it is.
-      # Server and worker alike (the worker runs `ak shell`, where test-consent-flow.py drives the flow).
+      # NO CACHED DECISION (2026-11-29): a flow plan is cached per flow and account (not per session), a
+      # policy result per session and account, 300 s each by default, and saving the account
+      # invalidates neither. The authorization flow decides at PLAN time whether the terms or the Alumni
+      # step is owed (45-consent.yaml), so a cached plan that OMITS a stage lets the person past it: an
+      # impersonation's stageless plan replayed for the person, another session's plan without its
+      # reminder, a plan from before a date boundary. Missing here, that staleness is permanent.
+      # 0 = never served from the cache: every plan reads the account as it is. Server and worker alike
+      # (the worker runs `ak shell`, where test-consent-flow.py drives the flow). ON PRODUCTION these
+      # come from the stack's .env, written by the stable (deploy-stack.sh set-caches), which refuses
+      # its blueprints unless both containers run with them.
       AUTHENTIK_CACHE__TIMEOUT_FLOWS: "0"
       AUTHENTIK_CACHE__TIMEOUT_POLICIES: "0"
       # `info`, pas `debug` : debug faisait 63 % des lignes (mesure 2026-09-29) et y ecrivait les

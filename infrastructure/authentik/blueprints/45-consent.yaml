@@ -149,12 +149,15 @@ entries:
   # re_evaluate_policies stays: once a stage IS in the plan (something is owed), its policy is asked
   # again at each request of it - the write after the tick, the reminder's "Continuer", the block once
   # linked in another tab - exactly as before.
-  # A PLAN-TIME DECISION IS ONLY AS FRESH AS authentik's CACHES: a plan is cached per flow and account,
-  # and a policy result per session and account, for `cache.timeout_flows` / `cache.timeout_policies`
-  # seconds (300 by default) - and saving the account invalidates neither. compose.yml sets both to 0,
-  # so every authorization is planned from the account as it is (an acceptance, a link, a new session,
-  # a date) and nothing here depends on a clock. test-consent-flow.py proves the authorize endpoint
-  # answers with the code at once right after an acceptance, in the same session.
+  # A PLAN-TIME DECISION IS ONLY AS FRESH AS authentik's CACHES: a plan is cached per flow and account
+  # (not per session), and a policy result per session and account, for `cache.timeout_flows` /
+  # `cache.timeout_policies` seconds (300 by default) - and saving the account invalidates neither. A
+  # cached plan that OMITS a stage lets the person past it (an impersonation's plan replayed for the
+  # person, another session's plan without its reminder, a date boundary crossed), so both are 0
+  # (compose.yml; on production the stack's .env, which the stable writes and then GATES on before
+  # this file is applied - deploy-stack.sh set-caches / caches). Every authorization is then planned
+  # from the account as it is, and nothing here depends on a clock. test-consent-flow.py proves the
+  # authorize endpoint answers with the code at once right after an acceptance, in the same session.
   - model: authentik_flows.flowstagebinding
     identifiers:
       target: !Find [authentik_flows.flow, [slug, "miconnect-authorization"]]

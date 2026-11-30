@@ -12,8 +12,10 @@
  *    authentik's authorize view answers with the code itself, no flow page, only when the plan holds
  *    nothing but its fulfilment stage; a binding left to execution is in every plan.
  * 2. compose.yml SERVES NO CACHED PLAN OR POLICY RESULT (`AUTHENTIK_CACHE__TIMEOUT_FLOWS` and
- *    `..._POLICIES` = "0", server and worker): a plan-time decision cached for 300 s would ask again
- *    right after an acceptance, or skip a new session's Alumni reminder.
+ *    `..._POLICIES` = "0", server and worker): a cached plan that OMITS a stage lets the person past it
+ *    (an impersonation's plan replayed for the person, another session's plan without its reminder,
+ *    a date boundary crossed). On production the stable writes them and gates on them
+ *    (deploy-stack.sh set-caches / caches, asserted by authentik-release.test.sh).
  * 3. NO FLOW TITLE HOLDS A CHARACTER DJANGO'S HTML ESCAPE REWRITES (`<>&'"`): authentik writes the
  *    title into a JS string through that escape (flows/templates/if/flow.html) and its loading card
  *    prints the string as text. A typographic apostrophe (U+2019) is the French one anyway.
@@ -72,9 +74,19 @@ for (const file of readdirSync(join(AUTHENTIK, 'blueprints')).filter((name) =>
   const text = read('blueprints', file);
   for (const entry of text.split('\n  - model: ').slice(1)) {
     if (!entry.startsWith('authentik_flows.flow\n')) continue;
-    const title = entry.match(/\n {6}title: "((?:[^"\\]|\\.)*)"\n/)?.[1];
-    if (title === undefined) continue;
     const slug = entry.match(/slug: "([^"]+)"/)?.[1] ?? '?';
+    // EVERY title line is read, and one this check cannot read is a failure, never a skip: an
+    // unquoted or single-quoted title would otherwise pass unseen.
+    const lines = entry.match(/\n {6}title:.*/g) ?? [];
+    const title = entry.match(/\n {6}title: "((?:[^"\\]|\\.)*)"\n/)?.[1];
+    if (lines.length === 0) continue;
+    if (lines.length !== 1 || title === undefined) {
+      need(
+        false,
+        `${file} ${slug}: its title is not one double-quoted YAML string (${lines.map((l) => l.trim()).join(' / ')}) - write it "..." so this check can read it`
+      );
+      continue;
+    }
     const unescaped = JSON.parse(`"${title}"`);
     need(
       !/[<>&'"]/.test(unescaped),

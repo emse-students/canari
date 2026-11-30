@@ -246,3 +246,13 @@ entries:
     attrs:
       evaluate_on_plan: true
       re_evaluate_policies: false
+  # AUTHENTIK'S OWN TOTP SETUP FLOW, its TITLE only (2026-11-30). Set by hand in French on 2026-09-25
+  # with an ASCII apostrophe, which its loading card printed as `&#x27;` (45-consent.yaml, the title);
+  # still reachable - it is the configure flow of the live TOTP stage, offered under the MFA settings
+  # of the user interface. The other default flows retitled that day (`default-request`,
+  # `default-source-enrollment`) are named by nothing on production, so they are left alone.
+  - model: authentik_flows.flow
+    identifiers:
+      slug: "default-authenticator-totp-setup"
+    attrs:
+      title: "Configurer l’authentification à deux facteurs"

@@ -99,6 +99,16 @@ eq "an 'export AUTHENTIK_TAG=' line is read" "$(printf 'A=1\nexport AUTHENTIK_TA
 eq "  and rewritten in place, its export kept, never duplicated" "$(printf 'A=1\nexport AUTHENTIK_TAG=2026.8.0\n' | ak_env_set_tag 2026.8.5 | tr '\n' '|')" "A=1|export AUTHENTIK_TAG=2026.8.5|"
 eq "a variable merely ending in AUTHENTIK_TAG is not the line" "$(printf 'OLD_AUTHENTIK_TAG=1\n' | ak_env_set_tag 2026.8.5 | tr '\n' '|')" "OLD_AUTHENTIK_TAG=1|AUTHENTIK_TAG=2026.8.5|"
 
+echo "the cache timeouts: two lines of the .env, read back from each container:"
+eq "set: both appended when absent, the rest untouched" "$(printf 'PG_PASS=s3cret\nAUTHENTIK_TAG=2026.8.6\n' | ak_env_set_caches | tr '\n' '|')" "PG_PASS=s3cret|AUTHENTIK_TAG=2026.8.6|AUTHENTIK_CACHE__TIMEOUT_FLOWS=0|AUTHENTIK_CACHE__TIMEOUT_POLICIES=0|"
+eq "set: a 300 rewritten in place, its export kept, a duplicate dropped" "$(printf 'export AUTHENTIK_CACHE__TIMEOUT_FLOWS=300\nA=1\nAUTHENTIK_CACHE__TIMEOUT_FLOWS=5\nAUTHENTIK_CACHE__TIMEOUT_POLICIES = "300"\n' | ak_env_set_caches | tr '\n' '|')" "export AUTHENTIK_CACHE__TIMEOUT_FLOWS=0|A=1|AUTHENTIK_CACHE__TIMEOUT_POLICIES=0|"
+eq "set: already right, the file comes back identical" "$(printf 'A=1\nAUTHENTIK_CACHE__TIMEOUT_FLOWS=0\nAUTHENTIK_CACHE__TIMEOUT_POLICIES=0\n' | ak_env_set_caches | tr '\n' '|')" "A=1|AUTHENTIK_CACHE__TIMEOUT_FLOWS=0|AUTHENTIK_CACHE__TIMEOUT_POLICIES=0|"
+eq "a name merely ending like one is not the line" "$(printf 'X_AUTHENTIK_CACHE__TIMEOUT_FLOWS=9\n' | ak_env_set_caches | sed -n 1p)" "X_AUTHENTIK_CACHE__TIMEOUT_FLOWS=9"
+eq "verdict: both at 0" "$(printf 'AUTHENTIK_CACHE__TIMEOUT_FLOWS=0\nAUTHENTIK_CACHE__TIMEOUT_POLICIES=0\n' | ak_cache_verdict)" ok
+eq "verdict: none set names both" "$(ak_cache_verdict </dev/null)" "missing:AUTHENTIK_CACHE__TIMEOUT_FLOWS unset, AUTHENTIK_CACHE__TIMEOUT_POLICIES unset"
+eq "verdict: a 300 is named with its value" "$(printf 'AUTHENTIK_CACHE__TIMEOUT_FLOWS=300\nAUTHENTIK_CACHE__TIMEOUT_POLICIES=0\n' | ak_cache_verdict)" "missing:AUTHENTIK_CACHE__TIMEOUT_FLOWS=300"
+eq "verdict: '00' or an empty value is not 0" "$(printf 'AUTHENTIK_CACHE__TIMEOUT_FLOWS=00\nAUTHENTIK_CACHE__TIMEOUT_POLICIES=\n' | ak_cache_verdict)" "missing:AUTHENTIK_CACHE__TIMEOUT_FLOWS=00, AUTHENTIK_CACHE__TIMEOUT_POLICIES="
+
 echo "a rollback restores the database only when it MOVED, and never on a guess:"
 eq "no migration ran: retag" "$(ak_rollback_plan 774:12 774:12)" retag
 eq "Django migrations ran: restore" "$(ak_rollback_plan 774:12 777:13)" restore
@@ -284,6 +294,8 @@ case "$*" in
   # a second stack, production's, for the rehearsal: `prod` holds the image its server runs
   "ps -q --filter label=com.docker.compose.project=miconnect-prod --filter label=com.docker.compose.service=server") [ -s "$S/prod" ] && echo prod-id ;;
   *"{{.Config.Image}}"*) id="${*: -1}"; cat "$S/${id%-id}" ;;
+  # each container's environment: a secret beside the cache lines, which must never be printed
+  *"{{range .Config.Env}}"*) id="${*: -1}"; echo "AUTHENTIK_SECRET_KEY=private-secret"; cat "$S/cenv-${id%-id}" 2>/dev/null ;;
   *working_dir*) if [ -f "$S/labelfail" ]; then echo "Error: template: $S/dir" >&2; exit 1; fi; echo "$S/dir" ;;
   *config_files*) echo "$S/dir/compose.yml" ;;
   *State.Status*) echo running ;;
@@ -333,6 +345,11 @@ case "$*" in
     old="$(sed 's/.*://' "$S/server")"
     echo "ghcr.io/goauthentik/server:$tag" >"$S/server"
     echo "ghcr.io/goauthentik/server:$tag" >"$S/worker"
+    # the recreated containers run with the .env's cache lines, unless the host's compose does not
+    # hand them the .env (`env-ignored`)
+    for c in server worker; do
+      if [ -f "$S/env-ignored" ]; then : >"$S/cenv-$c"; else sed -n 's/^\(export \)\{0,1\}\(AUTHENTIK_CACHE__[A-Z_]*\)=/\2=/p' "$S/dir/.env" >"$S/cenv-$c"; fi
+    done
     if [ -f "$S/migrate" ] && [ "$old" != "$tag" ] && [ "$tag" != 2026.8.0 ]; then echo 777 >"$S/migrations"; fi
     # authentik's system migrations: a new version adds its row before any Django migration runs
     if [ -f "$S/sysmigrate" ] && [ "$old" != "$tag" ] && [ "$tag" != 2026.8.0 ]; then echo $(($(cat "$S/vh") + 1)) >"$S/vh"; fi
@@ -854,6 +871,50 @@ fake_reset "$pin" "$pin_tag"; mkdir -p "$tmp/dumps/miconnect"; echo SECRET >"$tm
 now=20261119T120000Z run_deploy prune; st=$?
 eq "  exit 0, and it is gone" "$st/$(find "$tmp/dumps/miconnect" -name '*env-next*' | wc -l | tr -d ' ')" 0/0
 
+echo "the cache timeouts, against a fake stack:"
+ups() { sed "s|$tmp||g" "$S/calls" | grep -vF -- '--dry-run' | grep -cE '^compose( .*)? up( |$)'; }
+fake_reset "$pin" "$pin_tag"
+run_deploy caches; st=$?
+eq "caches, none set: exit 1" "$st" 1
+eq "  naming each container and what is missing" "$(grep -c '^::error.*does not run with authentik.s cache timeouts at 0 (AUTHENTIK_CACHE__TIMEOUT_FLOWS unset, AUTHENTIK_CACHE__TIMEOUT_POLICIES unset)' "$tmp/out")" 2
+eq "  and never a value of the containers' environment" "$(grep -c 'private-secret' "$tmp/out")" 0
+cp "$S/dir/.env" "$tmp/env-before"
+run_deploy set-caches; st=$?
+eq "set-caches, none set: exit 0" "$st" 0
+eq "  the .env sets both to 0" "$(grep -cxE 'AUTHENTIK_CACHE__TIMEOUT_(FLOWS|POLICIES)=0' "$S/dir/.env")" 2
+eq "  the lines beside them untouched" "$(grep -vE '^AUTHENTIK_CACHE__' "$S/dir/.env" | cmp -s - "$tmp/env-before" && echo same)" same
+eq "  the .env was backed up first, byte for byte" "$(find "$tmp/dumps/miconnect" -name '*-miconnect.env' -exec cmp -s {} "$tmp/env-before" \; -print | grep -c .)" 1
+eq "  server and worker recreated ONCE, on the tag they run" "$(ups)/$(grep -c "AUTHENTIK_TAG=$pin_tag" "$S/calls" || true)" "1/0"
+eq "  both run with them now" "$(cat "$S/cenv-server" "$S/cenv-worker" | grep -c '=0$')" 4
+eq "  and the checks ran" "$(grep -c 'checks passed' "$tmp/out")" 1
+: >"$S/calls"
+run_deploy set-caches; st=$?
+eq "set-caches a second time: exit 0, nothing written, nothing restarted" "$st/$(ups)/$(grep -c 'nothing changed' "$tmp/out")" 0/0/1
+run_deploy caches; st=$?
+eq "caches once set: exit 0" "$st" 0
+fake_reset "$pin" "$pin_tag"; printf 'AUTHENTIK_CACHE__TIMEOUT_FLOWS=0\nAUTHENTIK_CACHE__TIMEOUT_POLICIES=0\n' >>"$S/dir/.env"
+run_deploy set-caches; st=$?
+eq "set-caches, the .env right but the containers never recreated: exit 0, recreated once" "$st/$(ups)" 0/1
+fake_reset "$pin" "$pin_tag"; touch "$S/upfail-once"; cp "$S/dir/.env" "$tmp/env-before"
+run_deploy set-caches; st=$?
+eq "set-caches, the recreate fails: exit 1, so the release stops before its blueprints" "$st" 1
+eq "  the .env is put back byte for byte" "$(cmp -s "$S/dir/.env" "$tmp/env-before" && echo same)" same
+eq "  and server and worker recreated on it again, healthy" "$(grep -c 'put back as it was and server and worker run on it again, healthy' "$tmp/out")" 1
+fake_reset "$pin" "$pin_tag"; touch "$S/env-ignored"; cp "$S/dir/.env" "$tmp/env-before"
+run_deploy set-caches; st=$?
+eq "set-caches, compose does not hand the .env to the containers: exit 1, the .env put back" "$st/$(cmp -s "$S/dir/.env" "$tmp/env-before" && echo same)" 1/same
+fake_reset "$pin" "$pin_tag"; chmod a-w "$S/dir/.env"
+run_deploy set-caches; st=$?
+chmod u+w "$S/dir/.env"
+eq "set-caches, the runner cannot write the .env: exit 1, nothing restarted" "$st/$(ups)" 1/0
+fake_reset "$pin" "$pin_tag"
+run_deploy caches; st=$?
+PATH="$tmp/bin:$PATH" AK_DUMP_DIR="$tmp/dumps" timeout 60 bash infrastructure/authentik/deploy-stack.sh caches --project miconnect --warn >"$tmp/out" 2>&1; st=$?
+eq "caches --warn (the drift job before the release): exit 0, two warnings, no error" "$st/$(grep -c '^::warning' "$tmp/out")/$(grep -c '^::error' "$tmp/out")" 0/2/0
+fake_reset "$pin" "$pin_tag"
+run_deploy preflight; st=$?
+eq "the preflight WARNS about missing cache timeouts and does not refuse (the stable writes them)" "$st/$(grep -c '^::warning.*set-caches' "$tmp/out")" 0/2
+
 echo "the workflows: MiConnect's version moves before any estate container, and the daily job mirrors the deploy:"
 # step_line <workflow> <step name> - the line of that step, empty when it is absent.
 step_line() { grep -nF -- "- name: $2" "$1" | sed -n 1p | cut -d: -f1; }
@@ -873,6 +934,13 @@ else fail "a pre-release deploys dev before the test MiConnect's version"; fi
 if before .github/workflows/serve-prod.yml "Put MiConnect on the pinned authentik version" "Apply MiConnect's blueprints"; then
   pass "  and still before the blueprints CI proved on that version"
 else fail "  the blueprints are applied before the version they were proved on"; fi
+if before .github/workflows/serve-prod.yml "Put MiConnect's cache timeouts at 0, and refuse its blueprints without them" "Apply MiConnect's blueprints"; then
+  pass "a stable sets MiConnect's cache timeouts, and gates on them, BEFORE its blueprints"
+else fail "the stable's cache step is missing or comes after the blueprints"; fi
+eq "  the step writes, then refuses unless both containers run with them; no status function lets the apply run past it" \
+  "$(grep -A6 -F -- "- name: Put MiConnect's cache timeouts at 0" .github/workflows/serve-prod.yml | grep -cE 'deploy-stack.sh (set-caches|caches) --project miconnect$')/$(grep -A1 -F -- "- name: Apply MiConnect's blueprints" .github/workflows/serve-prod.yml | grep -cE 'always\(\)|failure\(\)|!cancelled\(\)')" 2/0
+eq "the daily drift job checks production's cache timeouts, red once released" \
+  "$(grep -c 'deploy-stack.sh caches --project miconnect$' .github/workflows/scheduled.yml)/$(grep -c 'deploy-stack.sh caches --project miconnect --warn$' .github/workflows/scheduled.yml)" 1/1
 # job_env <workflow> <job> - the environment a job runs in (`environment: x` or its `name:`).
 job_env() {
   awk -v job="  $2:" '

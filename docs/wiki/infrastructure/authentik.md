@@ -1705,29 +1705,55 @@ collection of name and first name, as one required tick, for new AND existing ac
     `evaluate_on_plan: true` (re-evaluation kept, for what happens once a stage IS in the plan): a
     person who owes nothing never sees a flow page. The handoff gate is unchanged (it reads binding
     names, not these flags).
-  - **A plan-time decision needs fresh caches.** authentik caches a flow plan per flow and account and
-    a policy result per session and account, 300 s each, and saving the account invalidates neither:
-    right after an acceptance the next authorization would replay the cached "owed" plan, and a new
-    session's Alumni reminder could be skipped. `compose.yml` sets `AUTHENTIK_CACHE__TIMEOUT_FLOWS` and
-    `AUTHENTIK_CACHE__TIMEOUT_POLICIES` to `"0"` on server and worker (django's 0 = stored already
-    expired, never served): every plan reads the account as it is, no clock decides. MiConnect's volume
-    makes the uncached evaluation free; application access policies (the cotisant gate) are now fresh
-    too.
+  - **A plan-time decision needs fresh caches - THE DANGER IS A STALE PLAN THAT OMITS A STAGE.**
+    authentik caches a flow plan per flow and account (not per session) and a policy result per
+    session and account, 300 s each by default, and saving the account invalidates neither. A cached
+    plan that holds a stage only costs a flash (the stage is re-evaluated and skipped). A cached plan
+    that LEFT ONE OUT lets the person past it: an administrator impersonating X builds a stageless plan
+    keyed on X, which X's own authorization then replays without the terms or the Alumni block; a
+    session already reminded caches a plan with no reminder, which another session of the same account
+    replays; a plan built before a date boundary (1 September, 1 February) replays after it. **With
+    the variables missing, that staleness is not a 300 s accident but the permanent behaviour.** So
+    `AUTHENTIK_CACHE__TIMEOUT_FLOWS` and `AUTHENTIK_CACHE__TIMEOUT_POLICIES` are `"0"` on server and
+    worker (django's 0 = stored already expired, never served): every plan reads the account as it
+    is, no clock decides. MiConnect's volume makes the uncached evaluation free; application access
+    policies (the cotisant gate) are fresh too.
+  - **The release puts them there, and refuses its blueprints without them (owner, 2026-11-30).** The
+    host's compose file is not the runner's to write, its `.env` is (and compose hands it to server
+    and worker). A stable's `serve-prod` runs `deploy-stack.sh set-caches` after the version and
+    before the blueprints: both lines set to `0` in the `.env` (backed up first, rewritten in place
+    like the tag line), server and worker recreated on the tag they run ONLY when that changed
+    something or a container does not run with them (sign-in down about a minute, once), the deploy's
+    after-checks; a failure puts the `.env` back, recreates on it and fails the job. Then
+    `deploy-stack.sh caches` is the GATE: it refuses unless `docker inspect` of BOTH containers shows
+    both at `0`, so the apply step, which runs only when every step above succeeded, never reaches a
+    caching MiConnect. The morning preflight (gate 8's job) WARNS while they are missing (the stable
+    writes them), and the daily `drift` job warns until a stable carrying this step is released, then
+    fails red if they disappear. Postgres reads the same `.env` and ignores them; nothing here
+    restarts it (a hand `docker compose up -d` of the whole stack would, once).
+  - **Two authorizations at once in one session.** authentik keeps ONE plan per session
+    (`authentik/flows/plan`): an authorization started in a second tab overwrites the first tab's plan,
+    and a silent one (nothing owed) also clears it once it redirects - the first tab's flow page then
+    has no plan to run. authentik's own behaviour, as before this change (two flow pages already
+    overwrote each other); not fixed here, written down.
   - **The title.** `flows/templates/if/flow.html` writes `"title": "{{ flow_title }}"` into a `<script>`,
     so Django's HTML escape turns `'` into `&#x27;`, which a JS string keeps literally - not an
     encoding fault: the stored text is clean UTF-8 (read on production, no mojibake marker in any
-    consent prompt). Every flow title we write uses U+2019 for the apostrophe; on production, three
-    titles set by hand on 2026-09-25 (`default-authenticator-totp-setup`, `default-request`,
-    `default-source-enrollment`) still hold an ASCII one and show the same entity on their loading card.
+    consent prompt). Every flow title we write uses U+2019 for the apostrophe. Of the three titles set
+    by hand on 2026-09-25 that still held an ASCII one, `default-authenticator-totp-setup` is the
+    configure flow of the live TOTP stage, offered under the MFA settings, so its title is now in
+    `40-authentication.yaml`; `default-request` and `default-source-enrollment` are named by nothing
+    on production (no source, brand, stage or binding outside their own; read 2026-11-30) and are left.
 
   Held by `.github/scripts/tests/miconnect-flow-shell.test.mjs` (the four flags, the two cache
   settings, no escapable character in a blueprint flow title) and driven by `test-consent-flow.py`:
   step 0 reads every flow page's served title, step 4 asserts the authorize endpoint answers with the
   code at once in the same session right after the acceptance, step 6 the same for every provider,
-  step 9 after the reminder. **Applying it needs both halves in this order:** the two cache variables
-  on the host's stack (a recreate of server and worker; `deploy-stack.sh` deploys the image tag only),
-  then the blueprints (the next stable, or `apply-blueprints.sh`). The blueprints alone still fix the
-  flash for everyone who owes nothing, but leave a 300 s window of stale plans.
+  step 9 after the reminder; `authentik-release.test.sh` drives `set-caches` and `caches` against
+  its fake stack (written once, nothing restarted a second time, a failed recreate puts the `.env`
+  back, values never printed) and asserts the step precedes the apply. **By hand, only outside a
+  release:** `apply-blueprints.sh` alone must NOT be run while `deploy-stack.sh caches --project
+  miconnect` fails - the blueprints without the variables are the permanent stale-plan state above.
 - **Never in an impersonated session.** There `request.user` is the person impersonated, so an
   administrator was shown the terms and their tick would have landed on THAT account (driven
   2026-10-16). `miconnect-consent-needed` returns false when the session carries
