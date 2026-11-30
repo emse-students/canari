@@ -3198,7 +3198,8 @@ export class MlsDeliveryApi {
    * the remainder answers exactly what the `POST` of the whole tree answered.
    *
    * The whole tree goes by `POST` when the `GET` is absent (`404`, an older server - then for the
-   * session) or refuses a group too large to list (`413`).
+   * session) or refuses a group too large to list (`413`). A `404` from an old instance during a
+   * rolling deploy also switches the session to the `POST`: still correct, it costs bandwidth only.
    *
    * THROWS on any answer that is not one (a refusal, a transport failure): the caller then removes
    * nobody, and an unanswered question must not reach it looking like "none revoked". AN ALLOWLIST:
@@ -3284,17 +3285,32 @@ export class MlsDeliveryApi {
     if (!Array.isArray(data.revoked) || !Array.isArray(data.held)) {
       throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered no list`);
     }
+    // A `revoked` entry that names no device is NOT skipped: skipping it would read as "not revoked"
+    // for a leaf the server meant to name, so the whole answer is refused (the pass removes nobody).
     const revoked = new Set<string>();
-    for (const entry of data.revoked as Array<{ userId?: unknown; deviceId?: unknown }>) {
-      if (typeof entry?.userId !== 'string' || typeof entry.deviceId !== 'string') continue;
-      const key = canonicalIdentity(`${entry.userId}:${entry.deviceId}`);
-      if (key !== null) revoked.add(key);
+    for (const entry of data.revoked as Array<{ userId?: unknown; deviceId?: unknown } | null>) {
+      const key =
+        typeof entry?.userId === 'string' && typeof entry.deviceId === 'string'
+          ? canonicalIdentity(`${entry.userId}:${entry.deviceId}`)
+          : null;
+      if (key === null) {
+        throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered a malformed entry`);
+      }
+      revoked.add(key);
     }
+    // A `held` entry that names no device only sends its leaf to the POST (never a wrong answer),
+    // so it is skipped - and said, since a server that writes one is broken.
     const held = new Set<string>();
+    let malformedHeld = 0;
     for (const entry of data.held) {
-      if (typeof entry !== 'string') continue;
-      const key = canonicalIdentity(entry);
-      if (key !== null) held.add(key);
+      const key = typeof entry === 'string' ? canonicalIdentity(entry) : null;
+      if (key === null) malformedHeld++;
+      else held.add(key);
+    }
+    if (malformedHeld > 0) {
+      console.warn(
+        `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: ${malformedHeld} malformed held entr(y/ies) skipped - those leaves are asked by POST`
+      );
     }
     return { revoked, held };
   }

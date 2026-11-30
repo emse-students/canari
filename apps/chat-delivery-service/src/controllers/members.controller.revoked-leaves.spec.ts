@@ -328,9 +328,10 @@ function fakeFind(rows: Row[]) {
     findOne: jest.fn(
       async ({ where }: { where: Where }) => rows.find((r) => matches(r, where)) ?? null
     ),
-    find: jest.fn(async ({ where }: { where?: Where | Where[] } = {}) => {
+    find: jest.fn(async ({ where, take }: { where?: Where | Where[]; take?: number } = {}) => {
       const ors = Array.isArray(where) ? where : [where ?? {}];
-      return rows.filter((r) => ors.some((w) => matches(r, w)));
+      const found = rows.filter((r) => ors.some((w) => matches(r, w)));
+      return take === undefined ? found : found.slice(0, take);
     }),
   };
 }
@@ -344,9 +345,9 @@ describe('GET and POST /mls/groups/:groupId/revoked-leaves, against a store that
   function world(extra: { revoked?: Row[]; devices?: Row[]; seats?: Row[]; held?: Row[] } = {}) {
     const devices: Row[] = [
       { groupId: GROUP, userId: 'alice', deviceId: 'a-1', status: 'active' },
-      { groupId: GROUP, userId: 'bob', deviceId: 'b-1' },
+      { groupId: GROUP, userId: 'bob', deviceId: 'b-1', status: 'active' },
       // Carol holds ANOTHER group; her revoked device must never be named for this one.
-      { groupId: OTHER, userId: 'carol', deviceId: 'c-1' },
+      { groupId: OTHER, userId: 'carol', deviceId: 'c-1', status: 'active' },
       ...(extra.devices ?? []),
     ];
     const seats: Row[] = [{ groupId: GROUP, userId: 'sam' }, ...(extra.seats ?? [])];
@@ -469,6 +470,55 @@ describe('GET and POST /mls/groups/:groupId/revoked-leaves, against a store that
     expect(union).toEqual([...tree].sort(byCodePoint));
   });
 
+  it('never discloses a PENDING row: its device is out of `held` and its leaf is asked by POST', async () => {
+    const controller = world({
+      devices: [{ groupId: GROUP, userId: 'erin', deviceId: 'e-new', status: 'pending' }],
+      revoked: [{ userId: 'erin', deviceId: 'e-new', revokedAt: NOW }],
+    });
+
+    const got = await controller.listRevokedLeaves(GROUP, 'alice');
+    expect(got.held).not.toContain('erin:e-new');
+    expect(got.revoked).not.toContainEqual({ userId: 'erin', deviceId: 'e-new' });
+
+    // The POST still binds Erin through that pending row, as it always did.
+    const { outside, union } = await clientAsks(controller, ['erin:e-new', 'bob:b-1']);
+    expect(outside).toEqual(['erin:e-new']);
+    expect(union).toEqual(['bob:b-1', 'erin:e-new']);
+  });
+
+  it('a row stored `Bob` pairs with its revocation stored `bob` (the canonical spelling)', async () => {
+    const controller = world({
+      devices: [{ groupId: GROUP, userId: 'Bob', deviceId: 'b-9', status: 'active' }],
+      revoked: [{ userId: 'bob', deviceId: 'b-9', revokedAt: NOW }],
+    });
+    const tree = ['bob:b-9', 'BOB:b-1'];
+
+    const got = await controller.listRevokedLeaves(GROUP, 'alice');
+    expect(got.held).toContain('bob:b-9');
+    expect(got.revoked).toContainEqual({ userId: 'bob', deviceId: 'b-9' });
+    const { outside, union } = await clientAsks(controller, tree);
+    expect(outside).toEqual([]);
+    expect(union).toEqual(['BOB:b-1', 'bob:b-9']);
+    expect(union).toEqual(await wholeTreePost(controller, tree));
+  });
+
+  it('the reverse - a row `frank`, a revocation stored `FRANK` - answers exactly what the POST answers', async () => {
+    // A revocation is written under the guard's lowercased caller (`assertCallerOwnsUserId` demands
+    // the target equal it), so `FRANK` is a spelling no writer produces. Both routes match the
+    // stored spelling and its ASCII-lowercase form through the `(userId, deviceId)` index, never
+    // `LOWER(column)`: neither reaches it, and the GET plus the POST stays the POST.
+    const controller = world({
+      devices: [{ groupId: GROUP, userId: 'frank', deviceId: 'f-1', status: 'active' }],
+      revoked: [{ userId: 'FRANK', deviceId: 'f-1', revokedAt: NOW }],
+    });
+    const tree = ['Frank:f-1', 'frank:f-1', 'bob:b-1'];
+
+    const { union } = await clientAsks(controller, tree);
+
+    expect(union).toEqual(await wholeTreePost(controller, tree));
+    expect(union).toEqual(['bob:b-1']);
+  });
+
   it('asks no POST when every leaf of the tree has a row - the ordinary pass', async () => {
     const controller = world();
     const post = jest.spyOn(controller, 'getRevokedLeaves');
@@ -495,7 +545,7 @@ describe('GET and POST /mls/groups/:groupId/revoked-leaves, against a store that
 
   it('folds the user half as ASCII only, like the client and mls-core', async () => {
     const controller = world({
-      devices: [{ groupId: GROUP, userId: 'ÄNNE', deviceId: 'x-1' }],
+      devices: [{ groupId: GROUP, userId: 'ÄNNE', deviceId: 'x-1', status: 'active' }],
       revoked: [{ userId: 'ÄNNE', deviceId: 'x-1', revokedAt: NOW }],
     });
 
@@ -511,11 +561,22 @@ describe('GET and POST /mls/groups/:groupId/revoked-leaves, against a store that
       groupId: GROUP,
       userId: 'sam',
       deviceId: `s-${i}`,
+      status: 'active',
     }));
+    const controller = world({ devices });
+    const deviceFind = jest.spyOn(controller['deviceGroupRepo'], 'find');
+    const log = jest.spyOn(controller['logger'], 'log');
+    const warn = jest.spyOn(controller['logger'], 'warn');
 
-    await expect(world({ devices }).listRevokedLeaves(GROUP, 'alice')).rejects.toBeInstanceOf(
+    await expect(controller.listRevokedLeaves(GROUP, 'alice')).rejects.toBeInstanceOf(
       PayloadTooLargeException
     );
+    // Read one row past the bound, never the whole table; said at log level - a designed path.
+    expect(deviceFind).toHaveBeenCalledWith(
+      expect.objectContaining({ take: REVOKED_LEAVES_LIST_MAX + 1 })
+    );
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('refused 413'));
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('refuses a caller with no seat in the group with 403, before reading any revocation', async () => {

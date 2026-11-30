@@ -1106,15 +1106,17 @@ export class MembersController {
    * the server can answer - for an answer that is usually empty.
    *
    * **WHAT IT ANSWERS: `{ revoked, held }`.**
-   * - `held` - the canonical key ({@link canonicalDeviceKey}) of every device this group has a
-   *   `dm_device_group_memberships` row for, any status. A leaf whose key is here is ANSWERED by
-   *   `revoked` exactly as the `POST` answers it: the row binds its user to the group.
+   * - `held` - the canonical key ({@link canonicalDeviceKey}) of every device this group has an
+   *   ACTIVE `dm_device_group_memberships` row for. A leaf whose key is here is ANSWERED by
+   *   `revoked` exactly as the `POST` answers it: the row binds its user to the group. A PENDING
+   *   row is left out - a device awaiting its Welcome is not yet the members' business, so its id is
+   *   not disclosed to them - and its leaf, if one exists, is asked by the `POST`.
    * - `revoked` - the devices under an active revocation (`activeRevocationWhere`) among `held`, and
    *   among the devices a `dm_revoked_device_groups` row records as having held this group when their
    *   revocation purged their rows.
    *
    * **A LEAF OUTSIDE BOTH IS NOT ANSWERED HERE, AND THE CLIENT ASKS THE `POST` ABOUT IT - ONLY IT.**
-   * Such leaves exist: a pending row deleted by `runStalePendingCleanup` before a revocation, an Add
+   * Such leaves exist: a pending row, or one deleted by `runStalePendingCleanup` before a revocation, an Add
    * whose Welcome never arrived, a device GC or a PIN reset that purged without recording the group,
    * a revocation older than migration 041, an old client's commit with no `admits`. Answering them
    * here would mean binding a whole user (the `POST`'s rule) without being told which device is
@@ -1136,7 +1138,8 @@ export class MembersController {
    *
    * **THE BOUND.** More than {@link REVOKED_LEAVES_LIST_MAX} rows is REFUSED (`413`), never
    * truncated - an answer missing its tail would read as "not revoked" - and the client then asks
-   * the chunked `POST` about the whole tree.
+   * the chunked `POST` about the whole tree. Each read takes one row past the bound, no more, and
+   * the refusal is said at log level: a designed path, not a fault.
    */
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Throttle({ default: { limit: REVOKED_LEAVES_LIMIT_PER_MINUTE, ttl: 60_000 } })
@@ -1154,20 +1157,24 @@ export class MembersController {
       safeGroupId,
       caller
     );
+    // Each read stops one row past the bound: enough to know it is crossed, never the whole table.
     const [deviceRows, revokedHeldRows] = await Promise.all([
       this.deviceGroupRepo.find({
-        where: { groupId: safeGroupId },
+        where: { groupId: safeGroupId, status: 'active' as const },
         select: { userId: true, deviceId: true },
+        take: REVOKED_LEAVES_LIST_MAX + 1,
       }),
       this.revokedDeviceGroupRepo.find({
         where: { groupId: safeGroupId },
         select: { userId: true, deviceId: true },
+        take: REVOKED_LEAVES_LIST_MAX + 1,
       }),
     ]);
     const rowCount = deviceRows.length + revokedHeldRows.length;
     if (rowCount > REVOKED_LEAVES_LIST_MAX) {
-      this.logger.warn(
-        `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed rows=${rowCount} over the bound ${REVOKED_LEAVES_LIST_MAX} - refused 413, the client asks the POST`
+      // A DESIGNED PATH, NOT A FAULT: the client asks the chunked POST, which answers the same.
+      this.logger.log(
+        `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed rows>=${rowCount} over the bound ${REVOKED_LEAVES_LIST_MAX} - refused 413, the client asks the POST`
       );
       throw new PayloadTooLargeException(
         `More than ${REVOKED_LEAVES_LIST_MAX} device rows in this group`

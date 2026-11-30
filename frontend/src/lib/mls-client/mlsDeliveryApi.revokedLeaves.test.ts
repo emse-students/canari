@@ -55,9 +55,8 @@ describe('fetchRevokedLeaves - the GET', () => {
         revoked: [
           { userId: 'bob', deviceId: 'phone-1' },
           { userId: 'mallory', deviceId: 'x' },
-          { userId: 7, deviceId: 'y' },
         ],
-        held: ['bob:phone-1', 'bob:web-2', 'alice:phone-1', 42],
+        held: ['bob:phone-1', 'bob:web-2', 'alice:phone-1'],
       })
     );
 
@@ -65,6 +64,46 @@ describe('fetchRevokedLeaves - the GET', () => {
       a.fetchRevokedLeaves('kg-1', ['BOB:phone-1', 'bob:web-2', 'alice:phone-1'])
     ).resolves.toEqual(['BOB:phone-1']);
     expect(calls).toEqual([{ method: 'GET', url: URL_OF, body: null }]);
+  });
+
+  it('a malformed `revoked` entry refuses the whole answer - never skipped into "not revoked"', async () => {
+    for (const bad of [
+      { userId: 7, deviceId: 'y' },
+      null,
+      { userId: 'bob' },
+      { userId: 'a:b', deviceId: 'c' },
+    ]) {
+      const { api: a, calls } = api(() =>
+        json({ revoked: [{ userId: 'bob', deviceId: 'phone-1' }, bad], held: ['bob:phone-1'] })
+      );
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        await expect(a.fetchRevokedLeaves('kg-1', ['bob:phone-1'])).rejects.toThrow('malformed');
+      } finally {
+        error.mockRestore();
+      }
+      // Nothing more is asked: the pass removes nobody and asks again next time.
+      expect(calls).toHaveLength(1);
+    }
+  });
+
+  it('a malformed `held` entry is skipped and said - its leaf only goes to the POST', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { api: a, calls } = api((c) =>
+        c.method === 'GET'
+          ? json({ revoked: [], held: ['bob:phone-1', 42, ''] })
+          : json({ revoked: [] })
+      );
+
+      await expect(a.fetchRevokedLeaves('kg-1', ['bob:phone-1', 'bob:web-2'])).resolves.toEqual([]);
+
+      expect(calls[1]?.body?.identities).toEqual(['bob:web-2']);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain('2 malformed held');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('asks the POST about the leaves the GET does not cover - those only - and merges, in tree order', async () => {
@@ -243,5 +282,93 @@ describe('fetchRevokedLeaves - a server with no GET (legacy shim)', () => {
 
     // Never a POST, and the flag stays unset: the second group asked the GET again.
     expect(calls.map((c) => c.method)).toEqual(['GET', 'GET']);
+  });
+});
+
+/**
+ * THE REAL CLIENT AGAINST THE SERVER SPEC'S FIXTURE. A model of the two routes over the same rows as
+ * `members.controller.revoked-leaves.spec.ts` (`world()` plus its extras): the GET answers the
+ * ACTIVE rows as `held` and the revoked devices among them and the held-when-revoked records; the
+ * POST binds a whole user through any device row or seat. The real `fetchRevokedLeaves` (and its
+ * `canonicalIdentity`) must answer exactly what the POST of the whole tree answers.
+ */
+describe('fetchRevokedLeaves - the real client against the server fixture', () => {
+  interface DeviceRow {
+    userId: string;
+    deviceId: string;
+    status: 'active' | 'pending';
+  }
+  const ascii = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const key = (u: string, d: string) => `${ascii(u)}:${d}`;
+
+  const devices: DeviceRow[] = [
+    { userId: 'alice', deviceId: 'a-1', status: 'active' },
+    { userId: 'bob', deviceId: 'b-1', status: 'active' },
+    { userId: 'Bob', deviceId: 'b-9', status: 'active' },
+    { userId: 'erin', deviceId: 'e-new', status: 'pending' },
+  ];
+  const seats = ['sam'];
+  const heldWhenRevoked = [{ userId: 'dave', deviceId: 'd-1' }];
+  // Stored as the revoke route writes them: under the lowercased caller.
+  const revocations = [
+    { userId: 'bob', deviceId: 'b-1' },
+    { userId: 'bob', deviceId: 'b-old' },
+    { userId: 'bob', deviceId: 'b-9' },
+    { userId: 'carol', deviceId: 'c-1' },
+    { userId: 'dave', deviceId: 'd-1' },
+    { userId: 'sam', deviceId: 's-1' },
+    { userId: 'erin', deviceId: 'e-new' },
+  ];
+  const revokedKeys = new Set(revocations.map((r) => key(r.userId, r.deviceId)));
+
+  function serverPost(identities: string[]): string[] {
+    const bound = new Set([...devices.map((d) => ascii(d.userId)), ...seats]);
+    const held = new Set(heldWhenRevoked.map((h) => key(h.userId, h.deviceId)));
+    return identities.filter((id) => {
+      const [user, device] = id.split(':');
+      const k = key(user, device);
+      return (bound.has(ascii(user)) || held.has(k)) && revokedKeys.has(k);
+    });
+  }
+
+  function serverGet() {
+    const active = devices.filter((d) => d.status === 'active');
+    const candidates = [...active, ...heldWhenRevoked];
+    const revoked = candidates
+      .filter((c) => revokedKeys.has(key(c.userId, c.deviceId)))
+      .map((c) => ({ userId: ascii(c.userId), deviceId: c.deviceId }));
+    return { revoked, held: active.map((d) => key(d.userId, d.deviceId)) };
+  }
+
+  it('answers, leaf for leaf, what the POST of the whole tree answers', async () => {
+    const tree = [
+      'alice:a-1',
+      'BOB:b-1',
+      'bob:b-old',
+      'bob:b-9',
+      'dave:d-1',
+      'bob:b-live',
+      'sam:s-1',
+      'erin:e-new',
+      'nobody:n-1',
+      'carol:c-1',
+    ];
+    const { api: a, calls } = api((c) =>
+      c.method === 'GET' ? json(serverGet()) : json({ revoked: serverPost(c.body!.identities) })
+    );
+
+    const got = await a.fetchRevokedLeaves('kg-1', tree);
+
+    expect(got).toEqual(serverPost(tree));
+    expect(got).toEqual(['BOB:b-1', 'bob:b-old', 'bob:b-9', 'dave:d-1', 'sam:s-1', 'erin:e-new']);
+    // The pending device's id never came down in `held`, and its leaf went to the POST.
+    expect(calls[1]?.body?.identities).toEqual([
+      'bob:b-old',
+      'bob:b-live',
+      'sam:s-1',
+      'erin:e-new',
+      'nobody:n-1',
+      'carol:c-1',
+    ]);
   });
 });

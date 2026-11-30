@@ -73,7 +73,8 @@ measured backfill.
   group the `GET` refuses with `413`. The shim is the client sending the WHOLE tree to a server whose
   `GET` answers `404` (`fetchRevokedLeaves` in `mlsDeliveryApi.ts`, one `[LEGACY]` warn per session).
   A `404` is what proves the route is the missing part: the `GET` is skipped for the rest of the
-  session only after the `POST` that followed it ANSWERED.
+  session only after the `POST` that followed it ANSWERED. A `404` from an old instance during a
+  rolling deploy switches that session to the `POST` too - still correct, it costs bandwidth only.
 - **Removal condition.** Both estates serve the `GET` (read `GET .../revoked-leaves` on each, never
   inferred), which makes the `404` branch dead on the next client release: delete it, the
   `revokedLeavesGetMissing` flag and its spec cases.

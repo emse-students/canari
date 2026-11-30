@@ -437,7 +437,7 @@ export class MessagingController {
           ? (body.kind as string)
           : 'invalid';
     // An entrant's own word names the caller, whatever the body says. BOTH sides are keyed in the
-    // canonical form (`canonicalDeviceKey`: the user half trimmed and lowercased) before the cut, so
+    // canonical form (`canonicalDeviceKey`: the user half ASCII-lowercased, the device half exact) before the cut, so
     // an entrant's row and a member's report of the same entry pair whatever case either carried -
     // never on the client's own canonicalisation.
     const memberSaid =

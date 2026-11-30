@@ -229,7 +229,7 @@ an unhandled rejection before the component mounts. Nothing is a timer.
   [legacy-compatibility](../legacy-compatibility.md)) and a spec: a server change of its own.
 
 **Built 2026-11-30 - `revoked-leaves` as a `GET`.** `GET mls/groups/:groupId/revoked-leaves` answers
-`{ revoked, held }`: `held` the canonical key of every device row of THIS group (any status),
+`{ revoked, held }`: `held` the canonical key of every ACTIVE device row of THIS group (a pending one is not disclosed; its leaf goes to the `POST`),
 `revoked` the devices under an active revocation among them and among the exact devices a
 revocation recorded as having held it. The client (`fetchRevokedLeaves`) intersects it with its tree
 under `canonicalIdentity` (user half ASCII-folded, as `mls-core` and the server's
