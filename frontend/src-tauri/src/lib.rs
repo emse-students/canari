@@ -11,6 +11,7 @@ mod ipc_base64;
 mod keystore_bridge;
 mod native_cache;
 mod page_ring;
+mod process_logger;
 mod state;
 
 // `test` is in the gate so the shared background logic - the outbox batch drain in particular -
@@ -148,6 +149,9 @@ pub unsafe extern "system" fn JNI_OnLoad(
     vm: *mut jni::sys::JavaVM,
     _reserved: *mut std::ffi::c_void,
 ) -> jni::sys::jint {
+    // BEFORE anything below can log: a push handled by a killed app never starts Tauri, so this is
+    // the only point at which its `[PushBG]` lines can be given a logger.
+    process_logger::install();
     match unsafe { jni::JavaVM::from_raw(vm) } {
         Ok(vm) => {
             let _ = ANDROID_JAVA_VM.set(vm);
@@ -1624,6 +1628,29 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeSendM
 
 // ─── run() ────────────────────────────────────────────────────────────────
 
+/// The log plugin's configuration, shared by the two ways it is attached: as an ordinary plugin
+/// (desktop, iOS) and, on Android, with its sink split off so the process logger can own the global
+/// slot from `JNI_OnLoad` on ([`process_logger`]).
+fn log_plugin_builder() -> tauri_plugin_log::Builder {
+    tauri_plugin_log::Builder::new()
+        .level(process_logger::MAX_LEVEL)
+        // OPENMLS NARRATES ITS OWN FAILURES, AND NATIVE HAD NO ANSWER TO THAT UNTIL NOW.
+        // The library logs from inside its framing and validation code, where it knows
+        // nothing a reader could act on: `Sender data decryption error` names no group and
+        // no epoch, `Wrong Epoch: message.epoch() 1 > 10` names no group. Every path into
+        // it is wrapped by `mls_core`, which reports the same event with the group, both
+        // epochs and the marker every consumer keys on - or returns a typed `MlsError` the
+        // caller surfaces. So its narration is a duplicate of a better line, at every
+        // level, and at ERROR it is a duplicate that accuses.
+        //
+        // THE WEB HAS DECLINED TO REPEAT IT FOR A WHILE AND THIS END HAD NOT. That
+        // asymmetry is the exact shape of the `CannotDecryptOwnMessage` defect recorded in
+        // `mls-wasm/src/lib.rs`: a shim on one client, nothing on the other, and the
+        // untreated end quietly doing something worse. `level_for` keys on the emitting
+        // module, so unlike a text match it cannot drift with an upstream rewording.
+        .level_for(process_logger::SILENCED_TARGET, log::LevelFilter::Off)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "android")]
@@ -1638,27 +1665,14 @@ pub fn run() {
     #[cfg(all(desktop, not(dev)))]
     let port: u16 = 1421;
 
-    let builder = tauri::Builder::default()
-        .plugin(
-            tauri_plugin_log::Builder::new()
-                .level(log::LevelFilter::Debug)
-                // OPENMLS NARRATES ITS OWN FAILURES, AND NATIVE HAD NO ANSWER TO THAT UNTIL NOW.
-                // The library logs from inside its framing and validation code, where it knows
-                // nothing a reader could act on: `Sender data decryption error` names no group and
-                // no epoch, `Wrong Epoch: message.epoch() 1 > 10` names no group. Every path into
-                // it is wrapped by `mls_core`, which reports the same event with the group, both
-                // epochs and the marker every consumer keys on - or returns a typed `MlsError` the
-                // caller surfaces. So its narration is a duplicate of a better line, at every
-                // level, and at ERROR it is a duplicate that accuses.
-                //
-                // THE WEB HAS DECLINED TO REPEAT IT FOR A WHILE AND THIS END HAD NOT. That
-                // asymmetry is the exact shape of the `CannotDecryptOwnMessage` defect recorded in
-                // `mls-wasm/src/lib.rs`: a shim on one client, nothing on the other, and the
-                // untreated end quietly doing something worse. `level_for` keys on the emitting
-                // module, so unlike a text match it cannot drift with an upstream rewording.
-                .level_for("openmls", log::LevelFilter::Off)
-                .build(),
-        )
+    let builder = tauri::Builder::default();
+
+    // The log plugin: an ordinary plugin everywhere but Android, where the process logger already
+    // holds the global slot and the plugin's sink is attached in `setup` (`process_logger`).
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.plugin(log_plugin_builder().build());
+
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
@@ -1712,6 +1726,14 @@ pub fn run() {
         })
         .manage(Arc::new(commands::mail_socket::MailSockets::default()))
         .setup(move |app| {
+            // FIRST: from here on a line reaches the log file and the WebView as well as logcat
+            // (see `process_logger`); before it, logcat only.
+            #[cfg(target_os = "android")]
+            {
+                let (plugin, max_level, sink) = log_plugin_builder().split(app.handle())?;
+                process_logger::attach_plugin_sink(max_level, sink);
+                app.handle().plugin(plugin)?;
+            }
             let data_dir = app.path().app_data_dir().map_err(|e| format!("{e}"))?;
             log::info!("[Path] app_data_dir = {}", data_dir.display());
             std::fs::create_dir_all(&data_dir)?;

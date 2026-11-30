@@ -5942,8 +5942,8 @@ on the Mi 9T: [reading entry](../backlog.d/reading-owed-the-next-start-logs-why-
 
 `nativeProcessWelcomeBackground` used to answer a bare boolean, so the push service logged
 `processReceivedWelcomeBackground: join failed group=...` at error with no cause, and the Rust line
-that held it is lost in a killed app (no logger yet,
-[entry](../backlog.d/p2-the-rust-half-of-a-push-in-a-killed-android-app-logs-nowhere.md)). It answers
+that held it was lost in a killed app (no logger yet; one is installed at `JNI_OnLoad` since 1.8.4,
+[below](#the-rust-half-of-a-push-in-a-killed-android-app-logs-184)). It answers
 a token classified where it is thrown (`BackgroundJoinError`): `joined`, or `failed:<cause>:<prospect>`
 with the cause `write-refused` (foreground active, `mls.bin` moved: NOT_YET, warn - the app's own load
 joins the group), `welcome-refused` or `state-unreadable` (never from this state: error).
@@ -5957,3 +5957,46 @@ success (`process_welcome` answers it `Ok`), so it never reaches the failure bra
 send path says ONE warn line (`drainOutboxBackground: batch encrypt failed (<prospect>: <cause>) -> N
 message(s) stay queued`): an info line reaches logcat only, so the cause would vanish from the exported
 log, and NOT_YET also covers untyped OpenMls faults.
+
+## The Rust half of a push in a killed Android app logs (1.8.4)
+
+**The hole.** `tauri_plugin_log` installs the logger when Tauri starts. A push in a dead app calls
+Rust through JNI in a process where Tauri never starts, so every `[PushBG]` line of
+`mobile/background.rs` went to the `log` crate's no-op logger - exactly the lines a killed-app
+notification defect needs.
+
+**One logger for the whole life of the process** (`src-tauri/src/process_logger.rs`):
+
+- `JNI_OnLoad` - the first Rust code any push can run - installs `ProcessLogger` as the global logger,
+  before it logs anything. Until the plugin's sink exists, a record goes to logcat through
+  `android_logger::log`, the very call the plugin's own stdout target makes, so a line reads the same
+  either way; `openmls` is filtered as the plugin's builder does (`level_for("openmls", Off)`), and the
+  level is Debug.
+- A NORMAL start must not break on it: the plugin's setup returns an error when its own
+  `set_boxed_logger` finds the slot taken. So on Android the plugin is no longer registered in the
+  builder chain. The first thing `setup` does is `Builder::split` (the same configuration,
+  `log_plugin_builder()`, shared with desktop and iOS, which keep the ordinary plugin), hand the sink to
+  `ProcessLogger::attach` and register the split plugin. From then on a record goes to the plugin's sink
+  (logcat, the log file, the WebView) and NOT also to the fallback: one write per record.
+- A second attach is refused and said at error (setup ran twice); a failed `set_logger` at load is
+  written to logcat directly, there being no logger to tell.
+
+**What reaches only logcat, stated.** The plugin's sink needs the `AppHandle` (the log directory, the
+WebView), which exists only in `setup`, so it cannot be attached earlier: the Rust lines of the other
+plugins' initialisation, and EVERY line of a killed-app process (no WebView lives there to carry a line
+into the in-app log), go to logcat only, in the plugin's own `[target] message` shape so one grep works on
+both phases. The exported in-app log therefore never contains a killed-app push's Rust lines; what that
+push says to the in-app log is the Kotlin service's file (`NativePushLog`). The level and the silenced
+`openmls` target are one constant each (`process_logger::MAX_LEVEL`, `SILENCED_TARGET`), read by the
+plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`) fails if
+`log_plugin_builder().build()` ever becomes reachable on Android, which is what would bring the second
+`set_boxed_logger` back. Dependency: `android_logger` at the version the log plugin already locks.
+
+**Still open.** The same typed answer as the Welcome join
+([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
+entry points that answer a bare boolean ([entry](../backlog.d/p2-the-other-native-push-entry-points-answer-a-bare-boolean.md)).
+
+Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
+a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
+starting with the same letters is kept). Android-only code compiles on CI's Android job. Reading owed:
+[reading entry](../backlog.d/reading-owed-the-rust-half-of-a-push-in-a-killed-android-app-logs.md).
