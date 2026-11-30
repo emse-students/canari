@@ -27,9 +27,8 @@ and app-shell guard, MiConnect's generated `gate` service, rehearsed on a throwa
 sign-in outage while the stack switched), and the production `gate absent` row left
 `image-drift-known.txt`; the owner's own MiConnect sign-in through it was confirmed on 2026-11-27.
 
-**Left beside the readings: the gate's log names the interstitial, not the route.** Its
-`log_format leave_iab` writes `route=$leave_iab_route`, mapped from `$uri` - which, after the
-`try_files /interstitial.html` internal redirect, is `/interstitial.html` for every request it served.
-The route must be mapped from `$request_uri` (its first path segment, no query string) in
-`libs/leave-in-app-browser/nginx.ts`, the gate regenerated, and the generated file recopied to the
-host; the test reads the generated config for the `$request_uri` map.
+**The gate's log route is FIXED in code**: `$leave_iab_route` is now mapped from `$request_uri` in
+`libs/leave-in-app-browser/nginx.ts` and the gate regenerated (test: the generated config carries the
+`$request_uri` map). **Owed with it, by the lead after this ships:** recopy the generated
+`infrastructure/authentik/leave-in-app-browser/nginx.conf` to the production host and reload the
+`gate`, then read one `[leave-iab] interstitial served` line naming a real route.

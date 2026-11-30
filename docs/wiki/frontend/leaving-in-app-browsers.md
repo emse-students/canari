@@ -190,6 +190,13 @@ authentik's server before - in every `health` and release check and in the morni
 `miconnect-preflight` (which a stable's gate 8 reads). One probe, whichever stands there, so it needs
 no change on the day the gate is put in place.
 
+**Its log names the route requested** (`route=/first-segment`, never the query): `$leave_iab_route`
+is mapped from `$request_uri`. It was mapped from `$uri` first, which after the
+`try_files /interstitial.html` internal redirect is `/interstitial.html` for every request the
+gate served, so every line carried the same useless route (found 2026-11-28; the test reads the
+generated config for the `$request_uri` map). A change to the map reaches a stack only by
+recopying the generated `nginx.conf` to the host and reloading the `gate`.
+
 #### MiConnect in production - the hand step
 
 **The release does not deploy this service**: it moves only the authentik image tag, and the host's
