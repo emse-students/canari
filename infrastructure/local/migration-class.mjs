@@ -1,0 +1,149 @@
+// Classifies a migration file as SCHEMA-ONLY (the local replay may run it) or OTHER (it is skipped).
+//
+// WHY. The local database is a developer's: it holds their communities, salons and MLS state. Most
+// migration files are not schema - they backfill, rewrite, delete (042 deletes every community, chat-delivery
+// 015 every distribution group, 130 raises on partial data). Replaying them on every start would destroy
+// that data, so the replay is an ALLOWLIST: only a file whose every statement is on the list below runs.
+// The synchronized schema already carries what the entities declare; what only a migration creates
+// (a table, an index, a function) is exactly what these statements add, and each is idempotent.
+//
+// ALLOWED statements (conservative: when unsure, OTHER - a skipped file is reported, a destroyed row is not):
+//   CREATE TABLE IF NOT EXISTS (not `AS SELECT`), CREATE [UNIQUE] INDEX IF NOT EXISTS,
+//   CREATE [OR REPLACE] FUNCTION, CREATE EXTENSION IF NOT EXISTS, COMMENT ON, SET lock_timeout /
+//   statement_timeout, BEGIN/COMMIT around them, and ALTER TABLE ... ADD COLUMN IF NOT EXISTS (nothing else in the statement).
+// Anything else - INSERT, UPDATE, DELETE, DROP, TRUNCATE, DO, BEGIN/COMMIT, ADD CONSTRAINT, TYPE changes,
+// RENAME, a backslash meta-command - makes the whole file OTHER.
+//
+// `bun infrastructure/local/migration-class.mjs --write` regenerates `migrations-local-replay.txt`; the
+// guard test (`local-migrations.test.mjs`) fails when the list and this classifier disagree.
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, dirname, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/** Strips comments and string/dollar-quote contents, leaving statement skeletons split on `;`. */
+export function statements(sql) {
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const c = sql[i];
+    const two = sql.slice(i, i + 2);
+    if (two === '--') {
+      while (i < sql.length && sql[i] !== '\n') i++;
+    } else if (two === '/*') {
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth > 0) {
+        if (sql.slice(i, i + 2) === '/*') (depth++, (i += 2));
+        else if (sql.slice(i, i + 2) === '*/') (depth--, (i += 2));
+        else i++;
+      }
+      out += ' ';
+    } else if (c === "'") {
+      i++;
+      while (i < sql.length) {
+        if (sql[i] === "'" && sql[i + 1] === "'") i += 2;
+        else if (sql[i] === "'") break;
+        else i++;
+      }
+      i++;
+      out += "''";
+    } else if (c === '"') {
+      const j = sql.indexOf('"', i + 1);
+      out += sql.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === '$' && /^\$[A-Za-z_0-9]*\$/.test(sql.slice(i))) {
+      const tag = sql.slice(i).match(/^\$[A-Za-z_0-9]*\$/)[0];
+      const j = sql.indexOf(tag, i + tag.length);
+      if (j < 0) return null; // unterminated: unreadable, so OTHER
+      out += '$$';
+      i = j + tag.length;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out
+    .split(';')
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+}
+
+const ALLOWED = [
+  [/^CREATE TABLE IF NOT EXISTS /i, 'CREATE TABLE', (s) => !/\bAS SELECT\b/i.test(s)],
+  [/^CREATE (UNIQUE )?INDEX (CONCURRENTLY )?IF NOT EXISTS /i, 'CREATE INDEX'],
+  [/^CREATE (OR REPLACE )?FUNCTION /i, 'CREATE FUNCTION'],
+  [/^CREATE EXTENSION IF NOT EXISTS /i, 'CREATE EXTENSION'],
+  [/^COMMENT ON /i, 'COMMENT'],
+  // A transaction wrapper changes no data; what is inside it is judged statement by statement.
+  [/^(BEGIN|COMMIT|START TRANSACTION)( TRANSACTION)?$/i, 'transaction wrapper'],
+  [/^SET (LOCAL )?(lock_timeout|statement_timeout)\b/i, 'SET timeout'],
+  [
+    /^ALTER TABLE (IF EXISTS )?(ONLY )?\S+ ADD COLUMN IF NOT EXISTS /i,
+    'ADD COLUMN IF NOT EXISTS',
+    (s) =>
+      !/\b(DROP|RENAME|ALTER COLUMN|ADD CONSTRAINT|SET DATA|TYPE)\b/i.test(
+        s.replace(/\b(DEFAULT|CHECK)\b[^,]*/gi, '')
+      ),
+  ],
+];
+
+/** @returns {{kind: 'schema'|'other', reason: string}} */
+export function classify(sql) {
+  if (sql.includes('\\') && /(^|\n)\s*\\/.test(sql)) return { kind: 'other', reason: 'a psql meta-command' };
+  const list = statements(sql);
+  if (list === null) return { kind: 'other', reason: 'an unterminated dollar quote' };
+  if (list.length === 0) return { kind: 'other', reason: 'no statement' };
+  const opens = list.filter((s) => /^(BEGIN|START TRANSACTION)/i.test(s)).length;
+  const closes = list.filter((s) => /^COMMIT/i.test(s)).length;
+  if (opens !== closes) return { kind: 'other', reason: 'an unbalanced BEGIN/COMMIT would leak a transaction into the session' };
+  const kinds = new Set();
+  for (const s of list) {
+    const hit = ALLOWED.find(([re, , extra]) => re.test(s) && (!extra || extra(s)));
+    if (!hit) return { kind: 'other', reason: `${s.split(' ').slice(0, 3).join(' ')} is not schema-only` };
+    kinds.add(hit[1]);
+  }
+  return { kind: 'schema', reason: [...kinds].join(', ') };
+}
+
+/** Every migration file, repo-relative, in the deploy's order. */
+export function migrationFiles(root = ROOT) {
+  const files = [];
+  for (const app of readdirSync(join(root, 'apps')).sort()) {
+    const dir = join(root, 'apps', app, 'src', 'migrations');
+    let names;
+    try {
+      names = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const n of names) if (n.endsWith('.sql')) files.push(`apps/${app}/src/migrations/${n}`);
+  }
+  return files.sort();
+}
+
+/** The committed list's text for the current files. */
+export function render(root = ROOT) {
+  const head = `# THE LOCAL REPLAY'S ALLOWLIST (infrastructure/local/apply-local-migrations.sh). GENERATED: bun infrastructure/local/migration-class.mjs --write
+#
+# One line per migration file, \`replay|skip <repo-relative path> <why>\`. Only \`replay\` files run on the
+# local database; a \`skip\` is reported at each start. A file is \`replay\` only when EVERY statement is
+# schema-only and idempotent (migration-class.mjs); everything else (backfills, deletes, rewrites) would
+# alter a developer's data and is skipped. \`local-migrations.test.mjs\` fails when a file is missing here,
+# listed twice, or classified differently from this list, so nothing new is silently replayed or missed.
+`;
+  const lines = migrationFiles(root).map((f) => {
+    const { kind, reason } = classify(readFileSync(join(root, f), 'utf8'));
+    return `${kind === 'schema' ? 'replay' : 'skip'} ${f} ${reason}`;
+  });
+  return head + lines.join('\n') + '\n';
+}
+
+if (process.argv[1] && relative(process.argv[1], fileURLToPath(import.meta.url)) === '') {
+  if (process.argv.includes('--write')) {
+    writeFileSync(join(ROOT, 'infrastructure/local/migrations-local-replay.txt'), render());
+  } else {
+    process.stdout.write(render());
+  }
+}

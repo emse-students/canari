@@ -72,7 +72,6 @@ fi
 ok "apply_migrations() is extractable from the real script"
 
 guard="$(sed -n '/^require_orm_schema() {/,/^}/p' "$SCRIPT")"
-list_fn="$(sed -n '/^list_migration_files() {/,/^}/p' "$SCRIPT")"
 sentinel_decl="$(sed -n '/^readonly ORM_SENTINEL_TABLE=/p' "$SCRIPT")"
 ledger_decl="$(sed -n '/^readonly MIGRATION_LEDGER_TABLE=/p' "$SCRIPT")"
 SENTINEL="$(printf '%s' "$sentinel_decl" | sed "s/^readonly ORM_SENTINEL_TABLE='//; s/'$//")"
@@ -105,7 +104,6 @@ run_with_draining_psql() {
     eval "$ledger_decl"
     eval "$guard"
     eval "$hold_parts"
-    eval "$list_fn"
     eval "$fn"
     apply_migrations
   )
@@ -188,7 +186,6 @@ run_without_schema() {
     eval "$ledger_decl"
     eval "$guard"
     eval "$hold_parts"
-    eval "$list_fn"
     eval "$fn"
     apply_migrations
   )
@@ -430,7 +427,6 @@ run_hold() {
     eval "$ledger_decl"
     eval "$guard"
     eval "$hold_parts"
-    eval "$list_fn"
     eval "$fn"
     apply_migrations
   )

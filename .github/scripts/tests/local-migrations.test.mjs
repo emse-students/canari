@@ -1,0 +1,76 @@
+// Guards the CLASSIFICATION of every migration file for the local replay (infrastructure/local).
+//
+// A new migration must be either `replay` (every statement schema-only and idempotent) or `skip` (it
+// moves, rewrites or deletes data) in `migrations-local-replay.txt` - decided by the classifier, written
+// by `bun infrastructure/local/migration-class.mjs --write`, and checked here - so nothing new is
+// silently replayed over a developer's data, and nothing that creates schema is silently missed.
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { classify, migrationFiles } from '../../../infrastructure/local/migration-class.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+let pass = 0;
+let failed = 0;
+const check = (cond, msg) => {
+  if (cond) {
+    pass++;
+    console.log(`  ok   ${msg}`);
+  } else {
+    failed++;
+    console.log(`  FAIL ${msg}`);
+  }
+};
+
+const entries = readFileSync(join(ROOT, 'infrastructure/local/migrations-local-replay.txt'), 'utf8')
+  .split('\n')
+  .filter((l) => l && !l.startsWith('#'))
+  .map((l) => {
+    const [kind, path, ...why] = l.split(' ');
+    return { kind, path, why: why.join(' ') };
+  });
+const byPath = new Map();
+for (const e of entries) byPath.set(e.path, [...(byPath.get(e.path) ?? []), e]);
+const files = migrationFiles(ROOT);
+
+for (const f of files) {
+  const rows = byPath.get(f) ?? [];
+  if (rows.length !== 1) {
+    check(false, `${f} is listed ${rows.length} time(s) - run: bun infrastructure/local/migration-class.mjs --write`);
+    continue;
+  }
+  const want = classify(readFileSync(join(ROOT, f), 'utf8')).kind === 'schema' ? 'replay' : 'skip';
+  if (rows[0].kind !== want) check(false, `${f} is listed '${rows[0].kind}' but classifies '${want}' - regenerate the list`);
+  if (!rows[0].why) check(false, `${f} carries no reason`);
+}
+for (const p of byPath.keys()) if (!files.includes(p)) check(false, `${p} is listed and does not exist`);
+check(failed === 0, `all ${files.length} migration files are classified exactly once, consistently, with a reason`);
+
+// The classifier itself: the destructive shapes seen in this repository must never be `schema`.
+const mustSkip = {
+  'a DELETE': 'DELETE FROM channel_messages;',
+  'an unconditional DELETE in a transaction': 'BEGIN; DELETE FROM dm_groups; COMMIT;',
+  'a DO block': 'DO $$ BEGIN RAISE EXCEPTION $x$partial$x$; END $$;',
+  'an UPDATE backfill': 'UPDATE association_members SET permissions = permissions | 4;',
+  'a DROP': 'DROP TABLE IF EXISTS gone;',
+  'a TRUNCATE': 'TRUNCATE users;',
+  'a table filled by SELECT': 'CREATE TABLE IF NOT EXISTS t AS SELECT * FROM users;',
+  'a CREATE TABLE next to an INSERT': 'CREATE TABLE IF NOT EXISTS t (a int); INSERT INTO t VALUES (1);',
+  'a column type change': 'ALTER TABLE t ADD COLUMN IF NOT EXISTS a int, ALTER COLUMN b TYPE text;',
+  'a RENAME': 'ALTER TABLE t RENAME TO u;',
+  'an unbalanced BEGIN': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int);',
+  'a psql meta-command': '\\gexec',
+  'a DELETE hidden after a comment': '-- harmless\nDELETE FROM t; -- x',
+  'a DELETE after a string holding a semicolon': "SELECT ';'; DELETE FROM t;",
+};
+for (const [name, sql] of Object.entries(mustSkip)) check(classify(sql).kind === 'other', `${name} is skipped`);
+const mustReplay = {
+  'a table, an index and a column': 'CREATE TABLE IF NOT EXISTS t (a int); CREATE UNIQUE INDEX IF NOT EXISTS i ON t (a); ALTER TABLE t ADD COLUMN IF NOT EXISTS b int NOT NULL DEFAULT 0;',
+  'a function whose body writes (never run at creation)': "CREATE OR REPLACE FUNCTION f() RETURNS void AS $$ BEGIN DELETE FROM t; END $$ LANGUAGE plpgsql;",
+  'a wrapped table': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int); COMMIT;',
+  'a statement with no final semicolon': 'CREATE INDEX IF NOT EXISTS i ON t (a)',
+};
+for (const [name, sql] of Object.entries(mustReplay)) check(classify(sql).kind === 'schema', `${name} is replayed`);
+
+console.log(failed ? `${failed} of ${pass + failed} checks FAILED` : `all ${pass} checks passed`);
+process.exit(failed ? 1 : 0);

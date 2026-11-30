@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Does the LOCAL stack replay the migration files, in the right order, refusing what it must - and is
-# that the ONLY thing that ever relaxes the owner's hold?
+# The LOCAL replay of migration files: does it touch ONLY what it may, leave a developer's rows alone,
+# refuse a target that is not the local estate - and does every way of starting the stack run it?
 #
-# WHY THIS TEST EXISTS. The local schema comes from TypeORM `synchronize`, and nothing ran
-# `apps/*/src/migrations/*.sql` there: on 2026-10-22 every salon send failed locally on a table only
-# migration 090 creates. `infrastructure/local/apply-local-migrations.sh` now replays the files on
-# every `make run-services` / `reload-services` / `reset-services`. This asserts the OUTCOME against a
-# `psql` stub that records what it is sent, over a tree shaped like the repository's, and then asserts
-# the wiring that makes it run (the Makefile, the healthchecks that say the schema is built) and the
-# guard that keeps the production hold intact.
+# WHY. The local schema comes from `synchronize`; what only a migration creates (090's tombstones
+# table) never existed locally. `infrastructure/local/apply-local-migrations.sh` replays an ALLOWLIST of
+# schema-only files (migration-class.mjs, migrations-local-replay.txt) - never the data files (social 042
+# deletes every community, chat-delivery 015 every distribution group, 130 raises on partial data...).
+# The classification of every real file is guarded by local-migrations.test.mjs; this file asserts the
+# SCRIPT: a stub for its plumbing, and a real PostgreSQL for "seeded rows survive".
+# shellcheck disable=SC2016,SC2181 # the stub body is literal text; each probe reads its own $?
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -24,163 +24,113 @@ fail() {
 }
 
 SCRIPT="$REPO/infrastructure/local/apply-local-migrations.sh"
-LIST="$REPO/infrastructure/local/migrations-replayed-leniently.txt"
-[ -f "$SCRIPT" ] || {
-  printf '::error::%s not found\n' "$SCRIPT" >&2
-  exit 1
+TMP="$(mktemp -d)"
+CONTAINER=""
+cleanup() {
+  [ -z "$CONTAINER" ] || docker rm -f "$CONTAINER" >/dev/null 2>&1
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+# A tree shaped like the repository's: the script and a list over three tiny files.
+M="apps/svc/src/migrations"
+mkdir -p "$TMP/infrastructure/local" "$TMP/$M"
+cp "$SCRIPT" "$TMP/infrastructure/local/"
+printf 'SET lock_timeout = 1234;\nCREATE TABLE IF NOT EXISTS made_by_migration (id int);\n' >"$TMP/$M/001_schema.sql"
+printf 'DELETE FROM seeded;\nUPDATE seeded SET v = 0;\n' >"$TMP/$M/002_data.sql"
+# No trailing semicolon: the script must not let it swallow the reset that follows.
+printf 'CREATE INDEX IF NOT EXISTS made_idx ON made_by_migration (id)' >"$TMP/$M/003_no_semicolon.sql"
+LIST="$TMP/infrastructure/local/migrations-local-replay.txt"
+{
+  printf 'replay %s/001_schema.sql CREATE TABLE\n' "$M"
+  printf 'skip %s/002_data.sql DELETE FROM seeded is not schema-only\n' "$M"
+  printf 'replay %s/003_no_semicolon.sql CREATE INDEX\n' "$M"
+} >"$LIST"
+
+# The stub answers the sentinel probe and records the replay stream.
+printf '%s\n' '#!/usr/bin/env bash' \
+  'case "$*" in' \
+  '*to_regclass*) printf "%s\n" "${STUB_SENTINEL:-t}" ;;' \
+  '*) cat >"$STUB_RECORD" ;;' \
+  'esac' >"$TMP/psql-stub.sh"
+
+run_stub() {
+  (cd "$TMP" && LOCAL_PSQL="bash $TMP/psql-stub.sh" STUB_RECORD="$1" bash infrastructure/local/apply-local-migrations.sh 2>&1)
 }
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+printf 'the stream holds ONLY the allowlisted files, each followed by a reset\n'
+out="$(run_stub "$TMP/record")"
+rc=$?
+if [ "$rc" -eq 0 ]; then ok "the replay succeeds"; else fail "the replay failed ($rc): $out"; fi
+if grep -q 'DELETE FROM seeded' "$TMP/record"; then fail "a data file reached the stream"; else ok "the data file (DELETE/UPDATE) is NOT in the stream"; fi
+if grep -q 'made_by_migration' "$TMP/record" && grep -q 'made_idx' "$TMP/record"; then ok "both schema files are"; else fail "a schema file is missing from the stream"; fi
+if [ "$(grep -c '^RESET ALL;' "$TMP/record")" = "2" ]; then ok "RESET ALL follows each replayed file (a SET lock_timeout cannot leak)"; else fail "RESET ALL is not after each file"; fi
+if awk '/CREATE INDEX IF NOT EXISTS made_idx/{f=1} f&&/^;$/{s=1} f&&s&&/^RESET ALL;/{ok=1} END{exit ok?0:1}' "$TMP/record"; then ok "a file with no final ';' gets its own terminator before the reset"; else fail "an unterminated file can swallow the reset"; fi
+if grep -q '1 data/rewriting file(s) skipped' <<<"$out"; then ok "the skip is reported, with its count"; else fail "the skip is not reported: $out"; fi
 
-# A tree shaped like the repository's: the script, the library it sources, the lenient list, and three
-# services' migrations - one of them a listed file.
-mkdir -p "$TMP/infrastructure/local" "$TMP/infrastructure/lib"
-cp "$SCRIPT" "$TMP/infrastructure/local/"
-cp "$REPO"/infrastructure/lib/migrations.sh "$REPO"/infrastructure/lib/migration-hold.sh "$TMP/infrastructure/lib/"
-cp "$REPO/infrastructure/migration-approvals.txt" "$TMP/infrastructure/" 2>/dev/null || true
-printf 'apps/social-service/src/migrations/002_dropped.sql reads a column since dropped\n' \
-  >"$TMP/infrastructure/local/migrations-replayed-leniently.txt"
-for svc in core-service social-service chat-delivery-service; do
-  mkdir -p "$TMP/apps/$svc/src/migrations"
-  printf 'SELECT 1; -- %s 001\n' "$svc" >"$TMP/apps/$svc/src/migrations/001_a.sql"
-done
-printf 'SELECT 2; -- dropped column\n' >"$TMP/apps/social-service/src/migrations/002_dropped.sql"
-# A DROP: held by the owner's hold on every deploy. Locally it must be replayed all the same.
-printf 'DROP TABLE IF EXISTS gone;\n' >"$TMP/apps/core-service/src/migrations/002_drop.sql"
+printf '\nthe target and the precondition\n'
+out="$(cd "$TMP" && STUB_SENTINEL=f LOCAL_PSQL="bash $TMP/psql-stub.sh" STUB_RECORD="$TMP/r2" bash infrastructure/local/apply-local-migrations.sh 2>&1)"
+if [ $? -ne 0 ] && [ ! -s "$TMP/r2" ] && grep -q 'make run-services' <<<"$out"; then ok "no schema: refused, nothing sent, the remedy says to start the services"; else fail "a schemaless database was replayed: $out"; fi
+out="$(cd "$TMP" && DOCKER_HOST=tcp://elsewhere:2375 LOCAL_COMPOSE="docker compose -p canari-local" LOCAL_PROJECT=canari-local bash infrastructure/local/apply-local-migrations.sh 2>&1)"
+if [ $? -ne 0 ] && grep -q 'DOCKER_HOST' <<<"$out"; then ok "a DOCKER_HOST aims the replay at a non-local engine: refused"; else fail "DOCKER_HOST was not refused: $out"; fi
+out="$(cd "$TMP" && LOCAL_COMPOSE="docker compose -p canari-local" LOCAL_PROJECT=other bash infrastructure/local/apply-local-migrations.sh 2>&1)"
+if [ $? -ne 0 ] && grep -q 'canari-local' <<<"$out"; then ok "another compose project is refused"; else fail "another project was not refused: $out"; fi
+printf 'replay %s/999_gone.sql CREATE TABLE\n' "$M" >>"$LIST"
+out="$(run_stub "$TMP/r3")"
+if [ $? -ne 0 ] && grep -q '999_gone.sql is listed' <<<"$out"; then ok "a listed file that does not exist stops the replay (it cannot vanish silently)"; else fail "a missing listed file passed: $out"; fi
+sed -i '$d' "$LIST"
 
-# The stub: `to_regclass` answers per SENTINEL; anything else is the replay, whose stdin is recorded.
-cat >"$TMP/psql-stub.sh" <<'STUB'
-#!/usr/bin/env bash
-args="$*"
-case "$args" in
-*to_regclass*)
-  printf '%s\n' "${STUB_SENTINEL:-t}"
-  ;;
-*)
-  cat >"$STUB_RECORD"
-  if [ -n "${STUB_FAIL_IN:-}" ]; then
-    # What psql does under ON_ERROR_STOP: the marker of the file in progress, then the error.
-    printf 'canari-migration: %s\n' "$STUB_FAIL_IN"
-    printf 'ERROR:  column "x" does not exist\n'
-    exit 3
+printf '\nseeded rows SURVIVE a replay, on a real PostgreSQL\n'
+IMAGE="$(sed -n 's/^ *image: *\(postgres:18-alpine@sha256:[0-9a-f]*\).*/\1/p' "$REPO/infrastructure/local/docker-compose.yml" | sed -n 1p)"
+if [ -z "$IMAGE" ] || ! docker info >/dev/null 2>&1; then
+  fail "no Docker engine (or no pinned postgres image) - the survival of seeded rows cannot be proven"
+else
+  CONTAINER="canari-local-migrations-test-$$"
+  docker run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=t "$IMAGE" >/dev/null
+  psql_in() { docker exec -i "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"; }
+  ready=0
+  for _ in $(seq 1 60); do
+    if psql_in -c 'SELECT 1' >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  if [ "$ready" -ne 1 ]; then
+    fail "the test database never became ready"
+  else
+    psql_in -c "CREATE TABLE dm_group_members (id int); CREATE TABLE seeded (k int, v int); INSERT INTO seeded VALUES (1, 11), (2, 22); INSERT INTO dm_group_members VALUES (7);" >/dev/null
+    real="docker exec -i $CONTAINER psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres"
+    out="$(cd "$TMP" && LOCAL_PSQL="$real" bash infrastructure/local/apply-local-migrations.sh 2>&1)"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then ok "the replay runs on PostgreSQL"; else fail "the replay failed on PostgreSQL ($rc): $out"; fi
+    got="$(psql_in -At -c "SELECT string_agg(k || ':' || v, ',' ORDER BY k) FROM seeded" 2>&1)"
+    if [ "$got" = "1:11,2:22" ]; then ok "the developer's rows are untouched (1:11,2:22)"; else fail "seeded rows changed: $got"; fi
+    made="$(psql_in -At -c "SELECT to_regclass('made_by_migration') IS NOT NULL, to_regclass('made_idx') IS NOT NULL" 2>&1)"
+    if [ "$made" = "t|t" ]; then ok "the schema the files add exists (table and index)"; else fail "the schema files did not apply: $made"; fi
+    out2="$(cd "$TMP" && LOCAL_PSQL="$real" bash infrastructure/local/apply-local-migrations.sh 2>&1)"
+    if [ $? -eq 0 ]; then ok "a second replay is a no-op (idempotent)"; else fail "a second replay failed: $out2"; fi
   fi
-  ;;
-esac
-STUB
-chmod +x "$TMP/psql-stub.sh"
-
-
-printf '\nthe replay sends every file, in order, in ONE session\n'
-out="$(
-  cd "$TMP" && LOCAL_PSQL="bash $TMP/psql-stub.sh" STUB_RECORD="$TMP/record" bash infrastructure/local/apply-local-migrations.sh 2>&1
-)"
-rc=$?
-if [ "$rc" -eq 0 ]; then ok "the replay succeeds (exit 0)"; else
-  fail "the replay failed ($rc): $out"
-fi
-sent="$(sed -n 's/^\\echo canari-migration: //p' "$TMP/record")"
-expected="$(cd "$TMP" && find apps/*/src/migrations -name '*.sql' | sort)"
-if [ "$sent" = "$expected" ]; then
-  ok "all $(printf '%s\n' "$expected" | wc -l | tr -d ' ') files are in the stream, in the deploy's own order (list_migration_files)"
-else
-  fail "the stream names [$sent], expected [$expected]"
-fi
-if grep -q '^DROP TABLE IF EXISTS gone;' "$TMP/record"; then
-  ok "a file the owner's hold would refuse on a deploy (a DROP) is replayed locally - a local database holds nothing to protect"
-else
-  fail "a held file was not replayed locally"
-fi
-if grep -qF 'ON_ERROR_STOP' "$TMP/record" && [ "$(grep -c '^\\set ON_ERROR_STOP' "$TMP/record")" = "2" ]; then
-  ok "stop-on-error is lifted for the listed file ONLY: one off, one back on"
-else
-  fail "the lenient list does not lift ON_ERROR_STOP exactly once around its file"
-fi
-if awk '/^\\set ON_ERROR_STOP off/{o=1;next} /^\\set ON_ERROR_STOP on/{o=0;next} o&&/-- dropped column/{f=1} END{exit f?0:1}' "$TMP/record"; then
-  ok "the lifted stretch holds the listed file and nothing else"
-else
-  fail "the listed file is not the one inside the lifted stretch"
-fi
-if grep -q 'leniently' <<<"$out"; then ok "the summary says how many files were replayed leniently"; else fail "no lenient count in the summary"; fi
-
-printf '\nthe precondition is the deploy'"'"'s own, with a LOCAL remedy\n'
-out="$(
-  cd "$TMP" && STUB_SENTINEL=f LOCAL_PSQL="bash $TMP/psql-stub.sh" STUB_RECORD="$TMP/record2" bash infrastructure/local/apply-local-migrations.sh 2>&1
-)"
-rc=$?
-if [ "$rc" -ne 0 ] && [ ! -s "$TMP/record2" ]; then ok "a database with no schema is refused, and nothing is sent"; else fail "a schemaless database was replayed (rc $rc)"; fi
-if grep -q 'make run-services' <<<"$out" && ! grep -qi 'restore a backup\|dev-reset' <<<"$out"; then
-  ok "its remedy says to start the services, and never points at a backup restore or the dev reset"
-else
-  fail "the local refusal carries another estate's remedy: $out"
 fi
 
-printf '\na failing file stops the replay and is NAMED\n'
-out="$(
-  cd "$TMP" && STUB_FAIL_IN=apps/core-service/src/migrations/002_drop.sql LOCAL_PSQL="bash $TMP/psql-stub.sh" STUB_RECORD="$TMP/record3" bash infrastructure/local/apply-local-migrations.sh 2>&1
-)"
-rc=$?
-if [ "$rc" -ne 0 ] && grep -q 'stopped in apps/core-service/src/migrations/002_drop.sql' <<<"$out"; then
-  ok "the error names the file the session stopped in"
-else
-  fail "a failing replay did not name its file (rc $rc): $out"
-fi
-
-printf '\nthe lenient list cannot rot\n'
-listed=0
-while IFS= read -r line; do
-  case "$line" in '' | '#'*) continue ;; esac
-  listed=$((listed + 1))
-  path="${line%% *}"
-  reason="${line#* }"
-  if [ -f "$REPO/$path" ]; then ok "$path exists"; else fail "$path is listed and does not exist - delete the line"; fi
-  if [ "$reason" != "$line" ] && [ -n "$reason" ]; then ok "$path carries its reason"; else fail "$path carries no reason"; fi
-done <"$LIST"
-if [ "$listed" -gt 0 ]; then
-  ok "the list names $listed file(s)"
-else
-  fail "the list is empty - the replay would stop on the first file that reads a dropped column"
-fi
-
-printf '\nthe wiring: every way of bringing the local stack up replays the files\n'
+printf '\nthe wiring: every way of bringing the local stack up replays\n'
 mk="$REPO/Makefile"
 for target in run-services reload-services reset-services; do
   body="$(awk -v t="$target:" '$0==t{f=1;next} f&&/^$/{exit} f' "$mk")"
-  if grep -q 'local-stack-up' <<<"$body" && ! grep -q 'up -d' <<<"$body"; then
-    ok "$target comes up through local-stack-up"
-  else
-    fail "$target starts containers by itself and would skip the replay"
-  fi
+  if grep -q 'local-stack-up' <<<"$body" && ! grep -q 'up -d' <<<"$body"; then ok "$target comes up through local-stack-up"; else fail "$target starts containers by itself and would skip the replay"; fi
 done
 stack="$(sed -n '/^local-stack-up:/,/^$/p' "$mk")"
-if grep -q -- '--wait' <<<"$stack" && grep -q 'apply-local-migrations' <<<"$stack"; then
-  ok "local-stack-up waits for healthy services, THEN replays"
-else
-  fail "local-stack-up does not wait for health before the replay"
-fi
+if grep -q -- '--wait' <<<"$stack" && grep -q 'apply-local-migrations' <<<"$stack"; then ok "local-stack-up waits for healthy services, THEN replays"; else fail "local-stack-up does not wait for health before the replay"; fi
 compose="$REPO/infrastructure/local/docker-compose.yml"
 for svc in core-service social-service chat-delivery-service; do
   block="$(awk -v s="  $svc:" '$0==s{f=1;next} f&&/^  [a-z-]+:$/{f=0} f' "$compose")"
-  if grep -q 'healthcheck:' <<<"$block" && grep -q '/api/health' <<<"$block"; then
-    ok "$svc has a healthcheck on /api/health (green = its schema is built)"
-  else
-    fail "$svc has no healthcheck, so --wait cannot say its schema is built"
-  fi
+  if grep -q 'healthcheck:' <<<"$block" && grep -q '/api/health' <<<"$block"; then ok "$svc has a /api/health healthcheck"; else fail "$svc has no healthcheck, so --wait cannot say its schema is built"; fi
 done
 
-printf '\nthe production hold is untouched: only this script is the local estate\n'
-for f in infrastructure/deploy/deploy-environment.sh infrastructure/dev/reset-dev-to-seed.sh; do
-  if grep -qE 'ENVIRONMENT=.?local|apply-local-migrations' "$REPO/$f"; then
-    fail "$f reaches the local estate's relaxed replay"
-  else
-    ok "$f never names the local estate"
-  fi
+printf '\nno deploy path reaches the local replay\n'
+for f in infrastructure/deploy/deploy-environment.sh infrastructure/dev/reset-dev-to-seed.sh infrastructure/lib/migrations.sh; do
+  if grep -q 'apply-local-migrations\|migrations-local-replay' "$REPO/$f"; then fail "$f reaches the local replay"; else ok "$f never names it"; fi
 done
-if grep -q 'require_owner_approvals' "$REPO/infrastructure/lib/migrations.sh" && ! grep -q 'ENVIRONMENT.*local.*require_owner_approvals' "$REPO/infrastructure/lib/migrations.sh"; then
-  ok "apply_migrations still gates every unrecorded file through the owner's hold, whatever the estate"
-else
-  fail "apply_migrations no longer calls the hold unconditionally"
-fi
 
 printf '\n'
 if [ "$FAIL" -gt 0 ]; then

@@ -358,6 +358,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/env-from-prod.test.sh
 	@bash .github/scripts/tests/deploy-migrations.test.sh
 	@bash .github/scripts/tests/local-migrations.test.sh
+	@bun .github/scripts/tests/local-migrations.test.mjs
 	@bun .github/scripts/tests/migration-numbers.test.mjs
 	@bash .github/scripts/tests/deploy-registry-retry.test.sh
 	@bash .github/scripts/tests/deploy-replace.test.sh
@@ -671,7 +672,7 @@ local-stack-up:
 # construit : c'est ce fait, pas une horloge, qui autorise le rejeu. Toute la logique et le pourquoi
 # sont dans le script (infrastructure/local/apply-local-migrations.sh).
 apply-local-migrations:
-	@LOCAL_COMPOSE="$(LOCAL_COMPOSE)" bash infrastructure/local/apply-local-migrations.sh
+	@LOCAL_COMPOSE="$(LOCAL_COMPOSE)" LOCAL_PROJECT="$(LOCAL_PROJECT)" bash infrastructure/local/apply-local-migrations.sh
 
 # `up -d` REND 0 DÈS QUE LES CONTENEURS SONT LANCÉS, PAS QUAND ILS TIENNENT (2026-09-02).
 # Mesuré ce jour-là : trois services NestJS sont sortis en (1) quelques secondes après le

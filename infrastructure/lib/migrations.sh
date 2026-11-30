@@ -73,10 +73,7 @@ require_orm_schema() {
 
   printf '::error::the %s database has no schema - %s is absent, and no migration in this repository creates it (the ORM does, and it is disabled outside development). The migration files are deltas; they cannot bootstrap an empty database.\n' \
     "$ENVIRONMENT" "$ORM_SENTINEL_TABLE"
-  if [ "$ENVIRONMENT" = "local" ]; then
-    printf '::error::the local stack builds its schema from the entities (TYPEORM_SYNCHRONIZE=1), so the services must be up and healthy BEFORE the migration files are replayed - make run-services waits for that; a bare make apply-local-migrations needs the stack already running.
-'
-  elif [ "$ENVIRONMENT" = "dev" ]; then
+  if [ "$ENVIRONMENT" = "dev" ]; then
     printf '::error::give it a schema first: the owner runs the SCHEMA-ONLY restore in docs/wiki/infrastructure/dev-environment.md (no production row is copied, only the schema and the %s ledger), then the "dev-reset" job of scheduled.yml loads the fictional seed.\n' \
       "$MIGRATION_LEDGER_TABLE"
   else
@@ -153,13 +150,6 @@ require_owner_approvals() {
   return 0
 }
 
-# The migration files, in apply order, repo-relative: the ONE enumeration, shared by the deploy's loop
-# and the local stack's replay (`infrastructure/local/apply-local-migrations.sh`), so the two can never
-# disagree about which files exist or in what order they run.
-list_migration_files() {
-  find apps/*/src/migrations -name '*.sql' 2>/dev/null | sort || true
-}
-
 # CALLED BARE, and every gate inside it checked with an explicit `if`: bash suspends errexit inside a
 # function called under `||`, so `require_x || return 1` would let a failing command inside `require_x`
 # pass unnoticed. Bare, a deploy under `set -e` stops on the first failure; a caller without errexit
@@ -171,7 +161,7 @@ apply_migrations() {
   status=$?
   [ "$status" -eq 0 ] || return 1
 
-  migrations="$(list_migration_files)"
+  migrations="$(find apps/*/src/migrations -name '*.sql' 2>/dev/null | sort || true)"
   if [ -z "$migrations" ]; then
     printf 'no migration files found\n'
     return 0
