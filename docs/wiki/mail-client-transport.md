@@ -1226,7 +1226,8 @@ so turning it on again takes a new baseline: nothing that came while it was off 
   - It holds a persistent, low-importance, silent notification (channel `canari_mail_watch`).
     Its text says that hiding it does not stop the watch (owner, 2026-11-30): from Android 14 a
     foreground-service notification can be swiped away and the service keeps running, measured on
-    the Mi 9T on 1.8.4-alpha.5 (the service record stayed after the notice was dismissed).
+    the Mi 9T (Android 16) on 1.8.4-alpha.5 (the service record stayed after the notice was
+    dismissed). Below Android 14 a swipe is ignored and the notice is hidden from the channel's settings.
   - It is `START_NOT_STICKY`, and it leaves on any of: switch off, watcher stopped, page destroyed
     (`MainActivity.onDestroy`), task removed.
   - **It never outlives the page.** The watcher, its TLS and the session token live in the page
