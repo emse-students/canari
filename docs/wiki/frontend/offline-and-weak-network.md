@@ -905,6 +905,43 @@ Pinned by `outbox.test.ts` ("outbox uploads run OUTSIDE the lane", WP-OFF-9): a 
 
 **Owed - the iPhone reading that closes the entry.** On the iPhone 12, on the first pre-release carrying this: queue a 13 MB file with the Wi-Fi off, kill the app, relaunch, then turn the Wi-Fi back on. Read three things. (1) The bubble's percentage never decreases. (2) The send ends. (3) The in-app log export carries `[UPLOAD-RESUME] session ... opened`, and its `round N: ... KB/s` lines give the phone's own rate. Then cut the Wi-Fi once mid-upload: the next round's `resumed: the server holds k/n part(s)` must show k > 0. A rate of 40 to 65 KB/s with the workstation reaching 3 MB/s on the same Wi-Fi names the phone's path, not our code.
 
+### 13.10 A connection the system closed is reopened (2026-11-30)
+
+**What a 1.8.3 iPhone log showed.** After about 8 h in the background, iOS had closed the WebView's
+IndexedDB connections. Every store cached its `IDBDatabase` for the page's lifetime and never asked
+again, so every transaction threw `InvalidStateError: ... The database connection is closing` until
+a cold start. On the send path that is total: `noteFrameEmitted` (the send ratchet's count, which
+must be on disk before a frame leaves) failed, `SendCountNotDurableError` withheld the frame, and
+every text stayed "En attente"; a media's `OutboxBlobStore.put` failed, `OutboxEnqueueError` handed
+the file back to the composer. The app log, form drafts and the publish queue failed the same way.
+
+**The mechanism.** One owner, `IdbConnection` (`frontend/src/lib/db/idbConnection.ts`), opens,
+upgrades and caches the connection to ONE database, for every store: the MLS database (`hex.ts`),
+the outbox blobs, the publish queue, form draft copies, the app log, the tab-commit requests and the
+web message store (`IndexedDbStorage`). A connection is dropped from the cache the moment it is known
+closed:
+
+| Signal | When it arrives | What happens |
+| --- | --- | --- |
+| `close` event | the system's forced close (suspension, site data cleared) | dropped; the next call opens a new one |
+| `versionchange` | another document upgrades or deletes the database | the store's hook answers `close` (default) or `keep` |
+| `db.transaction()` throws `InvalidStateError` | the close-pending flag is set, the event not yet delivered | classified AT THE THROW as `IdbConnectionClosedError`, dropped, reopened ONCE |
+
+**Why it terminates.** `IdbConnection.transaction()` reopens exactly once: a fresh connection closed
+again before its first transaction is a store the system refuses, and the typed
+`IdbConnectionClosedError` reaches the caller. No timer, no loop. The reopen is logged at warn
+(`[idbConnection.reopen]`, with the database name), the system close too
+(`[idbConnection.closedBySystem]`): both are signals that the primary path met a dead handle.
+
+**The web message store, one step short.** `IndexedDbStorage` takes the handle through
+`ensureDb()` (64 sites, many spanning several transactions), so it gets the dropped-cache reopen on
+the `close` event but not the at-the-throw retry: a transaction asked between the close-pending flag
+and the event fails once. It runs only in a browser (the apps use SQLite), and moving its sites onto
+`transaction()` is [its own entry](../backlog.d/p2-the-web-message-store-classifies-a-closed-connection-at-the-throw.md).
+
+**The reading owed** is [its backlog entry](../backlog.d/reading-owed-ios-send-after-overnight-suspension.md):
+the iPhone app left in the background overnight, a text and an image sent in the morning.
+
 ## 14. A transport failure is one type on every platform (2026-10-14)
 
 **Measured on the Mi 9T, `v1.2.7-alpha.1`** (device-verification, "The Mi 9T readings of v1.2.7-alpha.1"): after an OFFLINE START, the `online` event's community listing failed and `[WORKSPACE-LOAD]` gave up `non-retryable`. For 2.5 min, online with the socket connected, the community rail was empty and every salon send or Retry was refused `listing-failed`, until the next foreground.

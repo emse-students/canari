@@ -1,5 +1,6 @@
 import { fromBase64, toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
+import { IdbConnection } from './idbConnection';
 import { appendLog } from '$lib/utils/sessionLog';
 import { OutboxPayloadUnreadableError } from './outboxCodec';
 import type { OutboxBlobRef, OutboxEntry } from './types';
@@ -168,49 +169,33 @@ export function idbCommitted(tx: IDBTransaction): Promise<void> {
 
 /** The per-user store of queued attachment bytes. Connection opened lazily, closed by `close()`. */
 export class OutboxBlobStore {
-  private readonly dbName: string;
-  private dbPromise: Promise<IDBDatabase> | null = null;
+  /** The connection to `CanariDBOutbox_<userId>`, reopened when the system closes it. */
+  private readonly connection: IdbConnection;
   /** Ids between their blob write and the end of their row write, in THIS document. */
   private readonly writing = new Set<string>();
 
   constructor(userId: string) {
-    this.dbName = DB_PREFIX + userId;
+    this.connection = new IdbConnection({
+      name: DB_PREFIX + userId,
+      version: 1,
+      upgrade: (db) => {
+        const store = db.createObjectStore(STORE, { keyPath: 'id' });
+        store.createIndex(BY_CREATED, 'createdAt', { unique: false });
+      },
+      // Registered while it holds a connection, so the wipe can close it before its delete.
+      onOpen: () => openStores.add(this),
+    });
   }
 
-  private open(): Promise<IDBDatabase> {
-    if (!this.dbPromise) {
-      this.dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-        const req = indexedDB.open(this.dbName, 1);
-        req.onupgradeneeded = () => {
-          const store = req.result.createObjectStore(STORE, { keyPath: 'id' });
-          store.createIndex(BY_CREATED, 'createdAt', { unique: false });
-        };
-        req.onsuccess = () => {
-          const db = req.result;
-          // A delete from another tab (the wipe) must not be blocked by this connection.
-          db.onversionchange = () => {
-            db.close();
-            this.dbPromise = null;
-          };
-          openStores.add(this);
-          resolve(db);
-        };
-        req.onerror = () => {
-          this.dbPromise = null;
-          reject(req.error);
-        };
-      });
-    }
-    return this.dbPromise;
+  /** A transaction on this store's database (see {@link IdbConnection.transaction}). */
+  private transaction(mode: IDBTransactionMode): Promise<IDBTransaction> {
+    return this.connection.transaction(STORE, mode);
   }
 
   /** Release the connection; a later call reopens it. */
   async close(): Promise<void> {
     openStores.delete(this);
-    const pending = this.dbPromise;
-    this.dbPromise = null;
-    if (!pending) return;
-    await pending.then((db) => db.close()).catch(() => undefined);
+    await this.connection.close();
   }
 
   /**
@@ -244,8 +229,7 @@ export class OutboxBlobStore {
         key,
         bytes as BufferSource
       );
-      const db = await this.open();
-      const tx = db.transaction(STORE, 'readwrite');
+      const tx = await this.transaction('readwrite');
       const done = idbCommitted(tx);
       const record: BlobRecord = { id, iv, cipher, createdAt: Date.now() };
       tx.objectStore(STORE).put(record);
@@ -265,10 +249,8 @@ export class OutboxBlobStore {
    */
   async get(id: string, keyB64: string): Promise<Uint8Array> {
     Log.d('outboxBlob.get', { id });
-    const db = await this.open();
-    const record = (await idbRequest(
-      db.transaction(STORE, 'readonly').objectStore(STORE).get(id)
-    )) as BlobRecord | undefined;
+    const tx = await this.transaction('readonly');
+    const record = (await idbRequest(tx.objectStore(STORE).get(id))) as BlobRecord | undefined;
     if (!record) {
       Log.d('outboxBlob.get.missing', { id });
       throw new OutboxBlobMissingError(id);
@@ -295,8 +277,7 @@ export class OutboxBlobStore {
 
   /** Remove `id`'s blob. Absent is success. */
   async delete(id: string): Promise<void> {
-    const db = await this.open();
-    const tx = db.transaction(STORE, 'readwrite');
+    const tx = await this.transaction('readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(STORE).delete(id);
     await done;
@@ -305,8 +286,7 @@ export class OutboxBlobStore {
   /** Remove every blob (account reset). Storage layers call it through {@link clearOutboxBlobsLast}. */
   async clear(): Promise<void> {
     Log.d('outboxBlob.clear');
-    const db = await this.open();
-    const tx = db.transaction(STORE, 'readwrite');
+    const tx = await this.transaction('readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(STORE).clear();
     await done;
@@ -314,14 +294,10 @@ export class OutboxBlobStore {
 
   /** Every stored id with its write time, read from the index KEYS only - no blob is loaded. */
   async list(): Promise<Array<{ id: string; createdAt: number }>> {
-    const db = await this.open();
+    const tx = await this.transaction('readonly');
     const out: Array<{ id: string; createdAt: number }> = [];
     await new Promise<void>((resolve, reject) => {
-      const req = db
-        .transaction(STORE, 'readonly')
-        .objectStore(STORE)
-        .index(BY_CREATED)
-        .openKeyCursor();
+      const req = tx.objectStore(STORE).index(BY_CREATED).openKeyCursor();
       req.onsuccess = () => {
         const cursor = req.result;
         if (!cursor) return resolve();

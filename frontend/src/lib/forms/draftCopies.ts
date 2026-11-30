@@ -27,6 +27,7 @@
  */
 import type { CreateFormPayload } from './api';
 import { idbCommitted, idbRequest } from '$lib/db/outboxBlob';
+import { IdbConnection } from '$lib/db/idbConnection';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { deleteIndexedDbByName } from '$lib/utils/indexedDbDelete';
 import { appendLog } from '$lib/utils/sessionLog';
@@ -81,7 +82,8 @@ export class FormDraftCopyAccountGoneError extends Error {
 
 /** The device copies of one account. */
 export class FormDraftCopyStore {
-  private db: Promise<IDBDatabase> | null = null;
+  /** The connection to the account's copies database, reopened when the system closes it. */
+  private readonly connection: IdbConnection;
 
   /**
    * @param signedIn whether `userId` is the account signed in NOW - read before opening the
@@ -90,53 +92,43 @@ export class FormDraftCopyStore {
   constructor(
     readonly userId: string,
     private readonly signedIn: () => boolean = () => currentUserId() === userId
-  ) {}
+  ) {
+    this.connection = new IdbConnection({
+      name: formDraftCopiesDbName(userId),
+      version: DB_VERSION,
+      upgrade: (db) => {
+        if (!db.objectStoreNames.contains(COPIES)) {
+          db.createObjectStore(COPIES, { keyPath: 'key' });
+        }
+      },
+      // A `deleteDatabase` (sign-out, the account wipe) asks every connection to go: this one
+      // does, so the delete completes instead of blocking on it.
+      onVersionChange: () => {
+        appendLog('[FORM-DRAFT-COPY] store closed: the database is being deleted');
+        return 'close';
+      },
+    });
+  }
 
   /** Throws when the account is gone; the open connection, if any, is closed with it. */
   private guard(): void {
     if (this.signedIn()) return;
-    const db = this.db;
-    this.db = null;
-    void db?.then((d) => d.close()).catch(() => undefined);
+    void this.connection.close();
     throw new FormDraftCopyAccountGoneError(this.userId);
   }
 
-  private async open(): Promise<IDBDatabase> {
+  private async transaction(stores: string, mode: IDBTransactionMode): Promise<IDBTransaction> {
     // Never `indexedDB.open` for a signed-out account: it would recreate the erased database.
     this.guard();
-    this.db ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open(formDraftCopiesDbName(this.userId), DB_VERSION);
-      req.onupgradeneeded = () => {
-        if (!req.result.objectStoreNames.contains(COPIES)) {
-          req.result.createObjectStore(COPIES, { keyPath: 'key' });
-        }
-      };
-      req.onsuccess = () => {
-        const db = req.result;
-        // A `deleteDatabase` (sign-out, the account wipe) asks every connection to go: this one
-        // does, so the delete completes instead of blocking on it.
-        db.onversionchange = () => {
-          appendLog('[FORM-DRAFT-COPY] store closed: the database is being deleted');
-          db.close();
-          this.db = null;
-        };
-        resolve(db);
-      };
-      req.onerror = () => {
-        this.db = null;
-        reject(req.error);
-      };
-    });
-    const db = await this.db;
+    const tx = await this.connection.transaction(stores, mode);
     // The sign-out may have come while the database opened.
     this.guard();
-    return db;
+    return tx;
   }
 
   /** Writes `copy`, replacing the one its key held (and the one its create key held, once created). */
   async put(copy: FormDraftCopy): Promise<void> {
-    const db = await this.open();
-    const tx = db.transaction(COPIES, 'readwrite');
+    const tx = await this.transaction(COPIES, 'readwrite');
     const done = idbCommitted(tx);
     const copies = tx.objectStore(COPIES);
     copies.put(copy);
@@ -146,17 +138,15 @@ export class FormDraftCopyStore {
 
   /** The copy keyed `key`, or `null` when every edit of it reached the server. */
   async get(key: string): Promise<FormDraftCopy | null> {
-    const db = await this.open();
-    const row = await idbRequest(db.transaction(COPIES, 'readonly').objectStore(COPIES).get(key));
+    const tx = await this.transaction(COPIES, 'readonly');
+    const row = await idbRequest(tx.objectStore(COPIES).get(key));
     return (row as FormDraftCopy | undefined) ?? null;
   }
 
   /** Every copy this account holds. */
   async list(): Promise<FormDraftCopy[]> {
-    const db = await this.open();
-    return (await idbRequest(
-      db.transaction(COPIES, 'readonly').objectStore(COPIES).getAll()
-    )) as FormDraftCopy[];
+    const tx = await this.transaction(COPIES, 'readonly');
+    return (await idbRequest(tx.objectStore(COPIES).getAll())) as FormDraftCopy[];
   }
 
   /**
@@ -164,8 +154,7 @@ export class FormDraftCopyStore {
    * on, in ONE transaction. Absent (already sent), nothing is written.
    */
   async rekey(clientCreateId: string, formId: string): Promise<void> {
-    const db = await this.open();
-    const tx = db.transaction(COPIES, 'readwrite');
+    const tx = await this.transaction(COPIES, 'readwrite');
     const done = idbCommitted(tx);
     const copies = tx.objectStore(COPIES);
     const read = copies.get(clientCreateId);
@@ -185,8 +174,7 @@ export class FormDraftCopyStore {
    * @returns whether a copy was deleted.
    */
   async deleteIfSent(keys: string[], saveId: string): Promise<boolean> {
-    const db = await this.open();
-    const tx = db.transaction(COPIES, 'readwrite');
+    const tx = await this.transaction(COPIES, 'readwrite');
     const done = idbCommitted(tx);
     const copies = tx.objectStore(COPIES);
     let deleted = false;
@@ -205,8 +193,7 @@ export class FormDraftCopyStore {
 
   /** Deletes the copies under `keys`, whatever save they name (published, discarded, refused). */
   async delete(keys: string[]): Promise<void> {
-    const db = await this.open();
-    const tx = db.transaction(COPIES, 'readwrite');
+    const tx = await this.transaction(COPIES, 'readwrite');
     const done = idbCommitted(tx);
     for (const key of keys) tx.objectStore(COPIES).delete(key);
     await done;

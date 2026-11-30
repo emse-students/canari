@@ -58,6 +58,7 @@
 import { isAppInForeground, onAppScreenChange } from './appForeground';
 import { isMobileTauriRuntime } from './appVersion';
 import { renderLogPayload } from './Log';
+import { IdbConnection } from '$lib/db/idbConnection';
 import { redactLogLine, type RedactedLine } from './appLogRedact';
 import { tabLogTag } from './tabIdentity';
 import { yieldToMainThread } from './scheduling/yieldToMainThread';
@@ -106,7 +107,6 @@ let droppedLines = 0;
 let redactedValues = 0;
 let persistence: PersistenceState = 'ok';
 let persistenceError = '';
-let dbPromise: Promise<IDBDatabase> | null = null;
 let flushChain: Promise<void> = Promise.resolve();
 let capturing = false;
 let lifecycleInstalled = false;
@@ -207,38 +207,23 @@ export function captureConsoleLine(level: CapturedLevel, args: readonly unknown[
   }
 }
 
-/** Opens (once) the log database. Rejects when IndexedDB is absent or refuses. */
-function openDb(): Promise<IDBDatabase> {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB is not available in this runtime'));
-      return;
-    }
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const store = request.result.createObjectStore(STORE, { autoIncrement: true });
-      // Lets a flush read every record's SIZE and key without reading the text.
-      store.createIndex(BY_CHARS, 'chars');
-    };
-    request.onsuccess = () => {
-      const db = request.result;
-      // Another tab upgrading, or the device wipe deleting the database: let go at once.
-      db.onversionchange = () => {
-        db.close();
-        dbPromise = null;
-      };
-      resolve(db);
-    };
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB open failed'));
-  });
-  return dbPromise;
-}
+/**
+ * The log database's connection - reopened when the system closes it (a WebView suspended for
+ * hours), and closed on any `versionchange`: another tab upgrading, or the device wipe deleting it.
+ */
+const logDb = new IdbConnection({
+  name: DB_NAME,
+  version: 1,
+  upgrade: (db) => {
+    const store = db.createObjectStore(STORE, { autoIncrement: true });
+    // Lets a flush read every record's SIZE and key without reading the text.
+    store.createIndex(BY_CHARS, 'chars');
+  },
+});
 
 /** Adds one chunk and deletes the oldest ones until the ring is back under its bound. */
-function writeChunk(db: IDBDatabase, chunk: Chunk): Promise<number> {
+function writeChunk(tx: IDBTransaction, chunk: Chunk): Promise<number> {
   return new Promise<number>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
     const store = tx.objectStore(STORE);
     let evicted = 0;
     store.add(chunk);
@@ -275,10 +260,7 @@ function writeChunk(db: IDBDatabase, chunk: Chunk): Promise<number> {
 
 /** Closes the log database's connection, if one is open, so the next write opens a fresh one. */
 function dropConnection(): void {
-  if (!dbPromise) return;
-  const closing = dbPromise;
-  dbPromise = null;
-  void closing.then((db) => db.close()).catch(() => undefined);
+  void logDb.close();
 }
 
 /**
@@ -296,8 +278,8 @@ export function flushAppLog(): Promise<void> {
     pending = [];
     pendingChars = 0;
     try {
-      const db = await openDb();
-      await writeChunk(db, { chars, text: lines.join('\n') });
+      const tx = await logDb.transaction(STORE, 'readwrite');
+      await writeChunk(tx, { chars, text: lines.join('\n') });
     } catch (error) {
       // The wipe closed the connection under this write: the lines were asked to go, so they go,
       // and the state stays `discarded` rather than reading as a storage failure.
@@ -366,9 +348,9 @@ function redactStoredLine(stored: string): RedactedLine {
 
 /** Every stored record, in key order. */
 async function readChunks(): Promise<Chunk[]> {
-  const db = await openDb();
+  const tx = await logDb.transaction(STORE, 'readonly');
   return new Promise<Chunk[]>((resolve, reject) => {
-    const request = db.transaction(STORE, 'readonly').objectStore(STORE).getAll();
+    const request = tx.objectStore(STORE).getAll();
     request.onsuccess = () => resolve(request.result as Chunk[]);
     request.onerror = () => reject(request.error ?? new Error('log read failed'));
   });
@@ -492,9 +474,9 @@ function readOnScreenMarker(): MarkerState {
 /** The stamp of the last line that reached disk, or `unknown` when none can be read. */
 async function lastWrittenStamp(): Promise<string> {
   try {
-    const db = await openDb();
+    const tx = await logDb.transaction(STORE, 'readonly');
     const chunk = await new Promise<Chunk | undefined>((resolve, reject) => {
-      const cursor = db.transaction(STORE, 'readonly').objectStore(STORE).openCursor(null, 'prev');
+      const cursor = tx.objectStore(STORE).openCursor(null, 'prev');
       cursor.onsuccess = () => resolve(cursor.result?.value as Chunk | undefined);
       cursor.onerror = () => reject(cursor.error ?? new Error('log read failed'));
     });
