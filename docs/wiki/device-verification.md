@@ -22,6 +22,32 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The Mi 9T readings of 2026-11-30, afternoon (`1.8.4-alpha.6`, build `100800406`): photos, replies, jumps, links, the sync notice
+
+The Mi 9T (adb, Android 16, `versionCode` `100800406`) ran on dev with the owner's account and no mail screen opened, in the DM with the Zeta test account and, for a link reading, on a test post of the "Club d'Echecs Fictif" space. The app log was read over CDP from the page's console buffer (`Runtime.consoleAPICalled`; this build's console is NOT in logcat). The peer was the Zeta web seat W9, used only to send DM messages and one reply comment (the comment and its reply were deleted afterwards). The theme was switched to Sombre in Settings for the dark pass and was left there.
+
+| Item | Surface | Verdict |
+| --- | --- | --- |
+| A voice note is recorded, not called (rows 1 and 2), two notes of about 6 s | Mi 9T | PASS (`capture as recording (call phase none)`, `echo=false noise=false agc=false ch=1 rec=as-granted`, mode `MODE_NORMAL`) |
+| A chat camera photo: the HD switch is offered, both sends re-encode to WebP (19.6 KB off, 43.6 KB on, `hd=true`) | Mi 9T, in-app camera | PARTIAL (the camera captures 718x1278, so the 1600 px and 2560 px ceilings, the HEIC refusal and the GIF were not exercised) |
+| A photo sent as a reply: no frame, quote attached with the thumbnail; a reply to a captioned photo draws its thumbnail beside the caption | Mi 9T, light and dark | PASS (the cold start is NOT read) |
+| The jump outline hugs the bubble: a photo alone, a captioned photo, an own text bubble; the quote chip is not outlined | Mi 9T, light; the text bubble also dark | PASS for those three cases (poll, middle bubble, a captioned photo that arrived live NOT read) |
+| A comment push tapped from the shade opens the post at its top with the reply outlined in the middle of the comments sheet; the notification leaves the shade | Mi 9T, dark | PASS |
+| A plain post link opened over a scrolled feed starts at the top of the page; five tab swipes open every tab at offset 0 | Mi 9T, dark | PASS |
+| A long post's page shows its whole text, no "Voir plus" | Mi 9T, dark | PASS |
+| A grid viewer shows Download, saving the right file name; the swipe-to-next case and the "+N" cell | Mi 9T | PARTIAL (first cell only) |
+| "Synchronisation en attente" absent with the app in the background, after a tap from the shade, and with the app open for two minutes | Mi 9T | PASS (the refused frame was not produced) |
+| The tutorial path: node 2 clear of Le Pic; the dark theme of the path and the Games page | Mi 9T | PASS |
+| Campus trend, biometric sheet, shade reply to a deleted conversation, unnamed group push | Mi 9T | NOT taken (they need a killed app or a trend run; see below) |
+| Admin queue badges, the Alumni duplicate notice | Mi 9T | NOT taken (the phone's account is not an admin: `mayOpenAdmin:false`) |
+| Post audio, the reel overlay's remaining rows, the dismissed biometric sheet | Mi 9T | NOT taken |
+
+**WHAT HAPPENED AT THE END, AND WHAT IT OWES.** At 16:04 the grid viewer's Download opened the system save dialog (`PickActivity`, "Download", the name `rdg1.jpg`, bench files only). The app stayed behind it for about a minute; at 16:05:27 the system killed the process: `am_kill ... fr.emse.canari ... one-time permission revoked`. A microphone or camera permission granted "only this time" (the 2026-11-24 permission-prompt reading re-granted one that way) is revoked when the app leaves the foreground, and Android ends the process with it. So a one-time grant makes any trip to a system dialog a process kill, whatever the lane does, which is worth knowing for the save dialog itself (a user who saved a picture from the viewer would lose the app). The lane did not relaunch the app: on `1.8.4-alpha.6` the next start is a cold start that erases the owner's remembered mail password's sealed copy, so the phone was left on the save dialog for the lead to decide (install `alpha.7` first, then start it). The theme stays on Sombre; set it back to Automatique in Settings > Preferences.
+
+**A fixture touched by accident.** Dev's Campus feed now carries the trend fixture ("RD trend P2 (controle)", "RD trend P4 (lien)"). While scrolling to a five-picture post the lane passed over P4's lower card and P2's whole card for about ten seconds; the native seen-record did not grow (`mirrored 1 post(s), 1 held` before and after), but the control of the trend reading should be re-checked ([entry](backlog.d/reading-owed-a-campus-trend-for-a-displayed-post-shows-nothing.md)).
+
+**The shade carries the owner's real notifications** (messengers of a real group, a photo-memory app): the lane only tapped its own test notifications and read nothing else; none of that content is written here.
+
 ## The readings of 2026-11-30 (`1.8.4-alpha.4`, build `100800404`): Minesweeper, the mail sign-in, MiConnect
 
 The Mi 9T took the `1.8.4-alpha.4` APK (adb, `versionCode` `100800404`, light theme); the iPhone 12 took the TestFlight build `100800404` (`1.8.4`; read with `apps list`) in English, light theme. The Mi 9T's PIN gate refused the PIN of the harness file on dev (the dev copy had been re-registered since), so the lead took the product's own reset path (`PIN oublie`) and wrote the same PIN back: the account's old encrypted messages on that device are gone, which no reading here needed. A web sign-in on dev was driven from the W3 scratch profile (wiped first) with a recorder polling the tab titles every 30 ms.
