@@ -187,6 +187,20 @@ export function pageFactsSettled(facts: WatchFacts): boolean {
 }
 
 /**
+ * Why {@link nativeWatchWanted} answered `null` for `facts` - the facts not yet read, in the order it
+ * reads them - for the one line that says the sealed copy was left as it is. Pure.
+ */
+export function nativeCopyLeftBecause(facts: WatchFacts): string {
+  if (!facts.client) return 'no mail client is built yet';
+  if (!facts.mailKnown) return "the server's mail mode is not read yet";
+  if (facts.state === 'unavailable') return 'the school reports the account inactive';
+  if (facts.state === 'needs_password')
+    return `the password ask (${facts.passwordReason ?? 'no reason'}) is not a fact about the password`;
+  if (facts.state === 'signed_out') return 'the mailbox has not resumed yet';
+  return `the mailbox is ${facts.state}`;
+}
+
+/**
  * Whether Android's native watcher should hold a sealed copy of the password (lot 4b): the iOS flag's
  * rule ({@link backgroundRefreshWanted}: only READ facts decide, an unknown one leaves it), plus the
  * user's own "remember" - an open mailbox whose password is not remembered is a fact read false.
@@ -413,6 +427,8 @@ export function watchMailNotifications(): void {
   let lastFacts: WatchFacts | null = null;
   /** The last native-copy decision acted on, keyed by what it was decided from (lot 4b). */
   let lastNativeKey: string | null = null;
+  /** The reason the copy was last LEFT as it is, so that reason is logged once, not per pass. */
+  let lastLeftBecause: string | null = null;
   /**
    * Whether this document has settled the watch the document before it held (Android): claimed by
    * its run, or handed on by `page` once its facts say no run (see {@link pageFactsSettled}).
@@ -528,13 +544,15 @@ export function watchMailNotifications(): void {
   ) => {
     const want = nativeWatchWanted(facts, previous);
     if (want === null) {
-      if (facts.state === 'needs_password' || facts.state === 'unavailable')
-        Log.d(
-          'MAIL-WATCH',
-          `the sealed copy is left as it is: ${facts.state} (${facts.passwordReason ?? '-'}) is not a fact about the password`
-        );
+      // Said once per reason, never on every pass of the controller.
+      const why = nativeCopyLeftBecause(facts);
+      if (why !== lastLeftBecause) {
+        lastLeftBecause = why;
+        Log.d('MAIL-WATCH', `the sealed copy is left as it is: ${why}`);
+      }
       return;
     }
+    lastLeftBecause = null;
     const key = `${client.userId}|${want}|${factsKey(facts)}|${facts.remembered}`;
     if (key === lastNativeKey) return;
     lastNativeKey = key;

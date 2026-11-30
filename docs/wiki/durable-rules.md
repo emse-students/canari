@@ -1560,7 +1560,7 @@ What must not be forgotten between the pages:
 
 ## Mail client -> [mail-client](mail-client.md), [mail-client-transport](mail-client-transport.md)
 
-- **A STATE THAT IS NOT YET KNOWN (KEY NOT UNLOCKED, SERVER UNREACHABLE, ACCOUNT INACTIVE) NEVER ERASES A CREDENTIAL; ONLY A FACT DOES.** A cold start resumed the mailbox before the device key was in memory, read `device_locked`, and the controller erased the Android sealed copy as if the password were gone (1.8.4-alpha.6). Each password-ask reason is decided in ONE exhaustive table (`PASSWORD_ASK_IS_A_FACT`), and the state that was missing resumes by its own event (the key's arrival), never a timer. [mail-client-transport](mail-client-transport.md#d6---the-remembered-password-sealed-under-the-device-key)
+- **A STATE THAT IS NOT A FACT ABOUT THE PASSWORD (`device_locked`: THE KEY NOT UNLOCKED YET; `session_refused`; `unavailable`: THE ACCOUNT INACTIVE AT THE SCHOOL) NEVER ERASES A CREDENTIAL; ONLY A FACT DOES.** A cold start resumed the mailbox before the device key was in memory, read `device_locked`, and the controller erased the Android sealed copy as if the password were gone (1.8.4-alpha.6). Each password-ask reason is decided in ONE exhaustive table (`PASSWORD_ASK_IS_A_FACT`), and the state that was missing resumes by its own event (the key's arrival), never a timer. [mail-client-transport](mail-client-transport.md#d6---the-remembered-password-sealed-under-the-device-key)
 
 ## Mobile and native -> [frontend/mobile](frontend/mobile.md)
 

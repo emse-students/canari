@@ -39,6 +39,7 @@ import {
   CursorEraseOrder,
   eraseCursorOnceStopped,
   mailTabOnScreen,
+  nativeCopyLeftBecause,
   nativeWatchWanted,
   pageFactsSettled,
   pauseUntilRetry,
@@ -176,6 +177,18 @@ describe('nativeWatchWanted (the Android sealed copy, lot 4b)', () => {
     expect(
       nativeWatchWanted(facts({ state: 'unavailable', remembered: false }), 'ready')
     ).toBeNull();
+  });
+
+  it('says WHY the copy is left: the mode unread, an inactive account, a non-fact ask', () => {
+    expect(nativeCopyLeftBecause(facts({ mailKnown: false }))).toBe(
+      "the server's mail mode is not read yet"
+    );
+    expect(nativeCopyLeftBecause(facts({ state: 'unavailable' }))).toBe(
+      'the school reports the account inactive'
+    );
+    expect(
+      nativeCopyLeftBecause(facts({ state: 'needs_password', passwordReason: 'device_locked' }))
+    ).toBe('the password ask (device_locked) is not a fact about the password');
   });
 
   it('only a FACT about the password erases it: refused, unopenable, not remembered', () => {
