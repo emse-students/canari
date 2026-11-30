@@ -28,6 +28,7 @@ import {
   TransportFailureError,
   transportFailureEvidence,
 } from '$lib/utils/transportFailure';
+import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from '$lib/utils/apiRefusal';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -2904,7 +2905,8 @@ export class MlsDeliveryApi {
       // the whole batch rather than one per chunk. NO ANSWER is told to the connectivity store, which
       // the caller reads to decide whether the link is known down; a deadline is not - one expiry
       // is a slow moment (`STALLS_BEFORE_UNREACHABLE` counts those where they are tracked).
-      if (e instanceof TransportFailureError)
+      // NOT a request the app's suspension cut: the OS stopped it, the server did not fail it.
+      if (e instanceof TransportFailureError && !isSuspendedFailure(e))
         connectivity.notifyServerUnreachable(transportFailureEvidence(e));
       if (isTransportFailure(e)) throw e;
       console.error(`[History] batch of ${chunk.length} group(s) could not be sent:`, e);
@@ -3283,10 +3285,18 @@ export class MlsDeliveryApi {
           if (named.length > 0) out.awaiting.set(groupId, named);
         }
       } catch (e) {
-        console.warn(
-          `[ROSTER] batch of ${chunk.length} group(s) could not be sent - nothing is decided for these groups:`,
-          e
-        );
+        if (isSuspendedFailure(e)) {
+          // Cut by the app's suspension (`suspensionEpoch.ts`): the same nothing-decided outcome, and no
+          // accusation - the next sweep after the return asks again.
+          console.info(
+            `[ROSTER] batch of ${chunk.length} group(s) cut by the app's suspension - nothing is decided for these groups`
+          );
+        } else {
+          console.warn(
+            `[ROSTER] batch of ${chunk.length} group(s) could not be sent - nothing is decided for these groups:`,
+            e
+          );
+        }
       }
     }
     return out;

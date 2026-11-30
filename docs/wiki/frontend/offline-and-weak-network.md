@@ -1679,7 +1679,49 @@ socket paused, the intervals stopped - until the next edge; no page-side guess r
 Android the `true` edge measured ~85 ms BEFORE the page's `visible` one, so the page cannot tell a lost
 edge from a late one.
 
-**Still open, unchanged:** a request that STRADDLES the edge (left before it, starved after it) still
-reports `server unreachable`; that is the design entry
-[p3-a-suspension-is-logged-as-the-server-being-unreachable](../backlog.d/p3-a-suspension-is-logged-as-the-server-being-unreachable.md).
+**A request that STRADDLES the edge** (left before it, starved after it) is told apart since 1.8.4: [below](#a-request-the-suspension-cut-is-not-a-server-failure).
 The reading owed is [its backlog entry](../backlog.d/reading-off-screen-pause-follows-the-screen.md).
+
+## A request the suspension cut is not a server failure
+
+**The 1.6.8 logs.** About 5 s after `App in background - connection paused`, requests still in flight
+fail in transport, and each was reported as the server's fault in one log: `[CONNECTIVITY] server
+unreachable` (33), `[PENDING] ... UNDRAINED` (28), `[SYNC] user group list got no answer` (40),
+`[ROSTER] batch ... Failed to fetch` (12), `[KP] Publication failed` (6). Nothing had failed: the OS had
+stopped the app. Of the two shapes the entry weighed, the second is built (`utils/suspensionEpoch.ts`),
+because it needs no per-site abort wiring.
+
+**The mechanism.** The suspension epoch counts the foreground -> background edges of the page
+(`onAppScreenChange`, one subscription installed at the first read). `trackRequestOutcome` - the one
+place every REST call, the MLS delivery POST and the upload transport pass through - reads the epoch
+when the request STARTS and again when it fails:
+
+- the epoch moved and the failure is a `TransportFailureError`: thrown as a `SuspendedRequestError`,
+  **a subclass of it** - it is still "no answer", so every retry, hold and queue that asks
+  `isTransportFailure` behaves exactly as before - and the connectivity store is told
+  `suspended()`: the request is settled with NO verdict (no stall, no answer noted, reachability
+  untouched);
+- the epoch moved and the failure is a `RequestDeadlineError`: the same, the error itself marked (its
+  type is not ours to change), so a pair of expiries across a pause never reaches
+  `STALLS_BEFORE_UNREACHABLE`;
+- any other failure, and any request that started after the edge, keeps its ordinary verdict.
+
+**What it must not hide, and does not.** Only a request that was in flight ACROSS the edge is covered.
+An outage that merely overlaps a pause is told by the first request that starts after the return,
+whose epoch has not moved; a request that failed before the edge was already accused.
+
+**The sites read the type** (`isSuspendedFailure`, never a message): the two direct
+`notifyServerUnreachable` calls (the history batch, the pending pull) skip it; the pending pull says
+`[PENDING] Pending fetch cut by the app's suspension ... the backlog stays queued until the return` at
+info; `[SYNC] the user group list was cut by the app's suspension`, `[ROSTER] batch ... cut by the app's
+suspension - nothing is decided` (info) and `[KP] Publication cut by the app's suspension - welcome_request
+deferred` replace their accusations. The consequence each line names is unchanged.
+
+**The suspension says itself once.** The first cut of a suspension is one `[SUSPENSION]` info line; the
+others are counted and summed in one line at the return to the screen, when there was more than one. A
+suspension that cut nothing says nothing.
+
+Tests: `suspensionEpoch.test.ts` (straddling failure typed and still no answer, never marks the server
+unreachable however many; no edge keeps the verdict; a request started after the edge keeps it; a
+non-transport failure is left alone; deadlines marked and uncounted; the one line and the sum).
+Reading owed on the Mi 9T: [reading entry](../backlog.d/reading-owed-a-request-cut-by-the-suspension-is-not-a-server-failure.md).

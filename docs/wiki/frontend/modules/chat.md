@@ -8840,7 +8840,7 @@ A reply sent from a build before this fix stays a plain photo on both sides: the
   each group is asked; `initializeConnection` hands it "the app left the screen" and "the server is
   unreachable". A pass of 157 groups used to go on for 12 s after the app was paused, and its
   elections then failed in transport and were reported as the server being unreachable
-  ([the suspension entry](../../backlog.d/p3-a-suspension-is-logged-as-the-server-being-unreachable.md)).
+  ([the suspension](../offline-and-weak-network.md#a-request-the-suspension-cut-is-not-a-server-failure)).
   A group not asked is owed (the audit discharges only what was asked). `reconcileGroupOutcome`
   answers `asked` / `no-peer` / `unreachable` / `skipped`, and the pass counts those (never a
   stale deferral); `complete` is false when it stopped, or when an election never left the device.
