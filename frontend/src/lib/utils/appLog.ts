@@ -49,6 +49,15 @@
  * `visibilitychange` nor `pagehide`. The report is ONE line naming the last line that reached
  * disk, which bounds when the session died.
  *
+ * A LOSS AT A RECORD SEAM IS REPORTED, NOT INFERRED. Every line gets a sequence number (per session,
+ * from 1) when it is captured, and every record carries its session, its first and last number and
+ * the numbers the memory bound dropped from its FRONT (`droppedFront`). {@link countSeamGaps}
+ * compares each record with the highest number any earlier record of the SAME session reached (another
+ * tab's records interleave and are read apart) and counts what is missing between them, minus what
+ * the memory bound already explains: the export header's `gapLines` is the UNEXPLAINED loss only, and
+ * `overlapLines` counts numbers stored twice. A failed write that is re-queued keeps its numbers, so it
+ * leaves no gap. The count is `null` ("not measured") when the records could not be read.
+ *
  * A BROWSER TAB TAGS ITS LINES (`[tab ab12]`, {@link tabLogTag}): tabs share this database, so a
  * leader's and a follower's lines interleave in one export and must say whose they are.
  *
@@ -96,13 +105,80 @@ const LEVEL_LETTER: Record<CapturedLevel, string> = { log: 'L', info: 'I', warn:
 interface Chunk {
   chars: number;
   text: string;
+  /** The writing session (one page load); absent from a record an older build stored. */
+  session?: string;
+  /** The sequence numbers of the first and last line, and how many lines the record holds. */
+  firstSeq?: number;
+  lastSeq?: number;
+  /** Numbers the memory bound dropped from the front of this record's lines: already counted as dropped. */
+  droppedFront?: number;
+  /** IndexedDB's key of the record, attached on read; the durable identity of a seam. */
+  key?: number;
 }
 
+/** One hole between two records of a session: the record after it and what no drop explains. */
+export interface SeamGap {
+  /** The key of the record AFTER the hole; absent in a test that gives none. */
+  key: number | undefined;
+  unexplained: number;
+}
+
+/** What the seams of a ring say: the unexplained holes, and the numbers stored twice. */
+export interface SeamReport {
+  gaps: SeamGap[];
+  missing: number;
+  overlap: number;
+}
+
+/**
+ * Compares each record with the HIGHEST number an earlier record of its session reached (a high-water
+ * mark, so a record that overlaps one before it cannot hide a hole after it). The numbers between
+ * the mark and the record's first number are the gap; the part of it the record says the memory
+ * bound dropped (`droppedFront`) is explained and not counted. A number at or below the mark is
+ * stored twice. A record without numbers (an older build's) and the first of a session are never
+ * compared. Pure, so the seam rule is tested without a database.
+ */
+export function countSeamGaps(
+  chunks: ReadonlyArray<
+    Pick<Chunk, 'session' | 'firstSeq' | 'lastSeq' | 'droppedFront'> & { key?: number }
+  >
+): SeamReport {
+  const highBySession = new Map<string, number>();
+  const gaps: SeamGap[] = [];
+  let missing = 0;
+  let overlap = 0;
+  for (const { session, firstSeq, lastSeq, droppedFront, key } of chunks) {
+    if (session === undefined || firstSeq === undefined || lastSeq === undefined) continue;
+    const high = highBySession.get(session);
+    if (high !== undefined) {
+      if (firstSeq > high + 1) {
+        const unexplained = Math.max(0, firstSeq - high - 1 - (droppedFront ?? 0));
+        if (unexplained > 0) {
+          missing += unexplained;
+          gaps.push({ key, unexplained });
+        }
+      } else if (firstSeq <= high) {
+        overlap += Math.min(high, lastSeq) - firstSeq + 1;
+      }
+    }
+    highBySession.set(session, Math.max(high ?? lastSeq, lastSeq));
+  }
+  return { gaps, missing, overlap };
+}
+
+let pending: string[] = [];
+/** The sequence number of each pending line, parallel to {@link pending}. */
+let pendingSeqs: number[] = [];
 /** Why nothing is being written, when nothing is. Shown in the export header. */
 export type PersistenceState = 'ok' | 'unavailable' | 'failed' | 'discarded';
 
-let pending: string[] = [];
+/** Numbers the memory bound dropped from the front of the pending lines since they were last taken. */
+let pendingDroppedFront = 0;
 let pendingChars = 0;
+/** The last number handed to a line this session; a line's number is fixed when it is captured. */
+let lastSeq = 0;
+/** This page load's id: the key under which {@link countSeamGaps} reads its records as one run. */
+const SESSION = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 let droppedLines = 0;
 let redactedValues = 0;
 let persistence: PersistenceState = 'ok';
@@ -146,11 +222,14 @@ function stamp(now: Date): string {
 }
 
 /** Appends one finished line to the batch, keeping the batch inside its memory bound. */
-function push(line: string): void {
+function push(line: string, seq: number): void {
   pending.push(line);
+  pendingSeqs.push(seq);
   pendingChars += line.length + 1;
   while (pendingChars > MAX_PENDING_CHARS && pending.length > 1) {
     const oldest = pending.shift() ?? '';
+    pendingSeqs.shift();
+    pendingDroppedFront++;
     pendingChars -= oldest.length + 1;
     droppedLines++;
   }
@@ -198,7 +277,7 @@ export function captureConsoleLine(level: CapturedLevel, args: readonly unknown[
     const { line, redactions } = redactLogLine(renderArgs(args));
     redactedValues += redactions;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once, never stored
-    push(`${stamp(new Date())} ${LEVEL_LETTER[level]} ${tabLogTag()}${line}`);
+    push(`${stamp(new Date())} ${LEVEL_LETTER[level]} ${tabLogTag()}${line}`, ++lastSeq);
     if (level === 'error') requestEventFlush();
   } catch {
     droppedLines++;
@@ -226,6 +305,8 @@ const logDb = new IdbConnection({
     if (event.newVersion !== null) return 'close';
     persistence = 'discarded';
     pending = [];
+    pendingSeqs = [];
+    pendingDroppedFront = 0;
     pendingChars = 0;
     return 'end';
   },
@@ -283,13 +364,24 @@ export function flushAppLog(): Promise<void> {
     eventFlushQueued = false;
     if (persistence !== 'ok' || pending.length === 0) return;
     const lines = pending;
+    const seqs = pendingSeqs;
+    const droppedFront = pendingDroppedFront;
     const chars = pendingChars;
     const offScreenAtStart = offScreen;
     pending = [];
+    pendingSeqs = [];
+    pendingDroppedFront = 0;
     pendingChars = 0;
     try {
       const tx = await logDb.transaction(STORE, 'readwrite');
-      await writeChunk(tx, { chars, text: lines.join('\n') });
+      await writeChunk(tx, {
+        chars,
+        text: lines.join('\n'),
+        session: SESSION,
+        firstSeq: seqs[0],
+        lastSeq: seqs[seqs.length - 1],
+        droppedFront,
+      });
     } catch (error) {
       // The wipe closed the connection under this write: the lines were asked to go, so they go,
       // and the state stays `discarded` rather than reading as a storage failure.
@@ -300,7 +392,12 @@ export function flushAppLog(): Promise<void> {
       dropConnection();
       // The lines go back in front of whatever arrived meanwhile, under the same memory bound.
       const arrived = pending;
+      const arrivedSeqs = pendingSeqs;
       pending = [];
+      pendingSeqs = [];
+      // What the taken batch had lost from its front stays its front; what the ARRIVED lines lost lies
+      // in the middle of the re-queued record, which no seam can see (it is in `droppedLines`).
+      pendingDroppedFront = droppedFront;
       pendingChars = 0;
       if (offScreenAtStart || offScreen) {
         // Cut short by the suspension (module doc). WebKit delivers that abort on RESUME, so the
@@ -308,7 +405,7 @@ export function flushAppLog(): Promise<void> {
         // background. Held only while still off screen; otherwise written again at once.
         const stillOff = offScreen;
         holdingForScreen = stillOff;
-        for (const line of [...lines, ...arrived]) push(line);
+        requeue(lines, seqs, arrived, arrivedSeqs);
         console.info(
           `[APPLOG] a write was cut short as the app left the screen (${reason}) - ${lines.length} lines kept, ${stillOff ? 'for the return' : 'written again now'}`
         );
@@ -318,7 +415,7 @@ export function flushAppLog(): Promise<void> {
       // Stop FIRST, so re-queuing below cannot ask for another flush.
       persistence = typeof indexedDB === 'undefined' ? 'unavailable' : 'failed';
       persistenceError = reason;
-      for (const line of [...lines, ...arrived]) push(line);
+      requeue(lines, seqs, arrived, arrivedSeqs);
       // Once, outside any capture (this runs after an await), so it enters the log like any line.
       console.error(
         `[APPLOG] the in-app log is no longer written to disk (${persistence}): ${persistenceError}`
@@ -328,11 +425,30 @@ export function flushAppLog(): Promise<void> {
   return flushChain;
 }
 
+/** Puts a failed write's lines back in front of the ones that arrived meanwhile, numbers kept. */
+function requeue(
+  lines: readonly string[],
+  seqs: readonly number[],
+  arrived: readonly string[],
+  arrivedSeqs: readonly number[]
+): void {
+  const all = [...lines, ...arrived];
+  const allSeqs = [...seqs, ...arrivedSeqs];
+  for (let i = 0; i < all.length; i++) push(all[i], allSeqs[i]);
+}
+
 /** Everything in the log, oldest first, and what is known about its gaps. */
 export interface AppLogSnapshot {
   text: string;
   lines: number;
   droppedLines: number;
+  /**
+   * Lines missing between two stored records of one session that the memory bound does not explain
+   * ({@link countSeamGaps}); `null` when the records were not read (no storage, discarded, a failed read).
+   */
+  gapLines: number | null;
+  /** Numbers stored by more than one record of one session; `null` when not measured. */
+  overlapLines: number | null;
   redactedValues: number;
   persistence: PersistenceState;
   persistenceError: string;
@@ -356,14 +472,53 @@ function redactStoredLine(stored: string): RedactedLine {
   return { line: `${match[1]}${line}`, redactions };
 }
 
-/** Every stored record, in key order. */
+/** Every stored record, in key order, each carrying its key. */
 async function readChunks(): Promise<Chunk[]> {
   const tx = await logDb.transaction(STORE, 'readonly');
-  return new Promise<Chunk[]>((resolve, reject) => {
-    const request = tx.objectStore(STORE).getAll();
-    request.onsuccess = () => resolve(request.result as Chunk[]);
-    request.onerror = () => reject(request.error ?? new Error('log read failed'));
-  });
+  const store = tx.objectStore(STORE);
+  const [values, keys] = await Promise.all([
+    new Promise<Chunk[]>((resolve, reject) => {
+      const request = store.getAll();
+      request.onsuccess = () => resolve(request.result as Chunk[]);
+      request.onerror = () => reject(request.error ?? new Error('log read failed'));
+    }),
+    new Promise<IDBValidKey[]>((resolve, reject) => {
+      const request = store.getAllKeys();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error('log read failed'));
+    }),
+  ]);
+  return values.map((chunk, i) => ({ ...chunk, key: keys[i] as number }));
+}
+
+/** The durable memory of the seams already said (by record key), so an export never repeats one. */
+const GAPS_SAID_KEY = 'canari_applog_gaps_said';
+const GAPS_SAID_MAX = 64;
+
+function readGapsSaid(): number[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(GAPS_SAID_KEY) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((k): k is number => typeof k === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Says each unexplained seam once, ever: a W line per NEW gap, never one per export. */
+function warnNewSeams(report: SeamReport): void {
+  const said = readGapsSaid();
+  const fresh = report.gaps.filter((g) => g.key === undefined || !said.includes(g.key));
+  if (fresh.length === 0) return;
+  const lines = fresh.reduce((sum, g) => sum + g.unexplained, 0);
+  console.warn(
+    `[APPLOG] ${lines} lines are missing between stored records of one session, in ${fresh.length} seam(s) the memory bound does not explain`
+  );
+  try {
+    const keys = fresh.flatMap((g) => (g.key === undefined ? [] : [g.key]));
+    localStorage.setItem(GAPS_SAID_KEY, JSON.stringify([...said, ...keys].slice(-GAPS_SAID_MAX)));
+  } catch {
+    // Said again at the next export: noisier, never wrong.
+  }
 }
 
 /**
@@ -375,13 +530,18 @@ async function readChunks(): Promise<Chunk[]> {
 export async function readAppLog(): Promise<AppLogSnapshot> {
   await flushAppLog();
   const parts: string[] = [];
+  let seams: SeamReport | null = null;
   // A ring that stopped being WRITTEN still holds what was written before: an export after a failed
   // write carried only the memory tail (19 KB) while 191 KB sat on disk (iPhone, 1.2.9-alpha.3).
   if (persistence === 'ok') {
-    for (const chunk of await readChunks()) parts.push(chunk.text);
+    const chunks = await readChunks();
+    seams = countSeamGaps(chunks);
+    for (const chunk of chunks) parts.push(chunk.text);
   } else if (persistence === 'failed') {
     try {
-      for (const chunk of await readChunks()) parts.push(chunk.text);
+      const chunks = await readChunks();
+      seams = countSeamGaps(chunks);
+      for (const chunk of chunks) parts.push(chunk.text);
     } catch (error) {
       // The storage that refused the write refuses the read too: the memory tail is all there is.
       // Printed after the awaits above, so outside any capture.
@@ -411,10 +571,13 @@ export async function readAppLog(): Promise<AppLogSnapshot> {
       `[APPLOG] ${reRedacted} values redacted at read, in ${linesChanged} lines an older build stored`
     );
   }
+  if (seams) warnNewSeams(seams);
   return {
     text,
     lines: text === '' ? 0 : text.split('\n').length,
     droppedLines,
+    gapLines: seams ? seams.missing : null,
+    overlapLines: seams ? seams.overlap : null,
     redactedValues: redactedValues + reRedacted,
     persistence,
     persistenceError,
@@ -429,6 +592,8 @@ export async function readAppLog(): Promise<AppLogSnapshot> {
 export function discardAppLog(): void {
   persistence = 'discarded';
   pending = [];
+  pendingSeqs = [];
+  pendingDroppedFront = 0;
   pendingChars = 0;
   dropConnection();
 }

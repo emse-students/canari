@@ -179,6 +179,14 @@ describe('SecurityController - getLinkPreview classifies what it could not do', 
     expect(payload.url).toBe(written);
   });
 
+  it('sends the bot User-Agent on the page fetch', async () => {
+    fetchMock.mockResolvedValueOnce(htmlPage());
+    await controller.getLinkPreview('https://events.example/ua', makeRes() as never);
+    const init = fetchMock.mock.calls[0][1] as { headers: Record<string, string> };
+    expect(init.headers['user-agent']).toContain('CanariLinkPreview/');
+    expect(init.headers['user-agent']).toContain('Safari/');
+  });
+
   it('keeps resolving against the link itself when nothing redirected', async () => {
     fetchMock.mockResolvedValueOnce(htmlPage());
 

@@ -292,6 +292,8 @@ import {
   eventWriteSide,
   partnerOrganiserOnlyRefusal,
   type EventWriteSide,
+  eventRewriteRefusal,
+  isKindDecisionOnly,
 } from './event-write-side';
 import {
   EVENT_REOPEN_NOTIFICATION_TYPE,
@@ -385,7 +387,7 @@ function toMillis(value: Date | string | null): number | null {
  */
 /**
  * The tier a caller writing to an existing event was established at, by the controller's single
- * `assertMayWriteEvent`. Global admins act across associations, and so does a caller whose `isBde`
+ * `assertMayRegulateEvent`. Global admins act across associations, and so does a caller whose `isBde`
  * is set - which since WP6c step 2 means "may validate THIS event" (`mayValidateEvent`: the BDE of
  * a space the event association reaches), never "is a BDE somewhere". Everybody else was checked
  * against the association in the URL and may act only on events it owns or co-owns.
@@ -2890,7 +2892,7 @@ export class AssociationsService {
   /**
    * Which of `ownerIds` (the owners of the neutral rows on a page) `viewer` may read unmasked
    * (`event-presentation.ts`): exactly the callers who may WRITE such an event
-   * (`assertMayWriteEvent`), so a steward never edits an event they cannot see. A platform admin
+   * (`assertMayRegulateEvent`), so a steward never edits an event they cannot see. A platform admin
    * every owner; otherwise `PROPOSE_EVENT` through `mayActOnAny` (the member bitmask AND the BDE
    * `MANAGE_ASSO` super-admin, the same three tiers as `mayAct`) plus the BDE agenda right (who
    * validates them); an anonymous reader none. Batched: two queries whatever the page holds.
@@ -3218,15 +3220,58 @@ export class AssociationsService {
   }
 
   /**
-   * THE ONE RULE FOR EVERY WRITE ON AN EXISTING EVENT, routed through association `associationId`:
-   * a global admin, VALIDATE_EVENTS in the BDE governing the EVENT's association (read from the row),
-   * or PROPOSE_EVENT in `associationId` through `mayAct`. Which events that last tier reaches is
-   * `findCalendarEventForAssociation`'s: the organiser's, or an ACCEPTED co-organiser's (D39).
-   * Returns the tier, which the cross-association paths need, and the SIDE the caller writes from
-   * (`eventWriteSide`, E2): a partner's text and poster are open, its date, partner list and delete
-   * are not. A platform admin and a governing validator write from the organiser side, unchanged.
+   * THE RIGHT TO REWRITE AN EXISTING EVENT (its text, date, place, poster, form link), owner,
+   * 2026-11-15, decision 8: PROPOSE_EVENT held as a MEMBER of `associationId` - the organiser, or an
+   * accepted co-organiser writing through its own association (`findCalendarEventForAssociation`
+   * decides which events that reaches; the partner's narrower side is `writeSideOf`). Read through
+   * the member's own flags (`mayAct` with `withoutGoverningBde`), so NEITHER the platform admin NOR
+   * the parent BDE's super-admin passes: the super-admin may make itself a member, a visible act and
+   * the whole answer (decision 12). A refusal is the typed 403 `CALENDAR_EVENT_REWRITE_ORGANISER_ONLY`,
+   * for any caller. The returned tier is never a cross tier. An update carrying only `kind` is the
+   * validator's own decision, not a rewrite (`isKindDecisionOnly`): `assertMayRegulateEvent` judges it.
    */
-  async assertMayWriteEvent(
+  async assertMayRewriteEvent(
+    userId: string,
+    isGlobalAdmin: boolean,
+    associationId: string,
+    eventId: string,
+    update?: object
+  ): Promise<{ isGlobalAdmin: boolean; isBde: boolean; side: EventWriteSide }> {
+    const holds = await this.mayAct(
+      userId,
+      associationId,
+      AssociationPermissionFlag.PROPOSE_EVENT,
+      {
+        withoutGoverningBde: true,
+      }
+    );
+    if (holds) {
+      const side = await this.writeSideOf(eventId, associationId, false);
+      this.logger.debug(
+        `[PERM] event rewrite allowed: ${sanitizeLog(userId.slice(0, 8))} on ${sanitizeLog(eventId.slice(0, 8))} from the ${side} side`
+      );
+      return { isGlobalAdmin: false, isBde: false, side };
+    }
+    if (update && isKindDecisionOnly(update)) {
+      return this.assertMayRegulateEvent(userId, isGlobalAdmin, associationId, eventId);
+    }
+    this.logger.log(
+      `[PERM] event rewrite refused: ${sanitizeLog(userId.slice(0, 8))} is no PROPOSE_EVENT member of ${sanitizeLog(associationId.slice(0, 8))} (admin=${isGlobalAdmin})`
+    );
+    throw eventRewriteRefusal();
+  }
+
+  /**
+   * THE RULE FOR REGULATING AN EXISTING EVENT, routed through association `associationId` (delete,
+   * the co-organiser reads): a global admin, VALIDATE_EVENTS in the BDE governing the EVENT's
+   * association (read from the row), or PROPOSE_EVENT in `associationId` through `mayAct`. Which
+   * events that last tier reaches is `findCalendarEventForAssociation`'s: the organiser's, or an
+   * ACCEPTED co-organiser's (D39). Returns the tier, which the cross-association paths need, and the
+   * SIDE the caller writes from (`eventWriteSide`, E2). **It is NOT the right to REWRITE**
+   * (`assertMayRewriteEvent`): a validator, a parent super-admin and the platform admin regulate
+   * another body's event and never change its text.
+   */
+  async assertMayRegulateEvent(
     userId: string,
     isGlobalAdmin: boolean,
     associationId: string,
@@ -3572,6 +3617,24 @@ export class AssociationsService {
   }
 
   /**
+   * Refuses (typed 403) unless `userId` moderates `targetUserId` AS A PERSON: the door
+   * (`isContentModerator`, else `MODERATOR_REQUIRED`), then the scoped predicate (`mayModerateUser`,
+   * else the classified `refuseModeration`). What core-service asks over the internal channel before
+   * a BDE moderator erases a bio - the same answer the mute gets.
+   */
+  async assertModeratesUser(
+    userId: string,
+    targetUserId: string,
+    opts?: { isGlobalAdmin?: boolean }
+  ): Promise<void> {
+    if (!(await this.isContentModerator(userId, opts))) {
+      await this.refuseModeration(userId, { kind: 'user', id: targetUserId });
+    }
+    if (await this.mayModerateUser(userId, targetUserId, opts)) return;
+    await this.refuseModeration(userId, { kind: 'user', id: targetUserId });
+  }
+
+  /**
    * May `userId` moderate (delete) comment `commentId` under post `postId`? A platform admin always; a
    * BDE `MODERATE` holder when the post is in its scope AND the comment itself is published by a
    * person or an association it moderates (`bdeModeratesCommentSql`) - never a comment in an
@@ -3766,7 +3829,7 @@ export class AssociationsService {
     userId: string | undefined,
     associationIds: string[],
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean }
+    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
   ): Promise<Set<string>> {
     return (await this.actOnAny(userId, associationIds, flag, opts)).granted;
   }
@@ -3815,7 +3878,7 @@ export class AssociationsService {
     userId: string | undefined,
     associationIds: string[],
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean }
+    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
   ): Promise<{
     granted: Set<string>;
     rows: { associationId: string; permissions: number }[];
@@ -3846,7 +3909,7 @@ export class AssociationsService {
     // The super-admin tier is scoped per association too: the associations among `unique` that a BDE
     // where the caller holds MANAGE_ASSO governs - never all of them because it governs some.
     const governed =
-      (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0
+      !opts?.withoutGoverningBde && (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0
         ? new Set(
             await this.associationsUnderBdeFlag(userId, AssociationPermissionFlag.MANAGE_ASSO)
           )

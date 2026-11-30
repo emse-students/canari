@@ -39,3 +39,5 @@ another BDE's; a holder sees its bureau's; the platform admin sees all); an asse
 guarded by a moderation predicate calls the journal helper (a list of routes, so a new act cannot
 forget it). The `[JOURNAL]` rows of the
 [grid spec](the-moderation-authority-grid-is-asserted-by-table-driven-specs.md).
+
+_2026-11-30: a bio erasure already writes its own record, `bio_erasures` (core-service migration 035: actor, role, reason, the erased text, time), in the transaction of the act ([moderation-and-blocking](../moderation-and-blocking.md#a-moderator-erases-a-bio-decision-16-2026-11-30)). This entry ADOPTS that row for the bio act - it is shown to the peers, not written a second time._

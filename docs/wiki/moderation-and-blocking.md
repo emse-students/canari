@@ -62,11 +62,9 @@ stays anonymous to the one who reported it (charter, principle 1).
 `nickname` arrived on 2026-11-08 ("Modifier les pseudos"): reportable by a member of that community
 only, its `reportedUserId` the setter read from the membership row, every refusal the `404
 CONTENT_NOT_FOUND` of a post. Only global admins see it in the queue: a BDE's scope
-(`reportInBdeScopeSql`) does not name it. A community moderator reverses one by clearing it. An MLS
-group's nicknames never reach a server and are not reportable. **A gap**: no community moderator
-sees the report, and the platform admin who does has no route to clear the nickname (owner,
-2026-11-15: it goes to the community's moderators,
-[moderation-authority](moderation-authority.md#people-profile-mute-community-nicknames)). More
+(`reportInBdeScopeSql`) does not name it - the BDE's door is not the community's. The report goes
+to THAT community's moderators ([below](#community-nickname-reports)). An MLS
+group's nicknames never reach a server and are not reportable. More
 generally the encrypted world - communities, salons, DMs, groups - has NO platform authority: neither
 the platform admin nor a BDE has a route there, and each community regulates itself by its own roles.
 
@@ -109,6 +107,49 @@ checked nothing - and five reports hide a post (auto-hide, below), so a post its
 never read could still be hidden by them. Lives already had this rule (`reportableLive`). Proven
 against PostgreSQL in `post-openable.integration.spec.ts`; the same gate also decides who a mention
 may notify ([posts](frontend/modules/posts.md#a-write-or-a-notification-follows-the-reads-predicate-2026-11-02)).
+
+### Community nickname reports
+
+Built 2026-11-30 (owner, 2026-11-15, decision 6 of [moderation-authority](moderation-authority.md)). A
+reported community nickname reaches the moderators of ITS community, by a route under the community and
+gated by the community's own grant (`memberCanModerate`) - not under `/api/moderation/*`:
+
+- `GET /channels/workspaces/:workspaceId/nickname-reports` lists the pending `nickname` reports whose
+  member row belongs to that workspace, with the reported version's text while that version is still
+  the one shown (the version is the report's subject, `<member row>@<set-at ms>`). The reporter is never
+  served - **but `details`, the reporter's free text, is: it may identify the reporter** (a name, a
+  situation), which is why a report is read by moderators and never shown to the person it names. At most
+  100 are served, OLDEST FIRST: the rest appear as those are handled. A member who does not moderate gets
+  the typed 403 `NICKNAME_REQUIRES_MODERATION`.
+- **A moderator never judges their own case** (lead, 2026-11-30, reversible): a report about the reader's
+  OWN nickname, or about a nickname the reader SET, is neither listed to them nor dismissible by them (the
+  same 404); it stays in the platform admin's queue, which clears or dismisses it. A second moderator of
+  the community sees it.
+- **Clearing the nickname** (the existing `PUT .../nicknames/:userId`, `null`) reviews the pending reports
+  on the version it replaces, in the SAME transaction and under the member row's lock
+  (`CommunityNicknamesService.writeNickname`): a report filed while the write waits is judged against the
+  version really replaced. A moderator's rename does the same; a member clearing their own nickname does
+  not (the report stays, with no text, for a moderator to dismiss).
+- `POST .../nickname-reports/:reportId/dismiss` dismisses one (a community moderator). A report of another
+  community, handled already or absent is one answer, 404 `NICKNAME_REPORT_NOT_FOUND`.
+- **The platform admin keeps the global queue as recourse** and gains the act it lacked:
+  `POST /channels/nickname-reports/:reportId/clear` (`GlobalAdminGuard`) clears the reported version if it
+  is still shown and reviews the report; a version already changed only reviews it (`cleared: false`).
+  **The clear is conditional, decided UNDER THE MEMBER ROW'S LOCK** (`writeNickname`'s `onlyIfReported`):
+  the report must still be pending and its version still current when the write runs, so a replace that
+  committed while the clear waited is never undone - the new nickname the report never named stays. The
+  queue draws an "Effacer le pseudo" button on a report with a preview.
+- **A muted person cannot set nicknames** (decision 9): `set` reads `user_moderation` and refuses a muted
+  actor with 403 `NICKNAME_ACTOR_MUTED` on anything but clearing their OWN nickname
+  (`mutedActorRefused`). The client words it from the code (`chat_nicknames_error_muted`).
+- **A report on a departed member is closed** (lead, 2026-11-30, reversible): the member's row goes by a
+  departure, a kick, an erasure or the community's deletion, and `closeNicknameReportsOfLeaving` marks its
+  pending reports `reviewed` (by `system:member-left`) in the SAME transaction that deletes the row, so no
+  pending report names a member row that no longer exists.
+- The client: the community's "Modifier les pseudos" screen draws a "Pseudos signalés" section to a
+  moderator, with a clear and a dismiss control per report.
+- The journal and the notice of these acts wait for their own entries
+  ([journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)).
 
 ### One reason list, everywhere
 
@@ -403,6 +444,55 @@ moderator outside its scope is served no pin and no unmask capability, so it can
 in its scope - which says the author belongs to another BDE's spaces. This follows from the rule that
 moderation goes to the author's BDE: serving the controls to the right BDE alone is what tells the
 others they are not it.
+
+### A moderator erases a bio (decision 16, 2026-11-30)
+
+An offensive bio used to end in a mute, which leaves the text up. The platform admin and a BDE moderator
+of one of the person's spaces may now EMPTY it ([moderation-authority](moderation-authority.md), decision 16:
+erased, never rewritten).
+
+- **The route** is core-service's, because `users.bio` is its column: `POST /api/users/:id/bio/erase`
+  (`users/bio-erasure.controller.ts`), 204, body `{ reason }` (required) and NOTHING else. A `bio` or any other field is a
+  400 `BIO_ERASURE_TAKES_NO_TEXT` (the route's own pipe, `dto/erase-bio.dto.ts`: the global pipe would strip it
+  silently), so the route can never become a rewrite. The write is `UsersService.eraseBio`, one column-scoped
+  `UPDATE ... SET bio = NULL`; an erased bio reads empty everywhere (`bio: null`), a deleted person is a 404, an
+  already empty bio is not an error.
+- **The platform admin** (`x-global-admin`) is global. **A BDE moderator is judged by social-service**, never by a
+  copy of the predicate: core-service holds no association membership. `BioErasureService` posts
+  `{ moderatorId }` to `POST /api/internal/moderation/users/:userId/may-moderate` with the internal secret
+  (`internal/internal-moderation.controller.ts`), which runs `AssociationsService.assertModeratesUser`: the door
+  (`isContentModerator`), then `mayModerateUser` (`bdeModeratesUserSql`), the predicate of the mute. A refusal is the
+  mute's typed 403 (`MODERATOR_REQUIRED`, `MODERATION_OUT_OF_SCOPE`, `MODERATION_OUTSIDE_OWN_INSTITUTION`), forwarded
+  untouched, so the one client wording (`describeModerationRefusal`) covers it. **A failure to ASK** (social-service
+  down, a timeout, the secret refused, ANY answer but `200 { allowed: true }`, a 403 carrying no known moderation code - a bad secret or a proxy - which also logs at ERROR) is a typed 503 `BIO_ERASURE_SCOPE_UNAVAILABLE` and nothing is erased.
+- **The reports queue.** A `user` report offers *Effacer la bio* beside the mutes, drawn from the same
+  `canMuteReportedUser` the server serves (the reach of the two acts is the same, per the grid); the act then
+  reviews the report. A failed erasure leaves it pending; an erasure that succeeded and a review that then failed says so ("bio effacée, signalement toujours ouvert"). The button is drawn on a pending report only. A post or a comment report does not offer it: the bio is a
+  person's text, and the report to file is the person's.
+- **Recorded and recoverable** (lead's decision, 2026-11-30, reversible; [principe 2](../principes.md), the essential
+  is never lost): the erasure writes ONE row of `bio_erasures` (core-service migration 035) - the target, the actor,
+  their role (`platform-admin` or `bde-moderator`), a REQUIRED reason and THE ERASED TEXT - in the SAME transaction as
+  `bio = NULL` (`UsersService.eraseBio`, the user row read `FOR UPDATE`), so a wrongful erasure is put back by hand
+  from the row and no record exists of an erasure that did not happen. A bio already empty writes nothing. The
+  reason is mandatory in the DTO and asked by the queue's dialog. [The journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)
+  (1.8.6) adopts this row rather than adding a store. Logs carry the full ids and the role, never the text.
+- **Retention** (lead, 2026-11-30, reversible: a fixed window, not a setting): the ERASED TEXT is kept 90 days, then
+  blanked by `BioErasureRetentionService` (hourly, idempotent, `BIO_ERASED_TEXT_RETENTION_DAYS`); the accountability
+  row (actor, role, reason, date) lives as long as the target's account and goes WITH it
+  (`bio_erasures_target` in `erasure-policy.ts`), and the actor's id is blanked to `[deleted]` when the actor's
+  account goes (`bio_erasures_actor`). It is a moderation record of the same category as reports
+  ([register](compliance/register-of-processing.md), row C12, and the privacy policy, both updated). Nobody reads it
+  in the app yet; the journal will show it to the moderator's peers.
+- **Two writers, one stale editor**: the erasure takes the per-subject erasure lock and refuses (409
+  `BIO_ERASURE_ACCOUNT_BEING_ERASED`) while the account is being erased, so it never records a row the erasure
+  would miss. A profile editor opened BEFORE the erasure and saved AFTER it writes the old bio back through the
+  person's OWN `PATCH /users/me`: that is the person's act on their own text, not a defect of the erasure, and the
+  record shows the earlier erasure; the moderator erases again. Documented, not blocked.
+- **The person may re-post a bio**: nothing blocks it. The record makes repeated abuse VISIBLE (several rows for one
+  target), which is the lever; the person is told by [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) (1.8.7).
+- **Only the bio**: the name, the cursus and the posts are MiConnect's, rewritten at every sign-in, and are not
+  covered. The mute's own guard (`ModerationController.assertModeratesUser`) delegates to the same
+  `AssociationsService.assertModeratesUser`: one answer for the mute and the erasure.
 
 ### Anonymous posts - the fourth control that predicate now gates
 

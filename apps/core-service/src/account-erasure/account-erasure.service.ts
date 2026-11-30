@@ -208,14 +208,7 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
     subjectId: string,
     manager: EntityManager = this.dataSource.manager
   ): Promise<ErasureState> {
-    const [row] = (await manager.query(
-      `SELECT count(*)::int AS pending,
-              count(*) FILTER (WHERE "lastFailureKind" = 'permanent')::int AS blocked
-         FROM account_erasure_jobs WHERE "subjectId" = $1 AND "completedAt" IS NULL`,
-      [subjectId]
-    )) as Array<{ pending: number; blocked: number }>;
-    if (!row || row.pending === 0) return 'none';
-    return row.blocked > 0 ? 'blocked' : 'pending';
+    return erasureStateIn(manager, subjectId);
   }
 
   /**
@@ -598,10 +591,29 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
 }
 
 /**
+ * {@link AccountErasureService.erasureState} as a function of a manager, so a writer of the person's
+ * data in another module (a moderator's bio erasure) can ask it INSIDE its own transaction, after
+ * taking {@link lockSubject}, without owning the service.
+ */
+export async function erasureStateIn(
+  manager: EntityManager,
+  subjectId: string
+): Promise<ErasureState> {
+  const [row] = (await manager.query(
+    `SELECT count(*)::int AS pending,
+            count(*) FILTER (WHERE "lastFailureKind" = 'permanent')::int AS blocked
+       FROM account_erasure_jobs WHERE "subjectId" = $1 AND "completedAt" IS NULL`,
+    [subjectId]
+  )) as Array<{ pending: number; blocked: number }>;
+  if (!row || row.pending === 0) return 'none';
+  return row.blocked > 0 ? 'blocked' : 'pending';
+}
+
+/**
  * The per-subject erasure lock, held until the caller's transaction ends: `requestErasure` and a
  * sign-in's `confirmAfterSignIn` exclude each other on it, so neither can interleave with the other.
  */
-async function lockSubject(manager: EntityManager, subjectId: string): Promise<void> {
+export async function lockSubject(manager: EntityManager, subjectId: string): Promise<void> {
   await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
     `account-erasure:${subjectId}`,
   ]);
