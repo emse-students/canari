@@ -603,6 +603,15 @@ export interface NotifyWelcomeRequestBody {
    * and wakes NOTHING, and withdraws an ask stored by an earlier pass. One door per answer.
    */
   selfJoinIfNobody?: boolean;
+  /**
+   * THE ASK OF A NEW PERSON (slice 3 of the admission fix-forward): the requesting device read, on
+   * the tree its commit would have been built on, that its account holds no leaf - so only a
+   * member's gesture admits it. Handled as an invitation link's ask: no background wake (a phone
+   * answering from a push refuses a new person `newcomer`, after a lock, a key-package fetch and a
+   * load), and said at its 1st, 10th, 100th repeat. The flag can only make the server do LESS for
+   * the asker, so it needs no proof: a client lying with it loses its own background answer.
+   */
+  asANewPerson?: boolean;
 }
 
 /**
@@ -6914,14 +6923,20 @@ export class MessagingService {
     // 10th, 100th... repeat for this device ({@link awaitingAskRepeats}): every line below is the
     // same sentence on every cadence of a wait that may last the 14 days of the ask.
     const awaitingAsk = standing === 'awaiting';
-    const nth = awaitingAsk ? this.awaitingAskRepeats.hit(`ask|${groupId}|${senderKey}`) : 1;
+    // A NEW PERSON'S ASK (`asANewPerson`) is answered only by a member's app, as an awaiting seat's
+    // is: the same thinned lines, the same absence of a background wake.
+    const newPersonAsk = !awaitingAsk && body.asANewPerson === true;
+    const memberOnlyAsk = awaitingAsk || newPersonAsk;
+    const nth = memberOnlyAsk ? this.awaitingAskRepeats.hit(`ask|${groupId}|${senderKey}`) : 1;
     const say = (line: string) => {
       if (nth !== null) this.logger.log(line);
     };
 
     say(
       `[WELCOME_REQ][${traceId}] START group=${groupId} requester=${senderKey} members=${members.length}` +
-        (awaitingAsk ? ` ask=awaiting-member repeat=${nth} (said at 1, 10, 100...)` : '')
+        (memberOnlyAsk
+          ? ` ask=${awaitingAsk ? 'awaiting-member' : 'new-person'} repeat=${nth} (said at 1, 10, 100...)`
+          : '')
     );
 
     const notification = welcomeRequestFrame(groupId, requesterUserId, requesterDeviceId);
@@ -7021,7 +7036,7 @@ export class MessagingService {
     if (
       body.selfJoinIfNobody === true &&
       this.furtherDeviceSelfJoinOpen &&
-      !awaitingAsk &&
+      !memberOnlyAsk &&
       (await this.baseIsCurrent(groupId, traceId))
     ) {
       await this.withdrawStoredWelcomeRequest(
@@ -7062,9 +7077,16 @@ export class MessagingService {
     const notificationFrame = welcomeRequestFrame(groupId, requesterUserId, requesterDeviceId);
     const uniqueMemberUserIds = memberUserIdsOtherThan(members, senderKey);
     if (uniqueMemberUserIds.length > 0) {
-      const notifyPipeline = this.redis.pipeline();
+      // A TRANSACTION, NOT A PIPELINE: two asks of the same device racing (two tabs, a retry) would
+      // otherwise interleave as LREM, LREM, RPUSH, RPUSH and leave two copies. MULTI/EXEC runs each
+      // ask's removal and push as one unit, so "one copy per ask" holds under concurrency too.
+      const notifyPipeline = this.redis.multi();
       for (const memberUserId of uniqueMemberUserIds) {
         const notifyKey = `pending_welcome_notify:${memberUserId}`;
+        // ONE COPY PER ASK: a re-ask removes the copy it queued before pushing it again, so a member
+        // reconnecting after a long wait drains one frame per asker, not one per re-ask (the same
+        // bytes, {@link welcomeRequestFrame}, as {@link withdrawStoredWelcomeRequest} removes).
+        notifyPipeline.lrem(notifyKey, 0, notificationFrame);
         notifyPipeline.rpush(notifyKey, notificationFrame);
         notifyPipeline.expire(notifyKey, 86400); // same 24 h TTL
       }
@@ -7080,7 +7102,9 @@ export class MessagingService {
     // (`awaiting_admission`). Sending it would only spend a lock, a key package and a refusal per
     // member's phone on every re-ask, to learn by failing what this seat already says. The stored
     // frames above still reach every member's app when it opens, where the ask is a member's gesture.
-    if (awaitingAsk) {
+    // NOR FOR A NEW PERSON'S ASK (`asANewPerson`), for the same reason: a phone's background answer
+    // refuses a user with no leaf (`newcomer`) after the same lock, fetch and load.
+    if (memberOnlyAsk) {
       say(
         `[WELCOME_REQ][${traceId}] no background wake for group=${groupId} requester=${senderKey} - an ask is answered only by a member's app`
       );
@@ -7090,14 +7114,14 @@ export class MessagingService {
 
     say(
       `[WELCOME_REQ][${traceId}] NO_PEER_ONLINE group=${groupId} requester=${senderKey} - stored in Redis` +
-        (awaitingAsk ? ', no FCM wake (an ask awaits a member)' : ', FCM sent to peers')
+        (memberOnlyAsk ? ', no FCM wake (an ask awaits a member)' : ', FCM sent to peers')
     );
     const facts = await this.noHolderFacts(
       groupId,
       requesterUserId,
       requesterDeviceId,
       traceId,
-      !awaitingAsk
+      !memberOnlyAsk
     );
     return {
       status: 'no_peer_online',

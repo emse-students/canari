@@ -1042,6 +1042,12 @@ different amount grants nothing and changes no one's membership.
 
 ### Who manages an association's forms (owner, 2026-11-14)
 
+**Regulating and rewriting are two gates since 2026-11-30** (owner, 2026-11-15, decision 8 of
+[moderation-authority](../../moderation-authority.md#validate-never-rewrite-built-2026-11-30)): the predicate below
+is the REGULATING one (close, delete, the answers); REWRITING (the edit, the draft, the images) is
+`rewritesForm` - the `MANAGE_FORMS` member or a personal form's owner, never the platform admin or a parent
+super-admin - and refuses with `403 FORM_REWRITE_OWNER_ONLY`. `GET /forms` serves `canRewrite` per row.
+
 ONE predicate, `FormsService.managesForm`: a global admin; for an ASSOCIATION's form, MANAGE_FORMS in
 that association (`mayAct`: a BDE super-admin of it included), whoever created it; for a PERSONAL
 form, its owner. Its creator is no manager by authorship: one who never held MANAGE_FORMS (possible

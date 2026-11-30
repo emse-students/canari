@@ -619,10 +619,16 @@
               class="flex items-stretch gap-2 @md:shrink-0 [&>a]:flex-1 @md:[&>a]:flex-none [&>button]:flex-1 @md:[&>button]:flex-none [&>span]:flex-none"
               data-testid="form-card-actions"
             >
-              <Button variant="secondary" href="/forms/{form.id}/edit" data-testid="form-edit-link">
-                <Pencil size={16} />
-                {m.form_list_edit_button()}
-              </Button>
+              {#if form.canRewrite}
+                <Button
+                  variant="secondary"
+                  href="/forms/{form.id}/edit"
+                  data-testid="form-edit-link"
+                >
+                  <Pencil size={16} />
+                  {m.form_list_edit_button()}
+                </Button>
+              {/if}
               <Button
                 variant="secondary"
                 onclick={() => toggleResponses(form.id)}

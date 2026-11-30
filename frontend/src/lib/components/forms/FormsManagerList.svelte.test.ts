@@ -78,6 +78,7 @@ function form(over: Record<string, unknown>): Form {
     basePrice: 0,
     associationName: null,
     status: 'published',
+    canRewrite: true,
     ...over,
   } as unknown as Form;
 }
@@ -105,6 +106,15 @@ const entry = (key: string) =>
   document.querySelector<HTMLButtonElement>(`[data-menu-item="${key}"]`);
 const menuClosed = () =>
   vi.waitFor(() => expect(document.querySelector('[data-testid="menu-list"]')).toBeNull());
+
+describe('FormsManagerList - the pencil is the organiser own (decision 8)', () => {
+  it('draws no edit link on a form its reader regulates but may not rewrite, and keeps the rest', async () => {
+    const target = await render([form({ canRewrite: false })]);
+    expect(target.querySelector('[data-testid="form-edit-link"]')).toBeNull();
+    expect(target.querySelector('[data-testid="form-responses-toggle"]')).not.toBeNull();
+    expect(target.querySelector('[data-testid="form-row-menu"]')).not.toBeNull();
+  });
+});
 
 describe('FormsManagerList - the row', () => {
   it('keeps the two main actions on the row WITH their words, and the rest in one menu', async () => {

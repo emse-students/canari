@@ -116,6 +116,7 @@
   } from '$lib/utils/chat/scrollAnchors';
   import { isNeverAdmitted } from '$lib/utils/chat/admissionState';
   import { isUnopenableHere } from '$lib/utils/chat/noHolder.svelte';
+  import { isAskedAsANewPerson } from '$lib/utils/chat/newPersonAsk.svelte';
   import { mayPinMessage, type PinStanding } from '$lib/utils/chat/pinPermission';
   import type { MediaLoudness } from '$lib/video/loudnessMeter';
   import {
@@ -434,8 +435,14 @@
   // docs/wiki/protocols/mls-availability-no-holder.md): no base it can use, nothing on its way, no
   // member device online. Decided ONLY by `noHolder.svelte.ts` on one answer - never by a clock - so
   // a slow Welcome or an Add in flight keeps the waiting text, and any later answer takes it back.
+  // A NEW PERSON'S ASK (slice 3 of the admission fix-forward): this device holds no leaf of the
+  // account in the group's tree and asked a member, whose Add is its only door - so neither "it
+  // happens by itself" nor "it cannot be opened here" is true. Typed by `requestReAdd`'s answer.
+  const askedAsANewPerson = $derived(
+    waitingToBeAdded && !!conversation && isAskedAsANewPerson(conversation.id)
+  );
   const unopenableHere = $derived(
-    waitingToBeAdded && !!conversation && isUnopenableHere(conversation.id)
+    waitingToBeAdded && !askedAsANewPerson && !!conversation && isUnopenableHere(conversation.id)
   );
   // THE JOINER'S OWN ASK, opened: nothing in the thread was ever readable here, so say what it waits
   // for rather than leave an empty thread and a live composer with no explanation.
@@ -2681,6 +2688,11 @@
           <div class="chat-send-notice is-pending" role="status">
             <LoaderCircle size={16} class="shrink-0 animate-spin" />
             <span>{heldNotice}</span>
+          </div>
+        {:else if askedAsANewPerson}
+          <div class="chat-send-notice is-pending" role="status" data-new-person-ask-notice>
+            <LoaderCircle size={16} class="shrink-0 animate-spin" />
+            <span>{m.chat_asked_as_new_person_notice()}</span>
           </div>
         {:else if waitingToBeAdded}
           <div class="chat-send-notice is-pending" role="status" data-own-device-key>

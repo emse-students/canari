@@ -96,8 +96,9 @@ else
   docker run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=t "$IMAGE" >/dev/null
   psql_in() { docker exec -i "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"; }
   ready=0
+  # Ready = the FINAL server: the image first runs a temporary one on the unix socket only (no TCP), then restarts it, and anything created on that one is lost.
   for _ in $(seq 1 60); do
-    if psql_in -c 'SELECT 1' >/dev/null 2>&1; then
+    if docker exec "$CONTAINER" psql -X -q -h 127.0.0.1 -U postgres -d postgres -c 'SELECT 1' >/dev/null 2>&1; then
       ready=1
       break
     fi
