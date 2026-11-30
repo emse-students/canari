@@ -12,6 +12,14 @@ import { MailTransportError } from './transport';
  * (`HttpProtocolError` `not_sent`: it was queued behind an answer that spent the connection), and
  * then exactly once, on a fresh connection. A call that left and whose connection then died
  * (`ended`) is never re-sent: `SendMsg` is not idempotent, and it may have been carried out.
+ *
+ * A connection is reused only while its liveness can be followed. Off screen the process may be
+ * frozen and the path cut under it without a word - Partage keeps an idle connection open for more
+ * than 400 s (measured 2026-11-30), so no FIN tells the client - and a request written on such a
+ * connection fails `ended` only once the kernel gives up, which is shown. So EVERY screen edge, the
+ * leave and the return, retires the connection ({@link ZimbraSoapClient.retire}): a connection is
+ * handed a new call only if it was opened since the last edge. An open begun before an edge serves
+ * only the calls that waited on it, and is closed after them.
  */
 
 /** The mailbox host: the `Host` header, and the one name the TLS certificate must carry. */
@@ -91,8 +99,26 @@ export function readSoapAnswer(status: number, body: Uint8Array): Record<string,
   return envelopeBody;
 }
 
-/** Opens a new plaintext stream to the mailbox (a TLS connection over a transport). */
-export type StreamOpener = () => Promise<PlaintextStream>;
+/**
+ * An open a RETRY aborted ({@link ZimbraSoapClient.restart}): none of its waiters' bytes left, so
+ * each is sent once on a fresh connection, exactly like `not_sent` - a retry never fails an
+ * unrelated call (a compose's send) that was only waiting for a connection.
+ */
+class OpenAbandonedByRetry extends MailTransportError {
+  constructor() {
+    super('closed', 'the open was abandoned by a retry');
+    this.name = 'OpenAbandonedByRetry';
+  }
+}
+
+/** Why a stream drains: a screen edge (its path was not followed) or a retry (it still works). */
+type DrainCause = 'edge' | 'retry';
+
+/**
+ * Opens a new plaintext stream to the mailbox (a TLS connection over a transport). `signal` aborts
+ * an open in flight: its transport is closed (a socket it holds is given back) and it rejects.
+ */
+export type StreamOpener = (signal?: AbortSignal) => Promise<PlaintextStream>;
 
 /** Zimbra SOAP calls over one persistent connection, reopened when the server ended it. */
 export class ZimbraSoapClient {
@@ -100,8 +126,25 @@ export class ZimbraSoapClient {
   private stream: PlaintextStream | null = null;
   /** The open in flight, shared by every call that needs a connection meanwhile: one, never two. */
   private opening: Promise<Http1Connection> | null = null;
+  /**
+   * Aborts every open in flight (the joined one and any an edge left to its own waiters): a
+   * {@link close} or a {@link restart} gives their sockets back even if a handshake never ends.
+   */
+  private readonly openAborts = new Set<AbortController>();
   /** Moved by {@link close}: an open that resolves after it belongs to a closed client. */
   private generation = 0;
+  /** Moved by {@link retire}: an open begun under an older value is handed no new call. */
+  private retirements = 0;
+  /** The {@link retirements} value {@link opening} began under. */
+  private openingRetirements = 0;
+  /** Moved by a screen-edge retirement only: what a connection that lands across one drains for. */
+  private edges = 0;
+  /**
+   * Streams taken out of service that still carry a call: closed when it settles, or at once by
+   * {@link close} - a call left in flight across a screen edge must not outlive a sign-out, nor keep
+   * its socket counted against the native cap.
+   */
+  private readonly draining = new Map<PlaintextStream, DrainCause>();
 
   constructor(
     private readonly openStream: StreamOpener,
@@ -140,7 +183,17 @@ export class ZimbraSoapClient {
    */
   async exchange(request: HttpRequest): Promise<HttpResponse> {
     // An open held or refused is thrown from here as it is: recorded once, where it happened.
-    const connection = await this.usableConnection();
+    let connection: Http1Connection;
+    try {
+      connection = await this.usableConnection();
+    } catch (err) {
+      if (!(err instanceof OpenAbandonedByRetry)) throw err;
+      Log.d(
+        'MAIL-SOAP',
+        `${request.method} ${request.path} waited on an open a retry aborted - once on a new one`
+      );
+      connection = await this.usableConnection();
+    }
     try {
       return await connection.request(request);
     } catch (err) {
@@ -157,23 +210,115 @@ export class ZimbraSoapClient {
     }
   }
 
-  /** Ends the connection, if one is open. */
-  close(): void {
-    this.generation++;
-    this.stream?.close();
-    this.stream = null;
+  /**
+   * Takes the current connection out of service for every LATER call, without cutting the calls it
+   * carries: it is closed once they settled. An open in flight serves the calls waiting on it, and
+   * is retired when the next call finds it ({@link usableConnection}). Driven by an event - the app
+   * left the screen - never by a clock.
+   */
+  retire(reason: string): void {
+    this.retireAs(reason, 'edge');
+  }
+
+  private retireAs(reason: string, cause: DrainCause): void {
+    this.retirements++;
+    if (cause === 'edge') {
+      this.edges++;
+      // A call a retry left draining now crosses a screen edge too: its path is not followed.
+      for (const stream of this.draining.keys()) this.draining.set(stream, 'edge');
+    }
+    const connection = this.connection;
+    const stream = this.stream;
+    if (!connection || !stream) return;
+    Log.d('MAIL-SOAP', `the connection is retired (${reason}) - the next call opens a new one`);
     this.connection = null;
+    this.stream = null;
+    this.drain(connection, stream, false, cause);
+  }
+
+  /**
+   * A RETRY after a failure ("Réessayer"): it must not queue behind what failed or never answered,
+   * and must not cut what still works.
+   *
+   * - The current connection is RETIRED, never cut: a call in flight on it (a `SendMsg`) finishes;
+   *   the retry goes out on a new connection.
+   * - The connections DRAINING SINCE A SCREEN EDGE are closed: they carry calls whose answer may
+   *   never come over a path nobody followed - those calls fail. One a previous retry left draining
+   *   is not: a second press never cuts the `SendMsg` the first one spared.
+   * - An open in flight is ABORTED: a retry is pressed because the last attempt failed, and an open
+   *   that has not completed is the one that may never do so (a handshake whose answer never came).
+   *   None of its waiters' bytes left, so each is sent once on a new connection
+   *   ({@link OpenAbandonedByRetry}).
+   */
+  restart(reason: string): void {
+    Log.d('MAIL-SOAP', `restart (${reason})`);
+    this.closeDraining('edge');
+    this.retireAs(reason, 'retry');
+    this.abortOpens();
+  }
+
+  /** Aborts every open in flight: their waiters fail `closed`, none of their bytes having left. */
+  private abortOpens(): void {
+    for (const abort of this.openAborts) abort.abort();
+    this.openAborts.clear();
     this.opening = null;
   }
 
-  private settleOpening(opening: Promise<Http1Connection>): void {
+  /**
+   * Closes `stream` once `connection` carries nothing more: at once when it is idle, unless
+   * `afterUse` (an open that landed across a retirement: its waiters have yet to send).
+   */
+  private drain(
+    connection: Http1Connection,
+    stream: PlaintextStream,
+    afterUse: boolean,
+    cause: DrainCause = 'edge'
+  ): void {
+    const drained = connection.retire(afterUse);
+    if (!afterUse && connection.idle) {
+      // Closed now, so the socket is given back before the process may be frozen.
+      stream.close();
+      return;
+    }
+    this.draining.set(stream, cause);
+    void drained.then(() => {
+      this.draining.delete(stream);
+      stream.close();
+    });
+  }
+
+  /** Closes the draining streams - only those drained for `only`, when given: what each carries fails. */
+  private closeDraining(only?: DrainCause): void {
+    let closed = 0;
+    for (const [stream, cause] of this.draining) {
+      if (only && cause !== only) continue;
+      this.draining.delete(stream);
+      stream.close();
+      closed++;
+    }
+    if (closed > 0) Log.d('MAIL-SOAP', `${closed} draining connection(s) closed`);
+  }
+
+  /** Ends the connection, if one is open, and every connection still draining. */
+  close(): void {
+    this.generation++;
+    this.abortOpens();
+    this.stream?.close();
+    this.stream = null;
+    this.connection = null;
+    this.closeDraining();
+  }
+
+  private settleOpening(opening: Promise<Http1Connection>, abort: AbortController): void {
+    this.openAborts.delete(abort);
     if (this.opening === opening) this.opening = null;
   }
 
   /** The open connection, or a new one when there is none or it is spent. */
   private usableConnection(): Promise<Http1Connection> {
     if (this.connection?.usable) return Promise.resolve(this.connection);
-    if (this.opening) return this.opening;
+    // An open begun before the last retirement is not joined: it serves its own waiters only.
+    if (this.opening && this.openingRetirements === this.retirements) return this.opening;
     if (this.connection) {
       Log.d('MAIL-SOAP', 'the connection is spent - opening a new one');
       this.stream?.close();
@@ -183,7 +328,12 @@ export class ZimbraSoapClient {
     const held = this.refusals.check();
     if (held) return Promise.reject(held);
     const generation = this.generation;
-    const opening = this.openStream().then(
+    const retirements = this.retirements;
+    const edges = this.edges;
+    const abort = new AbortController();
+    this.openAborts.add(abort);
+    this.openingRetirements = retirements;
+    const opening = this.openStream(abort.signal).then(
       (stream) => {
         if (generation !== this.generation) {
           // CLOSED WHILE IT OPENED (the watcher stopped mid-connect): the new stream is closed at
@@ -193,19 +343,30 @@ export class ZimbraSoapClient {
           throw new MailTransportError('closed', 'the client was closed while it opened');
         }
         this.refusals.opened();
+        const connection = new Http1Connection(stream, MAIL_HOST);
+        if (retirements !== this.retirements || this.connection) {
+          // A SCREEN EDGE OR A RETRY CAME WHILE IT OPENED (or a newer open landed first): it
+          // serves the calls that waited on it, never a later one, and is closed after them.
+          Log.d('MAIL-SOAP', 'a connection opened across a retirement - its waiters only');
+          this.drain(connection, stream, true, edges !== this.edges ? 'edge' : 'retry');
+          return connection;
+        }
         this.stream = stream;
-        this.connection = new Http1Connection(stream, MAIL_HOST);
-        return this.connection;
+        this.connection = connection;
+        return connection;
       },
       (err: unknown) => {
+        // Aborted by a retry (a close moves the generation): its waiters are sent on a new one.
+        if (abort.signal.aborted && generation === this.generation)
+          throw new OpenAbandonedByRetry();
         this.refusals.record(err);
         throw err;
       }
     );
     this.opening = opening;
     void opening.then(
-      () => this.settleOpening(opening),
-      () => this.settleOpening(opening)
+      () => this.settleOpening(opening, abort),
+      () => this.settleOpening(opening, abort)
     );
     return opening;
   }

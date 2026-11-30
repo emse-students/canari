@@ -21,6 +21,7 @@ import {
 import { withMlsBulkIngest } from '$lib/mls-client/mlsBulkIngest';
 import { HISTORY_BATCH_MAX_GROUPS } from '$lib/mls-client/mlsDeliveryApi';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { buildUserGroupSyncIndex } from './groupSyncEligibility';
 import { migrateFromLocalStorage } from '../migration';
@@ -1507,7 +1508,9 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
        */
       let unreachable: unknown = null;
       /** A transport failure while the link is KNOWN down: the pass stops asking the server. */
-      const linkDown = (e: unknown): boolean => isTransportFailure(e) && connectivity.isOffline;
+      // A request the app's suspension cut says nothing about the link (`suspensionEpoch.ts`).
+      const linkDown = (e: unknown): boolean =>
+        isTransportFailure(e) && !isSuspendedFailure(e) && connectivity.isOffline;
       let serverGroupIndex = null;
       try {
         const groups = await ctx.mlsService.getUserGroups(ctx.userId);
@@ -1515,6 +1518,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       } catch (e) {
         // A link known down is said once, by the `[CATCHUP]` line below, with what it stops.
         if (linkDown(e)) unreachable = e;
+        else if (isSuspendedFailure(e))
+          ctx.log(
+            "[CATCHUP] getUserGroups was cut by the app's suspension - DM/group classification from the local cache"
+          );
         else
           ctx.log(
             `[WARN] getUserGroups unavailable — DM/group classification from the local cache: ${String(e)}`
@@ -1544,6 +1551,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           // stops; on a link not known down (one deadline on a slow link) each group reads its own
           // page, as it always could; anything else is a defect of the batch itself, accused.
           if (linkDown(e)) unreachable = e;
+          else if (isSuspendedFailure(e))
+            console.info(
+              "[CATCHUP] batch history was cut by the app's suspension - each group reads its own page"
+            );
           else if (isTransportFailure(e))
             console.warn(
               `[CATCHUP] batch history got no answer on a link not known down - each group reads its own page: ${String(e)}`

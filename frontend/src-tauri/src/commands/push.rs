@@ -257,6 +257,13 @@ fn taken_files(dir: &std::path::Path) -> Vec<(u64, String)> {
     found
 }
 
+/// Whether `dir` holds anything a take would hand over: the live cache, or a taken file never
+/// acknowledged. A take that finds neither needs no cache key.
+#[cfg(any(mobile, test))]
+pub(crate) fn fcm_cache_waiting(dir: &std::path::Path) -> bool {
+    dir.join(FCM_CACHE_FILE).exists() || !taken_files(dir).is_empty()
+}
+
 /// TAKES the push cache WITHOUT deleting it: the live file is RENAMED to a new taken generation and
 /// every taken file is read; they are deleted only by [`ack_fcm_cache_in`], once the frontend has
 /// written what they held.
@@ -421,6 +428,14 @@ pub(crate) async fn take_fcm_cache(app: tauri::AppHandle) -> FcmCacheTake {
                 return None;
             }
         };
+        // THE KEY IS READ ONLY WHEN THERE IS SOMETHING TO OPEN. The page asks on a poll while on
+        // screen, and an empty take read the install's key from the keystore every time - every
+        // 5 s, for nothing (1.8.4-alpha.7, bench Mi 9T). An entry on disk is the event that needs
+        // the key; the legacy pass is the other, once per process.
+        #[cfg(mobile)]
+        if !crate::native_cache::legacy_pass_owed() && !fcm_cache_waiting(&dir) {
+            return None;
+        }
         #[cfg(mobile)]
         let key = match crate::native_cache::app_cache_key(&app) {
             Ok(key) => {
@@ -4612,7 +4627,9 @@ mod delete_user_push_files_tests {
 
 #[cfg(test)]
 mod fcm_cache_take_tests {
-    use super::{ack_fcm_cache_in, take_fcm_cache_in, FcmCacheTake, FCM_CACHE_FILE};
+    use super::{
+        ack_fcm_cache_in, fcm_cache_waiting, take_fcm_cache_in, FcmCacheTake, FCM_CACHE_FILE,
+    };
     use crate::native_cache::{seal_line, CacheKey, Purpose};
 
     const KEY: CacheKey = [5u8; 32];
@@ -4704,6 +4721,41 @@ mod fcm_cache_take_tests {
 
     fn files_in(d: &std::path::Path) -> usize {
         std::fs::read_dir(d).unwrap().count()
+    }
+
+    /// THE KEY IS READ ONLY FOR SOMETHING TO OPEN (1.8.4-alpha.7: an empty take read the keystore
+    /// every 5 s). Waiting: the live cache, or a taken file never acknowledged - nothing else.
+    #[test]
+    fn only_a_live_cache_or_an_unacknowledged_take_is_waiting() {
+        let d = dir("waiting");
+        assert!(!fcm_cache_waiting(&d), "an empty directory");
+        std::fs::write(d.join("read_watermarks.ndjson"), "{}\n").unwrap();
+        assert!(
+            !fcm_cache_waiting(&d),
+            "another hand-off is not the push cache"
+        );
+        push(&d, "a");
+        assert!(fcm_cache_waiting(&d), "the live cache");
+        let take = take_fcm_cache_in(&d, Some(&KEY));
+        assert!(
+            fcm_cache_waiting(&d),
+            "taken, not acknowledged: handed over again"
+        );
+        ack_fcm_cache_in(&d, &take.files);
+        assert!(!fcm_cache_waiting(&d), "acknowledged");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn the_take_reads_the_key_only_behind_the_waiting_gate() {
+        let source = include_str!("push.rs");
+        let take = &source[source.find("async fn take_fcm_cache(").unwrap()..];
+        let gate = take.find("fcm_cache_waiting(&dir)").expect("the gate");
+        let read = take.find("app_cache_key(&app)").expect("the key read");
+        assert!(
+            gate < read,
+            "the presence is checked before the keystore is read"
+        );
     }
 
     /// The defect: the cache was deleted before the frontend persisted it, so a process death in

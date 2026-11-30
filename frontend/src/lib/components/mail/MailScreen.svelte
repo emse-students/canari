@@ -174,6 +174,8 @@
   });
 
   async function refresh() {
+    // A refresh over a failure is a retry: it starts on a new connection (`restartConnection`).
+    if (store.error) client.session.restartConnection('a retry after a failure');
     await store.refreshFolders();
     if (view) await openView(view);
   }
