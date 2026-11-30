@@ -136,6 +136,14 @@ bench-observables = []
 # Paused clock for the Happy Eyeballs race tests: virtual time, never the wall clock.
 tokio = { version = "1.0", features = ["test-util", "macros", "rt"] }
 
+# The mock runtime, so a command is tested through Tauri's own IPC with the body a platform really
+# delivers (`mail_socket.rs`: Android's JSON body, never a raw one). Not on Windows: a test binary
+# that builds a mock app links comctl32's subclassing calls, and the lib's test harness carries no
+# Common-Controls v6 manifest (tauri-build embeds it in the bins only), so it fails to LOAD
+# (STATUS_ENTRYPOINT_NOT_FOUND). The Linux CI job runs them.
+[target.'cfg(not(windows))'.dev-dependencies]
+tauri = { version = "2.12", features = ["test"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21", default-features = false }
 log = "0.4"

@@ -7,6 +7,7 @@ mod backup_exclusion;
 mod commands;
 mod concurrency;
 mod happy_eyeballs;
+mod ipc_base64;
 mod keystore_bridge;
 mod native_cache;
 mod page_ring;

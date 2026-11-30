@@ -531,14 +531,17 @@ pub(crate) fn write_avatar_mirror(
     Ok(())
 }
 
-/// The bytes of one face from the base64 the WebView sends; an undecodable string is refused by
-/// name rather than written as an empty or truncated file.
+/// The most bytes one face may carry. The WebView sends thumbnails of a few KB (7.5 KB measured on
+/// the Mi 9T); this is a bound on what a broken caller can make the app write, not a size target.
+#[cfg(any(target_os = "android", test))]
+const AVATAR_MAX_BYTES: usize = 1024 * 1024;
+
+/// The bytes of one face from the base64 the WebView sends (`crate::ipc_base64`); an undecodable or
+/// oversized string is refused by name rather than written as an empty or truncated file.
 #[cfg(any(target_os = "android", test))]
 fn decode_avatar_b64(data_b64: &str) -> Result<Vec<u8>, String> {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD
-        .decode(data_b64)
-        .map_err(|e| format!("{} chars that are not base64: {e}", data_b64.len()))
+    crate::ipc_base64::decode_bounded(data_b64, AVATAR_MAX_BYTES)
+        .map_err(|refusal| format!("{} chars refused: {refusal:?}", data_b64.len()))
 }
 
 /// Hands the bytes of a face the WebView has just drawn to the notification's cache (Android).
@@ -590,6 +593,7 @@ mod avatar_mirror_tests {
             vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10]
         );
         assert!(decode_avatar_b64("not base64!").is_err());
+        assert!(decode_avatar_b64(&"A".repeat(2 * super::AVATAR_MAX_BYTES)).is_err());
     }
 
     const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10];
