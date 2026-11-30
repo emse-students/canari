@@ -1,13 +1,16 @@
 <script lang="ts">
   /**
-   * THE FACE OF A MAIL SENDER (docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30):
-   * the sender's Canari profile photo when their school address belongs to a member the reader may
-   * see, as in a chat - else the initials placeholder the mail screens always drew. The caller owns
-   * size and shape through `class`, exactly as with `AvatarPlaceholder`.
+   * THE FACE OF A MAIL SENDER, in this order (docs/wiki/mail-client.md, D13 then D14):
+   * 1. the sender's Canari profile photo when their school address belongs to a member the reader
+   *    may see, as in a chat (D13);
+   * 2. else, once Canari answered "no member" and while the reader's Gravatar switch is on (the
+   *    default), the Gravatar of their address, fetched through Canari's server (D14);
+   * 3. else the coloured initials the mail screens always drew.
+   * The caller owns size and shape through `class`, exactly as with `AvatarPlaceholder`.
    *
-   * The lookup is `mailSenderFaces.svelte.ts` (one request per burst of rows, no clock); the photo is
-   * the shared `Avatar`, so its cache, its absence ledger and its birthday ring come with it. While
-   * the answer is out, and for anyone who is not a member, the initials are drawn - never a blank.
+   * NO LAYOUT SHIFT: the initials are drawn at once and stay underneath; a Gravatar is laid over
+   * them in the same box once its bytes are in. LAZY: a Gravatar is asked only when the face comes
+   * near the viewport (`nearViewport`), and never while the Canari answer is out.
    *
    * THE INITIALS' COLOUR CHANGES SEED ONCE A SENDER IS KNOWN TO BE A MEMBER, by decision: a member
    * with no photo is drawn by `Avatar`, seeded by their USER ID, so their initials have the colour
@@ -17,6 +20,10 @@
    */
   import Avatar from '$lib/components/shared/Avatar.svelte';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
+  import { nearViewport } from '$lib/actions/nearViewport';
+  import { currentMailClient } from '$lib/mail/mailClient.svelte';
+  import { gravatarFaceOf, wantGravatar } from '$lib/mail/mailGravatarFaces.svelte';
+  import { mailGravatarWanted } from '$lib/mail/mailGravatarSwitch.svelte';
   import { canariSenderOf, wantCanariSender } from '$lib/mail/mailSenderFaces.svelte';
   import { getInitials } from '$lib/utils/avatar';
 
@@ -34,9 +41,20 @@
   let { address, name, seed, class: className = '' }: Props = $props();
 
   const member = $derived(canariSenderOf(address));
+  const readerId = $derived(currentMailClient()?.userId ?? null);
+  /** Gravatar is the second choice: a known non-member, an address, the reader's switch on. */
+  const gravatarAllowed = $derived(
+    member === null && !!address && readerId !== null && mailGravatarWanted(readerId)
+  );
+  const gravatar = $derived(gravatarAllowed ? gravatarFaceOf(address) : null);
+  let near = $state(false);
 
   $effect(() => {
     if (member === undefined) wantCanariSender(address);
+  });
+
+  $effect(() => {
+    if (gravatarAllowed && near && gravatar === undefined) wantGravatar(address);
   });
 </script>
 
@@ -45,5 +63,20 @@
     <Avatar userId={member} fill fallbackLabel={name} />
   </div>
 {:else}
-  <AvatarPlaceholder seed={address ?? seed} initials={getInitials(name)} class={className} />
+  <div
+    class="relative shrink-0 overflow-hidden {className}"
+    use:nearViewport={{ onnear: () => (near = true) }}
+  >
+    <AvatarPlaceholder seed={address ?? seed} initials={getInitials(name)} class="h-full w-full" />
+    {#if gravatar}
+      <img
+        src={gravatar}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        class="absolute inset-0 h-full w-full object-cover"
+        data-mail-sender-gravatar
+      />
+    {/if}
+  </div>
 {/if}

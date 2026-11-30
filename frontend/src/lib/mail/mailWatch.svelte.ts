@@ -33,6 +33,7 @@ import {
 } from './mailWatchCursor';
 import { writeMailRefreshFlag } from './mailWatchFlag';
 import { forgetMailNotificationsSwitch, mailNotificationsWanted } from './mailWatchSwitch.svelte';
+import { forgetMailGravatarSwitch } from './mailGravatarSwitch.svelte';
 import { ZimbraSoapClient } from './soapClient';
 
 /**
@@ -505,8 +506,9 @@ export function watchMailNotifications(): void {
     const previous = lastState && lastState.client === facts.client ? lastState.kind : null;
     lastState = facts.client ? { client: facts.client, kind: facts.state } : null;
     if (facts.state === 'closed' && previous !== 'closed' && facts.client) {
-      // D8 erased the switch's key: the value this document read for it goes with it.
+      // D8 erased the switches' keys: the values this document read for them go with them.
       forgetMailNotificationsSwitch(facts.client.userId);
+      forgetMailGravatarSwitch(facts.client.userId);
     }
     if (isAndroidTauriRuntime()) {
       if (facts.mailKnown && !facts.mailOn) {

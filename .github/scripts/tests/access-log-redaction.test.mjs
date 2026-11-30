@@ -185,6 +185,9 @@ if (routeMap && tokenMap && refererMap) {
         '/api/mls/gifs/media?url=https%3A%2F%2Fstatic.klipy.com%2Fii%2Fa%2Fb.gif&t=abc',
         '/api/mls/gifs/media?query-redacted',
       ],
+      // A mail sender's Gravatar: the hash of a sender's address, beside the reader's (2026-11-30).
+      [`/api/mls/mail/gravatar?h=${'a'.repeat(64)}`, '/api/mls/mail/gravatar?query-redacted'],
+      ['/api/mls/mail/gravatars?h=keep', '/api/mls/mail/gravatars?h=keep'],
       // A paying guest's receipt, its only proof of the answer (2026-10-22): the query goes.
       [
         '/f/abc-123/receipt?receipt=Q2FuYXJpU0VDUkVUcmVjZWlwdA',

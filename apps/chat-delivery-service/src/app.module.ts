@@ -6,6 +6,7 @@ import { HealthController } from './controllers/health.controller';
 import { SecurityController } from './controllers/security.controller';
 import { GifSearchController } from './controllers/gif-search.controller';
 import { GifMediaController } from './controllers/gif-media.controller';
+import { MailGravatarController } from './controllers/mail-gravatar.controller';
 import { GroupsController } from './controllers/groups.controller';
 import { MembersController } from './controllers/members.controller';
 import { DevicesController } from './controllers/devices.controller';
@@ -156,6 +157,7 @@ class RedisShutdown implements OnModuleDestroy {
     SecurityController,
     GifSearchController,
     GifMediaController,
+    MailGravatarController,
     GroupsController,
     MembersController,
     DevicesController,

@@ -137,16 +137,22 @@
           écrit à cette boîte ; il ne les conserve pas, ne les inscrit dans aucun journal, et répond
           seulement lesquelles sont des membres de Canari que vous pouvez voir (un blocage, dans un
           sens ou dans l'autre, cache la photo). C'est le prix de ces photos, que nous avons choisi
-          de payer et que nous vous disons ici : les adresses extérieures à l'École ne quittent
-          jamais votre appareil, et l'arrivée d'un nouveau mail n'envoie rien (sa notification ne
-          montre une photo que si l'application connaît déjà l'expéditeur). Vous pouvez y ouvrir
-          n'importe quelle boîte de l'École dont vous avez le mot de passe (la vôtre, ou une boîte
-          partagée ou d'association) en tapant son adresse. Votre mot de passe n'est conservé que si
-          vous cochez « Se souvenir », et seulement sur votre appareil, chiffré avec la clé de cet
-          appareil, avec l'adresse de la boîte qu'il ouvre ; il est effacé à la déconnexion. Les
-          images distantes d'un mail ne sont chargées que si vous le demandez pour ce mail, pour
-          qu'aucun expéditeur ne sache quand et où vous l'avez lu (principe 3, votre attention n'est
-          pas à vendre).
+          de payer et que nous vous disons ici : les adresses extérieures à l'École ne sont jamais
+          envoyées pour cette photo Canari, et l'arrivée d'un nouveau mail n'envoie rien (sa
+          notification ne montre une photo que si l'application connaît déjà l'expéditeur). Pour un
+          expéditeur qui n'est pas membre de Canari, l'application affiche sa photo Gravatar s'il en
+          a une (réglage « Photos Gravatar des expéditeurs », activé par défaut, que vous pouvez
+          couper) : votre appareil envoie au serveur de Canari une empreinte (SHA-256) de l'adresse
+          de l'expéditeur, jamais l'adresse elle-même, et c'est le serveur de Canari qui la demande
+          à Gravatar (section 4). Le serveur apprend donc, au moment de la demande, l'empreinte des
+          expéditeurs affichés ; il garde 24 heures en mémoire la réponse de Gravatar pour chaque
+          empreinte, sans la rattacher à vous. Vous pouvez y ouvrir n'importe quelle boîte de
+          l'École dont vous avez le mot de passe (la vôtre, ou une boîte partagée ou d'association)
+          en tapant son adresse. Votre mot de passe n'est conservé que si vous cochez « Se souvenir
+          », et seulement sur votre appareil, chiffré avec la clé de cet appareil, avec l'adresse de
+          la boîte qu'il ouvre ; il est effacé à la déconnexion. Les images distantes d'un mail ne
+          sont chargées que si vous le demandez pour ce mail, pour qu'aucun expéditeur ne sache
+          quand et où vous l'avez lu (principe 3, votre attention n'est pas à vendre).
         </dd>
       </div>
       <div>
@@ -876,6 +882,21 @@
         </p>
       </li>
       <li>
+        <p class="legal-block-title">Gravatar - photos des expéditeurs de mail</p>
+        <p>
+          Dans l'onglet Mail, pour un expéditeur qui n'est pas membre de Canari, notre serveur
+          demande à Gravatar (Automattic Inc., États-Unis) la photo associée à son adresse. Gravatar
+          reçoit l'empreinte SHA-256 de l'adresse de l'expéditeur et l'adresse de notre serveur,
+          jamais votre adresse IP, votre compte ni le moment où vous lisez le mail ; notre serveur
+          garde sa réponse 24 heures, de sorte qu'une même adresse lui est demandée au plus une fois
+          par jour. Une empreinte n'est pas une adresse, mais quelqu'un qui devine l'adresse peut la
+          reconnaître : Gravatar voit donc les empreintes des expéditeurs demandés. C'est le
+          compromis que nous avons choisi pour afficher ces photos ; le réglage « Photos Gravatar
+          des expéditeurs » le coupe, et plus aucune empreinte ne quitte alors votre appareil. Base
+          légale : notre intérêt légitime à rendre la messagerie pratique.
+        </p>
+      </li>
+      <li>
         <p class="legal-block-title">Cloudflare</p>
         <p>
           Les anciens noms de domaine encore utilisés par d'anciennes versions de l'application
@@ -917,11 +938,12 @@
     <h2>5. Transferts hors de l'Union européenne</h2>
     <p>
       Les serveurs de Canari sont en France. Les destinataires américains de la section 4 (Google,
-      Apple, Cloudflare) et KLIPY peuvent traiter les données qu'ils reçoivent hors de l'Union
-      européenne. Les garanties qui encadrent chacun de ces transferts (cadre de protection des
-      données UE-États-Unis ou clauses contractuelles types de la Commission européenne) sont en
-      cours de vérification auprès de chaque prestataire ; cette section sera complétée dès qu'elles
-      seront documentées. Vous pouvez en demander l'état à l'adresse de contact.
+      Apple, Cloudflare), KLIPY et Gravatar (Automattic) peuvent traiter les données qu'ils
+      reçoivent hors de l'Union européenne. Les garanties qui encadrent chacun de ces transferts
+      (cadre de protection des données UE-États-Unis ou clauses contractuelles types de la
+      Commission européenne) sont en cours de vérification auprès de chaque prestataire ; cette
+      section sera complétée dès qu'elles seront documentées. Vous pouvez en demander l'état à
+      l'adresse de contact.
     </p>
   </section>
 

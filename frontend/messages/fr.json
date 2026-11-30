@@ -7504,6 +7504,8 @@
   "mail_notif_setting_hint_open": "Pendant que Canari est ouvert.",
   "mail_notif_setting_blocked": "Les notifications de Canari sont bloquées sur cet appareil : autorise-les dans ses réglages.",
   "mail_notif_setting_hide_android": "Tu peux masquer cette notification depuis les réglages d'Android : la réception des mails continue.",
+  "mail_gravatar_setting_label": "Photos Gravatar des expéditeurs",
+  "mail_gravatar_setting_hint": "Pour un expéditeur qui n'est pas sur Canari, son adresse est vérifiée auprès de Gravatar via le serveur de Canari.",
   "mail_error_internal": "Quelque chose s'est mal passé dans Canari.",
   "mail_error_relay_not_eligible": "Ton compte Canari n'a pas accès au mail de l'école.",
   "mail_error_relay_cap": "Trop de connexions au mail en peu de temps. Canari réessaiera dans quelques minutes.",

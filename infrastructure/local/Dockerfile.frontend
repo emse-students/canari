@@ -131,6 +131,8 @@ RUN printf '# THE ACCESS LOG NEVER RECORDS A BEARER TOKEN (prod 2026-10-06: ever
 # the `userId` of its query (and a deviceId that starts with it), so the socket drops its WHOLE query:\n\
 # one rule for every spelling of the key, where a map rewriting one occurrence is how the token rule\n\
 # needed three. The services log the user and the device themselves; this line need not.\n\
+# THE GRAVATAR OF A MAIL SENDER DROPS ITS QUERY (2026-11-30): the hash of the sender address, beside\n\
+# the reader address, is not logged (docs/wiki/mail-client.md D14).\n\
 # TWO MAPS, CHAINED: a map applies ONE rule, so the route rules run first and the query rules then\n\
 # run on their output - an invite path that also carries a token= or a quoted join path is redacted\n\
 # twice, not once.\n\
@@ -144,6 +146,7 @@ map $request_uri $route_redacted_request_uri {\n\
     "~^(?<form_head>/api/(?:public/)?forms/)[^/?]+(?<form_tail>/submit)/?(?:[?].*)?$" "${form_head}redacted${form_tail}";\n\
     "~^/api/presence[?]" "/api/presence?query-redacted";\n\
     "~^/api/mls/gifs/media(?:[?]|$)" "/api/mls/gifs/media?query-redacted";\n\
+    "~^/api/mls/mail/gravatar(?:[?]|$)" "/api/mls/mail/gravatar?query-redacted";\n\
     "~^/api/mls/gifs(?:[?/]|$)" "/api/mls/gifs?query-redacted";\n\
     "~^(?<receipt_path>/f/[^/?]+/receipt)[?]" "${receipt_path}?query-redacted";\n\
     "~^(?<link_path>/api/mls/link-(?:preview|preview/image|safety))[?]" "${link_path}?query-redacted";\n\

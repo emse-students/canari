@@ -216,6 +216,11 @@ export const ACCOUNT_KEY = {
    */
   mailNotifications: (userId: string) => `canari_mail_notifications:v1:${userId}`,
   /**
+   * `mail/mailGravatarSwitch.svelte.ts`: `'0'` when this account turned OFF the Gravatar of non-member
+   * mail senders on THIS device (on by default, so absent = on). Erased with the mail data (D8).
+   */
+  mailGravatar: (userId: string) => `canari_mail_gravatar:v1:${userId}`,
+  /**
    * `guidance/seenHelps.svelte.ts`: the first-time helps this account has seen, and those whose
    * record the server has not acknowledged yet - help ids only. The server's `help_seen` is the
    * truth; this is the optimistic copy that keeps a help from replaying offline.
@@ -341,6 +346,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailSealedPassword(userId),
     ACCOUNT_KEY.mailWatchCursor(userId),
     ACCOUNT_KEY.mailNotifications(userId),
+    ACCOUNT_KEY.mailGravatar(userId),
   ];
 }
 

@@ -38,8 +38,9 @@ D1 says how it is known.
   staff live in this mailbox. Having them in the same place as the rest is the point of the feature.
 - **3 - your attention is not for sale.** Remote images are blocked by default (tracking pixels).
   Mail notifications are their own type and are switched off in one gesture.
-- **4 - independent.** No third party is added: Partage is the school's provider, and the relay is
-  ours. Cloudflare Email Routing was weighed for notifications and REFUSED (D11, owner 2026-11-29).
+- **4 - independent.** No third party is added to the MAIL PATH: Partage is the school's provider, and
+  the relay is ours. The one third party beside it is Gravatar, for the face of a non-member sender,
+  asked by our server and never by the device, and switched off in one gesture (D14). Cloudflare Email Routing was weighed for notifications and REFUSED (D11, owner 2026-11-29).
 - **7 - simple.** One account, the school's, with no IMAP-generic multi-account client.
 
 ## The decisions
@@ -59,6 +60,7 @@ D1 says how it is known.
 | D11 | **Notifications, first version**: Android keeps one persistent connection from the phone (the Thunderbird / K-9 model), behind a settings switch and after a battery measurement on the bench Mi 9T; iOS refreshes when the system allows; desktop is live while the tray app runs. **Refused** (owner, 2026-11-29, *"On ne modifie pas Partage, jamais."*, [decision 7](decisions/owner-decisions-of-2026-11-29.md)): any server-side signal - a filter rule, an alert address or any other setting written to the member's mailbox, Cloudflare Email Routing (lot 5, #4219, closed unmerged) or a service mailbox. Canari never writes to the member's Partage mailbox, and no third party sits in the mail path; the device-only path above is the only one | Canari never writes to the member's mailbox and no third party sits in the mail path (decision 7, charter principles 1 and 4); no password on a server |
 | D12 | **Two switches, both off by default.** The RELAY's is an environment variable of chat-gateway, `MAIL_RELAY_ENABLED` (read at boot; an unreadable value stops the gateway): off, `/api/mail/relay` answers 404. The TAB's is a server mode published to clients like the others, lot 3's `mail_mode`. Dev first, then production: **ON on dev since 2026-11-29** (the Android new-mail watch is recorded there for Google Play's `FOREGROUND_SERVICE_SPECIAL_USE` declaration), OFF on production; the value is COMPUTED per estate by `render-env.sh` (`compute_mail_relay_enabled`, a row of `env-manifest.tsv`), so a stable release cannot carry dev's `true` to production. **Deviation from the first design ("a server switch published to clients"), decided 2026-11-27**: the relay is a route of a gateway that has no platform-config reader, and a switch read at boot cannot be flipped half-way through a connection; the tab's switch is the published one | the usual path for a feature |
 | D13 | **A sender who is a Canari member shows their Canari face** (inbox rows, the conversation, the web banner from answers already held), matched on a KEYED DIGEST of the verified school address (`users."schoolMailDigest"`, never the address), through `POST /api/users/mail-senders`; a block hides it. **The trade:** the server learns, unstored, the school-domain senders drawn on screen (lead, 2026-11-30, [below](#d13---a-senders-canari-face-lead-2026-11-30)) | owner, 2026-11-30; charter 1 (no address kept) and 6 (a block is honoured) |
+| D14 | **A sender who is NOT a Canari member shows their Gravatar**, after the Canari face and before the initials, ON by default with one switch per account and device; the device sends a SHA-256 of the address to chat-delivery (`GET /api/mls/mail/gravatar`), which asks Gravatar and caches its answer, the "none" included, for 24 h. **The trade:** Gravatar sees the hashes of the senders asked, never a reader ([below](#d14---a-non-members-gravatar-through-canaris-server-owner-2026-11-30)) | owner, 2026-11-30; charter 1 and 4 |
 
 ## D6 - the remembered password (owner, 2026-11-28)
 
@@ -228,6 +230,79 @@ stored digest stops matching and is rewritten only when its account next signs i
 not rotate it without a reason that outweighs that ([MIGRATION](../../infrastructure/MIGRATION.md)).
 How many accounts hold a digest against how many hold a class is the reading's measurement
 ([reading](backlog.d/reading-owed-mail-sender-avatar.md)).
+
+## D14 - a non-member's Gravatar, through Canari's server (owner, 2026-11-30)
+
+**The decision** (owner, 2026-11-30, verbatim): *"J'aimerais que ce soit pratique comme GMail. On peut
+imaginer faire ton compromis comme on fait Klipy non ?"* The compromise it answers: a sender who has
+no Canari account gets their Gravatar, fetched BY THE CANARI SERVER and never by the phone, cached
+with its negative answers, ON by default. Planned for `1.8.5`, stacked on D13
+([reading](backlog.d/reading-owed-mail-sender-gravatar.md)).
+
+**The order of a face** (`MailSenderAvatar`): the Canari photo (D13) first; then, once Canari has
+ANSWERED "no member" and while the reader's switch is on, the Gravatar; then the coloured initials.
+A school sender whose Canari answer is still out asks Gravatar nothing, so a member's hash never
+reaches Gravatar for a face Canari would draw. A member with no Canari photo keeps the initials of
+`Avatar` (seeded by their id): the Canari answer decides, never a mix. The initials are drawn at
+once and stay underneath; the Gravatar is laid over them in the same box when its bytes are in (no
+layout shift), and it is asked only when the face comes near the viewport (`nearViewport`).
+
+**Why chat-delivery, not core-service.** D13's lookup is core-service's because it reads `users`.
+The Gravatar relay reads nothing of ours: it is an outbound image fetch, and chat-delivery already
+holds every piece of one - the KLIPY relay's SSRF-pinned fetch (`ssrfSafeFetch`), the bounded
+`TtlCache`, the relayed-image headers (`writeRelayedImageHeaders`, `nosniff`) and the per-account
+throttler (`UserThrottlerGuard`). Putting it in core-service would copy all four.
+
+**Charter 1 - the client hashes.** The device computes the SHA-256 of the trimmed, lowercased
+address (the key Gravatar takes) and sends only that: `GET /api/mls/mail/gravatar?h=<64 hex>`. The
+server never needs the address - Gravatar is asked with the hash - so it never receives one. D13
+refused hashing on the wire because a digest of an address from a public directory IS the address
+to whoever holds the directory; that remains true here and is said below. What the hash buys is
+narrower: no plaintext address in a request, a log or a cache of ours.
+
+**Charter 4 - Gravatar sees our server, never a reader.** As with KLIPY: Gravatar receives this
+server's address, a constant User-Agent and the hash, never the reader's address, account, device
+or reading time. The route is authenticated, so the device fetches it with its Bearer into an object
+URL, never as an `<img src>`.
+
+**The server** (`mail-gravatar.controller.ts`, `utils/gravatar.ts`):
+
+- asks `https://gravatar.com/avatar/<sha256>?d=404&s=128`; ONE size, so one cache entry per address
+  (the largest face drawn is 44 CSS px, 132 device px at 3x); redirects refused, 5 s for the whole
+  request;
+- caches Gravatar's ANSWER per hash for 24 h - a face, or "none" (a 404, a type outside the
+  allowlist, a face over the cap) - so an address is asked at most once a day whoever reads it;
+  identical misses share one request; a failure to answer (5xx, redirect, timeout, unreachable) is
+  NOT cached and answers 502/504;
+- serves only PNG, JPEG, GIF or WebP whose BYTES are the type declared (magic number), 256 KiB at
+  most (declared or streamed); never SVG; `nosniff`, and `Cache-Control: private, max-age=86400` on
+  the face and on the 404 alike;
+- 120 lookups a minute per account (`UserThrottlerGuard`, after `HeaderAuthGuard`);
+- no hash in full in any log: 8 characters in its lines, and nginx drops the route's query from its
+  access line (`Dockerfile.frontend`, `access-log-redaction.test.mjs`);
+- a failure is a signal: `[GRAVATAR] FALLBACK to initials` at warn, once per reason and then at each
+  power of ten (`RepeatCounter`), never per request.
+
+The cache is in process memory, like the GIF caches: chat-delivery runs as one instance, and a
+restart only costs a lower hit rate. No Redis or table was added.
+
+**The client** (`mailGravatarFaces.svelte.ts`, `mailGravatarSwitch.svelte.ts`). An answer - a face
+or none - is held for the life of the page, keyed by the normalised address, and forgotten when the
+reader changes (object URLs revoked). A failure is held as "none" for the page, said once per status:
+the initials until the next load, never a retry loop. At most 4 requests are out at once.
+
+**The switch** "Photos Gravatar des expéditeurs" (Preferences, shown with the Mail tab): ON by
+default (the owner's choice: Gmail-like convenience), per account and per device; the storage holds
+only its OFF (`canari_mail_gravatar:v1:<id>`), one of the D8 keys. Off, no hash leaves the device.
+
+**The accepted residual, said plainly.** Gravatar (Automattic, USA) sees the SHA-256 of each
+sender's address it is asked about. A SHA-256 of an e-mail address is not anonymous: anyone who
+guesses the address can test it, and a directory of addresses turns the hashes back into addresses.
+So Gravatar learns which addresses SOME Canari reader received mail from, about once a day per
+address, without knowing which reader. Canari's server learns, at the moment of each request, the
+hashes of the senders drawn on a member's screen - outside senders included, which D13 never sent -
+and keeps per hash only Gravatar's answer, unlinked to the reader, for 24 h. Declared in the register
+(C33, section 8: legal basis 6.1.f) and the privacy policy (sections 2, 4 and 5).
 
 ## What was measured (2026-11-27)
 

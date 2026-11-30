@@ -7495,6 +7495,8 @@
   "mail_notif_setting_hint_open": "While Canari is open.",
   "mail_notif_setting_blocked": "Canari's notifications are blocked on this device: allow them in its settings.",
   "mail_notif_setting_hide_android": "You can hide this notification from Android's settings: mail keeps arriving.",
+  "mail_gravatar_setting_label": "Senders' Gravatar photos",
+  "mail_gravatar_setting_hint": "For a sender who isn't on Canari, their address is checked with Gravatar through Canari's server.",
   "mail_error_internal": "Something went wrong in Canari.",
   "mail_error_relay_not_eligible": "Your Canari account has no access to the school mail.",
   "mail_error_relay_cap": "Too many mail connections in a short time. Canari will try again in a few minutes.",
