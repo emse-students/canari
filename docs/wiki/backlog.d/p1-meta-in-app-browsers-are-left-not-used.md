@@ -22,3 +22,14 @@ and app-shell guard, MiConnect's generated `gate` service, rehearsed on a throwa
 2. The owner's readings on the `1.8.2` pre-release ([the list](../frontend/leaving-in-app-browsers.md#4-what-the-owner-reads-on-his-phone)).
 3. Release the four siblings (the pull requests are written: Sky #194 and Portail-etu #131 merged 2026-11-25, MiGallery #483 shipped in v2.25.0, Le Cercle merge request !42 open and green, byte-identical to this source) and take the owner's readings on each pre-release ([the plan](../frontend/leaving-in-app-browsers.md#6-the-siblings---sky-migallery-portail-etu-le-cercle)).
 4. MiConnect's `gate` on production, a hand step by the lead, ONLY once all four have shipped ([the step](../frontend/leaving-in-app-browsers.md#miconnect-in-production---the-hand-step)). Each stack's `gate absent` row of `infrastructure/deploy/image-drift-known.txt` (until 2026-12-31) leaves when that stack runs it; the date moves only with a reason written here.
+
+**2026-11-26: step 4 is DONE for production.** MiConnect's `gate` went live at 22:37Z (about 40 s of
+sign-in outage while the stack switched), and the production `gate absent` row left
+`image-drift-known.txt`; the owner's own MiConnect sign-in through it was confirmed on 2026-11-27.
+
+**Left beside the readings: the gate's log names the interstitial, not the route.** Its
+`log_format leave_iab` writes `route=$leave_iab_route`, mapped from `$uri` - which, after the
+`try_files /interstitial.html` internal redirect, is `/interstitial.html` for every request it served.
+The route must be mapped from `$request_uri` (its first path segment, no query string) in
+`libs/leave-in-app-browser/nginx.ts`, the gate regenerated, and the generated file recopied to the
+host; the test reads the generated config for the `$request_uri` map.

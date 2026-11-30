@@ -1362,6 +1362,11 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   legacy pair, silent because it runs per hit); `distinguishHomonyms` is rendered by
   `UserAutocomplete.svelte` (so `MultiUserSelector` too) and `MentionDropdown.svelte`. A pair nothing
   tells apart keeps its promo beside it, and the warning names a count, never a name.
+  **Not yet every path (found after #4170):** when the mention list is fed from a conversation's
+  ROSTER rather than the search, its rows carry no promo or formation, so homonyms read identical (and
+  the warning repeats at every keystroke), and a merging duplicate already a member is shown - the
+  claim above holds for the search-fed pickers only until
+  [the entry](backlog.d/p3-the-mention-list-from-a-conversation-roster-tells-no-homonyms-apart.md) ships.
 - **D57 - The merge's Event survives the duplicate** (a defect of `1.8.0`, P2, found 2026-11-26). No
   `custom_alumni_merge` Event exists in production although a merge completed. Cause, read in
   authentik 2026.8.6: the policy journals through `Event.from_http`, which during a flow sets the

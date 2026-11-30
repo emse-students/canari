@@ -40,7 +40,7 @@ In the same flush `progressiveCount` wrote its reset count from its `$effect`, w
 each eagerly, and the commit that run registered re-read the collection - null - before the `{#if}`
 around it was torn down. First per process because Campus is cached after the first visit. Fixed by
 deriving the reset (rule and mechanism:
-[architecture](../frontend/architecture.md#a-write-from-an-effect-re-runs-a-block-that-re-reads-later-svelte-559-2026-11-25)).
+[architecture](../frontend/architecture.md#a-write-from-an-effect-re-runs-a-block-that-re-reads-later-svelte-5581-2026-11-25)).
 The entry stays until the reading below passes.
 
 **Closing reading.** On the iPhone 12, sign in, set the remembered feed to "Pour toi", open the

@@ -5,6 +5,7 @@ import { eraseMailLocalData } from './mailLocalData';
 import type { MailAccount } from './mailTypes';
 import {
   forgetMailPassword,
+  hasRememberedMailPassword,
   readRememberedMailPassword,
   type RememberedMailPassword,
   rememberMailPassword,
@@ -469,6 +470,11 @@ export class MailSession {
         : this.current.kind === 'needs_password' || this.current.kind === 'unavailable'
           ? this.current.account
           : this.authName;
+    // Nothing remembered is answered BEFORE the device key is asked for: an account with no entry
+    // is told "nothing remembered", never "the device is locked" - the lock would hide nothing.
+    if (!hasRememberedMailPassword(this.context.userId, this.store)) {
+      return this.nothingRemembered(known);
+    }
     const key = this.context.deviceKey();
     if (!key) {
       this.dropToken('device_locked', known);
@@ -476,14 +482,7 @@ export class MailSession {
     }
     const read = await readRememberedMailPassword(this.context.userId, key, this.store);
     if (epoch !== this.epoch) throw superseded();
-    if (read.kind === 'none') {
-      if (this.authName === null && this.current.kind === 'signed_out') {
-        Log.d('MAIL', 'nothing is remembered: the mailbox stays signed out');
-      } else {
-        this.dropToken('not_remembered', known);
-      }
-      throw new MailError('session_expired', 'not-remembered');
-    }
+    if (read.kind === 'none') return this.nothingRemembered(known);
     if (read.kind === 'unopenable') {
       forgetMailPassword(this.context.userId, this.store);
       this.dropToken('remembered_unopenable', known);
@@ -525,6 +524,19 @@ export class MailSession {
     this.authName = normalized(signedIn.account.address);
     this.setState({ kind: 'ready', account: signedIn.account, remembered: true });
     Log.d('MAIL', 'the session was renewed from the remembered password');
+  }
+
+  /**
+   * A renewal found no remembered password: a mailbox never signed in stays signed out, any other
+   * asks for the password. Always throws, so the renewal's caller sees "the session ended".
+   */
+  private nothingRemembered(known: string | null): never {
+    if (this.authName === null && this.current.kind === 'signed_out') {
+      Log.d('MAIL', 'nothing is remembered: the mailbox stays signed out');
+    } else {
+      this.dropToken('not_remembered', known);
+    }
+    throw new MailError('session_expired', 'not-remembered');
   }
 
   /** The session is over with nothing to renew it now: the password is asked for `account`. */

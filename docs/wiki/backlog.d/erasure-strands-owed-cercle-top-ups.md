@@ -30,3 +30,9 @@ the payment provider - then the test that an erasure leaves no owed row under `[
   then wait for the target's final pass, or stay under an erased person's id if that pass ran first.
 - **A restore replay** (`replayAfterRestore`) re-erases without the successor: the journal export
   carries none, so a duplicate's owed rows the backup brought back are anonymised, not moved.
+
+- **A release that deploys core-service before social-service** (review of #4271): during the window
+  where the new core sends `?successor=` and the old social ignores it, a merge's erasure fails loudly
+  (`SUCCESSOR_NOT_APPLIED`), but the top-ups were already anonymised by then. Either the release deploys
+  social before core, or the old social refuses an unknown parameter; the test is a contract test that
+  an unknown erasure parameter is refused.

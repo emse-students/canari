@@ -1,0 +1,16 @@
+## P2 - a callee whose app is in the foreground with a dead chat socket rings nowhere
+
+target: 1.8.5
+
+Read from the owner's call log of 2026-11-29 (server side). When the callee's app is in the
+foreground, its page claims the ring and the native ring stands back (`foregroundPageRings()` in
+`CanariFirebaseMessagingService.kt`, `pageGatewaySocket.ts`). If that page's chat socket is dead or
+reconnecting during the ring, the invite is answered `TRANSPORT_SKIPPED_OFFLINE`
+(`messaging.service.ts`) and no surface rings: not the page (no socket), not the native ring (it stood
+back). Same class as the PIN-gate case in [calls](../frontend/modules/calls.md): a claim made by the
+page must be backed by a live socket, or the native ring must not stand back.
+
+**What closes it:** first a reproduction - the peer's exported log of that call, or the bench (the Mi
+9T toggled to airplane mode and back during a ring, app in the foreground); then the claim is tied to
+the socket's state (the page claims only while its socket is open and releases the claim on a close),
+with a test that a ring arriving while the claiming socket is down rings natively.

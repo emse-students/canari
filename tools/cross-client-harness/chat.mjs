@@ -1951,7 +1951,9 @@ export async function mentionInComposer(cx, query, { expectId = null, expectName
   );
   // A CLICK THAT LANDED IS NOT A CHIP FOR THE RIGHT PERSON. The list and the chip are two renders of
   // one decision, and a mismatch here means the pick went somewhere else entirely.
-  if (expectId && chipId !== expectId) {
+  // The dropdown names the @tous row `@everyone` and the chip `everyone`: one target, two spellings
+  // of the reserved word, so the comparison folds the leading `@` (a user id never carries one).
+  if (expectId && String(chipId).replace(/^@/, '') !== expectId.replace(/^@/, '')) {
     throw new Error(
       `the chip says ${String(chipId).slice(0, 8)}... but ${expectId.slice(0, 8)}... was picked`
     );

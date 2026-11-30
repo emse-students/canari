@@ -104,7 +104,10 @@ reversible, written here). The review's finding is in brackets.
 - **D2 is re-measured on the migration target host [F0-4]**: an open item of the precondition entry.
 - **The MiConnect terms version moves [F1-2]**: the school address to Canari is a NEW PURPOSE, a
   material change, so `acceptedVersion` and the version literal of `45-consent.yaml` move together
-  (2026-11-29, the merge day) and every account is asked once more.
+  (2026-11-29, the merge day) and every account is asked once more. It moved again to `2026-11-30`
+  before reaching production, for the Jeu BDE's real e-mail address
+  ([decisions](decisions/owner-decisions-of-2026-11-30.md) item 11), so the `1.8.4` stable asks ONE
+  text that carries both.
 - **The idle close at 90 s [F1-4]**: clearly below the Cloudflare edge's 100 s and nginx's 120 s,
   both held by `mail-relay-route.test.mjs`.
 - **The refusals are close codes [F1-5]**: 4005, 4006, 4007, read by `relayTransport.ts` as a type

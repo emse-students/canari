@@ -30,6 +30,10 @@ sandbox (an answer cancelled at Lydia, resumed, paid with a test card; the respo
 cash answer whose `cashReminderDueAt` has passed). The integration spec
 (`cash-reminder.integration.spec.ts`) runs in CI's `test-social-integration` only.
 
+**The follow-up's prerequisite, read on production on 2026-11-29 (about 21:40 Paris time):** no
+submission had `paymentCancelOrigin = 'issue-unknown'` (0 rows, so none with an order ref): nothing
+legacy to distrust before the follow-up reads by order ref.
+
 **Built in the follow-up (feat/forms-issue-unknown-by-order-ref, 1.8.5):** the order_ref and the
 Business are written on the row BEFORE the issuing call (the existing `lydiaOrderRef` and
 `lydiaVendorToken` columns: no migration), cleared with the request ids everywhere they are
