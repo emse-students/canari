@@ -11,6 +11,7 @@ import type {
   MailMode,
   GroupCallsMode,
   CallRelay,
+  PushMode,
 } from '../platform/entities/platform-config.entity';
 
 export type AppVersionResponse = {
@@ -84,6 +85,17 @@ export type AppVersionResponse = {
    */
   mail: {
     mode: MailMode;
+  };
+  /**
+   * What an MLS push tells Google and Apple (`platform_config.push_mode`): `wake` sends a device
+   * whose binary declared it a content-free wake-up. ENFORCED BY CHAT-DELIVERY-SERVICE on every push;
+   * published here only so the privacy policy says what this estate does - the text a member reads
+   * is the switch's value, never a sentence shipped in a binary that the switch can outrun. A client
+   * reads an absent or unknown value as `full`, the description that never understates what Google
+   * and Apple see (docs/wiki/protocols/content-free-push.md).
+   */
+  push: {
+    mode: PushMode;
   };
   /**
    * The retention durations in force, in days (`platform_config.retention_*`, migration 025). The
@@ -209,6 +221,7 @@ export class VersionService {
       checkpointSkip: { mode: platform.checkpointSkipMode },
       liveReplays: { mode: platform.liveReplaysMode },
       mail: { mode: platform.mailMode },
+      push: { mode: platform.pushMode },
       retention: publicRetention(platform),
       oidcPkce: true,
       presencePost: true,
