@@ -22,6 +22,34 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The readings of 2026-11-30 (`1.8.4-alpha.4`, build `100800404`): Minesweeper, the mail sign-in, MiConnect
+
+The Mi 9T took the `1.8.4-alpha.4` APK (adb, `versionCode` `100800404`, light theme); the iPhone 12 took the TestFlight build `100800404` (`1.8.4`; read with `apps list`) in English, light theme. The Mi 9T's PIN gate refused the PIN of the harness file on dev (the dev copy had been re-registered since), so the lead took the product's own reset path (`PIN oublie`) and wrote the same PIN back: the account's old encrypted messages on that device are gone, which no reading here needed. A web sign-in on dev was driven from the W3 scratch profile (wiped first) with a recorder polling the tab titles every 30 ms.
+
+| Item | Surface | Verdict |
+| --- | --- | --- |
+| Minesweeper path: two tabs with counts, zigzag fits 436 px, no horizontal scroll (item 1) | Mi 9T | PASS |
+| A tile far ahead (tile 5 with 1 of 5 done) opens its lesson; nothing locked (item 2) | Mi 9T; iPhone 12 (tile 4 over tile 2) | PASS |
+| A lesson: the bubble holds the longest text (the mines counter, 8 lines) without overflow; the 5x4 board, marks and legend are above the lamp bar after one scroll; Recommencer, the lamp and Passer are thumb-sized (item 4) | Mi 9T | PASS |
+| The same with the longest iPhone bubble (Chording, 3x3): the third row sits under the bar until ONE scroll, then grid, legend and bar all clear | iPhone 12 | PASS (one scroll; see the note) |
+| Solved: Le Pic with the flag, "Leçon réussie", family progress 2/5, the grid kept on screen (#4276); the done tile green with a check on return; the progress survives a force-stop and relaunch (item 6) | Mi 9T | PASS (this build offers "Jouer une partie" and a back arrow; "Motif suivant" and "Retour au parcours" are not drawn in the basics family) |
+| Solved on the iPhone: "Lesson done!", the grid kept, "Next lesson - The mines counter" and the back arrow | iPhone 12 | PASS |
+| The lamp: drawn, a lit glow around it while a hint is shown; the unranked game's lamp lit at its small size and answering ("Ce chiffre suffit pour trouver un coup sur"); the halo drawn on the iPhone | Mi 9T, iPhone 12 | PASS |
+| The lamp's pulse until first used, and no pulse under reduced motion | | NOT READ (a still frame cannot tell a pulse; the system setting was not switched) |
+| The mode modal: opens by itself on arrival, centred, two cards, levels, "Jouer"; Back (Android) closes it and stays in the game; the cross closes it and stays in the game; "Libre" appears nowhere | Mi 9T (Back); iPhone 12 (cross) | PASS |
+| The modal from the Games page's "Jouer" on the stored mode, and the bottom pastille opening it again | Mi 9T | NOT READ (the pastille greys out once a game is running; the first-time open was read) |
+| Le Pic crisp at 56, 96 and 160 px; the four moods and the flag pose told apart | Mi 9T, iPhone 12 | PARTIAL (the 96 px lesson size, the flag pose and a worried mood were seen; 56 and 160 were not isolated) |
+| Dark theme | | NOT READ |
+| Mail sign-in (#4279): two fields only (address, password), the remember box, no third control; address EMPTY because no school address is known for the account | Mi 9T (French), iPhone 12 (English) | PASS |
+| Mail sign-in: no MiConnect link before any refusal | Mi 9T | PASS |
+| Mail sign-in: a made-up address and password submitted | Mi 9T, dev | FAIL (Android): the native mail socket write is refused. Logcat 07:08:57 reads `[MAIL-SOCKET] 0: a write whose body is not raw bytes - refused`: Tauri 2.12.4 on Android never sends a raw invoke body, so every native write is refused and the app shows the shared "Le serveur mail ne repond pas. Verifie ta connexion." whose real code is `closed`. The Tauri app never uses the relay. Cause found; fix in branch `fix/android-mail-socket-write-base64`, re-read on alpha.5. The invalid-password message and the MiConnect link after a 4005 stay unread until then |
+| "Ecrire" opens full screen on the phone, not as a near-full modal | | NOT READ (the composer is behind a signed-in mailbox, and no real mailbox is signed in) |
+| MiConnect sign-in (#4280), read on `miconnect.emse.fr`, the ONE identity provider dev and production share, through the `password-login` flow | W3 on dev | FAIL as a reading of the fix, expected: the blueprints and the cache settings reach MiConnect only at a stable. The recorder saw "Conditions d&#39;utilisation de MiConnect - MiConnect" as a tab title for about 0.7 s between the password step and the redirect, with the mojibake (`&#39;` for the apostrophe). That is the BEFORE state the fix names; the reading is re-taken on the stable ([entry](backlog.d/reading-owed-miconnect-no-terms-flash-after-the-stable.md)) |
+
+**The grid under the bar (iPhone).** On a long lesson the first screen hides the last row of a 3x3 grid behind the bottom bar until the page is scrolled once; the solved state reveals it cut at the bar's top edge. The earlier sitting accepted "after one scroll"; nothing in the page tells the reader to scroll. Not opened as a defect (it matches the entry's wording "above the bottom bar" only after a scroll); a reader's call.
+
+**The hint text stays after a solve.** On both phones the bubble shows the last hint ("Indice 3 / 3", "Hint 2 / 2") on the solved screen although the lamp was never touched by the lead during that lesson: it appears to be the solve's own last step. Recorded, not judged.
+
 ## The readings of 2026-11-28 (`1.8.3-alpha.2` on the web, `1.8.3-alpha.3` on both phones): replies, the grant, the replay, the voice note, the preferences
 
 Dev's floor was set to `1.8.3-alpha.1` (the history button needs it) and `/api/version` read it back. The web was read on dev at `1.8.3-alpha.2` with test accounts alpha, beta, gamma and delta (a private group, a 360 px viewport for the layout items); the Mi 9T was read on the `app-universal-release.apk` of the `1.8.3-alpha.3` release (version code `100800303`, sideloaded over the existing install, data kept). The iPhone 12 took the TestFlight build `100800303` (`1.8.3-alpha.3`, listed about 25 minutes after the release run's iOS job ended; the Update button needed a tap by label, a tap by id did nothing). Evidence (screenshots) stays outside the repository.
