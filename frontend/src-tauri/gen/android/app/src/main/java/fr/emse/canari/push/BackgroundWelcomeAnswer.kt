@@ -205,6 +205,18 @@ object BackgroundWelcomeAnswer {
     fun prepareRefusalLevel(token: String?): Level =
         if (token in EXPECTED_PREPARE_REFUSALS) Level.DEBUG else Level.WARN
 
+    /**
+     * The refusals of the PRE-LOCK read (`welcome_request_refused_before_the_lock`, `background.rs`)
+     * that are the ordinary course of a push: a new person (`newcomer`, or `newcomer-known` from the
+     * ledger) and the state being someone else's right now. An exact set, never a prefix: a token
+     * this build was not taught is said louder, not folded into the quiet ones.
+     */
+    private val ORDINARY_PRE_LOCK_REFUSALS =
+        setOf("newcomer", "newcomer-known", "foreground-active", "warm-process")
+
+    /** Whether a pre-lock refusal is said quietly (debug) rather than at info. */
+    fun preLockRefusalIsOrdinary(token: String): Boolean = token in ORDINARY_PRE_LOCK_REFUSALS
+
     private const val ALREADY_SETTLED = "already-settled"
     private const val ACCEPTED_NOT_HELD = "accepted-not-held"
 

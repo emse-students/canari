@@ -2182,6 +2182,20 @@ kept in the database (migration `054`, additive; `utils/push-delivery-records.ts
   On every row group `attempted = accepted + failed`. A device with no token, a muted category, a
   wake withheld because its envelope could not be stored: nothing was asked of a provider, nothing
   is counted. No account, no device: not personal data.
+- **The content-free wake, on both ends (2026-11-30)**: an accepted push that was a WAKE is also
+  counted `woken`, ON TOP of its `accepted`, under the code `message/visible`, `message/silent` (an
+  MLS frame, by the `silent` bit the wake carried) or `envelope`; and every answer of
+  `GET /mls/push/wake` is counted under the kind `wake_fetch`, outcome `served`, `served_again` (an
+  envelope served before - a lost response asked again, not a new wake acted on) or `gone`, the same
+  code, and the platform of the fetching registration (`unknown` when it has none left). A refused
+  request is not counted: a `400`, a PushSecret `403`, and a `429` from `PushSecretThrottlerGuard`
+  (the device then draws "could not be loaded"; that wake lands in `unfetched`). **`served_again`
+  exists for envelopes only** (their row keeps `servedCount`); an MLS frame keeps no serve count, so a
+  second fetch of one frame counts `served` twice. The Android handler sends one request per wake and
+  never retries, so that is only a wake the provider delivered twice - rare - and it reads
+  `unfetched` LOW by that much. So `woken` minus `wake_fetch` is, per day and
+  platform, the wakes no device acted on - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
+  of the production switch, which the `[PUSH_WAKE]` log lines could not answer across a deploy.
 - `push_token."lastPushSentAt"` - the last time a provider ACCEPTED a push for that registration.
 - `push_token."lastPushFetchedAt"` - the last time its native handler fetched what a push pointed at,
   `GET /mls/push/fetch-proto` or `GET /mls/push/wake` (frame or envelope) - the server's own sight of
@@ -2271,6 +2285,31 @@ SELECT "day", kind, platform,
  GROUP BY "day", kind, platform
  ORDER BY "day" DESC, kind, platform;
 ```
+
+The content-free wake, per day and platform - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
+(`unfetched` is the wakes no device acted on: a phone offline past the TTL, a fetch that failed on
+the device, or one the OS never ran; its share of the VISIBLE wakes bounds the "could not be loaded"
+notification from above, the design's Q7 threshold of 1 %):
+
+```sql
+WITH w AS (
+  SELECT "day", platform, code,
+         sum(count) FILTER (WHERE kind <> 'wake_fetch' AND outcome = 'woken') AS woken,
+         sum(count) FILTER (WHERE kind = 'wake_fetch' AND outcome = 'served') AS served,
+         sum(count) FILTER (WHERE kind = 'wake_fetch' AND outcome = 'gone')   AS gone,
+         sum(count) FILTER (WHERE kind = 'wake_fetch' AND outcome = 'served_again') AS served_again
+    FROM push_delivery_daily
+   WHERE "day" > (now() AT TIME ZONE 'UTC')::date - 7
+     AND (outcome = 'woken' OR kind = 'wake_fetch')
+   GROUP BY "day", platform, code)
+SELECT "day", platform, code, woken, served, gone, served_again,
+       woken - coalesce(served, 0) - coalesce(gone, 0) AS unfetched,
+       round(100.0 * (woken - coalesce(served, 0) - coalesce(gone, 0)) / nullif(woken, 0), 2) AS unfetched_pct
+  FROM w ORDER BY "day" DESC, platform, code;
+```
+
+A fetch can land on the UTC day after its send, so a day's `unfetched` may dip below zero around
+midnight; read the week's sum, not one day.
 
 A measurement taken from these names roles and counts, never people, when it is written into this
 repository ([durable-rules](../durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).

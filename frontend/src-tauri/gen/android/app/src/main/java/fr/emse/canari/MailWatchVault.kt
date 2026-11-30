@@ -101,6 +101,38 @@ object MailWatchVault {
         return files.firstOrNull()
     }
 
+    private fun suspendedFile(context: Context, userId: String): File? =
+        nativeVaultFileName(userId)?.let { File(dir(context), "suspended_$userId") }
+
+    /**
+     * Marks [userId]'s copy SUSPENDED ([fr.emse.canari.mail.resumeOnScreen]): a native run on it ended
+     * in a way the copy cannot change. Skipped when a copy was written after the one the run opened
+     * ([seen]): a fresh copy is never suspended by an older run's end. The next arm clears it.
+     */
+    fun suspendCopy(context: Context, userId: String, seen: Long) {
+        val file = suspendedFile(context, userId) ?: return
+        val done = order.eraseIf(seen) {
+            try {
+                file.parentFile?.mkdirs()
+                file.createNewFile()
+                Log.i(TAG, "the sealed copy is suspended until the page arms it again")
+            } catch (e: IOException) {
+                Log.e(TAG, "the sealed copy's suspension was not written: ${e.javaClass.simpleName}")
+            }
+        }
+        if (!done) Log.i(TAG, "suspension skipped: a newer copy was written since the run opened it")
+    }
+
+    /** Whether [userId]'s copy is suspended ([suspendCopy]). */
+    fun suspended(context: Context, userId: String): Boolean = suspendedFile(context, userId)?.exists() == true
+
+    /** Removes the suspension marks of [userId] (every account's with `null`). */
+    private fun clearSuspended(context: Context, userId: String?) {
+        dir(context).listFiles().orEmpty()
+            .filter { it.name.startsWith("suspended_") && (userId == null || it.name == "suspended_$userId") }
+            .forEach { if (!it.delete()) Log.e(TAG, "a suspension mark was NOT removed") }
+    }
+
     /** Whether [userId]'s copy is still there: checked by the native watcher before each cursor write and notice. */
     fun stillArmed(context: Context, userId: String): Boolean {
         val name = nativeVaultFileName(userId) ?: return false
@@ -137,6 +169,8 @@ object MailWatchVault {
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
             cipher.updateAAD(nativeVaultAad(userId))
             val sealed = cipher.iv + cipher.doFinal(nativeVaultPlaintext(record))
+            // A new copy is a new chance: whatever suspended the one before does not hold for it.
+            clearSuspended(context, null)
             val tmp = File(d, "$name.tmp")
             tmp.writeBytes(sealed)
             if (!tmp.renameTo(File(d, name))) {
@@ -209,6 +243,7 @@ object MailWatchVault {
             for (f in files) {
                 if (f.delete()) removed++ else Log.e(TAG, "a sealed copy file was NOT erased")
             }
+            clearSuspended(context, userId)
             if (alsoCursor && userId != null) {
                 val c = cursorFile(context, userId)
                 if (c.exists() && !c.delete()) Log.e(TAG, "the closed account's cursor was NOT erased")

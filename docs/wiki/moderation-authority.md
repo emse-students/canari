@@ -73,16 +73,16 @@ questions the first draft of this page left open, the same day.
    anonymous writer. [WP](backlog.d/p2-a-post-owner-hides-a-comment-under-it.md).
 6. **A reported community nickname goes to that community's moderators**, the platform admin as
    recourse; **a muted person cannot set nicknames**.
-   [WP](backlog.d/p2-a-reported-community-nickname-reaches-the-community-moderators.md).
+   Built: [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports).
 7. **An association's live is ended and moderated (chat lines, viewers) by its other `POST_AS_ASSO`
    holders**, not only by the broadcaster. [WP](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md).
 8. **Agenda: a BDE validates, rejects or deletes an event, but never rewrites another body's event
    text.** The same rule for **forms**, which the platform admin and the parent BDE's super-admin edit
-   today. [WP](backlog.d/p2-a-bde-validates-an-event-but-never-rewrites-it.md).
+   today. **Built 2026-11-30** ([what it is](#validate-never-rewrite-built-2026-11-30)).
 9. **Sanctions: the mute extends to votes, comment likes and nicknames.** Community and group messages
    stay outside it - each place regulates itself. Account suspension touches MiConnect and is a
    [decided 2026-11-19: a platform admin suspends, in Canari only](backlog.d/a-platform-admin-suspends-an-account-in-canari.md).
-   Votes and comment likes are built; nicknames: [WP](backlog.d/p2-a-reported-community-nickname-reaches-the-community-moderators.md).
+   Votes and comment likes are built; nicknames: Built: [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports).
 10. **Encrypted groups (MLS): ALL MEMBERS ARE EQUAL.** *"A quoi sert un role d'admin dans les groupes ?
     Les communautes oui, les groupes, tout le monde est a egalite non ?"* The unread `role` column of
     `dm_group_members` and its misleading comment go; removing a member stays open to every member.
@@ -267,10 +267,33 @@ the table above defines it.
 
 ### Agenda events
 
+#### Validate, never rewrite (built 2026-11-30)
+
+Decision 8 is two gates where there was one. **Regulate** (delete, the co-organiser reads;
+`assertMayRegulateEvent`, the old `assertMayWriteEvent` renamed): unchanged - a global admin, the
+validator of the event's space, `PROPOSE_EVENT` through `mayAct`. **Rewrite** (`PATCH` and the poster
+routes; `assertMayRewriteEvent`): `PROPOSE_EVENT` held as a MEMBER of the association the route names
+(the organiser, or an accepted co-organiser through its own association, whose narrower side E2 is
+unchanged) - read through `mayAct(..., { withoutGoverningBde: true })`, so neither the platform admin
+nor the parent super-admin passes. The refusal is the typed 403 `CALENDAR_EVENT_REWRITE_ORGANISER_ONLY`
+for every caller. **One carve-out, the lead's, reversible:** an update carrying ONLY `kind` is the
+validator's own act (`assertMayDecideKind`: a school-wide break is the BDE's statement), so it stays
+reachable to the regulating tier (`isKindDecisionOnly`); one more field and it is a rewrite.
+Forms: `rewritesForm` (`SS/forms/form-ownership.ts`) beside `managesForm` - the `MANAGE_FORMS` member or a
+personal form's owner; `FormsService.assertFormRewriter` gates `update`, the draft routes (`getDraft`,
+`saveDraft`, `discardDraft`, `publishChanges`) and the form and question images, typed 403
+`FORM_REWRITE_OWNER_ONLY`; `assertFormManager` keeps everything else (close, the window, delete, the
+answers, the cash). Duplicating a form stays a regulator's too: it writes a NEW form, not the original, so it is read-like (lead, reversible). **`POST /forms/:id/closing-date` is a rewrite** (the lead's reading, 2026-11-30, reversible): "Fixer une date" writes the form's window exactly as `PATCH` does, so it asks `assertFormRewriter`; "Clore" (`setClosed`), `keepOpen` and delete stay regulation. The pencil's `canRewrite` is asked through the same `mayActOnAny` tiers as the gate (`withoutGoverningBde`, the kind's exclusions included). On the agenda a co-organiser's own members get the pencil too, routed through THEIR association (`rewriteRouteOf`).
+The clients draw the pencil from what the server serves, apart from the bin: `canRewrite` on every row of
+`GET /forms` (`false` on the platform admin's unscoped list), and on the agenda the member-only
+`PROPOSE_EVENT` set against the validator-or-admin set (`CalendarEventDetailModal`'s `canEdit` and
+`canDelete`). Tests: `associations.controller.spec.ts` ("calendar event writes"),
+`form-ownership.rewrite.spec.ts`, `forms.service.draft.spec.ts`, `form-association-move.integration.spec.ts`.
+
 | Action | AP | AV (targeted space) | SA (parent BDE) | Organiser (`PROPOSE_EVENT`) | Accepted co-organiser | RD |
 | --- | --- | --- | --- | --- | --- | --- |
 | Validate / reject | yes (E1) | yes, an institution's event included (E1) | no, unless also AV | no | no | no |
-| Edit the text or the date | **no**, the lead's reading of decision 8 (today: yes, E2) [AGENDA] | **no** (today: yes, E2) [AGENDA] | **no**, unless it makes itself a member with `PROPOSE_EVENT` - a visible act (decision 12) (today: yes through `mayAct`, E2) [AGENDA] | yes | text and poster only | no |
+| Edit the text or the date | **no**, the lead's reading of decision 8 (E2) | **no** (E2) | **no**, unless it makes itself a member with `PROPOSE_EVENT` - a visible act (decision 12) (E2) | yes | text and poster only | no |
 | Delete | yes | yes | yes | yes | no | no |
 | Report | does not exist (E3) | - | - | - | - | - |
 
@@ -282,9 +305,9 @@ the table above defines it.
 
 | Action | AP | SA (parent BDE) | `MANAGE_FORMS` holder | Personal form's owner | BM | RD |
 | --- | --- | --- | --- | --- | --- | --- |
-| Edit an association form's questions or text | **no** (today: yes, F1) [AGENDA] | **no**, unless it makes itself a member with `MANAGE_FORMS` - a visible act (decision 12) (today: yes, F1) [AGENDA] | yes | - | no | no |
+| Edit an association form's questions or text | **no** (F1) | **no**, unless it makes itself a member with `MANAGE_FORMS` - a visible act (decision 12) (F1) | yes | - | no | no |
 | Close or delete an association form | yes (recourse) | yes | yes | - | no | no |
-| Edit a personal form | **no** (today: yes, F1) [AGENDA] | - | - | yes | no | no |
+| Edit a personal form | **no** (F1) | - | - | yes | no | no |
 | Delete a personal form | yes (recourse) | - | - | yes | no | no |
 | Report a form | does not exist | - | - | - | - | - |
 | A post's poll | follows its post | - | - | - | follows its post | - |
@@ -301,8 +324,8 @@ the table above defines it.
 | Erase a bio (never rewrite it; the person is told, the act journaled) | **yes** (today: no, U2) [BIO] | **yes, a person of its spaces** (today: no, U2) [BIO] | no | no | writes their own | no |
 | Report a person | - | - | - | - | - | yes |
 | Mute / unmute (ONE platform-wide row) | yes | yes, a person of its spaces (U3) | no (U3) | no | no | no |
-| Set another member's nickname | no | no | no | **yes, unless muted** (today: muted or not, U4) [NICK] | clear their own | no |
-| Handle a reported nickname | **recourse** (today: the only queue, with no tool, U5) [NICK] | no | no | **yes** (today: never sees it) [NICK] | - | a member reports |
+| Set another member's nickname | no | no | no | **yes, unless muted** (U4) | clear their own | no |
+| Handle a reported nickname | **recourse**: clears it from the queue (U5) | no | no | **yes**: reads its community's reports, clears or dismisses (U5) | - | a member reports |
 | Suspend an account | open question | - | - | - | - | - |
 
 - (U1) `CS/users/users.controller.ts` behind `GlobalAdminGuard`, fields in `CS/users/profile-edit.service.ts`.
@@ -351,7 +374,7 @@ ONE store, `content_reports`, ONE queue filtered by scope (`reportInBdeScopeSql`
 | `comment` | who may read it | AP + the comment's regulator | - | delete; the place owner's hide needs no report |
 | `user` | anyone signed in | AP + BM of the person's spaces | - | mute, erase the bio |
 | `live`, `live_chat` | who may watch it | AP + the live's regulator; a `live_chat` line also the bureau | **the bureau: never** [LIVE] | cut, hide the line (also after the end, decision 18), mute |
-| `nickname` | a member of the community | CM of that community, AP as recourse | **AP only** [NICK] | clear it |
+| `nickname` | a member of the community | CM of that community (`GET /channels/workspaces/:id/nickname-reports`), AP as recourse (the global queue) | - | clear it, or dismiss the report |
 | content gone | - | AP | - | review only |
 
 Reviewing (`reviewed` / `dismissed`) is the regulator's, in scope (`SS/moderation/moderation.service.ts`).
@@ -377,7 +400,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 
 | Sanction | Who | What it covers (target) | Today |
 | --- | --- | --- | --- |
-| Mute (one row, platform-wide) | AP, BM of the person's spaces | posts, reactions, comments, republications, reposts, follow requests, lives and their chat, **votes, comment likes, community nicknames** | votes and comment likes are refused to a muted account - a comment like only when it ADDS one: a muted account may take back a like it holds, judged by state in `PostInteractionsService.likeComment`, like `removeReaction` (owner's lead, 2026-11-23) (`votePoll`, `likeComment` call `assertNotMuted` first, `SS/posts/posts.controller.ts`; the served `canVote` and `canLikeComments` read the mute, so the client draws them disabled; `posts.controller.mute-coverage.spec.ts` fails a write route that neither asks the mute nor is exempt); **nicknames are not checked** [NICK] |
+| Mute (one row, platform-wide) | AP, BM of the person's spaces | posts, reactions, comments, republications, reposts, follow requests, lives and their chat, **votes, comment likes, community nicknames** | votes and comment likes are refused to a muted account - a comment like only when it ADDS one: a muted account may take back a like it holds, judged by state in `PostInteractionsService.likeComment`, like `removeReaction` (owner's lead, 2026-11-23) (`votePoll`, `likeComment` call `assertNotMuted` first, `SS/posts/posts.controller.ts`; the served `canVote` and `canLikeComments` read the mute, so the client draws them disabled; `posts.controller.mute-coverage.spec.ts` fails a write route that neither asks the mute nor is exempt); a muted account names nobody in a community and may still clear its own nickname (`CommunityNicknamesService.set`, 403 `NICKNAME_ACTOR_MUTED`, [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports)) |
 | Outside the mute, deliberately | - | community and salon messages, DMs and groups: each place regulates itself (decision 9) | same |
 | Not decided | - | events, forms | not covered |
 | Broadcast ladder | AP, BM | warning, 30-day suspension of broadcasting, withdrawal ([lives](services/lives.md#the-strike-ladder-wp-l8b)) | same |
@@ -392,9 +415,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | --- | --- | --- | --- |
 | `GRID` | nothing asserts this page | [the grid as table-driven specs](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md) | `1.8.0` |
 | `HIDE` | a post's owner cannot act on a comment under it | [the place owner hides](backlog.d/p2-a-post-owner-hides-a-comment-under-it.md) | `1.9.0` |
-| `NICK` | a reported nickname reaches a queue with no tool; a muted moderator renames | [nicknames to the community](backlog.d/p2-a-reported-community-nickname-reaches-the-community-moderators.md) | `1.9.0` |
 | `LIVE` | an association's live belongs to its broadcaster alone; a chat line cannot be hidden after the end | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.9.0` |
-| `AGENDA` | a BDE, a super-admin and the AP rewrite another body's event or form | [validate, never rewrite](backlog.d/p2-a-bde-validates-an-event-but-never-rewrites-it.md) | `1.9.0` |
 | `JOURNAL` | no moderator sees what its peers did | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.9.0` |
 | `NOTICE` | a moderated person is never told | [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.9.0` |
 | `BIO` | a bio cannot be erased by anyone but its owner | [bio erasure](backlog.d/p2-a-moderator-erases-a-bio.md) | `1.9.0` |

@@ -3,16 +3,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 
 /**
- * A REFUSED CLAIM LEAVES NOTHING UP (review of #4262). `apply` takes the run and holds the service
- * BEFORE the claim answers; a claim the native side failed (`claim-failed`) or could not be sent
- * rejects, the page watch never starts - and the run, the service and its "watching" notification
- * go with it, until a fact changes.
+ * A REFUSED CLAIM LEAVES NOTHING UP (review of #4262). With nothing armed ("remember" unticked) the
+ * page watches on screen, and `apply` takes the run BEFORE the claim answers; a claim the native side
+ * failed (`claim-failed`) or could not be sent rejects, the page watch never starts - and the run and
+ * the page's hold go with it, until a fact changes. No foreground service is ever asked for the page.
  */
 
 const native = vi.hoisted(() => ({
   claim: vi.fn(() => Promise.reject(new Error('the native side could not hand the watch over'))),
-  start: vi.fn(() => true),
-  stop: vi.fn(),
+  hand: vi.fn(),
   release: vi.fn(),
   watcherStart: vi.fn(),
 }));
@@ -23,8 +22,8 @@ vi.mock('$lib/mobile/androidMailWatch', () => ({
   armAndroidMailWatch: vi.fn(() => true),
   claimAndroidMailWatch: native.claim,
   releaseAndroidMailWatch: native.release,
-  startAndroidMailService: native.start,
-  stopAndroidMailService: native.stop,
+  announceAndroidMailTab: vi.fn(),
+  handAndroidMailWatchToNative: native.hand,
 }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   serverMailMode: () => 'on',
@@ -71,18 +70,16 @@ vi.mock('$lib/utils/apiUrl', () => ({ gatewayUrl: () => 'https://example.invalid
 import { watchMailNotifications } from './mailWatch.svelte';
 
 describe('a claim the native side refused (Android)', () => {
-  it('ends the run: the page watch never starts, and the service notification goes', async () => {
+  it('ends the run: the page watch never starts, and the page lets the watch go', async () => {
     watchMailNotifications();
     flushSync();
-    // The run was taken and the service held before the claim answered.
+    // The run was taken before the claim answered.
     expect(native.claim).toHaveBeenCalledTimes(1);
-    expect(native.start).toHaveBeenCalledTimes(1);
-    await vi.waitFor(() => expect(native.stop).toHaveBeenCalledWith('the watch stopped'));
+    await vi.waitFor(() => expect(native.release).toHaveBeenCalledTimes(1));
     expect(native.watcherStart).not.toHaveBeenCalled();
-    expect(native.release).toHaveBeenCalledTimes(1);
-    // Ended until a fact changes: no second claim, no second service start.
+    // Ended until a fact changes: no second claim - and nothing sealed, so nothing handed to native.
     flushSync();
     expect(native.claim).toHaveBeenCalledTimes(1);
-    expect(native.start).toHaveBeenCalledTimes(1);
+    expect(native.hand).not.toHaveBeenCalled();
   });
 });
