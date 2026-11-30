@@ -1,4 +1,4 @@
-## P2 - the iOS share sheet still offers the previous account's sender as a person after a sign-out (2026-11-24)
+## Reading owed - the iOS share sheet still offers the previous account's sender as a person after a sign-out (2026-11-24)
 
 target: 1.8.4
 
@@ -66,3 +66,27 @@ The build IS the discriminator named above.
 outlives the delete - and the entry stays open with that evidence. If no push can reach a
 signed-out device, the senders stay until the next account's first push: record how long that
 window is in practice.
+
+**2026-11-30: nothing is built before this reading, and the steps are restated for the phone as it
+is.** The build above (#4185) shipped in `1.8.3`; it IS the discriminator between (2a) and (2b), so a
+further change now would be the guess this entry refuses. Two facts change the gesture: the bench
+iPhone is already past `1.8.2`, so step 1's once-only erase has run or not at its first push since the
+update; and a sign-out ends this device's push registration (the 2026-11-24 sitting: no banner, no
+`CanariNSE` line after it), so step 2's "a DM while the server still holds the registration" cannot
+be made - only the next account's first push runs the extension.
+
+**The reading, on `1.8.4-alpha.6` or later (iPhone 12).**
+1. Signed in as `gamma`, have `delta` and `beta` each send `gamma` one DM from the web, so the
+   extension donates both as senders. Photos > a picture > Share: the person row may offer them.
+2. Sign `gamma` out from the dashboard. A fresh share sheet (Photos > Share), at once and 2 min later:
+   note whether `delta`/`beta` are still offered (expected yes: no extension has run since).
+3. Pick a leftover `delta` suggestion with Canari's badge: the extension logs `[CanariShare] a
+   suggestion was not used: no account is signed in`, and the page that opens preselects nothing.
+4. Sign `alpha` in on the iPhone (local MiConnect login) and have `delta` send `alpha` one DM. The
+   syslog (`python -m pymobiledevice3 syslog live`, filter `CanariNSE`) carries
+   `[CanariNSE] the donations of an account no longer signed in are erased`.
+5. A fresh share sheet within a minute: no person from `gamma`'s senders that `alpha` has not
+   received from - `beta` gone; `delta` may come back, donated anew for `alpha`.
+
+PASS closes the entry, with the window of step 2 recorded as "until the next account's first push".
+If the erase line is in step 4 and `beta` stays, (2b) holds: the entry stays open with that evidence.

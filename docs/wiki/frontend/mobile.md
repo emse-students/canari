@@ -1146,9 +1146,58 @@ Notification Center over an open app was lost. The fix:
   `quickReplyDrain.test.ts` (the sweep before any take), and `an_android_hand_over_*` and
   `the_sweep_reads_the_waiting_ids_without_claiming_them` in `quick_reply_tests`. Read on a phone (2026-11-22, `1.7.3-alpha.6`)
   and pinned by `quickReplyDrain.test.ts` for the page that dies holding a reply.
-- `CanariHandleQuickReplyAction` asks the fact first (`canari_ios_page_holds_mls`, Rust
-  `live_manager_in_process`).
-- When a manager is loaded, `CanariHandQuickReplyToPage` APPENDS the reply to
+- **`CanariHandleQuickReplyAction` asks THE fact the refusal reads first, as Android does (2026-11-30):
+  the foreground guard** (`canari_ios_foreground_guard_holds`, Rust `foreground_is_active`), and logs
+  the route (`route PAGE` / `route NATIVE (foreground guard released)`). Held - the page in front,
+  Notification Center pulled over it, or its leave still in flight - a native encrypt would be
+  refused, and the running page sends the reply. Released, the page has handed the state over at its
+  leave (the leaving deliveries, the outbox hand-off that parks every later MLS operation until the
+  return, the checkpoint, then `pause_mls_foreground`), so the NATIVE drain is the sender:
+  `CanariSendQuickReplyNatively`, from `mls.bin`, which that leave made current - when its
+  checkpoint succeeded: a FAILED checkpoint still releases (`runLeave`'s `finally`), over a live
+  manager ahead of the file, and a native send then re-issues a generation it spent. Rare (a failed
+  seal or write at the leave), not closed here: [entry](../backlog.d/p2-a-failed-leave-checkpoint-releases-the-guard-over-a-live-manager-ahead.md).
+  "Delivered" is decided on THE REPLY'S OWN ID (`receivedAts[messageId]`, every entry the drain sent,
+  a receive time of 0 included - else the durable record `outbox_sent.ndjson`, read under the mirror
+  lock by `CanariOutboxSentReceivedAt`, since the reply's journal append is outside that lock and a
+  push's or the retry's drain may send it first: its row, banner and read mark are still this
+  branch's to write), never on "nothing remaining": with the guard released the mirror
+  also holds the page's handed-off lines, so a reply delivered beside one left queued wrote no row,
+  kept its banner and invited a second send (review of #4304, M1). An undelivered native reply stays
+  a native line of the mirror (kept by the page's write, adopted at its return), and says so: the
+  pending-sync notice and the outbox retry (`CanariMaybeNotifyPendingSync`); a delivered one beside
+  entries still queued schedules their retry with no notice. The drain itself asks the guard before
+  its encrypt, so the refusal it would meet in front is said as expected (`the foreground guard
+  holds - the page sends its own queue`), never as `encryptQueuedMessages: ok=false`.
+  **The guard is partly a DEADLINE.** It is the in-flight critical section OR a deadline the page's
+  10 s heartbeat refreshes (`FOREGROUND_GRACE_MS`, 30 s). A leave releases it at once
+  (`pause_mls_foreground`); a leave that never ran it - its hold failed, or the page was frozen
+  first - leaves it to lapse 30 s after the last heartbeat, and a reply in that span is routed to the
+  page ([the failed hold](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md)). **A reply that
+  arrives DURING the leave, after the hand-off and before the release**, sees the guard held and goes
+  to the page, whose MLS operations are parked by then: its send waits for the return, the page
+  answers `pending`, and the line leaves with the next native drain once the release has run.
+  **Why the fact changed.** The route was "a manager is loaded" (`canari_ios_page_holds_mls`,
+  `live_manager_in_process`), which stays true for an app in the background. Read on the iPhone 12
+  (`1.6.12-alpha.2`, [entry](../backlog.d/p2-ios-quick-reply-from-a-suspended-app-waits-for-the-next-open.md)):
+  the app on the home screen, a reply handed to the page, 25.9 s of background time, the expiry, the
+  pending-sync notice, and the reply left only when the app was opened by hand. Whichever of the two
+  causes the entry named held - WebKit suspends the page's content process with the app, whatever
+  task the app holds; the page parks its sends at the hand-off - neither can be fixed on the page's
+  side, and the native drain is what the hand-off exists to hand to. **Considered and refused:**
+  encrypting through the page's live manager from the native shell (a second sender of a state the
+  page's protocol has already handed to `mls.bin`), and keeping WebKit's content process awake (no
+  public API; an evaluated promise holds it only by an implementation detail).
+  **One case still goes to the page with the guard released:** NO push context at all
+  (`push_context.json` absent, a session whose device key never reached it) while the page holds a
+  manager - the native drain cannot send it, and the page, which needs no context (L2), sends it at
+  its return (its take drops another account's line, said as lost). A context of ANOTHER account is
+  not that case: another account is signed in, and the reply is refused and said "not sent" (review
+  of #4304, S1).
+  **Left, and named:** a reply routed to the page while the guard held whose app then leaves before
+  the page settled it - the hand-off parks the send, the page answers `pending`, and the page's own
+  mirror line leaves with the next native drain.
+- When the guard holds, `CanariHandQuickReplyToPage` APPENDS the reply to
   `pending_quick_replies.ndjson` (one `O_APPEND` line) and dispatches `canari:quick-reply`.
 - **The line is SEALED and names the ACCOUNT THE NOTIFICATION WAS ADDRESSED TO (reviews A2, M3).**
   Its plaintext is `{"replyId","accountId","groupId","text","notifiedAt","repliedAt"}`, sealed under
@@ -1200,10 +1249,11 @@ Notification Center over an open app was lost. The fix:
   the throw: `OutboxEnqueueError` for a refusal before any write (no storage layer, the write
   failed), `MessageWrittenError` (`$lib/utils/chat/messageWrittenError.ts`) once the row is on disk.
   The drain answers a `MessageWrittenError` "pending". Putting it back sent it twice.
-- **A SUSPENDED PAGE GETS THE TIME TO SEND THE REPLY (reviews A1, H1).** The decision cannot move to
-  "the app is active": `canari_ios_page_holds_mls()` stays true while the app is in the background
-  with its manager warm, and a native write under a warm manager is persisted over. What changed is
-  the WAIT. `CanariHoldQuickReply` begins a background task and keeps the response's completion
+- **A PAGE HANDED A REPLY GETS THE TIME TO SETTLE IT (reviews A1, H1).** (Until 2026-11-30 this was
+  "a suspended page gets the time to send the reply": the route then handed a backgrounded app's
+  reply to its page, and the reading above refuted that the page sends it in that time. The route is
+  now the guard, so the page receives a reply while it runs, or one the native side cannot send.)
+  What the hold changes is the WAIT. `CanariHoldQuickReply` begins a background task and keeps the response's completion
   handler, BEFORE the line is written. The page acknowledges each reply with how its OUTBOX SETTLED
   it, never merely that it queued it: `OutboxController.awaitSettled` answers `sent`, `failed` (a
   failed row the page shows) or `pending` (still queued, and no running flush can move it before a
@@ -1238,8 +1288,9 @@ Notification Center over an open app was lost. The fix:
   thread - an end is never left queued behind a handler that saw the id gone (round 4). Each task is
   ended exactly once. The expiry is iOS's own end
   of the background time, not a clock of ours: it logs an ERROR naming the reply and reads it as
-  pending; the reply is in the page's queue or in its file. Whether a suspended WebView's JavaScript
-  runs inside that background time is a reading owed on the iPhone.
+  pending; the reply is in the page's queue or in its file. On `1.6.12-alpha.2` this expiry WAS the
+  path for every reply typed over a backgrounded app; since the route reads the guard, those go
+  native and the expiry is left to a page that stopped running mid-settle.
 - **One loss is left, and it is named:** the take CLAIMS the file (a rename) before the page sends.
   A process that dies between that claim and the send's durable write (the echo plus outbox entry)
   loses the replies of that take. A take-then-acknowledge file, as the push cache has
@@ -4308,7 +4359,12 @@ only its own: [auth](modules/auth.md#the-seed-mirror-labels-each-entry-with-its-
   "holds nothing" for every salon. `nativeCacheSeal.test.ts` allows exactly one raw read.
 - **One key read per push, and absence said once.** A salon push on Android unwraps the key once
   and hands it down. `take_fcm_cache` runs on a poll, so `app_cache_key` logs a missing key when it
-  goes missing and again when it comes back, never once per poll.
+  goes missing and again when it comes back, never once per poll. **And the key is read only when
+  there is something to open** (1.8.4-alpha.8): a take first asks `fcm_cache_waiting` - the live
+  cache, or a taken file never acknowledged - and with neither (and the once-per-process legacy
+  pass done) it answers empty without touching the keystore. Until then every empty take read the
+  key, one `[KEYSTORE] retrieve_device_key: unattended read` line every 5 s for as long as the app
+  was on screen (Mi 9T, 1.8.4-alpha.7). The poll itself is still a clock: [its entry](../backlog.d/p2-the-fcm-cache-take-is-driven-by-a-five-second-timer.md).
 - **Backups**: Android already excludes its whole data domain (`data_extraction_rules.xml`, see
   below). **Since 1.7.2 iOS excludes the DIRECTORIES whole at every launch**, the data directory,
   WebKit's stores and the App Group's `store/` included ([below](#nothing-local-travels-to-another-phone-2026-11-20)),

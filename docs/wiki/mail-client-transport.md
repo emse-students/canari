@@ -375,7 +375,17 @@ hang silently. There is no clean detection point: the buffer is private to `Chan
 see the page's fetch fail. A timer would be the answer the rules refuse (a socket's liveness is not
 a clock), so the hang is the visible end of a Tauri IPC fault; the real-`Channel` ordering test
 (`tauriSocketTransport.channel.test.ts`) pins the ordering this relies on, and a new-document open
-closes every stale socket (`mail_socket_close_all`).
+closes every stale socket (`mail_socket_close_all`). **What a hang can no longer do (1.8.4-alpha.8)
+is wedge the mailbox until a cold start**: on 1.8.4-alpha.7 a retry's connection opened (socket 1, in
+46 ms), its answer never came, and every later "Réessayer" joined the pending call or the pending
+open - no new socket, the error on screen, until the app was killed. A "Réessayer" now starts on a
+new connection (`MailSession.restartConnection`, [below](#a-connection-is-reused-only-while-its-liveness-is-followed-2026-11-30)):
+`ZimbraSoapClient.restart` retires the current connection (a call still in flight on it finishes,
+never cut), closes the connections still draining from before a screen edge - never one an earlier
+retry left draining, so a second press does not cut the `SendMsg` the first one spared - and ABORTS
+every open in flight (`connectTls`'s `signal`), which closes its transport and gives the native
+socket back. A call that was only WAITING on that open sent nothing, so it goes out once on the new
+connection (`OpenAbandonedByRetry`, as `not_sent`): a retry never fails an unrelated compose send.
 
 **The write's wire format, ONE on every platform**: `mail_socket_write({ id, data })`, `data` the
 bytes in standard padded base64 (`toBase64` in `tauriSocketTransport.ts`, decoded once by
@@ -424,6 +434,64 @@ module: Windows locally, Android, iOS, macOS and Linux in their own CI jobs; the
 is the proof that compiling for a target proves nothing about its IPC. **The app's OFF switch for the mail is `mail_mode`** (lot 3,
 [below](#the-switch-d12)): off by default, and with it off no page opens a socket.
 
+### A connection is reused only while its liveness is followed (2026-11-30)
+
+**What was read, twice, on the bench Mi 9T (1.8.4-alpha.7).** (1) The app came back after 80 min
+off screen; the inbox's call went out on the connection the page had left idle, the path was dead
+and silent, and the socket ended `ReadFailed "Connection timed out (os error 110)"` ~115 s later -
+the phone's `tcp_retries2` is 8 - shown as "Le serveur mail ne répond pas", although
+`partage.emse.fr:443` answered at once. (2) Sent Home, the native watcher notified a new mail, the
+tap opened the thread, and the call went out on the same kind of connection: `Connection reset by
+peer (os error 104)`, the same text. Partage keeps an idle keep-alive connection open for more than
+400 s (an unauthenticated `POST /service/soap` from the desk, 2026-11-30: no close in 400 s), so no
+FIN ever tells the client its idle connection died: a NAT, a Wi-Fi firewall or the system cutting
+the app's network off screen ends it silently, and only a request written on it finds out - too
+late, because a request that left is never re-sent (`ended`, lot 1's rule: `SendMsg` is not
+idempotent).
+
+**The fix is two facts, neither a clock.**
+
+- **Every screen edge retires the connection, the leave AND the return** (`ZimbraSoapClient.retire`,
+  subscribed by `MailClient.retireConnectionOffScreen` to `onAppScreenChange`, the one signal that
+  does not lie on Android). An edge is the moment liveness stops being followable: off screen the
+  process may be frozen, the network cut and changed. The guarantee: **a connection is handed a new
+  call only if it was opened since the last edge** - so a connection the page opened OFF screen (an
+  iOS background refresh's check, a page watcher's delta read, a renewal or a `not_sent` resend that
+  ran past the leave) is retired at the return too, never reused by the tap. An idle connection is
+  closed at once; one carrying a call finishes it and closes after (`Http1Connection.retire` drains,
+  and the draining streams are kept so that `close` - a sign-out - and `restart` - a retry - close
+  them and fail what they carry). An open begun before an edge is not joined by a call after it: it
+  serves its own waiters and is closed after them. So the first call after a return - the inbox, or
+  a notice's tap opening its thread - always opens a fresh connection, one handshake, and nothing is
+  shown but the mail (`mailClient.backgroundReturn.svelte.test.ts`, `soapClient.test.ts`). **On the
+  web and the desktop it is the same code**, following `visibilitychange`: a hidden tab's
+  connection is retired too, which costs one handshake when it is shown again and nothing else.
+- **On screen, the kernel proves the path** (`mail_socket.rs`). TCP keepalive (`KEEPALIVE_IDLE`
+  45 s, then a probe every 15 s, 4 unanswered end it) covers an IDLE connection: a dead path becomes
+  an end the page reads before its next call (`usable` false, a new connection), and the probes keep
+  the path's NAT state alive meanwhile; a page watcher's wait, once its request is acknowledged,
+  idles the same way and ends instead of hanging. Keepalive does not probe while sent bytes wait for
+  their acknowledgement, so a request written onto a path that just died is ended by
+  `TCP_USER_TIMEOUT` (`USER_TIMEOUT`, Linux and Android only: 105 s, the keepalive's own bound
+  45 + 15 x 4), below the Mi 9T's retransmission give-up (~115 s): that call still fails `ended`
+  (below), only sooner. The numbers decide no outcome: shorter costs a few 0-byte packets, longer
+  learns a death later. iOS and the desktops have no user timeout through this crate: there the
+  kernel's retransmission give-up stands, and it alone bounds a connection DRAINING over a dead
+  path (a call left in flight across an edge, or spared by a retry): until it gives up, that socket
+  still counts against `MAX_OPEN_SOCKETS` = 4, so in the worst case a few such held sockets cap
+  the opens. The web needs none of it: the relay closes an idle
+  connection itself at 90 s, as an end the page reads (4004).
+
+**What is still reported**: a connection that dies UNDER a call on screen (a Wi-Fi to mobile
+handover mid-request) still fails that call `ended`, because it may have been carried out; the
+retry then starts on a new connection. A fresh connection that cannot be opened is `unreachable`,
+as before.
+
+**The native watcher has none of this to fix** (`NativeMailWatcher.kt`): every request is its own
+`HttpsURLConnection` with a read timeout (`READ_TIMEOUT_MS`, the 300 s wait + 60 s), so a dead path
+ends a request as a transport failure the ladder retries, and it shows the member nothing - it posts
+notices only.
+
 ## The TypeScript layers (`frontend/src/lib/mail/`)
 
 - `transport.ts` - `ByteTransport` (`send`, `close`) and how one ended (`TransportEnd`:
@@ -451,7 +519,8 @@ is the proof that compiling for a target proves nothing about its IPC. **The app
   spent; a request on a spent connection is `not_sent` - it never left, so the caller may send it on
   a new connection.
 - `soapClient.ts` - `ZimbraSoapClient`: JSON SOAP to `POST /service/soap` over ONE persistent
-  connection, opened on first use and reopened when spent. **A call that failed `not_sent` is sent
+  connection, opened on first use and reopened when spent, or when it predates the app's last leave
+  of the screen (`retire`, [above](#a-connection-is-reused-only-while-its-liveness-is-followed-2026-11-30)). **A call that failed `not_sent` is sent
   again exactly once, on a fresh connection** (lead, 2026-11-28, the review's F1-6): it was queued
   behind an answer that spent the connection, and `not_sent` proves none of its bytes left. A call
   that failed `ended` is NEVER re-sent: it left, and `SendMsg` is not idempotent. A fault is a `ZimbraFault` typed by its `Detail.Error.Code` and the HTTP status; the
