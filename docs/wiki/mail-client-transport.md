@@ -359,10 +359,17 @@ arrive on a `Channel<InvokeResponseBody>` as raw bytes, never as JSON number arr
 
 **The write's wire format, ONE on every platform**: `mail_socket_write({ id, data })`, `data` the
 bytes in standard padded base64 (`toBase64` in `tauriSocketTransport.ts`, decoded once by
-`decode_write` in Rust). At most `MAX_WRITE_BYTES` = 1 MiB DECODED per write, the string bounded
-before it is decoded; the page slices a larger send (an attachment's upload) into writes of
-`MAX_NATIVE_WRITE_BYTES`, the same number, held equal by `the_page_slices_its_sends_at_the_cap`. A
-refused write is typed `malformed_write` with its `problem` (`not_base64`, `oversize`) and its length,
+`decode_bounded` in `src-tauri/src/ipc_base64.rs`, the one bounded decoder, which the avatar
+mirror's `store_avatar_mirror` uses too). At most `MAX_WRITE_BYTES` = 1 MiB DECODED per write; the
+string's length is checked before it is decoded, which spares only the decode buffer (the IPC has
+already allocated the string). The page slices a larger send (an attachment's upload) into writes of
+`MAX_NATIVE_WRITE_BYTES`, the same number, held equal by `the_page_slices_its_sends_at_the_cap`.
+**Sends are serialised per transport**: each waits for the one before it (a promise tail in
+`tauriSocketTransport.ts`), so the slices of a large upload are never interleaved with a concurrent
+send - `close_notify` from `TlsConnection.close`, or the flush `onCiphertext` starts - which would
+corrupt the TLS stream. A send queued behind a REFUSED one rejects as `closed` without writing: the
+refused send may have left part of its bytes on the socket, so the stream is no longer one the server
+can read. A refused write is typed `malformed_write` with its `problem` (`not_base64`, `oversize`) and its length,
 never its content. Base64 costs 1.33x on an upload; a JSON number array (3-4 characters a byte) is
 never the answer. **Why not a raw body**: until 1.8.4-alpha.4 the write was an `InvokeBody::Raw`
 request with the socket id in an `x-mail-socket` header - and Android never delivers one. Tauri's
@@ -390,7 +397,7 @@ the one moment the page is known to hold none.
 The unit tests (`cargo test --lib mail_socket`) cover the cap and the close-all of an open in
 flight, and the write as Android sends it: four of them go through Tauri's own IPC (the `test`
 feature's mock runtime) with a JSON body, the bytes reaching the socket, a non-base64 and an
-oversized write refused typed, a number array refused. **Those four run on Linux and macOS only**:
+oversized write refused typed, a number array refused by Tauri's deserialisation of `data`. **Those four run on Linux and macOS only**:
 on Windows the lib's test binary that builds a mock app links comctl32 calls with no Common-Controls
 v6 manifest and fails to load, so the Linux CI job is where they run. Every target compiles the
 module: Windows locally, Android, iOS, macOS and Linux in their own CI jobs; the Android fault above

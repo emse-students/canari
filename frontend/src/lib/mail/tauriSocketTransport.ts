@@ -121,18 +121,41 @@ export function tauriSocketTransport(bridge: NativeSocketBridge = tauriBridge): 
       throw new MailTransportError('unreachable', `native socket: ${String(kind ?? err)}`);
     }
     Log.d('MAIL-SOCKET', `open id=${id}`);
-    return {
-      async send(bytes) {
-        if (ended) throw new MailTransportError('closed', `native socket ${id} ended`);
-        try {
-          // In order, one slice at a time: the native side queues them on the socket as they come.
-          for (let at = 0; at < bytes.length; at += MAX_NATIVE_WRITE_BYTES) {
-            await bridge.write(id, bytes.subarray(at, at + MAX_NATIVE_WRITE_BYTES));
-          }
-        } catch (err) {
-          Log.w('MAIL-SOCKET', `write to ${id} refused`, err);
-          throw new MailTransportError('closed', `native socket ${id} refused the write`);
+    /**
+     * SENDS ARE SERIALISED: each waits for the one before it, so the slices of a large send are never
+     * interleaved with another send's bytes - `close_notify` (`TlsConnection.close`) or the flush
+     * `onCiphertext` starts can race an attachment's upload, and interleaved TLS records are a
+     * corrupt stream. The tail never rejects, so one failure cannot wedge the sends after it.
+     */
+    let tail: Promise<void> = Promise.resolve();
+    /**
+     * Set when a write was refused. The refused send may have left part of its bytes on the socket,
+     * so the stream is no longer one the server can read: every later send rejects as `closed`
+     * without writing.
+     */
+    let refused = false;
+    const sendInTurn = async (bytes: Uint8Array): Promise<void> => {
+      if (ended) throw new MailTransportError('closed', `native socket ${id} ended`);
+      if (refused) {
+        Log.d('MAIL-SOCKET', `send to ${id} not written: an earlier write was refused`);
+        throw new MailTransportError('closed', `native socket ${id} refused an earlier write`);
+      }
+      try {
+        // In order, one slice at a time: the native side queues them on the socket as they come.
+        for (let at = 0; at < bytes.length; at += MAX_NATIVE_WRITE_BYTES) {
+          await bridge.write(id, bytes.subarray(at, at + MAX_NATIVE_WRITE_BYTES));
         }
+      } catch (err) {
+        refused = true;
+        Log.w('MAIL-SOCKET', `write to ${id} refused`, err);
+        throw new MailTransportError('closed', `native socket ${id} refused the write`);
+      }
+    };
+    return {
+      send(bytes) {
+        const turn = tail.then(() => sendInTurn(bytes));
+        tail = turn.catch(() => undefined);
+        return turn;
       },
       close() {
         if (ended) return;

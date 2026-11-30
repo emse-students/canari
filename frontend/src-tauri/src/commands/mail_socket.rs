@@ -19,9 +19,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use base64::Engine;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
+
+use crate::ipc_base64::{decode_bounded, Base64Refusal};
 use tauri::State;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -55,21 +56,12 @@ pub(crate) enum MailSocketError {
     TooManySockets,
     /// The page that asked was replaced while the connect ran; the socket was closed at once.
     Superseded,
-    /// A write whose `data` is not one: what was wrong, and its length in base64 characters.
+    /// A write whose `data` is not one: what was wrong (`not_base64`, or `oversize` past
+    /// [`MAX_WRITE_BYTES`]), and its length in base64 characters.
     MalformedWrite {
-        problem: WriteProblem,
+        problem: Base64Refusal,
         length: usize,
     },
-}
-
-/// What was wrong with a write's `data` - its kind, never its content.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum WriteProblem {
-    /// Not standard, padded base64.
-    NotBase64,
-    /// More than [`MAX_WRITE_BYTES`] once decoded (or a string too long to decode into fewer).
-    Oversize,
 }
 
 /// How a socket ended - the one event the page receives about it, once.
@@ -231,22 +223,6 @@ pub(crate) async fn mail_socket_open(
     Ok(id)
 }
 
-/// Decodes a write's `data`: standard padded base64 of at most [`MAX_WRITE_BYTES`] bytes. The
-/// string is bounded BEFORE it is decoded, so an oversized write costs no allocation.
-fn decode_write(data: &str) -> Result<Vec<u8>, WriteProblem> {
-    if data.len() > base64::encoded_len(MAX_WRITE_BYTES, true).unwrap_or(usize::MAX) {
-        return Err(WriteProblem::Oversize);
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data)
-        .map_err(|_| WriteProblem::NotBase64)?;
-    // Padding lets four characters carry up to two bytes past the cap: the cap is on the bytes.
-    if bytes.len() > MAX_WRITE_BYTES {
-        return Err(WriteProblem::Oversize);
-    }
-    Ok(bytes)
-}
-
 /// Writes `data`, base64, to socket `id`. ONE wire format on every platform: Android's IPC carries
 /// an invoke's body as JSON, always (Tauri's `ipc-protocol.js` never uses the custom protocol
 /// there), so a raw body never arrives and the bytes travel as one string argument.
@@ -256,7 +232,7 @@ pub(crate) fn mail_socket_write(
     id: u64,
     data: String,
 ) -> Result<(), MailSocketError> {
-    let bytes = decode_write(&data).map_err(|problem| {
+    let bytes = decode_bounded(&data, MAX_WRITE_BYTES).map_err(|problem| {
         log::warn!(
             // log-safe: `problem` is a unit enum (NotBase64, Oversize), never the data.
             "[MAIL-SOCKET] {id}: a write refused - {problem:?} ({} base64 characters)",
@@ -497,7 +473,7 @@ mod tests {
         sent.extend(0..=255u8);
         let sockets = Arc::new(MailSockets::default());
         let mut far = registered_socket(&sockets, 0);
-        let data = base64::engine::general_purpose::STANDARD.encode(&sent);
+        let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &sent);
         invoke_write(sockets, serde_json::json!({ "id": 0, "data": data }))
             .expect("the write is accepted");
         let mut got = vec![0u8; sent.len()];
@@ -535,24 +511,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_cap_is_on_the_decoded_bytes() {
-        let engine = base64::engine::general_purpose::STANDARD;
-        let at_cap = engine.encode(vec![0u8; MAX_WRITE_BYTES]);
-        assert_eq!(decode_write(&at_cap).map(|b| b.len()), Ok(MAX_WRITE_BYTES));
-        // Two bytes more still fit the encoded bound (padding) - and are refused on the bytes.
-        let past = engine.encode(vec![0u8; MAX_WRITE_BYTES + 2]);
-        assert_eq!(past.len(), at_cap.len());
-        assert_eq!(decode_write(&past), Err(WriteProblem::Oversize));
-    }
-
     #[cfg(not(windows))]
     #[test]
     fn a_number_array_is_not_a_write() {
-        // What Android's IPC made of the old raw body: refused by the argument's type.
+        // What Android's IPC made of a `Uint8Array`: refused by Tauri when it deserialises the
+        // `data` argument as a string - before the command runs, so not a `malformed_write`.
         let sockets = Arc::new(MailSockets::default());
         let _far = registered_socket(&sockets, 0);
-        assert!(invoke_write(sockets, serde_json::json!({ "id": 0, "data": [22, 3, 1] })).is_err());
+        let refusal = invoke_write(sockets, serde_json::json!({ "id": 0, "data": [22, 3, 1] }))
+            .expect_err("refused");
+        let text = refusal.as_str().unwrap_or_default();
+        assert!(
+            text.contains("invalid args `data`") && text.contains("expected a string"),
+            "a deserialisation error for `data`, got {refusal}"
+        );
     }
 
     #[test]

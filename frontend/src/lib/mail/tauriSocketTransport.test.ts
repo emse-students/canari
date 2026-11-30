@@ -132,6 +132,30 @@ describe('tauriSocketTransport', () => {
     expect(bridge.closes).toEqual([]);
   });
 
+  it('serialises concurrent sends: every slice of the first, then the second', async () => {
+    const bridge = new FakeBridge();
+    const transport = await tauriSocketTransport(bridge)(handlers().handlers);
+    const upload = new Uint8Array(MAX_NATIVE_WRITE_BYTES + 1).fill(1);
+    const closeNotify = new Uint8Array([21, 3, 3]);
+    // Not awaited one after the other: the second is asked while the first is between its slices.
+    await Promise.all([transport.send(upload), transport.send(closeNotify)]);
+    expect(bridge.writes.map((w) => w.bytes.length)).toEqual([MAX_NATIVE_WRITE_BYTES, 1, 3]);
+    expect(bridge.writes[2].bytes).toEqual(closeNotify);
+  });
+
+  it('a send queued behind a refused one rejects as closed without writing, and does not wedge', async () => {
+    const bridge = new FakeBridge();
+    const transport = await tauriSocketTransport(bridge)(handlers().handlers);
+    bridge.refuseWrite = true;
+    const first = transport.send(new Uint8Array([1]));
+    const second = transport.send(new Uint8Array([2]));
+    await expect(first).rejects.toMatchObject({ kind: 'closed' });
+    bridge.refuseWrite = false;
+    await expect(second).rejects.toMatchObject({ kind: 'closed' });
+    await expect(transport.send(new Uint8Array([3]))).rejects.toMatchObject({ kind: 'closed' });
+    expect(bridge.writes).toEqual([]);
+  });
+
   it('close asks the native side to close its socket; a refused write is closed', async () => {
     const bridge = new FakeBridge();
     const transport = await tauriSocketTransport(bridge)(handlers().handlers);
