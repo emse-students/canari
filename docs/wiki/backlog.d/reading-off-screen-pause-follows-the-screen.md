@@ -23,3 +23,5 @@ every MLS operation from the export to the reload), and a leave that waits on a 
 its `[MLS] state handed off` before the release.
 
 **2026-11-30, `1.8.4-alpha.6`, Mi 9T ([sitting](../device-verification.md#the-readings-of-2026-11-30-184-alpha6-the-mi-9t-and-the-iphone-12-the-arrow-the-catch-up-writes-an-open-at-the-end)): items 1 and 6 PASS; item 3 PARTIAL.** Real Home presses keep the page visible and wrote `connection paused` at once with no presence POST and no `pings without server response`; no `Resume reload SKIPPED` in nine leaves. Item 3 produced `Gateway connection abandoned - paused` and no off-screen reconnect, but never the `[RESUME] Stopped after the <step> step` line. **Still owed:** items 2, 4, 5 and a leave that lands inside a return's steps.
+
+**Item 2, camera permission dialog (Mi 9T, `1.8.4-alpha.6`, 2026-11-30):** the camera dialog opened from the post composer wrote `App in background - connection paused` at 15:00:37 and one `App in foreground ... resume prepared` at 15:01:12 after the answer; the camera then armed and recorded; no `Resume reload SKIPPED`. Items 4 and 5 are still owed (they need a fresh install and a read before a dialog).
