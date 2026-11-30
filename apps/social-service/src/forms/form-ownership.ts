@@ -20,7 +20,7 @@ export type MayAct = (
   userId: string,
   associationId: string,
   flag: AssociationPermissionFlag,
-  opts?: { isGlobalAdmin?: boolean }
+  opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
 ) => Promise<boolean>;
 
 /** Reads a form's ownership; 400 `Linked form not found` when the id names none (the events' answer). */
@@ -79,6 +79,27 @@ export async function managesForm(
   if (!form.associationId) return form.ownerId === viewer.userId;
   return mayAct(viewer.userId, form.associationId, AssociationPermissionFlag.MANAGE_FORMS, {
     isGlobalAdmin: viewer.isGlobalAdmin,
+  });
+}
+
+/**
+ * Whether `viewer` may REWRITE `form` (its text, its questions, its images) - owner, 2026-11-15,
+ * decision 8 of `moderation-authority.md`: the organiser's own `MANAGE_FORMS` holders, or a
+ * personal form's owner. Read through the member's own flags (`withoutGoverningBde`, no
+ * `isGlobalAdmin`), so NEITHER the platform admin NOR the parent BDE's super-admin passes: they
+ * regulate ({@link managesForm}: close, delete, read the answers) and never rewrite. The
+ * super-admin may make itself a member holding the flag - a visible act, and the whole answer
+ * (decision 12).
+ */
+export async function rewritesForm(
+  form: Pick<Form, 'associationId' | 'ownerId'>,
+  viewer: { userId: string } | undefined,
+  mayAct: MayAct
+): Promise<boolean> {
+  if (!viewer?.userId) return false;
+  if (!form.associationId) return form.ownerId === viewer.userId;
+  return mayAct(viewer.userId, form.associationId, AssociationPermissionFlag.MANAGE_FORMS, {
+    withoutGoverningBde: true,
   });
 }
 
