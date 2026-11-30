@@ -20,7 +20,11 @@ through its event's card). What is left, each a defect to fix or a decision alre
 
 ### Decided, not built
 
-- **D32 - two cursus pay the most favourable price.** Prices, question visibility and the right to
+- **D32 - two cursus pay the most favourable price - BUILT, and this bullet was stale** (checked 2026-11-30: pricing
+  and every condition read `cursusViews` (`cursusViewsOf`, `form-quote.ts` `cheapestCursus`,
+  [forms](../frontend/modules/forms.md)), the directory filter `cursus-filter.ts` and `GET
+  forms/criteria/formations` (`FORMATIONS_SQL`) read every well-formed entry; the text below is what was true before 2026-11-14).
+  **The audit's wording:** Prices, question visibility and the right to
   submit read the FIRST cursus only: `legacyColumns` (`core-service/src/users/miconnect-profile.ts`)
   feeds `PricingFactsService.fetchProfile`, and nothing in `forms/` or `pricing/` reads
   `users.cursus`. Same leftover: the directory's `formation` filter and `GET
@@ -41,9 +45,8 @@ through its event's card). What is left, each a defect to fix or a decision alre
 
 - **A nickname report reaches no BDE moderator** (`reportInBdeScopeSql` has no branch for it): the
   platform admin alone sees it.
-- **A profile correction does not drop the feed cache** (30 s, the bound
-  [profiles-and-access](../profiles-and-access.md) states); a follow that begins or ends now drops
-  its reader's pages.
+- **A profile correction does not drop the feed cache** - BUILT 2026-11-30: the corrected
+  reader's pages are dropped ([profiles-and-access](../profiles-and-access.md), "Cache").
 
 ### Closed by the owner, 2026-11-14
 
