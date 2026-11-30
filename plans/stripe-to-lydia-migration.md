@@ -47,8 +47,8 @@ Trois primitives à remapper :
    Stripe) -> **C2B Marketplace** (`business/create`, `business/add-cashier`, permissions par vendeur,
    + cibler le bon `vendor_token`/Business par requête - à confirmer que Lydia accepte ça sans lien
    parent-enfant pré-déclaré de son côté).
-3. **Carte enregistrée + débit off-session** (`chargeWithSavedMethod`, Stripe Customer + PaymentMethod)
- - **aucun équivalent Lydia confirmé**. Question ouverte prioritaire (voir liste Lydia ci-dessous);
+3. **Carte enregistrée + débit off-session** (`chargeWithSavedMethod`, Stripe Customer + PaymentMethod) :
+   **aucun équivalent Lydia confirmé**. Question ouverte prioritaire (voir liste Lydia ci-dessous);
    Lydia est un produit à dominante app-driven (B2C = "envoi d'argent", C2B mentionne un "bouton de
    paiement Lydia"), donc le modèle pourrait être "approbation dans l'app" plutôt que "charge silencieuse
    serveur-à-serveur" - à trancher avec Lydia avant de coder cette partie.

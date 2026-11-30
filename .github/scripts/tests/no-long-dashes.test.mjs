@@ -26,22 +26,38 @@ const NUL = String.fromCharCode(0);
 
 /** The refused code points, by name. */
 export const REFUSED = {
+  hyphen: 0x2010,
   'non-breaking hyphen': 0x2011,
   'figure dash': 0x2012,
   'en dash': 0x2013,
   'em dash': 0x2014,
   'horizontal bar': 0x2015,
+  'minus sign': 0x2212,
   bullet: 0x2022,
   'hyphenation point': 0x2027,
   'bullet operator': 0x2219,
   'dot operator': 0x22c5,
   'katakana middle dot': 0x30fb,
+  'fullwidth hyphen-minus': 0xff0d,
+  'black circle': 0x25cf,
+  'black small square': 0x25aa,
+  'triangular bullet': 0x2023,
 };
+
+/** The entity spellings of a long dash, built in pieces so this file does not carry them. */
+export const ENTITIES = [
+  ['&', 'mdash;'],
+  ['&', 'ndash;'],
+  ['&#', '8212;'],
+  ['&#', '8211;'],
+  ['&#x', '2014;'],
+  ['&#x', '2013;'],
+].map((p) => p.join(''));
 
 const NAME_OF = new Map(
   Object.entries(REFUSED).map(([name, cp]) => [String.fromCodePoint(cp), name])
 );
-const REFUSED_RE = new RegExp(`[${[...NAME_OF.keys()].join('')}]`, 'gu');
+const REFUSED_RE = new RegExp(`[${[...NAME_OF.keys()].join('')}]|${ENTITIES.join('|')}`, 'gu');
 
 /**
  * `[path, why]`. A trailing `/` or `-` makes it a prefix, anything else is one exact file.
@@ -66,7 +82,7 @@ const isPrefix = (p) => p.endsWith('/') || p.endsWith('-');
 
 /** Returns the name of every refused character in `text`, one entry per occurrence. */
 export function violations(text) {
-  return [...text.matchAll(REFUSED_RE)].map((m) => NAME_OF.get(m[0]));
+  return [...text.matchAll(REFUSED_RE)].map((m) => NAME_OF.get(m[0]) ?? `entity ${m[0]}`);
 }
 
 let failed = 0;
@@ -80,6 +96,11 @@ const fail = (message) => {
 for (const [name, cp] of Object.entries(REFUSED)) {
   const hit = violations(`a ${String.fromCodePoint(cp)} b`);
   if (hit.length !== 1 || hit[0] !== name) fail(`self-test: ${name} is not flagged (got ${hit})`);
+}
+for (const e of ENTITIES) {
+  const hit = violations(`a ${e} b`);
+  if (hit.length !== 1 || hit[0] !== `entity ${e}`)
+    fail(`self-test: ${e} is not flagged (got ${hit})`);
 }
 for (const cp of [0x2d, 0xb7, 0x2026, 0x2192, 0xa0]) {
   if (violations(`a ${String.fromCodePoint(cp)} b`).length !== 0) {
@@ -109,10 +130,10 @@ const grep = spawnSync(
     '-n',
     '-F',
     '-z',
-    ...[...NAME_OF.keys()].flatMap((c) => ['-e', c]),
+    ...[...NAME_OF.keys(), ...ENTITIES].flatMap((c) => ['-e', c]),
     '--',
     '.',
-    ...ALLOWLIST.map(([p]) => `:(exclude)${isPrefix(p) ? p + "*" : p}`),
+    ...ALLOWLIST.map(([p]) => `:(exclude)${isPrefix(p) ? p + '*' : p}`),
   ],
   { cwd: ROOT, maxBuffer: 1 << 28, encoding: 'utf8' }
 );
