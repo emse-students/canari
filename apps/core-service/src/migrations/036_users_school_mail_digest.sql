@@ -1,4 +1,4 @@
--- Migration 035: a KEYED DIGEST of a user's school address, so the Mail tab can draw a sender's
+-- Migration 036: a KEYED DIGEST of a user's school address, so the Mail tab can draw a sender's
 -- Canari face (docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30).
 --
 -- HMAC-SHA-256 under SCHOOL_MAIL_DIGEST_KEY of the address MiConnect's `school_mail` claim carries

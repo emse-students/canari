@@ -465,7 +465,7 @@ export class UsersService implements OnModuleInit {
    *   and none is logged.
    * - THE PICKERS' VISIBILITY: an Alumni duplicate waiting for its merge is hidden as in the search
    *   and the directory (`applyMergingDuplicateVisibility`), so its target - the same person - is
-   *   the one match; a digest two VISIBLE rows still hold matches NOBODY (migration 035 is not
+   *   the one match; a digest two VISIBLE rows still hold matches NOBODY (migration 036 is not
    *   unique, by decision), said at warn once per digest per process.
    * - A BLOCK EITHER WAY, OR THE REVIEW COHORT'S BOUNDARY, ANSWERS "NO MEMBER": the same answer as a
    *   stranger, so the reply never tells a blocked person they were blocked.

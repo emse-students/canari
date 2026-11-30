@@ -142,7 +142,7 @@ display name).
 
 **Charter 1 - Canari keeps no address.** D1 and the register say the server keeps the CLASS and never
 the address. That holds: core-service keeps a KEYED DIGEST, `users."schoolMailDigest"` (migration
-035) = HMAC-SHA-256 under `SCHOOL_MAIL_DIGEST_KEY` (one per estate) of the normalised address, written
+036) = HMAC-SHA-256 under `SCHOOL_MAIL_DIGEST_KEY` (one per estate) of the normalised address, written
 by exactly the sign-ins that write the class (`parseProfileClaims`; a sign-in that cannot compute it
 leaves it, a granted sign-in with no school address clears it). **Why keyed:** every school member
 holds the school directory, so an UNKEYED hash would be the address to each of them; keyed, a copy of
