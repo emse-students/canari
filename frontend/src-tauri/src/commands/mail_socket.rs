@@ -8,7 +8,9 @@
 //!   or a port, so nothing the page sends can point the socket anywhere else;
 //! - the connect races IPv6 and IPv4 ([`crate::happy_eyeballs::connect`], the chat socket's rule);
 //! - received bytes go to the page as RAW channel messages, never as a JSON array of numbers
-//!   (an IPC bridge serialises: durable-rules, "Mobile and native"), and the end as one typed event.
+//!   (an IPC bridge serialises: durable-rules, "Mobile and native"), and the end as one typed event;
+//! - bytes sent come as ONE JSON argument, base64, on every platform ([`mail_socket_write`]): Android's
+//!   IPC never delivers a raw invoke body, and a JSON array of numbers is 3-4 characters a byte.
 //!
 //! Nothing of what crosses is logged: ids, counts and reasons only.
 
@@ -17,8 +19,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use base64::Engine;
 use serde::Serialize;
-use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::State;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -31,8 +34,10 @@ pub(crate) const MAIL_PORT: u16 = 443;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(15);
 /// Bytes read at a time, and so the largest message the page receives.
 const READ_CHUNK: usize = 64 * 1024;
-/// The request header naming the socket a raw write is for.
-const SOCKET_HEADER: &str = "x-mail-socket";
+/// The most bytes one write may carry, DECODED. The page slices a larger send into writes of this
+/// size (`MAX_NATIVE_WRITE_BYTES` in `tauriSocketTransport.ts`, held equal by a test): a TLS record is
+/// 16 KiB, so this is never reached by the handshake, only by an attachment's upload.
+pub(crate) const MAX_WRITE_BYTES: usize = 1024 * 1024;
 /// The most sockets open (or opening) at once. The client keeps ONE persistent connection, and a
 /// few more only while one is being replaced: anything above this is a page opening in a loop.
 /// The relay's per-account cap is the same number (apps/chat-gateway/src/mail_relay.rs).
@@ -50,8 +55,21 @@ pub(crate) enum MailSocketError {
     TooManySockets,
     /// The page that asked was replaced while the connect ran; the socket was closed at once.
     Superseded,
-    /// A write whose body is not raw bytes, or with no socket id header.
-    MalformedWrite,
+    /// A write whose `data` is not one: what was wrong, and its length in base64 characters.
+    MalformedWrite {
+        problem: WriteProblem,
+        length: usize,
+    },
+}
+
+/// What was wrong with a write's `data` - its kind, never its content.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WriteProblem {
+    /// Not standard, padded base64.
+    NotBase64,
+    /// More than [`MAX_WRITE_BYTES`] once decoded (or a string too long to decode into fewer).
+    Oversize,
 }
 
 /// How a socket ended - the one event the page receives about it, once.
@@ -213,25 +231,45 @@ pub(crate) async fn mail_socket_open(
     Ok(id)
 }
 
-/// Writes the request's RAW body to the socket its `x-mail-socket` header names.
+/// Decodes a write's `data`: standard padded base64 of at most [`MAX_WRITE_BYTES`] bytes. The
+/// string is bounded BEFORE it is decoded, so an oversized write costs no allocation.
+fn decode_write(data: &str) -> Result<Vec<u8>, WriteProblem> {
+    if data.len() > base64::encoded_len(MAX_WRITE_BYTES, true).unwrap_or(usize::MAX) {
+        return Err(WriteProblem::Oversize);
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| WriteProblem::NotBase64)?;
+    // Padding lets four characters carry up to two bytes past the cap: the cap is on the bytes.
+    if bytes.len() > MAX_WRITE_BYTES {
+        return Err(WriteProblem::Oversize);
+    }
+    Ok(bytes)
+}
+
+/// Writes `data`, base64, to socket `id`. ONE wire format on every platform: Android's IPC carries
+/// an invoke's body as JSON, always (Tauri's `ipc-protocol.js` never uses the custom protocol
+/// there), so a raw body never arrives and the bytes travel as one string argument.
 #[tauri::command]
 pub(crate) fn mail_socket_write(
     sockets: State<'_, std::sync::Arc<MailSockets>>,
-    request: Request<'_>,
+    id: u64,
+    data: String,
 ) -> Result<(), MailSocketError> {
-    let id = request
-        .headers()
-        .get(SOCKET_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-        .ok_or(MailSocketError::MalformedWrite)?;
-    let InvokeBody::Raw(bytes) = request.body() else {
-        log::warn!("[MAIL-SOCKET] {id}: a write whose body is not raw bytes - refused");
-        return Err(MailSocketError::MalformedWrite);
-    };
+    let bytes = decode_write(&data).map_err(|problem| {
+        log::warn!(
+            // log-safe: `problem` is a unit enum (NotBase64, Oversize), never the data.
+            "[MAIL-SOCKET] {id}: a write refused - {problem:?} ({} base64 characters)",
+            data.len()
+        );
+        MailSocketError::MalformedWrite {
+            problem,
+            length: data.len(),
+        }
+    })?;
     let sender = sockets.sender(id).ok_or(MailSocketError::UnknownSocket)?;
     sender
-        .send(Order::Write(bytes.clone()))
+        .send(Order::Write(bytes))
         .map_err(|_| MailSocketError::UnknownSocket)
 }
 
@@ -401,6 +439,136 @@ mod tests {
         for _ in 0..MAX_OPEN_SOCKETS {
             sockets.reserve().unwrap();
         }
+    }
+
+    /// Sends `body` to `mail_socket_write` through Tauri's own IPC, as Android's `postMessage`
+    /// delivers it: a JSON body, `InvokeBody::Json`, never a raw one. Not on Windows (Cargo.toml,
+    /// the `cfg(not(windows))` dev-dependency): the mock app's test binary cannot load there.
+    #[cfg(not(windows))]
+    fn invoke_write(
+        sockets: Arc<MailSockets>,
+        body: serde_json::Value,
+    ) -> Result<(), serde_json::Value> {
+        let app = tauri::test::mock_builder()
+            .manage(sockets)
+            .invoke_handler(tauri::generate_handler![mail_socket_write])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("the mock app builds");
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("the mock webview builds");
+        tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: "mail_socket_write".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(any(windows, target_os = "android")) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .unwrap(),
+                body: tauri::ipc::InvokeBody::Json(body),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|_| ())
+    }
+
+    /// A socket registered as `id`, piped to an in-memory far end, on Tauri's own runtime.
+    #[cfg(not(windows))]
+    fn registered_socket(sockets: &MailSockets, id: u64) -> tokio::io::DuplexStream {
+        let (near, far) = duplex(4 * 1024);
+        let (orders, rx) = mpsc::unbounded_channel();
+        let generation = sockets.reserve().unwrap();
+        sockets.register(id, generation, orders).unwrap();
+        tauri::async_runtime::spawn(async move { run(near, rx, |_| true).await });
+        far
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_write_as_android_sends_it_reaches_the_socket() {
+        // A TLS ClientHello's first bytes, and every byte value, so nothing is lost on the way.
+        let mut sent = vec![22u8, 3, 1];
+        sent.extend(0..=255u8);
+        let sockets = Arc::new(MailSockets::default());
+        let mut far = registered_socket(&sockets, 0);
+        let data = base64::engine::general_purpose::STANDARD.encode(&sent);
+        invoke_write(sockets, serde_json::json!({ "id": 0, "data": data }))
+            .expect("the write is accepted");
+        let mut got = vec![0u8; sent.len()];
+        tauri::async_runtime::block_on(far.read_exact(&mut got)).unwrap();
+        assert_eq!(got, sent);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_write_that_is_not_base64_is_refused_typed() {
+        let sockets = Arc::new(MailSockets::default());
+        let _far = registered_socket(&sockets, 0);
+        let refusal = invoke_write(sockets, serde_json::json!({ "id": 0, "data": "FgMB!" }))
+            .expect_err("refused");
+        assert_eq!(
+            refusal,
+            serde_json::json!({ "kind": "malformed_write", "problem": "not_base64", "length": 5 })
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_write_past_the_cap_is_refused_before_it_is_decoded() {
+        let sockets = Arc::new(MailSockets::default());
+        let _far = registered_socket(&sockets, 0);
+        let length = base64::encoded_len(MAX_WRITE_BYTES, true).unwrap() + 4;
+        let refusal = invoke_write(
+            sockets,
+            serde_json::json!({ "id": 0, "data": "A".repeat(length) }),
+        )
+        .expect_err("refused");
+        assert_eq!(
+            refusal,
+            serde_json::json!({ "kind": "malformed_write", "problem": "oversize", "length": length })
+        );
+    }
+
+    #[test]
+    fn the_cap_is_on_the_decoded_bytes() {
+        let engine = base64::engine::general_purpose::STANDARD;
+        let at_cap = engine.encode(vec![0u8; MAX_WRITE_BYTES]);
+        assert_eq!(decode_write(&at_cap).map(|b| b.len()), Ok(MAX_WRITE_BYTES));
+        // Two bytes more still fit the encoded bound (padding) - and are refused on the bytes.
+        let past = engine.encode(vec![0u8; MAX_WRITE_BYTES + 2]);
+        assert_eq!(past.len(), at_cap.len());
+        assert_eq!(decode_write(&past), Err(WriteProblem::Oversize));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_number_array_is_not_a_write() {
+        // What Android's IPC made of the old raw body: refused by the argument's type.
+        let sockets = Arc::new(MailSockets::default());
+        let _far = registered_socket(&sockets, 0);
+        assert!(invoke_write(sockets, serde_json::json!({ "id": 0, "data": [22, 3, 1] })).is_err());
+    }
+
+    #[test]
+    fn the_page_slices_its_sends_at_the_cap() {
+        // The page's slice and this cap are one number written twice: held equal here.
+        let ts = include_str!("../../../src/lib/mail/tauriSocketTransport.ts");
+        let line = ts
+            .lines()
+            .find_map(|l| l.strip_prefix("export const MAX_NATIVE_WRITE_BYTES = "))
+            .expect("tauriSocketTransport.ts declares MAX_NATIVE_WRITE_BYTES");
+        let value: usize = line
+            .trim_end_matches(';')
+            .split('*')
+            .map(|f| f.trim().parse::<usize>().expect("a product of integers"))
+            .product();
+        assert_eq!(value, MAX_WRITE_BYTES);
     }
 
     #[test]

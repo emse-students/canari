@@ -1,12 +1,34 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Channel } from '@tauri-apps/api/core';
 import {
+  MAX_NATIVE_WRITE_BYTES,
   nativeEnd,
   tauriSocketTransport,
   type NativeSocketBridge,
   type NativeSocketEnd,
 } from './tauriSocketTransport';
+
+/** Every `invoke` the default bridge makes: the Tauri IPC, played here. */
+const invoked = vi.hoisted(() => [] as { cmd: string; args: unknown; options: unknown }[]);
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: async (cmd: string, args?: unknown, options?: unknown) => {
+    invoked.push({ cmd, args, options });
+    if (cmd === 'mail_socket_open') return 7;
+    if (cmd === 'mail_socket_close_all') return 0;
+    return undefined;
+  },
+  Channel: class {
+    onmessage: (m: unknown) => void = () => {};
+  },
+}));
+
+/** What the native side decodes from a write's `data`: standard base64, once. */
+function decodeOnce(data: string): Uint8Array {
+  return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+}
 import type { TransportEnd } from './transport';
+import { sameBytes } from '$lib/utils/hex';
 
 /** A bridge whose native side the test plays. */
 class FakeBridge implements NativeSocketBridge {
@@ -117,5 +139,44 @@ describe('tauriSocketTransport', () => {
     expect(bridge.closes).toEqual([7]);
     bridge.refuseWrite = true;
     await expect(transport.send(new Uint8Array([1]))).rejects.toMatchObject({ kind: 'closed' });
+  });
+});
+
+describe('the default bridge (Tauri IPC)', () => {
+  it('sends a write as ONE base64 string argument, encoded once, every byte 0x00-0xFF intact', async () => {
+    invoked.length = 0;
+    const transport = await tauriSocketTransport()(handlers().handlers);
+    const bytes = new Uint8Array(512).map((_, i) => i % 256);
+    await transport.send(bytes);
+    const writes = invoked.filter((c) => c.cmd === 'mail_socket_write');
+    expect(writes).toHaveLength(1);
+    // A JSON argument (what Android's IPC delivers), no raw body, no header.
+    expect(writes[0].options).toBeUndefined();
+    const { id, data } = writes[0].args as { id: number; data: unknown };
+    expect(id).toBe(7);
+    expect(typeof data).toBe('string');
+    expect(decodeOnce(data as string)).toEqual(bytes);
+  });
+
+  it('slices a send past the native cap into writes the native side accepts, in order', async () => {
+    invoked.length = 0;
+    const transport = await tauriSocketTransport()(handlers().handlers);
+    const bytes = new Uint8Array(MAX_NATIVE_WRITE_BYTES * 2 + 3).map((_, i) => (i * 7) % 256);
+    await transport.send(bytes);
+    const decoded = invoked
+      .filter((c) => c.cmd === 'mail_socket_write')
+      .map((c) => decodeOnce((c.args as { data: string }).data));
+    expect(decoded.map((d) => d.length)).toEqual([
+      MAX_NATIVE_WRITE_BYTES,
+      MAX_NATIVE_WRITE_BYTES,
+      3,
+    ]);
+    const joined = new Uint8Array(bytes.length);
+    let at = 0;
+    for (const d of decoded) {
+      joined.set(d, at);
+      at += d.length;
+    }
+    expect(sameBytes(joined, bytes)).toBe(true);
   });
 });

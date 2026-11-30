@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
 import {
   MailTransportError,
@@ -30,9 +31,17 @@ export function nativeEnd(end: NativeSocketEnd): TransportEnd {
   }
 }
 
+/**
+ * The most bytes one native write carries; a larger send is sliced. Equal to `MAX_WRITE_BYTES` in
+ * `mail_socket.rs`, which refuses a write past it (held equal by `the_page_slices_its_sends_at_the_cap`).
+ * Only an attachment's upload reaches it: a TLS record is 16 KiB.
+ */
+export const MAX_NATIVE_WRITE_BYTES = 1024 * 1024;
+
 /** The calls the transport makes, a seam for its test. */
 export interface NativeSocketBridge {
   open(onData: Channel<ArrayBuffer>, onEnd: Channel<NativeSocketEnd>): Promise<number>;
+  /** Writes at most {@link MAX_NATIVE_WRITE_BYTES} to socket `id`. */
   write(id: number, bytes: Uint8Array): Promise<void>;
   close(id: number): Promise<void>;
   /** Closes every native socket; answers how many were open. */
@@ -40,11 +49,14 @@ export interface NativeSocketBridge {
   newChannel<T>(): Channel<T>;
 }
 
-/** The Tauri commands of `mail_socket.rs`. The write's body is RAW bytes, never a number array. */
+/**
+ * The Tauri commands of `mail_socket.rs`. A write's bytes are ONE base64 string argument, on every
+ * platform: Android's IPC carries every invoke as JSON (never a raw body), and a JSON array of numbers
+ * is what an IPC bridge makes of bytes otherwise (durable-rules, "Mobile and native").
+ */
 const tauriBridge: NativeSocketBridge = {
   open: (onData, onEnd) => invoke<number>('mail_socket_open', { onData, onEnd }),
-  write: (id, bytes) =>
-    invoke<void>('mail_socket_write', bytes, { headers: { 'x-mail-socket': String(id) } }),
+  write: (id, bytes) => invoke<void>('mail_socket_write', { id, data: toBase64(bytes) }),
   close: (id) => invoke<void>('mail_socket_close', { id }),
   closeAll: () => invoke<number>('mail_socket_close_all'),
   newChannel: <T>() => new Channel<T>(),
@@ -113,7 +125,10 @@ export function tauriSocketTransport(bridge: NativeSocketBridge = tauriBridge): 
       async send(bytes) {
         if (ended) throw new MailTransportError('closed', `native socket ${id} ended`);
         try {
-          await bridge.write(id, bytes);
+          // In order, one slice at a time: the native side queues them on the socket as they come.
+          for (let at = 0; at < bytes.length; at += MAX_NATIVE_WRITE_BYTES) {
+            await bridge.write(id, bytes.subarray(at, at + MAX_NATIVE_WRITE_BYTES));
+          }
         } catch (err) {
           Log.w('MAIL-SOCKET', `write to ${id} refused`, err);
           throw new MailTransportError('closed', `native socket ${id} refused the write`);
