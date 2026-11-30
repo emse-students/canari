@@ -206,42 +206,59 @@ candidate / `NO_PEER_ONLINE` lines said at the 1st, 10th, 100th repeat (`ask=new
 as a self-joining further device, and the no-holder facts asked without their history fetch. The flag
 only makes the server do LESS for the asker, so it needs no proof: a client lying with it loses its
 own background answer. And EVERY ask now removes the copy it queued before (`LREM` then `RPUSH` on
-`pending_welcome_notify:<member>`, the same frame bytes), so a member reconnecting after a long wait
-drains one frame per asker, not one per re-ask.
+`pending_welcome_notify:<member>`, the same frame bytes, in one `MULTI`/`EXEC` so two racing asks
+cannot interleave), so a member reconnecting after a long wait drains one frame per asker, not one per
+re-ask.
 
 **A phone still woken refuses it before the lock, and remembers it.** A pre-slice-3 asker (or any
 other wake) can still reach a phone's background path for a new person. Step 0 of
 `processWelcomeRequestBackground` now calls `nativeWelcomeRequestRefusedBeforeTheLock`
-(`welcome_request_refused_before_the_lock`, `mobile/background.rs`): the known-refused ledger first,
-then `user_holds_leaf` on the loaded `mls.bin` - BEFORE the lock and the key-package fetch. A user with
-no leaf is refused `newcomer` and written to the ledger (`{digest, newcomer: true}` under
-`group|target`), so the next push for the same bytes answers `newcomer-known` from the ledger without
-loading the group. Pinned by `a_new_person_is_refused_before_the_lock_and_remembered_against_the_bytes`.
+(`welcome_request_refused_before_the_lock`, `mobile/background.rs`), cheapest first and all BEFORE the
+lock and the key-package fetch: the two flags (`foreground-active`, `warm-process`), the known-refused
+ledger, then `user_holds_leaf` on the loaded `mls.bin`. A user with no leaf is refused `newcomer` and
+written to the ledger (`{digest, newcomer: true}` under `group|target`), so the next push for the same
+bytes answers `newcomer-known` from the ledger without loading the group. A user who holds a leaf goes
+on to the prepare, which is HANDED the manager loaded here when the bytes it reads under the state
+lock have the same digest (one slot, taken once) - so `mls.bin` is decrypted once, and an unreadable
+one is said once, by the prepare's `state-unreadable`. The Kotlin side logs an exact token set
+quietly (`preLockRefusalIsOrdinary`), never a prefix. Pinned by
+`a_new_person_is_refused_before_the_lock_and_remembered_against_the_bytes`.
 
-**The ask is put once per state, not once per minute.** The answer (`stored` or `forwarded`) is
-recorded against what it was put on - the group's epoch pair and this device's seat reading
-(`askedAsANewPersonAt`, `${base}/${active}|${reading}`, `recovery.ts`). While both stand, the pass
-reads the pair and the seat (a Decline removes the seat and ends the wait) and skips the base fetch,
-the standing read and the ask: the same join would read the same tree. A member's Add moves the pair;
-a pair moved, a new session (`resetReAddCooldowns`), a peer coming online (`forgetProvenDeadEnds`) and
-the group becoming joinable (`cancelReAdd`) each drop the record, and the door is read again. A
-refused ask or no answer is not recorded. **Why a record is safe here when it was removed for the
-further device's ask** ([recovery ladder](mls-recovery-ladder.md)): a new person's seat does not
-depend on its own ask reaching anyone - every member's own sweep raises the card for a seat with no
-leaf (slice 2), so a quiet group whose pair never moves still shows it. The residual, said: the server
-keeps a stored ask 24 h, and a session open past that with none of the events above does not store it
-again; the member's sweep is what still raises the card.
+**The ask is put once per state where the seat stays asked without it - and on every pass
+elsewhere.** On an `unhonoured-seat` reading (a `pending` device row with no Welcome queued and no Add
+in flight), the answer (`stored` or `forwarded`) is recorded against what it was put on - the group's
+epoch pair and the seat reading (`askedAsANewPersonAt`, `${base}/${active}|${reading}`, `recovery.ts`).
+While both stand, the pass reads the pair and the seat (a Decline removes the seat and ends the wait)
+and skips the base fetch, the standing read and the ask: the same join would read the same tree. A
+member's Add moves the pair; a pair moved, a seat reading changed, a new session
+(`resetReAddCooldowns`), a peer coming online (`forgetProvenDeadEnds`) and the group becoming joinable
+(`cancelReAdd`) each drop the record, and the door is read again. A refused ask, no answer, or a
+server that sent no epoch pair records nothing.
+
+**Why only that reading** (review of #4297): the record is safe only where the seat does not depend on
+the ask reaching anyone. Every member's own sweep reads the group's `pending` rows (`actions.ts`) and
+raises the card for one with no leaf (slice 2), so a `forwarded` ask its member's next sweep took down
+(`settleSweptJoinRequests` deletes a card the sweep did not raise again) or a `stored` ask past its
+24 h comes back from the row. An `active` row (`not-pending`) or no row (`no-device-row`) is read by no
+sweep: there a forwarded ask lives on one member's screen until the next sweep, the server stores
+nothing, and in a quiet group the pair never moves - a record would leave the person waiting the whole
+session with no ask standing. So on those readings the ask is put again on every pass of the cadence,
+as before; this is also why the further device's record was removed ([recovery ladder](mls-recovery-ladder.md)).
 
 **The asker is told the truth.** The conversation used to show `chat_waiting_own_device` (the add
 "happens by itself"), false for a person only a member can let in. A typed state,
-`newPersonAsk.svelte.ts` (`noteAskedAsANewPerson`, written by `requestReAdd` on the answer, taken down
-by `cancelReAdd` and a new session), makes `ChatArea` show `chat_asked_as_new_person_notice` instead
-("Un membre doit t'ajouter à cette conversation : ta demande a été transmise...").
+`newPersonAsk.svelte.ts`, makes `ChatArea` show `chat_asked_as_new_person_notice` instead ("Un membre
+doit t'ajouter à cette conversation : ta demande a été transmise..."). It is SET FROM EACH PASS'S
+OUTCOME: up on an ask the server took, down on a refused or unanswered ask, on any other outcome of
+the join, and wherever the record is dropped (a move, a peer online, `cancelReAdd`, a new session) -
+so it never claims an ask that is not standing.
 
 **One ask per pass on the D1 path.** Reached from the D1 self-join, the further device's first ask
 (`selfJoinIfNobody`) was already put this pass; a `no_leaf_of_user` on the self-join's fresh base puts
 no second one. It logs "the next pass asks as a new person" and returns, and the next pass's first
-join reads the same tree and puts the new person's ask.
+join reads the same tree and puts the new person's ask. The cost, said: that ask reaches the members
+ONE CADENCE LATER (`RECOVERY_TIMEOUT_MS`, about a minute), in a case that needs the account's other
+leaf removed between the two reads of one pass.
 
 **What the reporting becomes.** `enteredWithNoLeafAtEpoch` can now be set only by a join that did
 not ask as a new person, which from `requestReAdd` is a 1:1. The report stays for every kind: a
@@ -252,11 +269,13 @@ is what names it.
 submitted nothing, no window opened; decided again on a retry's fresh base; the D1 join refused on a
 base with no leaf of the account and let in on one still holding it), `recovery.test.ts` (one case per
 seat reading that reaches the door - `unhonoured-seat`, `not-pending`, `no-device-row` - asking once
-as a new person with no self-join; the D1 self-join putting no second ask and the next pass asking; the
-record held while the pair and the seat stand and dropped on a move, a peer online, a joinable group,
-and never written for a refused ask; a 1:1 unchanged, its D1 self-join included), the server's
+as a new person with no self-join; the D1 self-join putting no second ask and the next pass asking; on
+an unhonoured seat the record held while the pair and the seat stand and dropped on a pair move, a seat
+reading change, a peer online, a joinable group, and never written for a refused ask or without a
+pair; on an `active` row or no row a forwarded ask put again on every pass; the notice following each
+pass's outcome; a 1:1 unchanged, its D1 self-join included), the server's
 `messaging.no-holder-facts.spec.ts` (a new person's ask stored with no wake, one queued copy per member,
-never read as a self-joining further device), and
+`LREM` before `RPUSH` in one `MULTI`, never read as a self-joining further device), and
 `mls-core/tests/admission_policy.rs`, where the three group producers (a seat whose KeyPackage was
 skipped, a user whose only device was revoked and swept, an only leaf evicted on a standing seat)
 read `NoLeafOfUser` and are brought in by a member's Add and Welcome, while the 1:1 peer still enters

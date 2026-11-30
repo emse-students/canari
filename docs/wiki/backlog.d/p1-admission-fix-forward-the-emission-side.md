@@ -5,7 +5,7 @@ target: 1.8.4
 **BUILT 2026-11-30** ([slice 3](../protocols/admission-fix-forward.md#slice-3---the-emission-side-built-2026-11-30)):
 `externalJoin`'s `asANewPerson: 'ask'` answers `no_leaf_of_user` before building anything, and
 `requestReAdd` passes it on both of a group's joins and asks a member as a new person (`asANewPerson`:
-no push wake, one queued copy, put again only when the epoch pair or the seat moves, the asker told a
+no push wake, one queued copy, put again only when the epoch pair or the seat moves on a `pending` seat (every pass elsewhere), the asker told a
 member must add them; an Android phone still woken refuses it before the lock and remembers it).
 **Ships in `1.8.4-alpha.8`.** **Owed:**
 (1) the rig reading of ADM-11/12 (`archive/admitcard.mjs`, now reading this door: its fault is a

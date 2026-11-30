@@ -71,6 +71,7 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
     del: jest.fn().mockResolvedValue(1),
     set: jest.fn().mockResolvedValue('OK'),
     pipeline: jest.fn(pipe),
+    multi: jest.fn(pipe),
   };
   const repo = () => ({
     find: jest.fn().mockResolvedValue([]),
@@ -391,6 +392,16 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
         await service.notifyWelcomeRequest('requ', { ...body, asANewPerson: true });
       }
       expect(lists.get('pending_welcome_notify:ua')).toHaveLength(1);
+    });
+
+    it('removes the queued copy BEFORE pushing it, in one transaction', async () => {
+      await service.notifyWelcomeRequest('requ', { ...body, asANewPerson: true });
+      // MULTI/EXEC, never a bare pipeline: two racing asks cannot interleave their LREM and RPUSH.
+      expect(redis.multi).toHaveBeenCalled();
+      const onKey = pipelineCalls
+        .filter((c) => c.args[0] === 'pending_welcome_notify:ua')
+        .map((c) => c.op);
+      expect(onKey).toEqual(['lrem', 'rpush', 'expire']);
     });
 
     it('is never read as a further device that joins by itself', async () => {

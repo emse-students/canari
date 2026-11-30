@@ -112,16 +112,20 @@ const noRepairerAt = new Map<string, string>();
  * what the answer was taken against - the group's epoch pair and this device's seat reading,
  * `${baseEpoch}/${activeEpoch}|${reading}`.
  *
+ * **WRITTEN ONLY FOR AN `unhonoured-seat` READING** - a `pending` device row with no Welcome queued
+ * and no Add in flight - because only that seat stays asked WITHOUT this device: every member's own
+ * sweep reads the group's `pending` rows and raises the card for one with no leaf (slice 2,
+ * `askAMemberToAdmit`), whatever became of the ask - a `forwarded` ask the member's next sweep took
+ * down, a `stored` ask past its 24 h. An `active` row (`not-pending`) or no row (`no-device-row`) is
+ * read by no sweep: there the ask IS the only thing standing, so it is put again on every pass of the
+ * cadence, as before (review of #4297).
+ *
  * **A PROOF, NOT A CLOCK.** The ask's answer is a member's Add, and an Add is a commit: it moves
  * `activeEpoch`, which every pass reads on the call it already makes (`getGroupMeta`). While the pair
  * and the seat reading stand, the same join would read the same tree and put the same ask - so the
  * pass skips the base fetch, the standing read and the ask, and keeps only the reads that can END
  * the wait: the seat (a Decline removes it, and the pass then stops on `none`) and the pair. A
  * member's Add, a Decline, a new session, a reconnection and a peer coming online each end it.
- *
- * What it does not see, said: the server keeps a stored ask 24 h, so a session that stays open past
- * that with none of the events above does not store it again; a member's own sweep still raises the
- * card for a seat with no leaf ([admission-fix-forward](../../../../docs/wiki/protocols/admission-fix-forward.md)).
  */
 const askedAsANewPersonAt = new Map<string, string>();
 
@@ -186,6 +190,8 @@ export function forgetProvenDeadEnds(log: (msg: string) => void): void {
     log(
       `[READD] a peer came back online - ${askedAsANewPersonAt.size} new person's ask(s) will be put again on the next pass`
     );
+    // The notice comes down with its record; the next pass's answer puts it back.
+    for (const groupId of askedAsANewPersonAt.keys()) noteAskedAsANewPerson(groupId, false);
     askedAsANewPersonAt.clear();
   }
   if (noRepairerAt.size === 0) return;
@@ -831,6 +837,7 @@ export async function requestReAdd(
       `[READD] ${groupId.slice(0, 8)}... moved since this device asked as a new person (${askedAt} -> ${askedKey ?? 'unknown'}) - its door is read again`
     );
     askedAsANewPersonAt.delete(groupId);
+    noteAskedAsANewPerson(groupId, false);
   }
   let outcome: ExternalJoinOutcome;
   try {
@@ -857,6 +864,9 @@ export async function requestReAdd(
     deps.log(`[READD] ${groupId.slice(0, 8)}... externalJoin threw: ${String(e).slice(0, 120)}`);
     outcome = { joined: false, reason: 'unreachable' };
   }
+  // ANY OTHER OUTCOME OF THE FIRST JOIN is not a new person's wait: a notice an earlier pass put up
+  // says nothing true any more (the D1 self-join below asks once, and never as a new person).
+  if (outcome.joined || outcome.reason !== 'no_leaf_of_user') noteAskedAsANewPerson(groupId, false);
   // A FURTHER DEVICE ASKS FIRST, AND LETS ITSELF IN WHEN NOBODY CAN ANSWER (owner, 2026-10-31, D1 of
   // docs/wiki/protocols/mls-availability-no-holder.md). A member online is shown the ask and Adds the
   // device - its Welcome is the door, and the cadence asks again until it lands. But a `stored`
@@ -940,11 +950,14 @@ export async function requestReAdd(
       "no leaf of this account in the group's tree - a new person's door is a member's Add, never their own commit",
       { asANewPerson: true }
     );
-    // THE ASK WAS PUT, so it is recorded against what it was put on; a refusal or no answer is not
-    // an ask, and the next pass puts it again.
-    if (answer?.status === 'stored' || answer?.status === 'forwarded') {
-      noteAskedAsANewPerson(groupId, true);
-      if (askedKey !== undefined) askedAsANewPersonAt.set(groupId, askedKey);
+    // THE NOTICE IS THIS PASS'S OUTCOME: an ask the server took (`stored`, `forwarded`) puts it up, a
+    // refusal or no answer takes it down - neither is an ask, and the next pass puts it again.
+    const put = answer?.status === 'stored' || answer?.status === 'forwarded';
+    noteAskedAsANewPerson(groupId, put);
+    // RECORDED ONLY WHERE THE SEAT STAYS ASKED WITHOUT US ({@link askedAsANewPersonAt}): a `pending`
+    // row every member's sweep reads. Anywhere else the cadence puts the ask again on every pass.
+    if (put && reading === 'unhonoured-seat' && askedKey !== undefined) {
+      askedAsANewPersonAt.set(groupId, askedKey);
     }
     return;
   }

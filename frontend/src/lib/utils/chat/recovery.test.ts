@@ -406,7 +406,7 @@ describe('requestReAdd', () => {
     });
 
     describe('the ask is recorded against the epoch pair and the seat, never a clock', () => {
-      const atPair = (activeEpoch: number) =>
+      const atPair = (activeEpoch: number | undefined) =>
         vi.fn().mockResolvedValue({
           groupId: 'g1',
           isGroup: true,
@@ -414,16 +414,17 @@ describe('requestReAdd', () => {
           baseEpoch: activeEpoch,
           activeEpoch,
         });
+      // THE ONE READING A RECORD IS WRITTEN FOR: a `pending` row every member's sweep reads.
+      const pendingSeat = () => [
+        membership('g1', 'pending', { welcomeQueued: false, addInFlight: false }),
+      ];
       // Between two passes of one session only the cadence's throttle is lifted;
       // `resetReAddCooldowns` would also clear the record, as a new session does.
-      const pass = async (deps: ReturnType<typeof makeDeps>) => {
-        cancelThrottleOnly();
-        await requestReAdd('g1', deps);
-      };
       let clock = 1_000_000;
-      const cancelThrottleOnly = () => {
+      const pass = async (deps: ReturnType<typeof makeDeps>) => {
         clock += RECOVERY_TIMEOUT_MS + 1;
         vi.setSystemTime(clock);
+        await requestReAdd('g1', deps);
       };
       beforeEach(() => {
         vi.useFakeTimers({ toFake: ['Date'] });
@@ -431,46 +432,92 @@ describe('requestReAdd', () => {
       });
       afterEach(() => vi.useRealTimers());
 
-      it('puts nothing again while the pair and the seat stand', async () => {
-        const deps = newPerson([membership('g1', 'active')], { status: 'stored' });
-        deps.mlsService.getGroupMeta = atPair(4);
-        await pass(deps);
-        await pass(deps);
-        await pass(deps);
-        expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
-        expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
-        // The seat is still read on every pass: a Decline removing it ends the wait.
-        expect(deps.mlsService.getDeviceMemberships).toHaveBeenCalledTimes(3);
-        expect(isAskedAsANewPerson('g1')).toBe(true);
-      });
+      it.each(['stored', 'forwarded'])(
+        'on an unhonoured seat, a %s ask is put nothing again while the pair and the seat stand',
+        async (status) => {
+          const deps = newPerson(pendingSeat(), { status });
+          deps.mlsService.getGroupMeta = atPair(4);
+          await pass(deps);
+          await pass(deps);
+          await pass(deps);
+          expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+          expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+          // The seat is still read on every pass: a Decline removing it ends the wait.
+          expect(deps.mlsService.getDeviceMemberships).toHaveBeenCalledTimes(3);
+          expect(isAskedAsANewPerson('g1')).toBe(true);
+        }
+      );
 
-      it('asks again once the group moved', async () => {
-        const deps = newPerson([membership('g1', 'active')], { status: 'stored' });
+      it.each([
+        ['not-pending', () => [membership('g1', 'active')]],
+        ['no-device-row', () => []],
+      ])(
+        'on a %s seat no sweep reads, a forwarded ask is put again on every pass',
+        async (_reading, rows) => {
+          // A quiet group, one member online: the server stores nothing for a forwarded ask, and
+          // the member's next sweep reads no `pending` row for this person - the ask is all there is.
+          const deps = newPerson(rows(), { status: 'forwarded' });
+          deps.mlsService.getGroupMeta = atPair(4);
+          await pass(deps);
+          await pass(deps);
+          await pass(deps);
+          expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(3);
+          expect(isAskedAsANewPerson('g1')).toBe(true);
+        }
+      );
+
+      it('asks again once the group moved, and the notice comes down until it is answered', async () => {
+        const deps = newPerson(pendingSeat(), { status: 'stored' });
         deps.mlsService.getGroupMeta = atPair(4);
         await pass(deps);
         deps.mlsService.getGroupMeta = atPair(5);
+        deps.mlsService.sendWelcomeRequest = vi.fn().mockResolvedValue(null);
+        await pass(deps);
+        expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+        expect(deps.log).toHaveBeenCalledWith(
+          expect.stringContaining(
+            'moved since this device asked as a new person (4/4|unhonoured-seat -> 5/5|unhonoured-seat)'
+          )
+        );
+        // The re-ask had no answer: no ask stands, and the notice does not claim one.
+        expect(isAskedAsANewPerson('g1')).toBe(false);
+      });
+
+      it('asks again once the seat reading changed', async () => {
+        const deps = newPerson(pendingSeat(), { status: 'stored' });
+        deps.mlsService.getGroupMeta = atPair(4);
+        await pass(deps);
+        deps.mlsService.getDeviceMemberships = vi.fn().mockResolvedValue([]);
         await pass(deps);
         expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
         expect(deps.log).toHaveBeenCalledWith(
-          expect.stringContaining(
-            'moved since this device asked as a new person (4/4|not-pending -> 5/5|not-pending)'
-          )
+          expect.stringContaining('(4/4|unhonoured-seat -> 4/4|no-device-row)')
         );
       });
 
-      it('asks again when a peer comes online', async () => {
-        const deps = newPerson([membership('g1', 'active')], { status: 'stored' });
+      it('records nothing when the server sent no epoch pair', async () => {
+        const deps = newPerson(pendingSeat(), { status: 'stored' });
+        deps.mlsService.getGroupMeta = atPair(undefined);
+        await pass(deps);
+        await pass(deps);
+        expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+      });
+
+      it('asks again when a peer comes online, and the notice comes down with the record', async () => {
+        const deps = newPerson(pendingSeat(), { status: 'stored' });
         deps.mlsService.getGroupMeta = atPair(4);
         await pass(deps);
         forgetProvenDeadEnds(deps.log);
+        expect(isAskedAsANewPerson('g1')).toBe(false);
         await pass(deps);
         expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+        expect(isAskedAsANewPerson('g1')).toBe(true);
       });
 
       it('records nothing for an ask that was not put (refused, or no answer)', async () => {
         for (const answer of [{ status: 'refused', reason: 'not_a_member' }, null]) {
           resetReAddCooldowns();
-          const deps = newPerson([membership('g1', 'active')], answer);
+          const deps = newPerson(pendingSeat(), answer);
           deps.mlsService.getGroupMeta = atPair(4);
           await pass(deps);
           await pass(deps);
@@ -480,13 +527,25 @@ describe('requestReAdd', () => {
       });
 
       it('the notice comes down when the group becomes joinable', async () => {
-        const deps = newPerson([membership('g1', 'active')], { status: 'stored' });
+        const deps = newPerson(pendingSeat(), { status: 'stored' });
         deps.mlsService.getGroupMeta = atPair(4);
         await pass(deps);
         cancelReAdd('g1');
         expect(isAskedAsANewPerson('g1')).toBe(false);
         await pass(deps);
         expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+      });
+
+      it("the notice comes down when a later join is not a new person's", async () => {
+        const deps = newPerson([membership('g1', 'active')], { status: 'forwarded' });
+        deps.mlsService.getGroupMeta = atPair(4);
+        await pass(deps);
+        expect(isAskedAsANewPerson('g1')).toBe(true);
+        deps.mlsService.externalJoin = vi
+          .fn()
+          .mockResolvedValue({ joined: false, reason: 'unreachable' });
+        await pass(deps);
+        expect(isAskedAsANewPerson('g1')).toBe(false);
       });
     });
 

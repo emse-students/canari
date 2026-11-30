@@ -658,17 +658,83 @@ pub fn welcome_request_known_refused(
     }
 }
 
+/// The manager [`welcome_request_refused_before_the_lock`] loaded, HANDED to the prepare that follows
+/// in the same push so `mls.bin` is decrypted once: the prepare takes it when - and only when - the
+/// bytes it was given under the state lock are the very bytes this manager was loaded from (the
+/// `mls_bin_digest` equality is the proof, never a clock), for the same account and device. One
+/// slot, replaced by the next read, emptied by the take; a push that stops between the two (no add
+/// lock, no KeyPackage) leaves it to the next read, in a process that is the push's own.
+struct PreLockLoad {
+    digest: [u8; 32],
+    user_id: String,
+    device_id: String,
+    manager: MlsManager,
+    key: [u8; 32],
+}
+
+fn pre_lock_slot() -> &'static std::sync::Mutex<Option<PreLockLoad>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<PreLockLoad>>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Keeps `manager`, loaded from `state_bytes`, for the prepare of the same push.
+fn keep_pre_lock_load(
+    state_bytes: &[u8],
+    user_id: &str,
+    device_id: &str,
+    manager: MlsManager,
+    key: [u8; 32],
+) {
+    let load = PreLockLoad {
+        digest: crate::concurrency::mls_bin_digest(state_bytes),
+        user_id: user_id.to_string(),
+        device_id: device_id.to_string(),
+        manager,
+        key,
+    };
+    match pre_lock_slot().lock() {
+        Ok(mut slot) => *slot = Some(load),
+        Err(e) => {
+            log::warn!("[BG_WELCOME] pre-lock manager not kept ({e}) - the prepare loads its own")
+        }
+    }
+}
+
+/// Takes the kept manager when it was loaded from exactly `state_bytes` for this account and device.
+/// Otherwise empties the slot and answers `None`: the prepare loads the bytes it holds.
+fn take_pre_lock_load(
+    state_bytes: &[u8],
+    user_id: &str,
+    device_id: &str,
+) -> Option<(MlsManager, [u8; 32])> {
+    let load = pre_lock_slot().lock().ok()?.take()?;
+    if load.digest == crate::concurrency::mls_bin_digest(state_bytes)
+        && load.user_id == user_id
+        && load.device_id == device_id
+    {
+        return Some((load.manager, load.key));
+    }
+    log::debug!(
+        "[BG_WELCOME] mls.bin moved since the pre-lock read - the prepare loads the bytes it holds"
+    );
+    None
+}
+
 /// Whether a `welcome_request` for `target` in `group_id` is refused BEFORE the add lock and the
-/// KeyPackage fetch - the ledger's answer ([`welcome_request_known_refused`]), or the tree's own:
-/// `newcomer` when `target`'s USER holds no leaf in the group as THESE `mls.bin` bytes hold it.
+/// KeyPackage fetch, cheapest first: the state is someone else's right now (`foreground-active`,
+/// `warm-process` - no file is decrypted to learn it), the ledger's answer
+/// ([`welcome_request_known_refused`]), or the tree's own: `newcomer` when `target`'s USER holds no
+/// leaf in the group as THESE `mls.bin` bytes hold it.
 ///
 /// **A NEW PERSON IS NEVER ADDED FROM A PUSH** ([`prepare_welcome_background_with_key`]), and that
 /// verdict needs only the tree - so it is read before the lock, the 2 s retries and the HTTP fetch
 /// the prepare would cost to reach the same refusal, and RECORDED against these bytes, so the next
 /// ask from the same `mls.bin` is answered from the ledger with one file read (`newcomer-known`).
 /// The same proof as every ledger entry: any write to `mls.bin` lifts it, and a member's Add of the
-/// person is a commit, which this phone applies and writes. A tree that cannot be read decides
-/// nothing here (`None`): the prepare then says so with its own token.
+/// person is a commit, which this phone applies and writes. A user who holds a leaf is answered by
+/// the prepare, which is handed the manager loaded here ([`PreLockLoad`]). A state or tree that
+/// cannot be read decides nothing here (`None`) and is said once, by the prepare's own token.
 pub fn welcome_request_refused_before_the_lock(
     files_dir: &Path,
     state_bytes: &[u8],
@@ -678,14 +744,22 @@ pub fn welcome_request_refused_before_the_lock(
     group_id: &str,
     target: &str,
 ) -> Option<&'static str> {
+    // The prepare's own first two refusals, read from two flags: nothing is decrypted to learn them.
+    if crate::concurrency::foreground_is_active() {
+        return Some("foreground-active");
+    }
+    if crate::concurrency::live_manager_in_process() {
+        return Some("warm-process");
+    }
     if let Some(known) = welcome_request_known_refused(files_dir, state_bytes, group_id, target) {
         return Some(known);
     }
     let short: String = group_id.chars().take(8).collect();
-    let manager = match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
-        Ok((manager, _key)) => manager,
+    let (manager, key) = match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
+        Ok(pair) => pair,
         Err(e) => {
-            log::warn!("[BG_WELCOME] group={short}: mls.bin unreadable before the lock ({e}) - the prepare decides");
+            // SAID ONCE, BY THE PREPARE (`state-unreadable`, at error): here only noted.
+            log::debug!("[BG_WELCOME] group={short}: mls.bin unreadable before the lock ({e}) - the prepare says it");
             return None;
         }
     };
@@ -699,7 +773,10 @@ pub fn welcome_request_refused_before_the_lock(
             );
             Some("newcomer")
         }
-        Ok(true) => None,
+        Ok(true) => {
+            keep_pre_lock_load(state_bytes, user_id, device_id, manager, key);
+            None
+        }
         Err(e) => {
             log::debug!("[BG_WELCOME] group={short}: tree unreadable before the lock ({e}) - the prepare decides");
             None
@@ -802,14 +879,18 @@ pub fn prepare_welcome_background_with_key(
     let Ok(kp_bytes) = STANDARD.decode(key_package_b64.trim()) else {
         return welcome_refused("key-package-unreadable");
     };
-    let (mut manager, key) =
-        match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
+    // THE PRE-LOCK READ'S MANAGER when these are its bytes ([`take_pre_lock_load`]): decrypted once.
+    let kept = take_pre_lock_load(state_bytes, user_id, device_id);
+    let (mut manager, key) = match kept {
+        Some(pair) => pair,
+        None => match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
             Ok(pair) => pair,
             Err(e) => {
                 log::error!("[BG_WELCOME] mls.bin unreadable with the device key: {e}");
                 return welcome_refused("state-unreadable");
             }
-        };
+        },
+    };
     // The events already waiting in the state are not this Add's; only those after them are.
     let events_before = manager.pending_device_events().len();
     let base_epoch = match manager.get_epoch(group_id) {
@@ -4700,6 +4781,27 @@ mod tests {
             ask("early-bob:dev-new"),
             None,
             "a further device of a member goes on to the prepare"
+        );
+        // ...handed the manager loaded here, for exactly these bytes and this device, once.
+        assert!(
+            take_pre_lock_load(&state, "early-alice", "dev-b").is_none(),
+            "another device's prepare is not handed it, and the slot is emptied"
+        );
+        assert_eq!(ask("early-bob:dev-new"), None);
+        assert!(
+            take_pre_lock_load(
+                b"bytes written under the lock since",
+                "early-alice",
+                "dev-a"
+            )
+            .is_none(),
+            "bytes that moved since are loaded by the prepare"
+        );
+        assert_eq!(ask("early-bob:dev-new"), None);
+        assert!(take_pre_lock_load(&state, "early-alice", "dev-a").is_some());
+        assert!(
+            take_pre_lock_load(&state, "early-alice", "dev-a").is_none(),
+            "taken once"
         );
         assert_eq!(
             welcome_request_known_refused(&dir, b"any other mls.bin", &gid, "early-carol:dev-c"),

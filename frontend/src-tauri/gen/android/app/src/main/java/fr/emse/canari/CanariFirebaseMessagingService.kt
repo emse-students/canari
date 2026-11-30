@@ -6032,8 +6032,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
         val filesDir = MlsContextLoader.tauriDataDir(this).also { it.mkdirs() }.absolutePath
 
-        // 0. A Welcome built from these very bytes was already refused - as stale, or for this
-        //    target - or the target is a NEW PERSON, whose user holds no leaf in this tree and whom
+        // 0. The state is someone else's right now (`foreground-active`, `warm-process`), a Welcome
+        //    built from these very bytes was already refused - as stale, or for this target - or the
+        //    target is a NEW PERSON, whose user holds no leaf in this tree and whom
         //    only a member's gesture admits (`newcomer`, recorded so the next ask is a file read).
         //    Either way answering could only be refused again, so no lock and no fetch are spent.
         //    mls.bin is replaced by rename, so this read is whole.
@@ -6046,8 +6047,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }.orEmpty()
         if (known.isNotEmpty()) {
             val line = "processWelcomeRequestBackground: group=$groupId target=$requesterUserId:$requesterDeviceId refused before the lock ($known) from this mls.bin -> not answered, left to the foreground"
-            // A new person is the ordinary case of a push that cannot answer: said quietly.
-            if (known.startsWith("newcomer")) Log.d(TAG, line) else Log.i(TAG, line)
+            // A new person, or a state that is someone else's now, is the ordinary case: said quietly.
+            if (BackgroundWelcomeAnswer.preLockRefusalIsOrdinary(known)) Log.d(TAG, line) else Log.i(TAG, line)
             return
         }
 

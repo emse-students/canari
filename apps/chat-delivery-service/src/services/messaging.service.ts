@@ -7075,7 +7075,10 @@ export class MessagingService {
     const notificationFrame = welcomeRequestFrame(groupId, requesterUserId, requesterDeviceId);
     const uniqueMemberUserIds = memberUserIdsOtherThan(members, senderKey);
     if (uniqueMemberUserIds.length > 0) {
-      const notifyPipeline = this.redis.pipeline();
+      // A TRANSACTION, NOT A PIPELINE: two asks of the same device racing (two tabs, a retry) would
+      // otherwise interleave as LREM, LREM, RPUSH, RPUSH and leave two copies. MULTI/EXEC runs each
+      // ask's removal and push as one unit, so "one copy per ask" holds under concurrency too.
+      const notifyPipeline = this.redis.multi();
       for (const memberUserId of uniqueMemberUserIds) {
         const notifyKey = `pending_welcome_notify:${memberUserId}`;
         // ONE COPY PER ASK: a re-ask removes the copy it queued before pushing it again, so a member

@@ -2286,8 +2286,9 @@ export interface IMlsService {
    *
    * `asANewPerson`: the ask of a device whose served tree holds no leaf of its account (slice 3 of
    * the admission fix-forward) - only a member's gesture admits it, so the server wakes no phone to
-   * answer it in the background (which would only refuse it `newcomer`), keeps one queued copy per
-   * member, and says it at its 1st, 10th, 100th repeat, as for an invitation link's ask.
+   * answer it in the background (which would only refuse it `newcomer`) and says it at its 1st, 10th,
+   * 100th repeat, as for an invitation link's ask. Every ask, of any kind, keeps ONE queued copy per
+   * member (the previous copy is removed in the same transaction).
    */
   sendWelcomeRequest(
     groupId: string,
