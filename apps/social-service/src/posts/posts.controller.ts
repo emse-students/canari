@@ -530,6 +530,36 @@ export class PostsController {
     );
   }
 
+  /**
+   * Hides a comment under a post the caller publishes (`commentHideRights`): a tombstone for readers,
+   * never a delete, and silent for its writer. Behind the `'COMMENT'` read like an edit.
+   */
+  @UseGuards(NginxAuthGuard)
+  @HttpPost(':postId/comments/:commentId/hide')
+  async hideComment(
+    @Headers('x-user-id') xUserId: string,
+    @Headers('x-global-admin') xGlobalAdmin: string | undefined,
+    @Param('postId') postId: string,
+    @Param('commentId') commentId: string
+  ) {
+    await this.service.assertVisible(postId, xUserId, 'COMMENT');
+    return this.interactions.hideComment(postId, commentId, xUserId, xGlobalAdmin === 'true');
+  }
+
+  /** Shows a hidden comment again: the post's publisher, or a moderator of the comment. */
+  @UseGuards(NginxAuthGuard)
+  @HttpPost(':postId/comments/:commentId/restore')
+  async restoreComment(
+    @Headers('x-user-id') xUserId: string,
+    @Headers('x-global-admin') xGlobalAdmin: string | undefined,
+    @Param('postId') postId: string,
+    @Param('commentId') commentId: string
+  ) {
+    // A write: never the moderation read's `allowHidden`, like every comment write.
+    await this.service.assertVisible(postId, xUserId, 'COMMENT');
+    return this.interactions.restoreComment(postId, commentId, xUserId, xGlobalAdmin === 'true');
+  }
+
   /** Deletes a comment the caller may delete (`commentRights`). */
   @UseGuards(NginxAuthGuard)
   @Delete(':postId/comments/:commentId')

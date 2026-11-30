@@ -132,7 +132,45 @@ The refusal is `409` with `{ code: 'ALREADY_REPORTED' }`. The client reads the c
 
 Five pending reports on a post set `hiddenByModeration`, which drops it from every feed until a
 moderator restores or deletes it. The threshold has never fired on production. It is unchanged, and
-it counts `content_reports` - the only store there is.
+it counts `content_reports` - the only store there is. **Comments follow the same threshold since
+2026-11-30**: [a hidden comment](#a-hidden-comment).
+
+### A hidden comment
+
+Built 2026-11-30 (decisions 5, 15 and 17 of [moderation-authority](moderation-authority.md)).
+
+A comment can be HIDDEN without being deleted, by two actors, with ONE stored marker: `hidden: { by, at }`
+in the `posts.comments` jsonb (no migration), written only by `writeComments` under the post row's lock
+(`SS/posts/comment-write.ts`), so it cannot lose or resurrect a concurrent reply.
+
+| `by` | Who | How |
+| --- | --- | --- |
+| `author` | the post's PUBLISHER (`publishesPost`: its author, or a `POST_AS_ASSO` holder for an association's post - the very predicate of `isPublisherOf`) | `POST /posts/:postId/comments/:commentId/hide` (`PostInteractionsService.hideComment`) |
+| `reports` | five pending `comment` reports (`AUTO_HIDE_THRESHOLD`, the post's own constant) | `ModerationService.fileCommentReport`: the report and the mark are ONE transaction; `hideAfterReports` (`SS/posts/comment-auto-hide.ts`) never overwrites a hide already there |
+
+- **Never a delete.** The row, its text, media, writer, likes and replies stay stored; nothing is released
+  and the replies stay shown. It is still COUNTED (`commentCount`), unlike a moderation tombstone.
+- **Who may hide** (`commentHideRights`, `SS/posts/comment-identity.ts`, served per comment as `canHide`):
+  the publisher, on a comment that is not its own - never one it wrote, nor one in the name of an
+  association it holds `POST_AS_ASSO` in (those it edits or deletes as their author). It never grants
+  `seesAccount`: an anonymous or association writer stays hidden from it. A platform admin or a BDE
+  moderator is not a publisher as such, and deletes instead.
+- **Who may restore** (`canRestore`; `POST .../restore`): the publisher, or whoever moderates the comment
+  (`moderatesComment`, the platform admin included), whoever hid it. Pending reports stay for review; a
+  later report past the threshold hides it again, as for a post.
+- **What is served.** A reader who may not restore it gets a TRACE (`hidden: true`, `hiddenBy`, no text,
+  writer, likes or rights - the moderation tombstone's shape, with the client's own wording "hidden by
+  the post's author" / "after several reports"). Whoever may restore it reads it whole, with the mark.
+  **Its writer reads it as any comment and is told nothing** (decision 15: the owner's hide is a lighter
+  act than moderation, so no moderation notice applies; an auto-hide is no one's act). The block
+  filters exempt a hidden comment like a tombstone (`commentShownDespiteBlocks`, and its SQL twin in
+  `PostsService.postSelectBody`): hiding it from a blocker would answer who wrote it.
+- **Likes and replies are not refused** on a hidden comment (unlike a tombstone): refusing them would tell
+  its writer, whom the decision keeps silent. Its likes are not served to those who read the trace.
+- **The journal** ([the entry](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md), 1.8.6) is
+  not built yet: until it lands the hide and the restore leave a `[MODERATION]` log line, and the
+  journal's helper is to be called from `setCommentHidden`.
+- **A live chat line is never auto-hidden** (decision 17): the live's chat reports are not `comment` reports.
 
 ### Retention: one policy, one place
 

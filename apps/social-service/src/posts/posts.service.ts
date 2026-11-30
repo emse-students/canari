@@ -1896,7 +1896,7 @@ export class PostsService {
         ? 'TRUE'
         : `(COALESCE(elem->>'userId', '') <> ALL($${blockedParam}::text[])
              OR elem->>'anonymous' = 'true' OR COALESCE(elem->>'associationId', '') <> ''
-             OR elem->>'removedByModeration' = 'true')`;
+             OR elem->>'removedByModeration' = 'true' OR elem->'hidden' IS NOT NULL)`;
     const visibleComment = blockedParam === null ? '' : `WHERE ${shown}`;
     const commentCount = `(SELECT COUNT(*)::integer
              FROM jsonb_array_elements(COALESCE(posts.comments, '[]'::jsonb)) AS elem

@@ -70,7 +70,7 @@ questions the first draft of this page left open, the same day.
    grants the first one.
 5. **The author of a post, or the `POST_AS_ASSO` holders for an association's post, may HIDE (never
    delete) another person's comment under it**: a tombstone like moderation's, never revealing an
-   anonymous writer. [WP](backlog.d/p2-a-post-owner-hides-a-comment-under-it.md).
+   anonymous writer. Built: [moderation-and-blocking](moderation-and-blocking.md#a-hidden-comment).
 6. **A reported community nickname goes to that community's moderators**, the platform admin as
    recourse; **a muted person cannot set nicknames**.
    [WP](backlog.d/p2-a-reported-community-nickname-reaches-the-community-moderators.md).
@@ -143,7 +143,7 @@ questions the first draft of this page left open, the same day.
 17. **Auto-hide extends to comments**, with the same threshold; live chat lines stay with the
     broadcaster and the bureau (no auto-hide). That a moderator of the comment restores an auto-hidden
     one is the lead's reading, reversible (the post's rule).
-    [WP](backlog.d/p2-auto-hide-extends-to-comments.md).
+    Built: [moderation-and-blocking](moderation-and-blocking.md#a-hidden-comment).
 18. **A live chat line is hidden by the live's moderators (the BDE, the bureau, the platform admin)
     after the live ended**, as long as a report on it is open. Decision 7's WP.
 
@@ -183,7 +183,7 @@ questions the first draft of this page left open, the same day.
 ## The grids
 
 Cell legend: **yes** / **no** / **-** (does not apply). **A cell is a GAP if and only if it carries a
-bracketed tag** (`[HIDE]`, ...): its text gives the target and `today: ...`, and the tag names
+bracketed tag** (`[NICK]`, ...): its text gives the target and `today: ...`, and the tag names
 the work package that closes it. A tag is upper-case
 letters or digits between square brackets that are not the text of a link (a link's text is followed
 by its target in parentheses, a tag never is); no other cell of a grid holds one. `in scope` means the scope of the role, as
@@ -225,21 +225,21 @@ the table above defines it.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Moderation read under a hidden post | yes (C1) | yes in scope (C1) | yes (C1) | no | no | no | no |
 | See the real writer (anonymous, association) | yes (C2) | yes in scope (C2) | yes (C2) | no, never | no | yes, their own | no |
-| Hide another's comment, silently (decisions 5, 15) | (delete covers it) | (delete covers it) | (delete covers it) | **yes** (today: no, C3) [HIDE] | - | - | no |
-| Restore a comment the place owner hid, silently (decision 15) | **yes** (today: no hide exists) [HIDE] | **yes in scope** (today: the same) [HIDE] | **yes** (today: the same) [HIDE] | **yes** (today: the same) [HIDE] | - | no | no |
+| Hide another's comment, silently (decisions 5, 15) | (delete covers it) | (delete covers it) | (delete covers it) | **yes**, never one of its own or in its association's name (C3) | - | - | no |
+| Restore a hidden comment, silently (decisions 15, 17) | **yes** (C3) | **yes in scope** (C3) | **yes** (C3) | **yes** (C3) | - | no | no |
 | Delete (a tombstone where a protected reply stays) | yes (C4) | yes in scope (C4) | yes, a person's under its post and its own anywhere, never a club's (C4) | no - hide only | yes | yes, with its thread (C5) | no |
 | Edit the text | no (C6) | no (C6) | no | no | yes | yes | no |
 | Delete from the reports queue | yes | yes in scope (C7) | yes (C7) | - | - | - | - |
-| Auto-hide | - | - | - | - | - | - | **5 pending reports hide it**; a moderator restores it, the lead's reading (today: never, C8) [AUTOHIDE] |
+| Auto-hide | - | - | - | - | - | - | **5 pending reports hide it**; a moderator restores it, the lead's reading (C8) |
 
 - (C1) `SS/posts/posts.service.ts` `listComments` asks the post's own moderation read (`moderatesPost`, decision 2); the thread is served read-only where the moderator may not participate.
 - (C2) `seesAccount` (`SS/posts/comment-identity.ts`); the post's author has no reveal right.
-- (C3) `commentRights` (`SS/posts/comment-identity.ts`) knows only the comment's author and its moderators; no column and no route hide a comment.
+- (C3) `commentHideRights` (`SS/posts/comment-identity.ts`), served per comment as `canHide` / `canRestore`; the `hidden` marker in the `posts.comments` jsonb, written by `PostInteractionsService.hideComment` / `restoreComment` ([mechanism](moderation-and-blocking.md#a-hidden-comment)). Built 2026-11-30; the journal entry of the act waits for the journal (1.8.6).
 - (C4) `commentRights.canDelete`, `bdeModeratesCommentSql`, `planCommentRemoval` (`SS/posts/comment-removal.ts`). The IM's comment in its institution's name, wherever it sits, is the second set of `bdeModeratesCommentSql` and `CommentViewer.moderatedInstitutionIds` in memory.
 - (C5) `PostInteractionsService.deleteComment` (`SS/posts/post-interactions.service.ts`).
 - (C6) 403 `COMMENT_EDIT_AUTHOR_ONLY` (`SS/spaces/bde-moderation.ts`).
 - (C7) `mayModerateComment` (`SS/associations/associations.service.ts`).
-- (C8) The auto-hide of `createReport` (`SS/moderation/moderation.service.ts`) counts posts only.
+- (C8) The auto-hide of `createReport` counts posts, and since 2026-11-30 comments too (`fileCommentReport`, the same `AUTO_HIDE_THRESHOLD`, one transaction with the report).
 
 ### Lives, their chat, cuts and replays
 
@@ -391,14 +391,12 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | Tag | Gap | Closed by | Target |
 | --- | --- | --- | --- |
 | `GRID` | nothing asserts this page | [the grid as table-driven specs](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md) | `1.8.0` |
-| `HIDE` | a post's owner cannot act on a comment under it | [the place owner hides](backlog.d/p2-a-post-owner-hides-a-comment-under-it.md) | `1.9.0` |
 | `NICK` | a reported nickname reaches a queue with no tool; a muted moderator renames | [nicknames to the community](backlog.d/p2-a-reported-community-nickname-reaches-the-community-moderators.md) | `1.9.0` |
 | `LIVE` | an association's live belongs to its broadcaster alone; a chat line cannot be hidden after the end | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.9.0` |
 | `AGENDA` | a BDE, a super-admin and the AP rewrite another body's event or form | [validate, never rewrite](backlog.d/p2-a-bde-validates-an-event-but-never-rewrites-it.md) | `1.9.0` |
 | `JOURNAL` | no moderator sees what its peers did | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.9.0` |
 | `NOTICE` | a moderated person is never told | [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.9.0` |
 | `BIO` | a bio cannot be erased by anyone but its owner | [bio erasure](backlog.d/p2-a-moderator-erases-a-bio.md) | `1.9.0` |
-| `AUTOHIDE` | a massively reported comment stays up | [auto-hide for comments](backlog.d/p2-auto-hide-extends-to-comments.md) | `1.9.0` |
 | `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |
 
 The P1 entries and the grid spec they are proven by go first, in `1.8.0` (the plan's order: P1 first);
