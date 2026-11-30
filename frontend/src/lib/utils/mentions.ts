@@ -38,9 +38,17 @@ export function formatMentionToken(userId: string): string {
   return `@[${normalizeMentionUserId(userId)}]`;
 }
 
-/** Regex for `@[id]` in post markdown (negative lookbehind, same id format). */
+/**
+ * Regex for `@[id]` in post markdown: the SAME grammar as {@link MENTION_UUID_TOKEN_RE} and the
+ * server's `MENTION_TOKEN_RE` (`push-content.ts`), so a token that is drawn is a token that notifies.
+ *
+ * NO LOOKBEHIND, ON PURPOSE. It was copied from the hashtag pattern, where a preceding word
+ * character keeps `a#b` out. `@[` + 64 hex + `]` is no e-mail and no URL, and the guard made
+ * `Super film@[id]` (a reply typed before its prefilled token) show raw hex while the server
+ * notified the person.
+ */
 export function mentionTokenInTextRegex(): RegExp {
-  return new RegExp(`(?<![[\\w@./&#(])@\\[(${MENTION_USER_ID_PATTERN})\\]`, 'gi');
+  return new RegExp(MENTION_UUID_TOKEN_RE.source, MENTION_UUID_TOKEN_RE.flags);
 }
 
 /**
