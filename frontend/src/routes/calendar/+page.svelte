@@ -329,10 +329,10 @@
   let pendingCount = $state(0);
 
   // ── Editing from the global agenda ────────────────────────────────────────
-  // Mirrors the server rule on PATCH/DELETE `/associations/:id/events/:eventId`: a global admin
-  // may touch any association's event, a BDE VALIDATE_EVENTS holder the events of the associations
-  // its spaces reach (WP6c step 2), anyone else needs PROPOSE_EVENT in the association that owns
-  // it. Without this the buttons only existed on the owning association's page, so touching an
+  // Mirrors the server rules on `/associations/:id/events/:eventId`: PATCH (rewrite) needs
+  // PROPOSE_EVENT held as a member of the association that owns it; DELETE (regulate) is also open to a
+  // global admin and to a BDE VALIDATE_EVENTS holder of the associations its spaces reach
+  // (WP6c step 2). Without this the buttons only existed on the owning association's page, so touching an
   // event meant first finding who filed it.
 
   /** Associations where the user holds PROPOSE_EVENT (empty for a global admin - they bypass it). */
@@ -345,12 +345,24 @@
     return isGlobalAdmin() || validatedAssocIds.has(associationId);
   }
 
+  /**
+   * The pencil is the organiser's own (decision 8, `moderation-authority.md`): PROPOSE_EVENT held as
+   * a member. A validator and the platform admin regulate - the bin below - and never rewrite.
+   */
   function canEditEvent(ev: AssociationCalendarFeedEvent): boolean {
+    return proposeAssocIds.has(ev.associationId);
+  }
+
+  /** The bin: the rewriting member, a validator of its space, the platform admin (recourse). */
+  function canDeleteEvent(ev: AssociationCalendarFeedEvent): boolean {
     return mayValidateFor(ev.associationId) || proposeAssocIds.has(ev.associationId);
   }
 
   const canEditDetailEvent = $derived(
     agenda.detailEvent ? canEditEvent(agenda.detailEvent) : false
+  );
+  const canDeleteDetailEvent = $derived(
+    agenda.detailEvent ? canDeleteEvent(agenda.detailEvent) : false
   );
 
   function handleDetailEdit(ev: AssociationCalendarFeedEvent) {
@@ -849,6 +861,7 @@
       open={agenda.detailModalOpen}
       event={agenda.detailEvent}
       canEdit={canEditDetailEvent}
+      canDelete={canDeleteDetailEvent}
       onClose={() => {
         agenda.detailModalOpen = false;
         agenda.detailEvent = null;

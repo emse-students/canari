@@ -167,4 +167,25 @@ describe('FormsService.list', () => {
     const { service } = makeService({ owned: [form('f01')], managed: [] });
     await expect(service.list('user1')).resolves.toHaveLength(1);
   });
+
+  // Decision 8 (owner, 2026-11-15): the pencil is the organiser's own, served per row apart from the bin.
+  it('serves canRewrite: a MEMBER with MANAGE_FORMS and a personal owner, never the super-admin tier', async () => {
+    const { service } = makeService({
+      owned: [form('personal'), form('super', { associationId: 'governed' })],
+      viaAssociation: [form('member', { associationId: 'asso1', ownerId: 'someone' })],
+      managed: [{ id: 'asso1', name: 'A1' }],
+      mayStill: ['governed'],
+    });
+    const rows = await service.list('user1');
+    expect(Object.fromEntries(rows.map((f) => [f.id, f.canRewrite]))).toEqual({
+      personal: true,
+      super: false,
+      member: true,
+    });
+  });
+
+  it('serves canRewrite false on the platform admin unscoped list', async () => {
+    const { service } = makeService({ owned: [form('f01')] });
+    expect((await service.list()).every((f) => f.canRewrite === false)).toBe(true);
+  });
 });
