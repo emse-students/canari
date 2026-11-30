@@ -20,7 +20,7 @@
     TriangleAlert,
   } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
+  import MailSenderAvatar from './MailSenderAvatar.svelte';
   import MailActionBar from './MailActionBar.svelte';
   import MailHtmlFrame from './MailHtmlFrame.svelte';
   import MailStatePanel from './MailStatePanel.svelte';
@@ -39,7 +39,6 @@
   import { isInlineImagePart } from '$lib/mail/mailHtml';
   import type { MailConversation, MailMessage, OutgoingMessage } from '$lib/mail/mailTypes';
   import type { MailUiAction } from '$lib/mail/mailView';
-  import { getInitials } from '$lib/utils/avatar';
   import { formatFileSize } from '$lib/utils/fileSize';
   import { saveBlobAs } from '$lib/utils/fileDownload';
   import { showToast } from '$lib/stores/toast.svelte';
@@ -233,9 +232,10 @@
               onclick={() => toggleExpanded(message.id)}
               data-mail-message-folded
             >
-              <AvatarPlaceholder
-                seed={sender?.address ?? message.id}
-                initials={getInitials(senderName)}
+              <MailSenderAvatar
+                address={sender?.address ?? null}
+                name={senderName}
+                seed={message.id}
                 class="h-8 w-8 shrink-0 rounded-full text-xs"
               />
               <span class="flex min-w-0 flex-1 flex-col">
@@ -249,9 +249,10 @@
           {:else}
             <article class="flex flex-col gap-3" data-mail-message>
               <div class="flex items-start gap-3">
-                <AvatarPlaceholder
-                  seed={sender?.address ?? message.id}
-                  initials={getInitials(senderName)}
+                <MailSenderAvatar
+                  address={sender?.address ?? null}
+                  name={senderName}
+                  seed={message.id}
                   class="h-10 w-10 shrink-0 rounded-full text-sm"
                 />
                 <Button

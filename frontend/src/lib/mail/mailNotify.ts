@@ -5,10 +5,12 @@ import { postAndroidMailNotice, postAndroidMailSummary } from '$lib/mobile/andro
 import { mailAppLink } from '$lib/mobile/deepLinkRoutes';
 import { m } from '$lib/paraglide/messages';
 import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
+import { avatarUrl } from '$lib/utils/avatarUrl';
 import { internalPath } from '$lib/utils/internalPath';
 import { Log } from '$lib/utils/Log';
 import { stableNotifId } from '$lib/utils/stableNotifId';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
+import { askCanariSenders, canariSenderOf } from './mailSenderFaces.svelte';
 import { itemNumber } from './mailWatchCursor';
 import type { NewMail } from './mailWatcher';
 
@@ -42,6 +44,11 @@ export interface MailNotice {
   route: string;
   /** The app link a tap opens on Android. */
   link: string;
+  /**
+   * The Canari member who sent it, when the sender's school address is one (D13), for the web
+   * banner's icon; `null` otherwise, or not yet known.
+   */
+  senderMember: string | null;
 }
 
 /** The notice of `mail`, or `null` for an item id outside this mailbox's numbering (never shown). */
@@ -57,6 +64,7 @@ export function mailNotice(mail: NewMail): MailNotice | null {
     publicTitle: m.mail_notif_public_title(),
     route: mail.conversationId ? `/mail/${encodeURIComponent(mail.conversationId)}` : '/mail',
     link: mailAppLink(mail.conversationId),
+    senderMember: canariSenderOf(mail.from?.address) ?? null,
   };
 }
 
@@ -96,6 +104,7 @@ function mailSummaryNotice(count: number): MailNotice {
     publicTitle: m.mail_notif_public_title(),
     route: '/mail',
     link: mailAppLink(null),
+    senderMember: null,
   };
 }
 
@@ -117,6 +126,14 @@ export async function forgetMailNoticeTaps(): Promise<void> {
 
 /** Posts the notifications of one read. Never throws: each failure is logged on its own. */
 export async function postMailNotices(fresh: readonly NewMail[]): Promise<void> {
+  // The WEB banner can carry the sender's face (an icon URL); Android posts natively and the
+  // Tauri plugin takes a bundled resource, not a URL - so only the web asks (D13). One request for
+  // the whole read, and a failed one leaves the banners as they always were (logged by the ask).
+  if (!isTauriRuntime() && fresh.length <= MAX_SINGLE_NOTICES) {
+    await askCanariSenders(
+      fresh.flatMap((mail) => (mail.from?.address ? [mail.from.address] : []))
+    );
+  }
   const notices = fresh.map(mailNotice).filter((n): n is MailNotice => n !== null);
   if (notices.length > MAX_SINGLE_NOTICES) {
     Log.i('MAIL-WATCH', `${notices.length} new mails - one summary notice`);
@@ -177,6 +194,7 @@ async function raise(notice: MailNotice, idKey: string, tag: string): Promise<vo
     tag,
     title: notice.title,
     body: notice.body,
+    icon: notice.senderMember ? avatarUrl(notice.senderMember) : undefined,
     open: () => openMailRoute(notice),
   });
   if (!raised) Log.i('MAIL-WATCH', `${idKey} not notified - notifications are not allowed`);

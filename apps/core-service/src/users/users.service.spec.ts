@@ -13,6 +13,7 @@ import {
   notepadDigest,
 } from './notepad';
 import { REVIEW_COHORT_BOUNDARY, ReviewCohortBoundaryException } from '../review-cohort';
+import { schoolMailDigestOf } from './school-mail-digest';
 
 /**
  * Blocking is exercised by `user-blocks.service.spec.ts`; here it only has to be present. An
@@ -449,6 +450,35 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
     );
   });
 
+  it('writes the school-mail digest with the class, and leaves it when the sign-in has none', async () => {
+    const stored = { id: 's1', displayName: 'A B', ...profile, promo: 2025, formation: 'ISMIN' };
+    const { service, update } = makeService(stored);
+    await service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+      ...profile,
+      mailClass: 'student',
+      schoolMailDigest: 'd'.repeat(64),
+    });
+    expect(update).toHaveBeenCalledWith(
+      { id: 's1' },
+      expect.objectContaining({ mailClass: 'student', schoolMailDigest: 'd'.repeat(64) })
+    );
+    // A sign-in that could not compute it (no key) says nothing about it: never cleared.
+    const keyless = makeService({ ...stored, schoolMailDigest: 'd'.repeat(64) });
+    await keyless.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+      ...profile,
+      campus: 'saint-etienne',
+    });
+    expect(keyless.update.mock.calls[0][1]).not.toHaveProperty('schoolMailDigest');
+    // An unchanged digest is no change at all.
+    const same = makeService({ ...stored, mailClass: 'student', schoolMailDigest: 'd'.repeat(64) });
+    await same.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+      ...profile,
+      mailClass: 'student',
+      schoolMailDigest: 'd'.repeat(64),
+    });
+    expect(same.update).not.toHaveBeenCalled();
+  });
+
   it('leaves the stored class alone when the sign-in carried none (scope not granted)', async () => {
     const stored = {
       id: 's1',
@@ -763,5 +793,104 @@ describe('UsersService review cohort', () => {
     const { service, where } = makeService(false);
     await service.directory({ campus: 'saint-etienne' }, 'aa01');
     expect(where.some(([sql]) => sql.includes('reviewCohort'))).toBe(false);
+  });
+});
+
+/**
+ * `mailSendersOf` - which school-mail senders are members (docs/wiki/mail-client.md, D13). The
+ * repository is played by hand: the caller's row, then the rows holding the asked digests.
+ */
+describe('UsersService.mailSendersOf', () => {
+  const savedKey = process.env.SCHOOL_MAIL_DIGEST_KEY;
+  const savedCohort = process.env.SERVICE_ACCOUNT_USER_ID;
+  beforeEach(() => {
+    process.env.SCHOOL_MAIL_DIGEST_KEY = 'k'.repeat(40);
+    delete process.env.SERVICE_ACCOUNT_USER_ID;
+  });
+  afterEach(() => {
+    if (savedKey === undefined) delete process.env.SCHOOL_MAIL_DIGEST_KEY;
+    else process.env.SCHOOL_MAIL_DIGEST_KEY = savedKey;
+    if (savedCohort === undefined) delete process.env.SERVICE_ACCOUNT_USER_ID;
+    else process.env.SERVICE_ACCOUNT_USER_ID = savedCohort;
+  });
+
+  function makeService(
+    caller: Partial<User> | null,
+    holders: Array<{ id: string; address: string }>,
+    invisible: string[] = []
+  ) {
+    const find = jest
+      .fn()
+      .mockImplementation(async () =>
+        holders.map((h) => ({ id: h.id, schoolMailDigest: schoolMailDigestOf(h.address) }))
+      );
+    const userRepository = {
+      findOne: jest.fn().mockResolvedValue(caller),
+      find,
+    } as unknown as Repository<User>;
+    const blocks = {
+      invisibleUserIdsFor: jest.fn().mockResolvedValue(invisible),
+    } as unknown as UserBlocksService;
+    return { service: new UsersService(userRepository, {} as DataSource, blocks), find };
+  }
+
+  const student = { id: 'me', mailClass: 'student' as const };
+
+  it('answers the member a school address names, keyed by the normalised address', async () => {
+    const { service, find } = makeService(student, [{ id: 'u1', address: 'jane.doe@etu.emse.fr' }]);
+    const senders = await service.mailSendersOf('me', [' Jane.Doe@ETU.emse.fr', 'x@example.org']);
+    expect(senders).toEqual({ 'jane.doe@etu.emse.fr': 'u1' });
+    // Only digests reach the database - never an address.
+    expect(JSON.stringify(find.mock.calls)).not.toContain('jane.doe');
+  });
+
+  it('refuses a caller with no mail class, and asks the database nothing more', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service, find } = makeService({ id: 'me', mailClass: null }, []);
+    await expect(service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).rejects.toThrow(
+      'only a school mailbox user'
+    );
+    expect(find).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('never looks up an address outside the school domains', async () => {
+    const { service, find } = makeService(student, []);
+    expect(await service.mailSendersOf('me', ['a@gmail.com', 'b@sub.emse.fr'])).toEqual({});
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('matches NOBODY for a digest two accounts hold, and says so', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service } = makeService(student, [
+      { id: 'u1', address: 'jane.doe@etu.emse.fr' },
+      { id: 'u2', address: 'jane.doe@etu.emse.fr' },
+    ]);
+    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toEqual({});
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('more than one account'));
+    warn.mockRestore();
+  });
+
+  it('answers a blocked or blocking member as no member at all', async () => {
+    const { service } = makeService(
+      student,
+      [
+        { id: 'u1', address: 'jane.doe@etu.emse.fr' },
+        { id: 'u2', address: 'john.roe@emse.fr' },
+      ],
+      ['u2']
+    );
+    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr', 'john.roe@emse.fr'])).toEqual(
+      { 'jane.doe@etu.emse.fr': 'u1' }
+    );
+  });
+
+  it('matches nothing on an estate with no digest key', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    delete process.env.SCHOOL_MAIL_DIGEST_KEY;
+    const { service, find } = makeService(student, []);
+    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toEqual({});
+    expect(find).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

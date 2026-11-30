@@ -58,6 +58,7 @@ D1 says how it is known.
 | D10 | A tab "Mail" in the navigation, with the inbox unread count as its badge; its sign-in is an address and a password, the address prefilled when the device knows it (owner, 2026-11-29, [the screen](mail-client-transport.md#the-sign-in-screen)). **During the rollout, an account that can NEVER have a school address (non-CAS, Alumni-created) does not see it** (lead, 2026-11-29, reversible). The client cannot yet tell "never" from "not yet known", so until [that entry](backlog.d/p2-the-mail-tab-hidden-for-an-account-that-can-never-have-a-school-address.md) ships (1.8.5), such an account is shown the sign-in, which the relay then refuses (4005) | owner; the hiding rule is the lead's |
 | D11 | **Notifications, first version**: Android keeps one persistent connection from the phone (the Thunderbird / K-9 model), behind a settings switch and after a battery measurement on the bench Mi 9T; iOS refreshes when the system allows; desktop is live while the tray app runs. **Refused** (owner, 2026-11-29, *"On ne modifie pas Partage, jamais."*, [decision 7](decisions/owner-decisions-of-2026-11-29.md)): any server-side signal - a filter rule, an alert address or any other setting written to the member's mailbox, Cloudflare Email Routing (lot 5, #4219, closed unmerged) or a service mailbox. Canari never writes to the member's Partage mailbox, and no third party sits in the mail path; the device-only path above is the only one | Canari never writes to the member's mailbox and no third party sits in the mail path (decision 7, charter principles 1 and 4); no password on a server |
 | D12 | **Two switches, both off by default.** The RELAY's is an environment variable of chat-gateway, `MAIL_RELAY_ENABLED` (read at boot; an unreadable value stops the gateway): off, `/api/mail/relay` answers 404. The TAB's is a server mode published to clients like the others, lot 3's `mail_mode`. Dev first, then production: **ON on dev since 2026-11-29** (the Android new-mail watch is recorded there for Google Play's `FOREGROUND_SERVICE_SPECIAL_USE` declaration), OFF on production; the value is COMPUTED per estate by `render-env.sh` (`compute_mail_relay_enabled`, a row of `env-manifest.tsv`), so a stable release cannot carry dev's `true` to production. **Deviation from the first design ("a server switch published to clients"), decided 2026-11-27**: the relay is a route of a gateway that has no platform-config reader, and a switch read at boot cannot be flipped half-way through a connection; the tab's switch is the published one | the usual path for a feature |
+| D13 | **A sender who is a Canari member shows their Canari face** (inbox rows, the conversation, the web banner), matched on a KEYED DIGEST of the verified school address (`users."schoolMailDigest"`, never the address), through `POST /api/users/mail-senders`; a block hides it (lead, 2026-11-30, [below](#d13---a-senders-canari-face-lead-2026-11-30)) | owner, 2026-11-30; charter 1 (no address kept) and 6 (a block is honoured) |
 
 ## D6 - the remembered password (owner, 2026-11-28)
 
@@ -125,6 +126,70 @@ reversible, written here). The review's finding is in brackets.
   register by the pull request that turns `MAIL_RELAY_ENABLED` on on dev (precondition entry); the
   school address leaves the device at sign-out, as the privacy policy says ("jusqu'à votre
   déconnexion") and [the transport page](mail-client-transport.md#eligibility) details.
+
+## D13 - a sender's Canari face (lead, 2026-11-30)
+
+**The request** (owner, 2026-11-30): *"Si le mail vient d'une personne enregistrée sur Canari (on peut
+le savoir via son mail), on peut afficher son image de profil, comme pour un message."* Built in the
+inbox rows and the conversation (`MailSenderAvatar`), and on the WEB new-mail banner; taken under the
+absence rule (the recommended option, reversible: a column, a route and a component), planned for
+`1.8.5` ([reading](backlog.d/reading-owed-mail-sender-avatar.md)).
+
+**Which address is a member's.** Only a VERIFIED one: the school address MiConnect's `school_mail`
+claim carries (CAS-created accounts, `etu.emse.fr` / `emse.fr`, D1). Never an address a member typed,
+never the Alumni one, never a name matched against a name (homonyms; and a sender can write any
+display name).
+
+**Charter 1 - Canari keeps no address.** D1 and the register say the server keeps the CLASS and never
+the address. That holds: core-service keeps a KEYED DIGEST, `users."schoolMailDigest"` (migration
+035) = HMAC-SHA-256 under `SCHOOL_MAIL_DIGEST_KEY` (one per estate) of the normalised address, written
+by exactly the sign-ins that write the class (`parseProfileClaims`; a sign-in that cannot compute it
+leaves it, a granted sign-in with no school address clears it). **Why keyed:** every school member
+holds the school directory, so an UNKEYED hash would be the address to each of them; keyed, a copy of
+the database alone tests nothing. **What it does not hide, said plainly:** whoever holds the database
+AND the key can test a guessed address - pseudonymous personal data, declared in the register (C1)
+and the privacy policy. **Refused:** resolving the address through MiConnect at each lookup (no
+storage at all) - it needs a read-all-users MiConnect key on DEV, which the lead refused on
+2026-11-11 (`MICONNECT_READER_TOKEN`, [MIGRATION](../../infrastructure/MIGRATION.md)), and dev is
+the only estate the Mail tab runs on (D12); and it would put the IdP on a shared host in the path of
+every inbox page.
+
+**The lookup, minimal.** `POST /api/users/mail-senders` `{ addresses }` -> `{ senders: { address:
+userId } }` (`UsersService.mailSendersOf`):
+
+- a POST, so addresses travel in the body and never in a URL an access log keeps;
+- authenticated, and only for a caller WITH a mail class (403 otherwise): the school mailbox's own
+  users, who already hold the school directory;
+- only school addresses are looked at, normalised lowercase (`readSchoolMail`, the claim's rule); the
+  client sends no other (`mailClassOf`): an outside sender cannot be a verified member, and asking
+  about one would tell the server who writes to the reader;
+- at most 50 per request (a refusal, never a truncation), 20 requests per minute per account
+  (`AccountThrottlerGuard`);
+- the answer names matches only; a digest two rows hold matches NOBODY (said at warn: an ambiguity is
+  never resolved by picking one);
+- **not a new oracle**: "this school address has a Canari account" is what the Canari directory, open
+  to every member (C1), already says by name, joined with the school directory every caller holds.
+  Hashing on the wire was weighed and refused: a digest of an address from a public directory is the
+  address to anyone with the directory, so it would only look private.
+
+**Charter 6 - a block hides the face.** A block either way (`invisibleUserIdsFor`) or the review
+cohort's boundary answers "no member", the same answer as a stranger's, so the reply never tells a
+blocked person they were blocked. A member with no photo, or who removed it in MiGallery, gets the
+initials through the ordinary avatar path.
+
+**The client, no clock** (`mailSenderFaces.svelte.ts`). Every row of a burst asks in ONE request; an
+answer (a member, or none) is held for the life of the page, keyed by the normalised address, and
+forgotten when the reader changes or blocks/unblocks someone on this device (every face on screen then
+asks again; an answer to a request sent before the forget is dropped). A failed request is no answer:
+the initials stay and the next row drawn asks again. The face is the shared `Avatar`, so its cache and
+absence ledger serve it (`userAvatarCache.ts`; the URL's token: [sessions](sessions.md#the-avatar-token)).
+
+**Notifications.** The WEB banner carries the face as its `icon` (one lookup per read, before the
+banners; a failed one leaves them as they were). The Tauri plugin (iOS, desktop) takes a bundled
+resource, not a URL, and Android's are posted natively, the page-less watcher included: neither shows
+a face yet, and no network call is added to the native watcher. The native half - reading the
+mirrored `avatar_<id>` files the chat notifications already use, from an address -> member map the
+page hands the watcher - is [a follow-up](backlog.d/the-mail-notification-shows-the-senders-canari-face-on-the-phones.md).
 
 ## What was measured (2026-11-27)
 

@@ -56,6 +56,14 @@ export class User {
   @Column({ type: 'varchar', length: 16, nullable: true })
   mailClass?: MailClass | null;
 
+  /**
+   * A KEYED DIGEST of that same school address (migration 035, `school-mail-digest.ts`), written by
+   * the same sign-ins: how a mail sender is matched to a member without Canari keeping the address.
+   * Never served to any client - only the match it answers (`UsersService.mailSendersOf`).
+   */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  schoolMailDigest?: string | null;
+
   @Column({ type: 'text', nullable: true })
   bio?: string | null;
 

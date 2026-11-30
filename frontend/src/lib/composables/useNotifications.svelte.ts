@@ -1051,6 +1051,8 @@ export function useNotifications() {
     tag: string;
     title: string;
     body: string;
+    /** The web banner's icon: the sender's Canari face (mail D13). Ignored by the Tauri plugin. */
+    icon?: string;
     open: () => void;
   }): Promise<boolean> {
     if (isTauriRuntime()) {
@@ -1067,7 +1069,11 @@ export function useNotifications() {
       return true;
     }
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
-    const shown = new Notification(notice.title, { body: notice.body, tag: notice.tag });
+    const shown = new Notification(notice.title, {
+      body: notice.body,
+      tag: notice.tag,
+      ...(notice.icon ? { icon: notice.icon } : {}),
+    });
     shown.onclick = () => {
       try {
         window.focus();

@@ -46,6 +46,8 @@ import { isInReviewCohort } from '../review-cohort';
 import { TAURI_WEBVIEW_ORIGINS } from '../cors-origins';
 import { avatarAccessOf, type AvatarAccess } from './avatar-access';
 import { RouteParams } from '../common/route-params';
+import { Throttle } from '@nestjs/throttler';
+import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard';
 
 /**
  * The most ids one `GET /users/batch` may carry.
@@ -61,6 +63,22 @@ import { RouteParams } from '../common/route-params';
  * chunks rather than handing Postgres a list nobody bounded.
  */
 const MAX_PROFILE_BATCH = 100;
+
+/**
+ * The most sender addresses one `POST /users/mail-senders` names: a screen of the inbox (the list
+ * pages 50 conversations at a time) in one request. A refusal above it, never a truncation.
+ */
+export const MAX_MAIL_SENDERS = 50;
+
+/** An e-mail address is at most 320 characters (RFC 5321's 64 + 1 + 255). */
+const MAX_MAIL_ADDRESS_LENGTH = 320;
+
+/**
+ * Mail-sender lookups per account per minute. An inbox opened and scrolled asks a few; the bound is
+ * on what one account can make the server digest, counted per verified account (never per address:
+ * a campus sits behind one NAT).
+ */
+export const MAIL_SENDERS_LIMIT_PER_MINUTE = 20;
 
 /** A MiConnect uuid, as a body field names one. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -310,6 +328,38 @@ export class UsersController {
     const users = await this.usersService.findManyPublic(open);
     const found = new Set(users.map((u) => u.id));
     return { users, deleted: wellFormed.filter((id) => !found.has(id)), malformed };
+  }
+
+  /**
+   * Which of these school-mail senders are Canari members: `{ senders: { address: userId } }`, an
+   * address absent when it names no member the caller may see
+   * (docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30).
+   *
+   * A POST, so that the addresses travel in the BODY and never in a URL an access log keeps
+   * (charter principle 1). Bounded like `batch` (a refusal, never a truncation) and throttled per
+   * account. The decision itself is `UsersService.mailSendersOf`.
+   */
+  @UseGuards(NginxAuthGuard, AccountThrottlerGuard)
+  @Throttle({ default: { limit: MAIL_SENDERS_LIMIT_PER_MINUTE, ttl: 60_000 } })
+  @Post('mail-senders')
+  @HttpCode(200)
+  async mailSenders(
+    @Body() body: { addresses?: unknown },
+    @Headers('x-user-id') requesterId: string
+  ): Promise<{ senders: Record<string, string> }> {
+    const addresses = body?.addresses;
+    if (
+      !Array.isArray(addresses) ||
+      addresses.some((a) => typeof a !== 'string' || a.length > MAX_MAIL_ADDRESS_LENGTH)
+    ) {
+      throw new BadRequestException('addresses must be a list of e-mail addresses');
+    }
+    if (addresses.length > MAX_MAIL_SENDERS) {
+      throw new BadRequestException(
+        `too many addresses (${addresses.length} > ${MAX_MAIL_SENDERS}) - split the request`
+      );
+    }
+    return { senders: await this.usersService.mailSendersOf(requesterId, addresses as string[]) };
   }
 
   /**

@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { readSchoolMail, type MailClass } from './mail-class';
+import { schoolMailDigestOf } from './school-mail-digest';
 
 /** The campuses MiConnect enrols a person on (D6: the person's own choice, never deduced). */
 export const CAMPUSES = ['saint-etienne', 'gardanne'] as const;
@@ -38,6 +39,13 @@ export interface MiconnectProfile {
    * clear it and the class would flip with the device the person last signed in from.
    */
   mailClass?: MailClass | null;
+  /**
+   * The KEYED DIGEST of that school address (`school-mail-digest.ts`), or `null` - none. ABSENT for
+   * the same ungranted sign-ins as {@link mailClass}, and also when this process has no
+   * `SCHOOL_MAIL_DIGEST_KEY`: a sign-in that cannot compute it says nothing about it, so a key lost
+   * for a while never clears the digests already written.
+   */
+  schoolMailDigest?: string | null;
 }
 
 /** The claims authentik emits on scope `profile` for Canari (WP1), all optional by contract. */
@@ -132,7 +140,10 @@ export function parseProfileClaims(
       `profile claim: school_mail is not an address on a listed domain (${typeof claims.school_mail}), read as not offered`
     );
   }
-  return { ...profile, mailClass: schoolMail?.mailClass ?? null };
+  const withClass = { ...profile, mailClass: schoolMail?.mailClass ?? null };
+  if (!schoolMail) return { ...withClass, schoolMailDigest: null };
+  const schoolMailDigest = schoolMailDigestOf(schoolMail.address);
+  return schoolMailDigest === null ? withClass : { ...withClass, schoolMailDigest };
 }
 
 /**

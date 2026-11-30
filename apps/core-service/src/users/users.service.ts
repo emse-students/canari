@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -11,6 +12,8 @@ import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { User } from './entities/user.entity';
+import { readSchoolMail } from './mail-class';
+import { schoolMailDigestOf } from './school-mail-digest';
 import {
   CreateUserDto,
   UpdateUserDto,
@@ -348,6 +351,9 @@ export class UsersService implements OnModuleInit {
       (u.alumniLinked ?? null) === profile.alumniLinked &&
       // An ungranted sign-in carries no class and so cannot change it (`MiconnectProfile.mailClass`).
       (profile.mailClass === undefined || (u.mailClass ?? null) === profile.mailClass) &&
+      // Absent for the same sign-ins, and when this process has no digest key (`schoolMailDigest`).
+      (profile.schoolMailDigest === undefined ||
+        (u.schoolMailDigest ?? null) === profile.schoolMailDigest) &&
       (u.promo ?? null) === promo &&
       (u.formation ?? null) === formation;
     const user = await this.userRepository.findOne({ where: { id } });
@@ -372,9 +378,10 @@ export class UsersService implements OnModuleInit {
             `[OIDC_PROFILE_SHRANK] ${id.slice(0, 8)} lost ${[lostCampus && 'its campus', lostCursus && 'its whole cursus'].filter(Boolean).join(' and ')} at sign-in: the profile it signed in with opens no space`
           );
         }
-        const { mailClass, ...claimed } = profile;
+        const { mailClass, schoolMailDigest, ...claimed } = profile;
         Object.assign(changes, claimed, { promo, formation });
         if (mailClass !== undefined) changes.mailClass = mailClass;
+        if (schoolMailDigest !== undefined) changes.schoolMailDigest = schoolMailDigest;
       }
       if (Object.keys(changes).length > 0) {
         // The mail class alone joins the returned row only once it is WRITTEN: the callback hands
@@ -433,6 +440,87 @@ export class UsersService implements OnModuleInit {
       `[REVIEW_COHORT] profile refused: requester=${requesterId.slice(0, 8)} target=${targetId.slice(0, 8)}`
     );
     throw new ReviewCohortBoundaryException();
+  }
+
+  /**
+   * WHICH OF THESE MAIL SENDERS ARE CANARI MEMBERS, for the Mail tab's faces
+   * (docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30): `{ address -> user id }`
+   * for each address that names exactly one member, and nothing for the others.
+   *
+   * - ONLY A CALLER WITH A MAIL CLASS ASKS: the school mailbox's own users, who already hold the
+   *   school directory (address and name of every school member). Anyone else is refused 403.
+   * - ONLY SCHOOL ADDRESSES ARE LOOKED AT (`readSchoolMail`, the same rule as the claim): any other
+   *   is answered as "no member", unread, uncounted beyond the log line.
+   * - MATCHED BY THE KEYED DIGEST (`school-mail-digest.ts`), never by an address: none is stored.
+   * - A DIGEST TWO ROWS HOLD MATCHES NOBODY (migration 035 is not unique, by decision), said at warn.
+   * - A BLOCK EITHER WAY, OR THE REVIEW COHORT'S BOUNDARY, ANSWERS "NO MEMBER": the same answer as a
+   *   stranger, so the reply never tells a blocked person they were blocked.
+   *
+   * What this tells the caller that they did not know: that a school member they can already see in
+   * the school directory has a Canari account - which the Canari directory, open to every member
+   * (register C1), already says by name.
+   */
+  async mailSendersOf(requesterId: string, addresses: string[]): Promise<Record<string, string>> {
+    const caller = await this.userRepository.findOne({
+      where: { id: requesterId },
+      select: { id: true, mailClass: true },
+    });
+    if (!caller?.mailClass) {
+      // The Mail tab is shown only to an account with a class, so a request without one is a client
+      // that should not have asked (or a class cleared since the tab opened).
+      this.logger.warn(
+        `[MAIL_SENDER] ${requesterId.slice(0, 8)} asked with no mail class - refused`
+      );
+      throw new ForbiddenException('only a school mailbox user may ask who a sender is');
+    }
+    const addressOf = new Map<string, string>();
+    for (const raw of addresses) {
+      const school = readSchoolMail(raw);
+      if (!school) continue;
+      const digest = schoolMailDigestOf(school.address);
+      // No key on this estate: said once by the digest; nothing can match.
+      if (digest === null) return {};
+      addressOf.set(digest, school.address);
+    }
+    if (addressOf.size === 0) {
+      this.logger.debug(
+        `[MAIL_SENDER] ${requesterId.slice(0, 8)}: 0 of ${addresses.length} sender(s) are school addresses`
+      );
+      return {};
+    }
+    const rows = await this.userRepository.find({
+      where: { schoolMailDigest: In([...addressOf.keys()]) },
+      select: { id: true, schoolMailDigest: true },
+    });
+    const holders = new Map<string, string[]>();
+    for (const row of rows) {
+      if (!row.schoolMailDigest) continue;
+      holders.set(row.schoolMailDigest, [...(holders.get(row.schoolMailDigest) ?? []), row.id]);
+    }
+    const ambiguous = [...holders.values()].filter((ids) => ids.length > 1).length;
+    if (ambiguous > 0) {
+      this.logger.warn(
+        `[MAIL_SENDER] ${ambiguous} school address(es) are held by more than one account - matched to nobody`
+      );
+    }
+    const hidden = new Set(await this.blocksService.invisibleUserIdsFor(requesterId));
+    const candidates = [...holders.entries()].filter(
+      ([, ids]) => ids.length === 1 && !hidden.has(ids[0])
+    );
+    const open = new Set(
+      await this.profilesOpenTo(
+        requesterId,
+        candidates.map(([, ids]) => ids[0])
+      )
+    );
+    const senders: Record<string, string> = {};
+    for (const [digest, [id]] of candidates) {
+      if (open.has(id)) senders[addressOf.get(digest)!] = id;
+    }
+    this.logger.debug(
+      `[MAIL_SENDER] ${requesterId.slice(0, 8)}: ${addressOf.size} school sender(s) asked, ${Object.keys(senders).length} matched`
+    );
+    return senders;
   }
 
   /**

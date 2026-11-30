@@ -114,6 +114,7 @@ LIVE_REPLAY_TOTAL_MAX_GB	silent	silent	secret:LIVE_REPLAY_TOTAL_MAX_GB	the defau
 CAMPUS_TREND_THRESHOLD	silent	silent	secret:CAMPUS_TREND_THRESHOLD	the production threshold (10 distinct accounts) applies, which is the intended value; a value that is not a positive integer stops social-service at boot
 LIVE_KEY_ENCRYPTION_SECRET	required	required	secret:LIVE_KEY_ENCRYPTION_SECRET	no live key can be sealed or opened at rest, so every live start answers 503 and no viewer is served a key
 AVATAR_TOKEN_SECRET	required	required	secret:AVATAR_TOKEN_SECRET	no avatar token is minted, so every avatar request is unsigned (accepted and logged access=unsigned in phase 1, refused once phase 2 ships)
+SCHOOL_MAIL_DIGEST_KEY	warn	warn	secret:SCHOOL_MAIL_DIGEST_KEY	no school-mail sender is matched to a Canari member, so the Mail tab draws initials for every sender, and no sign-in writes the digest a later key would need (docs/wiki/mail-client.md, D13)
 DEPLOY_BUILD	skip	computed	computed	the /api/version build field is null, so two dev deployments of one release are indistinguishable
 FRONTEND_HOST_PORT	computed	computed	computed	the host port this estate's nginx publishes - 8080 prod, 3080 dev; both estates share one machine so they may never agree
 GARAGE_API_HOST_PORT	computed	computed	computed	garage's S3 API on 127.0.0.1 - 19010 prod, 19100 dev

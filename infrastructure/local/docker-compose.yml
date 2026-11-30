@@ -361,6 +361,8 @@ services:
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-dev-internal-shared-secret-change-me}
       # Signs the viewer-bound avatar token (docs/wiki/sessions.md, "The avatar token"); 32+ chars.
       AVATAR_TOKEN_SECRET: ${AVATAR_TOKEN_SECRET:-dev-avatar-token-secret-change-me-0123456789}
+      # Keys the digest of a school address (docs/wiki/mail-client.md, D13); 32+ chars.
+      SCHOOL_MAIL_DIGEST_KEY: ${SCHOOL_MAIL_DIGEST_KEY:-dev-school-mail-digest-key-change-me-0123456789}
       # The sign-in handoff (docs/wiki/sessions.md). Unset locally: no site trusts a local issuer.
       HANDOFF_SIGNING_KEY: ${HANDOFF_SIGNING_KEY:-}
       MICONNECT_READER_TOKEN: ${MICONNECT_READER_TOKEN:-}

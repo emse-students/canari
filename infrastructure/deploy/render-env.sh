@@ -225,6 +225,9 @@ min_length() {
   # Signs the viewer-bound avatar token (core-service, avatar-token.ts); shorter, core-service mints
   # none and every avatar URL goes unsigned.
   AVATAR_TOKEN_SECRET) printf '32' ;;
+  # Keys the digest of a member's school address (core-service, school-mail-digest.ts); shorter,
+  # core-service digests nothing and no mail sender is shown with a Canari face.
+  SCHOOL_MAIL_DIGEST_KEY) printf '32' ;;
   esac
 }
 
