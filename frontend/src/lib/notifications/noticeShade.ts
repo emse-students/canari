@@ -20,10 +20,10 @@ import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion'
 import { appRouteForDeepLink, proposalQueueAssociationId } from '$lib/mobile/deepLinkRoutes';
 
 /** The tag prefix of an Android notice banner; `NoticeBannerTag.PREFIX` (Kotlin) is the same string. */
-export const NOTICE_BANNER_TAG_PREFIX = 'notice:';
+const NOTICE_BANNER_TAG_PREFIX = 'notice:';
 
 /** One banner standing in the shade: where its tap leads, and what removes it on Android. */
-export type NoticeBanner = {
+type NoticeBanner = {
   deepLink: string;
   /** Android only: the (id, tag) the plugin removes by. */
   handle: { id: number; tag: string } | null;
@@ -55,7 +55,7 @@ export function routeKeyOf(route: string): string {
 }
 
 /** The notice banners standing in the shade; `[]` where there is no native shade or the read failed (said at WARN). */
-export async function listNoticeBanners(): Promise<NoticeBanner[]> {
+async function listNoticeBanners(): Promise<NoticeBanner[]> {
   try {
     if (isAndroidTauriRuntime()) {
       const { active } = await import('@tauri-apps/plugin-notification');
@@ -83,7 +83,7 @@ export async function listNoticeBanners(): Promise<NoticeBanner[]> {
 }
 
 /** Takes the given banners down; a failure is said at WARN and leaves them (the reader can swipe them). */
-export async function withdrawNoticeBanners(banners: readonly NoticeBanner[]): Promise<void> {
+async function withdrawNoticeBanners(banners: readonly NoticeBanner[]): Promise<void> {
   if (banners.length === 0) return;
   try {
     if (isAndroidTauriRuntime()) {
