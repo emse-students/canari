@@ -1,8 +1,0 @@
-## P2 - the audience audit of 2026-11-14: the campus and formation admin (G5) is the one thing left
-
-target: 1.8.4
-
-A read-only audit of every surface that serves content against the one statement of who sees what (`apps/social-service/src/spaces/reader-spaces.ts`, [profiles-and-access](../profiles-and-access.md), [reform](../spaces-and-audiences-reform.md)). The sound surfaces and the owner's closed answers are in [the record](../decisions/audience-audit-2026-11-14.md). Closed 2026-11-30: **D32** was already built on 2026-11-14 (the entry still described the pre-build state), **the profile correction now drops its reader's feed pages**, and **the nickname report** is [its own entry](p2-a-reported-community-nickname-reaches-the-community-moderators.md). What remains:
-
-- **The campus and formation admin (G5, WP-D1b) is not built, and it needs the owner's yes: it is a schema change.** Adding a formation or a campus means changing together `SPACE_FORMATIONS` / `SPACE_CAMPUSES`, the CHECK constraints of migrations 071 and 078, `FORMATIONS` / `CAMPUSES` in core-service and the frontend, the enrolment blueprint, the audience grid and the agenda filter. The admin turns those lists into rows (a table the CHECKs and the clients read), and what a formation spanning two campuses means for its spaces is a design question the reform page ([WP-D1b](../spaces-and-audiences-reform.md)) says MUST be settled before it is built. The owner called it *"peu utile mais on sait jamais"* (G5): a held migration, the owner's call.
-- Staff accounts have no space of their own by campus; that is decided (a nominative read grant is the door), not open.
