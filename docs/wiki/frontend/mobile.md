@@ -1130,9 +1130,27 @@ Notification Center over an open app was lost. The fix:
   refused, and the running page sends the reply. Released, the page has handed the state over at its
   leave (the leaving deliveries, the outbox hand-off that parks every later MLS operation until the
   return, the checkpoint, then `pause_mls_foreground`), so the NATIVE drain is the sender:
-  `CanariSendQuickReplyNatively`, from `mls.bin`, which that leave made current. An undelivered
-  native reply stays a native line of the mirror (kept by the page's write, adopted at its return),
-  and now says so: the pending-sync notice and the outbox retry (`CanariMaybeNotifyPendingSync`).
+  `CanariSendQuickReplyNatively`, from `mls.bin`, which that leave made current - when its
+  checkpoint succeeded: a FAILED checkpoint still releases (`runLeave`'s `finally`), over a live
+  manager ahead of the file, and a native send then re-issues a generation it spent. Rare (a failed
+  seal or write at the leave), not closed here: [entry](../backlog.d/p2-a-failed-leave-checkpoint-releases-the-guard-over-a-live-manager-ahead.md).
+  "Delivered" is decided on THE REPLY'S OWN ID (`receivedAts[messageId]`, every entry the drain sent,
+  a receive time of 0 included), never on "nothing remaining": with the guard released the mirror
+  also holds the page's handed-off lines, so a reply delivered beside one left queued wrote no row,
+  kept its banner and invited a second send (review of #4304, M1). An undelivered native reply stays
+  a native line of the mirror (kept by the page's write, adopted at its return), and says so: the
+  pending-sync notice and the outbox retry (`CanariMaybeNotifyPendingSync`); a delivered one beside
+  entries still queued schedules their retry with no notice. The drain itself asks the guard before
+  its encrypt, so the refusal it would meet in front is said as expected (`the foreground guard
+  holds - the page sends its own queue`), never as `encryptQueuedMessages: ok=false`.
+  **The guard is partly a DEADLINE.** It is the in-flight critical section OR a deadline the page's
+  10 s heartbeat refreshes (`FOREGROUND_GRACE_MS`, 30 s). A leave releases it at once
+  (`pause_mls_foreground`); a leave that never ran it - its hold failed, or the page was frozen
+  first - leaves it to lapse 30 s after the last heartbeat, and a reply in that span is routed to the
+  page ([the failed hold](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md)). **A reply that
+  arrives DURING the leave, after the hand-off and before the release**, sees the guard held and goes
+  to the page, whose MLS operations are parked by then: its send waits for the return, the page
+  answers `pending`, and the line leaves with the next native drain once the release has run.
   **Why the fact changed.** The route was "a manager is loaded" (`canari_ios_page_holds_mls`,
   `live_manager_in_process`), which stays true for an app in the background. Read on the iPhone 12
   (`1.6.12-alpha.2`, [entry](../backlog.d/p2-ios-quick-reply-from-a-suspended-app-waits-for-the-next-open.md)):
@@ -1144,9 +1162,12 @@ Notification Center over an open app was lost. The fix:
   encrypting through the page's live manager from the native shell (a second sender of a state the
   page's protocol has already handed to `mls.bin`), and keeping WebKit's content process awake (no
   public API; an evaluated promise holds it only by an implementation detail).
-  **One case still goes to the page with the guard released:** a reply whose account has no push
-  context here (`push_context.json` absent or another account's) while the page holds a manager -
-  the native drain cannot send it, and the page, which needs no context (L2), sends it at its return.
+  **One case still goes to the page with the guard released:** NO push context at all
+  (`push_context.json` absent, a session whose device key never reached it) while the page holds a
+  manager - the native drain cannot send it, and the page, which needs no context (L2), sends it at
+  its return (its take drops another account's line, said as lost). A context of ANOTHER account is
+  not that case: another account is signed in, and the reply is refused and said "not sent" (review
+  of #4304, S1).
   **Left, and named:** a reply routed to the page while the guard held whose app then leaves before
   the page settled it - the hand-off parks the send, the page answers `pending`, and the page's own
   mirror line leaves with the next native drain.

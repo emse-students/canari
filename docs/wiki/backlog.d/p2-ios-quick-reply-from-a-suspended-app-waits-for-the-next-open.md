@@ -27,9 +27,11 @@ return, the checkpoint, `pause_mls_foreground`), so after it the page is not the
 WebView runs or not. `CanariHandleQuickReplyAction` now asks `canari_ios_foreground_guard_holds`
 (Rust `foreground_is_active`, THE fact the native encrypt is refused on, read by Android's
 `QuickReplyRoute` too): held, the running page sends the reply as before; released, the native drain
-sends it from `mls.bin` (`CanariSendQuickReplyNatively`). An undelivered native reply now shows the
-pending-sync notice and schedules the outbox retry. A warm page still takes a reply the native side
-has no push context for. The mechanism, the refused alternatives and what is left:
+sends it from `mls.bin` (`CanariSendQuickReplyNatively`), and "delivered" is decided on the reply's
+own id, never on the whole queue. An undelivered native reply now shows the pending-sync notice and
+schedules the outbox retry. A warm page still takes a reply when there is NO push context at all.
+Not closed here: a leave whose checkpoint failed still releases the guard
+([entry](p2-a-failed-leave-checkpoint-releases-the-guard-over-a-live-manager-ahead.md)). The mechanism, the refused alternatives and what is left:
 [mobile](../frontend/mobile.md#one-notification-delegate-and-a-tap-that-waits-for-the-page-2026-11-01).
 
 **Reading owed (iPhone 12, the first alpha carrying it; the Mi is not involved).**
@@ -40,8 +42,12 @@ has no push context for. The mechanism, the refused alternatives and what is lef
 3. Within a few seconds the line appears on `delta`'s web seat, WITHOUT the iPhone app being opened.
 4. The syslog (`python -m pymobiledevice3 syslog live`, filter `CanariPush`) carries
    `handleQuickReplyAction: route NATIVE (foreground guard released)`, then
-   `drainOutboxBackground: 1 sent, 0 remaining`; NOT `the page holds the MLS state - reply ... handed
-   to it`, NOT `iOS ended the background time`, and no pending-sync notice.
+   `drainOutboxBackground: N sent, M remaining` with N at least 1 - M may be above 0 when the page
+   left lines of its own queued, and then `reply delivered, M other entr(ies) still queued` follows;
+   NOT `reply id=... NOT delivered by this drain`, NOT `the page holds the MLS state - reply ...
+   handed to it`, NOT `iOS ended the background time`, and no pending-sync notice. A `route NATIVE`
+   reply that IS undelivered (no network) shows the pending-sync notice and `BGTask outboxRetry
+   scheduled` instead: that is the expected answer, not a FAIL of the route.
 5. Open the app: the reply is in the conversation once, as sent, and the banner is gone.
 6. The counter-case, app in front: with the conversation list open, pull Notification Center down
    over the app and reply to a fresh DM from `delta` the same way. The syslog says `route PAGE

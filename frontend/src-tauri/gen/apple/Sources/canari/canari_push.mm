@@ -2391,6 +2391,16 @@ static int CanariDrainOutboxBackgroundLocked(
   if (entries.count == 0) {
     return 0;
   }
+  // THE FACT THE WRITE WOULD BE REFUSED ON, ASKED FIRST (never learn by failing): while the
+  // foreground guard holds, the page sends its own queue and the background `mls.bin` write is
+  // refused, so an encrypt here only burned a load and logged `ok=false (foreground active ...)` as
+  // if something had failed (review of #4304). Expected, and said as such.
+  if (canari_ios_foreground_guard_holds()) {
+    NSLog(@"[CanariPush] drainOutboxBackground: the foreground guard holds - the page sends its own "
+          @"queue, %lu entr(ies) left to it",
+          (unsigned long)entries.count);
+    return (int)entries.count;
+  }
   NSString *secret = CanariRetrievePushSecret();
   if (secret == nil) {
     NSLog(@"[CanariPush] drainOutboxBackground: pushSecret absent (%lu remaining)",
@@ -2428,8 +2438,9 @@ static int CanariDrainOutboxBackgroundLocked(
     }
     long long receivedAt = CanariSendQueuedMessagePush(ctx, secret, entry.groupId, ciphertext,
                                                        entry.entryId, entry.silent, entry.durable);
-    if (receivedAt > 0) {
-      // Handed to a caller that writes a row of its own (the quick reply's cache entry).
+    if (receivedAt >= 0) {
+      // EVERY entry this drain delivered, with the server's receive time (0 when it answered none):
+      // a caller that queued one decides on ITS id, never on the whole queue (the quick reply).
       receivedAtOut[entry.entryId] = @(receivedAt);
     }
     if (receivedAt >= 0) {
@@ -2684,10 +2695,15 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
 
   NSMutableDictionary<NSString *, NSNumber *> *receivedAts = [NSMutableDictionary dictionary];
   int remaining = CanariDrainOutboxBackground(ctx, receivedAts);
-  if (remaining == 0) {
+  // DELIVERED IS SAID OF THIS REPLY, NEVER OF THE QUEUE. With the guard released the mirror also
+  // holds the page's handed-off lines, so "nothing remaining" said nothing about this reply: a reply
+  // delivered beside an entry left queued wrote no row, kept its banner and invited a second send
+  // (review of #4304, M1). Android decides on the reply's own id too (`handleReply`).
+  BOOL delivered = receivedAts[messageId] != nil;
+  if (delivered) {
     // Delivered: record it locally BEFORE clearing the notification, so the one visible trace of
     // the reply is never dropped before the durable one exists - with the server's receive time,
-    // so the row is placed where the server put it (0 when this drain did not deliver it itself).
+    // so the row is placed where the server put it (0 when the server answered none).
     CanariWriteSentMessageToCache(groupId, ctx.userId, messageId, text, sentAt,
                                   receivedAts[messageId].longLongValue);
     CanariCancelConversationNotification(groupId, nil);
@@ -2695,15 +2711,25 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
     // branch: a reply still sitting in the outbox has not been seen by anyone, and announcing a
     // read state for it would state something no peer can yet corroborate.
     CanariSendReadWatermark(groupId, notifiedAt);
+    if (remaining > 0) {
+      // This reply left; other entries did not (the page's handed-off lines, an earlier native
+      // one). Their retry is scheduled, with no notice about THIS reply.
+      NSLog(@"[CanariPush] handleQuickReplyAction: reply delivered, %d other entr(ies) still queued",
+            remaining);
+      CanariScheduleOutboxRetryTask();
+    }
   } else {
     // Not delivered: NO cache entry, or the app would show as sent a message that never left.
     // The entry stays a NATIVE line of the mirror - the page's write keeps it (`merge_outbox_mirror`)
     // and adopts it when it returns to the front. The member is told it waits, and the outbox retry
     // is scheduled (`CanariMaybeNotifyPendingSync`), as for a reply the page left pending. The
     // notification stays up.
-    NSLog(@"[CanariPush] handleQuickReplyAction: reply still queued (remaining=%d) - notification "
-          @"left as-is, the entry stays in the outbox mirror",
-          remaining);
+    NSLog(@"[CanariPush] handleQuickReplyAction: reply id=%@ NOT delivered by this drain "
+          @"(remaining=%d) - notification left as-is, the entry stays in the outbox mirror",
+          [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)], remaining);
+    // `remaining` counts this reply while it is queued. At 0 it is no longer queued - another holder
+    // of the mirror lock sent it first - and no notice is owed (`CanariMaybeNotifyPendingSync` is a
+    // no-op at 0).
     CanariMaybeNotifyPendingSync(remaining);
   }
   return YES;
@@ -3044,18 +3070,20 @@ static BOOL CanariAppendQuickReplyLine(NSString *sealed) {
 }
 
 /**
- * Hands a quick reply to the PAGE, which holds the MLS state and sends it through its own composer
- * path (`$lib/mobile/quickReplyDrain`), and holds `completion` until the page settles it.
+ * Hands a quick reply to the PAGE, which sends it through its own composer path
+ * (`$lib/mobile/quickReplyDrain`), and holds `completion` until the page settles it. Called in two
+ * cases only (`CanariHandleQuickReplyAction`): the foreground guard holds (the page is running, or
+ * its leave is in flight), or the guard is released and there is NO push context at all while the
+ * page holds a manager - the native drain cannot send then, and the page sends at its return.
  * APPENDED, never rewritten: two replies before a take are two lines, and a line the page could not
  * send is appended back by the page. Then the page is told (`canari:quick-reply`), on the main queue.
  * The line names `recipientId`, the notification's own account - so no `push_context.json` is needed
- * here, and a session whose context was never written still gets its reply sent (review of #2843, L2).
+ * here (review of #2843, L2); a take by another account drops it, said as lost.
  *
- * WHY: while the foreground guard holds, the native encrypt is refused, and the entry this file used
- * to leave in `outbox_pending.ndjson` was erased by the page's next `store_outbox_mirror` - a reply
- * typed in Notification Center over an open app was lost (review of #2843, F7). No second path when
- * this fails: the native encrypt would be refused for the same guard, so a failure is LOST and the
- * user is told it is not sent - in front too.
+ * WHY THE PAGE AND NOT THE NATIVE SIDE: while the guard holds, the native `mls.bin` write is
+ * refused (the page holds state newer than the file). No second path when this fails: the native
+ * encrypt would be refused for the same guard, so a failure is LOST and the user is told it is not
+ * sent - in front too.
  */
 static void CanariHandQuickReplyToPage(NSString *recipientId, NSString *groupId, NSString *text,
                                        long long notifiedAt, void (^completion)(void)) {
@@ -3109,12 +3137,15 @@ static void CanariHandleQuickReplyAction(NSString *recipientId, NSString *groupI
     return;
   }
   CanariPushContext *ctx = CanariLoadPushContext();
-  if ((ctx == nil || ![ctx.userId isEqualToString:recipientId]) && canari_ios_page_holds_mls()) {
-    // No context for the reply's account, so the native drain cannot send it; the page holds a
-    // manager and needs none (L2): it sends the reply once it runs again, and the hold's end says
-    // the reply is still pending meanwhile. Decided on two facts before anything is attempted.
-    NSLog(@"[CanariPush] handleQuickReplyAction: no push context for the reply's account - handed to "
-          @"the page, which sends it once it runs again");
+  if (ctx == nil && canari_ios_page_holds_mls()) {
+    // NO push context at all - a session whose device key never reached it (L2) - so the native
+    // drain cannot send; the page holds a manager and needs none: it sends the reply once it runs
+    // again (its take drops a line of another account than its own, said as lost), and the hold's
+    // end says the reply is still pending meanwhile. Only when the context is ABSENT: a context of
+    // ANOTHER account means another account is signed in, and the reply is refused below, said
+    // (review of #4304, S1). Decided on two facts before anything is attempted.
+    NSLog(@"[CanariPush] handleQuickReplyAction: no push context here - handed to the page, which "
+          @"sends it once it runs again");
     CanariHandQuickReplyToPage(recipientId, groupId, text, notifiedAt, completion);
     return;
   }
