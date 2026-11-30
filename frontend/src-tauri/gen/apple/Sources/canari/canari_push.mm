@@ -2223,6 +2223,38 @@ static void CanariAppendOutboxSent(NSArray<NSString *> *ids) {
 }
 
 /**
+ * The server's receive time `outbox_sent.ndjson` records for `entryId` (0 when the drain that sent
+ * it was answered none), or -1 when no drain recorded it as sent. Read UNDER THE MIRROR LOCK, the one
+ * every drain holds while it appends there (`CanariAppendOutboxSent`), so a drain in flight has
+ * either finished its record or not begun it.
+ *
+ * WHY: a quick reply is appended to the journal OUTSIDE that lock, so a drain triggered by a push or
+ * the outbox retry can take the lock first and send the reply. The reply's own drain then finds it
+ * gone, and deciding "delivered" on its own drain alone dropped the reply's row from this device's
+ * history, kept its banner and sent no read mark (review of #4304). The durable record of every
+ * drain is what says it left, whichever drain sent it.
+ */
+static long long CanariOutboxSentReceivedAt(NSString *entryId) {
+  __block long long found = -1;
+  NSString *dir = CanariTauriDataDir();
+  if (dir == nil || entryId.length == 0) {
+    return -1;
+  }
+  NSString *path = [dir stringByAppendingPathComponent:kOutboxSentFileName];
+  CanariWithOutboxMirrorLock(^{
+    NSString *content = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    for (NSString *line in [content componentsSeparatedByString:@"\n"]) {
+      NSArray<NSString *> *fields = [line componentsSeparatedByString:@"\t"];
+      if (fields.count == 0 || ![fields[0] isEqualToString:entryId]) {
+        continue;
+      }
+      found = fields.count > 1 ? MAX(0LL, [fields[1] longLongValue]) : 0;
+    }
+  });
+  return found;
+}
+
+/**
  * Encrypts every pending message in ONE FFI call under g_mlsStateLock (the Rust side loads mls.bin
  * once, advances the ratchet per entry, and rewrites mls.bin once - before returning any ciphertext,
  * so a frame is never handed out while its ratchet advance is not durable).
@@ -2654,11 +2686,16 @@ static void CanariMaybeNotifyPendingSync(int remaining);
 
 /**
  * Notification quick action (WP-XP-1): builds a plaintext text `AppMessage` proto for the typed
- * reply (via the Rust FFI, no TS runtime involved), queues it into the same `outbox_pending.ndjson`
- * mirror the composer writes to, and drains it immediately. The notification is cleared only once
- * actually delivered (drain returns 0 remaining) - a queued-but-undelivered reply must keep the
- * notification so the user can retry from the app. Android twin: handleReply in
- * CanariNotificationActionReceiver.kt.
+ * reply (via the Rust FFI, no TS runtime involved), appends it to the outbox journal (folded into
+ * `outbox_pending.ndjson` by the next holder of the mirror lock), and drains it at once.
+ *
+ * DELIVERED IS SAID OF THIS REPLY'S ID, never of the queue: sent by this drain (`receivedAts`) or by
+ * another one that took the mirror lock first (`outbox_sent.ndjson`, `CanariOutboxSentReceivedAt`).
+ * Only then are its row written (`CanariWriteSentMessageToCache`), its notification cleared and the
+ * read mark sent. Undelivered, the reply stays a NATIVE line of the mirror: the page's write keeps it
+ * and adopts it into its queue when it returns to the front, where it shows with its state; the
+ * member is told it waits and the outbox retry is scheduled (`CanariMaybeNotifyPendingSync`), and the
+ * notification stays up. Android twin: handleReply in CanariNotificationActionReceiver.kt.
  *
  * `ctx` is the push context of the account the notification was addressed to - the caller checked
  * it (`CanariHandleQuickReplyAction`). NO when the reply could not even be queued, which the caller
@@ -2699,13 +2736,22 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
   // holds the page's handed-off lines, so "nothing remaining" said nothing about this reply: a reply
   // delivered beside an entry left queued wrote no row, kept its banner and invited a second send
   // (review of #4304, M1). Android decides on the reply's own id too (`handleReply`).
-  BOOL delivered = receivedAts[messageId] != nil;
+  // AND SAID OF IT WHICHEVER DRAIN SENT IT: the journal append above is outside the mirror lock, so
+  // another drain (a push's, the outbox retry) may have taken the lock first and sent this reply -
+  // its durable record in `outbox_sent.ndjson` says so (`CanariOutboxSentReceivedAt`).
+  long long receivedAt = receivedAts[messageId] != nil ? receivedAts[messageId].longLongValue
+                                                       : CanariOutboxSentReceivedAt(messageId);
+  BOOL delivered = receivedAt >= 0;
   if (delivered) {
+    if (receivedAts[messageId] == nil) {
+      NSLog(@"[CanariPush] handleQuickReplyAction: reply id=%@ was sent by another drain - its row, "
+            @"banner and read mark are this one's to write",
+            [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
+    }
     // Delivered: record it locally BEFORE clearing the notification, so the one visible trace of
     // the reply is never dropped before the durable one exists - with the server's receive time,
     // so the row is placed where the server put it (0 when the server answered none).
-    CanariWriteSentMessageToCache(groupId, ctx.userId, messageId, text, sentAt,
-                                  receivedAts[messageId].longLongValue);
+    CanariWriteSentMessageToCache(groupId, ctx.userId, messageId, text, sentAt, receivedAt);
     CanariCancelConversationNotification(groupId, nil);
     // ANSWERING A CONVERSATION IS READING IT (product decision, 2026-08-31). Only on the delivered
     // branch: a reply still sitting in the outbox has not been seen by anyone, and announcing a
@@ -2727,9 +2773,8 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
     NSLog(@"[CanariPush] handleQuickReplyAction: reply id=%@ NOT delivered by this drain "
           @"(remaining=%d) - notification left as-is, the entry stays in the outbox mirror",
           [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)], remaining);
-    // `remaining` counts this reply while it is queued. At 0 it is no longer queued - another holder
-    // of the mirror lock sent it first - and no notice is owed (`CanariMaybeNotifyPendingSync` is a
-    // no-op at 0).
+    // `remaining` counts this reply while it is queued (a send by another drain is the branch
+    // above, read from the durable record).
     CanariMaybeNotifyPendingSync(remaining);
   }
   return YES;

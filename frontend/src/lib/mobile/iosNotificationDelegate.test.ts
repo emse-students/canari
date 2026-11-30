@@ -299,15 +299,26 @@ describe('a quick reply is routed on the foreground guard, as on Android', () =>
 
   it('decides "delivered" on THIS reply id, never on the whole queue (review of #4304, M1)', () => {
     const n = body('static BOOL CanariSendQuickReplyNatively(');
-    const decided = n.indexOf('BOOL delivered = receivedAts[messageId] != nil;');
-    expect(decided).toBeGreaterThan(n.indexOf('CanariDrainOutboxBackground(ctx, receivedAts)'));
+    // This drain's own sends first, else the durable record of whichever drain sent it: the journal
+    // append is outside the mirror lock, so another drain may have sent the reply first, and its row,
+    // banner and read mark are still this branch's to write (review of #4304).
+    const receivedAt = n.indexOf(
+      'long long receivedAt = receivedAts[messageId] != nil ? receivedAts[messageId].longLongValue\n' +
+        '                                                       : CanariOutboxSentReceivedAt(messageId);'
+    );
+    expect(receivedAt).toBeGreaterThan(n.indexOf('CanariDrainOutboxBackground(ctx, receivedAts)'));
+    const decided = n.indexOf('BOOL delivered = receivedAt >= 0;');
+    expect(decided).toBeGreaterThan(receivedAt);
     expect(n).not.toContain('if (remaining == 0) {');
     const branch = n.indexOf('if (delivered) {', decided);
     expect(branch).toBeGreaterThan(decided);
     const undelivered = n.indexOf('\n  } else {\n', branch);
     expect(undelivered).toBeGreaterThan(branch);
     const deliveredBody = n.slice(branch, undelivered);
-    expect(deliveredBody).toContain('CanariWriteSentMessageToCache(');
+    expect(deliveredBody).toContain(
+      'CanariWriteSentMessageToCache(groupId, ctx.userId, messageId, text, sentAt, receivedAt);'
+    );
+    expect(deliveredBody).toContain('CanariSendReadWatermark(groupId, notifiedAt);');
     expect(deliveredBody).toContain('CanariCancelConversationNotification(groupId, nil);');
     expect(deliveredBody).not.toContain('CanariMaybeNotifyPendingSync');
     // Undelivered: the member is told it waits, and the retry is scheduled.
@@ -316,6 +327,32 @@ describe('a quick reply is routed on the foreground guard, as on Android', () =>
     const drain = drainBody();
     expect(drain).toMatch(
       /if \(receivedAt >= 0\) \{\s*(\/\/[^\n]*\n\s*)*receivedAtOut\[entry\.entryId\] = @\(receivedAt\);/
+    );
+  });
+
+  it('reads the sent record under the lock every drain appends it under, by exact id', () => {
+    const r = body('static long long CanariOutboxSentReceivedAt(NSString *entryId) {');
+    const lock = r.indexOf('CanariWithOutboxMirrorLock(^{');
+    expect(lock).toBeGreaterThan(-1);
+    expect(r.indexOf('kOutboxSentFileName')).toBeGreaterThan(-1);
+    // The file is read INSIDE the lock, never before it.
+    expect(r.indexOf('stringWithContentsOfFile:path')).toBeGreaterThan(lock);
+    // `id` or `id<TAB>receivedAt`, the drain's own shape; the id is compared whole.
+    expect(r).toContain('componentsSeparatedByString:@"\\t"');
+    expect(r).toContain('[fields[0] isEqualToString:entryId]');
+    expect(r).toContain('long long found = -1;');
+    // Every append of the record is made by the drain, which holds that lock.
+    const appends = push.match(/CanariAppendOutboxSent\(\n/g) ?? [];
+    expect(appends.length).toBe(2);
+    const drain = drainBody();
+    expect((drain.match(/CanariAppendOutboxSent\(\n/g) ?? []).length).toBe(2);
+    // ...and the locked drain is only ever run inside it (its definition, after a forward declaration).
+    const outer = push.lastIndexOf(
+      'static int CanariDrainOutboxBackground(CanariPushContext *ctx,\n'
+    );
+    const outerBody = push.slice(outer, push.indexOf('\n}\n', outer));
+    expect(outerBody).toMatch(
+      /CanariWithOutboxMirrorLock\(\^\{\s*remaining = CanariDrainOutboxBackgroundLocked\(/
     );
   });
 

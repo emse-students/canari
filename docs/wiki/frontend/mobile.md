@@ -1135,7 +1135,10 @@ Notification Center over an open app was lost. The fix:
   manager ahead of the file, and a native send then re-issues a generation it spent. Rare (a failed
   seal or write at the leave), not closed here: [entry](../backlog.d/p2-a-failed-leave-checkpoint-releases-the-guard-over-a-live-manager-ahead.md).
   "Delivered" is decided on THE REPLY'S OWN ID (`receivedAts[messageId]`, every entry the drain sent,
-  a receive time of 0 included), never on "nothing remaining": with the guard released the mirror
+  a receive time of 0 included - else the durable record `outbox_sent.ndjson`, read under the mirror
+  lock by `CanariOutboxSentReceivedAt`, since the reply's journal append is outside that lock and a
+  push's or the retry's drain may send it first: its row, banner and read mark are still this
+  branch's to write), never on "nothing remaining": with the guard released the mirror
   also holds the page's handed-off lines, so a reply delivered beside one left queued wrote no row,
   kept its banner and invited a second send (review of #4304, M1). An undelivered native reply stays
   a native line of the mirror (kept by the page's write, adopted at its return), and says so: the
