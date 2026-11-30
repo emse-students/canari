@@ -23,7 +23,7 @@ import { gatewayUrl } from '$lib/utils/apiUrl';
 import { mailStreamOpener, platformTransport } from './connect';
 import { currentMailClient, type MailClient } from './mailClient.svelte';
 import { postMailNotices } from './mailNotify';
-import type { MailSessionState } from './mailSession';
+import type { MailSessionState, PasswordAskReason } from './mailSession';
 import { MailWatcher, type CheckOutcome, type NewMail } from './mailWatcher';
 import {
   eraseNativeMailPassword,
@@ -91,6 +91,8 @@ export interface WatchFacts {
   versionSettled: boolean;
   wanted: boolean;
   state: MailSessionState['kind'];
+  /** Why the password is asked for while {@link state} is `needs_password`; `null` otherwise. */
+  passwordReason: PasswordAskReason | null;
   eligible: boolean;
   /** Whether the open mailbox's password is remembered ("remember" ticked): `false` unless `ready`. */
   remembered: boolean;
@@ -120,12 +122,29 @@ export function watcherShouldRun(facts: WatchFacts): boolean {
 }
 
 /**
+ * Whether a password ask is a FACT about the remembered credential (`true`: it is gone or was never
+ * kept, and the path that said so already forgot it) or a state NOT YET KNOWN (`false`: the device key
+ * is not unlocked yet, a renewed session was refused while the password itself was not). A state that
+ * is not yet known never erases a credential (durable-rules, mail): a cold start that resumes the
+ * mailbox before the device key is unlocked reads `device_locked`, and treating it as a fact erased
+ * the Android sealed copy (1.8.4-alpha.6, Mi 9T). A `Record`, so a new reason must be decided here.
+ */
+const PASSWORD_ASK_IS_A_FACT: Record<PasswordAskReason, boolean> = {
+  not_remembered: true,
+  password_refused: true,
+  remembered_unopenable: true,
+  device_locked: false,
+  session_refused: false,
+};
+
+/**
  * Whether the system should keep asking for background checks (iOS), or `null` to LEAVE THE FLAG AS
  * IT IS. Only READ facts change it: the server's answer once it arrived, no Canari account signed
  * in, the account's switch once its client exists, a mailbox that ENDED (signed out or closed) or
- * that a check cannot read (its password needed, the school's server unavailable). A launch that has
- * not read them yet - no client, no server answer, a mailbox not yet resumed - is not a reason to
- * stop asking.
+ * whose remembered password is gone ({@link PASSWORD_ASK_IS_A_FACT}). A launch that has not read them
+ * yet - no client, no server answer, a mailbox not yet resumed, a device key not yet unlocked - is not
+ * a reason to stop asking, and neither is an account the school reports inactive (`unavailable`):
+ * nothing of the credential is known false, and the mailbox resumes when the account returns.
  */
 export function backgroundRefreshWanted(
   facts: WatchFacts,
@@ -137,9 +156,13 @@ export function backgroundRefreshWanted(
   if (!facts.client) return null;
   if (!facts.wanted) return false;
   if (facts.state === 'closed') return false;
-  // A mailbox that needs its password, or that the school says is unavailable, cannot be read by a
-  // background check: asked for again once it is ready.
-  if (facts.state === 'needs_password' || facts.state === 'unavailable') return false;
+  // Inactive at the school, or a password ask that is not a fact about the credential: NOT KNOWN,
+  // so left as it is - a read failure never erases a credential nor silences its trigger.
+  if (facts.state === 'unavailable') return null;
+  if (facts.state === 'needs_password')
+    return facts.passwordReason !== null && PASSWORD_ASK_IS_A_FACT[facts.passwordReason]
+      ? false
+      : null;
   if (facts.state === 'signed_out')
     return previous !== null && previous !== 'signed_out' ? false : null;
   return facts.mailKnown ? true : null;
@@ -504,7 +527,14 @@ export function watchMailNotifications(): void {
     client: MailClient
   ) => {
     const want = nativeWatchWanted(facts, previous);
-    if (want === null) return;
+    if (want === null) {
+      if (facts.state === 'needs_password' || facts.state === 'unavailable')
+        Log.d(
+          'MAIL-WATCH',
+          `the sealed copy is left as it is: ${facts.state} (${facts.passwordReason ?? '-'}) is not a fact about the password`
+        );
+      return;
+    }
     const key = `${client.userId}|${want}|${factsKey(facts)}|${facts.remembered}`;
     if (key === lastNativeKey) return;
     lastNativeKey = key;
@@ -553,6 +583,10 @@ export function watchMailNotifications(): void {
         versionSettled: isVersionVerdictSettled(),
         wanted: client ? mailNotificationsWanted(client.userId) : false,
         state: client ? client.store.sessionState.kind : 'signed_out',
+        passwordReason:
+          client?.store.sessionState.kind === 'needs_password'
+            ? client.store.sessionState.reason
+            : null,
         eligible: client ? client.store.eligibility === 'eligible' : false,
         remembered:
           client?.store.sessionState.kind === 'ready'

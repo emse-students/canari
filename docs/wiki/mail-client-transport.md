@@ -596,7 +596,19 @@ ONLY deleter on Android (review of #4213, P3-2: a second, unordered Rust delete 
 sent after it, or let a run still going write the cursor back after D8). `forgetMailPassword` sends it
 (a mail sign-out, unticked, a refused password, the Canari sign-out), `forgetNativeMailWatch` sends it
 with the cursor (the switch off, D8, the account deletion), and a fact read false (the switch, the
-mailbox ended, "remember" unticked) sends it from the controller too. **The server's `mail_mode` off
+mailbox ended, "remember" unticked) sends it from the controller too.
+**A state NOT YET KNOWN never sends it** (1.8.4-alpha.7): `device_locked` (the mailbox resumed before
+the Canari unlock put the device key in memory), `session_refused`, and `unavailable` (the school
+reports the account inactive) leave the copy and the iOS refresh flag as they are - `nativeWatchWanted`
+and `backgroundRefreshWanted` return `null`, decided per reason by `PASSWORD_ASK_IS_A_FACT` in
+`mailWatch.svelte.ts`. Only `not_remembered`, `password_refused` and `remembered_unopenable` are facts,
+and the path that read each already forgot the password. **Why:** on 1.8.4-alpha.6 a Mi 9T updated in
+place opened the mailbox ~200 ms before its keystore unlock, read `device_locked`, and the controller
+treated it as a fact read false: the copy was erased and the member asked for a password that was
+still remembered. **The key's arrival is the event that resumes such a mailbox**: `watchMailTab`'s
+second effect depends only on whether `globalSession.deviceKeyB64` is held, and `resumeOnDeviceKey`
+warms up a `device_locked` session the moment it is - no timer, no retry loop. Held by
+`mailWatch.coldStart.svelte.test.ts` and `mailClient.coldStart.svelte.test.ts`. **The server's `mail_mode` off
 forgets EVERY copy whatever the client** (no client is built then, review of #4213, P1), and so does a
 Canari sign-out that does not know the leaving account. Rust's `erase_vault` and `mail_watch_forget`
 remain the erasure on the other apps (no copy exists there; the cursor does). One account's copy at a
