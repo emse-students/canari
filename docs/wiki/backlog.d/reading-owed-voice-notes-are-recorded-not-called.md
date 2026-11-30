@@ -126,3 +126,5 @@ target (-16 to -18, the lever named above, peak clamp kept). **Still open:** tha
 iPhone 12: row 1 PASS; row 3's container is now MONO (`channels=1`, it was 2 on `1.8.0-alpha.4`), the
 loudness comparison itself not taken; row 2 partial; rows 6 and 7 not taken that day (already closed on
 the iPhone on 2026-11-23). **Still owed:** row 3's sound on both phones.
+
+**2026-11-30, `1.8.4-alpha.6` ([Mi 9T sitting](../device-verification.md#the-mi-9t-readings-of-2026-11-30-afternoon-184-alpha6-build-100800406-photos-replies-jumps-links-the-sync-notice)): rows 1 and 2 PASS again, nothing new owed on the Mi 9T.** A 6.8 s and a 5.8 s note held in a dev DM: `capture as recording (call phase none)`, `the microphone reports one channel: recorded as granted`, `capture: echo=false noise=false agc=false rate=48000 size=16 ch=1 rec=as-granted device=unlabelled mime=audio/mp4 bps=128000`; `dumpsys audio` while holding: `Requested mode = MODE_NORMAL`, `Actual mode = MODE_NORMAL`; both notes sent (`encryptAndUpload: audio/mp4;codecs=opus`). Still owed: the iPhone's loudspeaker by ear (row 2).
