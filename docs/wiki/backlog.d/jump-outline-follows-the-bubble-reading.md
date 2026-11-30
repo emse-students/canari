@@ -12,3 +12,5 @@ a reply (the quoted chip is NOT outlined, only the bubble). PASS when the outlin
 corners everywhere and never draws a rectangle around the "vous a repondu" header. Delete this file on PASS.
 
 First reading, 2026-11-27, web, dev 1.8.3-alpha.1, both themes: every case PASSED except a captioned photo that had arrived live, which showed NO outline - its arrival animation (`bubbleInAfterGlide`) replaced the outline's on the same element. Fixed by composing the two in one `animation` list (`app.css`, `.motion-bubble-in.chat-message-jump-highlight`). The reading stays owed on the next alpha, that case first.
+
+**Web, dark theme (switched in the app's own preferences), dev `1.8.4-alpha.6` (2026-11-30): PASS.** The captioned photo and an own text bubble (grouped corners, `18px 4px 18px 18px`) reached from a reply chip: the ring is drawn on the bubble's own corners (computed `animation-name` `messageJumpHighlight`, 5.8 px at 0.5 s) and the row carries none; the screenshots show no rectangle around the "vous avez repondu" header. Web desktop is now read in both themes; **left:** the Mi 9T and the iPhone 12.
