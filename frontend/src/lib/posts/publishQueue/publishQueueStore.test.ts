@@ -122,7 +122,11 @@ describe('PublishQueueStore', () => {
       req.onblocked = () => resolve('blocked');
     });
     expect(deleted).toBe('deleted');
-    // And the next use opens a fresh, empty database.
-    expect(await store.list()).toEqual([]);
+    // And it never re-creates what the wipe deleted: the next use is refused, typed.
+    await expect(store.list()).rejects.toMatchObject({
+      name: 'IdbConnectionClosedError',
+      reason: 'deleted',
+    });
+    expect((await indexedDB.databases()).map((d) => d.name)).not.toContain(`CanariDBPublish_${id}`);
   });
 });

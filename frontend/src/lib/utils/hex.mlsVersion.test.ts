@@ -51,8 +51,9 @@ function installFakeIndexedDb(): Map<string, unknown> {
       oncomplete: (() => void) | null;
       onerror: (() => void) | null;
     } = { objectStore: makeStore, oncomplete: null, onerror: null };
-    // Complete after pending get microtasks so onsuccess handlers run first.
-    queueMicrotask(() => queueMicrotask(() => tx.oncomplete?.()));
+    // Complete in a later TASK, as a real transaction does: every request the caller placed in this
+    // task (after however many microtask hops) has answered first.
+    setTimeout(() => tx.oncomplete?.(), 0);
     return tx;
   }
 
@@ -60,7 +61,7 @@ function installFakeIndexedDb(): Map<string, unknown> {
     open() {
       const req: {
         result: { transaction: () => ReturnType<typeof makeTx>; createObjectStore: () => void };
-        onupgradeneeded: (() => void) | null;
+        onupgradeneeded: ((event: { oldVersion: number }) => void) | null;
         onsuccess: (() => void) | null;
         onerror: (() => void) | null;
       } = {
@@ -70,7 +71,7 @@ function installFakeIndexedDb(): Map<string, unknown> {
         onerror: null,
       };
       queueMicrotask(() => {
-        req.onupgradeneeded?.();
+        req.onupgradeneeded?.({ oldVersion: 0 });
         req.onsuccess?.();
       });
       return req;

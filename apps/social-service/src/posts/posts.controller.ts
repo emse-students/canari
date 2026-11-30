@@ -38,6 +38,7 @@ import {
   EditCommentDto,
   UpdatePostDto,
   WithdrawPostDto,
+  MarkNotificationsReadDto,
 } from './dto/post.dto';
 import { RouteParams } from '../common/route-params';
 
@@ -96,6 +97,13 @@ export class PostsController {
   @HttpPost('notifications/read-all')
   markAllRead(@Headers('x-user-id') xUserId: string) {
     return this.notifications.markAllRead(xUserId);
+  }
+
+  /** Marks the named rows of the caller's bell as read: the page their tap opens was seen. */
+  @UseGuards(NginxAuthGuard)
+  @HttpPost('notifications/read')
+  markRowsRead(@Headers('x-user-id') xUserId: string, @Body() body: MarkNotificationsReadDto) {
+    return this.notifications.markRowsRead(xUserId, body.ids);
   }
 
   /** Marks notifications about one post as read when the post is opened. */

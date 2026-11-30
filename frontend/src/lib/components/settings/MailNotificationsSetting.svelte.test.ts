@@ -16,12 +16,18 @@ vi.mock('$lib/mail/mailClient.svelte', () => ({
   mailTabVisible: () => true,
   currentMailClient: () => client,
 }));
+const runtime = vi.hoisted(() => ({ android: false }));
+vi.mock('$lib/utils/appVersion', () => ({
+  isAndroidTauriRuntime: () => runtime.android,
+  isIosTauriRuntime: () => false,
+}));
 vi.mock('$lib/mail/mailNotify', () => ({
   askMailNotificationPermission: vi.fn(async () => true),
 }));
 
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { forgetMailNotificationsSwitch } from '$lib/mail/mailWatchSwitch.svelte';
+import { m } from '$lib/paraglide/messages';
 import MailNotificationsSetting from './MailNotificationsSetting.svelte';
 
 let component: ReturnType<typeof mount> | null = null;
@@ -46,6 +52,7 @@ const box = (root: HTMLElement) =>
   root.querySelector<HTMLInputElement>('[data-mail-notifications] input[type="checkbox"]')!;
 
 beforeEach(() => {
+  runtime.android = false;
   localStorage.clear();
   forgetMailNotificationsSwitch('u1');
 });
@@ -76,5 +83,33 @@ describe('MailNotificationsSetting', () => {
     await settle();
     expect(localStorage.getItem(ACCOUNT_KEY.mailNotifications('u1'))).toBeNull();
     expect(box(root).checked).toBe(false);
+  });
+
+  it('is a plain row of the list: no icon tile, no divider of its own, the switch on the right', async () => {
+    const root = render();
+    await settle();
+    const row = root.querySelector('[data-mail-notifications]')!;
+    expect(row.querySelector('svg')).toBeNull();
+    expect(row.className).not.toContain('border-t');
+    const label = row.querySelector('label')!;
+    expect(label.lastElementChild).toBe(box(root).parentElement);
+  });
+
+  it('on Android only, says under the row that the notification can be hidden', async () => {
+    let root = render();
+    await settle();
+    expect(root.querySelector('[data-mail-notifications-hide]')).toBeNull();
+    void unmount(component!);
+    document.body.innerHTML = '';
+    runtime.android = true;
+    root = render();
+    await settle();
+    // Only while the switch is on: the notification exists only then.
+    expect(root.querySelector('[data-mail-notifications-hide]')).toBeNull();
+    box(root).click();
+    await settle();
+    expect(root.querySelector('[data-mail-notifications-hide]')?.textContent).toContain(
+      m.mail_notif_setting_hide_android()
+    );
   });
 });

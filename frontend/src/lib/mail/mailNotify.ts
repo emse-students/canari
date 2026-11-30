@@ -164,7 +164,15 @@ async function postOne(notice: MailNotice): Promise<void> {
     });
     return;
   }
-  await raise(notice, `mail:${notice.itemId}`, `canari-mail-${notice.itemId}`);
+  // The banner of the web, a desktop and an iPhone carries no app-owned header that says "mail": its
+  // title is the only place that can, or a mail reads as a chat message from the sender. Android's
+  // native builder draws its own "Mail" header, so it keeps the bare sender above.
+  await raise(
+    notice,
+    m.mail_notif_title({ sender: notice.title }),
+    `mail:${notice.itemId}`,
+    `canari-mail-${notice.itemId}`
+  );
 }
 
 async function postSummary(notice: MailNotice, count: number): Promise<void> {
@@ -179,16 +187,16 @@ async function postSummary(notice: MailNotice, count: number): Promise<void> {
     return;
   }
   // One id for every summary: a second flood REPLACES the first summary, never stacks a second.
-  await raise(notice, 'mail:summary', 'canari-mail-summary');
+  await raise(notice, notice.title, 'mail:summary', 'canari-mail-summary');
 }
 
 /** The web, a desktop and an iPhone: the app's ONE banner builder raises it (`useNotifications`). */
-async function raise(notice: MailNotice, idKey: string, tag: string): Promise<void> {
+async function raise(notice: MailNotice, title: string, idKey: string, tag: string): Promise<void> {
   const { globalNotifs } = await import('$lib/stores/globalChatSingleton.svelte');
   const raised = await globalNotifs.sendMailNotification({
     notifId: stableNotifId(idKey),
     tag,
-    title: notice.title,
+    title,
     body: notice.body,
     icon: notice.senderMember ? avatarUrl(notice.senderMember) : undefined,
     open: () => openMailRoute(notice),

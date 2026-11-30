@@ -905,6 +905,68 @@ Pinned by `outbox.test.ts` ("outbox uploads run OUTSIDE the lane", WP-OFF-9): a 
 
 **Owed - the iPhone reading that closes the entry.** On the iPhone 12, on the first pre-release carrying this: queue a 13 MB file with the Wi-Fi off, kill the app, relaunch, then turn the Wi-Fi back on. Read three things. (1) The bubble's percentage never decreases. (2) The send ends. (3) The in-app log export carries `[UPLOAD-RESUME] session ... opened`, and its `round N: ... KB/s` lines give the phone's own rate. Then cut the Wi-Fi once mid-upload: the next round's `resumed: the server holds k/n part(s)` must show k > 0. A rate of 40 to 65 KB/s with the workstation reaching 3 MB/s on the same Wi-Fi names the phone's path, not our code.
 
+### 13.10 A connection the system closed is reopened (2026-11-30)
+
+**What a 1.8.3 iPhone log showed.** After about 8 h in the background, iOS had closed the WebView's
+IndexedDB connections. Every store cached its `IDBDatabase` for the page's lifetime and never asked
+again, so every transaction threw `InvalidStateError: ... The database connection is closing` until
+a cold start. On the send path that is total: `noteFrameEmitted` (the send ratchet's count, which
+must be on disk before a frame leaves) failed, `SendCountNotDurableError` withheld the frame, and
+every text stayed "En attente"; a media's `OutboxBlobStore.put` failed, `OutboxEnqueueError` handed
+the file back to the composer. The app log, form drafts and the publish queue failed the same way.
+
+**The mechanism.** One owner, `IdbConnection` (`frontend/src/lib/db/idbConnection.ts`), opens,
+upgrades and caches the connection to ONE database, for every store: the MLS database (`hex.ts`),
+the outbox blobs, the publish queue, form draft copies, the app log, the tab-commit requests and the
+web message store (`IndexedDbStorage`). A connection is dropped from the cache the moment it is known
+closed:
+
+| Signal | When it arrives | What happens |
+| --- | --- | --- |
+| `close` event | the system's forced close (suspension, site data cleared) | dropped; the next call opens a new one |
+| `versionchange` | another document upgrades or deletes the database | the store's hook answers `close` (default) or `keep` |
+| `db.transaction()` throws `InvalidStateError` | the close-pending flag is set, the event not yet delivered | classified AT THE THROW as `IdbConnectionClosedError`, dropped, reopened ONCE |
+
+**Why it terminates.** `IdbConnection.transaction()` reopens exactly once: a fresh connection closed
+again before its first transaction is a store the system refuses, and the typed
+`IdbConnectionClosedError` reaches the caller. No timer, no loop. The reopen is logged at warn
+(`[idbConnection.reopen]`, with the database name), the system close too
+(`[idbConnection.closedBySystem]`): both are signals that the primary path met a dead handle.
+
+**Two closes that are not the system's, and never reopen.** A close by the OWNER (`close()`: a
+wipe, a sign-out, `discardAppLog`, `closeMlsDb`) is told apart from the system's by a generation
+counter read when the transaction began: a transaction that raced it is refused
+(`IdbConnectionClosedError`, reason `closed-by-owner`) instead of re-creating the database the owner
+is about to delete. A DELETE by another document (`versionchange`, `newVersion === null`) ENDS the
+connection by default - every later open is refused (`deleted`) until the owner calls `readmit()`,
+because `indexedDB.open` creates a database it does not find:
+
+| Store | On another document's delete | What lets it open again |
+| --- | --- | --- |
+| MLS (`CanariDBMls_<user>`) | ends | `closeMlsDb()` (this document's own wipe: `accountLocalWipe`, `deviceReset`), or a reload |
+| outbox blobs | ends | the next storage layer of the account builds a new store |
+| publish queue | ends | the next `startPublishQueue` builds a new store |
+| form draft copies | ends, and the module forgets the store | the next lookup builds a fresh store, gated by the signed-in guard |
+| tab-commit requests | ends, and the account counts as wiped here | a SIGN-IN in this document (`saveUserLocally`, its account changing) - never the account merely still being named, which is what a stale tab does |
+| app log | ends, and this document stops writing (as `discardAppLog`) | a reload |
+| web message store | keeps its connection until it closes (unchanged; reopening would re-create it) | - |
+
+**A blocked open rejects.** Only the message store handled `onblocked` before; the small stores'
+opens never settled while another tab held an older version. They are all at their first schema
+version, so a block needs a future upgrade with a stale tab open, and a typed rejection is what
+their callers already handle. **The log lines name a database with its account id cut to eight
+characters** (`idbLogName`): the in-app log does not redact ids.
+
+**The web message store, one operation short.** `IndexedDbStorage` takes the handle through
+`ensureDb()` (64 methods, several spanning more than one transaction), and every `db.transaction()`
+of it goes through `IdbConnection.begin()`: a closing connection is classified at the throw and the
+cache dropped, so it costs ONE refused operation and the next call reopens - with or without the
+`close` event, which an iOS home-screen web app may never deliver. Retrying that one operation is
+[its own entry](../backlog.d/p2-the-web-message-store-retries-the-operation-a-closing-connection-refused.md).
+
+**The reading owed** is [its backlog entry](../backlog.d/reading-owed-ios-send-after-overnight-suspension.md):
+the iPhone app left in the background overnight, a text and an image sent in the morning.
+
 ## 14. A transport failure is one type on every platform (2026-10-14)
 
 **Measured on the Mi 9T, `v1.2.7-alpha.1`** (device-verification, "The Mi 9T readings of v1.2.7-alpha.1"): after an OFFLINE START, the `online` event's community listing failed and `[WORKSPACE-LOAD]` gave up `non-retryable`. For 2.5 min, online with the socket connected, the community rail was empty and every salon send or Retry was refused `listing-failed`, until the next foreground.

@@ -179,7 +179,8 @@ describe('postMailNotices', () => {
     expect(raised).toMatchObject({
       notifId: stableNotifId('mail:11515'),
       tag: 'canari-mail-11515',
-      title: 'La Prof',
+      // It says it is a mail: a bare sender is indistinguishable from a chat message's banner.
+      title: 'Mail de La Prof',
       body: 'Examen de jeudi',
     });
     raised.open();

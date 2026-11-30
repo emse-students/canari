@@ -62,6 +62,29 @@ describe('MailSignIn', () => {
     flushSync();
   }
 
+  it('the password has an eye that shows it and hides it again, named in Paraglide words', () => {
+    const root = render({ address: null });
+    const { password } = fields(root);
+    const eye = root.querySelector<HTMLButtonElement>('[data-input-reveal]')!;
+    expect(password.type).toBe('password');
+    expect(eye.getAttribute('aria-label')).toBe(m.common_password_show());
+    expect(eye.getAttribute('aria-pressed')).toBe('false');
+    eye.click();
+    flushSync();
+    expect(password.type).toBe('text');
+    // The name never changes, the state is `aria-pressed`; a revealed password is not learned.
+    expect(eye.getAttribute('aria-label')).toBe(m.common_password_show());
+    expect(eye.getAttribute('aria-pressed')).toBe('true');
+    expect(password.getAttribute('spellcheck')).toBe('false');
+    expect(password.getAttribute('autocapitalize')).toBe('none');
+    expect(password.getAttribute('autocorrect')).toBe('off');
+    eye.click();
+    flushSync();
+    expect(password.type).toBe('password');
+    // The address field never gets one.
+    expect(root.querySelectorAll('[data-input-reveal]')).toHaveLength(1);
+  });
+
   it('two fields, the address PREFILLED from MiConnect and editable, wired for a password manager', () => {
     const root = render({ address: 'camille.martin@etu.emse.fr' });
     const { mail, password } = fields(root);

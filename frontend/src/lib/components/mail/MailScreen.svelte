@@ -34,7 +34,6 @@
   import MenuList from '$lib/components/ui/MenuList.svelte';
   import type { MenuListSection } from '$lib/components/ui/menuList';
   import ModalOverlay from '$lib/components/shared/ModalOverlay.svelte';
-  import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import MailActionBar from './MailActionBar.svelte';
   import MailCompose from './MailCompose.svelte';
   import MailFolderList from './MailFolderList.svelte';
@@ -61,7 +60,6 @@
   import { overlayLayout } from '$lib/stores/phoneViewport.svelte';
   import { startSchoolMailActivation } from '$lib/stores/auth';
   import { showToast } from '$lib/stores/toast.svelte';
-  import { getInitials } from '$lib/utils/avatar';
   import { Log } from '$lib/utils/Log';
 
   interface Props {
@@ -390,14 +388,6 @@
       >
         {listTitle}
       </h1>
-      {#if account && !wide}
-        <AvatarPlaceholder
-          seed={account.address}
-          initials={getInitials(account.displayName ?? account.address)}
-          class="h-10 w-10 shrink-0 rounded-full text-base"
-          ariaLabel={account.address}
-        />
-      {/if}
     </header>
   {/if}
   <MailList
@@ -411,6 +401,7 @@
     onOpen={(id) => onNavigate(id)}
     onSwipe={swiped}
     onRefresh={refresh}
+    fabClearance={!wide}
   />
 {/snippet}
 

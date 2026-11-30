@@ -30,7 +30,7 @@ vi.mock('./soapClient', () => ({ ZimbraSoapClient: vi.fn() }));
 vi.mock('$lib/utils/apiUrl', () => ({ gatewayUrl: () => 'https://example.invalid' }));
 
 import type { MailClient } from './mailClient.svelte';
-import type { MailSessionState } from './mailSession';
+import type { MailSessionState, PasswordAskReason } from './mailSession';
 import { armAndroidMailWatch } from '$lib/mobile/androidMailWatch';
 import {
   armNativeCopyIfCurrent,
@@ -39,6 +39,7 @@ import {
   CursorEraseOrder,
   eraseCursorOnceStopped,
   mailTabOnScreen,
+  nativeCopyLeftBecause,
   nativeWatchWanted,
   pageFactsSettled,
   pauseUntilRetry,
@@ -64,6 +65,7 @@ const facts = (over: Partial<Parameters<typeof watcherShouldRun>[0]> = {}) => ({
   versionSettled: true,
   wanted: true,
   state: 'ready' as MailSessionState['kind'],
+  passwordReason: null as PasswordAskReason | null,
   eligible: true,
   remembered: true,
   signedIn: true,
@@ -109,9 +111,15 @@ describe('backgroundRefreshWanted (the iOS flag)', () => {
     expect(backgroundRefreshWanted(facts({ mailOn: false }), 'ready')).toBe(false);
     expect(backgroundRefreshWanted(facts({ state: 'signed_out' }), 'ready')).toBe(false);
     expect(backgroundRefreshWanted(facts({ state: 'closed' }), 'ready')).toBe(false);
-    // A check cannot read a mailbox that needs its password or is unavailable (review P2-2).
-    expect(backgroundRefreshWanted(facts({ state: 'needs_password' }), 'ready')).toBe(false);
-    expect(backgroundRefreshWanted(facts({ state: 'unavailable' }), 'ready')).toBe(false);
+    // A check cannot read a mailbox whose remembered password is GONE (review P2-2) - a fact.
+    for (const passwordReason of [
+      'not_remembered',
+      'password_refused',
+      'remembered_unopenable',
+    ] as const)
+      expect(
+        backgroundRefreshWanted(facts({ state: 'needs_password', passwordReason }), 'ready')
+      ).toBe(false);
     // No Canari account signed in: a read fact, never left as it was.
     expect(backgroundRefreshWanted(facts({ signedIn: false, client: null }), null)).toBe(false);
   });
@@ -120,6 +128,14 @@ describe('backgroundRefreshWanted (the iOS flag)', () => {
     expect(backgroundRefreshWanted(facts({ mailKnown: false, mailOn: false }), 'ready')).toBeNull();
     expect(backgroundRefreshWanted(facts({ mailKnown: false }), null)).toBeNull();
     expect(backgroundRefreshWanted(facts({ client: null }), 'ready')).toBeNull();
+  });
+
+  it('left alone (null) while the mailbox state is NOT YET KNOWN: key locked, refused session, inactive', () => {
+    for (const passwordReason of ['device_locked', 'session_refused'] as const)
+      expect(
+        backgroundRefreshWanted(facts({ state: 'needs_password', passwordReason }), 'ready')
+      ).toBeNull();
+    expect(backgroundRefreshWanted(facts({ state: 'unavailable' }), 'ready')).toBeNull();
   });
 });
 
@@ -140,6 +156,53 @@ describe('nativeWatchWanted (the Android sealed copy, lot 4b)', () => {
     expect(nativeWatchWanted(facts({ mailKnown: false }), null)).toBeNull();
     expect(nativeWatchWanted(facts({ client: null }), 'ready')).toBeNull();
     expect(nativeWatchWanted(facts({ state: 'signed_out', remembered: false }), null)).toBeNull();
+  });
+
+  it('a state NOT YET KNOWN never erases the copy: null, never false (1.8.4-alpha.6 cold start)', () => {
+    // The device key not unlocked yet when the mailbox resumed at a cold start (Mi 9T, 2026-11-30).
+    const locked = facts({
+      state: 'needs_password',
+      passwordReason: 'device_locked',
+      remembered: false,
+    });
+    expect(nativeWatchWanted(locked, 'ready')).toBeNull();
+    expect(nativeWatchWanted(locked, null)).toBeNull();
+    expect(
+      nativeWatchWanted(
+        facts({ state: 'needs_password', passwordReason: 'session_refused' }),
+        'ready'
+      )
+    ).toBeNull();
+    // Inactive at the school: nothing of the credential is known false.
+    expect(
+      nativeWatchWanted(facts({ state: 'unavailable', remembered: false }), 'ready')
+    ).toBeNull();
+  });
+
+  it('says WHY the copy is left: the mode unread, an inactive account, a non-fact ask', () => {
+    expect(nativeCopyLeftBecause(facts({ mailKnown: false }))).toBe(
+      "the server's mail mode is not read yet"
+    );
+    expect(nativeCopyLeftBecause(facts({ state: 'unavailable' }))).toBe(
+      'the school reports the account inactive'
+    );
+    expect(
+      nativeCopyLeftBecause(facts({ state: 'needs_password', passwordReason: 'device_locked' }))
+    ).toBe('the password ask (device_locked) is not a fact about the password');
+  });
+
+  it('only a FACT about the password erases it: refused, unopenable, not remembered', () => {
+    for (const passwordReason of [
+      'not_remembered',
+      'password_refused',
+      'remembered_unopenable',
+    ] as const)
+      expect(
+        nativeWatchWanted(
+          facts({ state: 'needs_password', passwordReason, remembered: false }),
+          'ready'
+        )
+      ).toBe(false);
   });
 });
 
