@@ -139,7 +139,13 @@ questions the first draft of this page left open, the same day.
     Decision 5's WP.
 16. **A bio: "Effacement par l'admin et le BDE".** Erase only, never rewrite, by the platform admin and
     the BDE in scope; the person is told (decision 14) and the act is journaled (decision 13).
-    [WP](backlog.d/p2-a-moderator-erases-a-bio.md).
+    BUILT (2026-11-30): [the mechanism](moderation-and-blocking.md#a-moderator-erases-a-bio-decision-16-2026-11-30); the notice and the journal follow their own entries.
+    **Lead's decision, 2026-11-30, reversible: an erasure is RECORDED and RECOVERABLE.** Its row
+    (`bio_erasures`: the actor, their role, a REQUIRED reason, and THE ERASED TEXT) is written in the same
+    transaction as the erasure, so a wrongful one can be put back by hand - [principe 2](../principes.md),
+    *the essential is never lost*; the person's own words are theirs - and the row is the one the journal
+    adopts, so the journal needs no second store. The erased text is kept 90 days then blanked; the accountability row lives as long as the person's account and goes with
+    it ([the processing](compliance/register-of-processing.md)).
 17. **Auto-hide extends to comments**, with the same threshold; live chat lines stay with the
     broadcaster and the bureau (no auto-hide). That a moderator of the comment restores an auto-hidden
     one is the lead's reading, reversible (the post's rule).
@@ -321,7 +327,7 @@ The clients draw the pencil from what the server serves, apart from the bin: `ca
 | Action | AP | BM | IM | CM (of the community) | The person | RD |
 | --- | --- | --- | --- | --- | --- | --- |
 | Edit name, campus, cursus, roles (identity provider fields) | yes (U1) | no | no | no | asks a correction | no |
-| Erase a bio (never rewrite it; the person is told, the act journaled) | **yes** (today: no, U2) [BIO] | **yes, a person of its spaces** (today: no, U2) [BIO] | no | no | writes their own | no |
+| Erase a bio (never rewrite it; recorded and recoverable; the person is told and the act journaled once their entries land) | **yes** (U2) | **yes, a person of its spaces** (U2) | no | no | writes their own | no |
 | Report a person | - | - | - | - | - | yes |
 | Mute / unmute (ONE platform-wide row) | yes | yes, a person of its spaces (U3) | no (U3) | no | no | no |
 | Set another member's nickname | no | no | no | **yes, unless muted** (U4) | clear their own | no |
@@ -329,7 +335,7 @@ The clients draw the pencil from what the server serves, apart from the bin: `ca
 | Suspend an account | open question | - | - | - | - | - |
 
 - (U1) `CS/users/users.controller.ts` behind `GlobalAdminGuard`, fields in `CS/users/profile-edit.service.ts`.
-- (U2) `PATCH /users/me` is the bio's only writer (`CS/users/dto/user.dto.ts`); `profile-edit.service.ts` does not cover it.
+- (U2) `PATCH /users/me` is the person's own writer of the bio (`CS/users/dto/user.dto.ts`); a moderator's erasure is `POST /users/:id/bio/erase` (`CS/users/bio-erasure.controller.ts`, built 2026-11-30), which empties it and records the erased text in `bio_erasures`; `profile-edit.service.ts` does not cover the bio. The scope is asked of social-service (`mayModerateUser`, as U3), never copied.
 - (U3) `mayModerateUser` (`bdeModeratesUserSql`); one row per person, any BDE of theirs may lift it (owner, 2026-11-02, "Laisser tel quel"). The withdrawn-broadcasters list and the one-account standing read (`LivesController`, 1.7.0) ask `isContentModerator` first and then this predicate (list: per row; account: `refuseModeration` out of scope), the withdrawal's own authority, server-side.
 - (U4) `CommunityNicknamesService.set` (`SS/channels/community-nicknames.service.ts`) and the rule it asks, `mayWriteCommunityNickname` (`SS/channels/community-nicknames.ts`), read no mute.
 - (U5) `reportInBdeScopeSql` has no `nickname` branch; only a CM clears one.
@@ -404,7 +410,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | Outside the mute, deliberately | - | community and salon messages, DMs and groups: each place regulates itself (decision 9) | same |
 | Not decided | - | events, forms | not covered |
 | Broadcast ladder | AP, BM | warning, 30-day suspension of broadcasting, withdrawal ([lives](services/lives.md#the-strike-ladder-wp-l8b)) | same |
-| Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | **does not exist** [BIO] |
+| Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | built 2026-11-30, ONE route (`POST /users/:id/bio/erase`, core-service) asking social-service for the scope; recorded in `bio_erasures` (the journal adopts that row); **the person is not yet told** (the notice, 1.8.7) |
 | Account suspension | - | [decided 2026-11-19, not built](backlog.d/a-platform-admin-suspends-an-account-in-canari.md) | does not exist |
 
 ---
@@ -418,7 +424,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | `LIVE` | an association's live belongs to its broadcaster alone; a chat line cannot be hidden after the end | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.9.0` |
 | `JOURNAL` | no moderator sees what its peers did | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.9.0` |
 | `NOTICE` | a moderated person is never told | [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.9.0` |
-| `BIO` | a bio cannot be erased by anyone but its owner | [bio erasure](backlog.d/p2-a-moderator-erases-a-bio.md) | `1.9.0` |
+| `BIO` | built and recorded; the person is not yet told, and no peer reads the row | [the reading](backlog.d/a-moderator-erases-a-bio-reading.md), [journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md), [notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.8.4` |
 | `AUTOHIDE` | a massively reported comment stays up | [auto-hide for comments](backlog.d/p2-auto-hide-extends-to-comments.md) | `1.9.0` |
 | `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |
 
