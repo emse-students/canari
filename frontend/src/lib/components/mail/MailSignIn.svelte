@@ -161,6 +161,7 @@
       label={m.mail_signin_password_label()}
       bind:value={password}
       autocomplete="current-password"
+      reveal={m.common_password_show()}
       error={passwordError}
       disabled={busy}
       data-mail-password

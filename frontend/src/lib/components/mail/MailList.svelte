@@ -49,6 +49,11 @@
     onSwipe: (action: MailSwipeAction, id: string) => void;
     /** Pull to refresh and "Réessayer": the folders and the list again. */
     onRefresh: () => Promise<void>;
+    /**
+     * The floating "Écrire" button sits over the bottom of the list (narrow layout): the list ends
+     * clear of it, so the last row and the line under it are never covered.
+     */
+    fabClearance?: boolean;
   }
 
   let {
@@ -62,6 +67,7 @@
     onOpen,
     onSwipe,
     onRefresh,
+    fabClearance = false,
   }: Props = $props();
 
   /** The reference instant of the row dates, taken when the list is (re)listed - never ticking. */
@@ -179,7 +185,7 @@
   </div>
 
   <div
-    class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
+    class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain {fabClearance ? 'pb-20' : ''}"
     use:pullToRefresh={{ onRefresh, enabled: () => store.selected.length === 0 }}
   >
     {#if store.error && store.conversations.length === 0}
