@@ -15,46 +15,46 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import fr.emse.canari.call.StartRefusal
 import fr.emse.canari.call.classifyStartRefusal
 import fr.emse.canari.mail.MailWatchCommand
 import fr.emse.canari.mail.MailWatchEffect
 import fr.emse.canari.mail.MailWatchMode
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.decideMailWatch
+import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.push.throwableSite
 
 /**
  * THE NEW-MAIL WATCH KEEPS ITS CONNECTION WHEN THE APP LEAVES THE SCREEN (lot 4, D11; the
  * Thunderbird / K-9 model, owner 2026-11-27).
  *
- * The watcher is in the page (`mailWatcher.ts`): it blocks on the school mailbox's wait set over the
- * app's own socket and posts a notification per new mail. A process with nothing in the foreground
- * loses its network (measured for calls on the Mi 9T, 2026-10-20 - see [CallForegroundService]); a
- * process holding a FOREGROUND SERVICE keeps it. While the page watches, this service is only that
- * hold: it holds the persistent notification Android requires (LOW importance, silent, Paraglide text
- * from the page). When the page goes it LEAVES unless a sealed copy lets the native watcher take over
- * (below) - a held foreground with no watcher would promise a watch nobody runs.
+ * A process with nothing in the foreground loses its network (measured for calls on the Mi 9T,
+ * 2026-10-20 - see [CallForegroundService]); a process holding a FOREGROUND SERVICE keeps it. This
+ * service is that hold for the NATIVE watcher, the only one that watches off screen on Android: a
+ * paused WebView defers the page's large IPC answers, so a page watch that went to the background hung
+ * on its delta until the app came back (1.8.4-alpha.6). It holds the persistent notification Android
+ * requires (LOW importance, silent, the native resources' text). The page watches by itself only on
+ * screen with nothing sealed, and holds no service for it.
  *
  * TYPE `specialUse`. `dataSync` is capped at six hours a day from Android 15 and cannot start from
  * boot; `remoteMessaging` is for handing messages between a user's devices. A connection held open to
  * wait for mail is what `specialUse` with a declared subtype is for (the manifest's
  * `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`), and Play reviews the declaration - an owner action.
  *
- * WITH NO PAGE, THE NATIVE WATCHER (lot 4b, owner decision 2026-11-28): when the page goes and a
- * sealed copy of the password is there ([MailWatchVault]: "remember" ticked AND the switch on), the
- * service keeps the foreground and runs [NativeMailWatcher] ([MailWatchMode.NATIVE]). It is RESUMED
+ * THE SEALED COPY DECIDES THE OWNER (lot 4b, owner decision 2026-11-28): while a sealed copy of the
+ * password is there ([MailWatchVault]: "remember" ticked AND the switch on), the service holds the
+ * foreground and runs [NativeMailWatcher] ([MailWatchMode.NATIVE]), page or no page. The page hands
+ * it over once it armed the copy (the bridge's `native`, [handToNative]). It is RESUMED
  * by [CanariBootReceiver] at boot (after the first unlock: `BOOT_COMPLETED` only, never
  * `LOCKED_BOOT_COMPLETED` - the sealed copy is in credential-encrypted storage) and after an update,
  * and the system restarts it after killing the process (`START_STICKY` whenever a copy is armed; a restart's null
- * intent is a [MailWatchCommand.Resume]). The page takes the watch back the moment its own watcher
- * runs (the bridge's `claim`, then `start`). [decideMailWatch] is the whole table.
+ * intent is a [MailWatchCommand.Resume]). [decideMailWatch] is the whole table.
  */
 class MailWatchService : Service() {
     companion object {
         private const val TAG = "MailWatchService"
 
-        private const val ACTION_START = "fr.emse.canari.mail.START"
-        private const val ACTION_STOP = "fr.emse.canari.mail.STOP"
         private const val ACTION_PAGE_GONE = "fr.emse.canari.mail.PAGE_GONE"
         private const val ACTION_RESUME = "fr.emse.canari.mail.RESUME"
         private const val ACTION_NATIVE_ENDED = "fr.emse.canari.mail.NATIVE_ENDED"
@@ -79,7 +79,7 @@ class MailWatchService : Service() {
         /** The id of the native run this service started last: an earlier run's end ends nothing. */
         @Volatile private var currentRun: Long = 0
 
-        /** The persistent notification's text with no page to give it: the app's resources. */
+        /** The persistent notification's text: the app's resources, in the app's language. */
         fun resumeSpec(context: Context): MailWatchSpec {
             val res = appLocaleContext(context)
             return MailWatchSpec(res.getString(R.string.mail_watch_ongoing_title), res.getString(R.string.mail_watch_ongoing_text))
@@ -102,20 +102,10 @@ class MailWatchService : Service() {
             }
         }
 
-        /**
-         * Starts sent ([MailWatchBridge]) and not yet read by [onStartCommand]: with [running], what
-         * [stopReachesService] reads to decide whether a stop must reach the service.
-         */
-        val startsQueued = java.util.concurrent.atomic.AtomicInteger(0)
-
         /** The intent carrying [command] - the ONE encoding of a command, read back by [commandFrom]. */
         fun intentFor(context: Context, command: MailWatchCommand): Intent {
             val intent = Intent(context, MailWatchService::class.java)
             when (command) {
-                is MailWatchCommand.Start -> intent.setAction(ACTION_START)
-                    .putExtra(EXTRA_TITLE, command.spec.title)
-                    .putExtra(EXTRA_TEXT, command.spec.text)
-                is MailWatchCommand.Stop -> intent.setAction(ACTION_STOP).putExtra(EXTRA_REASON, command.reason)
                 MailWatchCommand.PageGone -> intent.setAction(ACTION_PAGE_GONE)
                 is MailWatchCommand.Resume -> intent.setAction(ACTION_RESUME)
                     .putExtra(EXTRA_TITLE, command.spec.title)
@@ -129,13 +119,6 @@ class MailWatchService : Service() {
         }
 
         private fun commandFrom(intent: Intent?): MailWatchCommand? = when (intent?.action) {
-            ACTION_START -> {
-                val title = intent.getStringExtra(EXTRA_TITLE)
-                val text = intent.getStringExtra(EXTRA_TEXT)
-                if (title.isNullOrBlank() || text.isNullOrBlank()) null
-                else MailWatchCommand.Start(MailWatchSpec(title, text))
-            }
-            ACTION_STOP -> MailWatchCommand.Stop(intent.getStringExtra(EXTRA_REASON) ?: "unspecified")
             ACTION_PAGE_GONE -> MailWatchCommand.PageGone
             ACTION_RESUME -> {
                 val title = intent.getStringExtra(EXTRA_TITLE)
@@ -149,10 +132,47 @@ class MailWatchService : Service() {
         }
 
         /**
-         * `MainActivity.onDestroy`, or a new document (the bridge's `page`): the page that ran the
-         * watcher is gone. On the ops thread, AFTER any claim queued before it: the page's hold is
-         * released first, then the table hands the watch to the native watcher when armed (from PAGE,
-         * or from a NATIVE with no run left - a claim that was never followed by a start), else leaves.
+         * The page hands an armed watch to the native watcher (the bridge's `native`, sent after its
+         * `arm` and once its own on-screen run, if any, has stopped). On the ops thread, so AFTER that
+         * arm sealed the copy: the page's hold is released, then a service holding nothing RESUMES
+         * the native watch, and one already holding it is told the page let go (`PageGone`: a NATIVE
+         * whose run a claim stopped starts it again). Idempotent: a native run that is there stays.
+         * Refused off screen (a foreground start from the background), said to the page as `failed`
+         * `off-screen`, which asks again at its next return on screen.
+         */
+        fun handToNative(context: Context) {
+            val app = context.applicationContext
+            MailWatchVault.ops.execute(guardedMailOp(NativeMailWatcher.threw("hand to native")) {
+                NativeMailWatcher.pageReleased()
+                if (MailWatchVault.armed(app) == null) {
+                    // The arm before this sealed nothing (`armed` `failed` told the page): no watcher.
+                    Log.e(TAG, "ERROR: the page handed the watch over with nothing sealed - no watch runs")
+                    return@guardedMailOp
+                }
+                if (mode != MailWatchMode.OFF) {
+                    app.startService(intentFor(app, MailWatchCommand.PageGone))
+                    return@guardedMailOp
+                }
+                if (!MainActivity.isInForeground) {
+                    Log.i(TAG, "hand to native deferred: the app is not on screen")
+                    MailWatchBridge.emit("failed", StartRefusal.OFF_SCREEN.code)
+                    return@guardedMailOp
+                }
+                try {
+                    app.startForegroundService(intentFor(app, MailWatchCommand.Resume(resumeSpec(app))))
+                    Log.i(TAG, "the page handed the watch to the native watcher")
+                } catch (e: IllegalStateException) {
+                    Log.e(TAG, "hand to native refused: ${e.javaClass.simpleName}")
+                    MailWatchBridge.emit("failed", StartRefusal.REFUSED.code)
+                }
+            })
+        }
+
+        /**
+         * `MainActivity.onDestroy`, a removed task, or a new document (the bridge's `page`): the page
+         * is gone. On the ops thread, AFTER any claim queued before it: the page's hold is released
+         * first, then the table starts the native run again when armed and none is left (a claim
+         * stopped it), else leaves; a native run that is there stays.
          */
         fun stopForPageGone(context: Context) {
             val app = context.applicationContext
@@ -180,7 +200,6 @@ class MailWatchService : Service() {
             if (!running) stopSelf(startId)
             return stickiness()
         }
-        if (command is MailWatchCommand.Start) startsQueued.updateAndGet { maxOf(0, it - 1) }
         val armed = MailWatchVault.armed(this) != null
         val effect = decideMailWatch(mode, command, armed, currentRun, NativeMailWatcher.running)
         Log.i(TAG, "${command.javaClass.simpleName} in $mode (armed=$armed) -> ${effect.javaClass.simpleName}") // log-safe: an enum mode, a boolean and class names
@@ -193,14 +212,6 @@ class MailWatchService : Service() {
         }
         when (effect) {
             is MailWatchEffect.EnterForeground -> enterForeground(effect.spec, effect.mode, startId)
-            is MailWatchEffect.Refresh -> notificationManager().notify(NOTIFICATION_ID, notification(effect.spec))
-            is MailWatchEffect.HandToPage -> {
-                // The page claimed the watch before its run (the native run is joined by then); this
-                // only makes sure, and redraws the text in the page's words.
-                NativeMailWatcher.stopAsync(this, "the page watches")
-                mode = MailWatchMode.PAGE
-                notificationManager().notify(NOTIFICATION_ID, notification(effect.spec))
-            }
             MailWatchEffect.HandToNative -> if (!startNative()) leave("the page holds the watch", startId)
             is MailWatchEffect.Leave -> leave(effect.reason, startId)
             is MailWatchEffect.Ignore -> {
@@ -212,10 +223,9 @@ class MailWatchService : Service() {
     }
 
     /**
-     * STICKY whenever a copy is armed, in PAGE mode too (review of #4213, P2): a process
-     * killed while the page watched is restarted with a null intent, read as a Resume, and the native
-     * watcher takes over from the sealed copy. With nothing armed a restart would only enter the
-     * foreground to leave it, so it is not asked for.
+     * STICKY whenever a copy is armed (review of #4213, P2): a killed process is restarted with a null
+     * intent, read as a Resume, and the native watcher takes over from the sealed copy. With nothing
+     * armed a restart would only enter the foreground to leave it, so it is not asked for.
      */
     private fun stickiness(): Int = if (MailWatchVault.armed(this) != null) START_STICKY else START_NOT_STICKY
 
@@ -247,13 +257,9 @@ class MailWatchService : Service() {
     private fun enterForeground(spec: MailWatchSpec, target: MailWatchMode, startId: Int) {
         if (!enterForegroundOnly(spec, startId)) return
         Log.i(TAG, "in the foreground ($target): the mail watch keeps its connection")
-        if (target == MailWatchMode.NATIVE) {
-            if (!startNative()) {
-                leave("the page holds the watch", startId)
-                return
-            }
-        } else {
-            mode = target
+        if (!startNative()) {
+            leave("the page holds the watch", startId)
+            return
         }
         MailWatchBridge.emit("started", target.name.lowercase())
     }

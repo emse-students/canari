@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('$lib/mobile/androidMailWatch', () => ({
   NATIVE_MAIL_EVENT: 'canari:mail-native',
-  startAndroidMailService: vi.fn(() => true),
-  stopAndroidMailService: vi.fn(),
+  announceAndroidMailTab: vi.fn(),
+  handAndroidMailWatchToNative: vi.fn(),
   armAndroidMailWatch: vi.fn(() => true),
 }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({

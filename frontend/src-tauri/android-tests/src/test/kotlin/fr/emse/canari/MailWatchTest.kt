@@ -8,7 +8,7 @@ import fr.emse.canari.mail.MailWatchMode
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.decideMailWatch
 import fr.emse.canari.mail.forgetTellsService
-import fr.emse.canari.mail.stopReachesService
+import fr.emse.canari.mail.nativeNoticesPosted
 import fr.emse.canari.mail.MAIL_NOTICE_TAGS
 import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
 import fr.emse.canari.mail.MAIL_SUMMARY_TAG
@@ -24,48 +24,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The mail watch service (mail lots 4 and 4b): the page wins while it watches, a page that goes leaves
- * the watch to the native watcher only when a sealed copy is armed, and the link a new-mail notice
- * opens is an allowlist of the app's own Mail tab.
+ * The mail watch service (mail lots 4 and 4b): the service holds the foreground for the NATIVE watcher
+ * only - armed, it owns the watch page or no page, and a page coming or going ends nothing - and the
+ * link a new-mail notice opens is an allowlist of the app's own Mail tab.
  */
 class MailWatchTest {
     private val spec = MailWatchSpec("Réception des mails", "Canari te prévient dès qu'un mail de l'école arrive. Masquer cette notification n'arrête pas la réception.")
 
     private val off = MailWatchMode.OFF
-    private val page = MailWatchMode.PAGE
     private val native = MailWatchMode.NATIVE
 
     @Test
-    fun `a page start enters the foreground once, refreshes after, and takes the watch back from native`() {
-        for (armed in listOf(false, true)) {
-            assertEquals(MailWatchEffect.EnterForeground(spec, page), decideMailWatch(off, MailWatchCommand.Start(spec), armed))
-            assertEquals(MailWatchEffect.Refresh(spec), decideMailWatch(page, MailWatchCommand.Start(spec), armed))
-            assertEquals(MailWatchEffect.HandToPage(spec), decideMailWatch(native, MailWatchCommand.Start(spec), armed))
-        }
+    fun `the service holds the foreground for the native watcher only - there is no page mode`() {
+        // 1.8.4-alpha.6: a page watch in the background hung on its delta until the app came back,
+        // so the page never watches off screen and no mode holds the foreground for it.
+        assertEquals(listOf(off, native), MailWatchMode.entries)
     }
 
     @Test
-    fun `a stop ends the whole watch, page or native`() {
-        assertTrue(decideMailWatch(page, MailWatchCommand.Stop("switch off"), true) is MailWatchEffect.Leave)
-        assertTrue(decideMailWatch(native, MailWatchCommand.Stop("switch off"), true) is MailWatchEffect.Leave)
-        assertTrue(decideMailWatch(off, MailWatchCommand.Stop("switch off"), true) is MailWatchEffect.Ignore)
-    }
-
-    @Test
-    fun `a page that goes hands the watch to native when armed, else leaves`() {
+    fun `a page that lets the watch go ends no native run`() {
         val gone = MailWatchCommand.PageGone
-        assertEquals(MailWatchEffect.HandToNative, decideMailWatch(page, gone, armed = true))
-        assertTrue(decideMailWatch(page, gone, armed = false) is MailWatchEffect.Leave)
         assertTrue(decideMailWatch(native, gone, armed = true) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(native, gone, armed = false) is MailWatchEffect.Ignore)
         assertTrue(decideMailWatch(off, gone, armed = true) is MailWatchEffect.Ignore)
     }
 
     @Test
-    fun `boot, an update or a restart resumes native only when armed and idle`() {
+    fun `boot, an update, a restart or the page's hand-over resumes native only when armed and idle`() {
         val resume = MailWatchCommand.Resume(spec)
         assertEquals(MailWatchEffect.EnterForeground(spec, native), decideMailWatch(off, resume, armed = true))
         assertTrue(decideMailWatch(off, resume, armed = false) is MailWatchEffect.Ignore)
-        assertTrue(decideMailWatch(page, resume, armed = true) is MailWatchEffect.Ignore)
+        // A second hand-over while the native watcher runs: one watcher, nothing started twice.
         assertTrue(decideMailWatch(native, resume, armed = true) is MailWatchEffect.Ignore)
     }
 
@@ -73,7 +62,6 @@ class MailWatchTest {
     fun `a native run that ends by itself ends the native watch only`() {
         val ended = MailWatchCommand.NativeEnded("the password was refused", run = 3)
         assertTrue(decideMailWatch(native, ended, armed = false, currentRun = 3) is MailWatchEffect.Leave)
-        assertTrue(decideMailWatch(page, ended, armed = false, currentRun = 3) is MailWatchEffect.Ignore)
         assertTrue(decideMailWatch(off, ended, armed = false, currentRun = 3) is MailWatchEffect.Ignore)
     }
 
@@ -95,10 +83,12 @@ class MailWatchTest {
     }
 
     @Test
-    fun `a stop reaches the service only when a watch is held or a start is queued`() {
-        assertTrue(!stopReachesService(running = false, startsQueued = 0))
-        assertTrue(stopReachesService(running = true, startsQueued = 0))
-        assertTrue(stopReachesService(running = false, startsQueued = 1))
+    fun `the native watcher posts nothing while the reader looks at the Mail tab`() {
+        assertFalse(nativeNoticesPosted(appOnScreen = true, mailTabShown = true))
+        assertTrue(nativeNoticesPosted(appOnScreen = true, mailTabShown = false))
+        // Off screen the Mail tab the page last said is not looked at: the notice is posted.
+        assertTrue(nativeNoticesPosted(appOnScreen = false, mailTabShown = true))
+        assertTrue(nativeNoticesPosted(appOnScreen = false, mailTabShown = false))
     }
 
     @Test
@@ -107,10 +97,9 @@ class MailWatchTest {
     }
 
     @Test
-    fun `a forget ends a native watch and leaves the page's to the page`() {
-        // Review B1: erase while NATIVE, with no page running - the service leaves.
+    fun `a forget ends a native watch`() {
+        // Review B1: erase while NATIVE - the service leaves.
         assertTrue(decideMailWatch(native, MailWatchCommand.Forgotten, armed = false) is MailWatchEffect.Leave)
-        assertTrue(decideMailWatch(page, MailWatchCommand.Forgotten, armed = false) is MailWatchEffect.Ignore)
         assertTrue(decideMailWatch(off, MailWatchCommand.Forgotten, armed = false) is MailWatchEffect.Ignore)
     }
 
@@ -175,10 +164,13 @@ class MailWatchTest {
     @Test
     fun `the bridge knows its nine ops and nothing else`() {
         assertEquals(
-            listOf("start", "stop", "notify", "summary", "page", "claim", "arm", "forget", "release"),
+            listOf("notify", "summary", "page", "native", "view", "claim", "arm", "forget", "release"),
             MailBridgeOp.entries.map { it.wire },
         )
-        assertEquals(MailBridgeOp.STOP, MailBridgeOp.of("stop"))
+        // The page's foreground hold is gone: a `start` or a `stop` is an unknown op.
+        assertEquals(null, MailBridgeOp.of("start"))
+        assertEquals(null, MailBridgeOp.of("stop"))
+        assertEquals(MailBridgeOp.NATIVE, MailBridgeOp.of("native"))
         assertEquals(MailBridgeOp.SUMMARY, MailBridgeOp.of("summary"))
         assertEquals(null, MailBridgeOp.of("eval"))
     }

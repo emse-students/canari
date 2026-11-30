@@ -12,7 +12,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import fr.emse.canari.call.StartRefusal
 import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_TAG
 import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
 import fr.emse.canari.mail.MAIL_SUMMARY_TAG
@@ -20,15 +19,12 @@ import fr.emse.canari.mail.MailBridgeOp
 import fr.emse.canari.mail.MailNotice
 import fr.emse.canari.mail.MailNoticeError
 import fr.emse.canari.mail.MailSummary
-import fr.emse.canari.mail.MailWatchCommand
-import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.NativeVaultRecord
 import fr.emse.canari.mail.armMailOp
 import fr.emse.canari.mail.nativeAddress
 import fr.emse.canari.mail.mailBridgeMessageAccepted
 import fr.emse.canari.mail.mailNoticeOf
 import fr.emse.canari.mail.mailSummaryOf
-import fr.emse.canari.mail.stopReachesService
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -37,13 +33,13 @@ import org.json.JSONObject
  * docs/wiki/mail-client-transport.md#as-built---lot-4). Its twin is `mobile/androidMailWatch.ts`.
  *
  * Down: `MainActivity` registers `window.canariMail` through [register] - a WEB MESSAGE LISTENER,
- * one JSON op per message (`start`, `stop`, `notify`, `summary`, and for lot 4b's native watcher
- * `page`, `claim`, `arm`, `forget`, `release`), delivered only from the app's origins
+ * one JSON op per message (`notify`, `summary`, `view`, and for lot 4b's native watcher `page`,
+ * `native`, `claim`, `arm`, `forget`, `release`), delivered only from the app's origins
  * (`mailBridgeOrigins`) and acted on only from the top frame.
- * Up: ONE DOM event, `canari:mail-native`, `kind` `started` (`code` the mode: `page` or `native`),
- * `failed` (with the [StartRefusal] `code`: `off-screen` is answered by the page at its next return
- * on screen), `stopped` (the service went away on its own), `handed` (the native run is joined: the
- * page's own run may start) or `armed` (`code` `ok` / `failed`).
+ * Up: ONE DOM event, `canari:mail-native`, `kind` `started` (`code` `native`), `failed` (with the
+ * `StartRefusal` `code`: `off-screen` is answered by the page at its next return on screen),
+ * `stopped` (the service went away on its own), `handed` (the native run is joined: the page's own
+ * on-screen run may start) or `armed` (`code` `ok` / `failed`).
  *
  * A new-mail notification is posted HERE, natively, because its tap must open the message: the
  * notification plugin's tap opens the app onto nothing (`useNotifications.svelte.ts`). It carries no
@@ -64,6 +60,13 @@ object MailWatchBridge {
     private const val GROUP = "canari_mail"
 
     @Volatile private var webView: WebView? = null
+
+    /**
+     * Whether the page said its Mail tab is shown (`view`): with the app on screen, the native watcher
+     * then posts nothing ([fr.emse.canari.mail.nativeNoticesPosted]) - the reader sees the mail land.
+     */
+    @Volatile var mailTabShown: Boolean = false
+        private set
 
     fun attach(view: WebView) {
         webView = view
@@ -244,8 +247,6 @@ object MailWatchBridge {
             return
         }
         when (MailBridgeOp.of(o.optString("op", ""))) {
-            MailBridgeOp.START -> start(context, MailWatchSpec(o.optString("title", ""), o.optString("text", "")))
-            MailBridgeOp.STOP -> stop(context, o.optString("reason", "").ifBlank { "unspecified" })
             MailBridgeOp.NOTIFY -> mailNoticeOf(
                 o.optLong("itemId", -1),
                 o.optString("title", ""),
@@ -261,6 +262,11 @@ object MailWatchBridge {
                 o.optString("link", ""),
             ).fold(onSuccess = { postSummary(context, it) }, onFailure = ::refused)
             MailBridgeOp.PAGE -> MailWatchService.stopForPageGone(context)
+            MailBridgeOp.NATIVE -> MailWatchService.handToNative(context)
+            MailBridgeOp.VIEW -> {
+                mailTabShown = o.optBoolean("mailTab", false)
+                Log.d(TAG, "the Mail tab is shown: $mailTabShown") // log-safe: a boolean the page sent, never content
+            }
             MailBridgeOp.CLAIM -> claim(context, o.optString("id", ""))
             MailBridgeOp.ARM -> arm(
                 context,
@@ -279,7 +285,7 @@ object MailWatchBridge {
     }
 
     /**
-     * The page's watcher is about to run: every native run stops and is JOINED - it writes no cursor
+     * The page's ON-SCREEN watcher is about to run: every native run stops and is JOINED - it writes no cursor
      * and posts nothing any more - before `handed`, carrying the claim's [id], lets THAT claim's run
      * start. On the ops thread (a join, ordered with the release, arms and forgets); a claim that
      * throws answers `claim-failed` for [id], never nothing.
@@ -318,49 +324,5 @@ object MailWatchBridge {
     private fun refused(error: Throwable) {
         val why = (error as? MailNoticeError)?.refusal?.name ?: error.javaClass.simpleName
         Log.e(TAG, "notice refused: $why") // log-safe: an enum constant or a class name, never the notice's text
-    }
-
-    private fun start(context: Context, spec: MailWatchSpec) {
-        if (spec.title.isBlank() || spec.text.isBlank()) {
-            Log.e(TAG, "start refused: an empty notification text")
-            return
-        }
-        // A foreground service starts only from an app on screen - unless the service already holds
-        // the foreground (a NATIVE watch the page takes back): the next return on screen asks again
-        // (the page listens for the `off-screen` code).
-        if (!MainActivity.isInForeground && !MailWatchService.running) {
-            Log.i(TAG, "start deferred: the app is not on screen")
-            emit("failed", StartRefusal.OFF_SCREEN.code)
-            return
-        }
-        MailWatchService.startsQueued.incrementAndGet()
-        try {
-            context.startService(MailWatchService.intentFor(context, MailWatchCommand.Start(spec)))
-            Log.i(TAG, "start sent")
-        } catch (e: IllegalStateException) {
-            MailWatchService.startsQueued.updateAndGet { maxOf(0, it - 1) }
-            Log.e(TAG, "start refused: ${e.javaClass.simpleName}")
-            emit("failed", StartRefusal.REFUSED.code)
-        }
-    }
-
-    /**
-     * Sent to the service only when [stopReachesService] says it holds the foreground or has a start
-     * queued: the page stops at every launch with the switch off, and a service started then only to
-     * ignore the stop is work for nothing (review of #4212, P3-6).
-     */
-    private fun stop(context: Context, reason: String) {
-        if (!stopReachesService(MailWatchService.running, MailWatchService.startsQueued.get())) {
-            Log.d(TAG, "stop answered in process: no watch held, no start queued")
-            return
-        }
-        try {
-            context.startService(MailWatchService.intentFor(context, MailWatchCommand.Stop(reason)))
-            Log.i(TAG, "stop sent (held=${MailWatchService.running})") // log-safe: a boolean, never content
-        } catch (e: IllegalStateException) {
-            // A background process may not start even a stopping service; one that holds the
-            // foreground is itself in the foreground, so a refusal here means nothing was held.
-            Log.i(TAG, "stop not delivered (held=${MailWatchService.running}): ${e.javaClass.simpleName}") // log-safe: a boolean and a class name
-        }
     }
 }

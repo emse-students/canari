@@ -1,14 +1,13 @@
 import { untrack } from 'svelte';
 import {
   NATIVE_MAIL_EVENT,
+  announceAndroidMailTab,
   announceAndroidPageReplaced,
   armAndroidMailWatch,
   claimAndroidMailWatch,
+  handAndroidMailWatchToNative,
   releaseAndroidMailWatch,
-  startAndroidMailService,
-  stopAndroidMailService,
 } from '$lib/mobile/androidMailWatch';
-import { m } from '$lib/paraglide/messages';
 import {
   isVersionVerdictSettled,
   serverMailMode,
@@ -45,16 +44,18 @@ import { ZimbraSoapClient } from './soapClient';
  * server's switch off - and a run that ends BY ITSELF (the mailbox refused it) says so, so what was
  * held for it (the Web Lock, the Android service) is released at once.
  *
- * - **Android**: the same, plus `MailWatchService` holding the foreground while it runs, so the
- *   watch survives the app leaving the screen (the persistent connection of D11). A stop is ALWAYS
- *   sent when the watch should not run, and on a `started` for a page the page did not ask for.
- *   **With no page, the NATIVE watcher (lot 4b)**: while the switch is on AND the password is
- *   remembered, the page ARMS a Keystore-sealed copy of it (`arm`); when the page goes (a new
- *   document says so with `page`), at boot and after the process is killed, the service runs the
- *   native watcher from that copy. The page CLAIMS the watch before its own run starts (`claim`,
- *   answered once the native run is joined), so one watcher runs at a time over the one cursor. A
- *   fact READ false (the switch, the server, the mailbox ended, the password not remembered) erases
- *   the copy (`eraseNativeMailPassword`).
+ * - **Android: A BACKGROUNDED PAGE NEVER WATCHES.** Measured on 1.8.4-alpha.6: a paused WebView
+ *   defers the page's large IPC answers, so a page watch that left the screen read the wait's small
+ *   answer and then hung on its delta until the app came back. So the OWNER is decided by one durable
+ *   fact, the sealed copy ({@link nativeOwnsWatch}): while the switch is on AND the password is
+ *   remembered, the page ARMS a Keystore-sealed copy of it (`arm`) and then HANDS the watch to the
+ *   NATIVE watcher (`native`, lot 4b), which runs under `MailWatchService` page or no page - at boot,
+ *   after the process is killed, and while the app is open; the page runs no loop of its own then.
+ *   With nothing to seal ("remember" unticked) the page watches ON SCREEN ONLY, holding no service,
+ *   and the switch's hint says background alerts need "remember". That on-screen run CLAIMS the watch
+ *   first (`claim`, answered once any native run is joined), so one watcher runs at a time over the
+ *   one cursor. A fact READ false (the switch, the server, the mailbox ended, the password not
+ *   remembered) erases the copy (`eraseNativeMailPassword`), which stops the native run.
  * - **iOS**: in the foreground it runs as anywhere; in the background iOS freezes the app, and the
  *   system's background refresh (`canari_ios.mm`, `BGAppRefreshTask`) asks the page for ONE check,
  *   when the system allows - best effort, no promise of immediacy (owner, 2026-11-27). The system is
@@ -102,9 +103,11 @@ export interface WatchFacts {
    */
   signedIn: boolean;
   /**
-   * Whether the WAITING loop may run: always, except on iOS off screen - there the system's
-   * background refresh asks for ONE check (`backgroundRefresh`), and a loop holding a wait set open
-   * from a frozen app is work the system will kill, not a watch.
+   * Whether the page's WAITING loop may run: always, except off screen on a phone. On iOS the system's
+   * background refresh asks for ONE check there (`backgroundRefresh`), and a loop holding a wait set
+   * open from a frozen app is work the system will kill, not a watch. On Android a backgrounded page's
+   * large IPC answers wait for the app to come back (1.8.4-alpha.6): off screen only the NATIVE
+   * watcher watches ({@link nativeOwnsWatch}).
    */
   loopAllowed: boolean;
 }
@@ -212,6 +215,19 @@ export function nativeWatchWanted(
   const wanted = backgroundRefreshWanted(facts, previous);
   if (wanted === true && facts.state === 'ready' && !facts.remembered) return false;
   return wanted;
+}
+
+/**
+ * Whether the NATIVE watcher owns the watch on Android (lot 4b): exactly when the page arms a sealed
+ * copy ({@link nativeWatchWanted} `true` - the switch on, the password remembered, every fact READ).
+ * The page then runs no loop of its own, on screen or off: one owner, decided by a durable fact, no
+ * hand-over per trip to the background and no extra sign-in per app switch. Pure.
+ */
+export function nativeOwnsWatch(
+  facts: WatchFacts,
+  previous: MailSessionState['kind'] | null
+): boolean {
+  return nativeWatchWanted(facts, previous) === true;
 }
 
 /** Whether the reader is looking at the Mail tab now: a new mail is then seen landing, not notified. */
@@ -418,10 +434,10 @@ export function watchMailNotifications(): void {
   let running: { client: MailClient; watcher: MailWatcher; lock: AbortController } | null = null;
   /** The client whose run ended by itself: not restarted until one of its facts changes. */
   let endedBy: { client: MailClient; key: string } | null = null;
-  let serviceHeld = false;
-  let serviceRefusedOffScreen = false;
   /** A run turned on again starts after the switch-off's cursor erase (review P3-8). */
   const eraseOrder = new CursorEraseOrder();
+  /** The page's last run stop, settled once that run has ended: what a hand-over to native awaits. */
+  let lastPageStop: Promise<void> = Promise.resolve();
   let lastState: { client: MailClient; kind: MailSessionState['kind'] } | null = null;
   let lastWanted: { client: MailClient; wanted: boolean } | null = null;
   let lastFacts: WatchFacts | null = null;
@@ -445,32 +461,22 @@ export function watchMailNotifications(): void {
     });
   };
 
-  const holdService = (run: boolean) => {
-    if (!isAndroidTauriRuntime()) return;
-    if (run && !serviceHeld) {
-      serviceHeld = startAndroidMailService({
-        title: m.mail_watch_ongoing_title(),
-        text: m.mail_watch_ongoing_text(),
-      });
-    } else if (!run && serviceHeld) {
-      serviceHeld = false;
-      serviceRefusedOffScreen = false;
-      stopAndroidMailService('the watch stopped');
-    }
-  };
-
   const apply = (facts: WatchFacts) => {
     lastFacts = facts;
     if (endedBy && (endedBy.client !== facts.client || endedBy.key !== factsKey(facts))) {
       endedBy = null;
     }
-    const run = watcherShouldRun(facts) && endedBy === null;
+    const previous = lastState && lastState.client === facts.client ? lastState.kind : null;
+    // Android: armed, the native watcher owns the watch and the page runs no loop (nativeOwnsWatch).
+    const nativeOwns = isAndroidTauriRuntime() && nativeOwnsWatch(facts, previous);
+    const run = watcherShouldRun(facts) && endedBy === null && !nativeOwns;
     let stopped: Promise<void> = Promise.resolve();
     if (running && (!run || running.client !== facts.client)) {
       const ending = running;
       running = null;
       ending.lock.abort();
       stopped = ending.watcher.stop(run ? 'another mailbox' : 'a fact turned false');
+      lastPageStop = stopped;
       if (isAndroidTauriRuntime()) releaseOnceStopped(stopped);
     }
     if (run && !running && facts.client) {
@@ -483,8 +489,6 @@ export function watchMailNotifications(): void {
         runExclusive(userId, watcher, lock.signal, (reason) => endRun(client, reason))
       );
     }
-    holdService(running !== null);
-
     // The switch turned OFF: once the watcher has stopped, its cursor goes (I1) - turned on again,
     // it takes a new baseline.
     if (facts.client) {
@@ -502,7 +506,6 @@ export function watchMailNotifications(): void {
       }
     }
 
-    const previous = lastState && lastState.client === facts.client ? lastState.kind : null;
     lastState = facts.client ? { client: facts.client, kind: facts.state } : null;
     if (facts.state === 'closed' && previous !== 'closed' && facts.client) {
       // D8 erased the switch's key: the value this document read for it goes with it.
@@ -536,7 +539,11 @@ export function watchMailNotifications(): void {
     }
   };
 
-  /** Arms or erases the native watcher's sealed copy when what decides it changed (lot 4b). */
+  /**
+   * Arms or erases the native watcher's sealed copy when what decides it changed (lot 4b). An arm is
+   * followed by the hand-over (`native`) once the page's last run, if any, has ended (`lastPageStop`):
+   * the native op queue runs it after the seal, and no two watchers ever write the one cursor.
+   */
   const applyNativeCopy = (
     facts: WatchFacts,
     previous: MailSessionState['kind'] | null,
@@ -560,7 +567,16 @@ export function watchMailNotifications(): void {
       void eraseNativeMailPassword(client.userId);
       return;
     }
-    void armNativeCopyIfCurrent(client, () => lastNativeKey === key);
+    const current = () => lastNativeKey === key;
+    void armNativeCopyIfCurrent(client, current).then(async (sent) => {
+      if (!sent) return;
+      await lastPageStop;
+      if (!current()) {
+        Log.d('MAIL-WATCH', 'the native copy decision moved on - the watch is not handed over');
+        return;
+      }
+      handAndroidMailWatchToNative();
+    });
   };
 
   /**
@@ -574,13 +590,14 @@ export function watchMailNotifications(): void {
     running = null;
     ended.lock.abort();
     endedBy = { client, key: factsKey(lastFacts) };
-    holdService(false);
     if (isAndroidTauriRuntime()) releaseAndroidMailWatch();
   };
   runEndedListener = endRun;
 
-  // iOS: the waiting loop runs on screen only (see WatchFacts.loopAllowed) - told by the event.
+  // On a phone the page's waiting loop runs on screen only (see WatchFacts.loopAllowed) - told by the event.
+  const phone = isIosTauriRuntime() || isAndroidTauriRuntime();
   let appOnScreen = $state(isAppOnScreen());
+  if (phone) onAppScreenChange((onScreen) => (appOnScreen = onScreen));
   if (isIosTauriRuntime()) {
     // What a launch reports - read on a COLD background launch by the system (device-verification
     // MAIL-N 3.5): `hidden` there keeps the loop off and lets only the one check run.
@@ -588,7 +605,6 @@ export function watchMailNotifications(): void {
       'MAIL-WATCH',
       `iOS start: on screen ${untrack(() => appOnScreen)}, visibilityState ${typeof document === 'undefined' ? 'none' : document.visibilityState}`
     );
-    onAppScreenChange((onScreen) => (appOnScreen = onScreen));
   }
 
   $effect.root(() => {
@@ -611,46 +627,40 @@ export function watchMailNotifications(): void {
             ? client.store.sessionState.remembered
             : false,
         signedIn: currentUserId() !== null,
-        loopAllowed: !isIosTauriRuntime() || appOnScreen,
+        loopAllowed: !phone || appOnScreen,
       };
       untrack(() => apply(facts));
     });
   });
 
   if (isAndroidTauriRuntime() && typeof window !== 'undefined') {
+    // A new document: the native side forgets what the document before it said of its Mail tab.
+    announceAndroidMailTab();
     // The document before this one is gone: `apply` settles its watch once the facts are read (a run
-    // claims it; with none, `page` hands an armed watch to native, or ends an unarmed one).
+    // claims it; with none, `page` lets an armed native watch run on, or ends an unarmed one).
     window.addEventListener(NATIVE_MAIL_EVENT, (event) => {
       const detail = (event as CustomEvent<{ kind?: string; code?: string }>).detail ?? {};
       Log.i(
         'MAIL-WATCH',
         `service: ${detail.kind ?? 'unreadable'}${detail.code ? ` (${detail.code})` : ''}`
       );
-      if (detail.kind === 'started' && detail.code === 'page' && !running) {
-        // A page start that raced a stop: the watch it was for is gone, so it goes too. A NATIVE
-        // start is the watch with no page (boot, a restart) - this page claims it when it runs.
-        serviceHeld = false;
-        stopAndroidMailService('started with no watch running');
-        return;
-      }
       if (detail.kind === 'armed' && detail.code === 'failed') {
-        // The copy was not sealed (a forget came first, the storage locked, a write failed): the
-        // next apply decides again rather than believing it armed.
+        // The copy was not sealed (a forget came first, the storage locked, a write failed): the next
+        // apply decides again rather than believing it armed. While the facts still want it, the
+        // hand-over after it found nothing and NO watcher runs - said as the failure it is.
+        if (lastFacts && nativeOwnsWatch(lastFacts, null))
+          Log.w('MAIL-WATCH', 'ERROR: the sealed copy was not written - no watcher runs');
         lastNativeKey = null;
         return;
       }
-      if (detail.kind === 'failed' || detail.kind === 'stopped') {
-        serviceHeld = false;
-        serviceRefusedOffScreen = detail.code === 'off-screen';
+      if (detail.kind === 'failed') {
+        // The native watch's foreground start was refused (off screen: Android refuses it from the
+        // background). The key is cleared, so the next apply - the return on screen is one, since
+        // `loopAllowed` reads it - arms and hands over again: told by that event, never by a timer.
+        lastNativeKey = null;
+        if (detail.code !== 'off-screen')
+          Log.w('MAIL-WATCH', 'ERROR: the native watch was refused');
       }
-    });
-    // Android refuses a foreground service started from the background: the next return on screen
-    // asks again - told by that event, never by a timer.
-    onAppScreenChange((onScreen) => {
-      if (!onScreen || !serviceRefusedOffScreen || !lastFacts) return;
-      serviceRefusedOffScreen = false;
-      Log.i('MAIL-WATCH', 'back on screen after an off-screen refusal - asking the service again');
-      apply(lastFacts);
     });
   }
 

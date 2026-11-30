@@ -25,6 +25,7 @@ import fr.emse.canari.mail.forgetTellsService
 import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.mail.mailSummaryOf
 import fr.emse.canari.mail.nativeNoticeOf
+import fr.emse.canari.mail.nativeNoticesPosted
 import fr.emse.canari.mail.soapEnvelope
 import fr.emse.canari.push.throwableSite
 import org.json.JSONObject
@@ -39,8 +40,10 @@ import kotlin.concurrent.withLock
 /**
  * THE NATIVE NEW-MAIL WATCHER, ANDROID'S SIDE (lot 4b, docs/wiki/mail-client-transport.md#as-built---lot-4b-the-native-android-watcher).
  *
- * The page's watcher (`mailWatcher.ts`), run with no page: [MailWatchService] starts it at boot, after
- * an update, after the system restarted a killed process, and when the page goes. WHAT the run does
+ * The page's watcher (`mailWatcher.ts`), run natively: whenever a sealed copy is armed it is THE
+ * watcher on Android, page or no page (a backgrounded page's large IPC answers wait for the app to
+ * come back, 1.8.4-alpha.6). [MailWatchService] starts it at boot, after an update, after the system
+ * restarted a killed process, and when the page hands an armed watch over. WHAT the run does
  * is pure and tested on a JVM ([NativeMailRun], `NativeMailRunTest`); this object is its ports: it
  * talks to [NATIVE_MAIL_SOAP_URL] over the PLATFORM's TLS (`HttpsURLConnection`: the system trust
  * store, hostname verification, NO redirect followed), opens the sealed copy ([MailWatchVault]) at
@@ -49,7 +52,7 @@ import kotlin.concurrent.withLock
  *
  * ONE WRITER OF THE CURSOR AT A TIME. Each run is its own [Run] handle, stopped by the handle captured
  * at the call (a stop never lands on a run started after it). The page CLAIMS the watch before its own
- * run starts ([stopAndJoin], the bridge's `claim`): it is answered once the native run that was there
+ * ON-SCREEN run starts (only with nothing armed) ([stopAndJoin], the bridge's `claim`): it is answered once the native run that was there
  * is JOINED, and no native run starts again until the page lets the watch go ([pageReleased]).
  *
  * CLAIM, RELEASE, ARM AND FORGET RUN ON ONE THREAD ([MailWatchVault.ops]), in the order their
@@ -375,6 +378,11 @@ object NativeMailWatcher {
 
     /** The page's `postMailNotices`, with the app's own words. */
     private fun postNotices(context: Context, fresh: List<NativeInboxItem>) {
+        if (!nativeNoticesPosted(MainActivity.isInForeground, MailWatchBridge.mailTabShown)) {
+            // The page's rule: the reader looks at the Mail tab, the mail is seen landing.
+            Log.i(TAG, "${fresh.size} new mail(s) - the Mail tab is on screen, nothing posted")
+            return
+        }
         val res = appLocaleContext(context)
         val texts = NativeNoticeTexts(
             res.getString(R.string.mail_sender_unknown),

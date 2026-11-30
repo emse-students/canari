@@ -4,16 +4,19 @@ package fr.emse.canari.mail
  * THE MAIL WATCH SERVICE'S DECISIONS, WITH NOTHING FROM ANDROID IN THEM (lot 4,
  * docs/wiki/mail-client-transport.md#as-built---lot-4).
  *
- * The new-mail watcher runs in the page while there is one; [fr.emse.canari.MailWatchService] keeps
- * the process in the foreground while it does (the persistent connection of D11), and with no page
- * runs the native watcher of lot 4b ([MailWatchMode.NATIVE], `NativeMailWatch.kt`). Every command reaching the service
- * goes through [decideMailWatch], and every notice the page hands the native builder through
- * [mailNoticeOf] - pure, so `android-tests` runs both on a JVM (`MailWatchTest`).
+ * ON ANDROID A BACKGROUNDED PAGE NEVER WATCHES (1.8.4-alpha.6, measured on the Mi 9T): a paused
+ * WebView defers the page's large IPC answers, so a page watch that went to the background hung on its
+ * delta until the app came back. So whenever a sealed copy is armed the NATIVE watcher of lot 4b owns
+ * the watch, page or no page ([MailWatchMode.NATIVE], `NativeMailWatch.kt`), and
+ * [fr.emse.canari.MailWatchService] holds the foreground for it (the persistent connection of D11);
+ * the page watches by itself only on screen, and only with nothing armed, holding no service. Every
+ * command reaching the service goes through [decideMailWatch], and every notice the page hands the
+ * native builder through [mailNoticeOf] - pure, so `android-tests` runs both on a JVM (`MailWatchTest`).
  *
  * Compiled by the JVM test project too, so nothing here may import Android (see `PushRecoveryLadder`).
  */
 
-/** The persistent notification while the service holds the foreground: the page's Paraglide text, or the native resources' at a resume. */
+/** The persistent notification while the service holds the foreground: the native resources' text. */
 data class MailWatchSpec(val title: String, val text: String)
 
 /** Who watches while the service holds the foreground (lot 4b). */
@@ -21,29 +24,24 @@ enum class MailWatchMode {
     /** Nothing held. */
     OFF,
 
-    /** The page's watcher runs (`mailWatcher.ts`); the service only keeps the process's network. */
-    PAGE,
-
-    /** No page: the native watcher runs from the sealed copy ([NativeVaultRecord]). */
+    /** The native watcher runs from the sealed copy ([NativeVaultRecord]), with or without a page. */
     NATIVE,
 }
 
 /** What reaches the service. */
 sealed interface MailWatchCommand {
-    /** The page's watch runs: hold the foreground with [spec]. */
-    data class Start(val spec: MailWatchSpec) : MailWatchCommand
-
-    /** The page's watch is not wanted (the switch off, a sign-out, D8, `mail_mode` off): ALL of it ends. */
-    data class Stop(val reason: String) : MailWatchCommand
-
     /**
-     * The page is gone - the activity destroyed, a new document replaced it, or the task swiped away
-     * from Recents (it arrives as `onTaskRemoved`, which logs which).
+     * The page let the watch go - the activity destroyed, a new document replaced it, the task swiped
+     * away from Recents (it arrives as `onTaskRemoved`, which logs which), or the page handed an armed
+     * watch over (`native`) - while the service already held the foreground.
      */
     data object PageGone : MailWatchCommand
 
-    /** No page, and a reason to watch again: the phone booted, the app was updated, or the system
-     *  restarted the service after killing the process. [spec] is the native resources' text. */
+    /**
+     * A reason to watch natively with nothing held: the phone booted, the app was updated, the system
+     * restarted the service after killing the process, or the page handed an armed watch over
+     * (`native`). [spec] is the native resources' text.
+     */
     data class Resume(val spec: MailWatchSpec) : MailWatchCommand
 
     /**
@@ -61,13 +59,7 @@ sealed interface MailWatchCommand {
 sealed interface MailWatchEffect {
     data class EnterForeground(val spec: MailWatchSpec, val mode: MailWatchMode) : MailWatchEffect
 
-    /** Already in the foreground for the page: the notification's text is redrawn (a language change). */
-    data class Refresh(val spec: MailWatchSpec) : MailWatchEffect
-
-    /** The page takes the watch back: the native run stops (the page claimed it first, joined). */
-    data class HandToPage(val spec: MailWatchSpec) : MailWatchEffect
-
-    /** The page went and a sealed copy is there: the foreground stays, the native watcher starts. */
+    /** In the foreground with no native run left and a sealed copy there: the native watcher starts. */
     data object HandToNative : MailWatchEffect
 
     data class Leave(val reason: String) : MailWatchEffect
@@ -79,11 +71,11 @@ sealed interface MailWatchEffect {
  * The one transition table. [armed] is whether a sealed copy exists (the user ticked "remember" AND
  * turned the switch on - the page arms it only then, and every forget path erases it). [currentRun]
  * is the id of the native run the service started last; [nativeAlive] whether a native run is
- * going (a page that claimed it and then went leaves NATIVE with none - the next page-gone starts one).
+ * going (a page that claimed it for its on-screen watch leaves NATIVE with none until the forget
+ * that came with that claim lands - or the next page-gone starts one again).
  *
- * - THE PAGE WINS while it watches: a start hands the watch to it, from either state.
- * - A page that goes leaves the watch to the native watcher when armed, else ends it.
- * - NOTHING BUT A STOP, A FORGET OR ITS OWN END ENDS A NATIVE RUN: it is the watch with no page.
+ * - THE SEALED COPY DECIDES THE OWNER: armed, the native watcher watches; the page never does then.
+ * - NOTHING BUT A FORGET OR ITS OWN END ENDS A NATIVE RUN - a page coming or going does not.
  */
 fun decideMailWatch(
     mode: MailWatchMode,
@@ -92,20 +84,9 @@ fun decideMailWatch(
     currentRun: Long = 0,
     nativeAlive: Boolean = true,
 ): MailWatchEffect = when (command) {
-    is MailWatchCommand.Start -> when (mode) {
-        MailWatchMode.OFF -> MailWatchEffect.EnterForeground(command.spec, MailWatchMode.PAGE)
-        MailWatchMode.PAGE -> MailWatchEffect.Refresh(command.spec)
-        MailWatchMode.NATIVE -> MailWatchEffect.HandToPage(command.spec)
-    }
-    is MailWatchCommand.Stop ->
-        if (mode != MailWatchMode.OFF) MailWatchEffect.Leave(command.reason) else MailWatchEffect.Ignore("stop with no watch held (${command.reason})")
     MailWatchCommand.PageGone -> {
-        val what = "the page is gone"
+        val what = "the page let the watch go"
         when (mode) {
-            MailWatchMode.PAGE -> when {
-                !armed -> MailWatchEffect.Leave("$what, nothing sealed")
-                else -> MailWatchEffect.HandToNative
-            }
             MailWatchMode.NATIVE -> when {
                 nativeAlive -> MailWatchEffect.Ignore("$what - the native watcher runs without it")
                 armed -> MailWatchEffect.HandToNative
@@ -126,15 +107,15 @@ fun decideMailWatch(
     }
     MailWatchCommand.Forgotten ->
         if (mode == MailWatchMode.NATIVE) MailWatchEffect.Leave("the sealed copy is forgotten")
-        else MailWatchEffect.Ignore("forgotten - the page's watch (if any) is the page's to stop")
+        else MailWatchEffect.Ignore("forgotten with no native watch held")
 }
 
 /**
- * Whether a stop must reach the service: only when it holds the foreground, or a start it has not
- * read yet is queued (a stop dropped then would leave that start holding a foreground nobody runs).
- * Otherwise the stop is answered in process - no service started at every launch for nothing.
+ * Whether the native watcher posts the notices it found: not while the reader is looking at the Mail
+ * tab ([appOnScreen] AND the page said its Mail tab is shown, the bridge's `view`) - the page's own
+ * rule (`notifyUnlessOnScreen`): the mail is seen landing, and its cursor is written all the same.
  */
-fun stopReachesService(running: Boolean, startsQueued: Int): Boolean = running || startsQueued > 0
+fun nativeNoticesPosted(appOnScreen: Boolean, mailTabShown: Boolean): Boolean = !(appOnScreen && mailTabShown)
 
 /** The tag every new-mail notification is posted under: its id is the message's, in its own space. */
 const val MAIL_NOTIFICATION_TAG = "canari_mail"
@@ -194,12 +175,21 @@ fun mailSummaryOf(count: Long, title: String, body: String, publicTitle: String,
 
 /** What the page's bridge may ask, one JSON message each (`androidMailWatch.ts`). */
 enum class MailBridgeOp(val wire: String) {
-    START("start"), STOP("stop"), NOTIFY("notify"), SUMMARY("summary"),
+    NOTIFY("notify"), SUMMARY("summary"),
 
     /** A new document: the page before it is gone (`PageGone`). */
     PAGE("page"),
 
-    /** The page's watcher is about to run: the native run stops, joined, then `handed` answers. */
+    /**
+     * The page's facts want the native watch (switch on, password remembered) and its arm was sent
+     * before this: the native watcher owns the watch from now, page or no page (`Resume` / `PageGone`).
+     */
+    NATIVE("native"),
+
+    /** Whether the page's Mail tab is shown ([nativeNoticesPosted]). */
+    VIEW("view"),
+
+    /** The page's ON-SCREEN watcher is about to run: the native run stops, joined, then `handed` answers. */
     CLAIM("claim"),
 
     /** Seal the password for the native watcher (lot 4b): only with "remember" ticked AND the switch on. */
