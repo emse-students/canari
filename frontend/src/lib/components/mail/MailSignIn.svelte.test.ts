@@ -62,6 +62,23 @@ describe('MailSignIn', () => {
     flushSync();
   }
 
+  it('the password has an eye that shows it and hides it again, named in Paraglide words', () => {
+    const root = render({ address: null });
+    const { password } = fields(root);
+    const eye = root.querySelector<HTMLButtonElement>('[data-input-reveal]')!;
+    expect(password.type).toBe('password');
+    expect(eye.getAttribute('aria-label')).toBe(m.common_password_show());
+    eye.click();
+    flushSync();
+    expect(password.type).toBe('text');
+    expect(eye.getAttribute('aria-label')).toBe(m.common_password_hide());
+    eye.click();
+    flushSync();
+    expect(password.type).toBe('password');
+    // The address field never gets one.
+    expect(root.querySelectorAll('[data-input-reveal]')).toHaveLength(1);
+  });
+
   it('two fields, the address PREFILLED from MiConnect and editable, wired for a password manager', () => {
     const root = render({ address: 'camille.martin@etu.emse.fr' });
     const { mail, password } = fields(root);

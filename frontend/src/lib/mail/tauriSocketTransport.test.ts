@@ -5,7 +5,7 @@ import {
   nativeEnd,
   tauriSocketTransport,
   type NativeSocketBridge,
-  type NativeSocketEnd,
+  type NativeSocketMessage,
 } from './tauriSocketTransport';
 
 /** Every `invoke` the default bridge makes: the Tauri IPC, played here. */
@@ -32,8 +32,8 @@ import { sameBytes } from '$lib/utils/hex';
 
 /** A bridge whose native side the test plays. */
 class FakeBridge implements NativeSocketBridge {
-  onData: Channel<ArrayBuffer> | null = null;
-  onEnd: Channel<NativeSocketEnd> | null = null;
+  /** The ONE channel of the socket: its bytes and, last, its end. */
+  channel: Channel<NativeSocketMessage> | null = null;
   writes: { id: number; bytes: Uint8Array }[] = [];
   closes: number[] = [];
   closeAlls = 0;
@@ -42,11 +42,10 @@ class FakeBridge implements NativeSocketBridge {
   refuseOpen: unknown = null;
   refuseWrite = false;
 
-  async open(onData: Channel<ArrayBuffer>, onEnd: Channel<NativeSocketEnd>): Promise<number> {
+  async open(onEvent: Channel<NativeSocketMessage>): Promise<number> {
     this.calls.push('open');
     if (this.refuseOpen) throw this.refuseOpen;
-    this.onData = onData;
-    this.onEnd = onEnd;
+    this.channel = onEvent;
     return 7;
   }
   async write(id: number, bytes: Uint8Array): Promise<void> {
@@ -106,8 +105,28 @@ describe('tauriSocketTransport', () => {
     const transport = await tauriSocketTransport(bridge)(h.handlers);
     await transport.send(new Uint8Array([22, 3, 1]));
     expect(bridge.writes).toEqual([{ id: 7, bytes: new Uint8Array([22, 3, 1]) }]);
-    bridge.onData!.onmessage(new Uint8Array([23, 3, 3]).buffer);
+    bridge.channel!.onmessage(new Uint8Array([23, 3, 3]).buffer);
     expect(h.received).toEqual([[23, 3, 3]]);
+  });
+
+  it('hands the last bytes over BEFORE the end that follows them on the one channel', async () => {
+    // The server's answer to a wrong password is sent right before it closes: an end that reached
+    // the page ahead of those bytes (two channels, one fetched) cut the answer into a "transport".
+    const bridge = new FakeBridge();
+    const h = handlers();
+    await tauriSocketTransport(bridge)(h.handlers);
+    bridge.channel!.onmessage(new Uint8Array([23, 3, 3]).buffer);
+    bridge.channel!.onmessage({ reason: 'peer_closed' });
+    expect(h.received).toEqual([[23, 3, 3]]);
+    expect(h.ends).toEqual([{ kind: 'peer_closed' }]);
+  });
+
+  it('opens ONE channel for the bytes and the end', async () => {
+    invoked.length = 0;
+    const open = tauriSocketTransport();
+    await open(handlers().handlers);
+    const call = invoked.find((c) => c.cmd === 'mail_socket_open');
+    expect(Object.keys(call!.args as object)).toEqual(['onEvent']);
   });
 
   it('an open refused natively is unreachable', async () => {
@@ -122,9 +141,9 @@ describe('tauriSocketTransport', () => {
     const bridge = new FakeBridge();
     const h = handlers();
     const transport = await tauriSocketTransport(bridge)(h.handlers);
-    bridge.onEnd!.onmessage({ reason: 'peer_closed' });
-    bridge.onEnd!.onmessage({ reason: 'closed_by_page' });
-    bridge.onData!.onmessage(new Uint8Array([1]).buffer);
+    bridge.channel!.onmessage({ reason: 'peer_closed' });
+    bridge.channel!.onmessage({ reason: 'closed_by_page' });
+    bridge.channel!.onmessage(new Uint8Array([1]).buffer);
     expect(h.ends).toEqual([{ kind: 'peer_closed' }]);
     expect(h.received).toEqual([]);
     await expect(transport.send(new Uint8Array([1]))).rejects.toMatchObject({ kind: 'closed' });

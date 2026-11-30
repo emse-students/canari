@@ -38,9 +38,18 @@ export function nativeEnd(end: NativeSocketEnd): TransportEnd {
  */
 export const MAX_NATIVE_WRITE_BYTES = 1024 * 1024;
 
+/**
+ * What the ONE channel of a socket carries: the bytes read (an `ArrayBuffer`) and, last, how it
+ * ended. They share a channel because Tauri orders the messages of ONE channel only: a raw payload
+ * over 1 KiB reaches the page through an asynchronous fetch while a small JSON is evaluated at
+ * once, so an end on a channel of its own overtook the last bytes - a wrong password's answer,
+ * which the server sends right before it closes, was cut and said "check your connection".
+ */
+export type NativeSocketMessage = ArrayBuffer | NativeSocketEnd;
+
 /** The calls the transport makes, a seam for its test. */
 export interface NativeSocketBridge {
-  open(onData: Channel<ArrayBuffer>, onEnd: Channel<NativeSocketEnd>): Promise<number>;
+  open(onEvent: Channel<NativeSocketMessage>): Promise<number>;
   /** Writes at most {@link MAX_NATIVE_WRITE_BYTES} to socket `id`. */
   write(id: number, bytes: Uint8Array): Promise<void>;
   close(id: number): Promise<void>;
@@ -55,7 +64,7 @@ export interface NativeSocketBridge {
  * is what an IPC bridge makes of bytes otherwise (durable-rules, "Mobile and native").
  */
 const tauriBridge: NativeSocketBridge = {
-  open: (onData, onEnd) => invoke<number>('mail_socket_open', { onData, onEnd }),
+  open: (onEvent) => invoke<number>('mail_socket_open', { onEvent }),
   write: (id, bytes) => invoke<void>('mail_socket_write', { id, data: toBase64(bytes) }),
   close: (id) => invoke<void>('mail_socket_close', { id }),
   closeAll: () => invoke<number>('mail_socket_close_all'),
@@ -99,22 +108,23 @@ export function tauriSocketTransport(bridge: NativeSocketBridge = tauriBridge): 
     await closePreviousDocument(bridge);
     Log.d('MAIL-SOCKET', 'opening the native socket');
     let ended = false;
-    const onData = bridge.newChannel<ArrayBuffer>();
-    onData.onmessage = (bytes) => {
-      if (!ended) handlers.onBytes(new Uint8Array(bytes));
-    };
-    const onEnd = bridge.newChannel<NativeSocketEnd>();
-    onEnd.onmessage = (end) => {
+    const onEvent = bridge.newChannel<NativeSocketMessage>();
+    onEvent.onmessage = (message) => {
+      // Told apart by shape: an end is an object with a `reason`, the bytes an `ArrayBuffer`.
+      if (!('reason' in message)) {
+        if (!ended) handlers.onBytes(new Uint8Array(message));
+        return;
+      }
       if (ended) return;
       ended = true;
-      const mapped = nativeEnd(end);
+      const mapped = nativeEnd(message);
       if (mapped.kind === 'failed') Log.w('MAIL-SOCKET', 'ended', mapped);
       else Log.d('MAIL-SOCKET', 'ended', mapped);
       handlers.onEnd(mapped);
     };
     let id: number;
     try {
-      id = await bridge.open(onData, onEnd);
+      id = await bridge.open(onEvent);
     } catch (err) {
       const kind = (err as { kind?: unknown } | null)?.kind;
       Log.w('MAIL-SOCKET', `could not open (${typeof kind === 'string' ? kind : 'unknown'})`, err);

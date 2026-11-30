@@ -8,7 +8,6 @@
    * Turning it on asks the notification permission first - from this gesture, never from the
    * watcher - and a device that refuses keeps it off and says so.
    */
-  import { Mail } from '@lucide/svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import { currentMailClient, mailTabVisible } from '$lib/mail/mailClient.svelte';
   import { askMailNotificationPermission } from '$lib/mail/mailNotify';
@@ -57,16 +56,20 @@
 </script>
 
 {#if shown}
-  <div class="border-cn-border mt-6 space-y-3 border-t pt-6" data-mail-notifications>
+  <div class="space-y-1.5" data-mail-notifications>
     <Toggle
       layout="row"
-      icon={Mail}
       checked={on}
       {busy}
       label={m.mail_notif_setting_label()}
       {hint}
       onchange={(next) => void change(next)}
     />
+    {#if isAndroidTauriRuntime()}
+      <p class="text-text-muted text-xs font-medium" data-mail-notifications-hide>
+        {m.mail_notif_setting_hide_android()}
+      </p>
+    {/if}
     {#if blocked}
       <p class="text-text-muted text-xs font-medium" role="status">
         {m.mail_notif_setting_blocked()}
