@@ -18,8 +18,15 @@ AGAIN after the deploy, so its digest is written):
 1. Account A sends a mail to account B's school address. B's inbox row and the conversation show A's
    Canari photo; a sender outside the school (or a school sender with no Canari account) keeps the
    initials. One `POST /api/users/mail-senders` per inbox load in B's network log, its body holding
-   only school addresses; core-service logs `[MAIL_SENDER] ... matched` with no address in it.
+   only school addresses (no address over 320 characters); core-service logs `[MAIL_SENDER] ... matched` with no address in it.
 2. B blocks A: the face turns back to initials at once; unblocked, it returns.
 3. On the web with notifications allowed, a new mail from A raises a banner carrying A's photo.
-4. `SELECT count(*) FROM users WHERE "schoolMailDigest" IS NOT NULL` grows with sign-ins, and no
-   column anywhere holds an address.
+4. **The coverage, measured on dev and then on production after the stable** (counts only):
+   `SELECT count(*) FILTER (WHERE "schoolMailDigest" IS NOT NULL) AS with_digest, count(*) FILTER
+   (WHERE "mailClass" IS NOT NULL) AS with_class FROM users`. `with_digest` grows only with FULL
+   sign-ins (a session refresh writes nothing), so it starts far below `with_class`; the gap is the
+   members whose face is not shown yet, recorded here with its date so the next reading sees whether
+   it closes. No column anywhere holds an address.
+5. A new mail on the web from a sender the page has NOT drawn raises a plain banner and NO
+   `POST /api/users/mail-senders`; from a sender already drawn in the inbox, the banner carries the
+   photo, still with no request.

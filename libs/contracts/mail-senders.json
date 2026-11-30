@@ -1,0 +1,5 @@
+{
+  "description": "The bounds of `POST /api/users/mail-senders`, the lookup that gives a mail sender their Canari face (docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30). `maxAddressesPerRequest`: the most addresses one request may name - the server REFUSES more (never truncates), the client splits its asks into chunks of it. `maxAddressLength`: an address longer than this (RFC 5321's 64 + 1 + 255) can name no member - the server answers it as no member without failing the request, the client never sends one. Held equal by a test on each side: core-service (apps/core-service/src/users/users.controller.ts, `MAX_MAIL_SENDERS` and `MAX_MAIL_ADDRESS_LENGTH`) and the client (frontend/src/lib/mail/mailSenderFaces.svelte.ts, `MAX_ASKED_PER_REQUEST` and `MAX_ASKED_ADDRESS_LENGTH`).",
+  "maxAddressesPerRequest": 50,
+  "maxAddressLength": 320
+}

@@ -14,6 +14,7 @@ import {
 } from './notepad';
 import { REVIEW_COHORT_BOUNDARY, ReviewCohortBoundaryException } from '../review-cohort';
 import { schoolMailDigestOf } from './school-mail-digest';
+import { MAIL_SENDER_DAILY_WARN, MailSenderVolume } from './mail-sender-volume';
 
 /**
  * Blocking is exercised by `user-blocks.service.spec.ts`; here it only has to be present. An
@@ -798,7 +799,8 @@ describe('UsersService review cohort', () => {
 
 /**
  * `mailSendersOf` - which school-mail senders are members (docs/wiki/mail-client.md, D13). The
- * repository is played by hand: the caller's row, then the rows holding the asked digests.
+ * repository is played by hand: the caller's row, then the rows holding the asked digests (the query
+ * builder; it also answers `isUserAdmin` for the review cohort's batch rule).
  */
 describe('UsersService.mailSendersOf', () => {
   const savedKey = process.env.SCHOOL_MAIL_DIGEST_KEY;
@@ -819,29 +821,52 @@ describe('UsersService.mailSendersOf', () => {
     holders: Array<{ id: string; address: string }>,
     invisible: string[] = []
   ) {
-    const find = jest
+    const where: Array<[string, unknown]> = [];
+    const qb: Record<string, jest.Mock> = {};
+    for (const m of ['select', 'where', 'andWhere']) {
+      qb[m] = jest.fn().mockImplementation((sql?: unknown, params?: unknown) => {
+        if (m !== 'select') where.push([sql as string, params]);
+        return qb;
+      });
+    }
+    qb.getMany = jest
       .fn()
       .mockImplementation(async () =>
         holders.map((h) => ({ id: h.id, schoolMailDigest: schoolMailDigestOf(h.address) }))
       );
+    qb.getRawOne = jest.fn().mockResolvedValue({ admin: false });
     const userRepository = {
       findOne: jest.fn().mockResolvedValue(caller),
-      find,
+      createQueryBuilder: jest.fn().mockReturnValue(qb),
     } as unknown as Repository<User>;
     const blocks = {
       invisibleUserIdsFor: jest.fn().mockResolvedValue(invisible),
     } as unknown as UserBlocksService;
-    return { service: new UsersService(userRepository, {} as DataSource, blocks), find };
+    return {
+      service: new UsersService(userRepository, {} as DataSource, blocks),
+      find: qb.getMany,
+      where,
+    };
   }
 
   const student = { id: 'me', mailClass: 'student' as const };
 
   it('answers the member a school address names, keyed by the normalised address', async () => {
-    const { service, find } = makeService(student, [{ id: 'u1', address: 'jane.doe@etu.emse.fr' }]);
+    const { service, where } = makeService(student, [
+      { id: 'u1', address: 'jane.doe@etu.emse.fr' },
+    ]);
     const senders = await service.mailSendersOf('me', [' Jane.Doe@ETU.emse.fr', 'x@example.org']);
     expect(senders).toEqual({ 'jane.doe@etu.emse.fr': 'u1' });
     // Only digests reach the database - never an address.
-    expect(JSON.stringify(find.mock.calls)).not.toContain('jane.doe');
+    expect(JSON.stringify(where)).not.toContain('jane.doe');
+    expect(JSON.stringify(where)).toContain(schoolMailDigestOf('jane.doe@etu.emse.fr'));
+  });
+
+  it('builds its answer as own data properties: an address named `__proto__` pollutes nothing', async () => {
+    const { service } = makeService(student, [{ id: 'u1', address: '__proto__@etu.emse.fr' }]);
+    const senders = await service.mailSendersOf('me', ['__proto__@etu.emse.fr']);
+    expect(Object.getPrototypeOf(senders)).toBe(Object.prototype);
+    expect(Object.hasOwn(senders, '__proto__@etu.emse.fr')).toBe(true);
   });
 
   it('refuses a caller with no mail class, and asks the database nothing more', async () => {
@@ -860,14 +885,27 @@ describe('UsersService.mailSendersOf', () => {
     expect(find).not.toHaveBeenCalled();
   });
 
-  it('matches NOBODY for a digest two accounts hold, and says so', async () => {
+  it('hides an Alumni duplicate waiting for its merge, as the pickers do (D56)', async () => {
+    const { service, where } = makeService(student, [
+      { id: 'u1', address: 'jane.doe@etu.emse.fr' },
+    ]);
+    await service.mailSendersOf('me', ['jane.doe@etu.emse.fr']);
+    expect(where.some(([sql]) => sql.includes('NOT EXISTS (SELECT 1 FROM alumni_merges'))).toBe(
+      true
+    );
+  });
+
+  it('matches NOBODY for a digest two accounts hold, and says so ONCE per process', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const { service } = makeService(student, [
       { id: 'u1', address: 'jane.doe@etu.emse.fr' },
       { id: 'u2', address: 'jane.doe@etu.emse.fr' },
     ]);
     expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toEqual({});
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('more than one account'));
+    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toEqual({});
+    const said = warn.mock.calls.filter(([line]) => String(line).includes('held by 2 accounts'));
+    expect(said).toHaveLength(1);
+    expect(String(said[0][0])).not.toContain('jane.doe');
     warn.mockRestore();
   });
 
@@ -885,6 +923,35 @@ describe('UsersService.mailSendersOf', () => {
     );
   });
 
+  it('answers a member across the review cohort boundary as no member, both ways', async () => {
+    process.env.SERVICE_ACCOUNT_USER_ID = 'rev1,rev2';
+    const holders = [
+      { id: 'u1', address: 'jane.doe@etu.emse.fr' },
+      { id: 'rev1', address: 'reviewer@emse.fr' },
+    ];
+    const asked = ['jane.doe@etu.emse.fr', 'reviewer@emse.fr'];
+    const member = makeService(student, holders).service;
+    expect(await member.mailSendersOf('me', asked)).toEqual({ 'jane.doe@etu.emse.fr': 'u1' });
+    const reviewer = makeService({ id: 'rev2', mailClass: 'staff' }, holders).service;
+    expect(await reviewer.mailSendersOf('rev2', asked)).toEqual({ 'reviewer@emse.fr': 'rev1' });
+  });
+
+  it('says an account past the daily bound of distinct senders, once, with no address', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service } = makeService(student, []);
+    for (let page = 0; page * 50 <= MAIL_SENDER_DAILY_WARN; page++) {
+      const addresses = Array.from({ length: 50 }, (_, i) => `p${page * 50 + i}@etu.emse.fr`);
+      await service.mailSendersOf('me', addresses);
+    }
+    await service.mailSendersOf('me', ['late@etu.emse.fr']);
+    const said = warn.mock.calls.filter(([line]) =>
+      String(line).includes('distinct school senders')
+    );
+    expect(said).toHaveLength(1);
+    expect(String(said[0][0])).not.toContain('@');
+    warn.mockRestore();
+  });
+
   it('matches nothing on an estate with no digest key', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     delete process.env.SCHOOL_MAIL_DIGEST_KEY;
@@ -892,5 +959,24 @@ describe('UsersService.mailSendersOf', () => {
     expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toEqual({});
     expect(find).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+describe('MailSenderVolume', () => {
+  it('counts distinct digests per account per UTC day, says each account once, and a new day starts over', () => {
+    const volume = new MailSenderVolume();
+    const day1 = new Date('2026-11-30T10:00:00Z');
+    const digests = Array.from({ length: MAIL_SENDER_DAILY_WARN }, (_, i) =>
+      i.toString(16).padStart(16, '0').padEnd(64, '0')
+    );
+    expect(volume.record('a', digests, day1)).toBeNull();
+    // The same ones again are not new.
+    expect(volume.record('a', digests, day1)).toBeNull();
+    // Another account has its own count.
+    expect(volume.record('b', ['f'.repeat(64)], day1)).toBeNull();
+    expect(volume.record('a', ['e'.repeat(64)], day1)).toBe(MAIL_SENDER_DAILY_WARN + 1);
+    expect(volume.record('a', ['d'.repeat(64)], day1)).toBeNull();
+    const day2 = new Date('2026-12-01T00:00:01Z');
+    expect(volume.record('a', ['e'.repeat(64)], day2)).toBeNull();
   });
 });

@@ -5,8 +5,8 @@
  * MiConnect hands Canari's providers the SCHOOL address of a CAS-created account (claim
  * `school_mail`, its own scope; never the Alumni address). Canari keeps its CLASS, never the
  * address (charter principle 1): `users.mailClass`, refreshed at every sign-in that was GRANTED the
- * scope - and, beside it, a KEYED DIGEST of the address (`school-mail-digest.ts`, D13). The address itself goes to the client in the callback answer, once, to prefill the mail
- * sign-in.
+ * scope - and, beside it, a KEYED DIGEST of the address (`school-mail-digest.ts`, D13). The address
+ * itself goes to the client in the callback answer, once, to prefill the mail sign-in.
  *
  * The domain -> class table equals `libs/contracts/mail-domains.json` (`mail-class.spec.ts`), the
  * one the MiConnect mapping, the relay and the client are held to as well.

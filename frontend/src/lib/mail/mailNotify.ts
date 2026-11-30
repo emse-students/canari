@@ -10,7 +10,7 @@ import { internalPath } from '$lib/utils/internalPath';
 import { Log } from '$lib/utils/Log';
 import { stableNotifId } from '$lib/utils/stableNotifId';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
-import { askCanariSenders, canariSenderOf } from './mailSenderFaces.svelte';
+import { canariSenderOf } from './mailSenderFaces.svelte';
 import { itemNumber } from './mailWatchCursor';
 import type { NewMail } from './mailWatcher';
 
@@ -45,8 +45,8 @@ export interface MailNotice {
   /** The app link a tap opens on Android. */
   link: string;
   /**
-   * The Canari member who sent it, when the sender's school address is one (D13), for the web
-   * banner's icon; `null` otherwise, or not yet known.
+   * The Canari member who sent it, when this page ALREADY knows the sender's school address is one
+   * (D13: never asked for a notice), for the web banner's icon; `null` otherwise.
    */
   senderMember: string | null;
 }
@@ -126,14 +126,10 @@ export async function forgetMailNoticeTaps(): Promise<void> {
 
 /** Posts the notifications of one read. Never throws: each failure is logged on its own. */
 export async function postMailNotices(fresh: readonly NewMail[]): Promise<void> {
-  // The WEB banner can carry the sender's face (an icon URL); Android posts natively and the
-  // Tauri plugin takes a bundled resource, not a URL - so only the web asks (D13). One request for
-  // the whole read, and a failed one leaves the banners as they always were (logged by the ask).
-  if (!isTauriRuntime() && fresh.length <= MAX_SINGLE_NOTICES) {
-    await askCanariSenders(
-      fresh.flatMap((mail) => (mail.from?.address ? [mail.from.address] : []))
-    );
-  }
+  // The WEB banner carries the sender's face (an icon URL) ONLY from an answer this page already
+  // holds - a sender the inbox or a conversation has drawn. A new mail asks the server NOTHING
+  // (D13, charter principle 1): the watcher runs whether or not the Mail tab is on screen, and a
+  // lookup per arrival would tell the server who writes to the mailbox as each mail lands.
   const notices = fresh.map(mailNotice).filter((n): n is MailNotice => n !== null);
   if (notices.length > MAX_SINGLE_NOTICES) {
     Log.i('MAIL-WATCH', `${notices.length} new mails - one summary notice`);

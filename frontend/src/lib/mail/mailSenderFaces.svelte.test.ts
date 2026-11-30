@@ -27,7 +27,9 @@ vi.mock('$lib/utils/sharedCache', () => ({
   registerPerReaderCache: (f: () => void) => hooks.reader.push(f),
 }));
 
+import contract from '../../../../libs/contracts/mail-senders.json';
 import {
+  MAX_ASKED_ADDRESS_LENGTH,
   MAX_ASKED_PER_REQUEST,
   askCanariSenders,
   canariSenderOf,
@@ -50,6 +52,20 @@ beforeEach(() => {
 });
 
 describe('mailSenderFaces', () => {
+  it('equals libs/contracts/mail-senders.json, the bounds core-service is held to', () => {
+    expect(MAX_ASKED_PER_REQUEST).toBe(contract.maxAddressesPerRequest);
+    expect(MAX_ASKED_ADDRESS_LENGTH).toBe(contract.maxAddressLength);
+  });
+
+  it('never sends an over-long address: it is no member at once', async () => {
+    const long = `${'x'.repeat(MAX_ASKED_ADDRESS_LENGTH)}@etu.emse.fr`;
+    wantCanariSender(long);
+    await askCanariSenders([long, 'ok@etu.emse.fr']);
+    await tick();
+    expect(net.calls).toEqual([['ok@etu.emse.fr']]);
+    expect(canariSenderOf(long)).toBeNull();
+  });
+
   it('gathers one burst into ONE request, and never sends an outside address', async () => {
     net.answer = () => json({ 'jane.doe@etu.emse.fr': 'u1' });
     wantCanariSender('Jane.Doe@ETU.emse.fr');

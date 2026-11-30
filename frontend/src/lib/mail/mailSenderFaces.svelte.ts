@@ -15,8 +15,11 @@ import { mailClassOf, normalizeMailAddress } from './eligibility';
  * through the app's ONE avatar cache (`userAvatarCache.ts`), so a photo the reader has seen in a chat
  * draws from memory here too.
  *
- * - ONLY SCHOOL ADDRESSES LEAVE THE DEVICE (`mailClassOf`): an outside sender cannot be a verified
- *   member, so asking about one would only tell the server who writes to the reader.
+ * - ONLY SCHOOL ADDRESSES LEAVE THE DEVICE (`mailClassOf`, and no longer than the contract's bound):
+ *   an outside sender cannot be a verified member, so asking about one would only tell the server
+ *   who writes to the reader. A school sender DOES tell it, at the moment of the request, that this
+ *   address wrote to the mailbox on screen - the cost D13 states; nothing on the server keeps it.
+ * - ONLY A FACE ON SCREEN ASKS: a new-mail notice reads the answers already held and asks nothing.
  * - ONE REQUEST PER BURST: every row of a list asks in the same task, and the asks are gathered and
  *   sent once, in chunks of {@link MAX_ASKED_PER_REQUEST} (the server's bound).
  * - NO CLOCK. An answer - a member, or none - is held for the life of the page, keyed by the
@@ -28,8 +31,22 @@ import { mailClassOf, normalizeMailAddress } from './eligibility';
  *   the next time a row needing them is drawn - never by a timer.
  */
 
-/** The most addresses one request names (`MAX_MAIL_SENDERS` in core-service's users controller). */
+/**
+ * The most addresses one request names: `maxAddressesPerRequest` of
+ * `libs/contracts/mail-senders.json`, which core-service's refusal is held to as well.
+ */
 export const MAX_ASKED_PER_REQUEST = 50;
+
+/**
+ * The longest address ever sent (`maxAddressLength` of the same contract, RFC 5321): a longer one
+ * can name no member, so it is "no member" here at once and asked of nobody.
+ */
+export const MAX_ASKED_ADDRESS_LENGTH = 320;
+
+/** Whether `address` may be asked about: a school address of a possible length. */
+function isAskable(address: string | null | undefined): address is string {
+  return !!address && address.length <= MAX_ASKED_ADDRESS_LENGTH && mailClassOf(address) !== null;
+}
 
 /** normalised address -> the member's id, or `null` when the server said "no member". */
 const answers = new SvelteMap<string, string | null>();
@@ -59,7 +76,7 @@ onBlocksChanged(() => {
  * answer.
  */
 export function canariSenderOf(address: string | null | undefined): string | null | undefined {
-  if (!address || mailClassOf(address) === null) return null;
+  if (!isAskable(address)) return null;
   void generation;
   return answers.get(normalizeMailAddress(address));
 }
@@ -69,7 +86,7 @@ export function canariSenderOf(address: string | null | undefined): string | nul
  * already answered, already asked, or not a school address.
  */
 export function wantCanariSender(address: string | null | undefined): void {
-  if (!address || mailClassOf(address) === null) return;
+  if (!isAskable(address)) return;
   const key = normalizeMailAddress(address);
   if (answers.has(key) || asking.has(key)) return;
   queued.add(key);
@@ -85,12 +102,13 @@ export function wantCanariSender(address: string | null | undefined): void {
 
 /**
  * Asks the server about every address of `addresses` that is a school address not yet answered nor
- * asked, and resolves once those answers are in (or the ask failed, logged). Never throws. The
- * notifications await it so a new mail's banner can carry the sender's face.
+ * asked, and resolves once those answers are in (or the ask failed, logged). Never throws. Only the
+ * faces drawn on screen ask (`wantCanariSender`); a new-mail notice reads the answers held and
+ * never asks (`mailNotify.ts`).
  */
 export async function askCanariSenders(addresses: readonly string[]): Promise<void> {
   const fresh = addresses
-    .filter((a) => mailClassOf(a) !== null)
+    .filter(isAskable)
     .map(normalizeMailAddress)
     .filter((a, i, all) => all.indexOf(a) === i && !answers.has(a) && !asking.has(a));
   if (fresh.length === 0) return;
@@ -128,7 +146,9 @@ async function askOnce(chunk: string[]): Promise<void> {
     const senders = body.senders ?? {};
     let matched = 0;
     for (const a of chunk) {
-      const id = senders[a];
+      // An own property only: an address the server did not name is no member, whatever a
+      // prototype would answer for it.
+      const id = Object.hasOwn(senders, a) ? senders[a] : undefined;
       const member = typeof id === 'string' && id.length > 0 ? id : null;
       if (member) matched++;
       answers.set(a, member);

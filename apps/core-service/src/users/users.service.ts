@@ -14,6 +14,7 @@ import axios from 'axios';
 import { User } from './entities/user.entity';
 import { readSchoolMail } from './mail-class';
 import { schoolMailDigestOf } from './school-mail-digest';
+import { MAIL_SENDER_DAILY_WARN, MailSenderVolume } from './mail-sender-volume';
 import {
   CreateUserDto,
   UpdateUserDto,
@@ -56,6 +57,15 @@ import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialE
 @Injectable()
 export class UsersService implements OnModuleInit {
   private readonly logger = new Logger(UsersService.name);
+
+  /** Distinct school senders each account asked about today (`mailSendersOf`, a report only). */
+  private readonly mailSenderVolume = new MailSenderVolume();
+
+  /**
+   * The ambiguous school-mail digests already said at warn by this process (`mailSendersOf`): the
+   * same two rows would otherwise repeat the line at every inbox load of every reader.
+   */
+  private readonly ambiguousDigestsSaid = new Set<string>();
 
   private readonly internalSecret = process.env.INTERNAL_SECRET ?? '';
 
@@ -451,14 +461,21 @@ export class UsersService implements OnModuleInit {
    *   school directory (address and name of every school member). Anyone else is refused 403.
    * - ONLY SCHOOL ADDRESSES ARE LOOKED AT (`readSchoolMail`, the same rule as the claim): any other
    *   is answered as "no member", unread, uncounted beyond the log line.
-   * - MATCHED BY THE KEYED DIGEST (`school-mail-digest.ts`), never by an address: none is stored.
-   * - A DIGEST TWO ROWS HOLD MATCHES NOBODY (migration 035 is not unique, by decision), said at warn.
+   * - MATCHED BY THE KEYED DIGEST (`school-mail-digest.ts`), never by an address: none is stored,
+   *   and none is logged.
+   * - THE PICKERS' VISIBILITY: an Alumni duplicate waiting for its merge is hidden as in the search
+   *   and the directory (`applyMergingDuplicateVisibility`), so its target - the same person - is
+   *   the one match; a digest two VISIBLE rows still hold matches NOBODY (migration 035 is not
+   *   unique, by decision), said at warn once per digest per process.
    * - A BLOCK EITHER WAY, OR THE REVIEW COHORT'S BOUNDARY, ANSWERS "NO MEMBER": the same answer as a
    *   stranger, so the reply never tells a blocked person they were blocked.
+   * - AN ACCOUNT PAST {@link MAIL_SENDER_DAILY_WARN} DISTINCT SENDERS IN A DAY IS SAID at warn, once
+   *   (`mail-sender-volume.ts`): the throttle bounds the pace, not a walk of the whole directory.
    *
    * What this tells the caller that they did not know: that a school member they can already see in
    * the school directory has a Canari account - which the Canari directory, open to every member
-   * (register C1), already says by name.
+   * (register C1), already says by name. What it tells the SERVER is said in D13: which school
+   * addresses wrote to the mailbox on the caller's screen, at the moment of the request.
    */
   async mailSendersOf(requesterId: string, addresses: string[]): Promise<Record<string, string>> {
     const caller = await this.userRepository.findOne({
@@ -488,19 +505,28 @@ export class UsersService implements OnModuleInit {
       );
       return {};
     }
-    const rows = await this.userRepository.find({
-      where: { schoolMailDigest: In([...addressOf.keys()]) },
-      select: { id: true, schoolMailDigest: true },
-    });
+    const distinctToday = this.mailSenderVolume.record(requesterId, addressOf.keys());
+    if (distinctToday !== null) {
+      this.logger.warn(
+        `[MAIL_SENDER] ${requesterId.slice(0, 8)} asked about ${distinctToday} distinct school senders today (more than ${MAIL_SENDER_DAILY_WARN}) - a directory walk, or a mailbox far larger than any reader's; said once a day`
+      );
+    }
+    const qb = this.userRepository
+      .createQueryBuilder('user')
+      .select(['user.id', 'user.schoolMailDigest'])
+      .where('user.schoolMailDigest IN (:...digests)', { digests: [...addressOf.keys()] });
+    this.applyMergingDuplicateVisibility(qb);
+    const rows = await qb.getMany();
     const holders = new Map<string, string[]>();
     for (const row of rows) {
       if (!row.schoolMailDigest) continue;
       holders.set(row.schoolMailDigest, [...(holders.get(row.schoolMailDigest) ?? []), row.id]);
     }
-    const ambiguous = [...holders.values()].filter((ids) => ids.length > 1).length;
-    if (ambiguous > 0) {
+    for (const [digest, ids] of holders) {
+      if (ids.length < 2 || this.ambiguousDigestsSaid.has(digest)) continue;
+      this.ambiguousDigestsSaid.add(digest);
       this.logger.warn(
-        `[MAIL_SENDER] ${ambiguous} school address(es) are held by more than one account - matched to nobody`
+        `[MAIL_SENDER] the school address of digest ${digest.slice(0, 8)} is held by ${ids.length} accounts (${ids.map((id) => id.slice(0, 8)).join(', ')}) - matched to nobody; said once per process`
       );
     }
     const hidden = new Set(await this.blocksService.invisibleUserIdsFor(requesterId));
@@ -513,14 +539,17 @@ export class UsersService implements OnModuleInit {
         candidates.map(([, ids]) => ids[0])
       )
     );
-    const senders: Record<string, string> = {};
+    // A Map, then `Object.fromEntries`: the keys are addresses a client sent, and an own data
+    // property is defined for each - never an assignment that could reach `__proto__`.
+    const senders = new Map<string, string>();
     for (const [digest, [id]] of candidates) {
-      if (open.has(id)) senders[addressOf.get(digest)!] = id;
+      const address = addressOf.get(digest);
+      if (address !== undefined && open.has(id)) senders.set(address, id);
     }
     this.logger.debug(
-      `[MAIL_SENDER] ${requesterId.slice(0, 8)}: ${addressOf.size} school sender(s) asked, ${Object.keys(senders).length} matched`
+      `[MAIL_SENDER] ${requesterId.slice(0, 8)}: ${addressOf.size} school sender(s) asked, ${senders.size} matched`
     );
-    return senders;
+    return Object.fromEntries(senders);
   }
 
   /**

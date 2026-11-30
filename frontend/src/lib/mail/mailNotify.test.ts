@@ -31,8 +31,12 @@ const faces = vi.hoisted(() => ({
 vi.mock('./mailSenderFaces.svelte', () => ({
   canariSenderOf: (address: string | null | undefined) =>
     (address && faces.members.get(address)) ?? null,
+  // Present only so a regression that asks per arrival is SEEN by the tests below.
   askCanariSenders: async (addresses: readonly string[]) => {
     faces.asked.push([...addresses]);
+  },
+  wantCanariSender: (address: string) => {
+    faces.asked.push([address]);
   },
 }));
 vi.mock('$lib/utils/avatarUrl', () => ({ avatarUrl: (id: string) => `/api/users/${id}/avatar` }));
@@ -182,22 +186,21 @@ describe('postMailNotices', () => {
     expect(nav.goto).toHaveBeenCalledWith(expect.stringMatching(/mail\/-11515$/));
   });
 
-  it('on the web, the banner carries the face of a sender who is a Canari member (D13)', async () => {
+  it('on the web, the banner carries the face of a sender this page already knows (D13)', async () => {
     faces.members.set('prof@emse.fr', 'member-1');
     await postMailNotices([
       mail(),
       mail({ id: '11516', from: { address: 'x@gmail.com', name: 'X' } }),
     ]);
-    expect(faces.asked).toEqual([['prof@emse.fr', 'x@gmail.com']]);
     const [first, second] = builder.raised as Array<Raised & { icon?: string }>;
     expect(first.icon).toBe('/api/users/member-1/avatar');
     expect(second.icon).toBeUndefined();
   });
 
-  it('a Tauri app asks nobody: its banner takes no URL icon', async () => {
-    runtime.tauri = true;
-    await postMailNotices([mail()]);
+  it('a new mail asks the server nothing: an unknown sender keeps the plain banner', async () => {
+    await postMailNotices([mail({ id: '11517', from: { address: 'new@etu.emse.fr', name: 'N' } })]);
     expect(faces.asked).toEqual([]);
+    expect((builder.raised[0] as Raised & { icon?: string }).icon).toBeUndefined();
   });
 
   it('nothing raised without the permission, and the next mail is still tried', async () => {

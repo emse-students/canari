@@ -66,12 +66,16 @@ const MAX_PROFILE_BATCH = 100;
 
 /**
  * The most sender addresses one `POST /users/mail-senders` names: a screen of the inbox (the list
- * pages 50 conversations at a time) in one request. A refusal above it, never a truncation.
+ * pages 50 conversations at a time) in one request. A refusal above it, never a truncation. Equal to
+ * `libs/contracts/mail-senders.json`, which the client's chunking is held to as well.
  */
 export const MAX_MAIL_SENDERS = 50;
 
-/** An e-mail address is at most 320 characters (RFC 5321's 64 + 1 + 255). */
-const MAX_MAIL_ADDRESS_LENGTH = 320;
+/**
+ * An e-mail address is at most 320 characters (RFC 5321's 64 + 1 + 255): a longer one names no
+ * member and is answered as such, never a refusal of the request (`libs/contracts/mail-senders.json`).
+ */
+export const MAX_MAIL_ADDRESS_LENGTH = 320;
 
 /**
  * Mail-sender lookups per account per minute. An inbox opened and scrolled asks a few; the bound is
@@ -348,10 +352,7 @@ export class UsersController {
     @Headers('x-user-id') requesterId: string
   ): Promise<{ senders: Record<string, string> }> {
     const addresses = body?.addresses;
-    if (
-      !Array.isArray(addresses) ||
-      addresses.some((a) => typeof a !== 'string' || a.length > MAX_MAIL_ADDRESS_LENGTH)
-    ) {
+    if (!Array.isArray(addresses) || addresses.some((a) => typeof a !== 'string')) {
       throw new BadRequestException('addresses must be a list of e-mail addresses');
     }
     if (addresses.length > MAX_MAIL_SENDERS) {
@@ -359,7 +360,15 @@ export class UsersController {
         `too many addresses (${addresses.length} > ${MAX_MAIL_SENDERS}) - split the request`
       );
     }
-    return { senders: await this.usersService.mailSendersOf(requesterId, addresses as string[]) };
+    // An over-long string can be no address, so it names no member: left out of the lookup and
+    // so out of the answer - the other senders of the screen still get theirs.
+    const lookedUp = (addresses as string[]).filter((a) => a.length <= MAX_MAIL_ADDRESS_LENGTH);
+    if (lookedUp.length < addresses.length) {
+      this.logger.debug(
+        `[MAIL_SENDER] ${requesterId.slice(0, 8)}: ${addresses.length - lookedUp.length} over-long sender(s) answered as no member`
+      );
+    }
+    return { senders: await this.usersService.mailSendersOf(requesterId, lookedUp) };
   }
 
   /**
