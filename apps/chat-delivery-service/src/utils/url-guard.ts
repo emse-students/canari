@@ -367,6 +367,16 @@ export function extractMetaContent(html: string, key: string): string | null {
   return null;
 }
 
+/**
+ * The User-Agent of every outbound preview request. It names Canari's bot honestly, inside the
+ * browser-shaped frame some sites require: Canva answers a bare `CanariLinkPreview/1.0` (and a
+ * `Mozilla/5.0 (compatible; ...)` without a `Safari/` token) with its "Unsupported client" shell,
+ * and the real Open Graph tags to anything carrying `Safari/537.36` (measured 2026-11-30, Canva
+ * only). It is a browser-shaped frame (AppleWebKit/Safari tokens) carrying our bot name and contact URL.
+ */
+export const LINK_PREVIEW_USER_AGENT =
+  'Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36';
+
 /** Extracts and trims the text content of the first `<title>` element, or returns `null` if absent. */
 export function extractTitle(html: string): string | null {
   const match = html.match(/<title[^>]*>([^<]+)<\/title>/i);
@@ -608,7 +618,7 @@ export async function fetchOEmbedData(
       redirect: 'manual',
       signal,
       headers: {
-        'user-agent': 'CanariLinkPreview/1.0',
+        'user-agent': LINK_PREVIEW_USER_AGENT,
         accept: 'application/json',
       },
     });
@@ -812,7 +822,7 @@ export async function fetchMiGalleryPreview(targetUrl: URL): Promise<{
     res = await fetch(`${galleryBaseUrl}/api/albums/${albumId}/preview`, {
       method: 'GET',
       headers: {
-        'user-agent': 'CanariLinkPreview/1.0',
+        'user-agent': LINK_PREVIEW_USER_AGENT,
         accept: 'application/json',
         'x-api-key': apiKey,
       },
@@ -910,7 +920,7 @@ export async function fetchYouTubeOEmbed(
     method: 'GET',
     signal,
     headers: {
-      'user-agent': 'CanariLinkPreview/1.0',
+      'user-agent': LINK_PREVIEW_USER_AGENT,
       accept: 'application/json',
     },
   });

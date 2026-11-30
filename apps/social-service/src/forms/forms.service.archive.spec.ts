@@ -48,6 +48,7 @@ describe('FormsService - archived forms', () => {
     const associationsService: any = {
       associationsWhereUserHasFlag: jest.fn(() => Promise.resolve([{ id: 'a1', name: 'A' }])),
       namesByIds: jest.fn(() => Promise.resolve(new Map())),
+      mayActOnAny: jest.fn(() => Promise.resolve(new Set<string>())),
     };
     const service = new FormsService(
       formRepo,

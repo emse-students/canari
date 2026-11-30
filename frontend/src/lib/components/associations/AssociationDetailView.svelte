@@ -129,12 +129,13 @@
       (!!asso && bdeReach.manageAsso.includes(asso.id)) ||
       (!!myMembership && myMembership.isAdmin)
   );
-  /** Whether the current user can propose / edit events (PROPOSE_EVENT flag or global admin). */
-  let canProposeEvent = $derived(
-    isGlobalAdmin() ||
-      (!!myMembership &&
-        hasPermissionFlag(myMembership.permissions ?? 0, AssociationPermissionFlag.PROPOSE_EVENT))
+  /** Whether the current user holds PROPOSE_EVENT as a MEMBER of this association. */
+  let holdsProposeEvent = $derived(
+    !!myMembership &&
+      hasPermissionFlag(myMembership.permissions ?? 0, AssociationPermissionFlag.PROPOSE_EVENT)
   );
+  /** Whether the current user can propose events and regulate this agenda (PROPOSE_EVENT flag or global admin). */
+  let canProposeEvent = $derived(isGlobalAdmin() || holdsProposeEvent);
   /**
    * Whether the current user may declare a school-wide `break` band. The client mirror of the
    * server's `assertMayDecideKind`: a band is a statement about the school, so the control belongs
@@ -612,6 +613,7 @@
           associationId={asso.id}
           associationSlug={asso.slug}
           canEdit={canProposeEvent}
+          canRewrite={holdsProposeEvent}
           {canDeclareBreak}
           canPresentNeutral={asso.isBDE && canProposeEvent}
           associationName={asso.name}

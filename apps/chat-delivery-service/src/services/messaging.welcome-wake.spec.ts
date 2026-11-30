@@ -40,6 +40,13 @@ describe('MessagingService - notifyWelcomeRequest wakes no phone for an ask', ()
     pipeline: jest.fn(() => ({
       sadd: jest.fn().mockReturnThis(),
       rpush: jest.fn().mockReturnThis(),
+      lrem: jest.fn().mockReturnThis(),
+      expire: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue([]),
+    })),
+    multi: jest.fn(() => ({
+      rpush: jest.fn().mockReturnThis(),
+      lrem: jest.fn().mockReturnThis(),
       expire: jest.fn().mockReturnThis(),
       exec: jest.fn().mockResolvedValue([]),
     })),
@@ -108,7 +115,7 @@ describe('MessagingService - notifyWelcomeRequest wakes no phone for an ask', ()
     expect(res.status).toBe('no_peer_online');
     expect(wake).not.toHaveBeenCalled();
     // The frame every member's app drains when it opens is still written.
-    expect(redis.pipeline).toHaveBeenCalled();
+    expect(redis.multi).toHaveBeenCalled();
     // The closing line says what happened, not what would have for a member's device.
     expect(noPeerLine()).toContain('no FCM wake');
     expect(noPeerLine()).not.toContain('FCM sent to peers');
