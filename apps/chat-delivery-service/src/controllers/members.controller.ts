@@ -1144,7 +1144,7 @@ export class MembersController {
   async listRevokedLeaves(
     @Param('groupId') groupId: string,
     @Headers('x-user-id') headerUserId?: string
-  ): Promise<{ revoked: { userId: string; deviceId: string }[] }> {
+  ): Promise<{ revoked: { userId: string; deviceId: string }[]; held: string[] }> {
     const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
     const caller = sanitizeQueryValue(headerUserId ?? '', 'x-user-id');
     await assertCallerActsOnGroup(
