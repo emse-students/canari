@@ -5,8 +5,8 @@
    * The real `MailScreen`, `MailClient`, session, API and store, over `DemoMailbox` (the tests'
    * `FakeZimbra` with invented content). `view` picks the state shown:
    * `inbox` (default), `thread` (a four-message conversation), `html` (an HTML mail, remote images
-   * blocked), `compose`, `folders` (the drawer), `selection`, `signin`, `pending` (the school address
-   * not handed yet), `error` (the mailbox answering a server error).
+   * blocked), `compose`, `folders` (the drawer), `selection`, `signin` (the address prefilled), `pending`
+   * (the school address not handed yet: the member types it), `error` (the mailbox answering a server error).
    */
   import { untrack } from 'svelte';
   import { page } from '$app/state';
@@ -59,7 +59,7 @@
     Log.d('MAIL-PREVIEW', `view ${view}`);
     await client.readEligibility();
     if (view !== 'signin' && view !== 'pending') {
-      await client.session.signIn('demo', false);
+      await client.session.signIn(DEMO_ADDRESS, 'demo', false);
       if (view === 'error') mailbox.failWith = zimbraFault('service.FAILURE');
     }
     if (view === 'compose') {

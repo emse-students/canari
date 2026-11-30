@@ -1,11 +1,12 @@
-## P2 - The mail tab is hidden for an account that can NEVER have a school address (non-CAS, Alumni-created), not offered "Activer le mail" (lead, 2026-11-29)
+## P2 - The mail tab is hidden for an account that can NEVER have a school address (non-CAS, Alumni-created), not offered a sign-in the relay will refuse (lead, 2026-11-29)
 
 target: 1.8.5
 
 **Decided (lead, reversible, 2026-11-29; review of #4211):** during the rollout, an account that
-can never hold a school address does not see the Mail tab. "Activer le mail" re-runs the MiConnect
-sign-in to fetch the `school_mail` claim, and for such an account that sign-in can only come back
-empty, so the button is a dead end.
+can never hold a school address does not see the Mail tab. Since #4279 the tab's sign-in is an
+address and a password (owner, 2026-11-29): such an account can type a school address, but the relay
+admits on the Canari account's class, which stays NULL for it, so every sign-in ends in a 4005 and the
+MiConnect link it then offers can only come back empty - a dead end either way.
 
 **Why it is not built in lot 3:** the client cannot tell "never" from "not yet known". The device
 holds the claim's address or nothing ([eligibility](../mail-client-transport.md#eligibility)), and

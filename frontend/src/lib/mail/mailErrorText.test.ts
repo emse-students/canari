@@ -19,7 +19,6 @@ const KINDS = {
   invalid_query: false,
   too_large: false,
   quota_exceeded: false,
-  address_unknown: false,
   not_eligible: false,
   not_signed_in: false,
   transport: true,

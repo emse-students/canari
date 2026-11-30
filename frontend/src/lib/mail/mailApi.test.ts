@@ -46,7 +46,7 @@ beforeEach(() => {
 describe('MailApi actions', () => {
   it('a bulk action is ONE call for every id, with the constraint of the folder listed', async () => {
     const { zimbra, session, api } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await api.act('conversation', 'trash', ['-1', '-2', '-3'], { listedRole: 'inbox' });
     await api.act('message', 'move', ['4', '5'], { folderId: '300' });
     const actions = zimbra.requests.filter((r) => r.soap?.name.endsWith('ActionRequest'));
@@ -58,7 +58,7 @@ describe('MailApi actions', () => {
 
   it('no id, no call; a move with no folder is refused before sending', async () => {
     const { zimbra, session, api } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     const before = zimbra.requests.length;
     await api.act('conversation', 'read', []);
     await expect(api.act('message', 'move', ['1'])).rejects.toMatchObject({ kind: 'internal' });
@@ -69,7 +69,7 @@ describe('MailApi actions', () => {
     const { session, api } = setup((r) =>
       r.soap?.name === 'GetMsgRequest' ? zimbraFault('mail.NO_SUCH_MSG') : null
     );
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await expect(api.message('9')).rejects.toMatchObject({ kind: 'not_found' });
   });
 
@@ -81,7 +81,7 @@ describe('MailApi actions', () => {
           ? zimbraBody({ SaveDraftResponse: { m: [{ id: '55' }] } })
           : null
     );
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     const message = { ...emptyMessage(), to: [{ address: 'b@emse.fr', name: null }], text: 'x' };
     expect(await api.saveDraft(message)).toBe('55');
     expect(await api.send({ ...message, draftId: '55' })).toBe('101');
@@ -93,7 +93,7 @@ describe('MailApi actions', () => {
 
   it('an empty directory query sends nothing', async () => {
     const { zimbra, session, api } = setup();
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     const before = zimbra.requests.length;
     expect(await api.directory('  ')).toEqual([]);
     expect(zimbra.requests.length).toBe(before);
@@ -109,7 +109,7 @@ describe('MailApi attachments', () => {
           }
         : null
     );
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     const uploaded = await api.upload({
       filename: 'cours é.pdf',
       contentType: 'application/pdf',
@@ -134,7 +134,7 @@ describe('MailApi attachments', () => {
     const { zimbra, session, api } = setup((r) =>
       r.path.startsWith('/service/upload') ? { body: `413,'null'` } : null
     );
-    await session.signIn('pw', false);
+    await session.signIn(ADDRESS, 'pw', false);
     await expect(
       api.upload({ filename: 'a', contentType: 'text/plain\r\nX: y', bytes: new Uint8Array(1) })
     ).rejects.toMatchObject({ kind: 'too_large' });
@@ -149,7 +149,7 @@ describe('MailApi attachments', () => {
       if (!r.path.startsWith('/service/home/')) return null;
       return expired ? { status: 401, body: '' } : { body: 'BYTES' };
     });
-    await session.signIn('pw', true);
+    await session.signIn(ADDRESS, 'pw', true);
     expired = true;
     const bytes = await api.download({ messageId: '40', part: '2.1' });
     expect(new TextDecoder().decode(bytes)).toBe('BYTES');

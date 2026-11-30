@@ -23,7 +23,6 @@ const ERROR_TEXT: Readonly<Record<MailErrorKind, () => string>> = {
   invalid_query: m.mail_error_invalid_query,
   too_large: m.mail_error_too_large,
   quota_exceeded: m.mail_error_quota_exceeded,
-  address_unknown: m.mail_error_address_unknown,
   not_eligible: m.mail_error_not_eligible,
   not_signed_in: m.mail_error_not_signed_in,
   transport: m.mail_error_transport,
