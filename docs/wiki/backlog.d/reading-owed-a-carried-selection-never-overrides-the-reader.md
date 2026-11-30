@@ -22,3 +22,5 @@ A third run, a web notification for a conversation B arriving in the leading tab
 first second after the reload, before the list is drawn. **Passes when** B opens and stays open, the
 log holding `[SELECT] carried restore of A... dropped - B... landing published first
 (from=notif-click)` and no `[SELECT] A... from=reload-restore`.
+
+**Run 3 (a web-notification click in the first second after the reload): not taken from a browser driver.** The click is on an operating-system toast, which neither the debugger protocol nor the harness can press; a synthetic call into the page's own landing function would test the function, not the click. It stays owed to a hand on a desktop browser with notifications allowed.
