@@ -1092,7 +1092,12 @@ binding (every account may sign in), no authentication flow of its own, one stri
 every provider's: authentik generated it on production and no apply touches it - `test-blueprints.sh`
 gives every provider a secret before its second apply and `test-secrets-kept.py` checks each survives
 ([MIGRATION](../../../infrastructure/MIGRATION.md#3-github-secrets), the row "MiConnect client \"Jeu BDE\"").
-Tightening it (a real redirect, our mappings, a gate) is its owner's call.
+Its grants are the code AND the refresh token (`refresh_token_validity: days=30`, unlike the gated
+providers whose refresh grant is closed): with no binding there is no removal from a group for a refresh
+to outlive. **Sending the real address is a MATERIAL change of the MiConnect terms** (lead, 2026-11-30,
+[decisions](../decisions/owner-decisions-of-2026-11-30.md) item 11), folded into the `1.8.4` stable's one
+re-acceptance (version `2026-11-30`; the notice, the page and register M1 name it). Tightening it (a
+real redirect, our mappings, a gate) is its owner's call.
 
 ### The three Canari providers, and what each one lets a client come back to
 

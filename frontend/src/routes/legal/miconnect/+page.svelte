@@ -151,10 +151,11 @@
     </p>
     <p>
       Le "Jeu BDE", un jeu du bureau des élèves, est ouvert à tout compte MiConnect. Il ne reçoit
-      des données que si tu t'y connectes, et reçoit alors ton adresse e-mail réelle (pas l'adresse
-      technique que MiConnect donne à certains services), ton nom, ton identifiant et le nom des
-      groupes MiConnect dont tu fais partie. Ta connexion y reste valable jusqu'à 30 jours sans te
-      redemander de te connecter.
+      des données que si tu t'y connectes, et reçoit alors un identifiant technique, ton adresse
+      e-mail réelle (pas l'adresse technique que MiConnect donne à certains services), ton nom, ton
+      identifiant et le nom des groupes MiConnect dont tu fais partie. MiConnect lui permet de
+      renouveler ta connexion sans qu'on te redemande de te connecter, jusqu'à 30 jours. Ce que le
+      jeu conserve de ces données, et combien de temps, c'est au bureau des élèves de le dire.
     </p>
     <p>
       MiConnect fonctionne sur le serveur partagé de l'École, administré avec sa direction des
@@ -203,7 +204,10 @@
       redemandée à la connexion suivante. Une modification mineure (un service retiré, une
       formulation précisée, un service ajouté qui ne reçoit les données que des personnes qui s'y
       connectent elles-mêmes) change seulement la date en haut de cette page, sans rien te
-      redemander. Version en vigueur pour l'acceptation : {acceptedVersionLabel}.
+      redemander. L'ajout du Jeu BDE compte comme une modification importante : il reçoit ton
+      adresse e-mail réelle, que les autres services ne reçoivent pas. Version en vigueur pour
+      l'acceptation :
+      {acceptedVersionLabel}.
     </p>
   </section>
 </LegalDocument>

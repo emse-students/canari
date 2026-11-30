@@ -84,7 +84,9 @@ entries:
   #     sign-in flow below, and honoured by the access policy of 60-applications.yaml within that
   #     calendar year only (D43). A key of its own, not `attributes`: the cursus page of the
   #     enrolment REPLACES the prompt's `attributes` with what it asked. The e-mail stays in the base properties: the enrolment writes it on the
-  #     account (D46), and no claim ever sends it (10-mappings.yaml sends a synthetic address).
+  #     account (D46). Our sites never receive it (10-mappings.yaml sends a synthetic address); the ONE
+  #     exception is the Jeu BDE, whose provider keeps authentik's default `email` scope and so receives
+  #     the account's real address (owner, 2026-11-30; 50-providers.yaml, miconnect-jeu-bde).
   # A `cotisant` that is neither "1" nor "0" writes no read at all, and says so at warning: the
   # previous read keeps its own date, so it expires on its own instead of being guessed.
   - model: authentik_sources_saml.samlsourcepropertymapping

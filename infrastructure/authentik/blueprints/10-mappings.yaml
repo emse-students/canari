@@ -195,7 +195,9 @@ entries:
   # THE SCHOOL ADDRESS, FOR CANARI'S MAIL CLIENT ONLY (owner, 2026-11-27;
   # docs/wiki/mail-client-transport.md#eligibility). Its OWN scope, `school_mail`, bound to Canari's
   # production and dev providers and no other (50-providers.yaml), so no other site can ask for it:
-  # every other provider keeps the synthetic `email` above. It stays out of the id_token
+  # every other provider keeps the synthetic `email` above - except the Jeu BDE (miconnect-jeu-bde,
+  # 2026-11-30), which keeps authentik's DEFAULT `email` mapping and so receives the account's real
+  # address, CAS or Alumni, outside this scope. `school_mail` stays out of the id_token
   # (`include_claims_in_id_token: false` on those providers): the client keeps the id_token for the
   # sign-out, and the address must reach it only where it is meant to be kept.
   #
