@@ -31,13 +31,23 @@ export async function keepSalonAttachment(
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.length === 0) throw new Error(`salon attachment ${messageId} read empty`);
   const store = new OutboxBlobStore(userId);
+  // THE WRITE WINDOW STAYS OPEN until the caller has recorded the ledger entry
+  // ({@link endSalonAttachmentWrite}): the sweep reads it by state (the store's shared set), and the
+  // grace is only its second line. A failed write closes it here.
+  store.beginWrite(messageId);
   try {
-    store.beginWrite(messageId);
     return await store.put(messageId, bytes);
-  } finally {
+  } catch (e) {
     store.endWrite(messageId);
+    throw e;
+  } finally {
     await store.close();
   }
+}
+
+/** Closes the write window {@link keepSalonAttachment} opened: its ledger entry is written (or gave up). */
+export function endSalonAttachmentWrite(userId: string, messageId: string): void {
+  new OutboxBlobStore(userId).endWrite(messageId);
 }
 
 /** The kept file of `messageId`, rebuilt as the `File` the upload takes. */

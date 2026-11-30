@@ -101,16 +101,23 @@ const salonReaction: OwedHandler = async (entry: OwedWrite, userId: string) => {
  * A report is delivered once per reporter and content: the server answers a repeat with
  * `ALREADY_REPORTED`, and content that is gone with `CONTENT_NOT_FOUND` - both are a settled report.
  */
-const report: OwedHandler = async (entry: OwedWrite) => {
+const report: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  if ((currentUserId() ?? '').toLowerCase() !== userId.toLowerCase()) {
+    throw new OwedWriteNotReadyError('the session is not this account');
+  }
   const p = entry.payload as ReportPayload;
   try {
     await createReport(p.contentType, p.contentId, p.reason);
   } catch (error) {
-    if (
-      error instanceof ModerationApiError &&
-      (error.isAlreadyReported || error.isContentNotFound)
-    ) {
-      console.log(`[OWED] ${entry.key}: the server already settles it (duplicate or gone)`);
+    if (error instanceof ModerationApiError && error.isAlreadyReported) {
+      // The reporter's first report stands: a changed reason is not filed a second time.
+      console.info(
+        `[OWED] ${entry.key}: already on file (reason ${p.reason} not filed a second time)`
+      );
+      return;
+    }
+    if (error instanceof ModerationApiError && error.isContentNotFound) {
+      console.log(`[OWED] ${entry.key}: the content is gone, nothing to file`);
       return;
     }
     throw error;

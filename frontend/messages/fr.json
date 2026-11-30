@@ -5986,6 +5986,8 @@
   "calendar_error_neutral_linked_post": "Une publication renvoie vers cet événement : il ne peut pas devenir neutre.",
   "asso_calendar_co_owner_failed": "Les co-organisateurs n'ont pas pu être chargés : ils restent inchangés.",
   "asso_calendar_delete_failed": "L'événement n'a pas pu être supprimé : il est toujours dans l'agenda. Réessayez avec une connexion.",
+  "asso_calendar_action_delete": "Suppression de l'événement",
+  "asso_calendar_delete_failed_server": "L'événement n'a pas pu être supprimé : il est toujours dans l'agenda. Réessayez plus tard.",
   "asso_republications_incoming": "Reçues",
   "asso_republications_outgoing": "Envoyées, en attente",
   "asso_republications_empty_incoming": "Aucune proposition en attente.",

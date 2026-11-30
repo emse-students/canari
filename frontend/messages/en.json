@@ -5986,6 +5986,8 @@
   "calendar_error_neutral_linked_post": "A post links to this event, so it cannot become neutral.",
   "asso_calendar_co_owner_failed": "Co-hosts could not be loaded: they stay unchanged.",
   "asso_calendar_delete_failed": "The event could not be deleted: it is still in the agenda. Try again with a connection.",
+  "asso_calendar_action_delete": "Deleting the event",
+  "asso_calendar_delete_failed_server": "The event could not be deleted: it is still in the agenda. Try again later.",
   "asso_republications_incoming": "Received",
   "asso_republications_outgoing": "Sent, pending",
   "asso_republications_empty_incoming": "No pending proposal.",

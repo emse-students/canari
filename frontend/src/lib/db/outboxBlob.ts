@@ -21,10 +21,14 @@ import type { OutboxBlobRef, OutboxEntry } from './types';
 // prefix is what the device wipe enumerates, so this one is swept by the existing wipe, and
 // `closeOutboxBlobStores` is its own step there because a delete BLOCKS on an open connection.
 //
-// ENCRYPTION. Each blob is AES-256-GCM under a RANDOM per-entry key that lives only in the row's
-// encrypted payload (`media.blob.keyB64`). So the blob is unreadable without the device key (which
-// opens the row), a row and its blob die together, and a PIN change - which does not re-encrypt
-// outbox rows - changes nothing about this store that it had not already done to the row.
+// ENCRYPTION. Each blob is AES-256-GCM under a RANDOM per-entry key. For an outbox row that key lives
+// only in the row's encrypted payload (`media.blob.keyB64`): the blob is unreadable without the device
+// key (which opens the row), a row and its blob die together, and a PIN change - which does not
+// re-encrypt outbox rows - changes nothing about this store that it had not already done to the row.
+// EXCEPTION: a SALON attachment kept for a restart (`utils/chat/salonAttachmentBlob.ts`) has no outbox
+// row; its key sits in the salon unsent FILE ledger in `localStorage`, in the clear, exactly where the
+// unsent salon texts already sit. There the encryption only keeps the bytes apart from the key; the
+// ledger is the one guarded thing, swept by the account deletion.
 //
 // ORDER (the storage layers enforce it): blob FIRST, row SECOND. A blob with no row is invisible
 // garbage the boot sweep deletes; a row with no blob is a typed, visible failure
@@ -118,6 +122,8 @@ interface BlobRecord {
 }
 
 const openStores = new Set<OutboxBlobStore>();
+/** The in-flight write ids of each account, shared by its store instances (see `writing`). */
+const writingByUser = new Map<string, Set<string>>();
 
 /** Close every open blob connection so the wipe's `deleteDatabase` can complete (it BLOCKS otherwise). */
 export async function closeOutboxBlobStores(): Promise<number> {
@@ -175,10 +181,18 @@ export class OutboxBlobStore {
    * database, and the next storage layer opened for the account builds a new store.
    */
   private readonly connection: IdbConnection;
-  /** Ids between their blob write and the end of their row write, in THIS document. */
-  private readonly writing = new Set<string>();
+  /**
+   * Ids between their blob write and the end of their row (or ledger entry) write, in THIS document.
+   * SHARED by every store instance of the account: the writer (a salon attachment's own short-lived
+   * instance) and the sweep (the storage layer's) are different instances, and the sweep must see the
+   * window by state, not only by the grace.
+   */
+  private readonly writing: Set<string>;
 
   constructor(userId: string) {
+    let shared = writingByUser.get(userId);
+    if (!shared) writingByUser.set(userId, (shared = new Set()));
+    this.writing = shared;
     this.connection = new IdbConnection({
       name: DB_PREFIX + userId,
       version: 1,

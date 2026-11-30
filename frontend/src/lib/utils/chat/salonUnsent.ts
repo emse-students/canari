@@ -97,28 +97,49 @@ export interface UnsentSalonText {
   };
 }
 
-function keyFor(userId: string): string {
-  return ACCOUNT_KEY.salonUnsent(userId);
-}
-
-function readAll(userId: string): UnsentSalonText[] {
+/**
+ * TWO KEYS, ONE LEDGER. Texts stay under the key every build reads; the FILE entries (`attachment`)
+ * live under their OWN key, which a build older than this one never reads: read from the text key, a
+ * file's entry (empty `text`) would be taken by an older build - a rollback, a stale web tab - and
+ * posted as an EMPTY message. The functions below see the two as one list ({@link readAll}) and
+ * split it back on write ({@link writeAll}).
+ */
+function readKey(key: string): UnsentSalonText[] {
   try {
-    const raw = localStorage.getItem(keyFor(userId));
+    const raw = localStorage.getItem(key);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? (parsed as UnsentSalonText[]) : [];
   } catch (e) {
-    console.warn(`[SALON-UNSENT] ledger unreadable: ${String(e)}`);
+    console.warn(`[SALON-UNSENT] ledger ${key} unreadable: ${String(e)}`);
     return [];
   }
 }
 
-function writeAll(userId: string, entries: UnsentSalonText[]): void {
+function readAll(userId: string): UnsentSalonText[] {
+  return [
+    ...readKey(ACCOUNT_KEY.salonUnsent(userId)),
+    ...readKey(ACCOUNT_KEY.salonUnsentFiles(userId)),
+  ];
+}
+
+function writeKey(key: string, entries: UnsentSalonText[]): void {
   try {
-    if (entries.length === 0) localStorage.removeItem(keyFor(userId));
-    else localStorage.setItem(keyFor(userId), JSON.stringify(entries));
+    if (entries.length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(entries));
   } catch (e) {
-    console.warn(`[SALON-UNSENT] ledger not written - a kill now loses the text - ${String(e)}`);
+    console.warn(`[SALON-UNSENT] ledger ${key} not written - a kill now loses it - ${String(e)}`);
   }
+}
+
+function writeAll(userId: string, entries: UnsentSalonText[]): void {
+  writeKey(
+    ACCOUNT_KEY.salonUnsent(userId),
+    entries.filter((e) => !e.attachment)
+  );
+  writeKey(
+    ACCOUNT_KEY.salonUnsentFiles(userId),
+    entries.filter((e) => e.attachment)
+  );
 }
 
 /**

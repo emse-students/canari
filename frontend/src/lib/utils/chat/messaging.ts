@@ -210,9 +210,9 @@ const serverHolds = new Map<
 
 /**
  * Counts one more "not now" on a salon send and returns the run, DURABLE for a text: its unsent
- * ledger entry carries it, so a reload resumes the same run. An attachment has no ledger entry, and
- * its run is this page life's hold (`serverHolds`); so is a text whose ledger write failed, which
- * that write already reported.
+ * ledger entry carries it, so a reload resumes the same run. An attachment's run stays this page
+ * life's hold (`serverHolds`): its entry (in the file ledger) does not carry the count. So is a
+ * text whose ledger write failed, which that write already reported.
  */
 function countSalonUnavailable(messageId: string, send: SalonSend): number {
   const inMemory = (serverHolds.get(messageId)?.attempts ?? 0) + 1;

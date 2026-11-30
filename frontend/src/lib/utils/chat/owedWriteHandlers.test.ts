@@ -93,6 +93,19 @@ describe('an owed salon edit', () => {
   });
 });
 
+describe('an owed report', () => {
+  it('waits for the session of ITS account', async () => {
+    oweWrite(USER, {
+      kind: 'report',
+      target: 'post:p1',
+      payload: { contentType: 'post', contentId: 'p1', reason: 'spam' },
+    });
+    setCurrentUserId('someone-else');
+    await flushOwedWrites(USER, 'session start');
+    expect(listOwedWrites(USER)).toHaveLength(1);
+  });
+});
+
 describe('an owed salon reaction', () => {
   it('is sent with its instant, its direction and its author, under the row id', async () => {
     oweWrite(USER, {

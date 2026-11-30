@@ -50,7 +50,8 @@ import { refusalStatus } from '$lib/utils/apiRefusal';
 import type { SalonGateOutcome } from '$lib/utils/graine/salonSendGate';
 import { forgetOwedSalonWrite, oweSalonWrite } from './salonOwed';
 import { clearUnsentSalonText, recordUnsentSalonText } from './salonUnsent';
-import { keepSalonAttachment } from './salonAttachmentBlob';
+import { OutboxBlobWriteError } from '$lib/db/outboxBlob';
+import { endSalonAttachmentWrite, keepSalonAttachment } from './salonAttachmentBlob';
 import { buildMediaMessage } from './outbox';
 import {
   clearUpload,
@@ -177,8 +178,10 @@ export function startSalonAttachment(input: {
  */
 async function keepForRestart(item: Attachment): Promise<void> {
   const { deps, messageId, userId } = item;
+  let wroteBlob = false;
   try {
     const blobKeyB64 = await keepSalonAttachment(userId, messageId, item.file);
+    wroteBlob = true;
     // The member may have cancelled while the file was written: nothing is left to keep.
     if (attachments.get(messageId) !== item) {
       deps.log(
@@ -196,11 +199,13 @@ async function keepForRestart(item: Attachment): Promise<void> {
     });
     deps.log(`[MEDIA] ${messageId.slice(0, 8)}… file and ledger entry kept: a restart resumes it`);
   } catch (error) {
-    const quota = (error as { quota?: boolean } | null)?.quota === true;
+    const quota = error instanceof OutboxBlobWriteError && error.quota;
     console.warn(
       `[MEDIA] ${messageId.slice(0, 8)}… NOT kept for a restart (quota=${quota}) - memory only: ${String(error)}`
     );
     deps.notKept(quota);
+  } finally {
+    if (wroteBlob) endSalonAttachmentWrite(userId, messageId);
   }
 }
 

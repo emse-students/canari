@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BLOB_SWEEP_GRACE_MS, OutboxBlobStore } from '$lib/db/outboxBlob';
 import {
   dropSalonAttachment,
+  endSalonAttachmentWrite,
   keepSalonAttachment,
   readSalonAttachment,
 } from './salonAttachmentBlob';
@@ -56,8 +57,21 @@ describe('the kept file of a salon attachment', () => {
       attachment: { media: { kind: 1, mimeType: 'image/png', size: 4 }, blobKeyB64: 'k' },
     });
     expect(heldSalonAttachmentIds(USER)).toEqual(['m-owned']);
+    // Apart from the texts, under a key an older build never reads.
+    expect(localStorage.getItem('canari.salon-unsent.' + USER)).toBeNull();
+    expect(localStorage.getItem('canari.salon-unsent-files.' + USER)).not.toBeNull();
 
     const store = new OutboxBlobStore(USER);
+    const later = Date.now() + BLOB_SWEEP_GRACE_MS + 1;
+    // A write still open is protected BY STATE (the shared in-flight set), whatever the grace says.
+    const during = await store.sweep(
+      async () => [],
+      later,
+      () => heldSalonAttachmentIds(USER)
+    );
+    expect(during).not.toContain('m-garbage');
+    endSalonAttachmentWrite(USER, 'm-garbage');
+    endSalonAttachmentWrite(USER, 'm-owned');
     const removed = await store.sweep(
       async () => [],
       Date.now() + BLOB_SWEEP_GRACE_MS + 1,

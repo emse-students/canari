@@ -50,6 +50,7 @@ import { currentUserId } from '$lib/stores/userState.svelte';
 import { getSavedUserId } from '$lib/stores/user';
 import { applyChannelEdit, revertChannelEdit } from '$lib/utils/chat/channelEdit';
 import { deliverSalonWrite, nothingLeftTheDevice } from '$lib/utils/chat/salonOwed';
+import { forgetOwedWritesFor } from '$lib/utils/chat/owedWrites';
 import {
   OWED_SALON_EDIT,
   OWED_SALON_REACTION,
@@ -2400,6 +2401,12 @@ export function useChannelWorkspaces() {
     if (!channelConversationId || !messageId) return;
     try {
       await service.deleteChannelMessage(channelConversationId, messageId);
+      // What was owed for a message that no longer exists (its edit, its reactions) is not sent.
+      const owner = currentUserId();
+      if (owner) {
+        forgetOwedWritesFor(owner, OWED_SALON_EDIT, messageId);
+        forgetOwedWritesFor(owner, OWED_SALON_REACTION, `${messageId}:`);
+      }
       markChannelMessageDeleted(channelConversationId, messageId, ctx);
       ctx.invalidateChannelHistoryCache?.(channelConversationId);
     } catch (error) {

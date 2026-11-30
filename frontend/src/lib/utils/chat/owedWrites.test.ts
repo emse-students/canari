@@ -7,10 +7,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
-import { TransportFailureError } from '$lib/utils/transportFailure';
+import { TransportFailureError, TransientAnswerError } from '$lib/utils/transportFailure';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { SessionExpiredError } from '$lib/stores/auth';
+import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import {
   flushOwedWrites,
   forgetOwedWrite,
+  forgetOwedWritesFor,
   isWriteOwed,
   listOwedWrites,
   OwedWriteNotReadyError,
@@ -81,12 +85,77 @@ describe('the durable owed writes', () => {
   it('DROPS, loudly, an entry the server refused, and tells the page that owed it', async () => {
     const live = vi.fn();
     oweWrite(USER, { kind: 'k', target: 't', payload: null }, live);
-    const refusal = new Error('403');
+    const refusal = new ApiRefusalError(403, null, 'forbidden');
     registerOwedHandler('k', () => Promise.reject(refusal));
     await flushOwedWrites(USER, 'test');
     expect(listOwedWrites(USER)).toEqual([]);
     expect(live).toHaveBeenCalledWith({ kind: 'dropped', error: refusal });
     expect(console.error).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a 500', () => new ApiRefusalError(500, null, 'boom')],
+    ['a 503 maintenance', () => new ApiRefusalError(503, 'MAINTENANCE', 'down')],
+    ['a 408', () => new ApiRefusalError(408, null, 'timeout')],
+    ['a 429', () => new ApiRefusalError(429, null, 'slow down')],
+    ['a 401', () => new ApiRefusalError(401, null, 'who')],
+    ['an expired session', () => new SessionExpiredError()],
+    ['a split identity', () => new IdentitySplitError({ tokenSub: 'a', localId: 'b' } as never)],
+    ['a local TypeError', () => new TypeError('x is undefined')],
+  ])('KEEPS the entry on %s: it is not a verdict', async (_name, make) => {
+    oweWrite(USER, { kind: 'k', target: 't', payload: null });
+    registerOwedHandler('k', () => Promise.reject(make()));
+    await flushOwedWrites(USER, 'test');
+    expect(listOwedWrites(USER)).toHaveLength(1);
+  });
+
+  it('a transient refresh answer is kept too', async () => {
+    oweWrite(USER, { kind: 'k', target: 't', payload: null });
+    registerOwedHandler('k', () => Promise.reject(new TransientAnswerError(503 as never)));
+    await flushOwedWrites(USER, 'test');
+    expect(listOwedWrites(USER)).toHaveLength(1);
+  });
+
+  it('the outcome of a replaced write never reaches the write that replaced it', async () => {
+    const liveOld = vi.fn();
+    const liveNew = vi.fn();
+    oweWrite(USER, { kind: 'k', target: 't', payload: 'old', clientId: 'old' }, liveOld);
+    let release!: (e: unknown) => void;
+    registerOwedHandler('k', (entry) =>
+      entry.clientId === 'old'
+        ? new Promise<void>((_, reject) => {
+            release = reject;
+          })
+        : Promise.resolve()
+    );
+    const flushing = flushOwedWrites(USER, 'test');
+    oweWrite(USER, { kind: 'k', target: 't', payload: 'new', clientId: 'new' }, liveNew);
+    // The OLD one is refused for good: that must not be told to the NEW one's listener.
+    release(new ApiRefusalError(403, null, 'forbidden'));
+    await flushing;
+    expect(liveNew).not.toHaveBeenCalledWith({ kind: 'dropped', error: expect.anything() });
+    expect(liveOld).not.toHaveBeenCalled();
+    // ...and the replacement went out at once, without waiting for another trigger.
+    await vi.waitFor(() => expect(liveNew).toHaveBeenCalledWith({ kind: 'sent' }));
+    expect(listOwedWrites(USER)).toEqual([]);
+  });
+
+  it('flushes nothing while the device is offline', async () => {
+    const handler = vi.fn().mockResolvedValue(undefined);
+    registerOwedHandler('k', handler);
+    oweWrite(USER, { kind: 'k', target: 't', payload: null });
+    connectivity.notifyServerUnreachable('test');
+    await flushOwedWrites(USER, 'foreground');
+    expect(handler).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('forgets what was owed for a thing by target prefix', () => {
+    oweWrite(USER, { kind: 'r', target: 'm1:a', payload: null });
+    oweWrite(USER, { kind: 'r', target: 'm1:b', payload: null });
+    oweWrite(USER, { kind: 'r', target: 'm2:a', payload: null });
+    forgetOwedWritesFor(USER, 'r', 'm1:');
+    expect(listOwedWrites(USER).map((e) => e.target)).toEqual(['m2:a']);
   });
 
   it('tells the live page a write went', async () => {

@@ -131,6 +131,12 @@ export const ACCOUNT_KEY = {
    */
   salonUnsent: (userId: string) => `canari.salon-unsent.${userId.toLowerCase()}`,
   /**
+   * `salonUnsent.ts`: the FILE entries of the unsent ledger (a salon attachment kept for a restart: its
+   * descriptor and the key that opens the bytes in the outbox blob store), apart from the texts so a
+   * build that predates them never reads one as an empty text (lower-cased).
+   */
+  salonUnsentFiles: (userId: string) => `canari.salon-unsent-files.${userId.toLowerCase()}`,
+  /**
    * `chat/owedWrites.ts`: the writes owed to the server whatever the page's life - a salon edit, a
    * salon reaction, a moderation report - each with its client id and payload (lower-cased). Content
    * of the account's own composing, so the deletion erases it; a sign-out keeps it, owed to that
@@ -328,6 +334,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.historyClosedSeen(userId),
     ACCOUNT_KEY.pagedHistoryAnswer(userId),
     ACCOUNT_KEY.salonUnsent(userId),
+    ACCOUNT_KEY.salonUnsentFiles(userId),
     ACCOUNT_KEY.owedWrites(userId),
     ACCOUNT_KEY.salonReadMarks(userId),
     ACCOUNT_KEY.dmReadMarks(userId),

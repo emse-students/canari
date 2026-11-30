@@ -48,6 +48,7 @@ import { connectivity } from '$lib/stores/connectivity.svelte';
 import { showToast } from '$lib/stores/toast.svelte';
 import { clearUnsentSalonText, type UnsentSalonText } from '$lib/utils/chat/salonUnsent';
 import { readSalonAttachment } from '$lib/utils/chat/salonAttachmentBlob';
+import { OutboxBlobCorruptError, OutboxBlobMissingError } from '$lib/db/outboxBlob';
 import { resetOwedSalonWrites } from '$lib/utils/chat/salonOwed';
 import { stopOwedWrites } from '$lib/utils/chat/owedWrites';
 import { editSupersedes } from '$lib/utils/chat/editPrecedence';
@@ -2207,6 +2208,15 @@ export function useMessaging() {
         attachment.media
       );
     } catch (error) {
+      // ONLY A FILE PROVEN GONE OR UNREADABLE IS DROPPED. Any other failure (the store busy, a
+      // transient IndexedDB error) says nothing about the bytes: the entry stays for the next opening.
+      if (!(error instanceof OutboxBlobMissingError || error instanceof OutboxBlobCorruptError)) {
+        console.warn(
+          `[MEDIA] salon attachment ${id}… not resumed: its file could not be read now, entry kept:`,
+          error
+        );
+        return false;
+      }
       console.error(
         `[MEDIA] salon attachment ${id}… of a past page life DROPPED: its file is no longer on this device:`,
         error

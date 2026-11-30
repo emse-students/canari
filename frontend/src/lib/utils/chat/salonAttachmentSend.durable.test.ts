@@ -10,12 +10,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   keep: vi.fn(),
   drop: vi.fn(),
+  end: vi.fn(),
   generation: { now: 1 },
 }));
 
 vi.mock('./salonAttachmentBlob', () => ({
   keepSalonAttachment: h.keep,
   dropSalonAttachment: h.drop,
+  endSalonAttachmentWrite: h.end,
   readSalonAttachment: vi.fn(),
 }));
 vi.mock('$lib/stores/auth', async (importOriginal) => ({
@@ -23,6 +25,7 @@ vi.mock('$lib/stores/auth', async (importOriginal) => ({
   signOutGeneration: () => h.generation.now,
 }));
 
+import { OutboxBlobWriteError } from '$lib/db/outboxBlob';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import {
   cancelSalonAttachment,
@@ -56,7 +59,7 @@ function deps(over: Partial<SalonAttachmentDeps> = {}): SalonAttachmentDeps {
 }
 
 const ledger = () =>
-  JSON.parse(localStorage.getItem(ACCOUNT_KEY.salonUnsent(USER)) ?? '[]') as Array<
+  JSON.parse(localStorage.getItem(ACCOUNT_KEY.salonUnsentFiles(USER)) ?? '[]') as Array<
     Record<string, unknown>
   >;
 
@@ -105,6 +108,10 @@ describe('a salon attachment kept for a restart', () => {
     });
     // The blob sweep must read it as owned, or it would delete the file the next start sends.
     expect(heldSalonAttachmentIds(USER)).toEqual(['att-1']);
+    // The write window the sweep reads by state is closed once the entry is written.
+    expect(h.end).toHaveBeenCalledWith(USER, 'att-1');
+    // An older build reads the TEXT key only: it must never see this entry (it would send it as an empty text).
+    expect(localStorage.getItem(ACCOUNT_KEY.salonUnsent(USER))).toBeNull();
     expect(d.upload).not.toHaveBeenCalled();
   });
 
@@ -132,7 +139,9 @@ describe('a salon attachment kept for a restart', () => {
   });
 
   it('a device that cannot keep the file SAYS so, and the attachment goes on in memory', async () => {
-    h.keep.mockRejectedValueOnce(Object.assign(new Error('full'), { quota: true }));
+    h.keep.mockRejectedValueOnce(
+      new OutboxBlobWriteError('att-5', new DOMException('full', 'QuotaExceededError'))
+    );
     const d = deps();
     start('att-5', d);
     await vi.waitFor(() => expect(d.notKept).toHaveBeenCalledWith(true));

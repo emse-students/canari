@@ -25,7 +25,7 @@ describe('resuming a kept salon attachment', () => {
   it('hands the entry to the attachment resume and sends no empty text', async () => {
     // Written by a page life that is gone: no owner, so it is proven orphaned.
     localStorage.setItem(
-      'canari.salon-unsent.me',
+      'canari.salon-unsent-files.me',
       JSON.stringify([
         {
           messageId: 'att-1',
@@ -47,6 +47,8 @@ describe('resuming a kept salon attachment', () => {
     expect(resume.mock.calls[0][0]).toMatchObject({ messageId: 'att-1', sentAt: 5 });
     expect(addMessageToChat).not.toHaveBeenCalled();
     // Still in the ledger: only the server's answer, a cancel or a discard clears it.
-    expect(JSON.parse(localStorage.getItem('canari.salon-unsent.me') ?? '[]')).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem('canari.salon-unsent-files.me') ?? '[]')).toHaveLength(
+      1
+    );
   });
 });

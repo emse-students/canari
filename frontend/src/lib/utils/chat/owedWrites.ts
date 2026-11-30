@@ -31,14 +31,21 @@
  * - it throws {@link OwedWriteNotReadyError}: a precondition is missing (the session or the salon is
  *   not up yet), the entry STAYS for the next trigger;
  * - it throws a transport failure (`isTransportFailure`): no answer, the entry STAYS;
- * - it throws anything else: the server ANSWERED with a refusal, repeating would be refused again -
- *   the entry is DROPPED, said at error level with its kind and target, and its live listener told.
+ * - it throws a TERMINAL refusal ({@link isTerminalRefusal}: an `ApiRefusalError` the server answered
+ *   below 500 - not 401, 408 or 429, which a later session or a later minute changes - or a
+ *   `SalonNotLoadableError`): repeating would be refused again, so the entry is DROPPED, said at
+ *   error level with its kind and target, and its live listener told;
+ * - it throws ANYTHING ELSE (a 5xx, a maintenance 503, 408, 429, an expired session, a transient
+ *   answer, a split identity, a local `TypeError`): nothing says a repeat would fail, so the entry
+ *   STAYS for the next trigger, said at warn. A write is never lost to an error that is not a verdict.
  *
  * A kind with no handler registered (a build older than the entry) is kept, with a warning.
  */
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { SalonNotLoadableError } from '$lib/utils/graine/salonSendGate';
 
 /** One owed write as it is kept on the device. */
 export interface OwedWrite {
@@ -66,6 +73,18 @@ export type OwedOutcome = { kind: 'sent' } | { kind: 'dropped'; error: unknown }
 /** Delivers one owed write; see the module header for what its answer means. */
 export type OwedHandler = (entry: OwedWrite, userId: string) => Promise<void>;
 
+/**
+ * Whether an error is the server's FINAL word on a write: an answered refusal below 500 other than
+ * 401 (the session may be renewed), 408 and 429 (a later minute answers differently), or a salon this
+ * account no longer holds. Decided by type and status, never by a message.
+ */
+export function isTerminalRefusal(error: unknown): boolean {
+  if (error instanceof SalonNotLoadableError) return true;
+  if (!(error instanceof ApiRefusalError)) return false;
+  const status = error.status;
+  return status < 500 && status !== 401 && status !== 408 && status !== 429;
+}
+
 /** A handler's way to say "not yet": a precondition (session, salon) is missing - keep the entry. */
 export class OwedWriteNotReadyError extends Error {
   constructor(why: string) {
@@ -75,7 +94,11 @@ export class OwedWriteNotReadyError extends Error {
 }
 
 const handlers = new Map<string, OwedHandler>();
-/** Surfaces to tell when THEIR write ends in this page life (lost on a kill, which is expected). */
+/**
+ * Surfaces to tell when THEIR write ends in this page life (lost on a kill, which is expected),
+ * keyed by CLIENT ID: a write that replaced an older one under the same `kind:target` is another
+ * write, and the older one's answer must never reach it (it would revert an edit still owed).
+ */
 const listeners = new Map<string, (outcome: OwedOutcome) => void>();
 const inFlight = new Set<string>();
 /** The entries of an account whose storage refused the write: kept in memory, loudly. */
@@ -139,6 +162,7 @@ export function oweWrite(
   };
   const all = readAll(userId);
   const at = all.findIndex((e) => e.key === key);
+  const prev = at >= 0 ? all[at] : undefined;
   if (at >= 0) {
     console.debug(`[OWED] ${key} replaced by a later write`);
     all[at] = entry;
@@ -146,13 +170,14 @@ export function oweWrite(
     all.push(entry);
   }
   writeAll(userId, all);
-  if (live) listeners.set(listenerKey(userId, key), live);
-  else listeners.delete(listenerKey(userId, key));
+  // The replaced write's listener goes with it: it described a write that no longer stands.
+  if (prev) listeners.delete(listenerKey(userId, prev.clientId));
+  if (live) listeners.set(listenerKey(userId, entry.clientId), live);
   console.log(`[OWED] ${key} owed (${all.length} in the ledger), client id ${entry.clientId}`);
   return entry;
 }
 
-const listenerKey = (userId: string, key: string) => `${userId}|${key}`;
+const listenerKey = (userId: string, clientId: string) => `${userId}|${clientId}`;
 
 /** Whether a write is owed under `kind:target`. */
 export function isWriteOwed(userId: string, kind: string, target: string): boolean {
@@ -170,10 +195,28 @@ export function forgetOwedWrite(userId: string, kind: string, target: string): v
   const key = `${kind}:${target}`;
   const all = readAll(userId);
   const kept = all.filter((e) => e.key !== key);
-  listeners.delete(listenerKey(userId, key));
+  for (const gone of all.filter((e) => e.key === key)) {
+    listeners.delete(listenerKey(userId, gone.clientId));
+  }
   if (kept.length === all.length) return;
   console.debug(`[OWED] ${key} forgotten`);
   writeAll(userId, kept);
+}
+
+/**
+ * Forgets every owed write of `kind` whose target starts with `targetPrefix`: what was owed for a
+ * thing that no longer exists (a deleted message's edit and reactions).
+ */
+export function forgetOwedWritesFor(userId: string, kind: string, targetPrefix: string): void {
+  const all = readAll(userId);
+  const gone = all.filter((e) => e.kind === kind && e.target.startsWith(targetPrefix));
+  if (gone.length === 0) return;
+  for (const e of gone) listeners.delete(listenerKey(userId, e.clientId));
+  console.debug(`[OWED] ${gone.length} ${kind} write(s) forgotten for ${targetPrefix}`);
+  writeAll(
+    userId,
+    all.filter((e) => !gone.includes(e))
+  );
 }
 
 /** Removes `key` from the ledger only if it still holds THIS entry (a later write may have replaced it). */
@@ -193,7 +236,7 @@ async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
     console.warn(`[OWED] ${entry.key} kept: no handler for kind "${entry.kind}" in this build`);
     return;
   }
-  const lk = listenerKey(userId, entry.key);
+  const lk = listenerKey(userId, entry.clientId);
   try {
     await handler(entry, userId);
   } catch (error) {
@@ -203,6 +246,12 @@ async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
     }
     if (isTransportFailure(error)) {
       console.warn(`[OWED] ${entry.key} kept: no answer (${String(error)})`);
+      return;
+    }
+    if (!isTerminalRefusal(error)) {
+      console.warn(
+        `[OWED] ${entry.key} kept for the next trigger: not a verdict (${String(error)})`
+      );
       return;
     }
     console.error(`[OWED] ${entry.key} DROPPED: the server refused it - ${String(error)}`);
@@ -224,6 +273,11 @@ async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
  * delivered by this page is skipped. `why` names the trigger in the log.
  */
 export async function flushOwedWrites(userId: string, why: string): Promise<void> {
+  // Offline nothing can be answered: the reconnect is the trigger that matters, so say nothing.
+  if (connectivity.isOffline) {
+    console.debug(`[OWED] flush (${why}) skipped: the device is offline`);
+    return;
+  }
   const entries = readAll(userId).filter((e) => !inFlight.has(`${userId}|${e.key}`));
   if (entries.length === 0) return;
   console.log(`[OWED] flush (${why}): ${entries.length} owed write(s) of this account`);
@@ -237,6 +291,11 @@ export async function flushOwedWrites(userId: string, why: string): Promise<void
         console.error(`[OWED] ${entry.key} threw on delivery:`, e);
       } finally {
         inFlight.delete(flight);
+        // A write that replaced this one while it was in flight was skipped as "in flight": it goes now.
+        const replacement = readAll(userId).find(
+          (e) => e.key === entry.key && e.clientId !== entry.clientId
+        );
+        if (replacement) void flushOwedWrites(userId, 'replaced during a delivery');
       }
     })
   );
