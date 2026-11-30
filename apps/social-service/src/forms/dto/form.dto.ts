@@ -473,6 +473,22 @@ export class CreateFormDto {
 export class UpdateFormDto extends CreateFormDto {}
 
 /**
+ * `POST forms/:id/duplicate`: the title of the copy, which the CLIENT writes (it alone knows the
+ * reader's language: "(copie)" or "(copy)"), and the create's idempotency key, minted per click so
+ * a duplicate whose answer was lost, sent again, answers the copy it already made.
+ */
+export class DuplicateFormDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  title: string;
+
+  @IsUUID('4')
+  @IsOptional()
+  clientCreateId?: string;
+}
+
+/**
  * An autosave of the editor (owner, 2026-11-08; `form-draft-revision.ts`): the revision it was built
  * on, and the whole payload as typed. The document is NOT validated here - a half-built form is what
  * an autosave carries - but as an edit's body when the revision is published.

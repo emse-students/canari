@@ -17,6 +17,9 @@
    * row is right in the narrow settings column and on the wide page.
    */
   import { onMount, tick, untrack } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
+  import { internalPath } from '$lib/utils/internalPath';
   import type { Snippet } from 'svelte';
   import { page } from '$app/state';
   import { ChevronUp, FileText, Pencil, Plus, TriangleAlert, Users } from '@lucide/svelte';
@@ -29,6 +32,7 @@
     getSubmissions,
     getHeldAnswers,
     deleteForm,
+    duplicateForm,
     setFormClosed,
     setFormClosingDate,
     keepFormOpen,
@@ -49,6 +53,7 @@
   import { m } from '$lib/paraglide/messages';
   import { submitterName } from '$lib/forms/submissionTable';
   import { formCodeMessage } from '$lib/forms/answerBounds';
+  import { duplicateRefusalMessage, duplicateTitle } from '$lib/forms/duplicate';
   import {
     CASH_ALREADY_PAID_ONLINE,
     PREVIOUS_PAYMENT_OPEN,
@@ -110,6 +115,8 @@
   let loading = $state(true);
   let loadError = $state(false);
   let deletingId = $state<string | null>(null);
+  /** The form whose duplicate is in flight: a second selection starts no second copy. */
+  let duplicatingId = $state<string | null>(null);
   /** The form whose close or reopening is in flight (or whose confirmation is open). */
   let closingId = $state<string | null>(null);
   /** The form whose export is in flight: a second tap starts no second export. */
@@ -178,6 +185,27 @@
 
   const priceLine = (form: Form) =>
     form.basePrice > 0 ? formatAmount(form.basePrice) : m.asso_forms_price_free();
+
+  /**
+   * "Dupliquer": a DRAFT copy of the form's questions and settings (never its answers or dates),
+   * then its editor opens so the manager can review and publish it. Guarded from the selection, so
+   * a second tap starts no second copy; a refusal says why in the reader's language.
+   */
+  async function handleDuplicate(form: Form) {
+    if (duplicatingId === form.id) return;
+    duplicatingId = form.id;
+    try {
+      Log.d('FormsManagerList', `duplicating form ${form.id.slice(0, 8)}`);
+      const copy = await duplicateForm(form.id, duplicateTitle(form.title), crypto.randomUUID());
+      showToast(m.form_duplicate_toast());
+      await goto(resolve(internalPath(`/forms/${copy.id}/edit`)));
+    } catch (e) {
+      console.error(`[FORMS] duplicating form ${form.id.slice(0, 8)} failed:`, e);
+      showToast(duplicateRefusalMessage(e));
+    } finally {
+      duplicatingId = null;
+    }
+  }
 
   async function handleDelete(form: Form) {
     // Guarded from the moment the confirmation OPENS: two quick selections would otherwise queue
@@ -615,12 +643,14 @@
                 closing={closingId === form.id}
                 hasProductGrid={productGridQuestions(form.items ?? []).length > 0}
                 deleting={deletingId === form.id}
+                duplicating={duplicatingId === form.id}
                 exporting={exportingId === form.id}
                 onView={() => openView(form)}
                 onCopyLink={() => copyFormLink(form)}
                 onQr={() => (qrForm = form)}
                 onExport={(format) => void exportForm(form, format)}
                 onToggleClosed={() => void handleToggleClosed(form)}
+                onDuplicate={() => void handleDuplicate(form)}
                 onDelete={() => void handleDelete(form)}
               />
             </div>

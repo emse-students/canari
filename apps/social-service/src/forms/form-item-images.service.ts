@@ -111,6 +111,28 @@ export class FormItemImagesService {
   }
 
   /**
+   * The bytes and type of a public question image, read from the media service as a visitor would -
+   * what a duplicate re-uploads as an image of its own. Throws when the media service does not
+   * answer or holds no such image: the caller refuses the whole duplicate.
+   */
+  async fetchPublic(mediaId: string): Promise<{ buffer: Buffer; mimetype: string }> {
+    const res = await firstValueFrom(
+      this.http.get<ArrayBuffer>(mediaUrl(`media/public/${mediaId}`), {
+        responseType: 'arraybuffer',
+      })
+    );
+    const mimetype = String(res.headers?.['content-type'] ?? '')
+      .split(';')[0]
+      .trim();
+    if (!mimetype.startsWith('image/')) {
+      throw new Error(
+        `media ${mediaId.slice(0, 8)} answered "${mimetype || 'no type'}", not an image`
+      );
+    }
+    return { buffer: Buffer.from(res.data), mimetype };
+  }
+
+  /**
    * Deletes a blob just uploaded whose row could not be written: with no row it is on no allowlist,
    * so nothing would ever release it. Best-effort; a failure is logged with the id.
    */

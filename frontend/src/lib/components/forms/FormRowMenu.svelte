@@ -2,7 +2,8 @@
   /**
    * THE "..." OF ONE FORM'S ROW in the management list: everything a manager does less often than
    * "Modifier" and "Reponses" (which stay on the row, with their words) - open the respondent view,
-   * copy the link, show the QR code, export, close or reopen (owner, 2026-11-16), delete.
+   * copy the link, show the QR code, export, close or reopen (owner, 2026-11-16), duplicate (owner,
+   * 2026-11-30), delete.
    *
    * It is the app's own menu shape (`FloatingSurface` holding a `MenuList`, as `ProfileOverflowMenu`
    * and the form editor's menus): a sheet on a phone, a popover on a wide window. A draft has no
@@ -10,6 +11,7 @@
    * `forms/exportEntries.ts` builds, so a grid form offers its two CSVs here too.
    */
   import {
+    Copy,
     Download,
     Ellipsis,
     ExternalLink,
@@ -42,6 +44,8 @@
     closing?: boolean;
     /** The form is being deleted: a second delete is not started. */
     deleting?: boolean;
+    /** The form is being duplicated: a second copy is not started. */
+    duplicating?: boolean;
     /** An export of this form is in flight: the trigger shows it and starts no second one. */
     exporting?: boolean;
     onView: () => void;
@@ -49,6 +53,7 @@
     onQr: () => void;
     onExport: (format: SubmissionsExportFormat) => void;
     onToggleClosed: () => void;
+    onDuplicate: () => void;
     onDelete: () => void;
   }
 
@@ -59,12 +64,14 @@
     closing = false,
     hasProductGrid,
     deleting = false,
+    duplicating = false,
     exporting = false,
     onView,
     onCopyLink,
     onQr,
     onExport,
     onToggleClosed,
+    onDuplicate,
     onDelete,
   }: Props = $props();
 
@@ -106,6 +113,7 @@
             ],
           },
         ]),
+    { items: [{ key: 'duplicate', label: m.form_row_duplicate(), Icon: Copy }] },
     { items: [{ key: 'delete', label: m.common_delete_button(), Icon: Trash2, danger: true }] },
   ]);
 
@@ -118,6 +126,7 @@
     else if (key === 'link') onCopyLink();
     else if (key === 'qr') onQr();
     else if ((key === 'close' || key === 'reopen') && !closing) onToggleClosed();
+    else if (key === 'duplicate' && !duplicating) onDuplicate();
     else if (key === 'delete' && !deleting) onDelete();
   }
 </script>
