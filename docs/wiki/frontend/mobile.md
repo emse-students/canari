@@ -5942,9 +5942,16 @@ notification defect needs.
 - A second attach is refused and said at error (setup ran twice); a failed `set_logger` at load is
   written to logcat directly, there being no logger to tell.
 
-**What it costs.** Records logged by other plugins between the builder and `setup` reach logcat but not
-the log file; nothing reads that file for them. Dependency: `android_logger` at the version the log
-plugin already locks.
+**What reaches only logcat, stated.** The plugin's sink needs the `AppHandle` (the log directory, the
+WebView), which exists only in `setup`, so it cannot be attached earlier: the Rust lines of the other
+plugins' initialisation, and EVERY line of a killed-app process (no WebView lives there to carry a line
+into the in-app log), go to logcat only, in the plugin's own `[target] message` shape so one grep works on
+both phases. The exported in-app log therefore never contains a killed-app push's Rust lines; what that
+push says to the in-app log is the Kotlin service's file (`NativePushLog`). The level and the silenced
+`openmls` target are one constant each (`process_logger::MAX_LEVEL`, `SILENCED_TARGET`), read by the
+plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`) fails if
+`log_plugin_builder().build()` ever becomes reachable on Android, which is what would bring the second
+`set_boxed_logger` back. Dependency: `android_logger` at the version the log plugin already locks.
 
 **Still open.** The same typed answer as the Welcome join
 ([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native

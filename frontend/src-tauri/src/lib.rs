@@ -11,7 +11,6 @@ mod ipc_base64;
 mod keystore_bridge;
 mod native_cache;
 mod page_ring;
-#[cfg(any(target_os = "android", test))]
 mod process_logger;
 mod state;
 
@@ -1577,7 +1576,7 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeSendM
 /// slot from `JNI_OnLoad` on ([`process_logger`]).
 fn log_plugin_builder() -> tauri_plugin_log::Builder {
     tauri_plugin_log::Builder::new()
-        .level(log::LevelFilter::Debug)
+        .level(process_logger::MAX_LEVEL)
         // OPENMLS NARRATES ITS OWN FAILURES, AND NATIVE HAD NO ANSWER TO THAT UNTIL NOW.
         // The library logs from inside its framing and validation code, where it knows
         // nothing a reader could act on: `Sender data decryption error` names no group and
@@ -1592,7 +1591,7 @@ fn log_plugin_builder() -> tauri_plugin_log::Builder {
         // `mls-wasm/src/lib.rs`: a shim on one client, nothing on the other, and the
         // untreated end quietly doing something worse. `level_for` keys on the emitting
         // module, so unlike a text match it cannot drift with an upstream rewording.
-        .level_for("openmls", log::LevelFilter::Off)
+        .level_for(process_logger::SILENCED_TARGET, log::LevelFilter::Off)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

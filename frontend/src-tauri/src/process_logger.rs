@@ -15,14 +15,35 @@
 //! plugin is built with its sink split off (`Builder::split`) and handed to this logger instead:
 //! one logger, one sink at a time, no race between a push thread and the app's start.
 //!
-//! The fallback filters `openmls` as the plugin's builder does (`level_for("openmls", Off)`): the
-//! library's narration duplicates a better `mls_core` line, so the two sinks must agree.
+//! The fallback filters `openmls` as the plugin's builder does: the library's narration duplicates a
+//! better `mls_core` line, so the two sinks must agree. The level and the silenced target are the
+//! constants below ([`MAX_LEVEL`], [`SILENCED_TARGET`]), read by `log_plugin_builder` in `lib.rs` too:
+//! one copy. The fallback writes the plugin's own mobile line shape, `[target] message`, so one grep
+//! works on both phases.
+//!
+//! WHAT STILL REACHES ONLY LOGCAT, because the plugin's sink needs the app's `AppHandle` (the log
+//! directory, the WebView) and that exists only in `setup`, so it cannot be attached any earlier:
+//! the Rust lines of the other plugins' initialisation, and EVERY line of a killed-app process - no
+//! WebView lives there to carry a line into the in-app log, so the exported in-app log never contains
+//! a killed-app push's Rust lines. They are read from `adb logcat`; what a killed-app push says to the
+//! in-app log is the Kotlin service's own file (`NativePushLog`).
+//!
+//! A SECOND `set_boxed_logger` MUST NOT COME BACK: `tests::android_never_builds_the_plugin_as_a_logger`
+//! reads `lib.rs` and fails if `log_plugin_builder().build()` is reachable on Android.
+
+// Compiled on every target (the constants are read by the plugin builder everywhere); the logger itself
+// is Android's, and the host builds it only for its tests.
+#![cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
 
 use log::{LevelFilter, Log, Metadata, Record};
 use std::sync::OnceLock;
 
 /// The most verbose level the process logs at, before and after the plugin is attached.
 pub const MAX_LEVEL: LevelFilter = LevelFilter::Debug;
+
+/// The module whose records are never logged: the library narrates its own failures at every level and
+/// `mls_core` reports each of them better (`lib.rs`, `log_plugin_builder`).
+pub const SILENCED_TARGET: &str = "openmls";
 
 /// A global logger with a fallback sink and, once attached, a primary one.
 pub struct ProcessLogger {
@@ -46,14 +67,16 @@ impl ProcessLogger {
     }
 
     /// Whether a sink was attached, so a test or a diagnostic can tell which path a record takes.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn is_attached(&self) -> bool {
         self.sink.get().is_some()
     }
 
     fn fallback_enabled(metadata: &Metadata) -> bool {
         let target = metadata.target();
-        metadata.level() <= MAX_LEVEL && target != "openmls" && !target.starts_with("openmls::")
+        metadata.level() <= MAX_LEVEL
+            && target != SILENCED_TARGET
+            && !target.starts_with(&format!("{SILENCED_TARGET}::"))
     }
 }
 
@@ -83,11 +106,23 @@ impl Log for ProcessLogger {
     }
 }
 
-/// The fallback sink: Android's logcat, through the same call the plugin's own stdout target uses,
-/// so a line reads the same in logcat before and after the plugin is attached.
+/// The fallback sink: Android's logcat, through the same call the plugin's own stdout target uses, and
+/// with the plugin's mobile line shape, `[target] message`, so a line reads the same in logcat before
+/// and after the plugin is attached.
 #[cfg(target_os = "android")]
 fn logcat(record: &Record) {
-    android_logger::log(record);
+    android_logger::log(
+        &Record::builder()
+            .level(record.level())
+            .target(record.target())
+            .args(format_args!("{}", mobile_line(record)))
+            .build(),
+    );
+}
+
+/// The plugin's mobile line shape (`tauri_plugin_log` formats `[{target}] {message}` on mobile).
+fn mobile_line(record: &Record) -> String {
+    format!("[{}] {}", record.target(), record.args())
 }
 
 #[cfg(target_os = "android")]
@@ -152,6 +187,53 @@ mod tests {
         fn flush(&self) {}
     }
 
+    #[test]
+    fn the_fallback_line_has_the_plugins_mobile_shape() {
+        let line = mobile_line(
+            &Record::builder()
+                .target("mines_app_lib::mobile::background")
+                .args(format_args!("[PushBG] key-based: control frame applied"))
+                .build(),
+        );
+        assert_eq!(
+            line,
+            "[mines_app_lib::mobile::background] [PushBG] key-based: control frame applied"
+        );
+    }
+
+    /// A second `set_boxed_logger` returned once already: the plugin, built as an ordinary plugin on
+    /// Android, would fail the app's setup at a normal start. Every `log_plugin_builder().build()` of
+    /// `lib.rs` must sit right under `#[cfg(not(target_os = "android"))]`.
+    #[test]
+    fn android_never_builds_the_plugin_as_a_logger() {
+        let source = include_str!("lib.rs");
+        let lines: Vec<&str> = source.lines().collect();
+        let mut found = 0;
+        for (i, line) in lines.iter().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") || !line.contains("log_plugin_builder().build()") {
+                continue;
+            }
+            found += 1;
+            let guard = lines[..i]
+                .iter()
+                .rev()
+                .map(|l| l.trim())
+                .find(|l| !l.is_empty() && !l.starts_with("//"))
+                .unwrap_or("");
+            assert_eq!(
+                guard,
+                "#[cfg(not(target_os = \"android\"))]",
+                "lib.rs line {}: log_plugin_builder().build() must be excluded on Android",
+                i + 1
+            );
+        }
+        assert!(
+            found >= 1,
+            "the desktop and iOS registration is gone from lib.rs"
+        );
+    }
+
     fn emit(logger: &ProcessLogger, target: &str, level: log::Level) {
         logger.log(
             &Record::builder()
@@ -195,6 +277,7 @@ mod tests {
 
     #[test]
     fn a_second_sink_is_refused() {
+        let _guard = FALLBACK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let logger = ProcessLogger::new(count_fallback);
         let first = Arc::new(AtomicUsize::new(0));
         let second = Arc::new(AtomicUsize::new(0));
