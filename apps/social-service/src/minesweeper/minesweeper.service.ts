@@ -196,6 +196,13 @@ export class MinesweeperService {
     const challenge = await this.challenges.findOne({ where: { id: challengeId } });
     if (!challenge) throw new NotFoundException('Challenge not found');
     if (challenge.userId !== userId) throw new ForbiddenException('Not your challenge');
+    if (challenge.status === 'submitted') {
+      // A RETRY OF A SUBMIT WHOSE ANSWER WAS LOST: the first one landed, so the client's durable copy
+      // is still waiting for an answer. It gets the stored score back, in the same shape, and
+      // converges. Only the owner reaches this line (checked above).
+      const replayed = await this.answerResubmit(userId, challenge);
+      if (replayed) return replayed;
+    }
     if (challenge.status !== 'open') {
       throw new BadRequestException(`Challenge is ${challenge.status}`);
     }
@@ -330,6 +337,31 @@ export class MinesweeperService {
       rank,
       previousRank,
       ranksGained,
+    };
+  }
+
+  /**
+   * The answer to a second submit of a challenge already `submitted`: the score stored for it, in the
+   * shape of the first answer. `null` when no score is kept (an admin removed it): the caller then
+   * refuses as before. Nothing is recomputed from the new request - the log is not replayed again -
+   * and the standing is today's (`previousRank` null, `ranksGained` 0: a retry gains nothing).
+   */
+  private async answerResubmit(userId: string, challenge: MinesweeperChallenge) {
+    const score = await this.scores.findOne({ where: { challengeId: challenge.id, userId } });
+    if (!score) return null;
+    this.logger.warn(
+      `minesweeper resubmit of a submitted challenge user=${userId} id=${challenge.id} - answered with the stored score`
+    );
+    const best = (await this.getPersonalBest(userId)) ?? score;
+    return {
+      accepted: true,
+      durationMs: score.durationMs,
+      moveCount: score.moveCount,
+      personalBestMs: best.durationMs,
+      isPersonalBest: best.id === score.id,
+      rank: await this.rankForDurationMs(best.durationMs),
+      previousRank: null,
+      ranksGained: 0,
     };
   }
 

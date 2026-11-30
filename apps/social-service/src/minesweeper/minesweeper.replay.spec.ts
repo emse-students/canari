@@ -68,12 +68,17 @@ function build() {
     create: (row: Partial<MinesweeperScore>) => ({ id: 'score-1', ...row }) as MinesweeperScore,
     save: jest.fn(async (row: MinesweeperScore) => void storedScores.set(row.id, row)),
     // By id, or - as `getPersonalBest` asks - a player's fastest score.
-    findOne: jest.fn(async ({ where }: { where: { id?: string; userId?: string } }) =>
-      where.id
-        ? (storedScores.get(where.id) ?? null)
-        : ([...storedScores.values()]
-            .filter((sc) => sc.userId === where.userId)
-            .sort((a, b) => a.durationMs - b.durationMs)[0] ?? null)
+    findOne: jest.fn(
+      async ({ where }: { where: { id?: string; userId?: string; challengeId?: string } }) =>
+        where.id
+          ? (storedScores.get(where.id) ?? null)
+          : where.challengeId
+            ? ([...storedScores.values()].find(
+                (sc) => sc.challengeId === where.challengeId && sc.userId === where.userId
+              ) ?? null)
+            : ([...storedScores.values()]
+                .filter((sc) => sc.userId === where.userId)
+                .sort((a, b) => a.durationMs - b.durationMs)[0] ?? null)
     ),
     query: jest.fn(async (sql: string) =>
       sql.includes('"displayName"') ? [{ displayName: ' Ada ' }] : [{ cnt: 0 }]
@@ -157,6 +162,37 @@ describe('submitting a timed log', () => {
     expect(savedChallenges[savedChallenges.length - 1]?.status).toBe('rejected');
     expect(savedReplays).toHaveLength(0);
     expect(storedScores.size).toBe(0);
+  });
+
+  it('answers a second submit of a submitted challenge with the stored score, and warns', async () => {
+    const { service, challenges, scores } = build();
+    challenges.findOne.mockResolvedValue(challengeRow());
+    const moves = winningLog();
+    const dto = { moves, claimedDurationMs: moves[moves.length - 1].t };
+    const first = await service.submit('user-1', 'challenge-1', dto);
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'submitted' });
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    scores.save.mockClear();
+    const again = await service.submit('user-1', 'challenge-1', dto);
+    expect(again).toMatchObject({
+      accepted: true,
+      durationMs: first.durationMs,
+      moveCount: first.moveCount,
+      personalBestMs: first.durationMs,
+      isPersonalBest: true,
+      previousRank: null,
+      ranksGained: 0,
+    });
+    expect(scores.save).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('resubmit of a submitted challenge'));
+  }, 60_000);
+
+  it('still refuses a submitted challenge that holds no score, and one that is not the caller own', async () => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'submitted' });
+    const dto = { moves: winningLog(), claimedDurationMs: 0 };
+    await expect(service.submit('user-1', 'challenge-1', dto)).rejects.toThrow(/is submitted/);
+    await expect(service.submit('user-2', 'challenge-1', dto)).rejects.toThrow(/Not your/);
   });
 
   it('refuses with a 400, not a server error', async () => {

@@ -20,12 +20,15 @@ import MinesweeperModal from './MinesweeperModal.svelte';
 import { startMinesweeperChallenge, submitMinesweeperChallenge } from '$lib/minesweeper/api';
 import { CHALLENGE, createBoard, revealCell } from '$lib/minesweeper/game';
 import { flushMacrotask } from '../../../test/flush';
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 
 afterAll(adoptTransitionAnimations());
 
 const mounted: (() => void)[] = [];
 beforeEach(() => {
   localStorage.clear();
+  setCurrentUserId('alice');
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -210,7 +213,8 @@ describe('the timed move log of a ranked game', () => {
   const seed = '8601e326fcef5ef936a1c69d6ab6ac41';
   const first = 16 * CHALLENGE.width + 9;
 
-  it('stamps every move from the first dig, and submits the winning move as the game length', async () => {
+  /** Plays the ranked game `c-1` to a win. */
+  async function winRankedGame() {
     // A newcomer plays unranked; this game is the ranked one, chosen as a player chooses it.
     localStorage.setItem('canari.minesweeper.unranked', '0');
     vi.mocked(startMinesweeperChallenge).mockResolvedValueOnce({
@@ -250,7 +254,10 @@ describe('the timed move log of a ranked game', () => {
       }
     }
     await settle();
+  }
 
+  it('stamps every move from the first dig, and submits the winning move as the game length', async () => {
+    await winRankedGame();
     expect(submitMinesweeperChallenge).toHaveBeenCalledTimes(1);
     const [, moves, claimed] = vi.mocked(submitMinesweeperChallenge).mock.calls[0];
     expect(moves[0]).toMatchObject({ type: 'reveal', x: 9, y: 16, t: 0 });
@@ -258,5 +265,57 @@ describe('the timed move log of a ranked game', () => {
     expect(moves.every((m, i) => i === 0 || m.t >= moves[i - 1].t)).toBe(true);
     // The server refuses a log that does not end where the game did.
     expect(claimed).toBe(moves[moves.length - 1].t);
+    // Answered: nothing is owed.
+    expect(localStorage.getItem('canari_minesweeper_pending_submits:v1:alice')).toBeNull();
   }, 60_000);
+
+  it('keeps a win whose submit got no answer, and sends it again when the page is opened', async () => {
+    vi.mocked(submitMinesweeperChallenge).mockReset();
+    vi.mocked(submitMinesweeperChallenge).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await winRankedGame();
+    expect(submitMinesweeperChallenge).toHaveBeenCalledTimes(1);
+    const kept = localStorage.getItem('canari_minesweeper_pending_submits:v1:alice');
+    expect(kept).toContain('c-1');
+    document.body.innerHTML = '';
+
+    vi.mocked(submitMinesweeperChallenge).mockResolvedValueOnce({
+      accepted: true,
+      durationMs: 1,
+      moveCount: 1,
+      personalBestMs: 1,
+      isPersonalBest: true,
+      rank: 1,
+      previousRank: null,
+      ranksGained: 0,
+    });
+    await open();
+    await settle();
+    expect(submitMinesweeperChallenge).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(submitMinesweeperChallenge).mock.calls[1][0]).toBe('c-1');
+    expect(localStorage.getItem('canari_minesweeper_pending_submits:v1:alice')).toBeNull();
+  }, 60_000);
+
+  it('drops a win the server refused for good, instead of sending it for ever', async () => {
+    vi.mocked(submitMinesweeperChallenge).mockReset();
+    vi.mocked(submitMinesweeperChallenge).mockRejectedValueOnce(
+      new ApiRefusalError(400, null, 'Submit failed (400)')
+    );
+    await winRankedGame();
+    expect(localStorage.getItem('canari_minesweeper_pending_submits:v1:alice')).toBeNull();
+  }, 60_000);
+});
+
+describe('a ranked start that fails', () => {
+  it('says the game is not ranked instead of falling back in silence', async () => {
+    localStorage.setItem('canari.minesweeper.unranked', '0');
+    vi.mocked(startMinesweeperChallenge).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await open();
+    const cell = document.querySelector<HTMLButtonElement>('[data-cell="0"]')!;
+    cell.click();
+    for (let i = 0; i < 12; i++) {
+      await flushMacrotask();
+      flushSync();
+    }
+    expect(document.body.textContent).toContain('Impossible de lancer une partie classée');
+  });
 });

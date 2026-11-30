@@ -840,3 +840,24 @@ mounted cell's computed `transition-duration` WAS 0 on "Aucune", 90 ms on "Rapid
 product is evaluated). A banned winner's game is the whole chain in `minesweeper.replay.spec.ts` (`a banned winner,
 from the win to the replay`): a win is submitted, the winner banned through `ban()`, a global admin gets the moves and a
 plain member a 404. The scrubber both ways and the refit on a stage change are `MinesweeperReplay.svelte.test.ts`.
+
+## A won ranked game is durable until the server answers (2026-11-30)
+
+**The defect.** A player's won expert game never reached the leaderboard: her challenge stayed `open`, with no score and no ban. Every refusal the server can give moves a challenge to `rejected` or `expired`, so an `open` one means NO submit was ever processed - the single `fetch` fired on the winning move was lost (network, backgrounded app, page left). An open challenge cannot tell "quit" from "won but never landed" (over 14 days: 308 submitted, 53 open, 49 of them past expiry).
+
+**The mechanism** (`frontend/src/lib/minesweeper/pendingSubmits.ts`):
+
+- On a win the log `{challengeId, moves, claimedDurationMs, challengeRoundTripMs}` is written to `localStorage` (per account, `ACCOUNT_KEY.minesweeperPendingSubmits`, swept at sign-out and deletion) BEFORE it is sent, and removed only when the server ANSWERS: a 2xx, or a TERMINAL 4xx (`isTerminalRefusal`: an `ApiRefusalError` from the app, status 4xx, other than 401/408/425/429, which are about the request and not a verdict; a 4xx page of the edge is no answer either). Classified by the type and status, never by message.
+- A transport failure, a 5xx, a 401/408/429 keep the entry. It is resent when the Games play page mounts, on `online`, and on the app's foreground event (`onAppForegroundChange`); each is a trigger to TRY, never proof of reachability. A live submit and a resend of the same challenge share one in-flight promise, so the server sees one.
+- **A pending win is sent BEFORE the next ranked challenge is asked for**: starting a challenge expires the user's open one on the server, so an owed win would otherwise be killed by the next game.
+- The player is told: no answer is "kept on this device, will be sent again"; an earlier game's resend result is a toast.
+
+**Idempotent re-submit (server).** A second submit of a challenge already `submitted` BY ITS OWNER answers the stored score in the same response shape (`durationMs`, `moveCount` from the row; `personalBestMs`, `rank` as of now; `previousRank` null, `ranksGained` 0), logged at WARN. Chosen over a typed "already submitted" code because the client then has ONE success path and no special case to maintain: the retry simply converges. The log is NOT replayed again, nothing is written. If the score row is gone (an admin removed it) the old `400 Challenge is submitted` stays.
+
+**The expiry window is NOT extended.** A submit first delivered after the 2 h window is refused (`expired`, a terminal 400, the entry cleared): a deliberate anti-cheat bound. Durable state only removes the loss inside the window.
+
+**A failed ranked start is told.** Any failure of the start other than a ban or an update-required (those keep their own lines) now sets `minesweeper_start_failed` ("this game will not be ranked") and logs at WARN; the casual fallback is a signal, never silent (a start whose answer was lost may even have opened a challenge on the server).
+
+**Tests.** `pendingSubmits.test.ts` (classification, clear/keep, single send, per account), the modal's stats-settings test (a lost answer kept and resent on the next mount; a terminal refusal dropped; the failed start is told) and `minesweeper.replay.spec.ts` (the idempotent answer, and that another user's or a score-less submitted challenge is still refused).
+
+**Left open.** The challenge the old builds (<= 1.8.3) lost stays lost; and the pending resend runs only while the page is mounted or at its next mount, not from an app-wide service (a win followed by a long absence from the game is sent at the next visit, inside the window or not).

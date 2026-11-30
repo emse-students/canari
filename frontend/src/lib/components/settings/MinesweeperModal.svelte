@@ -13,7 +13,6 @@
   } from '$lib/minesweeper/game';
   import {
     startMinesweeperChallenge,
-    submitMinesweeperChallenge,
     formatDurationMs,
     MinesweeperBannedError,
     MinesweeperUpdateRequiredError,
@@ -30,6 +29,16 @@
     type MinesweeperSettings,
   } from '$lib/minesweeper/settings';
   import { EMPTY_CELL_VIEWS, syncCellViews } from '$lib/minesweeper/cellViews';
+  import {
+    deliverPendingSubmit,
+    flushPendingSubmits,
+    keepPendingSubmit,
+    pendingSubmits,
+    type DeliveryOutcome,
+  } from '$lib/minesweeper/pendingSubmits';
+  import { currentUserId } from '$lib/stores/userState.svelte';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import { onAppForegroundChange } from '$lib/utils/appForeground';
   import { findHint, type MinesweeperHint } from '$lib/minesweeper/hint';
   import {
     LEVEL_SPECS,
@@ -505,6 +514,8 @@
         startCasualBoard(LEVEL_SPECS[level]);
       } else {
         try {
+          // A win still owed to the server goes first: starting a challenge expires the open one.
+          await resendPending(true);
           const t0 = performance.now();
           const challenge = await startMinesweeperChallenge();
           challengeRoundTripMs = Math.round(performance.now() - t0);
@@ -521,7 +532,8 @@
           });
         } catch (err) {
           console.debug('[minesweeper] ranked start failed, falling back to casual', err);
-          // A banned player is TOLD, not dropped into an unranked game without a word.
+          // EVERY failure is TOLD, never a silent unranked game: a start whose answer was lost may
+          // even have opened a challenge on the server, and the player must know this one is not ranked.
           if (err instanceof MinesweeperBannedError) {
             submitError = true;
             submitMessage = m.minesweeper_banned();
@@ -529,6 +541,10 @@
             // The ranking now needs a generator this build cannot make: say so, and play unranked.
             submitError = true;
             submitMessage = m.minesweeper_update_required();
+          } else {
+            console.warn('[minesweeper] ranked start failed, this game is not ranked', err);
+            submitError = true;
+            submitMessage = m.minesweeper_start_failed();
           }
           startCasualBoard(LEVEL_SPECS.expert);
         }
@@ -547,8 +563,66 @@
     }
   }
 
+  /** Tells the player how the server answered the CURRENT game's submit. */
+  function applyOutcome(outcome: DeliveryOutcome) {
+    if (outcome.kind === 'accepted') {
+      const result = outcome.result;
+      winDurationMs = result.durationMs;
+      winRank = result.rank;
+      winRanksGained = result.ranksGained;
+      submitError = false;
+      submitMessage = m.minesweeper_submit_ok({ time: formatDurationMs(result.durationMs) });
+      console.debug('[minesweeper] submit accepted', result);
+      return;
+    }
+    submitError = true;
+    if (outcome.kind === 'unanswered') {
+      // No answer: the win is kept on this device and sent again, which the line says.
+      console.debug('[minesweeper] submit unanswered', outcome.error);
+      submitMessage = m.minesweeper_submit_pending();
+      return;
+    }
+    console.debug('[minesweeper] submit refused', outcome.error);
+    // 400 is the replay verdict (the specific line); any other answered status is worded from
+    // the TYPE the throw carries.
+    submitMessage =
+      outcome.status === 400
+        ? m.minesweeper_submit_fail()
+        : (describeApiRefusal(outcome.status, m.minesweeper_submit_action()) ??
+          m.minesweeper_submit_fail());
+  }
+
+  /**
+   * Sends every win still owed (this game's included) and tells the player what came of an EARLIER
+   * game's (all of them when `startingNext`: the board on screen is already over): the page mounting, the link returning and the app coming back all call it.
+   */
+  async function resendPending(startingNext = false) {
+    const userId = currentUserId();
+    if (!userId || pendingSubmits(userId).length === 0) return;
+    const done = await flushPendingSubmits(userId);
+    for (const { challengeId: id, outcome } of done) {
+      if (id === challengeId && !startingNext) {
+        applyOutcome(outcome);
+      } else if (outcome.kind === 'accepted') {
+        showToast(
+          m.minesweeper_resent_ok({ time: formatDurationMs(outcome.result.durationMs) }),
+          'info'
+        );
+      } else if (outcome.kind === 'refused') {
+        showToast(m.minesweeper_resent_refused(), 'error');
+      }
+    }
+  }
+
   async function submitRankedResult() {
     if (!challengeId) return;
+    const userId = currentUserId();
+    if (!userId) {
+      console.error('[minesweeper] ranked win with no signed-in account, not submitted');
+      submitError = true;
+      submitMessage = m.minesweeper_submit_fail();
+      return;
+    }
     // The game length IS the winning move's time: the server refuses a log that ends anywhere else.
     // Whole milliseconds, as Nest `IsInt` rejects floats.
     const claimedDurationMs = moves[moves.length - 1]?.t ?? 0;
@@ -558,33 +632,14 @@
       claimedDurationMs,
       challengeRoundTripMs,
     });
+    // DURABLE BEFORE SENT: it leaves this device only once the server has answered.
+    keepPendingSubmit(userId, { challengeId, moves, claimedDurationMs, challengeRoundTripMs });
     submitPending = true;
     winRank = null;
     winRanksGained = 0;
     try {
-      const result = await submitMinesweeperChallenge(
-        challengeId,
-        moves,
-        claimedDurationMs,
-        challengeRoundTripMs
-      );
-      winDurationMs = result.durationMs;
-      winRank = result.rank;
-      winRanksGained = result.ranksGained;
-      submitError = false;
-      submitMessage = m.minesweeper_submit_ok({ time: formatDurationMs(result.durationMs) });
-      console.debug('[minesweeper] submit accepted', result);
-    } catch (err) {
-      console.debug('[minesweeper] submit failed', err);
-      submitError = true;
-      // 400 is the replay verdict (the specific line); any other answered status is worded from
-      // the TYPE the throw carries, and no answer at all keeps the generic line.
-      const status = refusalStatus(err);
-      submitMessage =
-        status === 400
-          ? m.minesweeper_submit_fail()
-          : (describeApiRefusal(status, m.minesweeper_submit_action()) ??
-            m.minesweeper_submit_fail());
+      const outcome = await deliverPendingSubmit(userId, challengeId);
+      if (outcome) applyOutcome(outcome);
     } finally {
       submitPending = false;
     }
@@ -610,7 +665,16 @@
   onMount(() => {
     startGame();
     void afterBoardChange();
+    void resendPending();
+    // The link returning and the app coming back are triggers to TRY again, never proofs of either.
+    const onOnline = () => void resendPending();
+    window.addEventListener('online', onOnline);
+    const stopForeground = onAppForegroundChange((foreground) => {
+      if (foreground) void resendPending();
+    });
     return () => {
+      window.removeEventListener('online', onOnline);
+      stopForeground();
       stopTimer();
       stopGlide();
       clearLongPressTimer();
