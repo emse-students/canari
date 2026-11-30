@@ -40,16 +40,27 @@ object NativePushLog {
      */
     fun recordInfo(tag: String, message: String) = append('I', tag, message, null)
 
-    private fun append(level: Char, tag: String, message: String, error: Throwable?) {
-        val context = CanariApplication.appContext() ?: return sayOnce("no application context yet")
-        try {
+    /**
+     * Records one line at `level` (`W`, `E` or a deliberate `I`) and says whether it REACHED the file:
+     * a caller that keeps durable state about a line (`reportPreviousProcessExit`) writes it only after.
+     */
+    fun recordLine(level: Char, tag: String, message: String): Boolean = append(level, tag, message, null)
+
+    private fun append(level: Char, tag: String, message: String, error: Throwable?): Boolean {
+        val context = CanariApplication.appContext()
+        if (context == null) {
+            sayOnce("no application context yet")
+            return false
+        }
+        return try {
             val line = NativePushLogLine.format(System.currentTimeMillis(), level, tag, message, error, ZoneId.systemDefault())
-            if (!nativeAppendPushLog(MlsContextLoader.tauriDataDir(context).absolutePath, line, level == 'I')) {
-                sayOnce("the native writer refused a line")
-            }
+            val written = nativeAppendPushLog(MlsContextLoader.tauriDataDir(context).absolutePath, line, level == 'I')
+            if (!written) sayOnce("the native writer refused a line")
+            written
         } catch (e: Throwable) {
             // UnsatisfiedLinkError included: a library without the symbol must not take the push with it.
             sayOnce("${e.javaClass.simpleName}: ${e.message}") // log-safe: the JNI append (a missing symbol) or the line format; neither quotes the line
+            false
         }
     }
 
