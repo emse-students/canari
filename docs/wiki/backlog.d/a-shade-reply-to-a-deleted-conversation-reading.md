@@ -13,3 +13,5 @@ stay native for good. Owner decision of 2026-11-22 ([decisions](../decisions/own
 sending it from the background (airplane mode), delete the conversation in the app before the page adopts
 the line, then return: the conversation is back as "Deleted conversation" with the reply failed and
 Delete working. A conversation deleted before this build leaves no mark and its line still waits.
+
+**2026-11-30, `1.8.4-alpha.6` (Mi 9T): NOT taken.** It needs the app killed and airplane mode, which this lane may not do.
