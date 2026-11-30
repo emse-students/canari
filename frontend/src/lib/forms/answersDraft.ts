@@ -63,7 +63,7 @@ function stillOffered(item: FormItem, value: unknown): unknown {
  * form still has (an id, or its "other" / comment field), only when its shape still fits, and with a
  * choice reduced to the options that still exist.
  */
-export function restoreSelections(
+function restoreSelections(
   items: FormItem[],
   initial: Selections,
   stored: Record<string, unknown>

@@ -41,6 +41,19 @@ function render(
     directory: vi.fn(async () => []),
   };
   const onClose = vi.fn();
+  /** Every look for a kept copy, so a test can wait for the open's restore to settle, not for a clock. */
+  const loads: Promise<unknown>[] = [];
+  const drafts = device
+    ? mailDraftStoreFor(device.userId, () => KEY, device.mailbox ?? 'ada@etu.emse.fr')
+    : undefined;
+  if (drafts) {
+    const load = drafts.load.bind(drafts);
+    drafts.load = (slot) => {
+      const pending = load(slot);
+      loads.push(pending);
+      return pending;
+    };
+  }
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(MailCompose, {
@@ -50,11 +63,7 @@ function render(
       initial,
       ...(device
         ? {
-            drafts: mailDraftStoreFor(
-              device.userId,
-              () => KEY,
-              device.mailbox ?? 'ada@etu.emse.fr'
-            ),
+            drafts,
             kind: device.kind ?? 'new',
           }
         : {}),
@@ -67,7 +76,13 @@ function render(
   const stop = () => void unmount(app);
   mounted.push(stop);
   flushSync();
-  return { app, api, onClose, target, stop };
+  /** Resolves once every restore the open started has answered, and the composer has applied it. */
+  const restored = async () => {
+    await Promise.all(loads);
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+  };
+  return { app, api, onClose, target, stop, restored };
 }
 
 describe('MailCompose close', () => {
@@ -149,7 +164,7 @@ describe('MailCompose device copy (offline rule, 2026-11-30)', () => {
     first.stop();
     const mailto = { ...emptyMessage(), to: [{ address: 'someone@etu.emse.fr', name: '' }] };
     const second = render(mailto, { userId: 'user-a' });
-    await new Promise((r) => setTimeout(r, 20));
+    await second.restored();
     expect(second.target.querySelector('textarea')!.value).toBe('');
     // The kept mail is still there for the blank composer.
     expect(mailLocalDraftKeys('user-a')).toHaveLength(1);
@@ -165,7 +180,7 @@ describe('MailCompose device copy (offline rule, 2026-11-30)', () => {
     await vi.waitFor(() => expect(mailLocalDraftKeys('user-a')).toHaveLength(1));
     a.stop();
     const b = render(reply, { userId: 'user-a', kind: 'reply_all' });
-    await new Promise((r) => setTimeout(r, 20));
+    await b.restored();
     expect(b.target.querySelector('textarea')!.value).not.toContain('only to the sender');
   });
 
@@ -177,7 +192,7 @@ describe('MailCompose device copy (offline rule, 2026-11-30)', () => {
     await vi.waitFor(() => expect(mailLocalDraftKeys('user-a')).toHaveLength(1));
     first.stop();
     const second = render(emptyMessage(), { userId: 'user-a' });
-    await new Promise((r) => setTimeout(r, 20));
+    await second.restored();
     expect(second.target.querySelector('textarea')!.value).toBe('');
   });
 });

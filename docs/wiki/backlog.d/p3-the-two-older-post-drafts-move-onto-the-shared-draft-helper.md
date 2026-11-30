@@ -6,6 +6,5 @@ target: 1.9.1
 `sealedDraftStore.ts`) and each carries its own owned-key, load, save and clear code. Zero duplication
 asks for one helper: migrate both onto it (the stored shape and the one-time drop of the unowned legacy
 keys of the composer draft stay), delete their key builders from `accountLocalKeys.ts` once the
-migration has run for a release, and keep their tests green. Also the backup recovery code's own
-copies of the base64 helpers (`crypto/deviceRecoveryCode.ts`) should use `utils/sealedEntry.ts`.
+migration has run for a release, and keep their tests green.
 Context: [offline](../offline.md).
