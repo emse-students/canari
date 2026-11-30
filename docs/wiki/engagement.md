@@ -1236,7 +1236,8 @@ server.** The accepted limit: a post seen on another device is not recognised th
     the `removeDeliveredNotificationsWithIdentifiers` of
     [social-service](services/social-service.md). **Dropping the push outright needs the filtering
     entitlement** (`com.apple.developer.usernotifications.filtering`, which lets the extension return no
-    content); applying for it is an owner action, and with it the stamp and the cleanup go.
+    content); **requested 2026-11-30 by the Account Holder, awaiting Apple** - when granted: add the
+    entitlement to the NSE, then drop the blank-row cleanup path (the stamp and the cleanup go).
     `canari_push.mm` (the app-side twin that re-posts a background push) returns before it posts.
 - **The push names its post in its DATA** (`pushData: { postId }` in `announceCampusTrend`): `pushNotice`
   writes no row and reads no `postId` of its own, so until 1.8.3-alpha.1 the `postId` spread in beside the
