@@ -193,7 +193,29 @@ export function watchMailTab(): void {
       // writes as it opens is not, or every state change would open it again.
       untrack(() => followMailSwitch(userId, on));
     });
+    // THE KEY'S ARRIVAL IS THE EVENT: a cold start opens the mailbox before the Canari unlock has
+    // put the device key in memory, which reads `device_locked`. Its only dependency is whether the
+    // key is held, so the remembered mailbox resumes the moment it is - no timer, no retry loop.
+    $effect(() => {
+      const keyHeld = Boolean(globalSession.deviceKeyB64);
+      untrack(() => resumeOnDeviceKey(keyHeld));
+    });
   });
+}
+
+/**
+ * Resumes the current mailbox from its remembered password once the device key is held, when the
+ * session asked for the password ONLY because the key was not held yet (`device_locked`): what was
+ * missing is now present, so the ask is answered without the member. Any other state is left as it
+ * is - a mailbox already open, a password refused, nothing remembered. Exported for its test.
+ */
+function resumeOnDeviceKey(keyHeld: boolean): void {
+  const client = current;
+  if (!keyHeld || !client) return;
+  const state = client.session.state;
+  if (state.kind !== 'needs_password' || state.reason !== 'device_locked') return;
+  Log.i('MAIL', 'the device key is held now - the remembered mailbox is resumed');
+  void client.warmUp();
 }
 
 /**
