@@ -65,7 +65,7 @@
       {hint}
       onchange={(next) => void change(next)}
     />
-    {#if isAndroidTauriRuntime()}
+    {#if on && isAndroidTauriRuntime()}
       <p class="text-text-muted text-xs font-medium" data-mail-notifications-hide>
         {m.mail_notif_setting_hide_android()}
       </p>

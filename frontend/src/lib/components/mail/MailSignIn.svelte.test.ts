@@ -68,10 +68,16 @@ describe('MailSignIn', () => {
     const eye = root.querySelector<HTMLButtonElement>('[data-input-reveal]')!;
     expect(password.type).toBe('password');
     expect(eye.getAttribute('aria-label')).toBe(m.common_password_show());
+    expect(eye.getAttribute('aria-pressed')).toBe('false');
     eye.click();
     flushSync();
     expect(password.type).toBe('text');
-    expect(eye.getAttribute('aria-label')).toBe(m.common_password_hide());
+    // The name never changes, the state is `aria-pressed`; a revealed password is not learned.
+    expect(eye.getAttribute('aria-label')).toBe(m.common_password_show());
+    expect(eye.getAttribute('aria-pressed')).toBe('true');
+    expect(password.getAttribute('spellcheck')).toBe('false');
+    expect(password.getAttribute('autocapitalize')).toBe('none');
+    expect(password.getAttribute('autocorrect')).toBe('off');
     eye.click();
     flushSync();
     expect(password.type).toBe('password');

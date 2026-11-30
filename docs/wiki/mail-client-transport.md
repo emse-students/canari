@@ -368,6 +368,15 @@ a fetched payload and a direct one. The classification was right (`AUTH_FAILED` 
 by code, never by message); the bytes never arrived. Pinned by the transport test (bytes then end on
 the one channel are handed over in that order) and by `the_end_rides_the_data_channel_as_json_never_as_raw_bytes`.
 
+**Known residual, deliberately not timed out.** Tauri's JS `Channel` buffers a message that arrives
+ahead of its index until the missing one comes. If a message were LOST (a failed `fetch` of a raw
+payload: Tauri only `console.error`s it), the end would be buffered behind it and the socket would
+hang silently. There is no clean detection point: the buffer is private to `Channel`, and Rust cannot
+see the page's fetch fail. A timer would be the answer the rules refuse (a socket's liveness is not
+a clock), so the hang is the visible end of a Tauri IPC fault; the real-`Channel` ordering test
+(`tauriSocketTransport.channel.test.ts`) pins the ordering this relies on, and a new-document open
+closes every stale socket (`mail_socket_close_all`).
+
 **The write's wire format, ONE on every platform**: `mail_socket_write({ id, data })`, `data` the
 bytes in standard padded base64 (`toBase64` in `tauriSocketTransport.ts`, decoded once by
 `decode_bounded` in `src-tauri/src/ipc_base64.rs`, the one bounded decoder, which the avatar
@@ -861,11 +870,14 @@ Settings pages, fixed in one pull request:
   height and its 1rem offset, plus a gap) so the last row and the error line under it are readable.
 - **The sign-in's password has an eye** (`Input`'s `reveal` prop: Paraglide names for "show" and
   "hide"; only a `password` field given them draws one - the app had no reveal pattern before).
-- **Settings speak "tu", like the Mail screens, Sky, Le Cercle and MiConnect** (the ecosystem's
-  register, [authentik](infrastructure/authentik.md#one-language-french-in-the-ecosystems-tu-2026-09-25)):
-  the Settings pages' strings (Preferences, Notifications, Security, Backup, Blocked, About, Storage)
-  were "vous" apart from the Mail rows. The rest of the app's older "vous" strings (the profile
-  page's own rows, the chat, the legal pages) are NOT part of this pass.
+- **Canari's register is "tu" everywhere, like the Mail screens, Sky, Le Cercle and MiConnect**
+  (lead decision, 2026-11-30, reversible; the ecosystem's register,
+  [authentik](infrastructure/authentik.md#one-language-french-in-the-ecosystems-tu-2026-09-25)).
+  This pass converted every string rendered in the Settings pages and their sections (Preferences,
+  Notifications, Security with the change-PIN, Backup, Blocked, About, Storage, the minesweeper
+  rows) and the two dashboard summaries beside the Settings tile. The remaining older "vous"
+  strings (the profile page's own rows, the chat, the legal pages) are planned in
+  [backlog](backlog.d/p3-the-app-says-tu-everywhere.md) for 1.8.5.
 - **"Notifications de nouveaux mails" is a row of the Notifications list**, drawn by the same
   `Toggle` (`layout="row"`) as every other: no icon tile, no divider, the switch on the right at the
   same geometry (the other rows had a hand-rolled 3rem switch beside `Toggle`'s 2.75rem one; they all

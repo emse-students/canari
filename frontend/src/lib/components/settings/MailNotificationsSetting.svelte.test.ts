@@ -104,6 +104,10 @@ describe('MailNotificationsSetting', () => {
     runtime.android = true;
     root = render();
     await settle();
+    // Only while the switch is on: the notification exists only then.
+    expect(root.querySelector('[data-mail-notifications-hide]')).toBeNull();
+    box(root).click();
+    await settle();
     expect(root.querySelector('[data-mail-notifications-hide]')?.textContent).toContain(
       m.mail_notif_setting_hide_android()
     );

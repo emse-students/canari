@@ -27,11 +27,11 @@
     /** `compact` (2rem) is for a dense toolbar only; the default is the row height, 2.5rem. */
     density?: ControlDensity;
     /**
-     * The names of the show / hide button of a `password` field (Paraglide, from the caller): given,
-     * an eye at the field's right end reveals what was typed. Omit it where the secret must never
-     * be shown.
+     * The fixed name (Paraglide, from the caller) of the show / hide button of a `password` field:
+     * given, an eye at the field's right end reveals what was typed, and its state is
+     * `aria-pressed`, never a changing label. Omit it where the secret must never be shown.
      */
-    reveal?: { show: string; hide: string };
+    reveal?: string;
     /** Called on every input event. */
     oninput?: (e: Event & { currentTarget: HTMLInputElement }) => void;
     /** Called on every keydown event. */
@@ -66,6 +66,12 @@
   let revealed = $state(false);
   const revealable = $derived(type === 'password' && reveal !== undefined);
   const shownType = $derived(revealable && revealed ? 'text' : type);
+  /** A revealed password is plain text to the keyboard: it must not be learned, corrected or capitalised. */
+  const noLearning = $derived(
+    revealable
+      ? { spellcheck: false, autocapitalize: 'none' as const, autocorrect: 'off' as const }
+      : {}
+  );
 </script>
 
 <div class={className}>
@@ -88,13 +94,14 @@
       class="{controlClass(isInvalid, density)} {revealable ? 'pr-12' : ''}"
       {oninput}
       {onkeydown}
+      {...noLearning}
       {...rest}
     />
     {#if reveal && revealable}
       <button
         type="button"
-        class="text-text-muted hover:text-text-main focus-visible:ring-accent/50 absolute top-1/2 right-1 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full outline-none focus-visible:ring-2"
-        aria-label={revealed ? reveal.hide : reveal.show}
+        class="text-text-muted hover:text-text-main focus-visible:ring-accent/50 ui-icon-button absolute top-1/2 right-1 -translate-y-1/2 rounded-full focus-visible:ring-2"
+        aria-label={reveal}
         aria-pressed={revealed}
         {disabled}
         onclick={() => (revealed = !revealed)}

@@ -2939,7 +2939,6 @@
   "asso_doc_vault_desc": "Encrypted documents. Only members with Documents access can download them.",
   "common_password_label": "Password",
   "common_password_show": "Show password",
-  "common_password_hide": "Hide password",
   "form_cancel_title": "Payment cancelled",
   "form_cancel_desc": "Your payment was not completed. Your registration has not been confirmed.",
   "form_cancel_back_button": "Back to forms",
