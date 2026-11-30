@@ -32,6 +32,13 @@ function utcOffset(now: Date): string {
   return `${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
 }
 
+/** The seam part of the header: the count, or an honest "not measured" when the records were not read. */
+function seamPart(snapshot: AppLogSnapshot): string {
+  if (snapshot.gapLines === null || snapshot.overlapLines === null)
+    return 'record seams not measured';
+  return `${snapshot.gapLines} lines missing at a record seam - ${snapshot.overlapLines} lines stored twice`;
+}
+
 /**
  * The file's text: a header saying what the log is and what it lacks, then the lines. Pure, so the
  * header is tested without a runtime.
@@ -44,7 +51,7 @@ export function formatAppLogExport(
     '# Canari in-app log',
     `# version ${meta.version} - ${meta.platform}`,
     `# exported ${meta.exportedAt.toISOString()} - local times below are UTC${utcOffset(meta.exportedAt)}`,
-    `# ${snapshot.lines} lines - ${snapshot.redactedValues} values redacted - ${snapshot.droppedLines} lines dropped - ${snapshot.gapLines} lines missing at a record seam`,
+    `# ${snapshot.lines} lines - ${snapshot.redactedValues} values redacted - ${snapshot.droppedLines} lines dropped - ${seamPart(snapshot)}`,
     `# stored: ${snapshot.persistence}${snapshot.persistenceError ? ` (${snapshot.persistenceError})` : ''}`,
     '# levels: L log, I info, W warn, E error. Debug lines and workers are not recorded.',
     '',

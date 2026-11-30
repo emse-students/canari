@@ -22,6 +22,7 @@ const snapshot: AppLogSnapshot = {
   lines: 1,
   droppedLines: 0,
   gapLines: 0,
+  overlapLines: 0,
   redactedValues: 3,
   persistence: 'ok',
   persistenceError: '',
@@ -37,7 +38,7 @@ describe('formatAppLogExport', () => {
     });
     expect(text).toContain('# version 1.2.7 - android-app');
     expect(text).toContain(
-      '# 1 lines - 3 values redacted - 0 lines dropped - 0 lines missing at a record seam'
+      '# 1 lines - 3 values redacted - 0 lines dropped - 0 lines missing at a record seam - 0 lines stored twice'
     );
     expect(text).toContain('# stored: ok\n');
     expect(text).toContain('Debug lines and workers are not recorded');
