@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { m } from '$lib/paraglide/messages';
-import { describeCommunityRefusal } from './communityErrors';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { WORDED_COMMUNITY_REFUSAL_CODES, describeCommunityRefusal } from './communityErrors';
 
 describe('describeCommunityRefusal', () => {
   it('names a departure that could not be completed, as a retry', () => {
@@ -61,5 +63,28 @@ describe('describeCommunityRefusal', () => {
     expect(describeCommunityRefusal('COMMUNITY_OWNED_LIMIT')).toBe(
       m.chat_community_owned_limit_error()
     );
+  });
+});
+
+describe('the shared community and salon refusals social-service codes', () => {
+  /** The code constants of `community-refusals.ts`, read from the source, as the drift test does. */
+  function serverCodes(): string[] {
+    const source = readFileSync(
+      join(process.cwd(), '..', 'apps/social-service/src/channels/community-refusals.ts'),
+      'utf8'
+    );
+    return [...source.matchAll(/^export const ([A-Z_]+) = '[A-Z_]+';$/gm)].map((hit) => hit[1]);
+  }
+
+  it('words every code the server registry names, so none falls back to a status', () => {
+    const served = serverCodes();
+    expect(served.length).toBeGreaterThan(0);
+    expect(served.filter((code) => !WORDED_COMMUNITY_REFUSAL_CODES.includes(code))).toEqual([]);
+  });
+
+  it('gives each a sentence of its own', () => {
+    const sentences = serverCodes().map((code) => describeCommunityRefusal(code));
+    expect(sentences.every((s) => typeof s === 'string' && s.length > 0)).toBe(true);
+    expect(new Set(sentences).size).toBe(sentences.length);
   });
 });

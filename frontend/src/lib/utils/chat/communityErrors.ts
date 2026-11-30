@@ -61,7 +61,21 @@ const COMMUNITY_REFUSALS: Record<string, () => string> = {
   COMMUNITY_OWNED_LIMIT: () => m.chat_community_owned_limit_error(),
   /** A role change computed from a member another edit changed or removed since: nothing saved. */
   MEMBER_CHANGED_MEANWHILE: () => m.chat_community_member_changed_error(),
+  /**
+   * THE FIVE ANSWERS EVERY COMMUNITY AND SALON ROUTE SHARES (`community-refusals.ts`): they were bare
+   * English sentences, so a 403 could only be worded by status and a 404 not at all.
+   */
+  WORKSPACE_NOT_FOUND: () => m.chat_community_workspace_not_found_error(),
+  CHANNEL_NOT_FOUND: () => m.chat_community_channel_not_found_error(),
+  CHANNEL_MESSAGE_NOT_FOUND: () => m.chat_community_message_not_found_error(),
+  ROLE_NOT_FOUND: () => m.chat_community_role_not_found_error(),
+  NOT_A_COMMUNITY_MEMBER: () => m.chat_community_not_a_member_error(),
+  CHANNEL_ACCESS_DENIED: () => m.chat_community_channel_access_denied_error(),
+  COMMUNITY_PERMISSION_MISSING: () => m.chat_community_permission_missing_error(),
 };
+
+/** Every code this table words, read by the drift test against social-service's `community-refusals.ts`. */
+export const WORDED_COMMUNITY_REFUSAL_CODES: readonly string[] = Object.keys(COMMUNITY_REFUSALS);
 
 /**
  * The localized sentence for a coded refusal, or null when the code is unknown - in which case the

@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { NOT_A_COMMUNITY_MEMBER, communityRefusal } from './community-refusals';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import { RedisService } from '../common/redis';
@@ -175,7 +176,9 @@ export class CommunityNicknamesService {
       this.logger.warn(
         `[NICKNAME] refused workspace=${workspaceId} user=${userId.slice(0, 8)}: not a member`
       );
-      throw new ForbiddenException('Not a member of this workspace');
+      throw new ForbiddenException(
+        communityRefusal(NOT_A_COMMUNITY_MEMBER, 'Not a member of this workspace')
+      );
     }
     return member;
   }
