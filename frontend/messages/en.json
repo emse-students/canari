@@ -7487,7 +7487,7 @@
   "mail_notif_summary_title": "{count} new mails",
   "mail_notif_summary_body": "In your inbox",
   "mail_watch_ongoing_title": "Receiving mail",
-  "mail_watch_ongoing_text": "Canari is waiting for your new school mail.",
+  "mail_watch_ongoing_text": "Canari tells you as soon as a school mail arrives. Hiding this notification does not stop it.",
   "mail_notif_setting_label": "New mail notifications",
   "mail_notif_setting_hint_android": "Keeps a connection open to the school mailbox: a notification stays shown and the battery drains a little faster.",
   "mail_notif_setting_hint_ios": "Your iPhone checks for new mail when it allows, with no guaranteed delay.",

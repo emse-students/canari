@@ -29,7 +29,7 @@ import org.junit.Test
  * opens is an allowlist of the app's own Mail tab.
  */
 class MailWatchTest {
-    private val spec = MailWatchSpec("Réception des mails", "Canari attend tes nouveaux mails de l'école.")
+    private val spec = MailWatchSpec("Réception des mails", "Canari te prévient dès qu'un mail de l'école arrive. Masquer cette notification n'arrête pas la réception.")
 
     private val off = MailWatchMode.OFF
     private val page = MailWatchMode.PAGE
