@@ -778,13 +778,23 @@ export async function requestReAdd(
   // Self-service external-commit join first (Phase 4): fetch the stored GroupInfo and rejoin at the
   // current epoch without a peer. On success, clear the recovery bookkeeping and return.
   deps.log(`[READD] ${groupId.slice(0, 8)}... externalJoin…`);
+  // A NEW PERSON DOES NOT LET THEMSELVES INTO A GROUP CONVERSATION (slice 3 of the admission
+  // fix-forward, docs/wiki/protocols/admission-fix-forward.md): a served tree holding no leaf of this
+  // account answers `no_leaf_of_user`, nothing is built, and a member is asked below. Asked on EVERY
+  // conversation join of this seam - the D1 self-join included, whose fresh base may have lost the
+  // account's other leaf - and never in a 1:1, whose peer IS the conversation (`entrant-direct-peer`
+  // stays legitimate). `meta.isGroup` is read above, never defaulted.
+  const newPersonDoor = meta.isGroup ? ({ asANewPerson: 'ask' } as const) : {};
   let outcome: ExternalJoinOutcome;
   try {
     // A FURTHER DEVICE OF A MEMBER (2026-10-27) - the tree holds a leaf of its user and none of its
     // own - is not let in by its own commit: the join answers `further_device` and the device asks
     // a member below, whose device shows it and its key. Read off the very GroupInfo the commit
     // would be built on, so an honest device never makes the entry members say as nobody's.
-    outcome = await deps.mlsService.externalJoin(groupId, { asAFurtherDevice: 'ask' });
+    outcome = await deps.mlsService.externalJoin(groupId, {
+      asAFurtherDevice: 'ask',
+      ...newPersonDoor,
+    });
   } catch (e) {
     // A STATUS CODE IS AN ANSWER. The server holds no membership row for us, so there is no base to
     // join and no point asking a member to re-add us - the group's own roster is what refused. This
@@ -832,7 +842,10 @@ export async function requestReAdd(
       `[READD] ${groupId.slice(0, 8)}... no member device online to Add this one - joining by itself in this pass (D1)`
     );
     try {
-      outcome = await deps.mlsService.externalJoin(groupId, { welcomeOwed: 'ask' });
+      outcome = await deps.mlsService.externalJoin(groupId, {
+        welcomeOwed: 'ask',
+        ...newPersonDoor,
+      });
     } catch (e) {
       if (e instanceof NotAGroupMemberError) {
         await stopRecovering(groupId, 'server holds no membership row for us', deps);
@@ -854,6 +867,22 @@ export async function requestReAdd(
   deps.log(
     `[READD] ${groupId.slice(0, 8)}... externalJoin -> ${outcome.joined ? 'joined' : outcome.reason}`
   );
+  // NO LEAF OF THIS ACCOUNT IN A GROUP CONVERSATION'S TREE: a member's Add is the only door, so a
+  // member is asked - and NOTHING ELSE, whoever answers: a user with no leaf has nothing in the tree
+  // to vouch for it, so there is no self-join when nobody is online (mls-availability-no-holder.md,
+  // decisions of 2026-10-31). A stored ask reaches every member at their next connection; the member
+  // shows "X veut rejoindre la conversation" (slice 2, `askAMemberToAdmit`), and its Welcome is the
+  // door. Reached from the first join or from the D1 self-join, whose own ask (`selfJoinIfNobody`)
+  // the server did not keep - so this ask is the one that waits for a member. The cadence asks again
+  // until the Welcome lands, as for an invitation link's seat.
+  if (!outcome.joined && outcome.reason === 'no_leaf_of_user') {
+    await askAMemberToReAddUs(
+      groupId,
+      deps,
+      "no leaf of this account in the group's tree - a new person's door is a member's Add, never their own commit"
+    );
+    return;
+  }
   if (outcome.joined && outcome.alreadyHeld) {
     // THE GROUP WAS ALREADY HELD WHEN THE JOIN TOOK THE MLS LOCK, and nothing was built (review of
     // #2466). Usually a Welcome installed it while this recovery was on its way; or the engine held
@@ -907,6 +936,8 @@ export async function requestReAdd(
     // docs/wiki/protocols/admission-fix-forward.md). The join read the served tree and found no leaf
     // of this account; only this seam knows which legitimate path brought it here - the
     // conversation's kind and the seat reading that opened the door - so it says so, once.
+    // Since slice 3 only a 1:1 reaches this (`entrant-direct-peer`): a group join asks instead, so a
+    // group kind reported here is the door failing, and the gate's reading (a) is what names it.
     if (outcome.enteredWithNoLeafAtEpoch !== undefined) {
       reportOwnUninvitedEntry(
         groupId,

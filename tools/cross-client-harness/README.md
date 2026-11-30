@@ -1242,12 +1242,14 @@ as a further device by a member whose tree still held the revoked leaf, or it en
 external commit first. `archive/admitcard.mjs` orders the three facts instead: W6 creates two groups
 with the fifth account (W9, its ONLY seat - the row revokes every device of that account, so no other
 row may rest on it) and the peer; W9's device is revoked and the run waits until no device of the
-person is active in either group while the roster seat stands (`noLeafPremise`); then a request-stage
-fault (`ADMIT_CARD_FAULT`, `status-unsent 503`, `keepBody`) keeps the NEW device's external commit
-from the server, so its fallback asks a member. W6 must show the card, raised on the `seat` branch
-(`askLinesFor`, `seatRemovedLines`); Refuser must remove the seat and the kept commit, sent again, be refused
-`403 NOT_A_MEMBER`; Accepter must bring the person back. It reads the MEMBER side only: the fault
-does what the emission side (slice 3) will make the client do. Judgements in `admitrows.mjs`
+person is active in either group while the roster seat stands (`noLeafPremise`); then the NEW
+device, holding no leaf of its account, builds no external commit and asks a member (slice 3). A
+request-stage fault on the commit route (`ADMIT_CARD_FAULT`, `status-unsent 503`) is a WITNESS: it
+must catch nothing, and both rows fail on a commit it does catch (`noOwnCommit`). W6 must show the
+card, raised on the `seat` branch (`askLinesFor`, `seatRemovedLines`); Refuser must remove the seat;
+Accepter must bring the person back. Before slice 3 (the reading of 2026-11-26) the fault held back a
+commit the client still built, and ADM-11 replayed it after the Decline (`403 NOT_A_MEMBER`); a
+slice-3 client builds none, so there is nothing to replay. Judgements in `admitrows.mjs`
 (`ADMIT_CARD_ROWS`), pinned by `archive/admit-selftest.mjs`.
 
 ```sh

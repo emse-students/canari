@@ -82,8 +82,8 @@ and says what it proves.
 | # | Slice | Proves | Version |
 | --- | --- | --- | --- |
 | 1 | **The entrant's own word**, classified at the throw (built 2026-11-25, below) | which legitimate path produces each entry, and how often; which member `new-person` rows a client at this build explains | 1.8.1 |
-| 2 | **The member side, read and floored** - the card for a seat that is not an ask (built 2026-11-19); its rig reading on a constructed state ([read 2026-11-26](#slice-2s-reading-on-a-built-state-2026-11-26)); `minClientVersion` raised to it once both stores serve it | every client allowed to connect can answer an ask, so an asker never waits for ever | 1.8.1 |
-| 3 | **The emission side**: `no-leaf-of-user` in a group conversation asks a member, never self-joins ([entry](../backlog.d/p1-admission-fix-forward-the-emission-side.md)); then its floor | the gate's TEST; after 14 days at its floor, the gate's MEASUREMENT | 1.9.0 |
+| 2 | **The member side, read and floored** - the card for a seat that is not an ask (built 2026-11-19); its rig reading on a constructed state ([read 2026-11-26](#slice-2s-reading-on-a-built-state-2026-11-26)); `minClientVersion` raised to it once both stores serve it (**met 2026-11-29**: the floor reads `1.8.3`, and slice 2 shipped in `1.7.1`) | every client allowed to connect can answer an ask, so an asker never waits for ever | 1.8.1 |
+| 3 | **The emission side**: `no-leaf-of-user` in a group conversation asks a member, never self-joins ([built 2026-11-30](#slice-3---the-emission-side-built-2026-11-30), [entry](../backlog.d/p1-admission-fix-forward-the-emission-side.md)); then its floor | the gate's TEST; after 14 days at its floor, the gate's MEASUREMENT | 1.8.4 |
 | 4 | **The unfreeze path**, designed here first ([entry](../backlog.d/p1-admission-fix-forward-unfreeze-and-never-drop.md)) | a refusal is lifted by a person or a fact, per account | 1.10.0 |
 | 5 | **Never drop frames, the floor at the refusing build, the re-arm** behind the gate ([same entry](../backlog.d/p1-admission-fix-forward-unfreeze-and-never-drop.md)) | the end state | 1.10.0 |
 
@@ -173,6 +173,60 @@ legitimate", until slice 3's floor makes the legitimate emission impossible by c
 client that is not ours says what it wants: the entrant's word sizes the honest paths, it never
 excuses an entry.
 
+## Slice 3 - the emission side (built 2026-11-30)
+
+**Its prerequisite, met.** An asker waits for a member who can raise the card for a seat that is not
+an ask (slice 2, first shipped in `v1.7.1`); `minClientVersion` reads `1.8.3` on both estates since
+2026-11-29 ([the floor rule](../legacy-compatibility.md#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)),
+so every client allowed to connect answers an ask.
+
+**The door, decided where the fact is known.** `externalJoin` takes a third caller option,
+`asANewPerson: 'ask'`, beside `asAFurtherDevice` and `welcomeOwed`. With it, a served tree whose
+standing is `no-leaf-of-user` answers `{ joined: false, reason: 'no_leaf_of_user' }` - read on the very
+GroupInfo each attempt fetches, BEFORE the commit is built: no verdict window is opened, no state is
+dropped, nothing reaches the commit gate. Only the caller knows the conversation's kind, so only it
+asks: `requestReAdd` passes it for a GROUP (`meta.isGroup`, read and never defaulted) on BOTH joins it
+makes - the first one, and the D1 further-device self-join, whose fresh base may have lost the
+account's other leaf between the two reads (`{ welcomeOwed: 'ask', asANewPerson: 'ask' }`). A key
+group never passes it (an external commit is how its members enter), and a 1:1 never does: its peer
+IS the conversation, so its entry stays legitimate and is still reported `entrant-direct-peer`.
+
+**The ask, and nothing else.** On `no_leaf_of_user` the device sends a plain `welcome_request` -
+never `selfJoinIfNobody`, because a user with no leaf has nothing in the tree to vouch for it
+([mls-availability-no-holder](mls-availability-no-holder.md#decisions-taken-2026-10-31)) - and
+returns. A member online is shown the card (`handleWelcomeRequest` -> `askAMemberToAdmit`, slice 2);
+with nobody online the server keeps the ask for every member's next connection. The not-ready
+marker keeps the group on the watchdog's cadence, which asks again until the member's Welcome lands
+(as an invitation link's seat does). Reached from the D1 path, the further device's first ask
+(`selfJoinIfNobody`) was answered `stored` with the self-join open - an ask the server does not keep -
+so the plain ask is what waits for a member.
+
+**What the reporting becomes.** `enteredWithNoLeafAtEpoch` can now be set only by a join that did
+not ask as a new person, which from `requestReAdd` is a 1:1. The report stays for every kind: a
+group `entrant-*` row from a client at this build is the door failing, and statement (a) of the gate
+is what names it.
+
+**The test that pins it** (the gate's TEST): `BaseMlsService.externalJoin.test.ts` (built nothing,
+submitted nothing, no window opened; decided again on a retry's fresh base; the D1 join refused on a
+base with no leaf of the account and let in on one still holding it), `recovery.test.ts` (one case per
+seat reading that reaches the door - `unhonoured-seat`, `not-pending`, `no-device-row` - asking once
+with no self-join; the D1 self-join asking on a lost leaf; a 1:1 unchanged), and
+`mls-core/tests/admission_policy.rs`, where the three group producers (a seat whose KeyPackage was
+skipped, a user whose only device was revoked and swept, an only leaf evicted on a standing seat)
+read `NoLeafOfUser` and are brought in by a member's Add and Welcome, while the 1:1 peer still enters
+and is merged. The evicted case comes back as THE SAME device, under the key its members pinned: a
+member's Add refuses a package naming a known device under another key (`SignatureKeyChanged`), and a
+device that lost its identity comes back under a new id instead.
+
+**The rig rows read it too.** `archive/admitcard.mjs` (ADM-11, ADM-12) keeps its request-stage fault
+as a WITNESS: on a client at this build it catches no external commit, and both rows fail on one it
+does catch. ADM-11 no longer replays a kept commit after the Decline - there is none; the server's
+`403 NOT_A_MEMBER` for a removed seat was read on 2026-11-26.
+
+**Owed.** The rig reading of ADM-11/12 on dev once a pre-release carries this; then
+`minClientVersion` raised to the stable carrying it once both stores serve it, and after 14 days at
+that floor, [the gate's measurement](#the-gate-that-lifts-the-refusal).
+
 ## Slice 2's reading on a built state (2026-11-26)
 
 **Why the state is built.** S15 (2026-11-20, [device-verification](../device-verification.md#the-readings-of-2026-11-20-s15-171-alpha7-content-free-push-on-the-mi-9t-the-miconnect-terms-stage-the-admission-card-not-reached))
@@ -211,5 +265,6 @@ document finds a device id with no saved state and rotates it (`[MLS] Rotating d
 device's KeyPackage before leaving the page.
 
 **What it does not read.** The client's own door: the external commit is held back by the fault, so
-nothing here says the client stops building it - that is slice 3's TEST. Nor a phone: the card is the
+nothing here says the client stops building it - that is slice 3's TEST, and the rig reads it since
+([slice 3](#slice-3---the-emission-side-built-2026-11-30)). Nor a phone: the card is the
 same component on every platform, and the reading owed was the rig's.

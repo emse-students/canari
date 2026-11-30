@@ -2,10 +2,19 @@
 
 target: 1.8.4
 
+**BUILT 2026-11-30** ([slice 3](../protocols/admission-fix-forward.md#slice-3---the-emission-side-built-2026-11-30)):
+`externalJoin`'s `asANewPerson: 'ask'` answers `no_leaf_of_user` before building anything, and
+`requestReAdd` passes it on both of a group's joins and asks a member with no self-join. **Owed:**
+(1) the rig reading of ADM-11/12 (`archive/admitcard.mjs`, now reading this door: its fault is a
+witness that must catch no commit) on dev once a pre-release carries it - the lead's, the day it is
+installed; (2) `minClientVersion` raised to the stable carrying it once BOTH stores serve it (the
+floor rule, a production setting); (3) 14 days later, the gate's measurement below. *Size: one rig
+run, one gesture, then ten minutes after the wait.*
+
 Slice 3 of [the admission fix-forward](../protocols/admission-fix-forward.md#the-slices-in-order),
-planned 2026-11-25. **Waits on slice 2's floor** ([the fix-forward](p1-the-admission-rule-fix-forward.md),
+planned 2026-11-25. **Waited on slice 2's floor** ([the fix-forward](p1-the-admission-rule-fix-forward.md),
 `1.8.1`): before every client allowed to connect raises the member-side card, an asker would wait for
-ever - so `1.9.0`, the version after the floor can be raised, and not `1.8.1`.
+ever. **Met 2026-11-29**: the floor reads `1.8.3`, and slice 2 first shipped in `1.7.1`.
 
 **The change.** `externalJoin` under the conversation door answers `no-leaf-of-user`
 (`external_join_standing`, built by slice 1) with a new typed refusal, built before any commit, in

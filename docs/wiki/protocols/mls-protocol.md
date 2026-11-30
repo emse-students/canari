@@ -1434,9 +1434,19 @@ fix-forward (below) would have stranded them. Such a person is now raised as the
   (`DELETE .../members/:userId`).
 
 Accept is the member's own Add, as for a link ask; the commit gate leaves an admitted seat as it is,
-so the Add only gives the person a leaf. Until the emission side ships, such a person may still enter
-by their own external commit first; the card then leaves at the next sweep, and an Accept finds them
-in the tree.
+so the Add only gives the person a leaf. A client older than the emission side (slice 3, below) may
+still enter by its own external commit first; the card then leaves at the next sweep, and an Accept
+finds them in the tree.
+
+**Such a person ASKS, and never enters alone (slice 3 of the fix-forward, built 2026-11-30).** In a
+GROUP conversation `requestReAdd` passes `asANewPerson: 'ask'` to every join it makes - the first one
+and the D1 further-device self-join - and `externalJoin` answers a served tree holding no leaf of the
+account (`external_join_standing` = `no-leaf-of-user`) with the typed refusal `no_leaf_of_user`,
+before anything is built. The device then sends a plain `welcome_request` (never `selfJoinIfNobody`:
+it has nothing in the tree to vouch for it), which a member online is shown as this card and which
+the server otherwise keeps for every member's next connection; the cadence asks again until the
+Welcome lands. Never in a 1:1, whose peer IS the conversation: its join is unchanged and its entry
+stays `entrant-direct-peer` ([admission-fix-forward](admission-fix-forward.md#slice-3---the-emission-side-built-2026-11-30)).
 
 **An answer leaves the screen only when it happened** (`joinAnswers.ts`). The invite never throws; it
 returns a typed `BulkAdditionOutcome` (`added` with the users the merged commit put in the tree, or
@@ -1600,9 +1610,11 @@ build wrote deafens nothing) and its announcement are deleted. Pinned by
    for it, so a member's Add stays its only door
    ([mls-availability-no-holder](mls-availability-no-holder.md#decisions-taken-2026-10-31)). Done this
    way, the legitimate paths above stop producing the
-   commit before any member refuses it. Each path is pinned by a named test that it is merged today
-   (`admission_policy.rs`: a 1:1 peer whose KeyPackage was skipped, a user whose only device was
-   revoked and swept, an only leaf evicted on a standing seat).
+   commit before any member refuses it. **BUILT 2026-11-30** (the member side's floor was met when
+   `minClientVersion` reached `1.8.3` on 2026-11-29): each group path is pinned by a named test that it
+   asks and is added by a member (`admission_policy.rs`: a group seat whose KeyPackage was skipped, a
+   user whose only device was revoked and swept, an only leaf evicted on a standing seat), and the 1:1
+   peer whose KeyPackage was skipped by one that it still enters and is merged.
 3. **An unfreeze path** - whatever a refusal leaves, a person or a fact lifts it; nothing is permanent.
 4. **Never drop frames.** A refusal may stop a recovery; it may not ACK a conversation's messages away.
 

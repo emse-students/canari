@@ -9766,7 +9766,7 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async externalJoin(
     groupId: string,
-    opts: { asAFurtherDevice?: 'ask'; welcomeOwed?: 'ask' } = {}
+    opts: { asAFurtherDevice?: 'ask'; asANewPerson?: 'ask'; welcomeOwed?: 'ask' } = {}
   ): Promise<ExternalJoinOutcome> {
     // AN EXTERNAL JOIN IS A COMMIT, so a follower tab refuses it as {@link runCommitTransaction}
     // does: the tree it would join into is a copy no disk and no other tab will follow.
@@ -9876,8 +9876,19 @@ export abstract class BaseMlsService implements IMlsService {
         // member enters one. Nothing changes about the join - the standing travels to the caller with
         // the accepted outcome, which reports it with what only the caller knows (the conversation's
         // kind, the seat it read) as the entrant's own word.
+        //
+        // AND IN A GROUP CONVERSATION THAT ENTRY IS NOT MADE (slice 3, `asANewPerson: 'ask'`): a
+        // person holding no leaf has nothing in the tree to vouch for them, so their door is a
+        // member's Add, which the caller asks for. Decided here, on the base the commit would be
+        // built on, BEFORE anything is built - no verdict window opened, no state to drop. Only the
+        // caller knows the conversation's kind, so only it asks: a 1:1's own peer IS the
+        // conversation, and its entry stays legitimate.
         let enteringWithNoLeaf = false;
-        if (opts.asAFurtherDevice === 'ask' || !this.isDistributionGroup(groupId)) {
+        if (
+          opts.asAFurtherDevice === 'ask' ||
+          opts.asANewPerson === 'ask' ||
+          !this.isDistributionGroup(groupId)
+        ) {
           let standing: ExternalJoinStanding;
           try {
             standing = await this.externalJoinStandingIn(fromBase64(gi.groupInfo));
@@ -9893,9 +9904,15 @@ export abstract class BaseMlsService implements IMlsService {
             );
             return { joined: false, reason: 'further_device' };
           }
+          if (standing === 'no-leaf-of-user' && opts.asANewPerson === 'ask') {
+            console.log(
+              `[MLS] externalJoin ${short}... the served tree holds no leaf of this account - not built: a new person enters a group conversation by a member's Add (admission fix-forward, slice 3)`
+            );
+            return { joined: false, reason: 'no_leaf_of_user' };
+          }
           if (standing === 'no-leaf-of-user') {
             console.log(
-              `[MLS] externalJoin ${short}... the served tree holds no leaf of this account - an entry no member made; will join as before, reported by the caller if accepted (admission fix-forward, slice 1)`
+              `[MLS] externalJoin ${short}... the served tree holds no leaf of this account - an entry no member made, joined since the caller did not ask (a 1:1's own peer); reported by the caller if accepted (admission fix-forward, slice 1)`
             );
             enteringWithNoLeaf = true;
           }

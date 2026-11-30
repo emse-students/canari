@@ -202,7 +202,8 @@ export type ExternalJoinOutcome =
       alreadyHeld?: true;
       /**
        * Set only when THIS call's commit was accepted and the tree it was built on held no leaf of
-       * this account (`no-leaf-of-user`, read under `asAFurtherDevice: 'ask'`): the epoch that
+       * this account (`no-leaf-of-user`, on a conversation join that did not pass
+       * `asANewPerson: 'ask'` - a 1:1): the epoch that
        * commit created - the entry every member reports as `[UNINVITED_ENTRY]`, which the caller
        * reports too, as the entrant (`reportOwnUninvitedEntry`).
        */
@@ -239,6 +240,13 @@ export type ExternalJoinOutcome =
    * member says as one nobody made. Its door is a member's Add; the caller asks for it.
    */
   | { joined: false; reason: 'further_device' }
+  /**
+   * NOT ATTEMPTED (`asANewPerson: 'ask'`, a GROUP conversation): the served tree holds no leaf of
+   * this device's user, so the commit would be an entry no member made - the one a group's admission
+   * rule names `Uninvited`. A new person's door is a member's Add; the caller asks for it and never
+   * joins by itself (slice 3 of the admission fix-forward).
+   */
+  | { joined: false; reason: 'no_leaf_of_user' }
   /**
    * NOT ATTEMPTED (`welcomeOwed: 'ask'`): the seat served WITH the base this attempt would build on
    * says somebody else's Welcome is this device's door - `welcome-queued` or `add-in-flight`.
@@ -1597,6 +1605,12 @@ export interface IMlsService {
        * leaves it unset.
        */
       asAFurtherDevice?: 'ask';
+      /**
+       * `ask` for a GROUP conversation: a join whose served tree holds no leaf of this device's
+       * user is not built ({@link ExternalJoinOutcome} `no_leaf_of_user`) - a new person enters by a
+       * member's Add. Never asked in a 1:1, whose peer IS the conversation, nor for a key group.
+       */
+      asANewPerson?: 'ask';
       /**
        * `ask` for a KEY GROUP, which an admitter may Welcome this device into: each attempt reads
        * this device's seat from the SAME answer as its base ({@link DistributionSeat}), and an owed
