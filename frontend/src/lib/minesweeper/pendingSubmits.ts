@@ -44,7 +44,7 @@ export interface PendingSubmit {
  * The first dig of a challenge, owed to the server (it counts as played and is never voided). Written
  * offline like a win, and dropped when a submit for the same challenge is kept (a submit implies it).
  */
-export interface PendingStarted {
+interface PendingStarted {
   kind: 'started';
   challengeId: string;
 }
