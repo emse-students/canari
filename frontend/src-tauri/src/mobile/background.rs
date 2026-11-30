@@ -638,18 +638,147 @@ pub fn welcome_request_known_refused(
     let digest = hex(&crate::concurrency::mls_bin_digest(state_bytes));
     let key = refused_target_key(group_id, target);
     let known = with_stale_ledger(files_dir, |map| {
-        let known = map
-            .get(&key)
-            .and_then(|e| e.get("digest"))
-            .and_then(|d| d.as_str())
-            == Some(digest.as_str());
-        (known, false)
+        let entry = map.get(&key);
+        let same_bytes =
+            entry.and_then(|e| e.get("digest")).and_then(|d| d.as_str()) == Some(digest.as_str());
+        let newcomer = entry
+            .and_then(|e| e.get("newcomer"))
+            .and_then(|n| n.as_bool())
+            == Some(true);
+        (same_bytes.then_some(newcomer), false)
     });
     match known {
-        Ok(true) => Some("target-refused-known"),
-        Ok(false) => None,
+        Ok(Some(true)) => Some("newcomer-known"),
+        Ok(Some(false)) => Some("target-refused-known"),
+        Ok(None) => None,
         Err(e) => {
             log::warn!("[BG_WELCOME] stale ledger unreadable ({e}) - answered as not known");
+            None
+        }
+    }
+}
+
+/// The manager [`welcome_request_refused_before_the_lock`] loaded, HANDED to the prepare that follows
+/// in the same push so `mls.bin` is decrypted once: the prepare takes it when - and only when - the
+/// bytes it was given under the state lock are the very bytes this manager was loaded from (the
+/// `mls_bin_digest` equality is the proof, never a clock), for the same account and device. One
+/// slot, replaced by the next read, emptied by the take; a push that stops between the two (no add
+/// lock, no KeyPackage) leaves it to the next read, in a process that is the push's own.
+struct PreLockLoad {
+    digest: [u8; 32],
+    user_id: String,
+    device_id: String,
+    manager: MlsManager,
+    key: [u8; 32],
+}
+
+fn pre_lock_slot() -> &'static std::sync::Mutex<Option<PreLockLoad>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<PreLockLoad>>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Keeps `manager`, loaded from `state_bytes`, for the prepare of the same push.
+fn keep_pre_lock_load(
+    state_bytes: &[u8],
+    user_id: &str,
+    device_id: &str,
+    manager: MlsManager,
+    key: [u8; 32],
+) {
+    let load = PreLockLoad {
+        digest: crate::concurrency::mls_bin_digest(state_bytes),
+        user_id: user_id.to_string(),
+        device_id: device_id.to_string(),
+        manager,
+        key,
+    };
+    match pre_lock_slot().lock() {
+        Ok(mut slot) => *slot = Some(load),
+        Err(e) => {
+            log::warn!("[BG_WELCOME] pre-lock manager not kept ({e}) - the prepare loads its own")
+        }
+    }
+}
+
+/// Takes the kept manager when it was loaded from exactly `state_bytes` for this account and device.
+/// Otherwise empties the slot and answers `None`: the prepare loads the bytes it holds.
+fn take_pre_lock_load(
+    state_bytes: &[u8],
+    user_id: &str,
+    device_id: &str,
+) -> Option<(MlsManager, [u8; 32])> {
+    let load = pre_lock_slot().lock().ok()?.take()?;
+    if load.digest == crate::concurrency::mls_bin_digest(state_bytes)
+        && load.user_id == user_id
+        && load.device_id == device_id
+    {
+        return Some((load.manager, load.key));
+    }
+    log::debug!(
+        "[BG_WELCOME] mls.bin moved since the pre-lock read - the prepare loads the bytes it holds"
+    );
+    None
+}
+
+/// Whether a `welcome_request` for `target` in `group_id` is refused BEFORE the add lock and the
+/// KeyPackage fetch, cheapest first: the state is someone else's right now (`foreground-active`,
+/// `warm-process` - no file is decrypted to learn it), the ledger's answer
+/// ([`welcome_request_known_refused`]), or the tree's own: `newcomer` when `target`'s USER holds no
+/// leaf in the group as THESE `mls.bin` bytes hold it.
+///
+/// **A NEW PERSON IS NEVER ADDED FROM A PUSH** ([`prepare_welcome_background_with_key`]), and that
+/// verdict needs only the tree - so it is read before the lock, the 2 s retries and the HTTP fetch
+/// the prepare would cost to reach the same refusal, and RECORDED against these bytes, so the next
+/// ask from the same `mls.bin` is answered from the ledger with one file read (`newcomer-known`).
+/// The same proof as every ledger entry: any write to `mls.bin` lifts it, and a member's Add of the
+/// person is a commit, which this phone applies and writes. A user who holds a leaf is answered by
+/// the prepare, which is handed the manager loaded here ([`PreLockLoad`]). A state or tree that
+/// cannot be read decides nothing here (`None`) and is said once, by the prepare's own token.
+pub fn welcome_request_refused_before_the_lock(
+    files_dir: &Path,
+    state_bytes: &[u8],
+    key_b64: &str,
+    user_id: &str,
+    device_id: &str,
+    group_id: &str,
+    target: &str,
+) -> Option<&'static str> {
+    // The prepare's own first two refusals, read from two flags: nothing is decrypted to learn them.
+    if crate::concurrency::foreground_is_active() {
+        return Some("foreground-active");
+    }
+    if crate::concurrency::live_manager_in_process() {
+        return Some("warm-process");
+    }
+    if let Some(known) = welcome_request_known_refused(files_dir, state_bytes, group_id, target) {
+        return Some(known);
+    }
+    let short: String = group_id.chars().take(8).collect();
+    let (manager, key) = match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
+        Ok(pair) => pair,
+        Err(e) => {
+            // SAID ONCE, BY THE PREPARE (`state-unreadable`, at error): here only noted.
+            log::debug!("[BG_WELCOME] group={short}: mls.bin unreadable before the lock ({e}) - the prepare says it");
+            return None;
+        }
+    };
+    match manager.user_holds_leaf(group_id, target) {
+        Ok(false) => {
+            record_refusal(
+                files_dir,
+                group_id,
+                state_bytes,
+                RefusalMemo::Newcomer { target },
+            );
+            Some("newcomer")
+        }
+        Ok(true) => {
+            keep_pre_lock_load(state_bytes, user_id, device_id, manager, key);
+            None
+        }
+        Err(e) => {
+            log::debug!("[BG_WELCOME] group={short}: tree unreadable before the lock ({e}) - the prepare decides");
             None
         }
     }
@@ -750,14 +879,18 @@ pub fn prepare_welcome_background_with_key(
     let Ok(kp_bytes) = STANDARD.decode(key_package_b64.trim()) else {
         return welcome_refused("key-package-unreadable");
     };
-    let (mut manager, key) =
-        match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
+    // THE PRE-LOCK READ'S MANAGER when these are its bytes ([`take_pre_lock_load`]): decrypted once.
+    let kept = take_pre_lock_load(state_bytes, user_id, device_id);
+    let (mut manager, key) = match kept {
+        Some(pair) => pair,
+        None => match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
             Ok(pair) => pair,
             Err(e) => {
                 log::error!("[BG_WELCOME] mls.bin unreadable with the device key: {e}");
                 return welcome_refused("state-unreadable");
             }
-        };
+        },
+    };
     // The events already waiting in the state are not this Add's; only those after them are.
     let events_before = manager.pending_device_events().len();
     let base_epoch = match manager.get_epoch(group_id) {
@@ -934,6 +1067,9 @@ pub enum RefusalMemo<'a> {
     /// `welcome_target_unknown` / `welcome_target_not_member`: recorded for this target alone
     /// (`userId:deviceId`).
     TargetRefused { target: &'a str },
+    /// The target's user holds no leaf in the tree these bytes hold: a new person, admitted only by a
+    /// member's gesture ([`welcome_request_refused_before_the_lock`]). Recorded for this target alone.
+    Newcomer { target: &'a str },
 }
 
 /// The server's definitive answer to a background Welcome's commit. An answer nobody read is not
@@ -1143,6 +1279,11 @@ fn record_refusal(files_dir: &Path, group_id: &str, written: &[u8], memo: Refusa
             refused_target_key(group_id, target),
             serde_json::json!({ "digest": digest, "targetRefused": true }),
             "its target refused".to_string(),
+        ),
+        RefusalMemo::Newcomer { target } => (
+            refused_target_key(group_id, target),
+            serde_json::json!({ "digest": digest, "newcomer": true }),
+            "a new person, whom only a member's gesture admits".to_string(),
         ),
     };
     let recorded = with_stale_ledger(files_dir, |map| {
@@ -4601,6 +4742,77 @@ mod tests {
         assert_eq!(out["ok"], false, "{out}");
         assert_eq!(out["reason"], "newcomer", "{out}");
         assert_eq!(std::fs::read(dir.join("mls.bin")).unwrap(), state);
+    }
+
+    /// A NEW PERSON IS REFUSED BEFORE THE LOCK (slice 3 of the admission fix-forward): the tree alone
+    /// says it, so no add lock, no KeyPackage fetch and no prepare are spent on it - and the verdict
+    /// is recorded against these bytes, so the next ask is one file read. A member is not refused,
+    /// and new bytes are read again.
+    #[test]
+    fn a_new_person_is_refused_before_the_lock_and_remembered_against_the_bytes() {
+        let _s = quiet_foreground();
+        let (alice, _bob, gid) = joined_pair("early");
+        let key = mls_core::crypto::decode_base64_to_32_bytes(&key_b64(59)).unwrap();
+        let state = alice.save_encrypted_with_key(&key).unwrap();
+        let dir = dir_holding("early", &state);
+        let ask = |target: &str| {
+            welcome_request_refused_before_the_lock(
+                &dir,
+                &state,
+                &key_b64(59),
+                "early-alice",
+                "dev-a",
+                &gid,
+                target,
+            )
+        };
+        assert_eq!(
+            welcome_request_known_refused(&dir, &state, &gid, "early-carol:dev-c"),
+            None
+        );
+        assert_eq!(ask("early-carol:dev-c"), Some("newcomer"));
+        assert_eq!(
+            welcome_request_known_refused(&dir, &state, &gid, "early-carol:dev-c"),
+            Some("newcomer-known"),
+            "the next ask from the same bytes is a file read"
+        );
+        assert_eq!(ask("early-carol:dev-c"), Some("newcomer-known"));
+        assert_eq!(
+            ask("early-bob:dev-new"),
+            None,
+            "a further device of a member goes on to the prepare"
+        );
+        // ...handed the manager loaded here, for exactly these bytes and this device, once.
+        assert!(
+            take_pre_lock_load(&state, "early-alice", "dev-b").is_none(),
+            "another device's prepare is not handed it, and the slot is emptied"
+        );
+        assert_eq!(ask("early-bob:dev-new"), None);
+        assert!(
+            take_pre_lock_load(
+                b"bytes written under the lock since",
+                "early-alice",
+                "dev-a"
+            )
+            .is_none(),
+            "bytes that moved since are loaded by the prepare"
+        );
+        assert_eq!(ask("early-bob:dev-new"), None);
+        assert!(take_pre_lock_load(&state, "early-alice", "dev-a").is_some());
+        assert!(
+            take_pre_lock_load(&state, "early-alice", "dev-a").is_none(),
+            "taken once"
+        );
+        assert_eq!(
+            welcome_request_known_refused(&dir, b"any other mls.bin", &gid, "early-carol:dev-c"),
+            None,
+            "new bytes are read again"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("mls.bin")).unwrap(),
+            state,
+            "nothing written to mls.bin"
+        );
     }
 
     /// A NEW DEVICE OF A MEMBER IS ADDED FROM A PUSH (owner, 2026-10-31: the gate is on the user,

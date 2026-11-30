@@ -500,7 +500,7 @@ describe('BaseMlsService.externalJoin', () => {
 
   // Slice 1 of the admission fix-forward: the entrant names its own entry no member made, at the
   // throw, and NOTHING about the join changes.
-  it('joins as before on a tree holding no leaf of the account, and names the epoch its entry created', async () => {
+  it('joins on a tree holding no leaf of the account when the caller did not ask as a new person (a 1:1), and names the epoch its entry created', async () => {
     const ctx = makeCtx({ externalJoinStandingIn: vi.fn().mockResolvedValue('no-leaf-of-user') });
     ctx.delivery.fetchGroupInfo.mockResolvedValue({
       groupInfo: 'AA==',
@@ -569,6 +569,105 @@ describe('BaseMlsService.externalJoin', () => {
     expect(first).toEqual({ joined: true, enteredWithNoLeafAtEpoch: 6 });
     expect(second).toEqual(first);
     expect(ctx.joinByExternalCommit).toHaveBeenCalledTimes(1);
+  });
+
+  // Slice 3 of the admission fix-forward: in a GROUP conversation the caller asks as a new person
+  // too, and a tree holding no leaf of the account is not entered - decided before anything is built.
+  describe('a new person in a group conversation (asANewPerson, slice 3)', () => {
+    const groupOpts = { asAFurtherDevice: 'ask' as const, asANewPerson: 'ask' as const };
+    const joinAsAGroup = (
+      ctx: unknown,
+      groupId: string,
+      opts: Record<string, string> = groupOpts
+    ): Promise<ExternalJoinOutcome> =>
+      (
+        BaseMlsService.prototype.externalJoin as unknown as (
+          g: string,
+          o: Record<string, string>
+        ) => Promise<ExternalJoinOutcome>
+      ).call(ctx, groupId, opts);
+    const served = (ctx: ReturnType<typeof makeCtx>) =>
+      ctx.delivery.fetchGroupInfo.mockResolvedValue({
+        groupInfo: 'AA==',
+        baseEpoch: 5,
+        activeEpoch: 5,
+      });
+
+    it('builds nothing, submits nothing and opens no verdict window on a tree holding no leaf of the account', async () => {
+      const ctx = makeCtx({ externalJoinStandingIn: vi.fn().mockResolvedValue('no-leaf-of-user') });
+      served(ctx);
+
+      expect(await joinAsAGroup(ctx, 'g')).toEqual({ joined: false, reason: 'no_leaf_of_user' });
+      expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
+      expect(ctx.delivery.submitCommit).not.toHaveBeenCalled();
+      expect(ctx.forgetGroup).not.toHaveBeenCalled();
+      // No commit was ever built, so no Welcome waits on a verdict for it.
+      expect(await awaitExternalCommitVerdict(ctx, 'g')).toBe(false);
+    });
+
+    it('decides it again on a retry, against the fresh GroupInfo', async () => {
+      const externalJoinStandingIn = vi
+        .fn()
+        .mockResolvedValueOnce('own-leaf')
+        .mockResolvedValueOnce('no-leaf-of-user');
+      const ctx = makeCtx({ externalJoinStandingIn });
+      ctx.delivery.fetchGroupInfo
+        .mockResolvedValueOnce({ groupInfo: 'AA==', baseEpoch: 5, activeEpoch: 5 })
+        .mockResolvedValueOnce({ groupInfo: 'AQ==', baseEpoch: 6, activeEpoch: 6 });
+      ctx.delivery.submitCommit.mockResolvedValueOnce({
+        accepted: false,
+        reason: 'epoch_mismatch',
+        currentEpoch: 6,
+      });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      expect(await joinAsAGroup(ctx, 'g')).toEqual({ joined: false, reason: 'no_leaf_of_user' });
+      expect(externalJoinStandingIn).toHaveBeenNthCalledWith(2, new Uint8Array([1]));
+      expect(ctx.joinByExternalCommit).toHaveBeenCalledTimes(1);
+      vi.restoreAllMocks();
+    });
+
+    it('still joins on a tree holding its own leaf', async () => {
+      const ctx = makeCtx();
+      served(ctx);
+      ctx.delivery.submitCommit.mockResolvedValue({ accepted: true, newEpoch: 6 });
+
+      expect(await joinAsAGroup(ctx, 'g')).toEqual({ joined: true });
+    });
+
+    it('a further device asking as one is refused as a further device, not as a new person', async () => {
+      const ctx = makeCtx({ externalJoinStandingIn: vi.fn().mockResolvedValue('further-device') });
+      served(ctx);
+
+      expect(await joinAsAGroup(ctx, 'g')).toEqual({ joined: false, reason: 'further_device' });
+    });
+
+    it("the D1 self-join (no further-device ask) is refused on a base that lost the account's other leaf", async () => {
+      const ctx = makeCtx({ externalJoinStandingIn: vi.fn().mockResolvedValue('no-leaf-of-user') });
+      served(ctx);
+
+      expect(await joinAsAGroup(ctx, 'g', { welcomeOwed: 'ask', asANewPerson: 'ask' })).toEqual({
+        joined: false,
+        reason: 'no_leaf_of_user',
+      });
+      expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
+    });
+
+    it('the D1 self-join on a base still holding the other leaf joins, as a further device', async () => {
+      const ctx = makeCtx({ externalJoinStandingIn: vi.fn().mockResolvedValue('further-device') });
+      // The D1 join reads its seat WITH the base: nobody owes it a Welcome.
+      ctx.delivery.fetchGroupInfo.mockResolvedValue({
+        groupInfo: 'AA==',
+        baseEpoch: 5,
+        activeEpoch: 5,
+        seat: { status: 'pending', welcomeQueued: false, addInFlight: false },
+      });
+      ctx.delivery.submitCommit.mockResolvedValue({ accepted: true, newEpoch: 6 });
+
+      expect(await joinAsAGroup(ctx, 'g', { welcomeOwed: 'ask', asANewPerson: 'ask' })).toEqual({
+        joined: true,
+      });
+    });
   });
 
   it('names no entry for a device whose own leaf is in the tree', async () => {

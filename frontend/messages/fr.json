@@ -5098,6 +5098,7 @@
   "join_request_other_member_answered": "Un autre membre a déjà répondu à cette demande.",
   "join_request_pending_badge_label": "Demandes pour rejoindre : {count}",
   "chat_awaiting_admission_notice": "Votre demande a été transmise. Vous pourrez écrire ici dès qu'un membre vous aura ajouté.",
+  "chat_asked_as_new_person_notice": "Un membre doit t'ajouter à cette conversation : ta demande a été transmise. Tu pourras écrire ici dès que ce sera fait.",
   "chat_admission_ended_toast": "Votre demande pour rejoindre une conversation n'a pas été acceptée, ou elle a expiré.",
   "chat_system_conversation_deleted": "{sender} a supprimé cette conversation.",
   "chat_system_message_deleted": "Ce message a été supprimé.",
