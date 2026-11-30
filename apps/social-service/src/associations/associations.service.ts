@@ -3811,7 +3811,7 @@ export class AssociationsService {
     userId: string | undefined,
     associationIds: string[],
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean }
+    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
   ): Promise<Set<string>> {
     return (await this.actOnAny(userId, associationIds, flag, opts)).granted;
   }
@@ -3860,7 +3860,7 @@ export class AssociationsService {
     userId: string | undefined,
     associationIds: string[],
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean }
+    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
   ): Promise<{
     granted: Set<string>;
     rows: { associationId: string; permissions: number }[];
@@ -3891,7 +3891,7 @@ export class AssociationsService {
     // The super-admin tier is scoped per association too: the associations among `unique` that a BDE
     // where the caller holds MANAGE_ASSO governs - never all of them because it governs some.
     const governed =
-      (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0
+      !opts?.withoutGoverningBde && (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0
         ? new Set(
             await this.associationsUnderBdeFlag(userId, AssociationPermissionFlag.MANAGE_ASSO)
           )

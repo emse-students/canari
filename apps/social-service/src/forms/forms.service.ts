@@ -1359,10 +1359,18 @@ export class FormsService {
     const merged = [...byId.values()].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-    // The pencil is the organiser's own (`rewritesForm`): a personal form's owner, or a MEMBER holding
-    // MANAGE_FORMS (`managedIds`) - the super-admin tier that listed a form above does not draw it.
+    // The pencil is the gate's own answer (`rewritesForm`): a personal form's owner, or a MEMBER holding
+    // MANAGE_FORMS - asked through the SAME `mayAct` tiers as the gate (the kind's exclusions
+    // included, `withoutGoverningBde`), so the pencil never lies; the super-admin tier that listed a
+    // form above does not draw it.
+    const rewritable = await this.associationsService.mayActOnAny(
+      ownerId,
+      [...new Set(merged.map((f) => f.associationId).filter((id): id is string => !!id))],
+      AssociationPermissionFlag.MANAGE_FORMS,
+      { withoutGoverningBde: true }
+    );
     return this.withAssociationNames(merged, (f) =>
-      f.associationId ? managedIds.includes(f.associationId) : f.ownerId === ownerId
+      f.associationId ? rewritable.has(f.associationId) : f.ownerId === ownerId
     );
   }
 
@@ -2591,10 +2599,10 @@ export class FormsService {
    * date IN THE FUTURE on an open form, apart from the revision like "Clore" (the end is not part of
    * it). A past or present instant is a close and is refused (400 `FORM_CLOSING_DATE_PAST`: the
    * button "Fermer" is for that); an end that does not fall after the opening is refused by
-   * `assertWindowOrdered`. The same rights as an edit (`assertFormManager`).
+   * `assertWindowOrdered`. The same rights as an edit (`assertFormRewriter`: a closing date is the form window, decision 8).
    */
   async setClosingDate(formId: string, closedAt: Date, userId: string, isGlobalAdmin: boolean) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     const now = new Date();
     if (Number.isNaN(closedAt.getTime())) {

@@ -695,6 +695,27 @@ describe('AssociationsController calendar event writes', () => {
     });
   });
 
+  it('refuses an EMPTY update, and one whose only key is undefined, to a validator and the platform admin', async () => {
+    const validator = makeController(false, true);
+    const admin = makeController(false);
+    for (const dto of [{}, { kind: undefined }]) {
+      await expect(
+        validator.controller.updateCalendarEvent(
+          'bde1',
+          undefined,
+          'other-asso',
+          'ev1',
+          dto as never
+        )
+      ).rejects.toMatchObject({ response: { code: 'CALENDAR_EVENT_REWRITE_ORGANISER_ONLY' } });
+      await expect(
+        admin.controller.updateCalendarEvent('admin1', 'true', 'asso1', 'ev1', dto as never)
+      ).rejects.toMatchObject({ response: { code: 'CALENDAR_EVENT_REWRITE_ORGANISER_ONLY' } });
+    }
+    expect(validator.service.updateCalendarEvent).not.toHaveBeenCalled();
+    expect(admin.service.updateCalendarEvent).not.toHaveBeenCalled();
+  });
+
   it('leaves the validator its own decision: an update carrying only the kind', async () => {
     const { controller, service } = makeController(false, true);
     await controller.updateCalendarEvent('user1', undefined, 'other-asso', 'ev1', {

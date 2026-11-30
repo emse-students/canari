@@ -283,7 +283,7 @@ Forms: `rewritesForm` (`SS/forms/form-ownership.ts`) beside `managesForm` - the 
 personal form's owner; `FormsService.assertFormRewriter` gates `update`, the draft routes (`getDraft`,
 `saveDraft`, `discardDraft`, `publishChanges`) and the form and question images, typed 403
 `FORM_REWRITE_OWNER_ONLY`; `assertFormManager` keeps everything else (close, the window, delete, the
-answers, the cash). Duplicating a form stays a regulator's too: it writes a NEW form, not the original.
+answers, the cash). Duplicating a form stays a regulator's too: it writes a NEW form, not the original, so it is read-like (lead, reversible). **`POST /forms/:id/closing-date` is a rewrite** (the lead's reading, 2026-11-30, reversible): "Fixer une date" writes the form's window exactly as `PATCH` does, so it asks `assertFormRewriter`; "Clore" (`setClosed`), `keepOpen` and delete stay regulation. The pencil's `canRewrite` is asked through the same `mayActOnAny` tiers as the gate (`withoutGoverningBde`, the kind's exclusions included). On the agenda a co-organiser's own members get the pencil too, routed through THEIR association (`rewriteRouteOf`).
 The clients draw the pencil from what the server serves, apart from the bin: `canRewrite` on every row of
 `GET /forms` (`false` on the platform admin's unscoped list), and on the agenda the member-only
 `PROPOSE_EVENT` set against the validator-or-admin set (`CalendarEventDetailModal`'s `canEdit` and

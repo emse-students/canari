@@ -73,7 +73,7 @@ export const FORM_ASSOCIATION_NOT_YOURS = 'FORM_ASSOCIATION_NOT_YOURS';
  * The 403 of a rewrite by a regulator (decision 8, `moderation-authority.md`): the platform admin
  * and a parent BDE's super-admin close and delete a form, never rewrite it.
  */
-export const FORM_REWRITE_OWNER_ONLY = 'FORM_REWRITE_OWNER_ONLY';
+const FORM_REWRITE_OWNER_ONLY = 'FORM_REWRITE_OWNER_ONLY';
 
 /** The 409 refusing an online answer on a cash-only form. */
 export const FORM_ONLINE_PAYMENT_NOT_OFFERED = 'FORM_ONLINE_PAYMENT_NOT_OFFERED';

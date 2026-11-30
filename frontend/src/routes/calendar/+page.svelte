@@ -350,7 +350,18 @@
    * a member. A validator and the platform admin regulate - the bin below - and never rewrite.
    */
   function canEditEvent(ev: AssociationCalendarFeedEvent): boolean {
-    return proposeAssocIds.has(ev.associationId);
+    return rewriteRouteOf(ev) !== null;
+  }
+
+  /**
+   * The association an edit of `ev` is routed THROUGH, which is the right's own: the organiser when
+   * the viewer holds PROPOSE_EVENT there, else an ACCEPTED co-organiser they hold it in (the
+   * server's `assertMayRewriteEvent` reads the route's association and `findCalendarEventForAssociation`
+   * the partnership; the partner's narrower side is `getEventWriteSide`). Null: nothing to edit with.
+   */
+  function rewriteRouteOf(ev: AssociationCalendarFeedEvent): string | null {
+    if (proposeAssocIds.has(ev.associationId)) return ev.associationId;
+    return ev.coOwners.find((c) => proposeAssocIds.has(c.associationId))?.associationId ?? null;
   }
 
   /** The bin: the rewriting member, a validator of its space, the platform admin (recourse). */
@@ -552,15 +563,17 @@
   async function openEditEvent(ev: AssociationCalendarFeedEvent) {
     editingEventId = ev.id;
     editingOwnerName = ev.associationName;
-    depositValues = eventFormValuesFrom(ev);
+    // Routed through the association that holds the right (`rewriteRouteOf`): the saving and the poster read it.
+    const via = rewriteRouteOf(ev) ?? ev.associationId;
+    depositValues = { ...eventFormValuesFrom(ev), targetAssociationId: via };
     poster.set(ev.imageUrl ?? null);
     depositModalOpen = true;
     // D39: the co-organisers' states arrive after the form opens; the list stays unsent until they
     // do. Through the owning association - the route `submitEvent` saves through.
     const fields = await loadCoOrganiserFields(
       depositValues,
-      () => listEventCoOrganisers(ev.associationId, ev.id),
-      () => getEventWriteSide(ev.associationId, ev.id)
+      () => listEventCoOrganisers(via, ev.id),
+      () => getEventWriteSide(via, ev.id)
     );
     if (editingEventId === ev.id) depositValues = { ...depositValues, ...fields };
   }
