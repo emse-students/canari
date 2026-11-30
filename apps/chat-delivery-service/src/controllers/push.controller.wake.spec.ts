@@ -376,6 +376,111 @@ describe('PushController - the wake-up push', () => {
     });
   });
 
+  describe('the wake fetch counters - push_delivery_daily kind wake_fetch (reading 4)', () => {
+    const E = '11111111-2222-4333-8444-555555555555';
+    /** Every counter row written so far, as `platform/outcome/code=count`. */
+    const counted = async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      await PUSH_DELIVERY_RECORDER.settled();
+      return pushTokenRepo.manager.query.mock.calls
+        .filter(([sql]) => String(sql).includes('push_delivery_daily'))
+        .flatMap(([, params]) => {
+          const [kind, platforms, outcomes, codes, counts] = params as unknown as [
+            string,
+            string[],
+            string[],
+            string[],
+            number[],
+          ];
+          return platforms.map((p, i) => `${kind}:${p}/${outcomes[i]}/${codes[i]}=${counts[i]}`);
+        });
+    };
+    const registered = (platform: string) =>
+      pushTokenRepo.findOne.mockImplementation(async (opts: { select?: object }) =>
+        opts?.select
+          ? { platform, locale: 'fr' }
+          : { pushSecret: crypto.createHash('sha256').update(SECRET).digest('hex') }
+      );
+
+    it('counts a served frame under the bit its wake carried, with the registration platform', async () => {
+      registered('android');
+      queuedRepo.findOne.mockResolvedValue({ id: Q, groupId: 'g1', senderId: 'u2', proto: 'P' });
+      describeQueuedFrame.mockResolvedValue(input());
+      await controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'false');
+      expect(await counted()).toEqual(['wake_fetch:android/served/message/visible=1']);
+    });
+
+    it('counts a second fetch of ONE frame as served twice, never served again - the stated limit: a frame keeps no serve count', async () => {
+      registered('android');
+      queuedRepo.findOne.mockResolvedValue({ id: Q, groupId: 'g1', senderId: 'u2', proto: 'P' });
+      describeQueuedFrame.mockResolvedValue(input());
+      await controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'false');
+      await controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'false');
+      const rows = await counted();
+      // `served` twice, never `served_again`: `unfetched` reads low by a provider's duplicate
+      // delivery (docs/wiki/services/chat-delivery.md, push delivery records).
+      expect(rows.filter((r) => r.includes('/served_again/'))).toEqual([]);
+      expect(
+        rows
+          .filter((r) => r.startsWith('wake_fetch:android/served/message/visible='))
+          .reduce((n, r) => n + Number(r.split('=')[1]), 0)
+      ).toBe(2);
+    });
+
+    it('counts a gone frame as gone - an answer, kept apart from a served one', async () => {
+      registered('android');
+      queuedRepo.findOne.mockResolvedValue(null);
+      await controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'true');
+      expect(await counted()).toEqual(['wake_fetch:android/gone/message/silent=1']);
+    });
+
+    it('counts a device with no registration any more as unknown, never drops it', async () => {
+      pushTokenRepo.findOne.mockImplementation(async (opts: { select?: object }) =>
+        opts?.select ? null : { pushSecret: 'x' }
+      );
+      queuedRepo.findOne.mockResolvedValue(null);
+      await controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'false');
+      expect(await counted()).toEqual(['wake_fetch:unknown/gone/message/visible=1']);
+    });
+
+    it('counts an envelope served, served again and gone apart', async () => {
+      registered('android');
+      serve.mockResolvedValueOnce({
+        kind: 'served',
+        content: { title: '', body: '', data: { type: 'channel' }, inline: {} },
+        times: 1,
+        platform: 'android',
+        locale: 'fr',
+      });
+      serve.mockResolvedValueOnce({
+        kind: 'served',
+        content: { title: '', body: '', data: { type: 'channel' }, inline: {} },
+        times: 2,
+        platform: 'android',
+        locale: 'fr',
+      });
+      serve.mockResolvedValueOnce({ kind: 'gone' });
+      serve.mockResolvedValueOnce({ kind: 'foreign' });
+      for (let i = 0; i < 4; i++) {
+        await controller.fetchWakeFrame(undefined, 'user-1', 'phone-1', undefined, E);
+      }
+      const rows = await counted();
+      const total = (key: string) =>
+        rows
+          .filter((r) => r.startsWith(key + '='))
+          .reduce((n, r) => n + Number(r.split('=')[1]), 0);
+      expect(total('wake_fetch:android/served/envelope')).toBe(1);
+      expect(total('wake_fetch:android/served_again/envelope')).toBe(1);
+      expect(total('wake_fetch:android/gone/envelope')).toBe(2);
+    });
+
+    it('counts nothing for a request it refuses', async () => {
+      await expect(fetchRefused()).rejects.toBeInstanceOf(BadRequestException);
+      expect(await counted()).toEqual([]);
+    });
+    const fetchRefused = () => controller.fetchWakeFrame('nope', 'user-1', 'phone-1', 'false');
+  });
+
   describe('lastPushFetchedAt (migration 054)', () => {
     const E = '11111111-2222-4333-8444-555555555555';
     const stamps = () =>
