@@ -16,6 +16,7 @@
   import MailStatePanel from '$lib/components/mail/MailStatePanel.svelte';
   import { currentMailClient, watchMailTab } from '$lib/mail/mailClient.svelte';
   import { mailErrorText } from '$lib/mail/mailErrorText';
+  import { showAndroidMailTab } from '$lib/mobile/androidMailWatch';
   import { m } from '$lib/paraglide/messages';
   import { serverMailMode } from '$lib/stores/appVersionCheck.svelte';
   import { currentUserId } from '$lib/stores/userState.svelte';
@@ -23,6 +24,13 @@
   import { Log } from '$lib/utils/Log';
 
   watchMailTab();
+
+  // Android: while this tab is shown and the app on screen, the native watcher posts no notice - the
+  // reader sees the mail land (the page's own rule). A no-op off Android (no bridge).
+  $effect(() => {
+    showAndroidMailTab(true);
+    return () => showAndroidMailTab(false);
+  });
 
   const userId = $derived(currentUserId());
   const on = $derived(serverMailMode() === 'on');

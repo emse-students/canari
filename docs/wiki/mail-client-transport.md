@@ -1284,7 +1284,16 @@ so turning it on again takes a new baseline: nothing that came while it was off 
 
 - **Web and desktop:** the watcher runs while the app is open. On the web, a Web Lock per account
   (`canari-mail-watch-<id>`) makes exactly one tab watch.
-- **Android: `MailWatchService`**, a foreground service, the K-9 model.
+- **Android: a backgrounded page never watches.** The owner of the watch is decided by ONE durable
+  fact, the sealed copy ([why, and the alternative refused](#android-the-sealed-copy-decides-who-watches-184-alpha6)):
+  - **"Remember" ticked, switch on:** the page arms the sealed copy (`arm`), then hands the watch to
+    the NATIVE watcher (`native`), which runs under `MailWatchService` while the app is open and
+    after it left the screen alike. The page runs no loop of its own.
+  - **"Remember" unticked:** nothing can be sealed, so the page watches **on screen only** (it claims
+    first, and stops when the app leaves the screen) and holds no service. Background alerts are not
+    possible then, and the switch's hint says so (`mail_notif_setting_hint_android_not_remembered`):
+    reconnect with "remember" ticked to get them.
+- **Android: `MailWatchService`**, a foreground service, the K-9 model, held for the NATIVE watcher.
   - Its type is **`specialUse`**: `dataSync` is capped at 6 h a day on Android 15, and
     `remoteMessaging` does not fit a client that only receives.
   - It holds a persistent, low-importance, silent notification (channel `canari_mail_watch`).
@@ -1292,24 +1301,41 @@ so turning it on again takes a new baseline: nothing that came while it was off 
     foreground-service notification can be swiped away and the service keeps running, measured on
     the Mi 9T (Android 16) on 1.8.4-alpha.5 (the service record stayed after the notice was
     dismissed). Below Android 14 a swipe is ignored and the notice is hidden from the channel's settings.
-  - It is `START_NOT_STICKY`, and it leaves on any of: switch off, watcher stopped, page destroyed
-    (`MainActivity.onDestroy`), task removed.
-  - **It never outlives the page.** The watcher, its TLS and the session token live in the page
-    (D3, D6), so a service with no page would keep the process alive for nothing.
-  - Lot 4 alone did not restart it at boot (no page, no watcher). Lot 4b does, with a native
-    watcher: see below.
-  - Android refuses a foreground start from the background (`off-screen`). The next return on
-    screen asks again; that event triggers the retry, never a timer.
+  - It is `START_STICKY` while a copy is armed, and it leaves when the copy is forgotten (switch off,
+    a sign-out, the password refused) or the native run ends by itself. A page coming or going ends
+    nothing.
+  - Lot 4 held it for the page's own watcher, and left with the page. That hold is gone (no `start`,
+    no `stop`, no PAGE mode): a page that watches only on screen needs no foreground service.
+  - Android refuses a foreground start from the background. **Nobody watching is repaired from
+    durable state, never from a page round trip**: at every `MainActivity.onResume` (the one moment a
+    foreground start is always allowed), `MailWatchService.onAppOnScreen` resumes the native watch when
+    nothing is held, a copy is sealed and the page does not hold the watch (`resumeOnScreen`). That
+    covers a hand-over that arrived off screen (`decideHandToNative`: `DEFERRED_OFF_SCREEN`) and a
+    relaunch whose page cannot arm yet (the device key locked). **A run that ended in a way the copy
+    cannot change SUSPENDS that copy** (`nativeEndSuspendsCopy`: the account inactive at the school,
+    a crash): a mark beside it (`suspended_<id>`, written only if no newer copy was sealed since the
+    run opened it) makes `resumeOnScreen` skip it, so a return on screen does not flash the
+    notification, sign in to Partage and leave again each time. The next arm clears the mark (a new
+    document, or the page's facts moving), and so does a forget. With the watch held, the same hook
+    redraws its notification only when the app's language changed since it was drawn (`Redraw`,
+    `redrawWanted`), so an in-app language change reaches it at the next return on screen.
   - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail`,
     bundled under one silent group summary. They are silent while a call holds the sound.
   - **The page reaches the native side through one web message listener**, `window.canariMail`
     (`WebViewCompat.addWebMessageListener`), not a JavaScript interface: Android delivers only
     messages from the app's origin (`http://tauri.localhost`; any in a debug build), and
     `mailBridgeMessageAccepted` drops one not from the top frame, so a mail's sandboxed frame cannot
-    drive it. Each message is one JSON op: `start`, `stop`, `notify`, `summary`.
-  - **A stop is always sent**, and the service ignores one with nothing held: no in-page guess
-    decides. A new document sends one stop at its start (a reloaded page cannot know what the page
-    before it held), and a `started` event received while the page is not running sends a stop.
+    drive it. Each message is one JSON op: `notify`, `summary`, `view`, and lot 4b's `page`, `native`,
+    `claim`, `arm`, `forget`, `release`.
+  - **No notice while the reader looks at the Mail tab**, as the page does: the Mail route says
+    whether it is shown (`view`, and a new document says `false` unless its Mail route already spoke),
+    and the native watcher posts nothing while it is shown AND the app is on screen
+    (`nativeNoticesPosted`); the cursor is written all the same. The flag belongs to ONE document,
+    so the native side resets it whenever that document may be gone without its teardown having run
+    (a WebView attached or detached): a stale `true` would otherwise silence
+    every notice of an app relaunched in front, its cursor advancing past them. A new document's `page`
+    does NOT reset it (`mailTabShownAfter`): a notice tap that cold-starts onto the Mail tab has its
+    route say `view true` first.
   - Pure decisions live in `mail/MailWatch.kt`, tested by `MailWatchTest.kt`.
 - **iOS: `BGAppRefreshTask` `fr.emse.canari.mailRefresh`**, best effort (`canari_ios.mm`).
   - In the foreground, the watcher runs as anywhere else.
@@ -1383,9 +1409,10 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
     never when stopped meanwhile, and waits on the newer of two erases.
 - **`MailNotificationsSetting.svelte.test.ts`:** the settings row reads the switch without writing
   state from a derived.
-- **Kotlin `MailWatchTest.kt`:** the service lifecycle, the link allowlist, the summary, the
-  bridge's ops and its top-frame rule, a stop answered in process with no watch held and no start
-  queued (`stopReachesService`), and the mail notice tags a Canari sign-out clears.
+- **Kotlin `MailWatchTest.kt`:** the service lifecycle, the hand-over's decision
+  (`decideHandToNative`) and the on-screen resume (`resumeOnScreen`), the redraw, the link
+  allowlist, the summary, the bridge's ops and its top-frame rule, and the mail notice tags a Canari
+  sign-out clears.
 - **Rust `mail_watch.rs`:** the flag file, the cursor file per account, its erasure and its
   refusals. **`mail_relay` tests:** the per-account cap holds two clients each with a watcher and a
   reconnect.
@@ -1447,27 +1474,74 @@ on. With no page there, a NATIVE watcher runs it.
 - a delta page that hands back the id it was read after ends the read (logged at error level), never
   a loop.
 
-**One watcher at a time, and the handover.** `decideMailWatch` (`mail/MailWatch.kt`) is the whole
-table, over three modes: `OFF`, `PAGE`, `NATIVE`.
+**One watcher at a time: the sealed copy decides who.** `decideMailWatch` (`mail/MailWatch.kt`) is
+the whole table, over two modes: `OFF` and `NATIVE` (lot 4's `PAGE` mode, the service held for the
+page's own watcher, is gone with the page's background watch).
 
-| Event | OFF | PAGE | NATIVE |
-| --- | --- | --- | --- |
-| the page's run starts (`start`) | foreground, PAGE | redraw | hand to the page |
-| the watch is not wanted (`stop`) | ignored | leave | leave (native stopped) |
-| the page goes (activity destroyed, task removed, a new document's `page`) | ignored | NATIVE if armed, else leave | ignored |
-| boot, an update, a restart of the killed process (`Resume`) | NATIVE if armed | ignored | ignored |
-| the native run ends by itself (that run's id: an earlier run's end is ignored) | ignored | ignored | leave |
-| the copy is forgotten (`forget`, done: copy erased, runs joined) | ignored | ignored | leave |
+| Event | OFF | NATIVE |
+| --- | --- | --- |
+| the page armed the copy and hands the watch over (`native`) | NATIVE if armed and on screen; off screen, resumed at the next `onResume` | `PageGone` below |
+| the page lets go (activity destroyed, task removed, a new document's `page`, a `native` while held) | ignored | ignored while a native run is alive; else NATIVE again if armed, else leave |
+| boot, an update, a restart of the killed process, a return on screen with nobody watching (`Resume`) | NATIVE if armed | ignored |
+| a return on screen with the watch held (`Redraw`) | ignored | notification redrawn in the app's language |
+| the native run ends by itself (that run's id: an earlier run's end is ignored) | ignored | leave |
+| the copy is forgotten (`forget`, done: copy erased, runs joined) | ignored | leave |
 
-**The page wins, and it claims first.** Before the page's own run starts, it sends `claim`; the
-bridge stops the native run and JOINS its thread, and only then answers `handed`
+#### Android: the sealed copy decides who watches (1.8.4-alpha.6)
+
+**The measurement.** On 1.8.4-alpha.6 (Mi 9T, Android 16), the page watched in lot 4's PAGE mode and
+the app went to the background. Two minutes later the page's watcher received the wait's small
+answer and entered the delta read (`cursor read`), and the delta's `SearchRequest` then hung until
+the app came back on screen, more than a minute later: the notice was posted only at `onResume`.
+The likely cause is Tauri 2 on Android delivering a raw IPC payload of 1 KiB or more through an
+extra `evaluateJavascript` hop (`ipc/channel.rs`) that a paused WebView defers; a small answer goes
+through, a large one waits. It is not proven a regression of a release: the PAGE-mode design
+assumed that "the page keeps running under the foreground service", and that assumption is false
+for any answer large enough. A TLS handshake on a fresh connection (the certificate chain) is large
+too, so even STOPPING a page watch in the background - whose wait-set release opens a spare
+connection - can hang until the app returns.
+
+**The decision: design A, the native watcher owns an armed watch at all times.** Two designs were
+weighed (the owner's directives: no timer, no fallback, one deterministic owner):
+
+- **A (chosen).** Whenever a sealed copy is armed, the NATIVE watcher is the watcher on Android,
+  page or no page; the page never runs a loop then. The owner is decided by ONE durable fact (the
+  copy, which only the page's READ facts write and erase). Nothing changes hands at a trip to the
+  background, so nothing in the page has to finish while the WebView is paused, and it costs ONE
+  native Partage sign-in per arm (at sign-in or app start), not one per app switch.
+- **B (refused).** A hand-over per background trip: on `canari:foreground=false` the page stops its
+  run, awaits its end, then `release` and `page`; on `true` it `claim`s and runs again. It needs the
+  page's stop to complete in the background, which the measurement above says it cannot promise (the
+  wait set's release opens a spare connection whose handshake waits for the app to return), so the
+  native start would wait with it - the defect again, in another place. And it costs one native
+  sign-in per background trip, dozens a day for a reader who switches apps often.
+
+**What A costs, and how each cost is paid.**
+- The persistent "Réception des mails" notification is shown while the app is open too, since the
+  native watcher runs then. It is silent and the reader can hide it (Android 14+).
+- The page's own rule "no notice for a mail seen landing on the Mail tab" moved to the native side:
+  the `view` op and `nativeNoticesPosted` (above).
+- With "remember" unticked nothing can be sealed, so nothing can watch off screen reliably. The page
+  watches on screen only, and the switch's hint says so truthfully rather than pretending.
+- iOS and the web are unchanged (`mailWatch.nativeOwner.svelte.test.ts` holds both).
+
+**The hand-over is ordered, never timed.** The page sends `native` only after `armNativeCopyIfCurrent`
+sent its `arm`, and after its own on-screen run (if one was going) has stopped. `arm`, `native`,
+`claim`, `release` and `forget` run on ONE native thread in arrival order, so the hand-over always
+finds the copy that arm sealed - or, when the arm failed (`armed` `failed`, logged at error while
+the facts still want it), finds none and starts nothing, said at error level. `native` is idempotent:
+a native run that is there stays.
+
+**The on-screen page watch claims first.** With nothing armed, before the page's own run starts it
+sends `claim`; the bridge stops any native run and JOINS its thread, and only then answers `handed`
 (`claimAndroidMailWatch`). So the two never write the cursor or notify at once: the overlap is
-removed, not reconciled afterwards. A new document (a reload) settles the watch the page before it
+removed, not reconciled afterwards (a page run implies the facts say "no copy", so the `forget` sent
+with it also ends the native watch). A new document (a reload) settles the watch the page before it
 held ONCE its facts are read (`pageFactsSettled`; a first version check that settled with no
 answer and no client counts as read, so an unreachable `/api/version` does not leave the old
 document's watch held, re-review P3-2): a run that starts CLAIMS it, and only when no run
-will come does it send `page`, so an armed watch goes native; a reload with the copy armed therefore
-costs no native sign-in to Partage (review of #4213, P3-5). An old activity's WebView going after a new one
+will come does it send `page`; an armed native watch runs on through a reload, so a reload costs no
+native sign-in to Partage (review of #4213, P3-5). An old activity's WebView going after a new one
 attached is NOT the page's going (`MailWatchBridge.detach` answers whether it was the page). When the
 page's watcher stops it sends `release`, so the native watcher may run again.
 
@@ -1510,10 +1584,9 @@ since the one opened. A forget naming an account stops only that account's run (
 gone); a forget naming none (the mail turned off, a sign-out that does not know the account) erases
 every copy; the Keystore key stays, it wraps the next copy.
 
-**NATIVE with no run is not a state the service stays in**: a gone page in NATIVE starts the native
-run again when none is alive (a page that claimed it and whose start was then refused off screen),
-or leaves when nothing is sealed; and a `start` is accepted off screen while the service already
-holds the foreground. A wait the server answers EMPTY in under 30 s did not block: it counts as a
+**NATIVE with no run is not a state the service stays in**: a gone page (or a `native` hand-over) in
+NATIVE starts the native run again when none is alive (a claim stopped it), or leaves when nothing is
+sealed; the forget that comes with a page's own run leaves it too. A wait the server answers EMPTY in under 30 s did not block: it counts as a
 failure on the ladder (a rate bound - a change is read whatever its duration), and a delta read stops
 at a page cursor it has already met.
 
@@ -1528,12 +1601,14 @@ and in a debug build only the dev server's (`127.0.0.1:1420`, `localhost:1420`, 
   does **not** listen to `LOCKED_BOOT_COMPLETED`, deliberately: the sealed copy is in
   credential-encrypted storage and cannot be read before that unlock. A `specialUse` foreground
   service may start from `BOOT_COMPLETED` (the Android 15 boot restriction names other types).
-- **The process killed**: whenever a copy is armed, in PAGE mode too, the service returns
+- **The process killed**: whenever a copy is armed, the service returns
   `START_STICKY`, and the system's restart (a null intent) is a `Resume`, which hands the armed watch
   to native (a restarted process has no page; review of #4213, P2). A
   `Resume` that finds nothing to do still enters the foreground first and then leaves: it came
   through `startForegroundService`, which the system punishes when no foreground follows.
-- **The page gone**: `MainActivity.onDestroy` and a removed task hand an armed watch to native.
+- **The page gone**: `MainActivity.onDestroy` and a removed task change nothing for a running native
+  watch; they restart one a claim stopped, when armed.
+- **The page armed the copy**: `native` starts the native watch with the app open.
 
 **What the native side never decides.** Whether the watch is wanted is the page's facts: the page
 arms the copy (`arm`) only while `nativeWatchWanted` (the iOS flag's rule plus "remember") is true,
@@ -1562,9 +1637,14 @@ rule, the copy reopened at each sign-in, a page that does not advance, the wait 
 stop); `NativeMailWatchTest.kt` (the requests, the measured answers, the fault table equal to the
 contract with both origins, the one address normalisation, the cursor file byte for byte, the delta,
 the baseline, the notice, the ladder, the copy's file name and associated data); `MailWatchTest.kt`
-(the three-mode table with `Forgotten` and an earlier run's end, the nine bridge ops, the origin
-allowlist); Rust `mail_watch.rs` (the one erasure, alone or with the cursor, never another
-account's); `androidMailWatch.test.ts` (a claim resolves only on `handed`, `forget` and `release`);
+(the two-mode table with no PAGE mode, `Forgotten` and an earlier run's end, the nine bridge ops,
+no notice on the Mail tab, the origin allowlist); Rust `mail_watch.rs` (the one erasure, alone or
+with the cursor, never another account's); `androidMailWatch.test.ts` (a claim resolves only on
+`handed`, `forget`, `release`, `native` and `view`); `mailWatch.nativeOwner.svelte.test.ts` (armed:
+arm THEN `native`, no page loop, nothing at HOME and back; not armed: claim then watch on screen,
+stopped before `release` off screen, one watcher at a time, nothing handed to native; iOS and the
+web unchanged); `MailNotificationsSetting.svelte.test.ts` (the hint says background alerts need
+"remember");
 `mailWatchCursorForget.test.ts` (every erase path sends `forget`); `mailWatch.svelte.test.ts`
 (`nativeWatchWanted`, no stale arm); `mailSession.test.ts` (the password handed over only from a
 ready, remembered mailbox with the device key held, under the canonical address);
