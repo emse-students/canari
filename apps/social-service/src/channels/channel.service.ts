@@ -15,11 +15,14 @@ import {
   CHANNEL_ACCESS_DENIED,
   CHANNEL_MESSAGE_NOT_FOUND,
   CHANNEL_NOT_FOUND,
-  COMMUNITY_PERMISSION_MISSING,
+  COMMUNITY_MEMBER_NOT_FOUND,
   NOT_A_COMMUNITY_MEMBER,
   ROLE_NOT_FOUND,
+  TARGET_NOT_A_COMMUNITY_MEMBER,
+  WORKSPACE_INVITE_INVALID,
   WORKSPACE_NOT_FOUND,
   communityRefusal,
+  permissionMissingRefusal,
 } from './community-refusals';
 import { isUniqueViolation } from '../common/pg-errors';
 import { isUnsafeObjectKey } from '../common/object-keys';
@@ -1477,7 +1480,10 @@ export class ChannelService implements OnApplicationBootstrap {
           `reason=${reason} by=${premise.deletedBy.slice(0, 8)} - the right is no longer held`
       );
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_WORKSPACE permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+          'Missing MANAGE_WORKSPACE permission'
+        )
       );
     }
     const found = (await m.getRepository(ChannelMember).find({ where: { workspaceId } })).filter(
@@ -1946,7 +1952,10 @@ export class ChannelService implements OnApplicationBootstrap {
       throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
     if (!(await this.actorCanInvite(workspaceId, actorUserId))) {
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing INVITE_USERS permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.INVITE_MEMBERS,
+          'Missing INVITE_USERS permission'
+        )
       );
     }
 
@@ -1960,7 +1969,10 @@ export class ChannelService implements OnApplicationBootstrap {
           `[INVITE] REFUSED under the removal lock - the actor may no longer invite workspace=${workspaceId} by=${actorUserId.slice(0, 8)}`
         );
         throw new ForbiddenException(
-          communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing INVITE_USERS permission')
+          permissionMissingRefusal(
+            CHANNEL_PERMISSIONS.INVITE_MEMBERS,
+            'Missing INVITE_USERS permission'
+          )
         );
       }
       // Redundant defence: the actor's own row was just found under the lock, so the community has
@@ -2078,7 +2090,9 @@ export class ChannelService implements OnApplicationBootstrap {
     const admissionVoucher = narrowAdmissionVoucher(rawVoucher);
     const invite = await this.inviteRepo.findOne({ where: { token } });
     if (!invite || !this.inviteIsValid(invite)) {
-      throw new NotFoundException('Invalid or expired invitation.');
+      throw new NotFoundException(
+        communityRefusal(WORKSPACE_INVITE_INVALID, 'Invalid or expired invitation.')
+      );
     }
     // Links outlive the community they point at: an invite to a deleted community must not
     // resurrect it for the joiner.
@@ -2159,7 +2173,9 @@ export class ChannelService implements OnApplicationBootstrap {
       this.logger.warn(
         `[INVITE] refused - claim matched no row (exhausted, revoked or expired meanwhile) workspace=${ws.id} user=${userId.slice(0, 8)}`
       );
-      throw new NotFoundException('Invalid or expired invitation.');
+      throw new NotFoundException(
+        communityRefusal(WORKSPACE_INVITE_INVALID, 'Invalid or expired invitation.')
+      );
     }
 
     // Notify connected clients (the joining user's devices + existing members) to refresh.
@@ -3010,7 +3026,12 @@ export class ChannelService implements OnApplicationBootstrap {
       // Not a member, so there is no arrival to measure from and nothing they may be handed. Said
       // as a refusal rather than as an empty result: the caller must fail closed, and an empty
       // object is what a community with no matching messages also looks like.
-      throw new ForbiddenException('That user is not a member of this community');
+      throw new ForbiddenException(
+        communityRefusal(
+          TARGET_NOT_A_COMMUNITY_MEMBER,
+          'That user is not a member of this community'
+        )
+      );
     }
     if (sessionIds.length === 0) return {};
 
@@ -3108,7 +3129,10 @@ export class ChannelService implements OnApplicationBootstrap {
         `[CHANNEL_GRAINE] refused admin join channel=${channelId} user=${actorUserId.slice(0, 8)} - no MANAGE_WORKSPACE`
       );
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_WORKSPACE permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+          'Missing MANAGE_WORKSPACE permission'
+        )
       );
     }
 
@@ -3141,7 +3165,10 @@ export class ChannelService implements OnApplicationBootstrap {
     }
     if (granted.outcome !== 'granted') {
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_WORKSPACE permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+          'Missing MANAGE_WORKSPACE permission'
+        )
       );
     }
     channel.allowedUsers = granted.channel.allowedUsers;
@@ -3408,7 +3435,10 @@ export class ChannelService implements OnApplicationBootstrap {
       );
     if (!(await this.memberCanManageChannels(actorMember)))
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_CHANNEL permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_CHANNEL,
+          'Missing MANAGE_CHANNEL permission'
+        )
       );
 
     const viewerCanManage = await this.memberHasWorkspaceManage(actorMember);
@@ -3507,7 +3537,10 @@ export class ChannelService implements OnApplicationBootstrap {
 
     if (!(await this.memberCanManageChannels(actorMember)))
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_CHANNEL permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_CHANNEL,
+          'Missing MANAGE_CHANNEL permission'
+        )
       );
 
     const channelName = validateChannelName(input.name);
@@ -3649,7 +3682,10 @@ export class ChannelService implements OnApplicationBootstrap {
     }
     if (!hasPerm)
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_WORKSPACE permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+          'Missing MANAGE_WORKSPACE permission'
+        )
       );
 
     await this.updateWorkspaceColumns(workspaceId, { imageMediaId: mediaId }, 'image');
@@ -3696,7 +3732,10 @@ export class ChannelService implements OnApplicationBootstrap {
       ))
     ) {
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_WORKSPACE permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+          'Missing MANAGE_WORKSPACE permission'
+        )
       );
     }
 
@@ -3801,7 +3840,10 @@ export class ChannelService implements OnApplicationBootstrap {
     }
     if (!hasPerm)
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_WORKSPACE permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+          'Missing MANAGE_WORKSPACE permission'
+        )
       );
 
     // Checked after the permission checks on purpose: a non-admin must not be able to probe
@@ -3852,7 +3894,10 @@ export class ChannelService implements OnApplicationBootstrap {
 
     if (!(await this.memberCanManageChannels(actorMember)))
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_CHANNEL permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_CHANNEL,
+          'Missing MANAGE_CHANNEL permission'
+        )
       );
 
     const trimmedName = validateChannelName(newName);
@@ -3970,7 +4015,10 @@ export class ChannelService implements OnApplicationBootstrap {
 
     if (!(await this.memberCanManageChannels(actorMember)))
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_CHANNEL permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_CHANNEL,
+          'Missing MANAGE_CHANNEL permission'
+        )
       );
 
     // A STALE BASE IS REFUSED BEFORE ANYTHING IS COMPUTED FROM IT - no group minted, no eviction
@@ -4352,7 +4400,10 @@ export class ChannelService implements OnApplicationBootstrap {
 
     if (!(await this.memberCanManageChannels(actorMember)))
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_CHANNEL permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_CHANNEL,
+          'Missing MANAGE_CHANNEL permission'
+        )
       );
 
     // Snapshot the audience BEFORE anything goes. `channelAudience` reads the salon's own roster off
@@ -4568,7 +4619,10 @@ export class ChannelService implements OnApplicationBootstrap {
     );
     if (!hasPerm)
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing INVITE_USERS permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.INVITE_MEMBERS,
+          'Missing INVITE_USERS permission'
+        )
       );
 
     // Decided before anything is asked of another service: the role is in the request already.
@@ -4654,7 +4708,10 @@ export class ChannelService implements OnApplicationBootstrap {
               `workspace=${channel.workspaceId} by=${input.actorUserId.slice(0, 8)} member=${inviterNow !== null}`
           );
           throw new ForbiddenException(
-            communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing INVITE_USERS permission')
+            permissionMissingRefusal(
+              CHANNEL_PERMISSIONS.INVITE_MEMBERS,
+              'Missing INVITE_USERS permission'
+            )
           );
         }
         await m.getRepository(ChannelMember).save(row);
@@ -4745,7 +4802,8 @@ export class ChannelService implements OnApplicationBootstrap {
     const member = await this.memberRepo.findOne({
       where: { workspaceId: channel.workspaceId, userId: input.userId },
     });
-    if (!member) throw new NotFoundException('Member not found');
+    if (!member)
+      throw new NotFoundException(communityRefusal(COMMUNITY_MEMBER_NOT_FOUND, 'Member not found'));
 
     if (!channel.isPrivate) {
       this.logger.debug(
@@ -4984,8 +5042,8 @@ export class ChannelService implements OnApplicationBootstrap {
       actorPermissions.includes(CHANNEL_PERMISSIONS.KICK_MEMBERS);
     if (!hasPerm)
       throw new ForbiddenException(
-        communityRefusal(
-          COMMUNITY_PERMISSION_MISSING,
+        permissionMissingRefusal(
+          [CHANNEL_PERMISSIONS.MANAGE_CHANNEL, CHANNEL_PERMISSIONS.KICK_MEMBERS],
           'Missing MANAGE_CHANNEL or KICK_MEMBERS permission'
         )
       );
@@ -5010,7 +5068,9 @@ export class ChannelService implements OnApplicationBootstrap {
       const targetMember = memberOf.get(targetUserId.trim().toLowerCase());
       if (!targetMember) {
         if (absentTarget === 'refuse') {
-          throw new NotFoundException('Target member not found in workspace');
+          throw new NotFoundException(
+            communityRefusal(COMMUNITY_MEMBER_NOT_FOUND, 'Target member not found in workspace')
+          );
         }
         this.logger.debug(
           `[WORKSPACE] removal of a non-member, nothing to compare workspace=${workspaceId} target=${targetUserId.slice(0, 8)}`
@@ -5129,7 +5189,10 @@ export class ChannelService implements OnApplicationBootstrap {
     const targetMember = await this.memberRepo.findOne({
       where: { workspaceId, userId: targetUserId },
     });
-    if (!targetMember) throw new NotFoundException('Target member not found');
+    if (!targetMember)
+      throw new NotFoundException(
+        communityRefusal(COMMUNITY_MEMBER_NOT_FOUND, 'Target member not found')
+      );
 
     const role = await this.roleRepo.findOne({
       where: {
@@ -6443,7 +6506,7 @@ export class ChannelService implements OnApplicationBootstrap {
       // NAMED, so the client can drop the mark it owes on this answer and only this one: a client
       // keeps a mark durably until the server takes it, and a salon deleted while one was owed was
       // asked again at every load, for ever (`salonReadMarkQueue.ts`).
-      throw new NotFoundException({ code: 'CHANNEL_NOT_FOUND', message: 'Channel not found' });
+      throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
     }
     const member = await this.memberRepo.findOne({
       where: { workspaceId: channel.workspaceId, userId },
@@ -7139,8 +7202,8 @@ export class ChannelService implements OnApplicationBootstrap {
     const moderation = msg.authorId !== userId;
     if (moderation && !(await this.memberCanModerateMessages(member))) {
       throw new ForbiddenException(
-        communityRefusal(
-          COMMUNITY_PERMISSION_MISSING,
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_MESSAGES,
           'Missing channel.moderate permission to delete this message'
         )
       );
@@ -7433,7 +7496,10 @@ export class ChannelService implements OnApplicationBootstrap {
     }
     if (!hasPerm)
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_ROLES permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_ROLES,
+          'Missing MANAGE_ROLES permission'
+        )
       );
 
     return {
@@ -7472,7 +7538,10 @@ export class ChannelService implements OnApplicationBootstrap {
     const permissions = await this.permissionsOfMember(actorMember, m);
     if (!roleGrantsRoleManagement(permissions)) {
       throw new ForbiddenException(
-        communityRefusal(COMMUNITY_PERMISSION_MISSING, 'Missing MANAGE_ROLES permission')
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_ROLES,
+          'Missing MANAGE_ROLES permission'
+        )
       );
     }
     return permissions;

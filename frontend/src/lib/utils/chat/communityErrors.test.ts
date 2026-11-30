@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { m } from '$lib/paraglide/messages';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { WORDED_COMMUNITY_REFUSAL_CODES, describeCommunityRefusal } from './communityErrors';
+import { CHANNEL_NOT_FOUND } from '$lib/services/ChannelService';
+import {
+  WORDED_COMMUNITY_REFUSAL_CODES,
+  describeCommunityRefusal,
+  permissionsOfRefusalBody,
+} from './communityErrors';
 
 describe('describeCommunityRefusal', () => {
   it('names a departure that could not be completed, as a retry', () => {
@@ -86,5 +91,34 @@ describe('the shared community and salon refusals social-service codes', () => {
     const sentences = serverCodes().map((code) => describeCommunityRefusal(code));
     expect(sentences.every((s) => typeof s === 'string' && s.length > 0)).toBe(true);
     expect(new Set(sentences).size).toBe(sentences.length);
+  });
+
+  it('ties the client own CHANNEL_NOT_FOUND constant to the server registry', () => {
+    expect(serverCodes()).toContain(CHANNEL_NOT_FOUND);
+  });
+
+  it('names the missing permission when the body carries it, and stays generic otherwise', () => {
+    const named = describeCommunityRefusal('COMMUNITY_PERMISSION_MISSING', ['channel.manage']);
+    expect(named).toBe(
+      m.chat_community_permission_missing_named_error({
+        permission: m.chat_permission_manage_channel_label(),
+      })
+    );
+    expect(describeCommunityRefusal('COMMUNITY_PERMISSION_MISSING', ['unknown.key'])).toBe(
+      m.chat_community_permission_missing_error()
+    );
+    expect(describeCommunityRefusal('COMMUNITY_PERMISSION_MISSING')).toBe(
+      m.chat_community_permission_missing_error()
+    );
+  });
+
+  it('reads the permissions off a raw refusal body, and nothing off prose', () => {
+    expect(
+      permissionsOfRefusalBody(
+        '{"code":"COMMUNITY_PERMISSION_MISSING","permissions":["role.manage"],"message":"x"}'
+      )
+    ).toEqual(['role.manage']);
+    expect(permissionsOfRefusalBody('Missing MANAGE_ROLES permission')).toEqual([]);
+    expect(permissionsOfRefusalBody('{"code":"X"}')).toEqual([]);
   });
 });

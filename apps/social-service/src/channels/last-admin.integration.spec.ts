@@ -26,10 +26,11 @@
 import * as crypto from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { ForbiddenException, HttpException, Logger } from '@nestjs/common';
+import { HttpException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { ChannelService } from './channel.service';
+import { COMMUNITY_PERMISSION_MISSING } from './community-refusals';
 import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
@@ -461,7 +462,7 @@ maybe('the last admin against PostgreSQL', () => {
     });
     const outcome = await settle(service.updateWorkspaceMemberRole(ws, 'm1', 'Membre', 'a1'));
     expect(ran()).toBe(true);
-    expect(outcome).toBeInstanceOf(ForbiddenException);
+    expect(outcome).toBe(COMMUNITY_PERMISSION_MISSING);
     expect(await governorsOf(ws)).toEqual(['m1']);
 
     takeLogged(
@@ -788,7 +789,7 @@ maybe('the last admin against PostgreSQL', () => {
       service.setRoleBasePermission(roles.base, 'a1', 'member.invite', true)
     );
     expect(ran()).toBe(true);
-    expect(outcome).toBeInstanceOf(ForbiddenException);
+    expect(outcome).toBe(COMMUNITY_PERMISSION_MISSING);
     const [role] = await q(`SELECT permissions FROM channel_roles WHERE id = $1`, [roles.base]);
     expect(String((role as { permissions: string }).permissions)).not.toContain('member.invite');
   });
@@ -807,7 +808,7 @@ maybe('the last admin against PostgreSQL', () => {
       } as Parameters<ChannelService['createRole']>[0])
     );
     expect(ran()).toBe(true);
-    expect(outcome).toBeInstanceOf(ForbiddenException);
+    expect(outcome).toBe(COMMUNITY_PERMISSION_MISSING);
     expect(
       await q(`SELECT 1 FROM channel_roles WHERE "workspaceId" = $1 AND name = 'Accueil'`, [ws])
     ).toHaveLength(0);
@@ -831,7 +832,7 @@ maybe('the last admin against PostgreSQL', () => {
     const ran = afterActorRead(ws, erased, () => close(ws, erased));
     const minted = await settle(service.createWorkspaceInvite(ws, erased));
     expect(ran()).toBe(true);
-    expect(minted).toBeInstanceOf(ForbiddenException);
+    expect(minted).toBe(COMMUNITY_PERMISSION_MISSING);
     expect(await q(`SELECT 1 FROM workspace_invites WHERE "workspaceId" = $1`, [ws])).toHaveLength(
       0
     );

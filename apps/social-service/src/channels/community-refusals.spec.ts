@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   COMMUNITY_REFUSAL_CODES,
   communityRefusal,
+  permissionMissingRefusal,
   COMMUNITY_PERMISSION_MISSING,
 } from './community-refusals';
 
@@ -20,10 +21,38 @@ describe('community refusals', () => {
     });
   });
 
-  it('leaves no bare English sentence at the channel service throw sites it covers', () => {
-    const source = readFileSync(join(__dirname, 'channel.service.ts'), 'utf8');
+  const COVERED = ['channel.service.ts', 'community-nicknames.service.ts'];
+
+  it('leaves no bare English sentence at the throw sites it covers', () => {
     const bare =
-      /new (?:Forbidden|NotFound)Exception\(\s*'(?:Workspace not found|Channel not found|Message not found|Role not found|Not a member of this (?:workspace|community)|Not allowed to (?:access|read) this channel|No access to this channel|Missing [^']*permission[^']*)'\s*\)/;
-    expect(bare.test(source)).toBe(false);
+      /new (?:Forbidden|NotFound)Exception\(\s*'(?:Workspace not found|Channel not found|Message not found|Role not found|Member not found|Target member not found[^']*|Invalid or expired invitation\.|That user is not a member[^']*|Not a member of this (?:workspace|community)|Not allowed to (?:access|read) this channel|No access to this channel|Missing [^']*permission[^']*)'\s*\)/;
+    for (const file of COVERED) {
+      expect(`${file}: ${bare.test(readFileSync(join(__dirname, file), 'utf8'))}`).toBe(
+        `${file}: false`
+      );
+    }
+  });
+
+  it('never throws one of these codes as a quoted literal: the constant is the name', () => {
+    const literal = /new (?:Forbidden|NotFound)Exception\(\s*\{\s*code:\s*'([A-Z_]+)'/g;
+    for (const file of COVERED) {
+      const source = readFileSync(join(__dirname, file), 'utf8');
+      const quoted = [...source.matchAll(literal)].map((hit) => hit[1]);
+      expect(
+        quoted.filter((code) => (COMMUNITY_REFUSAL_CODES as readonly string[]).includes(code))
+      ).toEqual([]);
+    }
+  });
+
+  it('carries which permission is missing, as the real keys', () => {
+    expect(permissionMissingRefusal('channel.manage', 'Missing X permission')).toEqual({
+      code: 'COMMUNITY_PERMISSION_MISSING',
+      message: 'Missing X permission',
+      permissions: ['channel.manage'],
+    });
+    expect(permissionMissingRefusal(['channel.manage', 'member.kick'], 'm').permissions).toEqual([
+      'channel.manage',
+      'member.kick',
+    ]);
   });
 });

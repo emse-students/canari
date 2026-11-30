@@ -62,7 +62,7 @@ const COMMUNITY_REFUSALS: Record<string, () => string> = {
   /** A role change computed from a member another edit changed or removed since: nothing saved. */
   MEMBER_CHANGED_MEANWHILE: () => m.chat_community_member_changed_error(),
   /**
-   * THE FIVE ANSWERS EVERY COMMUNITY AND SALON ROUTE SHARES (`community-refusals.ts`): they were bare
+   * THE ANSWERS EVERY COMMUNITY AND SALON ROUTE SHARES (`community-refusals.ts`): they were bare
    * English sentences, so a 403 could only be worded by status and a 404 not at all.
    */
   WORKSPACE_NOT_FOUND: () => m.chat_community_workspace_not_found_error(),
@@ -71,8 +71,37 @@ const COMMUNITY_REFUSALS: Record<string, () => string> = {
   ROLE_NOT_FOUND: () => m.chat_community_role_not_found_error(),
   NOT_A_COMMUNITY_MEMBER: () => m.chat_community_not_a_member_error(),
   CHANNEL_ACCESS_DENIED: () => m.chat_community_channel_access_denied_error(),
+  TARGET_NOT_A_COMMUNITY_MEMBER: () => m.chat_community_target_not_a_member_error(),
+  COMMUNITY_MEMBER_NOT_FOUND: () => m.chat_community_member_not_found_error(),
+  WORKSPACE_INVITE_INVALID: () => m.chat_community_invite_invalid_error(),
   COMMUNITY_PERMISSION_MISSING: () => m.chat_community_permission_missing_error(),
 };
+
+/** The sentence naming a permission, keyed by the real permission key social-service names. */
+const PERMISSION_LABELS: Record<string, () => string> = {
+  'channel.manage': () => m.chat_permission_manage_channel_label(),
+  'channel.moderate': () => m.chat_permission_moderate_label(),
+  'member.invite': () => m.chat_permission_invite_label(),
+  'member.kick': () => m.chat_permission_kick_label(),
+  'role.manage': () => m.chat_permission_manage_roles_label(),
+  'workspace.manage': () => m.chat_permission_manage_workspace_label(),
+};
+
+/**
+ * The permission keys a `COMMUNITY_PERMISSION_MISSING` body names (`permissions`), read from the raw
+ * response body a `ChannelApiError` carries as its message. A body that is not JSON, or names none,
+ * answers an empty list - the sentence then stays generic.
+ */
+export function permissionsOfRefusalBody(raw: string): string[] {
+  try {
+    const body = JSON.parse(raw) as { permissions?: unknown };
+    return Array.isArray(body.permissions)
+      ? body.permissions.filter((p): p is string => typeof p === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 /** Every code this table words, read by the drift test against social-service's `community-refusals.ts`. */
 export const WORDED_COMMUNITY_REFUSAL_CODES: readonly string[] = Object.keys(COMMUNITY_REFUSALS);
@@ -81,8 +110,17 @@ export const WORDED_COMMUNITY_REFUSAL_CODES: readonly string[] = Object.keys(COM
  * The localized sentence for a coded refusal, or null when the code is unknown - in which case the
  * caller keeps whatever generic handling it already had, rather than inventing a wrong reason.
  */
-export function describeCommunityRefusal(code: string | null | undefined): string | null {
+export function describeCommunityRefusal(
+  code: string | null | undefined,
+  permissions: readonly string[] = []
+): string | null {
   if (!code) return null;
+  if (code === 'COMMUNITY_PERMISSION_MISSING') {
+    const labels = permissions.map((p) => PERMISSION_LABELS[p]?.()).filter((l): l is string => !!l);
+    if (labels.length > 0) {
+      return m.chat_community_permission_missing_named_error({ permission: labels.join(' / ') });
+    }
+  }
   const describe = COMMUNITY_REFUSALS[code];
   return describe ? describe() : null;
 }
