@@ -170,9 +170,31 @@ script runs compose under `env -i`):
    same minute, would not; the cause was not read, since that means opening `.env`) - so a
    pre-release would have refused here until the test stack was recreated on its current version by
    hand, done on 2026-11-20 ([the order](#the-order-the-hand-step-then-the-merge)); a stack that
-   drifts again is refused the same way, and the refusal names the exact hand command. **Up to
+   drifts again is refused the same way, and the refusal names the exact hand command.
+   **One difference is carried, not refused: an ENVIRONMENT staged in the `.env` with DECLARED names
+   only** (owner, 2026-11-30). The case: a secret written into production's `.env` on 2026-11-28 for
+   the worker, which the 1.8.3 deploy recreated; the server, which never needed it, kept running the
+   older environment, so every later dry run of the server says `Recreate` - and the first stable
+   would have stopped at its cache step. When compose would recreate a container, the runner reads the
+   NAMES that differ between what it runs and what compose renders from the files now (`docker
+   inspect` and `docker image inspect` `.Config.Env`, `docker compose config --format json`, compared
+   inside `jq`; values never printed, never in an argument), then PROVES nothing else differs: compose's
+   own dry run, handed a private override that gives the container exactly the environment it runs
+   (`env_file: !reset []`, `environment: !override`, every `$` doubled; a `mktemp` file deleted at
+   once), must say `Running` - so the compose file, any field interpolated from the `.env` (a port)
+   and the image are unchanged (verified on a toy stack: an added variable passes, a changed `command`
+   or an interpolated label does not). If every differing name is declared in
+   `infrastructure/authentik/.env.example` - **THE ONE LIST** of MiConnect stack variables, which
+   `authentik-release.test.sh` holds to contain every `${NAME}` compose.yml interpolates, every name a
+   blueprint reads and the cache timeouts - the run logs the names and carries them in its recreate;
+   an undeclared name is refused (named, with where to declare it), and anything beyond the
+   environment is refused as before. A variable set in the host compose file's own `environment:`
+   block is judged by the same names. **Up to
    here everything is read-only, and that is `deploy-stack.sh preflight`**, which both release jobs run
-   first and the daily `drift` job runs every morning. Then **the root disk's ceiling**: the shared
+   first and the daily `drift` job runs every morning. **The preflight asks the dry run EVERY time,
+   whatever the release would decide** (2026-11-30; before, a no-op or a record stopped it there): the
+   stable's cache step recreates server and worker even when the version does not move, so a staged
+   change it would refuse shows in the morning's `MiConnect production preflight`, before a release. Then **the root disk's ceiling**: the shared
    host's root filesystem must stay at or under 85 % (the `hosts` report's `DISK_FAIL_PERCENT`,
    [host-updates](host-updates.md#the-root-disk)) with the new image - estimated by the size of the image
    it replaces, an authentik release of the same line, so shared layers make the real download smaller
@@ -1746,11 +1768,10 @@ collection of name and first name, as one required tick, for new AND existing ac
     writes them), and the daily `drift` job warns until a stable carrying this step is released, then
     fails red if they disappear. Postgres reads the same `.env` and ignores them; nothing here
     restarts it (a hand `docker compose up -d` of the whole stack would, once). **NOTHING STAGED BY
-    HAND RIDES ALONG:** before it writes, `set-caches` asks compose's dry run, with the files as they
-    are, whether server and worker would be recreated - the version deploy's own check - and refuses,
-    with the same hand step, if anything already differs from what runs (a `.env` that holds the
-    cache lines while the containers run without them included: the step cannot tell it from any
-    other staged change).
+    HAND RIDES ALONG:** before it writes, `set-caches` asks the version deploy's own question
+    (`refuse_unseen_changes`, step 2 of the deploy above): a difference of the environment alone, in
+    declared names (the cache lines among them), is carried by its recreate and named in the log; any
+    other difference is refused with the same hand step.
   - **The test MiConnect (`miconnect-test`, the pre-release's stack) keeps authentik's 300 s caches.**
     Only `serve-prod` runs `set-caches`; the test stack's host compose file and `.env` are not changed
     by any release. So a reading on dev may still meet a stale plan within 300 s of an acceptance or a

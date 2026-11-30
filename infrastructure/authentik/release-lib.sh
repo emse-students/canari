@@ -427,3 +427,42 @@ ak_blueprint_drift_verdict() {
   count="$(grep -E '^\[miconnect-blueprints\] [0-9]+ change\(s\)$' | tail -n 1 | grep -oE '[0-9]+' || true)"
   if [ -z "$count" ]; then echo unknown; elif [ "$count" = 0 ]; then echo clean; else echo "drift:$count"; fi
 }
+
+# ak_declared_names <env-template>  - the names the repository DECLARES as MiConnect stack variables,
+# one per line: every `NAME=` line of the template, commented or not (infrastructure/authentik/
+# .env.example, the ONE list; authentik-release.test.sh holds that every `${NAME}` compose.yml
+# interpolates and every `!Env NAME` a blueprint reads is in it). A `.env` change that only touches
+# these is one the release may carry; any other name is refused.
+ak_declared_names() {
+  sed -n 's/^#\{0,1\} \{0,1\}\([A-Z][A-Z0-9_]*\)=.*/\1/p' "$1" | LC_ALL=C sort -u
+}
+
+# THE ENVIRONMENT A CONTAINER RUNS AGAINST THE ONE ITS FILES WOULD GIVE IT. Both programs read THREE
+# JSON documents on stdin - the container's `.Config.Env`, its image's `.Config.Env`, and
+# `docker compose config --format json` - and take the service with `--arg s`. The container's own
+# variables are its environment minus the entries its image sets (`PATH`, ...); `config` writes each
+# `$` of a value as `$$` (so its output reads back), undone here. VALUES ARE READ HERE
+# AND NEVER PRINTED by the first; the second writes them to a private file compose reads, only.
+# shellcheck disable=SC2016 # jq's own $variables, never the shell's
+ak_env_jq_common='
+  .[0] as $c | (.[1] // []) as $img | ((.[2].services[$s].environment // {}) | with_entries(select(.value != null) | .value |= gsub("[$][$]"; "$"))) as $r
+  | ([$c[] | select(. as $e | ($img | index([$e])) | not) | index("=") as $n | {key: .[:$n], value: .[$n + 1:]}] | from_entries) as $run
+'
+
+# ak_env_diff_names  - (stdin: the three documents; --arg s) the NAMES whose value differs between what
+# the container runs and what its files give it, present on one side only included; one per line (no
+# carriage return, which a Windows jq writes and which no name holds).
+ak_env_diff_names() {
+  jq -r -s --arg s "$1" "$ak_env_jq_common"'
+    | [$run, $r] | map(keys) | add | unique | map(select($run[.] != $r[.])) | .[]' | tr -d '\r'
+}
+
+# ak_env_override  - (stdin: the three documents; --arg s) a compose override that gives the service
+# EXACTLY the environment it runs (its env_file dropped, its environment replaced): with it, compose's
+# own dry run says `Running` unless something OTHER than the environment differs - the compose file,
+# an interpolated field, the image. `$` is doubled, so compose reads every value literally.
+ak_env_override() {
+  jq -r -s --arg s "$1" "$ak_env_jq_common"'
+    | "services:\n  \($s):\n    env_file: !reset []\n    environment: !override"
+      + (if ($run | length) == 0 then " {}" else "\n" + ([$run | to_entries[] | "      \(.key): \(.value | gsub("[$]"; "$$") | @json)"] | join("\n")) end)'
+}
