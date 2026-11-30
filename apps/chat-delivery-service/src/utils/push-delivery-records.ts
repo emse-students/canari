@@ -37,14 +37,50 @@ export type PushDeliveryKind =
   /** A ring's end - a state signal, kept apart so it never inflates the rings. */
   | 'ring_end'
   /** `welcome_request_pending`, the admission nudge to the other members' Android devices. */
-  | 'welcome_request';
+  | 'welcome_request'
+  /**
+   * NOT A SEND PATH: a native handler fetching what a content-free WAKE pointed at
+   * (`GET /mls/push/wake`), counted by its answer ({@link WakeFetchOutcome}). Kept in this table so a
+   * day's wakes sent and wakes fetched are read side by side, across deploys - the measure the
+   * production switch is judged on (docs/wiki/protocols/content-free-push.md, reading 4).
+   */
+  | 'wake_fetch';
 
 /**
  * What became of one attempt at the provider: the column `outcome`. `attempted = accepted + failed`
  * on every (day, kind, platform); `pruned` is counted ON TOP of its `failed`, for the token the
  * failure proved gone (its row deleted, or an iOS VoIP token cleared).
  */
-export type PushDeliveryOutcome = 'attempted' | 'accepted' | 'failed' | 'pruned';
+export type PushDeliveryOutcome =
+  | 'attempted'
+  | 'accepted'
+  | 'failed'
+  | 'pruned'
+  /**
+   * The accepted push was a content-free WAKE: counted ON TOP of its `accepted`, under the code
+   * {@link WakeCode} - so `woken` against kind `wake_fetch` is the share of wakes a device acted on.
+   */
+  | 'woken'
+  | WakeFetchOutcome;
+
+/**
+ * What `GET /mls/push/wake` answered (kind `wake_fetch` only): `served` the content, `served_again`
+ * an envelope served before (a lost response asked again - not a new wake acted on), `gone` the
+ * row was drained, acknowledged or evicted since the push - an answer, not a failure.
+ */
+export type WakeFetchOutcome = 'served' | 'served_again' | 'gone';
+
+/**
+ * The `code` of a `woken` send and of a `wake_fetch`: which wake it was. An MLS frame says whether
+ * it draws (`message/visible`) or not (`message/silent`) - the sender's bit, on the wake itself; an
+ * envelope (`envelope`) is not split, its kind is in the envelope the server keeps.
+ */
+export type WakeCode = 'message/visible' | 'message/silent' | 'envelope';
+
+/** The {@link WakeCode} of an MLS frame's wake, from the `silent` bit it carried. */
+export function messageWakeCode(silent: boolean): WakeCode {
+  return silent ? 'message/silent' : 'message/visible';
+}
 
 /** The `code` column's width: an FCM code is `messaging/<name>`, under 64 characters. */
 const CODE_MAX = 96;
@@ -105,6 +141,19 @@ export class PushDeliveryTally {
   /** The refusal proved the token gone, and it was removed. */
   pruned(pt: PushDestination): void {
     this.bump(pt.platform, 'pruned', '');
+  }
+
+  /** The push the provider accepted was a content-free wake ({@link WakeCode}); call after `accepted`. */
+  woken(pt: PushDestination, code: WakeCode): void {
+    this.bump(pt.platform, 'woken', code);
+  }
+
+  /**
+   * A device fetched what a wake pointed at, and this is what it was answered (a `wake_fetch` tally).
+   * `platform` is its registration's, `unknown` when it has none any more.
+   */
+  wakeFetched(platform: string, outcome: WakeFetchOutcome, code: WakeCode): void {
+    this.bump(platform, outcome, code);
   }
 
   /** Adds every count and accepted device of `other` to this tally (the caller keeps one kind). */

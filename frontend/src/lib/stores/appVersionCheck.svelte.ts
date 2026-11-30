@@ -14,6 +14,7 @@ import {
 } from '$lib/utils/appVersion';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { parseRetentionRead, type ServedRetention } from '$lib/legal/retention';
+import type { PushMode } from '$lib/admin/pushMode';
 
 const CACHED_SERVER_VERSION_KEY = 'canari:last_server_version_info';
 /** The retention durations of the last LIVE answer and WHEN it was read (`{ days, readAt }`). */
@@ -45,6 +46,8 @@ let lastCheck = $state<AppVersionCheckResult | null>(null);
 let inflight: Promise<AppVersionCheckResult> | null = null;
 /** The checkpoint-skip mode of the last LIVE answer this process obtained; see {@link serverCheckpointSkipMode}. */
 let liveCheckpointSkipMode: CheckpointSkipMode = 'off';
+/** The push mode of the last LIVE answer this process obtained; see {@link serverPushMode}. */
+let livePushMode = $state<PushMode>('full');
 
 function loadCachedServerInfo(): ReturnType<typeof parseServerVersionInfo> {
   if (typeof sessionStorage === 'undefined') return null;
@@ -177,6 +180,16 @@ export function serverRetention(): ServedRetention | null {
   if (liveRetention) return { ...liveRetention, live: true };
   const cached = loadRetentionRead();
   return cached ? { ...cached, live: false } : null;
+}
+
+/**
+ * What this estate's MLS pushes tell Google and Apple (`push.mode`), as the last LIVE `/api/version`
+ * answer of THIS PROCESS gave it - `full` before one. Read by the privacy policy, which describes
+ * the wake only on a live `wake`: a cached `wake` could outlive the switch being put back, and the
+ * policy must never claim less than the estate sends (docs/wiki/protocols/content-free-push.md).
+ */
+export function serverPushMode(): PushMode {
+  return livePushMode;
 }
 
 /**
@@ -335,6 +348,7 @@ export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
       if (live) {
         saveCachedServerInfo(live);
         liveCheckpointSkipMode = live.checkpointSkipMode;
+        livePushMode = live.pushMode;
         if (live.retention) {
           liveRetention = { days: live.retention, readAt: Date.now() };
           saveRetentionRead(liveRetention);
