@@ -2,7 +2,7 @@
 
 target: 1.8.7
 
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 45, 46, 48). Decision (c) of
+**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 45, 46, 48). Decision 14 of
 [owner-decisions-of-2026-11-30](../decisions/owner-decisions-of-2026-11-30.md) allows school mail on the
 device: an ENCRYPTED copy of the latest ~50 mails per folder, plus drafts and pending sends, erased at
 sign-out and at account deletion. **Built in 1.8.5**: what is being typed is kept sealed

@@ -1,7 +1,22 @@
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
-/** The plain drafts (`localDraft.ts`) and the sealed mails being written (`mail/mailLocalDraft.ts`). */
-const PREFIXES = [ACCOUNT_KEY.localDraft('', ''), ACCOUNT_KEY.mailLocalDraft('', '')].map(
+/**
+ * Moves at every sign-out sweep. A sealed write in flight (`sealedDraftStore.ts`) captured it before it
+ * sealed and checks it before it writes: a write that waited behind the cipher never lands after the sweep.
+ */
+let signOutEpoch = 0;
+
+/** The sign-out epoch (see {@link clearLocalDrafts}). */
+export function currentSignOutEpoch(): number {
+  return signOutEpoch;
+}
+
+/** The plain drafts (`localDraft.ts`), the sealed ones (`sealedDraftStore.ts`) and the mails being written. */
+const PREFIXES = [
+  ACCOUNT_KEY.localDraft('', ''),
+  ACCOUNT_KEY.sealedLocalDraft('', ''),
+  ACCOUNT_KEY.mailLocalDraft('', ''),
+].map(
   // The builders end `<id>:<slot>`: with both empty, the key is the prefix of EVERY account's plus
   // one colon - dropped, so the prefix names every account's.
   (key) => key.slice(0, -1)
@@ -14,6 +29,7 @@ const PREFIXES = [ACCOUNT_KEY.localDraft('', ''), ACCOUNT_KEY.mailLocalDraft('',
  * @returns how many drafts were erased, for the caller's log.
  */
 export function clearLocalDrafts(): number {
+  signOutEpoch++;
   if (typeof localStorage === 'undefined') return 0;
   const keys: string[] = [];
   try {

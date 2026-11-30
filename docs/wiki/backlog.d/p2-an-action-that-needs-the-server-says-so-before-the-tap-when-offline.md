@@ -9,7 +9,7 @@ all: each attempts the request and maps the failure to a sentence AFTER the memb
 **These are VERDICTS, so they cannot be queued honestly**: a payment needs the processor's live answer,
 a booking or a seat is granted or refused by the server, a moderator or admin acting on a stale copy is
 worse than not acting, a call needs a live peer, adding an MLS member needs the peer's KeyPackage and a
-server-ordered commit. The rule (decision (a) of
+server-ordered commit. The rule (decision 12 of
 [owner-decisions-of-2026-11-30](../decisions/owner-decisions-of-2026-11-30.md)) is then to say so UP FRONT.
 
 **What a fix has to say**: one shared pre-flight read from `connectivity.isOffline` - the control disabled,

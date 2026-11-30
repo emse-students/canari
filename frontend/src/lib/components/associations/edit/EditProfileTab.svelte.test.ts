@@ -235,4 +235,27 @@ describe('what was typed and never saved (offline rule, 2026-11-30)', () => {
     await vi.waitFor(() => expect(localStorage.getItem(draftKey())).toBeNull());
     localStorage.clear();
   });
+
+  it('a field another admin changed since is not overwritten, and a draft left with nothing is dropped', async () => {
+    localStorage.clear();
+    localStorage.setItem('canari_saved_user', 'user-a');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const field = (value: string) => ({
+      name: value,
+      description: '',
+      bio: '',
+      contactEmail: '',
+      promo: '',
+      name2: '',
+    });
+    // Typed against a name the server no longer has.
+    localStorage.setItem(
+      draftKey(),
+      JSON.stringify({ values: field('Typed on stale'), base: field('An older name') })
+    );
+    const target = render(false);
+    expect(nameInput(target).value).toBe('Liste');
+    expect(localStorage.getItem(draftKey())).toBeNull();
+    localStorage.clear();
+  });
 });

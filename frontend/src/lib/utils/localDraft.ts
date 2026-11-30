@@ -1,5 +1,6 @@
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { getSavedUserId } from '$lib/stores/user';
+import { Log } from '$lib/utils/Log';
 
 /**
  * WHAT THE ACCOUNT WAS TYPING, KEPT ON THE DEVICE UNTIL A SERVER HOLDS IT (owner, 2026-11-30: whatever
@@ -30,7 +31,7 @@ function slotOf(kind: string, scope: string): string {
 function ownedKey(kind: string, scope: string, action: string): string | null {
   const userId = getSavedUserId();
   if (!userId) {
-    console.log(`[LOCAL-DRAFT] ${action} ${kind}: no signed-in account - draft untouched`);
+    Log.d('LOCAL-DRAFT', `${action} ${kind}: no signed-in account - draft untouched`);
     return null;
   }
   return ACCOUNT_KEY.localDraft(userId, slotOf(kind, scope));
@@ -43,9 +44,9 @@ export function saveLocalDraft(kind: string, scope: string, value: unknown): voi
   if (!key) return;
   try {
     localStorage.setItem(key, JSON.stringify(value));
-    console.log(`[LOCAL-DRAFT] saved ${kind}`);
+    Log.d('LOCAL-DRAFT', `saved ${kind}`);
   } catch (e) {
-    console.warn(`[LOCAL-DRAFT] ERROR: could not keep the ${kind} draft`, e);
+    Log.w('LOCAL-DRAFT', `ERROR: could not keep the ${kind} draft`, e);
   }
 }
 
@@ -66,14 +67,14 @@ export function loadLocalDraft<T>(
     if (raw === null) return null;
     const parsed = parse(JSON.parse(raw));
     if (parsed === null) {
-      console.warn(`[LOCAL-DRAFT] the stored ${kind} draft is not one of this build - dropped`);
+      Log.i('LOCAL-DRAFT', `the stored ${kind} draft is not one of this build - dropped`);
       localStorage.removeItem(key);
       return null;
     }
-    console.log(`[LOCAL-DRAFT] restored ${kind}`);
+    Log.i('LOCAL-DRAFT', `restored ${kind}`);
     return parsed;
   } catch (e) {
-    console.warn(`[LOCAL-DRAFT] the stored ${kind} draft is unreadable - dropped`, e);
+    Log.w('LOCAL-DRAFT', `the stored ${kind} draft is unreadable - dropped`, e);
     try {
       localStorage.removeItem(key);
     } catch {
@@ -91,9 +92,9 @@ export function clearLocalDraft(kind: string, scope: string): void {
   try {
     if (localStorage.getItem(key) === null) return;
     localStorage.removeItem(key);
-    console.log(`[LOCAL-DRAFT] cleared ${kind}`);
+    Log.d('LOCAL-DRAFT', `cleared ${kind}`);
   } catch (e) {
-    console.warn(`[LOCAL-DRAFT] ERROR: could not clear the ${kind} draft`, e);
+    Log.w('LOCAL-DRAFT', `ERROR: could not clear the ${kind} draft`, e);
   }
 }
 
@@ -109,6 +110,18 @@ export function keepOrClearLocalDraft(
 ): void {
   if (worthKeeping) saveLocalDraft(kind, scope, value);
   else clearLocalDraft(kind, scope);
+}
+
+/**
+ * Drops a draft whose BASE moved: it was typed against a server value that has changed since (another
+ * writer, another device), and laying it over the newer value would overwrite that work. Said at info.
+ */
+export function dropStaleLocalDraft(kind: string, scope: string): void {
+  Log.i(
+    'LOCAL-DRAFT',
+    `the stored ${kind} draft was typed against an older server value - dropped`
+  );
+  clearLocalDraft(kind, scope);
 }
 
 /** Whether `raw` is a plain object (the shape every draft of this helper's users is). */

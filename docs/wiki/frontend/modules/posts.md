@@ -2900,7 +2900,7 @@ into `v1.2.9-alpha.1`), the reconnect refresh on a device, and the iPhone, whose
 
 ### What is unchanged
 
-Reactions, votes and comments act on the server as before. *(The words "no offline queue is added" of 2026-10-15 are SUPERSEDED by the owner's offline rule of 2026-11-30: reactions, votes and comments are to be queued durably, planned in [offline](../../offline.md), decision (a) of [owner-decisions-of-2026-11-30](../../decisions/owner-decisions-of-2026-11-30.md).)* Search is
+Reactions, votes and comments act on the server as before. *(The words "no offline queue is added" of 2026-10-15 are SUPERSEDED by the owner's offline rule of 2026-11-30: reactions, votes and comments are to be queued durably, planned in [offline](../../offline.md), decision 12 of [owner-decisions-of-2026-11-30](../../decisions/owner-decisions-of-2026-11-30.md).)* Search is
 not stored. The scheduled-posts strip is not stored. The in-memory tab cache (`feedCache.ts`) keeps
 its role for a tab switch.
 

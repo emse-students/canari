@@ -6,6 +6,8 @@ import {
   ASSOCIATION_CREATE_DRAFT_KIND,
   associationEditDraftOf,
   differsFromSaved,
+  mergeAgainstServer,
+  readAssociationEditDraftWithBase,
   readAssociationEditDraft,
 } from './associationFormDraft';
 
@@ -47,5 +49,28 @@ describe('the association form draft', () => {
     expect(
       loadLocalDraft(ASSOCIATION_CREATE_DRAFT_KIND, 'list', readAssociationEditDraft)
     ).toBeNull();
+  });
+
+  it('lays a draft field over the server only while the server value is the one it was typed against', () => {
+    const base = associationEditDraftOf({
+      name: 'BDE',
+      description: 'old',
+      contactEmail: '',
+      promo: '',
+    });
+    const draft = {
+      base,
+      values: { ...base, name: 'BDE 2', description: 'typed' },
+    };
+    // Another admin changed the description meanwhile: the name is restored, the description is not.
+    const server = { ...base, description: 'newer, from another device' };
+    const merged = mergeAgainstServer(draft, server);
+    expect(merged.values.name).toBe('BDE 2');
+    expect(merged.values.description).toBe('newer, from another device');
+    expect(merged.restored).toBe(1);
+    // Nothing changed on the server: everything typed is restored.
+    expect(mergeAgainstServer(draft, base).restored).toBe(2);
+    // A stored draft without its base is not this draft.
+    expect(readAssociationEditDraftWithBase({ values: base })).toBeNull();
   });
 });

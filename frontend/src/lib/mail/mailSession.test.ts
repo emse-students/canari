@@ -628,6 +628,18 @@ describe('MailSession.signOut', () => {
     await expect(s.call(getFolderRequest())).rejects.toBeInstanceOf(MailError);
   });
 
+  it('erases the mails being written, so another mailbox never finds them', async () => {
+    const server = mailbox();
+    const { s } = session(server);
+    await s.signIn(ADDRESS, GOOD, true);
+    const kept = ACCOUNT_KEY.mailLocalDraft(USER, `${ADDRESS}|new:new`);
+    localStorage.setItem(kept, '{}');
+    await s.signOut({ keepRemembered: true });
+    expect(localStorage.getItem(kept)).not.toBeNull();
+    await s.signOut();
+    expect(localStorage.getItem(kept)).toBeNull();
+  });
+
   it('keeps the remembered password when asked - the server switch turned off (review M-5)', async () => {
     const server = mailbox();
     const { s } = session(server);

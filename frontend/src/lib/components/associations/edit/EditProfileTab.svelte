@@ -16,12 +16,18 @@
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import { m } from '$lib/paraglide/messages';
   import { showToast } from '$lib/stores/toast.svelte';
-  import { clearLocalDraft, keepOrClearLocalDraft, loadLocalDraft } from '$lib/utils/localDraft';
+  import {
+    clearLocalDraft,
+    dropStaleLocalDraft,
+    keepOrClearLocalDraft,
+    loadLocalDraft,
+  } from '$lib/utils/localDraft';
   import {
     ASSOCIATION_EDIT_DRAFT_KIND,
     associationEditDraftOf,
     differsFromSaved,
-    readAssociationEditDraft,
+    mergeAgainstServer,
+    readAssociationEditDraftWithBase,
   } from '$lib/associations/associationFormDraft';
   import { wordingFor } from '$lib/associations/kindWording';
   import { dependencyRefusalMessage } from '$lib/associations/dependencies';
@@ -93,19 +99,6 @@
 
   // What was typed and never saved (a failed save, a kill, no network) is kept on the device
   // (`$lib/utils/localDraft`, owner 2026-11-30) and laid back over the saved values at the next open.
-  const keptEdit = loadLocalDraft(
-    ASSOCIATION_EDIT_DRAFT_KIND,
-    initial.id,
-    readAssociationEditDraft
-  );
-  if (keptEdit) {
-    editName = keptEdit.name;
-    editDescription = keptEdit.description;
-    editBioMarkdown = keptEdit.bio;
-    editContactEmail = keptEdit.contactEmail;
-    editPromo = keptEdit.promo === '' ? '' : Number(keptEdit.promo);
-    editName2 = keptEdit.name2;
-  }
   /** The values the server holds: the draft is what differs from them. */
   let savedEditDraft = $state(
     associationEditDraftOf({
@@ -117,6 +110,31 @@
       name2: initial.name2 ?? '',
     })
   );
+  // Only a reader who may EDIT is offered one, and only a field the server still holds as the draft
+  // was typed against: another admin's newer value is never overwritten (`mergeAgainstServer`).
+  const keptEdit = (() => {
+    if (!untrack(() => canEdit)) return null;
+    const draft = loadLocalDraft(
+      ASSOCIATION_EDIT_DRAFT_KIND,
+      initial.id,
+      readAssociationEditDraftWithBase
+    );
+    if (!draft) return null;
+    const merged = mergeAgainstServer(draft, savedEditDraft);
+    if (merged.restored === 0) {
+      dropStaleLocalDraft(ASSOCIATION_EDIT_DRAFT_KIND, initial.id);
+      return null;
+    }
+    return merged.values;
+  })();
+  if (keptEdit) {
+    editName = keptEdit.name;
+    editDescription = keptEdit.description;
+    editBioMarkdown = keptEdit.bio;
+    editContactEmail = keptEdit.contactEmail;
+    editPromo = keptEdit.promo === '' ? '' : Number(keptEdit.promo);
+    editName2 = keptEdit.name2;
+  }
 
   $effect(() => {
     if (!canEdit) return;
@@ -131,7 +149,7 @@
     keepOrClearLocalDraft(
       ASSOCIATION_EDIT_DRAFT_KIND,
       initial.id,
-      typed,
+      { values: typed, base: savedEditDraft },
       differsFromSaved(typed, savedEditDraft)
     );
   });

@@ -10,6 +10,7 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import {
     clearLocalDraft,
+    dropStaleLocalDraft,
     isDraftRecord,
     keepOrClearLocalDraft,
     loadLocalDraft,
@@ -35,11 +36,19 @@
   // (`$lib/utils/localDraft`, owner 2026-11-30) and opens again in the editor.
   onMount(() => {
     const kept = loadLocalDraft(BIO_DRAFT_KIND, '', (raw) =>
-      isDraftRecord(raw) && typeof raw.bio === 'string' ? raw.bio : null
+      isDraftRecord(raw) && typeof raw.bio === 'string' && typeof raw.base === 'string'
+        ? { bio: raw.bio, base: raw.base }
+        : null
     );
-    if (kept === null || kept === (profile.bio || '')) return;
+    if (kept === null) return;
+    // Typed against a bio the server has since changed (another device): dropped, never laid over it.
+    if (kept.base !== (profile.bio || '')) {
+      dropStaleLocalDraft(BIO_DRAFT_KIND, '');
+      return;
+    }
+    if (kept.bio === (profile.bio || '')) return;
     Log.d('profile.bio draft restored from the device');
-    input = kept;
+    input = kept.bio;
     editing = true;
     showToast(m.local_draft_restored(), 'info');
   });
@@ -47,7 +56,12 @@
   $effect(() => {
     const typed = input;
     if (!editing) return;
-    keepOrClearLocalDraft(BIO_DRAFT_KIND, '', { bio: typed }, typed !== (profile.bio || ''));
+    keepOrClearLocalDraft(
+      BIO_DRAFT_KIND,
+      '',
+      { bio: typed, base: profile.bio || '' },
+      typed !== (profile.bio || '')
+    );
   });
 
   function startEdit() {

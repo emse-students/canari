@@ -33,6 +33,7 @@
     type ResumableAnswer,
   } from '$lib/forms/api';
   import { clearAnswersDraft, keepAnswersDraft, loadAnswersDraft } from '$lib/forms/answersDraft';
+  import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { failedPaymentOffer } from '$lib/forms/paymentResume';
   import { overCapacityDescription } from '$lib/forms/paymentReturn';
   import { intlLocale } from '$lib/utils/intlLocale';
@@ -622,6 +623,8 @@
       if (offersAnswerEdit(f, !!userId, serverFormAnswerEdit())) void loadEditableAnswers(f.id);
       const own = ownAnswersOf(submission.myAnswers);
       ownAnswers = own;
+      // An account that already answered keeps no draft of a new answer.
+      if (hasSubmitted) clearAnswersDraft(f.id);
       if (hasSubmitted && own) {
         // Their own answer, read-only, whether or not the form lets them change it.
         shownAnswer = f.allowMultipleSubmissions
@@ -647,7 +650,8 @@
       } else {
         // Answering: what was typed before and never sent comes back (a failed send, a kill).
         const empty = initialSelections(f.items);
-        const kept = loadAnswersDraft(f.id, empty);
+        const kept = await loadAnswersDraft(f.id, f.items, empty, globalSession.deviceKeyB64);
+        if (stale()) return;
         if (kept) {
           selections = kept;
           Log.d('FormView', `answers of ${f.id} restored from the device`);
@@ -1028,7 +1032,7 @@
     const base = answersDraftBase;
     const current = $state.snapshot(selections);
     if (!base || !form || editing || submitted || preview) return;
-    keepAnswersDraft(form.id, base, current);
+    void keepAnswersDraft(form.id, base, current, globalSession.deviceKeyB64);
   });
 
   async function handleSubmit(payerEmail?: string) {

@@ -120,4 +120,14 @@ describe('EditPostForm - the device copy of an edit', () => {
     await type(target, 'saved text');
     expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
   });
+
+  it('a draft typed against a post the server has since changed is dropped, never laid over it', async () => {
+    localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ markdown: 'typed on a stale post', base: 'an older saved text' })
+    );
+    const target = await open();
+    expect(body(target).textContent).toBe('saved text');
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  });
 });

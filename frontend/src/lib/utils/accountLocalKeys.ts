@@ -69,8 +69,15 @@ export const ACCOUNT_KEY = {
    */
   localDraft: (userId: string, slot: string) => `canari_local_draft:v1:${userId}:${slot}`,
   /**
+   * `sealedDraftStore.ts`: what the account is typing that is personal text, SEALED under the device
+   * key (form answers). Called with `''` it is the prefix every sign-out erases and a key change re-seals.
+   */
+  sealedLocalDraft: (userId: string, slot: string) =>
+    `canari_sealed_local_draft:v1:${userId}:${slot}`,
+  /**
    * `mail/mailLocalDraft.ts`: a mail being written, SEALED under the device key (a school mail is
-   * private text). Called with `''` it is the prefix the mailbox closing and every sign-out erase.
+   * private text). Its slot names the mailbox. Called with `''` it is the prefix the mailbox sign-out,
+   * a closed mailbox and every Canari sign-out erase.
    */
   mailLocalDraft: (userId: string, slot: string) => `canari_mail_local_draft:v1:${userId}:${slot}`,
   /**
@@ -371,6 +378,7 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.refusedDevices(userId, ''),
     ACCOUNT_KEY.postCommentDraft(userId, ''),
     ACCOUNT_KEY.localDraft(userId, ''),
+    ACCOUNT_KEY.sealedLocalDraft(userId, ''),
     ACCOUNT_KEY.mailLocalDraft(userId, ''),
   ];
 }

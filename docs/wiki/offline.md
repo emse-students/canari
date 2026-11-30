@@ -2,7 +2,7 @@
 
 > **THE RULE (owner, 2026-11-30):** *"tout ce qui peut se faire hors ligne dans Canari doit pouvoir se
 > faire hors ligne. L'app hors ligne doit être parfaitement utilisable, sauf que tout ce qui a besoin
-> d'internet est mis en attente."* Recorded as decision (a) of
+> d'internet est mis en attente."* Recorded as decision 12 of
 > [owner-decisions-of-2026-11-30](decisions/owner-decisions-of-2026-11-30.md); the durable form is in
 > [durable-rules](durable-rules.md#offline---offline): **every user action that can be queued is queued durably,
 > every action that cannot be queued says so BEFORE the tap, and a screen opens on what the device has.**
@@ -12,9 +12,9 @@ Three tests per area: (a) the screen opens on what the device has, (b) an action
 is queued DURABLY, (c) an action that cannot be queued says so, never silently fails, never spins.
 
 **Scope.** The rule applies to the NATIVE apps (Android, iOS, the desktop builds), which embed the
-frontend. **The web stays an online client** (decision (d)): there is NO service worker and none is
+frontend. **The web stays an online client** (decision 15): there is NO service worker and none is
 planned, so a browser with no connection shows the browser's own error page on a cold start. The mail
-client's device copy is the one deliberate exception to "the server holds the truth", decision (c).
+client's device copy is the one deliberate exception to "the server holds the truth", decision 14.
 
 This page is the audit of 2026-11-30 (read-only when it was written; paths are relative to
 `frontend/src/` unless prefixed `docs/`). Evidence tags: **V** = read in the code during the audit, **W** =
@@ -26,13 +26,13 @@ taken from the wiki ([offline-and-weak-network](frontend/offline-and-weak-networ
 
 | Rows | What | Where |
 | --- | --- | --- |
-| 31 (answers draft), 16 (edit draft), 40 (bio draft), 36 (create and edit form draft), 47 (mail draft) | What the member is typing survives a failed send and an app kill: ONE per-account helper, `lib/utils/localDraft.ts`, the mail draft SEALED under the device key (`lib/mail/mailLocalDraft.ts`); both erased at sign-out and by the account deletion | the pull request of this page (1.8.5) |
+| 31 (answers draft), 16 (edit draft), 40 (bio draft), 36 (create and edit form draft), 47 (mail draft) | What the member is typing survives a failed send and an app kill: ONE per-account helper, `lib/utils/localDraft.ts`, form answers and the mail draft SEALED under the device key by ONE shared store (`lib/utils/sealedDraftStore.ts`: the answers can be personal; the mail draft is bound to its mailbox, `lib/mail/mailLocalDraft.ts`); the rest in the clear, since the server is about to hold it; a draft typed against a server value that has since changed is dropped, never laid over it; everything erased at sign-out, at the mailbox sign-out (mail) and by the account deletion | the pull request of this page (1.8.5) |
 | 11, 12 (salon attachment, edit, reaction), 54 (moderation report), 28 (the agenda delete swallowing its error) | The durable owed-write base and its first users | the sibling pull request (1.8.5) |
 | 18-22, 25, 41, 44, 55 and the pre-flight of 33, 34, 37, 53 | SET writes on the durable base, comments queued, "needs a connection" said before the tap | planned for 1.8.6 ([plan](plan.md)) |
 | 27, 30, 35, 38, 45, 46, 48, 16-17 and 40 (queued), 28 and 36 (queued) | Stored copies, the mail device copy, the queued mail send, post/profile/event writes queued | planned for 1.8.7 |
 | 6, 7, 15, 24, 32, 52 | The polish | planned for 1.9.1 |
-| 56 | The web service worker | **declined**, decision (d) |
-| 51 | Ranked Minesweeper | PR #4326, decision (b) |
+| 56 | The web service worker | **declined**, decision 15 |
+| 51 | Ranked Minesweeper | PR #4326, decision 13 |
 
 The audit table below is kept as it was written, so a row can still be read against the code it
 described; the table above says which rows have since moved.
@@ -105,7 +105,7 @@ Legend. Opens offline: YES (device copy), PART, NO. Queued: durable (survives ki
 | 42 | **Settings: local prefs** (sounds, theme, vibrations, mail-watch switch, retention?) | YES | local | n/a | n/a | done | V `stores/settingsStore.svelte.ts:34-56` |
 | 43 | **Bell: open** | YES (copy, 50 rows) | n/a | n/a | n/a | done | V `postNotifStore.svelte.ts:100-125` |
 | 44 | **Bell: mark read** | YES | none: skipped while the list is the device copy; on failure nothing local either | **Silent but self-healing**: a read made offline is not recorded (badge stays), re-derived at next page visit | Trivial: apply locally at once and owe the server call to `onReconnect` | **S** | V `postNotifStore.svelte.ts:129-165,267` |
-| 45 | **Mail (Zimbra): open inbox/thread** | **NO** (nothing stored: list/thread in memory; only sealed password, watch cursor, watch switch in localStorage) | n/a | error panel (classified) | Reading cached mail is a privacy decision (school mail on the device); the wiki says a later lot "that persists mail (a cached list, a draft) adds its key HERE". Needs owner call | L (+ decision) | V `lib/mail/mailLocalData.ts:10-24`; `mail/mailStore.svelte.ts:204-225` |
+| 45 | **Mail (Zimbra): open inbox/thread** | **NO** (nothing stored: list/thread in memory; only sealed password, watch cursor, watch switch in localStorage) | n/a | error panel (classified) | Reading cached mail is a privacy decision (school mail on the device); the wiki says a later lot "that persists mail (a cached list, a draft) adds its key HERE". Owner call taken: decision 14 (kept encrypted) | L (+ decision) | V `lib/mail/mailLocalData.ts:10-24`; `mail/mailStore.svelte.ts:204-225` |
 | 46 | **Mail: send** | PART (composer opens) | none | TOLD (`failure` kind on the composer, composer stays open); **kill/background = text lost** | Yes in principle (message carries its own `suid`, so replay is idempotent), but SOAP needs the sealed password + relay session at replay time -> only when "Retenir" was ticked | M-L | V `components/mail/MailCompose.svelte:8-10,88-102` |
 | 47 | **Mail: save draft on close** | PART | none | Offline: save fails -> toast, composer stays open (not lost while the page lives) ; **no device copy of the draft** | Yes: local draft in the sealed store, resend later. S for a local draft (add key to `mailLocalKeys`) | S-M | V `MailCompose.svelte:106-130`; `mailLocalData.ts:14-15` |
 | 48 | **Mail: flag/move/trash/read actions** | NO | none | TOLD | SET-semantics, queueable once a mail cache exists | M (after #45) | V `mail/mailApi.ts` |

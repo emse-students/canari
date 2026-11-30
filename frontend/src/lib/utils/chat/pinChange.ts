@@ -22,6 +22,7 @@ import { openSealedBytes, sealBytes } from '$lib/encryption';
 import { resealDeviceRecoveryCode } from '$lib/crypto/deviceRecoveryCode';
 import { resealMailPassword } from '$lib/mail/sealedMailPassword';
 import { resealMailLocalDrafts } from '$lib/mail/mailLocalDraft';
+import { resealAnswersDrafts } from '$lib/forms/answersDraft';
 import { getStorage, type IStorage, type SealedPayloadSwap, type SealedStore } from '$lib/db';
 import {
   KeyChangeSupersededError,
@@ -363,6 +364,12 @@ export async function moveRememberedMailPassword(
     await resealMailLocalDrafts(userId, oldDeviceKeyB64, newDeviceKeyB64, log);
   } catch (e) {
     log(`[DEVICEKEY_CHANGE] ERROR: the kept mails were not re-sealed: ${String(e)}`);
+  }
+  // And the form answers kept while being typed (`forms/answersDraft.ts`).
+  try {
+    await resealAnswersDrafts(userId, oldDeviceKeyB64, newDeviceKeyB64, log);
+  } catch (e) {
+    log(`[DEVICEKEY_CHANGE] ERROR: the kept form answers were not re-sealed: ${String(e)}`);
   }
 }
 

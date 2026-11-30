@@ -20,4 +20,4 @@ other screens onto it.
 server refuses (the poll closed meanwhile, the post is gone) says so ("your vote was not applied"),
 the server's answer winning. A block that cannot reach the server is told, never silent: it is a safety
 act. This reverses "no offline queue is added" of 2026-10-15 in [posts](../frontend/modules/posts.md),
-superseded by decision (a) of [owner-decisions-of-2026-11-30](../decisions/owner-decisions-of-2026-11-30.md).
+superseded by decision 12 of [owner-decisions-of-2026-11-30](../decisions/owner-decisions-of-2026-11-30.md).

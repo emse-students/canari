@@ -5,6 +5,7 @@
   import {
     clearLocalDraft,
     isDraftRecord,
+    dropStaleLocalDraft,
     keepOrClearLocalDraft,
     loadLocalDraft,
   } from '$lib/utils/localDraft';
@@ -100,9 +101,9 @@
 
   const EDIT_DRAFT_KIND = 'post-edit';
   /** The stored shape of the edit draft: the text alone (media and poll are not kept). */
-  function readEditDraft(raw: unknown): { markdown: string } | null {
-    return isDraftRecord(raw) && typeof raw.markdown === 'string'
-      ? { markdown: raw.markdown }
+  function readEditDraft(raw: unknown): { markdown: string; base: string } | null {
+    return isDraftRecord(raw) && typeof raw.markdown === 'string' && typeof raw.base === 'string'
+      ? { markdown: raw.markdown, base: raw.base }
       : null;
   }
 
@@ -123,7 +124,15 @@
   // --- Text ---
   // What was typed and never saved (a failed save, a kill, a lost network) comes back, device-side
   // (`$lib/utils/localDraft`, owner 2026-11-30): the server's text only when no draft differs from it.
-  const keptEdit = untrack(() => loadLocalDraft(EDIT_DRAFT_KIND, post.id, readEditDraft));
+  // A draft typed against a text the server has since changed is DROPPED, never laid over the newer one.
+  const keptEdit = untrack(() => {
+    const draft = loadLocalDraft(EDIT_DRAFT_KIND, post.id, readEditDraft);
+    if (draft && draft.base !== (post.markdown ?? '')) {
+      dropStaleLocalDraft(EDIT_DRAFT_KIND, post.id);
+      return null;
+    }
+    return draft;
+  });
   let markdown = $state(untrack(() => keptEdit?.markdown ?? post.markdown ?? ''));
 
   // --- Media ---
@@ -257,7 +266,7 @@
     keepOrClearLocalDraft(
       EDIT_DRAFT_KIND,
       post.id,
-      { markdown: text },
+      { markdown: text, base: post.markdown ?? '' },
       text !== (post.markdown ?? '')
     );
   });

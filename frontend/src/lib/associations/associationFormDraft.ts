@@ -63,3 +63,39 @@ export function readAssociationEditDraft(raw: unknown): AssociationFormDraft | n
     name2: raw.name2 as string,
   };
 }
+
+/** The settings tab's stored shape: what was typed, and the server values it was typed against. */
+export interface AssociationEditDraft {
+  values: AssociationFormDraft;
+  base: AssociationFormDraft;
+}
+
+/** Reads a stored settings-tab draft: both halves, or `null`. */
+export function readAssociationEditDraftWithBase(raw: unknown): AssociationEditDraft | null {
+  if (!isDraftRecord(raw)) return null;
+  const values = readAssociationEditDraft(raw.values);
+  const base = readAssociationEditDraft(raw.base);
+  return values && base ? { values, base } : null;
+}
+
+const FIELDS = ['name', 'description', 'bio', 'contactEmail', 'promo', 'name2'] as const;
+
+/**
+ * The fields to show: a field of the draft is laid over the server's value ONLY when the server still
+ * holds what the draft was typed against (`base`); a field another admin changed since keeps the
+ * server's value, so a stale draft never overwrites newer work. `restored` counts the fields laid over.
+ */
+export function mergeAgainstServer(
+  draft: AssociationEditDraft,
+  server: AssociationFormDraft
+): { values: AssociationFormDraft; restored: number } {
+  const values = { ...server };
+  let restored = 0;
+  for (const field of FIELDS) {
+    if (draft.base[field] !== server[field]) continue;
+    if (draft.values[field] === server[field]) continue;
+    values[field] = draft.values[field];
+    restored++;
+  }
+  return { values, restored };
+}

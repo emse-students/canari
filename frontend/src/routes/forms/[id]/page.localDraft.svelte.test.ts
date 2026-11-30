@@ -17,6 +17,13 @@ vi.mock('$app/state', () => ({
   page: { params: { id: 'f1' }, url: new URL('https://canari.test/forms/f1'), state: {} },
 }));
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'u1', getSavedUserId: () => 'u1' }));
+vi.mock('$lib/stores/userState.svelte', async (orig) => ({
+  ...(await orig<typeof import('$lib/stores/userState.svelte')>()),
+  currentUserId: () => 'u1',
+}));
+vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
+  globalSession: { deviceKeyB64: btoa(String.fromCharCode(...new Uint8Array(32).fill(5))) },
+}));
 vi.mock('$lib/stores/auth', () => ({ getToken: () => Promise.resolve('token') }));
 vi.mock('$lib/associations/activePaymentProvider.svelte', () => ({
   activePaymentProvider: { current: 'lydia' },
@@ -49,7 +56,7 @@ vi.mock('$lib/forms/api', async (orig) => ({
 
 import Page from './+page.svelte';
 
-const DRAFT_KEY = ACCOUNT_KEY.localDraft('u1', 'form-answers:f1');
+const DRAFT_KEY = ACCOUNT_KEY.sealedLocalDraft('u1', 'form-answers:f1');
 const mounted: (() => void)[] = [];
 
 beforeEach(() => {
@@ -103,7 +110,8 @@ describe('the device copy of a form answer', () => {
     field().value = 'my answer';
     field().dispatchEvent(new Event('input', { bubbles: true }));
     await settle();
-    expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull();
+    // The seal is asynchronous (the cipher): wait for the write rather than for a clock.
+    await vi.waitFor(() => expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull());
 
     state.submit = () => Promise.reject(new Error('offline'));
     send().click();
@@ -114,7 +122,10 @@ describe('the device copy of a form answer', () => {
     mounted.pop()!();
     document.body.innerHTML = '';
     await render();
-    expect(field().value).toBe('my answer');
+    await vi.waitFor(async () => {
+      await settle();
+      expect(field().value).toBe('my answer');
+    });
 
     state.submit = () => Promise.resolve({ id: 's1' });
     send().click();

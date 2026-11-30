@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { emptyMessage } from '$lib/mail/mailCompose';
 import type { OutgoingMessage } from '$lib/mail/mailTypes';
-import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { mailDraftStoreFor, mailLocalDraftKeys } from '$lib/mail/mailLocalDraft';
 import MailCompose from './MailCompose.svelte';
 
 const mounted: (() => void)[] = [];
@@ -30,7 +30,10 @@ function prefilledReply(): OutgoingMessage {
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 
-function render(initial: OutgoingMessage, device?: { userId: string }) {
+function render(
+  initial: OutgoingMessage,
+  device?: { userId: string; mailbox?: string; kind?: string }
+) {
   const api = {
     send: vi.fn(async (_message: OutgoingMessage) => 'sent-1'),
     saveDraft: vi.fn(async (_message: OutgoingMessage) => 'draft-1'),
@@ -45,7 +48,16 @@ function render(initial: OutgoingMessage, device?: { userId: string }) {
     props: {
       api,
       initial,
-      ...(device ? { userId: device.userId, deviceKey: () => KEY } : {}),
+      ...(device
+        ? {
+            drafts: mailDraftStoreFor(
+              device.userId,
+              () => KEY,
+              device.mailbox ?? 'ada@etu.emse.fr'
+            ),
+            kind: device.kind ?? 'new',
+          }
+        : {}),
       from: 'ada@etu.emse.fr',
       title: 'Répondre',
       onClose,
@@ -114,9 +126,7 @@ describe('MailCompose device copy (offline rule, 2026-11-30)', () => {
     first.api.saveDraft.mockRejectedValue(new Error('offline'));
     await first.app.close();
     expect(first.onClose).not.toHaveBeenCalled(); // the server save failed: the composer stays open
-    await vi.waitFor(() =>
-      expect(localStorage.getItem(ACCOUNT_KEY.mailLocalDraft('user-a', 'new'))).not.toBeNull()
-    );
+    await vi.waitFor(() => expect(mailLocalDraftKeys('user-a')).toHaveLength(1));
     // The app is killed and reopened: nothing of the page remains, only the device.
     first.stop();
     const second = render(emptyMessage(), { userId: 'user-a' });
@@ -126,6 +136,48 @@ describe('MailCompose device copy (offline rule, 2026-11-30)', () => {
     // The server takes it as a draft: the device copy is gone.
     await second.app.close();
     expect(second.api.saveDraft).toHaveBeenCalledOnce();
-    expect(localStorage.getItem(ACCOUNT_KEY.mailLocalDraft('user-a', 'new'))).toBeNull();
+    expect(mailLocalDraftKeys('user-a')).toEqual([]);
+  });
+
+  it('a mailto: composer is never overwritten by an unrelated kept draft', async () => {
+    localStorage.clear();
+    const first = render(emptyMessage(), { userId: 'user-a' });
+    await vi.waitFor(() => expect(first.target.querySelector('textarea')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 0));
+    typeBody(first.target, 'a kept mail');
+    await vi.waitFor(() => expect(mailLocalDraftKeys('user-a')).toHaveLength(1));
+    first.stop();
+    const mailto = { ...emptyMessage(), to: [{ address: 'someone@etu.emse.fr', name: '' }] };
+    const second = render(mailto, { userId: 'user-a' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(second.target.querySelector('textarea')!.value).toBe('');
+    // The kept mail is still there for the blank composer.
+    expect(mailLocalDraftKeys('user-a')).toHaveLength(1);
+  });
+
+  it('a reply and a reply-all to one mail keep two drafts', async () => {
+    localStorage.clear();
+    const origin = { kind: 'reply', messageId: 'm1', messageIdHeader: null } as const;
+    const reply = { ...prefilledReply(), origin };
+    const a = render(reply, { userId: 'user-a', kind: 'reply' });
+    await new Promise((r) => setTimeout(r, 0));
+    typeBody(a.target, 'only to the sender');
+    await vi.waitFor(() => expect(mailLocalDraftKeys('user-a')).toHaveLength(1));
+    a.stop();
+    const b = render(reply, { userId: 'user-a', kind: 'reply_all' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(b.target.querySelector('textarea')!.value).not.toContain('only to the sender');
+  });
+
+  it('a draft written in another mailbox is not offered in this one', async () => {
+    localStorage.clear();
+    const first = render(emptyMessage(), { userId: 'user-a', mailbox: 'shared@etu.emse.fr' });
+    await new Promise((r) => setTimeout(r, 0));
+    typeBody(first.target, 'written in the shared mailbox');
+    await vi.waitFor(() => expect(mailLocalDraftKeys('user-a')).toHaveLength(1));
+    first.stop();
+    const second = render(emptyMessage(), { userId: 'user-a' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(second.target.querySelector('textarea')!.value).toBe('');
   });
 });

@@ -78,4 +78,14 @@ describe('ProfileBioSection - the device copy of a bio', () => {
     expect(onSaved).toHaveBeenCalledOnce();
     expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
   });
+
+  it('a bio typed against a profile the server has since changed is dropped, never laid over it', async () => {
+    localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ bio: 'typed on a stale profile', base: 'an older bio' })
+    );
+    const target = await open();
+    expect(target.querySelector('[contenteditable="true"]')).toBeNull();
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  });
 });

@@ -1,6 +1,6 @@
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { Log } from '$lib/utils/Log';
-import { mailLocalDraftKeys } from './mailLocalDraft';
+import { eraseMailLocalDrafts } from './mailLocalDraft';
 import { forgetNativeMailWatch } from './mailWatchCursor';
 
 /**
@@ -31,13 +31,14 @@ export function mailLocalKeys(userId: string): string[] {
  */
 export function eraseMailLocalData(userId: string, store: Storage = localStorage): string[] {
   const removed: string[] = [];
-  // The kept mails being written (`mailLocalDraft.ts`) go with the mailbox: one key per composer slot,
-  // so they are enumerated by their own account-scoped prefix, never a pattern wider than that.
-  for (const key of [...mailLocalKeys(userId), ...mailLocalDraftKeys(userId, store)]) {
+  for (const key of mailLocalKeys(userId)) {
     if (store.getItem(key) === null) continue;
     store.removeItem(key);
     removed.push(key);
   }
+  // The kept mails being written (`mailLocalDraft.ts`) go with the mailbox: one key per composer slot,
+  // erased by their own account-scoped prefix (never a wider pattern), winning over a write in flight.
+  removed.push(...eraseMailLocalDrafts(userId, store));
   Log.i('MAIL', `the mailbox is closed: ${removed.length} mail entries erased on this device`);
   // The apps keep the watcher's cursor in a native file (`mail_watch.rs`): erased with the rest.
   void forgetNativeMailWatch(userId);
