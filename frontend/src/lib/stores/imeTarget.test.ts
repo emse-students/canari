@@ -48,9 +48,16 @@ describe('resolveImeTarget - an iOS hand-off (a bare number)', () => {
     expect(resolveImeTarget(m, baseline, handoff(kb))).toEqual({ measurement: m, drop: true });
   });
 
-  it('is spent once the WebView has shrunk its visual viewport by itself', () => {
-    const m = measure({ vvHeight: 588 });
-    expect(resolveImeTarget(m, baseline, handoff(kb))).toEqual({ measurement: m, drop: true });
+  it("is NOT spent by the visual viewport alone: that is WebKit's inset, not the frame", () => {
+    // iPhone 12, 2026-11-24: WebKit insetting against the full-height frame before the shell set it.
+    const { measurement, drop } = resolveImeTarget(
+      measure({ vvHeight: 588 }),
+      baseline,
+      handoff(kb)
+    );
+    expect(drop).toBe(false);
+    expect(measurement.winH).toBeCloseTo(baseline - kb);
+    expect(measurement.vvHeight).toBeCloseTo(baseline - kb);
   });
 
   it('is spent by an announced 0: the keyboard fell before the resize landed', () => {
