@@ -228,6 +228,36 @@ an unhandled rejection before the component mounts. Nothing is a timer.
   to the `POST` for an older server (a shim with a removal date in
   [legacy-compatibility](../legacy-compatibility.md)) and a spec: a server change of its own.
 
+**Built 2026-11-30 - `revoked-leaves` as a `GET`.** `GET mls/groups/:groupId/revoked-leaves` answers
+`{ revoked, held }`: `held` the canonical key of every ACTIVE device row of THIS group (a pending one is not disclosed; its leaf goes to the `POST`),
+`revoked` the devices under an active revocation among them and among the exact devices a
+revocation recorded as having held it. The client (`fetchRevokedLeaves`) intersects it with its tree
+under `canonicalIdentity` (user half ASCII-folded, as `mls-core` and the server's
+`canonicalDeviceKey`), and asks the `POST` about the leaves outside `held` only - usually none, so
+the ordinary pass uploads nothing.
+
+**Why `held`, and why the `POST` stays (review of 2026-11-30).** The second draft named only the
+revoked devices the group held and dropped the `POST`; review showed revoked leaves that really are
+in a tree with no row and no held record - a lost phone gone pending, its row deleted after 14 days
+by `runStalePendingCleanup`, then revoked; an Add whose Welcome never arrived; a device GC or PIN
+reset that purged without `recordKeyGroupsHeld`; revocations before migration 041; an old client's
+commit with no `admits`. The `POST` binds the whole user and named them; the `GET` cannot without
+listing every revocation of every member (the first draft, which also measured LARGER than the
+`POST`). So the server says which device keys its answer covers, and only the leaves outside that
+set travel. GET plus POST of the remainder equals the `POST` of the whole tree, leaf for leaf
+(`members.controller.revoked-leaves.spec.ts`, case `bob:b-old`); disclosure stays the group's own
+device rows (charter principle 1). Over 5000 rows the `GET` answers `413` and the client posts the
+whole tree; a server without the route answers `404` and the client posts the whole tree for the
+session (a dated shim). Pinned also by `mlsDeliveryApi.revokedLeaves.test.ts`.
+
+**Measured on dev (read-only `GROUP BY`, 2026-11-30)**, largest key group (39 device rows, 4 users):
+the `POST` body is about 5.9 kB (39 identities x ~150 B); the first-draft `GET` named 61 revoked
+devices, about 10.7 kB; the exact-device `revoked` names 2 devices, about 0.35 kB. The `held` list
+now added is the size of the old body (~5.9 kB there, ~150 B per device row) but travels DOWN,
+gzipped by nginx (`gzip_types application/json`; a device id embeds its user's hex, so it
+compresses), instead of being uploaded and buffered to a temp file before the server can answer. Not
+re-measured after `held`, and not measured on a phone: owed, with the rig's boot probe below.
+
 ### 3.9 The request gate, investigated (owner's question, 2026-11-11)
 
 *Can a slow media request hold a slot that a screen's small API read waits behind?* **No, in the app.**
@@ -352,7 +382,7 @@ Also fixed in `requestGate.ts`: a needless spread (`unicorn/no-useless-spread`) 
 | 8 | C4: the key-package path reads its own device list once | designed | 2 RTT per boot |
 | 9 | C1, C2, C3 (bookings, Pour toi, association page) | **built** (1 RTT each, 3.8); C2's follow statuses and C3's slug routes owed to the server | 1 RTT each |
 | 10 | History restore stops on the first transport failure mid-loop (section 4.2) | **built** (3.8) | N warn lines and N dead requests per drop |
-| 11 | `revoked-leaves` as a short server answer (section 4.3) | designed | a tree-sized body per key group per session |
+| 11 | `revoked-leaves` as a short server answer (section 4.3) | **built 2026-11-30** (`GET`, [legacy-compatibility](../legacy-compatibility.md)) | a tree-sized body per key group per session |
 | 12 | C7, C8 (profile + photo in one read; form summary in the feed row) | designed | 1-2 requests per face batch / per form card |
 
 **Expected boot after the built fixes, same bench:** 15 -> 11 serial levels (-3 for the status
