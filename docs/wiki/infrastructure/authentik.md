@@ -199,7 +199,10 @@ script runs compose under `env -i`):
    backup, taken after such a change, could not undo it. Each stays refused, named with its reason and
    the hand step (recreate on the host, check, re-run). An edit of a declared name in the host compose
    file's own `environment:` block passes the compose proof like a `.env` line; it is carried only
-   when the sibling already runs that value, which makes the distinction moot. **Up to
+   when the sibling already runs that value, which makes the distinction moot. **Known behaviour, not
+   a defect** (review of #4282): a declared name removed by hand from BOTH the `.env` and the sibling
+   container counts as "sibling" and is carried - the recreated container then runs without it, which
+   is exactly what the sibling already runs, as the rule intends. **Up to
    here everything is read-only, and that is `deploy-stack.sh preflight`**, which both release jobs run
    first and the daily `drift` job runs every morning. **The preflight asks the dry run EVERY time,
    whatever the release would decide** (2026-11-30; before, a no-op or a record stopped it there): the
