@@ -78,6 +78,7 @@ const CORE_TABLES = [
   'users',
   'user_blocks',
   'profile_changes',
+  'bio_erasures',
   'profile_correction_requests',
   'platform_announcement_seen',
   'platform_announcements',
@@ -217,6 +218,12 @@ maybe('account erasure queue against PostgreSQL', () => {
       [OTHER, SUBJECT]
     );
 
+    // Bios erased by a moderator (migration 035): the erased text goes with ITS person's account; where
+    // the erased account was the moderator, the row is the other person's history without the actor's id.
+    await ds.query(
+      `INSERT INTO bio_erasures ("targetUserId", "actorUserId", "actorRole", "erasedBio", "reason") VALUES ($1, $2, 'platform-admin', 'text', 'why'), ($2, $1, 'bde-moderator', 'text', 'why')`,
+      [SUBJECT, OTHER]
+    );
     // Social is down for the first attempt; the others answer.
     axios.delete = jest.fn(async (url: string) => {
       if (url.includes('social') && axios.delete.mock.calls.length <= 3) {
@@ -236,6 +243,10 @@ maybe('account erasure queue against PostgreSQL', () => {
     expect(await count(`restore_credentials WHERE "userId" = $1`, [OTHER])).toBe(1);
     expect(await count(`profile_changes WHERE "userId" = $1 OR "actorId" = $1`, [SUBJECT])).toBe(0);
     expect(await count(`user_blocks`)).toBe(0);
+    expect(await count(`bio_erasures WHERE "targetUserId" = $1`, [SUBJECT])).toBe(0);
+    expect(
+      await count(`bio_erasures WHERE "targetUserId" = $1 AND "actorUserId" = '[deleted]'`, [OTHER])
+    ).toBe(1);
     expect(await count(`help_seen WHERE user_id = $1`, [SUBJECT])).toBe(0);
     expect(await count(`help_seen WHERE user_id = $1`, [OTHER])).toBe(1);
     // The erased target's duplicate flag is gone with it; the other account's stays.

@@ -1,6 +1,6 @@
 import { apiFetch } from '$lib/utils/apiFetch';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
-import { socialUrl } from '$lib/utils/apiUrl';
+import { coreUrl, socialUrl } from '$lib/utils/apiUrl';
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import type { LiveStanding } from '$lib/live/types';
 
@@ -63,24 +63,28 @@ export class ModerationApiError extends ApiRefusalError {
   }
 }
 
+/** Throws the typed {@link ModerationApiError} of a refused response; returns on an ok one. */
+async function throwIfRefused(res: Response): Promise<void> {
+  if (res.ok) return;
+  const details = await res.text().catch(() => '');
+  let code: string | null = null;
+  try {
+    code = (JSON.parse(details) as { code?: string }).code ?? null;
+  } catch {
+    // Not a JSON body - nginx and the framework both answer in plain text on some paths. The
+    // status still classifies, so this is a missing discriminator, not a failure to report.
+    code = null;
+  }
+  throw new ModerationApiError(
+    res.status,
+    code,
+    `moderation ${res.status}: ${details || res.statusText}`
+  );
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await apiFetch(`${socialUrl()}${path}`, init as any);
-  if (!res.ok) {
-    const details = await res.text().catch(() => '');
-    let code: string | null = null;
-    try {
-      code = (JSON.parse(details) as { code?: string }).code ?? null;
-    } catch {
-      // Not a JSON body - nginx and the framework both answer in plain text on some paths. The
-      // status still classifies, so this is a missing discriminator, not a failure to report.
-      code = null;
-    }
-    throw new ModerationApiError(
-      res.status,
-      code,
-      `moderation ${res.status}: ${details || res.statusText}`
-    );
-  }
+  await throwIfRefused(res);
   return (await res.json()) as T;
 }
 
@@ -256,6 +260,20 @@ export async function muteUser(userId: string, reason?: string): Promise<MutedUs
     method: 'POST',
     body: JSON.stringify({ reason }),
   });
+}
+
+/**
+ * Erases a person's bio (owner, 2026-11-15, decision 16): emptied, never rewritten - the request
+ * carries a REQUIRED reason (recorded with the erased text) and no text. The platform admin, or a
+ * BDE moderator of one of the person's spaces (the same reach as the mute). The route is
+ * core-service's, which asks social-service for the scope. Throws {@link ModerationApiError}; `describeModerationRefusal` words its code.
+ */
+export async function eraseUserBio(userId: string, reason: string): Promise<void> {
+  const res = await apiFetch(`${coreUrl()}/api/users/${encodeURIComponent(userId)}/bio/erase`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  } as any);
+  await throwIfRefused(res);
 }
 
 /** Unmutes a user. Requires MODERATE flag or global admin. */

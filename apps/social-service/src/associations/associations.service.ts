@@ -3617,6 +3617,24 @@ export class AssociationsService {
   }
 
   /**
+   * Refuses (typed 403) unless `userId` moderates `targetUserId` AS A PERSON: the door
+   * (`isContentModerator`, else `MODERATOR_REQUIRED`), then the scoped predicate (`mayModerateUser`,
+   * else the classified `refuseModeration`). What core-service asks over the internal channel before
+   * a BDE moderator erases a bio - the same answer the mute gets.
+   */
+  async assertModeratesUser(
+    userId: string,
+    targetUserId: string,
+    opts?: { isGlobalAdmin?: boolean }
+  ): Promise<void> {
+    if (!(await this.isContentModerator(userId, opts))) {
+      await this.refuseModeration(userId, { kind: 'user', id: targetUserId });
+    }
+    if (await this.mayModerateUser(userId, targetUserId, opts)) return;
+    await this.refuseModeration(userId, { kind: 'user', id: targetUserId });
+  }
+
+  /**
    * May `userId` moderate (delete) comment `commentId` under post `postId`? A platform admin always; a
    * BDE `MODERATE` holder when the post is in its scope AND the comment itself is published by a
    * person or an association it moderates (`bdeModeratesCommentSql`) - never a comment in an

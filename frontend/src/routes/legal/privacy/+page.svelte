@@ -635,7 +635,12 @@
           décidée par une personne, jamais par un nombre de signalements. Un retrait du droit de
           diffuser est enregistré de la même façon. Un blocage, dans un sens ou dans l'autre,
           empêche de voir le direct de l'autre et masque ses messages et réactions dans un chat,
-          mais il ne retire personne du nombre de spectateurs.
+          mais il ne retire personne du nombre de spectateurs. Quand l'administration de la
+          plateforme ou un modérateur du BDE de vos espaces efface votre bio, le texte effacé est
+          conservé avec l'identité et la fonction de la personne qui l'a effacée et son motif, pour
+          qu'une erreur puisse être réparée ; ce n'est jamais réécrit et vous pouvez écrire une
+          nouvelle bio. Le texte effacé est supprimé au bout de 90 jours ; il reste alors seulement
+          la trace de l'acte (qui, sa fonction, le motif, la date), qui disparaît avec votre compte.
         </dd>
       </div>
       <div>
@@ -1210,6 +1215,13 @@
           <tr>
             <td>Signalements</td>
             <td>90 jours après leur traitement</td>
+          </tr>
+          <tr>
+            <td>Bio effacée par la modération (texte effacé, motif, fonction de l'auteur)</td>
+            <td
+              >Texte effacé : 90 jours. Trace de l'acte (auteur, fonction, motif, date) : aussi
+              longtemps que votre compte, supprimée avec lui</td
+            >
           </tr>
           <tr>
             <td>Achats, paiements et remboursements</td>

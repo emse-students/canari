@@ -116,6 +116,22 @@ describe('Http1Connection', () => {
     expect(stream.written.map((w) => w.split(' ')[1])).toEqual(['/a', '/b', '/c']);
   });
 
+  it('a second retirement waits on the same drain: both settle once the request in flight does', async () => {
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    const inFlight = http.request({ method: 'POST', path: '/a', body: utf8('1') });
+    const settled: string[] = [];
+    const first = http.retire().then(() => settled.push('first'));
+    const second = http.retire().then(() => settled.push('second'));
+    await Promise.resolve();
+    expect(settled).toEqual([]);
+    stream.push('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+    await inFlight;
+    await Promise.all([first, second]);
+    expect(settled).toEqual(['first', 'second']);
+    expect(http.usable).toBe(false);
+  });
+
   it('is spent after a Connection: close answer, and after a body framed by the end', async () => {
     const closing = new FakeStream();
     const http = new Http1Connection(closing, 'h');

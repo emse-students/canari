@@ -118,6 +118,12 @@ export interface TrackedRequest {
   unproven(what: string): void;
   /** The request failed before an answer: a transport failure, a deadline expiry or a cancellation. */
   failed(error: unknown): void;
+  /**
+   * The request was cut by the app's SUSPENSION (it was in flight when the app left the screen,
+   * `suspensionEpoch.ts`): the OS stopped it, so it says nothing about the link or the server. Settled
+   * with no verdict - no stall counted, no answer noted, reachability untouched.
+   */
+  suspended(): void;
 }
 
 class ConnectivityStore {
@@ -483,6 +489,11 @@ class ConnectivityStore {
         this.consecutiveStalls = 0;
         this.noteAnswer();
         console.debug(`[CONNECTIVITY] ${what} - not proven to be the API, reachability unchanged`);
+        this.recomputeSlow();
+      },
+      suspended: () => {
+        if (!this.inFlight.has(id)) return;
+        settle();
         this.recomputeSlow();
       },
       failed: (error) => {

@@ -229,6 +229,7 @@ import {
   TransportFailureError,
   transportFailureEvidence,
 } from '$lib/utils/transportFailure';
+import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import type {
   DistributionFrame,
   DistributionFrameHandler,
@@ -4232,6 +4233,13 @@ export abstract class BaseMlsService implements IMlsService {
               `[PENDING] Pending fetch gave up after ${fetched} message(s): a page of ONE row never arrived (${String(e.reason)}) - ${where}`
             );
           }
+        } else if (isSuspendedFailure(e)) {
+          // CUT BY THE APP'S SUSPENSION (`suspensionEpoch.ts`): the OS stopped the pull, the server did
+          // not fail it. The backlog is still queued all the same, so the line says so - at info, and
+          // the connectivity store is NOT told (nothing was learnt about the link).
+          console.info(
+            `[PENDING] Pending fetch cut by the app's suspension after ${fetched} message(s) - the backlog for ${this.userId}:${this.deviceId} stays queued until the return`
+          );
         } else if (isTransportFailure(e)) {
           console.warn(
             `[PENDING] Pending fetch got no answer after ${fetched} message(s) - ${where}: ${String(e)}`

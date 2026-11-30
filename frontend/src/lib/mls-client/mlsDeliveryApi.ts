@@ -28,6 +28,12 @@ import {
   TransportFailureError,
   transportFailureEvidence,
 } from '$lib/utils/transportFailure';
+import {
+  guardFetchAcrossSuspension,
+  isSuspendedFailure,
+  markDeadlineIfSuspended,
+  suspensionStamp,
+} from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from '$lib/utils/apiRefusal';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -545,6 +551,7 @@ export function raceDeadline<T>(
   ms: number,
   onLate: (outcome: { ok: true } | { ok: false; error: unknown }) => void
 ): Promise<T> {
+  const stamp = suspensionStamp();
   return new Promise<T>((resolve, reject) => {
     let abandoned = false;
     const timer = setTimeout(() => {
@@ -552,7 +559,10 @@ export function raceDeadline<T>(
       console.error(
         `[DELIVERY] ${operation} abandoned after ${ms} ms - the work may still finish in the background`
       );
-      reject(new DeliveryDeadlineError(operation, ms));
+      const deadline = new DeliveryDeadlineError(operation, ms);
+      // A round the app's suspension cut is not a deadline of the server (`suspensionEpoch.ts`).
+      markDeadlineIfSuspended(stamp, deadline);
+      reject(deadline);
     }, ms);
     work.then(
       (value) => {
@@ -1232,7 +1242,9 @@ export class MlsDeliveryApi {
   constructor(opts: MlsDeliveryApiOptions) {
     this.historyUrl = opts.historyUrl;
     this.getToken = opts.getToken;
-    const f = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    // Every route through `this.f` and the pending pull's `rawF` classifies a transport failure cut by
+    // the app's suspension at the throw (`suspensionEpoch.ts`): none of them passes `trackedFetch`.
+    const f = guardFetchAcrossSuspension(opts.fetchImpl ?? globalThis.fetch.bind(globalThis));
     // A 401 on `/api/mls` is the auth guard's answer about the BEARER, given before any handler
     // runs (no handler there answers 401 today), so the request did nothing and the same bytes may go
     // again: a commit answered 401 used to end an Add with the group left at its old epoch (TOK-1).
@@ -1262,6 +1274,7 @@ export class MlsDeliveryApi {
     operation: string,
     run: (signal: AbortSignal) => Promise<T>
   ): Promise<T> {
+    const stamp = suspensionStamp();
     const abort = new AbortController();
     let expired = false;
     const timer = setTimeout(() => {
@@ -1275,7 +1288,10 @@ export class MlsDeliveryApi {
         console.warn(
           `[DELIVERY] ${operation} abandoned after ${KEY_PACKAGE_REQUEST_DEADLINE_MS} ms - a hang is reported as a failure, never healed`
         );
-        throw new DeliveryDeadlineError(operation, KEY_PACKAGE_REQUEST_DEADLINE_MS);
+        const deadline = new DeliveryDeadlineError(operation, KEY_PACKAGE_REQUEST_DEADLINE_MS);
+        // A request the app's suspension cut is not a deadline of the server (`suspensionEpoch.ts`).
+        markDeadlineIfSuspended(stamp, deadline);
+        throw deadline;
       }
       throw e;
     } finally {
@@ -2675,7 +2691,15 @@ export class MlsDeliveryApi {
       );
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') throw e;
-      console.warn(`[DELIVERY] send to ${groupId.slice(0, 8)} could not be reached:`, e);
+      if (isSuspendedFailure(e)) {
+        // Cut by the app's suspension (`suspensionEpoch.ts`): kept for a retry like any no-answer, said
+        // at info - the OS stopped it, the service did not fail it.
+        console.info(
+          `[DELIVERY] send to ${groupId.slice(0, 8)} cut by the app's suspension - kept for a retry`
+        );
+      } else {
+        console.warn(`[DELIVERY] send to ${groupId.slice(0, 8)} could not be reached:`, e);
+      }
       throw new DeliveryUnreachableError(e);
     }
     if (!res.ok) {
@@ -2904,7 +2928,8 @@ export class MlsDeliveryApi {
       // the whole batch rather than one per chunk. NO ANSWER is told to the connectivity store, which
       // the caller reads to decide whether the link is known down; a deadline is not - one expiry
       // is a slow moment (`STALLS_BEFORE_UNREACHABLE` counts those where they are tracked).
-      if (e instanceof TransportFailureError)
+      // NOT a request the app's suspension cut: the OS stopped it, the server did not fail it.
+      if (e instanceof TransportFailureError && !isSuspendedFailure(e))
         connectivity.notifyServerUnreachable(transportFailureEvidence(e));
       if (isTransportFailure(e)) throw e;
       console.error(`[History] batch of ${chunk.length} group(s) could not be sent:`, e);
@@ -3283,10 +3308,18 @@ export class MlsDeliveryApi {
           if (named.length > 0) out.awaiting.set(groupId, named);
         }
       } catch (e) {
-        console.warn(
-          `[ROSTER] batch of ${chunk.length} group(s) could not be sent - nothing is decided for these groups:`,
-          e
-        );
+        if (isSuspendedFailure(e)) {
+          // Cut by the app's suspension (`suspensionEpoch.ts`): the same nothing-decided outcome, and no
+          // accusation - the next sweep after the return asks again.
+          console.info(
+            `[ROSTER] batch of ${chunk.length} group(s) cut by the app's suspension - nothing is decided for these groups`
+          );
+        } else {
+          console.warn(
+            `[ROSTER] batch of ${chunk.length} group(s) could not be sent - nothing is decided for these groups:`,
+            e
+          );
+        }
       }
     }
     return out;

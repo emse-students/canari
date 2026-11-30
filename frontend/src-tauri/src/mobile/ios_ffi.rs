@@ -802,10 +802,25 @@ pub extern "C" fn canari_ios_page_rings_in_app() -> bool {
     crate::page_ring::page_rings_in_app()
 }
 
-/// Whether the page holds a loaded MLS manager in this process - the fact that makes it the one that
-/// sends. A notification quick reply is then handed to the page (`pending_quick_replies.ndjson`)
-/// instead of being encrypted natively, which the foreground guard would refuse and the page's next
-/// outbox mirror would erase.
+/// Whether the foreground guard holds ([`crate::concurrency::foreground_is_active`]) - THE fact the
+/// background `mls.bin` writer refuses on. A notification quick reply is routed on it, as on Android
+/// (`QuickReplyRoute`, `nativeForegroundGuardHolds`): held, the native encrypt would be refused and
+/// the RUNNING page sends the reply; released, the page has handed the state over (its leave:
+/// deliveries, outbox hand-off, checkpoint, then `pause_mls_foreground`) and the native drain sends
+/// it. One fact, read by the route and by the refusal, so the two can never disagree.
+///
+/// It replaced "the page holds a loaded manager" (2026-11-30): that stays true for an app in the
+/// background, where the page is suspended AND has parked its sends until the return, so a reply
+/// handed to it waited for the next opening (iPhone 12, `1.6.12-alpha.2`).
+#[no_mangle]
+pub extern "C" fn canari_ios_foreground_guard_holds() -> bool {
+    crate::concurrency::foreground_is_active()
+}
+
+/// Whether the page holds a loaded MLS manager in this process. Asked by a quick reply only when the
+/// guard is released AND the native side has no push context for the reply's account (a session
+/// whose device key never reached the context): the native path cannot send it then, and the page,
+/// which needs no context, sends it once it runs again - rather than the reply being lost.
 #[no_mangle]
 pub extern "C" fn canari_ios_page_holds_mls() -> bool {
     crate::concurrency::live_manager_in_process()
