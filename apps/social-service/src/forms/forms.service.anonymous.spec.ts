@@ -238,7 +238,7 @@ describe('FormsService - anonymous forms', () => {
 
     it('refuses to change anonymity after creation, in either direction', async () => {
       const { service } = makeService();
-      jest.spyOn(service, 'assertFormManager').mockResolvedValue(baseForm() as any);
+      jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(baseForm() as any);
       await expect(service.update('f1', input({ anonymous: false }), 'u1', false)).rejects.toThrow(
         BadRequestException
       );
@@ -246,7 +246,7 @@ describe('FormsService - anonymous forms', () => {
 
     it('refuses to make an anonymous form paid', async () => {
       const { service } = makeService();
-      jest.spyOn(service, 'assertFormManager').mockResolvedValue(baseForm() as any);
+      jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(baseForm() as any);
       await expect(
         service.update('f1', input({ anonymous: undefined, requiresPayment: true }), 'u1', false)
       ).rejects.toThrow(BadRequestException);

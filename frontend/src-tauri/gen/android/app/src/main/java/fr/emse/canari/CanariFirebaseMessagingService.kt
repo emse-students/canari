@@ -4901,6 +4901,21 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     ): String
 
     /**
+     * [nativeWelcomeRequestKnownRefused], and then the tree's own verdict: `newcomer` when
+     * [target]'s user holds no leaf in [groupId] as [stateBytes] hold it (recorded, so the next ask
+     * from the same bytes is `newcomer-known`), or "" when the prepare must decide.
+     */
+    external fun nativeWelcomeRequestRefusedBeforeTheLock(
+        filesDir: String,
+        stateBytes: ByteArray,
+        keyB64: String,
+        userId: String,
+        deviceId: String,
+        groupId: String,
+        target: String,
+    ): String
+
+    /**
      * Applies a received MLS Welcome (RECEIVER side): joins the group and writes
      * {filesDir}/mls.bin. Lets a device join a new group while the app is closed, so the
      * 1st message of a conversation is decryptable by FCM without opening the app.
@@ -6017,15 +6032,23 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
         val filesDir = MlsContextLoader.tauriDataDir(this).also { it.mkdirs() }.absolutePath
 
-        // 0. A Welcome built from these very bytes was already refused - as stale, or for this
-        //    target: answering again could only be refused again. mls.bin is replaced by rename, so
-        //    this read is whole.
+        // 0. The state is someone else's right now (`foreground-active`, `warm-process`), a Welcome
+        //    built from these very bytes was already refused - as stale, or for this target - or the
+        //    target is a NEW PERSON, whose user holds no leaf in this tree and whom
+        //    only a member's gesture admits (`newcomer`, recorded so the next ask is a file read).
+        //    Either way answering could only be refused again, so no lock and no fetch are spent.
+        //    mls.bin is replaced by rename, so this read is whole.
         val current = MlsContextLoader.loadMlsState(this)
         val known = current?.let {
-            nativeWelcomeRequestKnownRefused(filesDir, it, groupId, "$requesterUserId:$requesterDeviceId")
+            nativeWelcomeRequestRefusedBeforeTheLock(
+                filesDir, it, ctx.deviceKeyB64, ctx.userId, ctx.deviceId,
+                groupId, "$requesterUserId:$requesterDeviceId",
+            )
         }.orEmpty()
         if (known.isNotEmpty()) {
-            Log.i(TAG, "processWelcomeRequestBackground: group=$groupId target=$requesterUserId:$requesterDeviceId already refused ($known) from this mls.bin -> not answered, left to the foreground")
+            val line = "processWelcomeRequestBackground: group=$groupId target=$requesterUserId:$requesterDeviceId refused before the lock ($known) from this mls.bin -> not answered, left to the foreground"
+            // A new person, or a state that is someone else's now, is the ordinary case: said quietly.
+            if (BackgroundWelcomeAnswer.preLockRefusalIsOrdinary(known)) Log.d(TAG, line) else Log.i(TAG, line)
             return
         }
 
