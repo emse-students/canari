@@ -61,11 +61,12 @@ import { reloadAndWait } from '../cdp.mjs';
 import { evaluate, goto, send } from '../chat.mjs';
 import { LEAF_REVOKED_WIPE_NARRATION, strayRemovals } from '../leafrows.mjs';
 import {
-  ADMIT_CARD_FAULT,
   acceptedCardOwn,
+  admitCardFaults,
   askLinesFor,
   declinedCardOwn,
   noLeafPremise,
+  noLeafReadLines,
   seatRemovedLines,
   seatState,
 } from '../admitrows.mjs';
@@ -177,8 +178,9 @@ async function play() {
   // held a leaf, cannot occur.
   //
   // THE WITNESS: a client at slice 3 builds no external commit for these groups, so this catches
-  // nothing; one it does catch never reaches the server, and fails both rows.
-  fault = await armFault(S, [ADMIT_CARD_FAULT]);
+  // nothing; one it does catch never reaches the server, and fails its row. One rule per row group,
+  // in ROWS order, so a record's `rule` names the row.
+  fault = await armFault(S, admitCardFaults(ROWS.map((r) => groups[r].id)));
   const origin = new URL(await evaluate(S, 'location.href')).origin;
   await S.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' });
   await evaluate(S, `location.href = ${JSON.stringify(origin)}`);
@@ -284,14 +286,16 @@ async function play() {
     console.log(`[admitcard] ADM-12: seat ${JSON.stringify(accepted.seat)}, listed ${accepted.listed}, received ${accepted.received}`);
   }
 
-  const external = report.records.filter((r) => r.rule === 0).length;
+  // PER ROW: the witness's catches in that row's group, and the new device's own reading of its door.
+  const external = Object.fromEntries(ROWS.map((r, i) => [r, report.records.filter((x) => x.rule === i).length]));
+  const noLeaf = Object.fromEntries(ROWS.map((r) => [r, noLeafReadLines(plainLines(S), groups[r].id)]));
   return {
     groups,
     report,
-    detail: { d0: d0.slice(0, 24), d1: d1.slice(0, 24), after, cards, asks, declineLine: declined.line, externalCommitsCaught: external },
+    detail: { d0: d0.slice(0, 24), d1: d1.slice(0, 24), after, cards, asks, declineLine: declined.line, externalCommitsCaught: external, noLeafRead: noLeaf },
     own: {
-      'ADM-11': [...premise, ...declinedCardOwn({ card: cards['ADM-11'], asks: asks['ADM-11'], seatLine: declined.line, seat: declined.seat, external })],
-      'ADM-12': [...premise, ...acceptedCardOwn({ card: cards['ADM-12'], asks: asks['ADM-12'], ...accepted, external })],
+      'ADM-11': [...premise, ...declinedCardOwn({ card: cards['ADM-11'], asks: asks['ADM-11'], seatLine: declined.line, seat: declined.seat, external: external['ADM-11'], noLeaf: noLeaf['ADM-11'] })],
+      'ADM-12': [...premise, ...acceptedCardOwn({ card: cards['ADM-12'], asks: asks['ADM-12'], ...accepted, external: external['ADM-12'], noLeaf: noLeaf['ADM-12'] })],
     },
   };
 }

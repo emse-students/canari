@@ -4,10 +4,16 @@ target: 1.8.4
 
 **BUILT 2026-11-30** ([slice 3](../protocols/admission-fix-forward.md#slice-3---the-emission-side-built-2026-11-30)):
 `externalJoin`'s `asANewPerson: 'ask'` answers `no_leaf_of_user` before building anything, and
-`requestReAdd` passes it on both of a group's joins and asks a member with no self-join. **Owed:**
+`requestReAdd` passes it on both of a group's joins and asks a member as a new person (`asANewPerson`:
+no push wake, one queued copy, put again only when the epoch pair or the seat moves, the asker told a
+member must add them; an Android phone still woken refuses it before the lock and remembers it).
+**Ships in `1.8.4-alpha.8`.** **Owed:**
 (1) the rig reading of ADM-11/12 (`archive/admitcard.mjs`, now reading this door: its fault is a
-witness that must catch no commit) on dev once a pre-release carries it - the lead's, the day it is
-installed; (2) `minClientVersion` raised to the stable carrying it once BOTH stores serve it (the
+witness, scoped to the row groups, that must catch no commit, and the new device must log its
+`no_leaf_of_user`) on dev once that pre-release carries it - the lead's, the day it is installed;
+(1b) BEFORE THE STABLE, the read-only baseline on production's chat database, run by the lead:
+`SELECT kind, count(*) FROM uninvited_entries WHERE kind LIKE 'entrant-%' GROUP BY kind;` -
+its result written to [the gate](../protocols/admission-fix-forward.md#the-gate-that-lifts-the-refusal); (2) `minClientVersion` raised to the stable carrying it once BOTH stores serve it (the
 floor rule, a production setting); (3) 14 days later, the gate's measurement below. *Size: one rig
 run, one gesture, then ten minutes after the wait.*
 

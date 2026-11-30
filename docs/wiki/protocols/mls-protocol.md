@@ -1442,10 +1442,11 @@ finds them in the tree.
 GROUP conversation `requestReAdd` passes `asANewPerson: 'ask'` to every join it makes - the first one
 and the D1 further-device self-join - and `externalJoin` answers a served tree holding no leaf of the
 account (`external_join_standing` = `no-leaf-of-user`) with the typed refusal `no_leaf_of_user`,
-before anything is built. The device then sends a plain `welcome_request` (never `selfJoinIfNobody`:
-it has nothing in the tree to vouch for it), which a member online is shown as this card and which
-the server otherwise keeps for every member's next connection; the cadence asks again until the
-Welcome lands. Never in a 1:1, whose peer IS the conversation: its join is unchanged and its entry
+before anything is built. The device then sends a new person's `welcome_request` (`asANewPerson`,
+never `selfJoinIfNobody`: it has nothing in the tree to vouch for it), which a member online is shown
+as this card and which the server otherwise keeps for every member's next connection, waking no phone;
+it is put again only when the epoch pair or the seat moves, and the asker is told a member must add
+them. Never in a 1:1, whose peer IS the conversation: its join is unchanged and its entry
 stays `entrant-direct-peer` ([admission-fix-forward](admission-fix-forward.md#slice-3---the-emission-side-built-2026-11-30)).
 
 **An answer leaves the screen only when it happened** (`joinAnswers.ts`). The invite never throws; it

@@ -375,6 +375,49 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
     });
   });
 
+  describe("a new person's ask (asANewPerson, slice 3 of the admission fix-forward)", () => {
+    it('is stored for every member, and wakes no phone: only a member app answers it', async () => {
+      const res = await service.notifyWelcomeRequest('requ', { ...body, asANewPerson: true });
+
+      expect(res.status).toBe('no_peer_online');
+      expect(fcmWake).not.toHaveBeenCalled();
+      expect(res.facts?.holders.wakeSent).toBe(false);
+      expect(sets.get(`pending_welcome:${G1}`)?.has('requ:reqd')).toBe(true);
+      expect(lists.get('pending_welcome_notify:ua')).toHaveLength(1);
+    });
+
+    it('keeps ONE queued copy per member however often it is put again', async () => {
+      for (let i = 0; i < 3; i++) {
+        await service.notifyWelcomeRequest('requ', { ...body, asANewPerson: true });
+      }
+      expect(lists.get('pending_welcome_notify:ua')).toHaveLength(1);
+    });
+
+    it('is never read as a further device that joins by itself', async () => {
+      openTheDoor();
+      groupInfoRepo.findOne.mockResolvedValue({ groupId: G1, groupInfo: 'AAA', baseEpoch: 7 });
+      await service.notifyWelcomeRequest('requ', {
+        ...body,
+        asANewPerson: true,
+        selfJoinIfNobody: true,
+      });
+      expect(sets.get(`pending_welcome:${G1}`)?.has('requ:reqd')).toBe(true);
+    });
+
+    it('is forwarded to an online member as any ask', async () => {
+      redis.exists.mockResolvedValue(1);
+      const res = await service.notifyWelcomeRequest('requ', { ...body, asANewPerson: true });
+      expect(res.status).toBe('forwarded');
+    });
+  });
+
+  it('an ordinary ask put again keeps one queued copy per member too, and still wakes', async () => {
+    await service.notifyWelcomeRequest('requ', body);
+    await service.notifyWelcomeRequest('requ', body);
+    expect(lists.get('pending_welcome_notify:ua')).toHaveLength(1);
+    expect(fcmWake).toHaveBeenCalledTimes(2);
+  });
+
   it('carries no facts when a member device is online', async () => {
     redis.exists.mockResolvedValue(1);
     const res = await service.notifyWelcomeRequest('requ', body);

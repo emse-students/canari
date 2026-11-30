@@ -1244,8 +1244,11 @@ with the fifth account (W9, its ONLY seat - the row revokes every device of that
 row may rest on it) and the peer; W9's device is revoked and the run waits until no device of the
 person is active in either group while the roster seat stands (`noLeafPremise`); then the NEW
 device, holding no leaf of its account, builds no external commit and asks a member (slice 3). A
-request-stage fault on the commit route (`ADMIT_CARD_FAULT`, `status-unsent 503`) is a WITNESS: it
-must catch nothing, and both rows fail on a commit it does catch (`noOwnCommit`). W6 must show the
+request-stage fault on the commit route, one rule per row group (`admitCardFaults`, `status-unsent 503`,
+scoped by `bodyIncludes`), is a WITNESS: it must catch nothing in that row's group, a row fails on a
+commit it does catch (`noOwnCommit`), and the new device must say it read its door for that group
+(`noLeafReadLines`: `[READD] <g8>... externalJoin -> no_leaf_of_user`), so a silent witness is never
+taken for a pass. W6 must show the
 card, raised on the `seat` branch (`askLinesFor`, `seatRemovedLines`); Refuser must remove the seat;
 Accepter must bring the person back. Before slice 3 (the reading of 2026-11-26) the fault held back a
 commit the client still built, and ADM-11 replayed it after the Decline (`403 NOT_A_MEMBER`); a

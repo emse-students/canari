@@ -40,6 +40,7 @@ describe('MessagingService - notifyWelcomeRequest wakes no phone for an ask', ()
     pipeline: jest.fn(() => ({
       sadd: jest.fn().mockReturnThis(),
       rpush: jest.fn().mockReturnThis(),
+      lrem: jest.fn().mockReturnThis(),
       expire: jest.fn().mockReturnThis(),
       exec: jest.fn().mockResolvedValue([]),
     })),

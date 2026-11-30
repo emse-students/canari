@@ -264,7 +264,10 @@ logs it, but no answer makes the request durable:
   ([one door per answer](mls-availability-no-holder.md#decisions-taken-2026-10-31)).
 - A record of "already asked against this epoch pair" was tried in review and REMOVED: in a quiet
   group the pair never moves, and the presence edge does not watch group members, so the device
-  would wait for a reload.
+  would wait for a reload. **A NEW PERSON'S ask is the exception** (slice 3,
+  [admission-fix-forward](admission-fix-forward.md#slice-3---the-emission-side-built-2026-11-30)):
+  its seat does not depend on its ask reaching anyone, because every member's own sweep raises the
+  card for a seat with no leaf, so its answer IS recorded against the pair and the seat.
 
 **What it costs.** A device with a `pending` seat is also added by every member's own
 pending-invitation sweep from that durable row (`processPendingInvitations`). A device with NO seat

@@ -23,6 +23,7 @@ import { purgeLocalConversationRecord } from './groupActions';
 import { enumerateNotReadyGroups } from './notReadyRegistry';
 import { retireIfEvicted } from './eviction';
 import { isUnopenableHere, resetNoHolderReadings } from './noHolder.svelte';
+import { isAskedAsANewPerson } from './newPersonAsk.svelte';
 import {
   resetReportedUninvitedEntries,
   setUninvitedEntryReporter,
@@ -332,10 +333,14 @@ describe('requestReAdd', () => {
 
         expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
         expect(deps.mlsService.externalJoin).toHaveBeenCalledWith('g1', GROUP_DOOR);
-        // A PLAIN ask, kept for every member's next connection - never `selfJoinIfNobody`: a user
-        // with no leaf has nothing in the tree to vouch for it, so there is no door of its own.
+        // A NEW PERSON'S ask, kept for every member's next connection - never `selfJoinIfNobody`: a
+        // user with no leaf has nothing in the tree to vouch for it, so there is no door of its own.
         expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
-        expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledWith('g1');
+        expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledWith('g1', {
+          asANewPerson: true,
+        });
+        // The conversation's notice says what it waits for - a member's Add.
+        expect(isAskedAsANewPerson('g1')).toBe(true);
         expect(deps.mlsService.updateInvitationStatus).not.toHaveBeenCalled();
         expect(deps.onGroupReady).not.toHaveBeenCalled();
         // Still on the watchdog's cadence: the ask is put again until a member's Welcome lands.
@@ -358,10 +363,10 @@ describe('requestReAdd', () => {
       expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(2);
     });
 
-    it('the D1 self-join that finds no leaf of the account on its fresh base asks too, never joins', async () => {
+    it('the D1 self-join that finds no leaf of the account on its fresh base never joins, and asks once per pass', async () => {
       // The account's other leaf was removed between the two reads: the further device's self-join
-      // would now be an entry no member made. Its first ask (`selfJoinIfNobody`) was not kept by the
-      // server, so a plain one is put, kept for every member's next connection.
+      // would now be an entry no member made. One ask was already put this pass, so none is added:
+      // the next pass's first join reads the same tree and asks as a new person.
       const deps = makeDeps();
       deps.mlsService.getDeviceMemberships = vi
         .fn()
@@ -380,11 +385,140 @@ describe('requestReAdd', () => {
 
       expect(deps.mlsService.externalJoin).toHaveBeenNthCalledWith(2, 'g1', D1_GROUP_DOOR);
       expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(2);
-      expect(deps.mlsService.sendWelcomeRequest).toHaveBeenNthCalledWith(1, 'g1', {
+      expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+      expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledWith('g1', {
         selfJoinIfNobody: true,
       });
-      expect(deps.mlsService.sendWelcomeRequest).toHaveBeenNthCalledWith(2, 'g1');
       expect(deps.mlsService.updateInvitationStatus).not.toHaveBeenCalled();
+      expect(deps.log).toHaveBeenCalledWith(
+        expect.stringContaining('the next pass asks as a new person')
+      );
+
+      // The next pass: the first join reads the same tree, and the new person's ask is put.
+      resetReAddCooldowns();
+      deps.mlsService.externalJoin = vi
+        .fn()
+        .mockResolvedValue({ joined: false, reason: 'no_leaf_of_user' });
+      await requestReAdd('g1', deps);
+      expect(deps.mlsService.sendWelcomeRequest).toHaveBeenLastCalledWith('g1', {
+        asANewPerson: true,
+      });
+    });
+
+    describe('the ask is recorded against the epoch pair and the seat, never a clock', () => {
+      const atPair = (activeEpoch: number) =>
+        vi.fn().mockResolvedValue({
+          groupId: 'g1',
+          isGroup: true,
+          deletedAt: null,
+          baseEpoch: activeEpoch,
+          activeEpoch,
+        });
+      // Between two passes of one session only the cadence's throttle is lifted;
+      // `resetReAddCooldowns` would also clear the record, as a new session does.
+      const pass = async (deps: ReturnType<typeof makeDeps>) => {
+        cancelThrottleOnly();
+        await requestReAdd('g1', deps);
+      };
+      let clock = 1_000_000;
+      const cancelThrottleOnly = () => {
+        clock += RECOVERY_TIMEOUT_MS + 1;
+        vi.setSystemTime(clock);
+      };
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(clock);
+      });
+      afterEach(() => vi.useRealTimers());
+
+      it('puts nothing again while the pair and the seat stand', async () => {
+        const deps = newPerson([membership('g1', 'active')], { status: 'stored' });
+        deps.mlsService.getGroupMeta = atPair(4);
+        await pass(deps);
+        await pass(deps);
+        await pass(deps);
+        expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+        expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+        // The seat is still read on every pass: a Decline removing it ends the wait.
+        expect(deps.mlsService.getDeviceMemberships).toHaveBeenCalledTimes(3);
+        expect(isAskedAsANewPerson('g1')).toBe(true);
+      });
+
+      it('asks again once the group moved', async () => {
+        const deps = newPerson([membership('g1', 'active')], { status: 'stored' });
+        deps.mlsService.getGroupMeta = atPair(4);
+        await pass(deps);
+        deps.mlsService.getGroupMeta = atPair(5);
+        await pass(deps);
+        expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+        expect(deps.log).toHaveBeenCalledWith(
+          expect.stringContaining(
+            'moved since this device asked as a new person (4/4|not-pending -> 5/5|not-pending)'
+          )
+        );
+      });
+
+      it('asks again when a peer comes online', async () => {
+        const deps = newPerson([membership('g1', 'active')], { status: 'stored' });
+        deps.mlsService.getGroupMeta = atPair(4);
+        await pass(deps);
+        forgetProvenDeadEnds(deps.log);
+        await pass(deps);
+        expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+      });
+
+      it('records nothing for an ask that was not put (refused, or no answer)', async () => {
+        for (const answer of [{ status: 'refused', reason: 'not_a_member' }, null]) {
+          resetReAddCooldowns();
+          const deps = newPerson([membership('g1', 'active')], answer);
+          deps.mlsService.getGroupMeta = atPair(4);
+          await pass(deps);
+          await pass(deps);
+          expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+          expect(isAskedAsANewPerson('g1')).toBe(false);
+        }
+      });
+
+      it('the notice comes down when the group becomes joinable', async () => {
+        const deps = newPerson([membership('g1', 'active')], { status: 'stored' });
+        deps.mlsService.getGroupMeta = atPair(4);
+        await pass(deps);
+        cancelReAdd('g1');
+        expect(isAskedAsANewPerson('g1')).toBe(false);
+        await pass(deps);
+        expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it("never in a 1:1's D1 self-join either: the peer's further device joins on the base as before", async () => {
+      const deps = makeDeps({
+        conversations: makeConversations([
+          ['g1', { id: 'g1', name: 'Peer', lifecycle: 'pending', conversationType: 'direct' }],
+        ]),
+      });
+      deps.mlsService.getGroupMeta = vi
+        .fn()
+        .mockResolvedValue({ groupId: 'g1', isGroup: false, name: '', deletedAt: null });
+      deps.mlsService.getDeviceMemberships = vi
+        .fn()
+        .mockResolvedValue([
+          membership('g1', 'pending', { welcomeQueued: false, addInFlight: false }),
+        ]);
+      deps.mlsService.externalJoin = vi
+        .fn()
+        .mockResolvedValueOnce({ joined: false, reason: 'further_device' })
+        .mockResolvedValueOnce({ joined: true });
+      deps.mlsService.sendWelcomeRequest = vi
+        .fn()
+        .mockResolvedValue({ status: 'stored', selfJoin: true });
+
+      await requestReAdd('g1', deps);
+
+      expect(deps.mlsService.externalJoin).toHaveBeenNthCalledWith(1, 'g1', {
+        asAFurtherDevice: 'ask',
+      });
+      expect(deps.mlsService.externalJoin).toHaveBeenNthCalledWith(2, 'g1', { welcomeOwed: 'ask' });
+      expect(deps.mlsService.updateInvitationStatus).toHaveBeenCalled();
     });
 
     it('never in a 1:1: the peer IS the conversation, and its own door stays open', async () => {

@@ -2283,10 +2283,15 @@ export interface IMlsService {
    * `selfJoinIfNobody`: the ask of a FURTHER device that joins by itself when no member device is
    * online (D1) - the server then stores, queues and wakes nothing, so a member's background Add
    * never races the device's own commit. One door per answer.
+   *
+   * `asANewPerson`: the ask of a device whose served tree holds no leaf of its account (slice 3 of
+   * the admission fix-forward) - only a member's gesture admits it, so the server wakes no phone to
+   * answer it in the background (which would only refuse it `newcomer`), keeps one queued copy per
+   * member, and says it at its 1st, 10th, 100th repeat, as for an invitation link's ask.
    */
   sendWelcomeRequest(
     groupId: string,
-    opts?: { selfJoinIfNobody?: boolean }
+    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean }
   ): Promise<WelcomeRequestAnswer>;
 
   /**

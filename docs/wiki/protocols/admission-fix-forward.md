@@ -191,15 +191,57 @@ account's other leaf between the two reads (`{ welcomeOwed: 'ask', asANewPerson:
 group never passes it (an external commit is how its members enter), and a 1:1 never does: its peer
 IS the conversation, so its entry stays legitimate and is still reported `entrant-direct-peer`.
 
-**The ask, and nothing else.** On `no_leaf_of_user` the device sends a plain `welcome_request` -
-never `selfJoinIfNobody`, because a user with no leaf has nothing in the tree to vouch for it
+**The ask, and nothing else.** On `no_leaf_of_user` the device sends a NEW PERSON'S `welcome_request`
+(`sendWelcomeRequest(groupId, { asANewPerson: true })`) - never `selfJoinIfNobody`, because a user
+with no leaf has nothing in the tree to vouch for it
 ([mls-availability-no-holder](mls-availability-no-holder.md#decisions-taken-2026-10-31)) - and
 returns. A member online is shown the card (`handleWelcomeRequest` -> `askAMemberToAdmit`, slice 2);
-with nobody online the server keeps the ask for every member's next connection. The not-ready
-marker keeps the group on the watchdog's cadence, which asks again until the member's Welcome lands
-(as an invitation link's seat does). Reached from the D1 path, the further device's first ask
-(`selfJoinIfNobody`) was answered `stored` with the self-join open - an ask the server does not keep -
-so the plain ask is what waits for a member.
+with nobody online the server keeps the ask for every member's next connection.
+
+**The fact travels with the ask (review of #4297).** The ask carries `asANewPerson`, and
+`notifyWelcomeRequest` handles it as an invitation link's (`awaiting`) ask: NO `welcome_request_pending`
+push (an Android phone's background answer would only refuse a user with no leaf `newcomer`, after a
+lock, a key-package fetch and a load - on every member's phone, on every re-ask), its START /
+candidate / `NO_PEER_ONLINE` lines said at the 1st, 10th, 100th repeat (`ask=new-person`), never read
+as a self-joining further device, and the no-holder facts asked without their history fetch. The flag
+only makes the server do LESS for the asker, so it needs no proof: a client lying with it loses its
+own background answer. And EVERY ask now removes the copy it queued before (`LREM` then `RPUSH` on
+`pending_welcome_notify:<member>`, the same frame bytes), so a member reconnecting after a long wait
+drains one frame per asker, not one per re-ask.
+
+**A phone still woken refuses it before the lock, and remembers it.** A pre-slice-3 asker (or any
+other wake) can still reach a phone's background path for a new person. Step 0 of
+`processWelcomeRequestBackground` now calls `nativeWelcomeRequestRefusedBeforeTheLock`
+(`welcome_request_refused_before_the_lock`, `mobile/background.rs`): the known-refused ledger first,
+then `user_holds_leaf` on the loaded `mls.bin` - BEFORE the lock and the key-package fetch. A user with
+no leaf is refused `newcomer` and written to the ledger (`{digest, newcomer: true}` under
+`group|target`), so the next push for the same bytes answers `newcomer-known` from the ledger without
+loading the group. Pinned by `a_new_person_is_refused_before_the_lock_and_remembered_against_the_bytes`.
+
+**The ask is put once per state, not once per minute.** The answer (`stored` or `forwarded`) is
+recorded against what it was put on - the group's epoch pair and this device's seat reading
+(`askedAsANewPersonAt`, `${base}/${active}|${reading}`, `recovery.ts`). While both stand, the pass
+reads the pair and the seat (a Decline removes the seat and ends the wait) and skips the base fetch,
+the standing read and the ask: the same join would read the same tree. A member's Add moves the pair;
+a pair moved, a new session (`resetReAddCooldowns`), a peer coming online (`forgetProvenDeadEnds`) and
+the group becoming joinable (`cancelReAdd`) each drop the record, and the door is read again. A
+refused ask or no answer is not recorded. **Why a record is safe here when it was removed for the
+further device's ask** ([recovery ladder](mls-recovery-ladder.md)): a new person's seat does not
+depend on its own ask reaching anyone - every member's own sweep raises the card for a seat with no
+leaf (slice 2), so a quiet group whose pair never moves still shows it. The residual, said: the server
+keeps a stored ask 24 h, and a session open past that with none of the events above does not store it
+again; the member's sweep is what still raises the card.
+
+**The asker is told the truth.** The conversation used to show `chat_waiting_own_device` (the add
+"happens by itself"), false for a person only a member can let in. A typed state,
+`newPersonAsk.svelte.ts` (`noteAskedAsANewPerson`, written by `requestReAdd` on the answer, taken down
+by `cancelReAdd` and a new session), makes `ChatArea` show `chat_asked_as_new_person_notice` instead
+("Un membre doit t'ajouter à cette conversation : ta demande a été transmise...").
+
+**One ask per pass on the D1 path.** Reached from the D1 self-join, the further device's first ask
+(`selfJoinIfNobody`) was already put this pass; a `no_leaf_of_user` on the self-join's fresh base puts
+no second one. It logs "the next pass asks as a new person" and returns, and the next pass's first
+join reads the same tree and puts the new person's ask.
 
 **What the reporting becomes.** `enteredWithNoLeafAtEpoch` can now be set only by a join that did
 not ask as a new person, which from `requestReAdd` is a 1:1. The report stays for every kind: a
@@ -210,7 +252,11 @@ is what names it.
 submitted nothing, no window opened; decided again on a retry's fresh base; the D1 join refused on a
 base with no leaf of the account and let in on one still holding it), `recovery.test.ts` (one case per
 seat reading that reaches the door - `unhonoured-seat`, `not-pending`, `no-device-row` - asking once
-with no self-join; the D1 self-join asking on a lost leaf; a 1:1 unchanged), and
+as a new person with no self-join; the D1 self-join putting no second ask and the next pass asking; the
+record held while the pair and the seat stand and dropped on a move, a peer online, a joinable group,
+and never written for a refused ask; a 1:1 unchanged, its D1 self-join included), the server's
+`messaging.no-holder-facts.spec.ts` (a new person's ask stored with no wake, one queued copy per member,
+never read as a self-joining further device), and
 `mls-core/tests/admission_policy.rs`, where the three group producers (a seat whose KeyPackage was
 skipped, a user whose only device was revoked and swept, an only leaf evicted on a standing seat)
 read `NoLeafOfUser` and are brought in by a member's Add and Welcome, while the 1:1 peer still enters
@@ -219,13 +265,23 @@ member's Add refuses a package naming a known device under another key (`Signatu
 device that lost its identity comes back under a new id instead.
 
 **The rig rows read it too.** `archive/admitcard.mjs` (ADM-11, ADM-12) keeps its request-stage fault
-as a WITNESS: on a client at this build it catches no external commit, and both rows fail on one it
-does catch. ADM-11 no longer replays a kept commit after the Decline - there is none; the server's
+as a WITNESS, one rule per row group (`admitCardFaults`, scoped by `bodyIncludes`): on a client at this
+build it catches no external commit in that row's group, and the row fails on one it does catch. A
+silent witness proves nothing by itself, so each row also reads the new device's own
+`[READD] <g8>... externalJoin -> no_leaf_of_user` for its group (`noLeafReadLines`). ADM-11 no longer replays a kept commit after the Decline - there is none; the server's
 `403 NOT_A_MEMBER` for a removed seat was read on 2026-11-26.
 
-**Owed.** The rig reading of ADM-11/12 on dev once a pre-release carries this; then
+**Owed.** The rig reading of ADM-11/12 on dev once a pre-release carries this (`1.8.4-alpha.8`); the
+production count below, read before the stable; then
 `minClientVersion` raised to the stable carrying it once both stores serve it, and after 14 days at
 that floor, [the gate's measurement](#the-gate-that-lifts-the-refusal).
+
+**The count read before the stable** (read-only, on production's chat database), the gate's baseline
+so the measurement 14 days after the floor has a number to fall from:
+
+```sql
+SELECT kind, count(*) FROM uninvited_entries WHERE kind LIKE 'entrant-%' GROUP BY kind;
+```
 
 ## Slice 2's reading on a built state (2026-11-26)
 
