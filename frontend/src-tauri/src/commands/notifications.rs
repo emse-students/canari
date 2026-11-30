@@ -364,32 +364,36 @@ pub(crate) async fn list_delivered_notices() -> Vec<String> {
         };
         let (tx, rx) = tokio::sync::oneshot::channel::<Vec<String>>();
         let tx = Mutex::new(Some(tx));
-        let block = RcBlock::new(move |joined: *mut AnyObject| {
-            let links = if joined.is_null() {
-                Vec::new()
-            } else {
-                // SAFETY: `joined` is the NSString the handler passes, alive for this call.
-                let utf8: *const c_char = unsafe { msg_send![joined, UTF8String] };
-                if utf8.is_null() {
+        // The block (not Send) lives in this inner scope, which ends BEFORE the await: the command's
+        // future must be Send.
+        {
+            let block = RcBlock::new(move |joined: *mut AnyObject| {
+                let links = if joined.is_null() {
                     Vec::new()
                 } else {
-                    // SAFETY: a non-null UTF8String is NUL-terminated and lives as long as `joined`.
-                    unsafe { CStr::from_ptr(utf8) }
-                        .to_string_lossy()
-                        .split('\n')
-                        .filter(|l| !l.is_empty())
-                        .map(str::to_owned)
-                        .collect()
+                    // SAFETY: `joined` is the NSString the handler passes, alive for this call.
+                    let utf8: *const c_char = unsafe { msg_send![joined, UTF8String] };
+                    if utf8.is_null() {
+                        Vec::new()
+                    } else {
+                        // SAFETY: a non-null UTF8String is NUL-terminated and lives as long as `joined`.
+                        unsafe { CStr::from_ptr(utf8) }
+                            .to_string_lossy()
+                            .split('\n')
+                            .filter(|l| !l.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    }
+                };
+                if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+                    let _ = tx.send(links);
                 }
-            };
-            if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
-                let _ = tx.send(links);
+            });
+            // SAFETY: `deliveredDeepLinksThen:` is a class method declared `+ (void)` taking one block in
+            // canari_push.mm; the block is copied by the callee and called once.
+            unsafe {
+                let _: () = msg_send![class, deliveredDeepLinksThen: &*block];
             }
-        });
-        // SAFETY: `deliveredDeepLinksThen:` is a class method declared `+ (void)` taking one block in
-        // canari_push.mm; the block is copied by the callee and called once.
-        unsafe {
-            let _: () = msg_send![class, deliveredDeepLinksThen: &*block];
         }
         // The handler is the only sender: a dropped one (never called) ends the wait as an error.
         rx.await.unwrap_or_else(|_| {
