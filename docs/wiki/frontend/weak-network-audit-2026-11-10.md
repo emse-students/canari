@@ -229,13 +229,20 @@ an unhandled rejection before the component mounts. Nothing is a timer.
   [legacy-compatibility](../legacy-compatibility.md)) and a spec: a server change of its own.
 
 **Built 2026-11-30 - `revoked-leaves` as a `GET`.** `GET mls/groups/:groupId/revoked-leaves` answers the
-revoked devices among the group's bound users (the `POST`'s binding, unchanged: a device row of any
-status, a seat, or the exact device a revocation recorded), `{ revoked: [{ userId, deviceId }] }`; the
+revoked devices THIS GROUP HELD (a device row of that exact `userId:deviceId`, any status, or the exact
+device a revocation recorded; never a whole user, never a seat holder's other devices, so it names
+nothing that was not here - charter principle 1 - and is bounded at 5000, `413` beyond). First
+draft bound every user's active revocations and, measured on dev, was LARGER than the `POST` it
+replaced (see the measurement below), `{ revoked: [{ userId, deviceId }] }`; the
 client (`fetchRevokedLeaves`) intersects it with its own tree by `lower(user):device`, so the tens of kB
 of leaf identities no longer leave the phone and the answer is one request whatever the tree's size
 (the 1000-identity chunking belonged to the body). A server without the route answers `404` and the
 client falls back to the `POST` (a dated shim). Pinned by `members.controller.revoked-leaves.spec.ts`
-and `mlsDeliveryApi.revokedLeaves.test.ts`. Not measured on a phone: the saving is the upload of the
+and `mlsDeliveryApi.revokedLeaves.test.ts`. **Measured on dev (read-only `GROUP BY`, 2026-11-30)**, largest key group (39 device rows, 4 users):
+the `POST` body is about 5.9 kB (39 identities x ~150 B); the first-draft `GET` named 61 revoked
+devices, about 10.7 kB - bigger, because every active revocation of every bound user counts, 5 years
+of rotation included; the exact-device `GET` names 2 devices, about 0.35 kB. The `POST` grows with the
+tree (1000 identities, ~150 kB), the `GET` with the group's revoked devices only. Not measured on a phone: the saving is the upload of the
 body on a thin link (a community of a few hundred devices); owed, with the rig's boot probe below.
 
 ### 3.9 The request gate, investigated (owner's question, 2026-11-11)

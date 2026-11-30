@@ -160,12 +160,13 @@ describe('fetchRevokedLeaves - a server with no GET (legacy shim)', () => {
     }
   });
 
-  it('a 404 that the POST also refuses is the GROUP, not the route: it throws and keeps asking the GET', async () => {
-    const { api: a, calls } = api(() => new Response('', { status: 404 }));
+  it('a 403 (the guard: NOT_A_MEMBER) throws, sends no POST and leaves the GET in use', async () => {
+    const { api: a, calls } = api(() => new Response('{"code":"NOT_A_MEMBER"}', { status: 403 }));
 
-    await expect(a.fetchRevokedLeaves('kg-1', ['bob:x'])).rejects.toThrow('404');
-    await expect(a.fetchRevokedLeaves('kg-1', ['bob:x'])).rejects.toThrow('404');
+    await expect(a.fetchRevokedLeaves('kg-1', ['bob:x'])).rejects.toThrow('403');
+    await expect(a.fetchRevokedLeaves('kg-2', ['bob:x'])).rejects.toThrow('403');
 
-    expect(calls.map((c) => c.method)).toEqual(['GET', 'POST', 'GET', 'POST']);
+    // Never a POST, and the flag stays unset: the second group asked the GET again.
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'GET']);
   });
 });

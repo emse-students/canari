@@ -66,7 +66,7 @@ measured backfill.
 ### The revoked-leaves read by `POST` (2026-11-30)
 
 - **What.** `GET /api/mls/groups/:groupId/revoked-leaves` (`listRevokedLeaves`) names the revoked devices
-  among a group's members and the client intersects it with its tree; before, the tree travelled in a
+  THIS GROUP HELD (exact device rows, never a whole user) and the client intersects it with its tree; before, the tree travelled in a
   `POST` body ([audit 4.3](frontend/weak-network-audit-2026-11-10.md)). Two halves stay for the old side:
   the server's `POST` route (`getRevokedLeaves`, for a client of `1.8.3` or before), and the client's
   fallback to it (`postRevokedLeaves` in `mlsDeliveryApi.ts`, one `[LEGACY]` warn per session) for a

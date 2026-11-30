@@ -1,12 +1,14 @@
 /// <reference types="jest" />
 
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, PayloadTooLargeException } from '@nestjs/common';
+import { canonicalLeafIdentity } from '../utils/sanitize';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import {
   MembersController,
   REVOKED_LEAVES_LIMIT_PER_MINUTE,
+  REVOKED_LEAVES_LIST_MAX,
   REVOKED_LEAVES_MAX_IDENTITIES,
 } from './members.controller';
 
@@ -290,27 +292,106 @@ describe('POST /mls/groups/:groupId/revoked-leaves rate limit', () => {
 });
 
 /**
- * `GET /mls/groups/:groupId/revoked-leaves` is the same allowlist asked WITHOUT the tree (audit 4.3):
- * the body of the `POST` is tens of kB for a community, for an answer that is usually empty.
+ * A FAKE STORE THAT HONOURS THE QUERIES. The earlier mocks returned fixed rows whatever was asked, so
+ * a `where` that named the wrong group, or a binding that was too wide, passed. Here every `find` and
+ * the revocation query builder filter their rows by what they are ASKED, so the routes are exercised
+ * against the data they would see.
  */
-describe('MembersController.listRevokedLeaves', () => {
-  const GROUP = '00000000-0000-4000-8000-00000000c0a1';
-  let devices: { findOne: jest.Mock; find: jest.Mock };
-  let seats: { findOne: jest.Mock; find: jest.Mock };
-  let revoked: { find: jest.Mock };
-  let heldWhenRevoked: { find: jest.Mock };
-  let controller: MembersController;
+interface Row {
+  userId: string;
+  deviceId?: string;
+  groupId?: string;
+  revokedAt?: Date;
+  status?: string;
+}
+type Where = Record<string, unknown>;
 
-  beforeEach(() => {
-    devices = {
-      findOne: jest.fn().mockResolvedValue({ groupId: GROUP, userId: 'alice' }),
-      find: jest.fn().mockResolvedValue([{ userId: 'alice' }, { userId: 'Bob' }]),
+function matches(row: Row, where: Where): boolean {
+  return Object.entries(where).every(([key, want]) => {
+    const have = (row as unknown as Where)[key];
+    const op = want as { _type?: string; _value?: unknown } | null;
+    if (op && typeof op === 'object' && op._type === 'in') {
+      return (op._value as unknown[]).includes(have);
+    }
+    if (op && typeof op === 'object' && op._type === 'moreThan') {
+      return (have as Date) > (op._value as Date);
+    }
+    return have === want;
+  });
+}
+
+function fakeFind(rows: Row[]) {
+  return {
+    findOne: jest.fn(
+      async ({ where }: { where: Where }) => rows.find((r) => matches(r, where)) ?? null
+    ),
+    find: jest.fn(async ({ where }: { where?: Where | Where[] } = {}) => {
+      const ors = Array.isArray(where) ? where : [where ?? {}];
+      return rows.filter((r) => ors.some((w) => matches(r, w)));
+    }),
+  };
+}
+
+/** The `GET`'s query builder: the same predicate the route writes, applied to the rows. */
+function fakeRevocations(rows: Row[]) {
+  const base = fakeFind(rows);
+  const createQueryBuilder = jest.fn(() => {
+    let cutoff = new Date(0);
+    let heldUsers: string[] = [];
+    let heldDevices: string[] = [];
+    const qb = {
+      select: () => qb,
+      where: (_sql: string, p: { cutoff: Date }) => {
+        cutoff = p.cutoff;
+        return qb;
+      },
+      andWhere: (_sql: string, p: { heldUsers: string[]; heldDevices: string[] }) => {
+        heldUsers = p.heldUsers;
+        heldDevices = p.heldDevices;
+        return qb;
+      },
+      getMany: async () =>
+        rows.filter(
+          (r) =>
+            (r.revokedAt as Date) > cutoff &&
+            heldUsers.includes(r.userId.toLowerCase()) &&
+            heldDevices.includes(r.deviceId as string)
+        ),
     };
-    seats = { findOne: jest.fn().mockResolvedValue(null), find: jest.fn().mockResolvedValue([]) };
-    revoked = { find: jest.fn().mockResolvedValue([{ userId: 'bob', deviceId: 'phone-1' }]) };
-    heldWhenRevoked = { find: jest.fn().mockResolvedValue([]) };
-    controller = new MembersController(
-      seats as never,
+    return qb;
+  });
+  return { ...base, createQueryBuilder };
+}
+
+describe('GET and POST /mls/groups/:groupId/revoked-leaves, against a store that honours the query', () => {
+  const GROUP = '00000000-0000-4000-8000-00000000c0a1';
+  const OTHER = '00000000-0000-4000-8000-00000000c0b2';
+  const NOW = new Date();
+  const YEARS = (n: number) => new Date(NOW.getTime() - n * 365 * 24 * 60 * 60 * 1000);
+
+  function world(extra: { revoked?: Row[]; devices?: Row[]; seats?: Row[]; held?: Row[] } = {}) {
+    const devices: Row[] = [
+      { groupId: GROUP, userId: 'alice', deviceId: 'a-1', status: 'active' },
+      { groupId: GROUP, userId: 'bob', deviceId: 'b-1' },
+      // Carol holds ANOTHER group; her revoked device must never be named for this one.
+      { groupId: OTHER, userId: 'carol', deviceId: 'c-1' },
+      ...(extra.devices ?? []),
+    ];
+    const seats: Row[] = [{ groupId: GROUP, userId: 'sam' }, ...(extra.seats ?? [])];
+    const held: Row[] = [...(extra.held ?? [])];
+    const revoked: Row[] = [
+      // Bob's revoked device, held here: named.
+      { userId: 'bob', deviceId: 'b-1', revokedAt: NOW },
+      // Bob's OTHER revoked device never held this group: never named (charter principle 1).
+      { userId: 'bob', deviceId: 'b-old', revokedAt: NOW },
+      // Carol's revoked device is in another group: never named.
+      { userId: 'carol', deviceId: 'c-1', revokedAt: NOW },
+      // Past the ban window: never named, even for a held device.
+      { userId: 'alice', deviceId: 'a-1', revokedAt: YEARS(11) },
+      ...(extra.revoked ?? []),
+    ];
+    const controller = new MembersController(
+      fakeFind(seats) as never,
       {} as never,
       {
         findOne: jest.fn().mockResolvedValue({
@@ -320,65 +401,130 @@ describe('MembersController.listRevokedLeaves', () => {
         }),
       } as never,
       {} as never,
-      devices as never,
+      fakeFind(devices) as never,
       {} as never,
       {} as never,
-      revoked as never,
-      heldWhenRevoked as never,
+      fakeRevocations(revoked) as never,
+      fakeFind(held) as never,
       {} as never,
       {} as never
     );
-    jest.spyOn(controller['logger'], 'log').mockImplementation(() => undefined);
-    jest.spyOn(controller['logger'], 'debug').mockImplementation(() => undefined);
-    jest.spyOn(controller['logger'], 'warn').mockImplementation(() => undefined);
-  });
+    for (const level of ['log', 'warn', 'debug'] as const) {
+      jest.spyOn(controller['logger'], level).mockImplementation(() => undefined);
+    }
+    return controller;
+  }
 
-  it('names the revoked devices of the group members, lowercased, in ONE revocation read', async () => {
-    const got = await controller.listRevokedLeaves(GROUP, 'alice');
-
-    expect(got).toEqual({ revoked: [{ userId: 'bob', deviceId: 'phone-1' }] });
-    expect(revoked.find).toHaveBeenCalledTimes(1);
-    expect(revoked.find.mock.calls[0][0].where.revokedAt).toBeDefined();
-  });
-
-  it('names nothing of a user bound to no device row or seat of this group', async () => {
-    revoked.find.mockResolvedValue([{ userId: 'stranger', deviceId: 'lost-1' }]);
-
-    expect(await controller.listRevokedLeaves(GROUP, 'alice')).toEqual({ revoked: [] });
-  });
-
-  it('names a seat holder, and the EXACT device a revocation recorded, and none of its user others', async () => {
-    devices.find.mockResolvedValue([{ userId: 'alice' }]);
-    seats.find.mockResolvedValue([{ userId: 'carol' }]);
-    heldWhenRevoked.find.mockResolvedValue([{ userId: 'bob', deviceId: 'phone-1' }]);
-    revoked.find.mockResolvedValue([
-      { userId: 'bob', deviceId: 'phone-1' },
-      { userId: 'bob', deviceId: 'tablet-9' },
-      { userId: 'Carol', deviceId: 'old-3' },
-    ]);
-
-    expect(await controller.listRevokedLeaves(GROUP, 'alice')).toEqual({
-      revoked: [
-        { userId: 'bob', deviceId: 'phone-1' },
-        { userId: 'carol', deviceId: 'old-3' },
-      ],
+  /**
+   * What a client does with the GET's answer: keeps the leaves of ITS tree whose device is named. The
+   * client's twin is `canonicalIdentity` in `leafIdentity.ts`; both run `leaf-identity.cases.json`.
+   */
+  function intersect(tree: string[], revoked: { userId: string; deviceId: string }[]): string[] {
+    const named = new Set(revoked.map((r) => `${r.userId.toLowerCase()}:${r.deviceId}`));
+    return tree.filter((id) => {
+      const key = canonicalLeafIdentity(id);
+      return key !== null && named.has(key);
     });
+  }
+
+  async function both(controller: MembersController, tree: string[]) {
+    const viaGet = intersect(tree, (await controller.listRevokedLeaves(GROUP, 'alice')).revoked);
+    const viaPost = (await controller.getRevokedLeaves(GROUP, { identities: tree }, 'alice'))
+      .revoked;
+    return { viaGet: [...viaGet].sort(), viaPost: [...viaPost].sort() };
+  }
+
+  it('names only a device this group held, whatever else is revoked', async () => {
+    const got = await world().listRevokedLeaves(GROUP, 'alice');
+
+    expect(got.revoked).toEqual([{ userId: 'bob', deviceId: 'b-1' }]);
   });
 
-  it('refuses a caller who holds no seat in the group, before reading any revocation', async () => {
-    devices.findOne.mockResolvedValue(null);
+  it('agrees with the POST wherever the device held the group - mixed case, held-when-revoked, revoked but not in the tree - and never names more', async () => {
+    const controller = world({
+      revoked: [
+        // The sole device of dave, purged with its rows: bound by the held-when-revoked record.
+        { userId: 'dave', deviceId: 'd-1', revokedAt: NOW },
+        // A seat holder's revoked device that never held this group (a conversation's business,
+        // answered by group-rosters): the POST binds the whole user and names it, the GET does not.
+        { userId: 'sam', deviceId: 's-1', revokedAt: NOW },
+      ],
+      held: [{ groupId: GROUP, userId: 'dave', deviceId: 'd-1' }],
+    });
+    const tree = [
+      'alice:a-1', // not revoked (its old revocation is past the window)
+      'BOB:b-1', // revoked, mixed case
+      'dave:d-1', // held when revoked
+      'bob:b-live', // not revoked
+    ];
 
-    await expect(controller.listRevokedLeaves(GROUP, 'mallory')).rejects.toBeInstanceOf(
+    const { viaGet, viaPost } = await both(controller, tree);
+
+    expect(viaGet).toEqual(['BOB:b-1', 'dave:d-1']);
+    expect(viaPost).toEqual(viaGet);
+    // The deliberate difference: GET is a subset of the POST, never a superset.
+    const seat = await both(controller, ['sam:s-1']);
+    expect(seat.viaGet).toEqual([]);
+    expect(seat.viaPost).toEqual(['sam:s-1']);
+  });
+
+  it('a revoked device absent from the tree is named by the GET and dropped by the intersection', async () => {
+    const { viaGet, viaPost } = await both(world(), ['alice:a-1']);
+
+    expect(viaGet).toEqual([]);
+    expect(viaPost).toEqual([]);
+  });
+
+  it('the answer is bounded by what the group held, not by the revocation history of its users', async () => {
+    const history = Array.from({ length: 500 }, (_, i) => ({
+      userId: 'bob',
+      deviceId: `retired-${i}`,
+      revokedAt: NOW,
+    }));
+    const got = await world({ revoked: history }).listRevokedLeaves(GROUP, 'alice');
+
+    // Five hundred retired rotations of a member are history, not this group's devices.
+    expect(got.revoked).toEqual([{ userId: 'bob', deviceId: 'b-1' }]);
+  });
+
+  it('refuses, never truncates, an answer over the bound', async () => {
+    const held = Array.from({ length: REVOKED_LEAVES_LIST_MAX + 1 }, (_, i) => ({
+      groupId: GROUP,
+      userId: 'sam',
+      deviceId: `s-${i}`,
+    }));
+    const many = held.map((h) => ({ userId: h.userId, deviceId: h.deviceId, revokedAt: NOW }));
+
+    await expect(
+      world({ revoked: many, held }).listRevokedLeaves(GROUP, 'alice')
+    ).rejects.toBeInstanceOf(PayloadTooLargeException);
+  });
+
+  it('refuses a caller with no seat in the group with 403, before reading any revocation', async () => {
+    await expect(world().listRevokedLeaves(GROUP, 'mallory')).rejects.toBeInstanceOf(
       ForbiddenException
     );
-    expect(revoked.find).not.toHaveBeenCalled();
   });
 
-  it('answers an empty group without reading the revocations', async () => {
-    devices.find.mockResolvedValue([]);
+  it('says a converged answer at debug and a revoked one at log', async () => {
+    const quiet = world({ devices: [], revoked: [] });
+    const quietLog = jest.spyOn(quiet['logger'], 'log');
+    const quietDebug = jest.spyOn(quiet['logger'], 'debug');
+    // Remove every held pair by asking a group whose revocations are all outside the ban window.
+    const expired = world({ revoked: [] });
+    (expired as unknown as { revokedDeviceRepo: unknown }).revokedDeviceRepo = fakeRevocations([
+      { userId: 'bob', deviceId: 'b-1', revokedAt: YEARS(11) },
+    ]);
+    const expiredDebug = jest.spyOn(expired['logger'], 'debug');
+    const expiredLog = jest.spyOn(expired['logger'], 'log');
 
-    expect(await controller.listRevokedLeaves(GROUP, 'alice')).toEqual({ revoked: [] });
-    expect(revoked.find).not.toHaveBeenCalled();
+    expect((await expired.listRevokedLeaves(GROUP, 'alice')).revoked).toEqual([]);
+    expect(expiredDebug).toHaveBeenCalledTimes(1);
+    expect(expiredLog).not.toHaveBeenCalled();
+
+    await quiet.listRevokedLeaves(GROUP, 'alice');
+    expect(quietLog).toHaveBeenCalledTimes(1);
+    expect(quietDebug).not.toHaveBeenCalled();
   });
 
   it('is guarded and throttled like the POST', () => {

@@ -3227,7 +3227,13 @@ export class MlsDeliveryApi {
       { method: 'GET', headers: await this.auth() },
       { requestClass: 'read' }
     );
-    if (res.status === 404) return null;
+    if (res.status === 404) {
+      // The guard answers a non-member 403 NOT_A_MEMBER, never 404: a 404 here is the ROUTE missing.
+      console.debug(
+        `[MLS] revoked-leaves GET answered 404 for ${groupId.slice(0, 8)}... - older server, asking the POST`
+      );
+      return null;
+    }
     if (!res.ok) {
       throw new Error(
         `revoked-leaves of ${groupId.slice(0, 8)}... not answered: ${res.status} body=${(await res.text()).slice(0, 200)}`
@@ -3240,6 +3246,7 @@ export class MlsDeliveryApi {
     const keys = new Set<string>();
     for (const entry of data.revoked as Array<{ userId?: unknown; deviceId?: unknown }>) {
       if (typeof entry?.userId !== 'string' || typeof entry.deviceId !== 'string') continue;
+      // canonicalUserId lowercases ASCII only, exactly as the server's LOWER() over ids and Rust do.
       keys.add(`${canonicalUserId(entry.userId)}:${entry.deviceId}`);
     }
     return keys;
