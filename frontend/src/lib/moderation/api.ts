@@ -298,6 +298,20 @@ export async function getMyMuteStatus(): Promise<UserMuteStatus> {
   return request<UserMuteStatus>('/api/moderation/me/mute-status');
 }
 
+/**
+ * The platform admin clears a reported community nickname from the global queue (recourse, owner
+ * 2026-11-15, decision 6): the version the report names is emptied if it is still shown, and the
+ * report is reviewed. `cleared: false` when that version had already changed.
+ */
+export async function clearReportedNickname(reportId: string): Promise<{ cleared: boolean }> {
+  const answer = await request<{ cleared: boolean }>(
+    `/api/channels/nickname-reports/${encodeURIComponent(reportId)}/clear`,
+    { method: 'POST' }
+  );
+  void loadAdminQueueCounts();
+  return answer;
+}
+
 /** Deletes a reported comment by id (moderator). */
 export async function deleteReportedComment(
   commentId: string

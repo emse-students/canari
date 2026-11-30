@@ -73,7 +73,7 @@ questions the first draft of this page left open, the same day.
    anonymous writer. [WP](backlog.d/p2-a-post-owner-hides-a-comment-under-it.md).
 6. **A reported community nickname goes to that community's moderators**, the platform admin as
    recourse; **a muted person cannot set nicknames**.
-   [WP](backlog.d/p2-a-reported-community-nickname-reaches-the-community-moderators.md).
+   Built: [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports).
 7. **An association's live is ended and moderated (chat lines, viewers) by its other `POST_AS_ASSO`
    holders**, not only by the broadcaster. [WP](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md).
 8. **Agenda: a BDE validates, rejects or deletes an event, but never rewrites another body's event
@@ -82,7 +82,7 @@ questions the first draft of this page left open, the same day.
 9. **Sanctions: the mute extends to votes, comment likes and nicknames.** Community and group messages
    stay outside it - each place regulates itself. Account suspension touches MiConnect and is a
    [decided 2026-11-19: a platform admin suspends, in Canari only](backlog.d/a-platform-admin-suspends-an-account-in-canari.md).
-   Votes and comment likes are built; nicknames: [WP](backlog.d/p2-a-reported-community-nickname-reaches-the-community-moderators.md).
+   Votes and comment likes are built; nicknames: Built: [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports).
 10. **Encrypted groups (MLS): ALL MEMBERS ARE EQUAL.** *"A quoi sert un role d'admin dans les groupes ?
     Les communautes oui, les groupes, tout le monde est a egalite non ?"* The unread `role` column of
     `dm_group_members` and its misleading comment go; removing a member stays open to every member.
@@ -307,8 +307,8 @@ the table above defines it.
 | Erase a bio (never rewrite it; recorded and recoverable; the person is told and the act journaled once their entries land) | **yes** (U2) | **yes, a person of its spaces** (U2) | no | no | writes their own | no |
 | Report a person | - | - | - | - | - | yes |
 | Mute / unmute (ONE platform-wide row) | yes | yes, a person of its spaces (U3) | no (U3) | no | no | no |
-| Set another member's nickname | no | no | no | **yes, unless muted** (today: muted or not, U4) [NICK] | clear their own | no |
-| Handle a reported nickname | **recourse** (today: the only queue, with no tool, U5) [NICK] | no | no | **yes** (today: never sees it) [NICK] | - | a member reports |
+| Set another member's nickname | no | no | no | **yes, unless muted** (U4) | clear their own | no |
+| Handle a reported nickname | **recourse**: clears it from the queue (U5) | no | no | **yes**: reads its community's reports, clears or dismisses (U5) | - | a member reports |
 | Suspend an account | open question | - | - | - | - | - |
 
 - (U1) `CS/users/users.controller.ts` behind `GlobalAdminGuard`, fields in `CS/users/profile-edit.service.ts`.
@@ -357,7 +357,7 @@ ONE store, `content_reports`, ONE queue filtered by scope (`reportInBdeScopeSql`
 | `comment` | who may read it | AP + the comment's regulator | - | delete; the place owner's hide needs no report |
 | `user` | anyone signed in | AP + BM of the person's spaces | - | mute, erase the bio |
 | `live`, `live_chat` | who may watch it | AP + the live's regulator; a `live_chat` line also the bureau | **the bureau: never** [LIVE] | cut, hide the line (also after the end, decision 18), mute |
-| `nickname` | a member of the community | CM of that community, AP as recourse | **AP only** [NICK] | clear it |
+| `nickname` | a member of the community | CM of that community (`GET /channels/workspaces/:id/nickname-reports`), AP as recourse (the global queue) | - | clear it, or dismiss the report |
 | content gone | - | AP | - | review only |
 
 Reviewing (`reviewed` / `dismissed`) is the regulator's, in scope (`SS/moderation/moderation.service.ts`).
@@ -383,7 +383,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 
 | Sanction | Who | What it covers (target) | Today |
 | --- | --- | --- | --- |
-| Mute (one row, platform-wide) | AP, BM of the person's spaces | posts, reactions, comments, republications, reposts, follow requests, lives and their chat, **votes, comment likes, community nicknames** | votes and comment likes are refused to a muted account - a comment like only when it ADDS one: a muted account may take back a like it holds, judged by state in `PostInteractionsService.likeComment`, like `removeReaction` (owner's lead, 2026-11-23) (`votePoll`, `likeComment` call `assertNotMuted` first, `SS/posts/posts.controller.ts`; the served `canVote` and `canLikeComments` read the mute, so the client draws them disabled; `posts.controller.mute-coverage.spec.ts` fails a write route that neither asks the mute nor is exempt); **nicknames are not checked** [NICK] |
+| Mute (one row, platform-wide) | AP, BM of the person's spaces | posts, reactions, comments, republications, reposts, follow requests, lives and their chat, **votes, comment likes, community nicknames** | votes and comment likes are refused to a muted account - a comment like only when it ADDS one: a muted account may take back a like it holds, judged by state in `PostInteractionsService.likeComment`, like `removeReaction` (owner's lead, 2026-11-23) (`votePoll`, `likeComment` call `assertNotMuted` first, `SS/posts/posts.controller.ts`; the served `canVote` and `canLikeComments` read the mute, so the client draws them disabled; `posts.controller.mute-coverage.spec.ts` fails a write route that neither asks the mute nor is exempt); a muted account names nobody in a community and may still clear its own nickname (`CommunityNicknamesService.set`, 403 `NICKNAME_ACTOR_MUTED`, [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports)) |
 | Outside the mute, deliberately | - | community and salon messages, DMs and groups: each place regulates itself (decision 9) | same |
 | Not decided | - | events, forms | not covered |
 | Broadcast ladder | AP, BM | warning, 30-day suspension of broadcasting, withdrawal ([lives](services/lives.md#the-strike-ladder-wp-l8b)) | same |
@@ -398,7 +398,6 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | --- | --- | --- | --- |
 | `GRID` | nothing asserts this page | [the grid as table-driven specs](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md) | `1.8.0` |
 | `HIDE` | a post's owner cannot act on a comment under it | [the place owner hides](backlog.d/p2-a-post-owner-hides-a-comment-under-it.md) | `1.9.0` |
-| `NICK` | a reported nickname reaches a queue with no tool; a muted moderator renames | [nicknames to the community](backlog.d/p2-a-reported-community-nickname-reaches-the-community-moderators.md) | `1.9.0` |
 | `LIVE` | an association's live belongs to its broadcaster alone; a chat line cannot be hidden after the end | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.9.0` |
 | `AGENDA` | a BDE, a super-admin and the AP rewrite another body's event or form | [validate, never rewrite](backlog.d/p2-a-bde-validates-an-event-but-never-rewrites-it.md) | `1.9.0` |
 | `JOURNAL` | no moderator sees what its peers did | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.9.0` |

@@ -42,6 +42,7 @@
     muteUser,
     unmuteUser,
     listMutedUsers,
+    clearReportedNickname,
     deleteReportedComment,
     eraseUserBio,
     type ContentReport,
@@ -395,6 +396,22 @@
     } catch (e) {
       Log.d('admin.moderation.handleDeleteComment failed', e);
       error = describeModerationRefusal(e) ?? m.moderation_delete_comment_error();
+      processingId = null;
+    }
+  }
+
+  /** Clears the reported nickname (recourse), which reviews the report; the queue is then re-read. */
+  async function handleClearNickname(report: ContentReport) {
+    if (report.contentType !== 'nickname') return;
+    processingId = report.id;
+    error = '';
+    try {
+      await clearReportedNickname(report.id);
+      await loadReports();
+    } catch (e) {
+      Log.d('admin.moderation.handleClearNickname failed', e);
+      error = describeModerationRefusal(e) ?? m.moderation_clear_nickname_error();
+    } finally {
       processingId = null;
     }
   }
@@ -871,6 +888,16 @@
                     {m.moderation_supprimer_post()}
                   </Button>
                 </div>
+              {:else if report.contentType === 'nickname' && report.contentPreview}
+                <Button
+                  variant="danger-outline"
+                  size="compact"
+                  onclick={() => handleClearNickname(report)}
+                  disabled={processingId === report.id}
+                >
+                  <Trash2 size={13} />
+                  {m.moderation_clear_nickname()}
+                </Button>
               {:else if report.contentType === 'comment'}
                 <Button
                   variant="danger-outline"
