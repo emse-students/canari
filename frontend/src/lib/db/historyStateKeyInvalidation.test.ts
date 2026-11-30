@@ -65,7 +65,8 @@ describe.each([
   {
     file: 'indexeddb.ts',
     // A readwrite transaction naming the message store. A `readonly` one cannot change anything.
-    writes: /transaction\((?:\[[^\]]*'messages'[^\]]*\]|'messages')\s*,\s*'readwrite'\)/,
+    // Begun through `IdbConnection.begin(db, ...)`, which classifies a closed connection.
+    writes: /begin\(db,\s*(?:\[[^\]]*'messages'[^\]]*\]|'messages')\s*,\s*'readwrite'\)/,
   },
 ])('$file', ({ file, writes }) => {
   it('invalidates the cached state key in every method that writes messages', () => {

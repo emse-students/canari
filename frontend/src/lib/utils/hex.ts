@@ -197,7 +197,14 @@ export async function closeMlsDb(): Promise<void> {
   await Promise.all(held.map((c) => c.close()));
 }
 
-/** The connection to `userId`'s MLS database (exported for the closed-connection tests). */
+/**
+ * The connection to `userId`'s MLS database (exported for the closed-connection tests).
+ *
+ * A DELETE by another document (the revoked device's wipe in another tab) ENDS it - the default of
+ * {@link IdbConnection}: a ledger write or a checkpoint after it would re-create
+ * `CanariDBMls_<userId>` with the wiped device's state. Only {@link closeMlsDb} - the wipe and the
+ * sign-out in THIS document - forgets it, and the account's next use opens afresh.
+ */
 export function mlsDbConnection(userId: string): IdbConnection {
   let connection = _mlsDbs.get(userId);
   if (!connection) {

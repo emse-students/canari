@@ -214,10 +214,13 @@ export class PublishQueueStore {
         if (!db.objectStoreNames.contains(FILES)) db.createObjectStore(FILES);
       },
       // A `deleteDatabase` (the device wipe) asks every connection to go: this one does, so the
-      // delete completes instead of blocking on it.
-      onVersionChange: () => {
+      // delete completes instead of blocking on it - and ENDS, so no later call of this store
+      // re-creates the wiped database. The next account's queue is a new store
+      // (`startPublishQueue`), which opens afresh.
+      onVersionChange: (event) => {
+        if (event.newVersion !== null) return 'close';
         appendLog('[PUBLISH-QUEUE] store closed: the database is being deleted');
-        return 'close';
+        return 'end';
       },
     });
   }

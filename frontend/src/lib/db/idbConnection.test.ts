@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { IDBFactory, forceCloseDatabase as forceClose } from 'fake-indexeddb';
-import { IdbConnection, IdbConnectionClosedError } from './idbConnection';
+import { IdbConnection, IdbConnectionClosedError, idbLogName } from './idbConnection';
 
 /** The spec's forced close (the system closing a connection), typed for a DOM `IDBDatabase`. */
 const forceCloseDatabase = (db: IDBDatabase): void => forceClose(db as never);
@@ -46,6 +46,20 @@ async function get(conn: IdbConnection, key: string): Promise<unknown> {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+
+/** Deletes `name` as another document would, failing if a connection here blocks it. */
+function deleteFromElsewhere(name: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const req = indexedDB.deleteDatabase(name);
+    req.onblocked = () => reject(new Error('blocked by the cached connection'));
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function databaseNames(): Promise<string[]> {
+  return (await indexedDB.databases()).map((d) => d.name ?? '');
 }
 
 describe('IdbConnection', () => {
@@ -100,6 +114,7 @@ describe('IdbConnection', () => {
 
     expect(failure).toBeInstanceOf(IdbConnectionClosedError);
     expect((failure as IdbConnectionClosedError).dbName).toMatch(/^idb-conn-/);
+    expect((failure as IdbConnectionClosedError).reason).toBe('closed-again');
     expect(open).toHaveBeenCalledTimes(1);
     expect(conn.isOpen).toBe(false);
   });
@@ -116,18 +131,49 @@ describe('IdbConnection', () => {
     expect(conn.isOpen).toBe(true);
   });
 
-  it('lets a delete from another document complete instead of blocking on this connection', async () => {
+  it('lets a delete from another document complete, and never re-creates the deleted database', async () => {
     const name = `idb-conn-${n++}`;
     const conn = connection(name);
     await put(conn, 'a', 1);
 
-    await new Promise<void>((resolve, reject) => {
-      const req = indexedDB.deleteDatabase(name);
-      req.onblocked = () => reject(new Error('blocked by the cached connection'));
-      req.onsuccess = () => resolve();
-    });
-
+    await deleteFromElsewhere(name);
     expect(conn.isOpen).toBe(false);
+    expect(conn.isEnded).toBe(true);
+
+    const failure = await conn.transaction(STORE, 'readwrite').catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(IdbConnectionClosedError);
+    expect((failure as IdbConnectionClosedError).reason).toBe('deleted');
+    expect(await databaseNames()).not.toContain(name);
+
+    // The owner readmits it (the account signed in again): it opens a fresh, empty database.
+    conn.readmit();
+    expect(await get(conn, 'a')).toBeUndefined();
+    expect(await databaseNames()).toContain(name);
+  });
+
+  it('an owner close racing a transaction refuses it typed, and reopens nothing', async () => {
+    const name = `idb-conn-${n++}`;
+    const conn = connection(name);
+    await put(conn, 'a', 1);
+    const open = vi.spyOn(indexedDB, 'open');
+
+    // The transaction holds the cached handle; the owner (a wipe) closes it before the begin.
+    const racing = conn.transaction(STORE, 'readwrite').catch((e: unknown) => e);
+    await conn.close();
+    const failure = await racing;
+
+    expect(failure).toBeInstanceOf(IdbConnectionClosedError);
+    expect((failure as IdbConnectionClosedError).reason).toBe('closed-by-owner');
+    expect(open).not.toHaveBeenCalled();
+    expect(conn.isOpen).toBe(false);
+    // The wipe's delete is not blocked by anything this connection holds.
+    await deleteFromElsewhere(name);
+    expect(await databaseNames()).not.toContain(name);
+  });
+
+  it('cuts an account id out of the database name a log line carries', () => {
+    expect(idbLogName('CanariDBMls_0123456789abcdef-feed')).toBe('CanariDBMls_01234567...');
+    expect(idbLogName('CanariDBLog')).toBe('CanariDBLog');
   });
 
   it('a `keep` answer to a versionchange keeps the connection', async () => {

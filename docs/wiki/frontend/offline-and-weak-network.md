@@ -933,11 +933,36 @@ again before its first transaction is a store the system refuses, and the typed
 (`[idbConnection.reopen]`, with the database name), the system close too
 (`[idbConnection.closedBySystem]`): both are signals that the primary path met a dead handle.
 
-**The web message store, one step short.** `IndexedDbStorage` takes the handle through
-`ensureDb()` (64 sites, many spanning several transactions), so it gets the dropped-cache reopen on
-the `close` event but not the at-the-throw retry: a transaction asked between the close-pending flag
-and the event fails once. It runs only in a browser (the apps use SQLite), and moving its sites onto
-`transaction()` is [its own entry](../backlog.d/p2-the-web-message-store-classifies-a-closed-connection-at-the-throw.md).
+**Two closes that are not the system's, and never reopen.** A close by the OWNER (`close()`: a
+wipe, a sign-out, `discardAppLog`, `closeMlsDb`) is told apart from the system's by a generation
+counter read when the transaction began: a transaction that raced it is refused
+(`IdbConnectionClosedError`, reason `closed-by-owner`) instead of re-creating the database the owner
+is about to delete. A DELETE by another document (`versionchange`, `newVersion === null`) ENDS the
+connection by default - every later open is refused (`deleted`) until the owner calls `readmit()`,
+because `indexedDB.open` creates a database it does not find:
+
+| Store | On another document's delete | What lets it open again |
+| --- | --- | --- |
+| MLS (`CanariDBMls_<user>`) | ends | `closeMlsDb()` (this document's wipe or sign-out) forgets it |
+| outbox blobs | ends | the next storage layer of the account builds a new store |
+| publish queue | ends | the next `startPublishQueue` builds a new store |
+| form draft copies | ends | `eraseFormDraftCopies` drops the cached store; the next sign-in builds one |
+| tab-commit requests | ends, and the account counts as wiped here | `readmitTabCommitAccount` (signed in again) |
+| app log | ends, and this document stops writing (as `discardAppLog`) | a reload |
+| web message store | keeps its connection until it closes (unchanged; reopening would re-create it) | - |
+
+**A blocked open rejects.** Only the message store handled `onblocked` before; the small stores'
+opens never settled while another tab held an older version. They are all at their first schema
+version, so a block needs a future upgrade with a stale tab open, and a typed rejection is what
+their callers already handle. **The log lines name a database with its account id cut to eight
+characters** (`idbLogName`): the in-app log does not redact ids.
+
+**The web message store, one operation short.** `IndexedDbStorage` takes the handle through
+`ensureDb()` (64 methods, several spanning more than one transaction), and every `db.transaction()`
+of it goes through `IdbConnection.begin()`: a closing connection is classified at the throw and the
+cache dropped, so it costs ONE refused operation and the next call reopens - with or without the
+`close` event, which an iOS home-screen web app may never deliver. Retrying that one operation is
+[its own entry](../backlog.d/p2-the-web-message-store-retries-the-operation-a-closing-connection-refused.md).
 
 **The reading owed** is [its backlog entry](../backlog.d/reading-owed-ios-send-after-overnight-suspension.md):
 the iPhone app left in the background overnight, a text and an image sent in the morning.

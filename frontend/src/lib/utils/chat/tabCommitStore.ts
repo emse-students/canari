@@ -103,11 +103,15 @@ export class IdbTabCommitStore<R extends { id: string }> implements TabCommitSto
           db.createObjectStore(REQUESTS, { keyPath: 'id' });
         }
       },
-      // The account wipe's `deleteDatabase` asks every connection to go: this one does.
-      onVersionChange: () => {
+      // The account wipe's `deleteDatabase` (in ANY tab) asks every connection to go: this one
+      // does, and the account counts as wiped HERE too - its store stays closed until the account
+      // is signed in again ({@link readmitTabCommitAccount}), exactly as after a wipe in this tab.
+      onVersionChange: (event) => {
+        if (event.newVersion !== null) return 'close';
         console.info('[TAB-COMMIT] store closed: the database is being deleted');
         openedStores.delete(this);
-        return 'close';
+        wipedAccounts.add(userId);
+        return 'end';
       },
     });
   }
@@ -123,6 +127,8 @@ export class IdbTabCommitStore<R extends { id: string }> implements TabCommitSto
 
   private async transaction(mode: IDBTransactionMode): Promise<IDBTransaction> {
     if (wipedAccounts.has(this.userId)) throw new TabCommitAccountWipedError(this.userId);
+    // Ended by another tab's delete, and the account has been readmitted since: open again.
+    if (this.connection.isEnded) this.connection.readmit();
     // Registered while it may hold a connection, so a wipe can close it; `close` removes it.
     openedStores.add(this);
     try {

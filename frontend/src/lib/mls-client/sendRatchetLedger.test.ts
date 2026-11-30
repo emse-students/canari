@@ -126,6 +126,39 @@ describe('sendRatchetLedger', () => {
     expect(await readEmitted(U)).toEqual({ [`${G}@1`]: 2 });
   });
 
+  it('keeps each account in its own database', async () => {
+    await noteFrameEmitted(U, G, 1);
+    await noteFrameEmitted('user-2', G, 1);
+
+    const names = (await indexedDB.databases()).map((d) => d.name);
+    expect(names).toEqual(expect.arrayContaining([`CanariDBMls_${U}`, 'CanariDBMls_user-2']));
+    await closeMlsDb();
+    expect(await readEmitted(U)).toEqual({ [`${G}@1`]: 1 });
+  });
+
+  /**
+   * A WIPE IN ANOTHER TAB IS NEVER UNDONE BY THIS ONE: a ledger write after the delete would
+   * re-create `CanariDBMls_<user>` with the revoked device's counts. The send is refused, typed.
+   */
+  it('refuses the count after another document deleted the database, and does not re-create it', async () => {
+    await noteFrameEmitted(U, G, 1);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.deleteDatabase(`CanariDBMls_${U}`);
+      req.onblocked = () => reject(new Error('blocked by the cached connection'));
+      req.onsuccess = () => resolve();
+    });
+
+    const failure = await noteFrameEmitted(U, G, 1).catch((e: unknown) => e);
+
+    expect(failure).toMatchObject({ name: 'SendCountNotDurableError' });
+    expect((failure as { cause: unknown }).cause).toMatchObject({
+      name: 'IdbConnectionClosedError',
+      reason: 'deleted',
+    });
+    expect((await indexedDB.databases()).map((d) => d.name)).not.toContain(`CanariDBMls_${U}`);
+  });
+
   it('refuses the post, typed, when the count cannot commit', async () => {
     await closeMlsDb();
     const broken = new IDBFactory();

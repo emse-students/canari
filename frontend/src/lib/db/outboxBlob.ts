@@ -169,7 +169,11 @@ export function idbCommitted(tx: IDBTransaction): Promise<void> {
 
 /** The per-user store of queued attachment bytes. Connection opened lazily, closed by `close()`. */
 export class OutboxBlobStore {
-  /** The connection to `CanariDBOutbox_<userId>`, reopened when the system closes it. */
+  /**
+   * The connection to `CanariDBOutbox_<userId>`, reopened when the system closes it. A delete by
+   * another document (the wipe) ENDS it, the default: this store never re-creates the wiped
+   * database, and the next storage layer opened for the account builds a new store.
+   */
   private readonly connection: IdbConnection;
   /** Ids between their blob write and the end of their row write, in THIS document. */
   private readonly writing = new Set<string>();

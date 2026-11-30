@@ -210,6 +210,9 @@ export function captureConsoleLine(level: CapturedLevel, args: readonly unknown[
 /**
  * The log database's connection - reopened when the system closes it (a WebView suspended for
  * hours), and closed on any `versionchange`: another tab upgrading, or the device wipe deleting it.
+ * A DELETE is another tab's device wipe: this document then stops writing for the rest of its life,
+ * exactly as {@link discardAppLog} does in the wiping tab, and the connection ENDS - a flush after it
+ * would re-create the database the wipe's survey looks for.
  */
 const logDb = new IdbConnection({
   name: DB_NAME,
@@ -218,6 +221,13 @@ const logDb = new IdbConnection({
     const store = db.createObjectStore(STORE, { autoIncrement: true });
     // Lets a flush read every record's SIZE and key without reading the text.
     store.createIndex(BY_CHARS, 'chars');
+  },
+  onVersionChange: (event) => {
+    if (event.newVersion !== null) return 'close';
+    persistence = 'discarded';
+    pending = [];
+    pendingChars = 0;
+    return 'end';
   },
 });
 
