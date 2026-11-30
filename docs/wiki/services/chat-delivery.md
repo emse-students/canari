@@ -2188,7 +2188,12 @@ kept in the database (migration `054`, additive; `utils/push-delivery-records.ts
   `GET /mls/push/wake` is counted under the kind `wake_fetch`, outcome `served`, `served_again` (an
   envelope served before - a lost response asked again, not a new wake acted on) or `gone`, the same
   code, and the platform of the fetching registration (`unknown` when it has none left). A refused
-  request (`400`, the PushSecret) is not counted. So `woken` minus `wake_fetch` is, per day and
+  request is not counted: a `400`, a PushSecret `403`, and a `429` from `PushSecretThrottlerGuard`
+  (the device then draws "could not be loaded"; that wake lands in `unfetched`). **`served_again`
+  exists for envelopes only** (their row keeps `servedCount`); an MLS frame keeps no serve count, so a
+  second fetch of one frame counts `served` twice. The Android handler sends one request per wake and
+  never retries, so that is only a wake the provider delivered twice - rare - and it reads
+  `unfetched` LOW by that much. So `woken` minus `wake_fetch` is, per day and
   platform, the wakes no device acted on - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
   of the production switch, which the `[PUSH_WAKE]` log lines could not answer across a deploy.
 - `push_token."lastPushSentAt"` - the last time a provider ACCEPTED a push for that registration.

@@ -287,12 +287,16 @@ describe('push delivery records', () => {
       recorder.record(manager, batch('social', 't2'), 'tr-2');
       recorder.record(manager, batch('social', 't3'), 'tr-3');
       recorder.fetched(manager, 'user-1', 'phone-1', 'wake');
+      const answers = new PushDeliveryTally('wake_fetch');
+      answers.wakeFetched('android', 'served', 'message/visible');
+      answers.wakeFetched('android', 'gone', 'message/silent');
+      recorder.record(manager, answers, 'wake');
 
       const exit = recorder.drainForExit();
       // Synchronously: nothing was awaited between the call and this line.
       expect(log).toHaveBeenCalledTimes(1);
       expect(String(log.mock.calls[0][0])).toBe(
-        '[PUSH_RECORD] exit - not yet written: attempted social:2, 1 fetched device(s); ' +
+        '[PUSH_RECORD] exit - not yet written: attempted social:2 wake_fetch(answers):2, 1 fetched device(s); ' +
           'write in flight: trace=tr-1 kinds=message fetched=0 - waiting for the writer'
       );
 

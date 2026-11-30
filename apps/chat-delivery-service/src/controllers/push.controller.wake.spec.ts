@@ -410,6 +410,23 @@ describe('PushController - the wake-up push', () => {
       expect(await counted()).toEqual(['wake_fetch:android/served/message/visible=1']);
     });
 
+    it('counts a second fetch of ONE frame as served twice, never served again - the stated limit: a frame keeps no serve count', async () => {
+      registered('android');
+      queuedRepo.findOne.mockResolvedValue({ id: Q, groupId: 'g1', senderId: 'u2', proto: 'P' });
+      describeQueuedFrame.mockResolvedValue(input());
+      await controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'false');
+      await controller.fetchWakeFrame(Q, 'user-1', 'phone-1', 'false');
+      const rows = await counted();
+      // `served` twice, never `served_again`: `unfetched` reads low by a provider's duplicate
+      // delivery (docs/wiki/services/chat-delivery.md, push delivery records).
+      expect(rows.filter((r) => r.includes('/served_again/'))).toEqual([]);
+      expect(
+        rows
+          .filter((r) => r.startsWith('wake_fetch:android/served/message/visible='))
+          .reduce((n, r) => n + Number(r.split('=')[1]), 0)
+      ).toBe(2);
+    });
+
     it('counts a gone frame as gone - an answer, kept apart from a served one', async () => {
       registered('android');
       queuedRepo.findOne.mockResolvedValue(null);

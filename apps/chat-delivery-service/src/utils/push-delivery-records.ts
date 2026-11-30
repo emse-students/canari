@@ -67,6 +67,14 @@ export type PushDeliveryOutcome =
  * What `GET /mls/push/wake` answered (kind `wake_fetch` only): `served` the content, `served_again`
  * an envelope served before (a lost response asked again - not a new wake acted on), `gone` the
  * row was drained, acknowledged or evicted since the push - an answer, not a failure.
+ *
+ * LIMITS, said rather than hidden: `served_again` exists for ENVELOPES only (their row keeps a
+ * `servedCount`). An MLS frame keeps no serve count, so a second fetch of one frame counts `served`
+ * twice - the Android handler sends ONE request per wake and never retries, so a repeat is only a
+ * wake the provider delivered twice, rare, and it makes `unfetched` read LOW by that much. A request
+ * the route refuses before answering is not counted at all: a `400`, a PushSecret `403`, and a
+ * `429` from `PushSecretThrottlerGuard` (the device then draws "could not be loaded", which the
+ * week's `unfetched` includes).
  */
 export type WakeFetchOutcome = 'served' | 'served_again' | 'gone';
 
@@ -435,9 +443,12 @@ export class PushDeliveryRecorder {
    * waits for the writer. Says nothing when nothing is pending or in flight.
    */
   async drainForExit(): Promise<void> {
-    const kinds = [...this.pendingTallies.values()].map(
-      (t) =>
-        `${t.kind}:${t.rows().reduce((n, r) => n + (r.outcome === 'attempted' ? r.count : 0), 0)}`
+    // A send kind counts its `attempted` rows; `wake_fetch` attempts nothing at a provider, so its
+    // pending answers are counted whole and labelled as such.
+    const kinds = [...this.pendingTallies.values()].map((t) =>
+      t.kind === 'wake_fetch'
+        ? `wake_fetch(answers):${t.rows().reduce((n, r) => n + r.count, 0)}`
+        : `${t.kind}:${t.rows().reduce((n, r) => n + (r.outcome === 'attempted' ? r.count : 0), 0)}`
     );
     if (kinds.length > 0 || this.pendingFetches.size > 0 || this.running) {
       this.logger.log(

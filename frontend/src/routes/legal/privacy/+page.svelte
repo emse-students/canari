@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="27/11/2026"
+  updated="30/11/2026"
   {sections}
 >
   <!-- 1 -->

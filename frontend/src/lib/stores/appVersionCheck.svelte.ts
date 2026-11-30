@@ -183,10 +183,13 @@ export function serverRetention(): ServedRetention | null {
 }
 
 /**
- * What this estate's MLS pushes tell Google and Apple (`push.mode`), as the last LIVE `/api/version`
- * answer of THIS PROCESS gave it - `full` before one. Read by the privacy policy, which describes
- * the wake only on a live `wake`: a cached `wake` could outlive the switch being put back, and the
- * policy must never claim less than the estate sends (docs/wiki/protocols/content-free-push.md).
+ * What this estate's MLS pushes tell Google and Apple (`push.mode`), as the LATEST LIVE `/api/version`
+ * answer of THIS PROCESS gave it - `full` before one, and `full` again from the start of every
+ * refresh until that refresh's live answer says otherwise. Read by the privacy policy, which
+ * describes the wake only on a live `wake`: a cached `wake`, or an earlier answer kept through a
+ * refresh that failed or ran offline, could outlive the switch being put back, and the policy must
+ * never claim less than the estate sends (docs/wiki/protocols/content-free-push.md). While a refresh
+ * runs the page therefore shows the full description - the one that never claims less.
  */
 export function serverPushMode(): PushMode {
   return livePushMode;
@@ -327,6 +330,9 @@ export function shouldBlockSessionUnlock(isGlobalAdmin: boolean): boolean {
  */
 export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
   if (inflight) return inflight;
+  // Only THIS refresh's live answer may say `wake` (see serverPushMode): a failure or an offline
+  // start below leaves `full`, never the value of an earlier answer.
+  livePushMode = 'full';
 
   // With no network the probe cannot answer, and its retry ladder (3 x 8 s timeouts plus backoff)
   // would sit in front of the unlock for ~26 s before falling back to exactly the cached verdict
