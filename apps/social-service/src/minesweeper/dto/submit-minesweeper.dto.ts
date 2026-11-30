@@ -48,7 +48,7 @@ export class SubmitMinesweeperDto {
   @Type(() => MinesweeperMoveDto)
   moves!: MinesweeperMoveDto[];
 
-  /** Local play timer from first dig to win (preferred when plausible). */
+  /** Local play timer from first dig to win: the scored time once the log is verified. */
   @Transform(({ value }) => Math.round(Number(value)))
   @IsInt()
   @Min(0)
@@ -56,9 +56,8 @@ export class SubmitMinesweeperDto {
   claimedDurationMs!: number;
 
   /**
-   * Measured client RTT for `POST /challenges` (request start → response).
-   * Used to size the network credit; the server never trusts emit timestamps
-   * directly (it only sees arrival time).
+   * Measured client RTT for `POST /challenges`, sent by builds up to 1.8.3 and IGNORED since the
+   * scored time is the claimed one. Kept so those builds' submits still validate.
    */
   @IsOptional()
   @Transform(({ value }) =>

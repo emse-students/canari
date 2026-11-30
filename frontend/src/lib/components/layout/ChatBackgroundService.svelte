@@ -88,6 +88,7 @@
   } from '$lib/stores/auth';
   import { currentUserId } from '$lib/stores/user';
   import { sessionAnsweredFor } from '$lib/stores/sessionAnswer.svelte';
+  import { startMinesweeperResend } from '$lib/minesweeper/pendingResend';
   import {
     noteUnlockNeedsMember,
     noteUnlockUnattended,
@@ -479,6 +480,16 @@
         appendLog
       )
     );
+  });
+
+  /**
+   * The won ranked Minesweeper games still owed to the server are resent wherever the app is: once the
+   * session is up, when the link returns and on each foreground (a win is never lost to a closed page).
+   */
+  $effect(() => {
+    const answered = sessionAnsweredFor();
+    if (!answered) return;
+    return startMinesweeperResend(answered);
   });
 
   /** Load MLS group members while a group call is active so all avatars can be shown. */

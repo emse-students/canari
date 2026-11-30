@@ -31,7 +31,13 @@ export class MinesweeperController {
     return this.minesweeperService.startChallenge(userId, dto?.maxGeneratorVersion);
   }
 
-  /** Replays moves against the challenge seed; stores server-measured time if won. */
+  /** The client's first dig of a challenge: idempotent, a submit implies it (`played` in the stats). */
+  @Post('challenges/:id/started')
+  started(@Headers('x-user-id') userId: string, @Param('id') challengeId: string) {
+    return this.minesweeperService.markStarted(userId, challengeId);
+  }
+
+  /** Replays moves against the challenge seed; stores the claimed time of a verified win. */
   @Post('challenges/:id/submit')
   submit(
     @Headers('x-user-id') userId: string,

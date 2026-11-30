@@ -51,7 +51,7 @@ function build() {
   const challengeFindOne = jest.fn();
   const challenges = {
     findOne: challengeFindOne,
-    createQueryBuilder: jest.fn(),
+    query: jest.fn(),
     create: jest.fn(),
     save: jest.fn(),
   };
@@ -144,7 +144,7 @@ describe('MinesweeperService moderation', () => {
       const { service, banRows, challenges } = build();
       banRows.set('mallory', { userId: 'mallory' } as MinesweeperBan);
       await expect(service.startChallenge('mallory')).rejects.toBeInstanceOf(ForbiddenException);
-      expect(challenges.createQueryBuilder).not.toHaveBeenCalled();
+      expect(challenges.query).not.toHaveBeenCalled();
     });
 
     it('cannot submit a challenge opened before the ban', async () => {

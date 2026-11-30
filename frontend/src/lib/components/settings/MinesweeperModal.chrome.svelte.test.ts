@@ -17,11 +17,13 @@ const startChallenge = vi.hoisted(() => vi.fn());
 vi.mock('$lib/minesweeper/api', () => ({
   startMinesweeperChallenge: startChallenge,
   submitMinesweeperChallenge: vi.fn(),
+  reportMinesweeperChallengeStarted: vi.fn().mockResolvedValue(undefined),
   formatDurationMs: (ms: number) => `${ms}ms`,
   MinesweeperBannedError: class extends Error {},
   MinesweeperUpdateRequiredError: class extends Error {},
 }));
 
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import MinesweeperModal from './MinesweeperModal.svelte';
 import { flushMacrotask } from '../../../test/flush';
 
@@ -30,6 +32,7 @@ afterAll(adoptTransitionAnimations());
 const mounted: (() => void)[] = [];
 
 beforeEach(() => {
+  setCurrentUserId('alice');
   localStorage.clear();
   // A RETURNING player: a mode is stored. The modal opens only when the mount asks for it (`open(true)`), as the route does.
   localStorage.setItem('canari.minesweeper.unranked', '1');
