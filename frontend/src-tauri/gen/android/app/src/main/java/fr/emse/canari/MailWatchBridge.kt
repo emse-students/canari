@@ -109,7 +109,7 @@ object MailWatchBridge {
             .setContentTitle(notice.title)
             .setContentText(notice.body)
             // The header shows "Mail" next to "Canari": without it a sender and a subject look like a chat message.
-            .setSubText(context.getString(R.string.mail_notif_subtext))
+            .setSubText(appLocaleContext(context).getString(R.string.mail_notif_subtext))
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(context, notice.publicTitle))
@@ -140,7 +140,7 @@ object MailWatchBridge {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(summary.title)
             .setContentText(summary.body)
-            .setSubText(context.getString(R.string.mail_notif_subtext))
+            .setSubText(appLocaleContext(context).getString(R.string.mail_notif_subtext))
             .setNumber(summary.count)
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
