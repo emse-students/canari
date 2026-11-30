@@ -1950,6 +1950,27 @@ author is never named or mentioned, even for the writer or a moderator who is se
 an association has no person to mention. A reply to a top-level comment pre-fills nothing either (the
 "in reply to" line names it). Pinned by `PostComments.thread.svelte.test.ts`.
 
+### The caret after the prefill, and ONE token grammar (2026-11-30)
+
+**The defect.** Seen on production: `Super film@[<64 hex>]`. `CommentComposer.focus()` only focused the
+`contenteditable`, whose caret starts at offset 0, so the reader's typing landed BEFORE the pre-filled
+token and was stored glued to it (`text@[id] `). The renderer then refused it: `mentionTokenInTextRegex`
+carried a lookbehind `(?<![[\w@./&#(])` copied from the hashtag pattern, so a token glued to a word
+showed as raw hex, while the server's `MENTION_TOKEN_RE` (no lookbehind) notified the person anyway.
+
+**The fix, two halves.** `focus()` now places the caret at the end of what the box holds
+(`setSelectionRange(value.length)`), pinned by `CommentComposer.svelte.test.ts`. And
+`mentionTokenInTextRegex` is the same grammar as `MENTION_UUID_TOKEN_RE` and the server's
+`MENTION_TOKEN_RE`, so a token that is drawn is a token that notifies, in post markdown, comments, chat
+(`splitTextWithMentions` never had the guard), notification rows and previews. Stored comments are fixed
+by the renderer alone, no data repair.
+
+**Why dropping the lookbehind is safe.** It protected the HASHTAG pattern (`a#b`, `&#169;`, a URL
+fragment) and an e-mail's `@`; the hashtag pattern keeps its own guard. A mention token is `@[` plus
+exactly 64 hex plus `]`: it is no e-mail (`@` is followed by `[`, never a domain) and no URL or entity,
+so no real case needed protecting. The cases are pinned in `mentions.test.ts`: e-mails, URLs and
+entities are untouched, and a token after `(`, `.`, `/` or a word is drawn.
+
 ## Comment media (image + GIF)
 
 A comment can carry one image or GIF (encrypted + uploaded via `MediaService.encryptAndUpload`,

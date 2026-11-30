@@ -1,3 +1,3 @@
 ### Fixed - a reply to a reply showed `text@[64 hex]` instead of a mention
 
-The reply box focused with the caret before the pre-filled `@[id]`, so the typing glued itself to the token, and the renderer's lookbehind then refused to draw a glued token while the server notified the person anyway. The caret now lands after the prefill, and the renderer reads the same grammar as the server and the other parsers; stored comments are fixed with no repair.
+The reply box put the caret before the pre-filled mention and the renderer refused a token glued to a word; the caret now lands after the prefill and one token grammar is read everywhere, stored comments included ([posts](docs/wiki/frontend/modules/posts.md#the-caret-after-the-prefill-and-one-token-grammar-2026-11-30)).

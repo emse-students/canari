@@ -121,3 +121,24 @@ describe('a token glued to the word before it (a reply typed before its prefille
     expect(text.match(mentionTokenInTextRegex())).toHaveLength(1);
   });
 });
+
+describe('what the dropped lookbehind used to guard', () => {
+  const id = EXAMPLE_MENTION_USER_ID;
+
+  it('leaves e-mails, URLs and entities untouched', () => {
+    for (const text of [
+      'ecrire a jean.dupont@mines-stetienne.fr',
+      'https://example.fr/a#section et https://example.fr/@alice',
+      'caf&#233; et &#169;',
+    ]) {
+      expect(preprocessPostMarkdown(text)).toBe(text.replace(/\n/g, '  \n'));
+    }
+  });
+
+  it('draws a token after "(", ".", "/" and "&#" like after a space', () => {
+    for (const lead of ['(', '.', '/', '&#', 'mot']) {
+      const out = preprocessPostMarkdown(`${lead}@[${id}]`);
+      expect(out).toContain(`](#mention-${id})`);
+    }
+  });
+});
