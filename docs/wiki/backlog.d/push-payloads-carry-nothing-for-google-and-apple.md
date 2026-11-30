@@ -8,6 +8,69 @@ _2026-11-20: moved to 1.7.2 when 1.7.1 shipped._
 
 _2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
 
+### What stands between now and `push_mode = wake` in production (re-measured 2026-11-30)
+
+**The switch.** `platform_config.push_mode` (core migration 018), `full` or `wake`, one row (`id = 1`)
+in the shared `auth_db` of each estate; read by chat-delivery on EVERY MLS push that has a
+wake-capable destination, never cached, so a change holds from the next push and a revert is
+instant. Moved at `/admin/platform` (the push picker) by a global admin, which goes through
+`PATCH /api/users/admin/platform` `{"pushMode": "wake"}` and logs `pushMode full -> wake by=<id>` at
+WARN in core-service - the audited path; prefer it to SQL. The second lock is per token:
+`PUSH_WAKE_DECLARED = {android: true, ios: false}`, so the switch wakes Android only and every
+iPhone keeps the full push (the owner's order of 2026-11-02).
+
+**Measured 2026-11-30, read-only** (both estates' `auth_db`): `push_mode = full` on production AND on
+dev (dev was set to `wake` only for the S15 sitting and put back). Production `push_token`: 154
+Android rows at `wakeVersion = 1` (all registered in the last 30 days - the population the flip
+would wake), 6 Android rows at 0 (2 active: an old build, full push), 210 iOS rows at 0;
+`push_envelope` empty. Dev: 1 Android row at 1 (the bench Mi 9T), 5 iOS at 0. Dev serves
+`1.8.4-alpha.6`; `GET /api/mls/push/wake` answers `403` without the PushSecret (the route is there).
+
+**The gap, in order:**
+
+| # | What | Status | Who |
+| --- | --- | --- | --- |
+| G1 | WP-W1's gate: readings 1 and 3 on the Mi 9T | **PASSED** at S15 (2026-11-20), but on build `100700106` (`1.7.0`). The Android push path changed a lot since (the outbox and banner chain, communication notifications, push delivery records, `@tous`, #4291's notices) and the wake dispatches through that same `dispatchPush`, so it is **RE-READ on the current alpha** before the lasting dev flip: rows PF0-PF4 below | phones lane (Mi 9T); the lead moves dev's switch for the sitting |
+| G2 | **Reading 4 could not be read across a deploy.** Its only evidence was the `[PUSH_SEND] mode=wake` and `[PUSH_WAKE] served` log lines, which reset at every deploy - and a stable deploys every week, the length of the window | **BUILT 2026-11-30** (`fix/push-content-free-switch`): `push_delivery_daily` counts a wake `woken` (on top of `accepted`, code `message/visible`, `message/silent` or `envelope`) and every fetch answer under kind `wake_fetch` (`served`, `served_again`, `gone`); the query is in [chat-delivery](../services/chat-delivery.md#push-delivery-records---daily-totals-and-the-last-delivery-per-device-2026-11-21). No migration (new values in existing varchar columns) | that pull request; read on dev by PF5 |
+| G3 | **Reading 5 "in the same change" was impossible as written**: the switch is a database value that moves in a second, the privacy policy a text compiled into the store binary (`frontendDist`) and shipped by a stable a week later, so the two could not move together | **BUILT 2026-11-30**: `/api/version` publishes `push.mode`; the policy's Google paragraph renders the wake sentence only on a LIVE `wake` (absent, unknown or cached reads `full`, the description that never claims less); the register's FCM row describes both values. The flip then needs no text change | that pull request; read on the dev web by PF6 |
+| G4 | WP-W1: dev's switch to `wake`, and left there | owed after G1 passes | the lead (feature switches are the lead's, 2026-11-02) |
+| G5 | WP-W2: production's switch to `wake` | owed after G1, G4, and once the stable carrying G2 and G3 is DEPLOYED to production (`gh release list`, then `curl -s https://canari-emse.fr/api/version` carries a `push` key). The owner's 2026-11-14 order says "after all the owed readings": read as THIS entry's Android readings (1, 3, PF0-PF6) - reading 2 is iOS and gated separately, reading 4 needs the switch on | the lead |
+| G6 | Reading 4, a week of production with the switch on: `unfetched_pct` of `message/visible` under 1 % (Q7) over 7 consecutive days, by the query of G2. Above it the switch goes back to `full` (instant, no release) and the gap is investigated | owed after G5 | the lead (SQL, read-only) |
+| G7 | "Every unfetched wake explained by a typed stage" (Q7's first half) is NOT measurable from the server: the stages (`transport`, `deadline-*`, `http-*`) are logged on the device only. The server bounds it from above (`unfetched` = never delivered, never fetched, or failed on the device). Taken as an upper bound; a device report would be a new mechanism, not planned | known limit | - |
+
+**The flip, when G1-G5 hold** (production; the same on dev with `dev.canari-emse.fr`):
+
+1. `/admin/platform` on the estate, signed in as a global admin, push picker -> `wake`, save; or the
+   API with that admin's bearer token:
+   `curl -X PATCH https://canari-emse.fr/api/users/admin/platform -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"pushMode":"wake"}'`.
+2. Read it back from the source chat-delivery reads: `SELECT push_mode FROM platform_config` in the
+   estate's `postgres` container (selected by its compose label, [databases](../infrastructure/databases.md#reaching-it-from-a-workstation)),
+   and `curl -s https://canari-emse.fr/api/version | jq .push` -> `{"mode":"wake"}`.
+3. Within the hour: the chat-delivery log shows `[PUSH_SEND] ... mode=wake:N` batches and
+   `[PUSH_WAKE] served` lines; `push_delivery_daily` shows `woken` and `wake_fetch` rows.
+4. Revert at any sign of loss: the same gesture with `full`. Nothing is migrated; a device woken
+   before the revert has already fetched, or shows the honest "could not be loaded" notice.
+
+### The reading script for the phones lane (PF0-PF6, Mi 9T on dev, 2026-11-30)
+
+Preconditions: the Mi 9T on the latest `1.8.4` alpha (Canari Dev), signed in as `alpha`; a web
+seat as `beta` on dev; `adb logcat -c` before each row. **The lead sets dev's `push_mode` to `wake`
+for the sitting** (step 1 of the flip above, on `dev.canari-emse.fr`) and reads it back; at the end
+it is either left at `wake` (G4, if PF0-PF4 PASS) or put back to `full`. Server lines are read with
+`docker logs` on dev's `chat-delivery` container (compose project `canari-dev`).
+
+| Row | Steps | Expected on the Mi (`adb logcat -s CanariFCM`) | Expected on the server |
+| --- | --- | --- | --- |
+| PF0 | Before anything: `SELECT "wakeVersion", "wakeCapable" FROM push_token WHERE platform = 'android'` on dev | - | the Mi's row reads `1`, `t` (else open the app once: it re-registers) |
+| PF1 | Mi: app backgrounded then killed (`adb shell am kill <package>`). `beta` sends a 1:1 text to `alpha` | a banner with the sender and the TEXT; `onMessageReceived type=wake`, `[PUSH_WAKE] fetched queued=<id> type=message silent=false -> dispatched as the full push`, then `decryptProto: success` | `[PUSH_SEND][...] FCM sent batch pushed=1 of 1 offline device(s) mode=wake:1`, then `[PUSH_WAKE] served queued=<same id> ... silent=false welcome=false` |
+| PF2 | Same, a group text | a banner titled with the group name and the sender, with the text; the same three log lines | the same two lines |
+| PF3 | Same, a salon text in a community `alpha` belongs to | the banner as today; NO `type=wake` for the salon push itself (a silent MLS seed frame may arrive as `type=wake` with `silent=true`: the step-1 wake, expected) | `[SOCIAL_PUSH] sent ... platform=android mode=full kind=channel` - salons stay full until WP-W4 |
+| PF4 | Airplane mode ON within about 1 s of the send (S15 needed 4 attempts; a miss is rig timing, not a FAIL) | the notification "Un message n'a pas pu être chargé. Ouvrez Canari pour le lire." (id 9995); `[PUSH_WAKE] fetch FAILED queued=... stage=transport ... drawn as not loaded`, `not-loaded notification posted notifId=9995`; airplane off and opening the app shows the message and clears the notice | a `mode=wake:1` send with NO `served` for that id |
+| PF5 | Only once G2 is on dev: after PF1-PF4, the reading-4 query of [chat-delivery](../services/chat-delivery.md#push-delivery-records---daily-totals-and-the-last-delivery-per-device-2026-11-21) on dev | - | today's `android` / `message/visible` row: `woken` = the sitting's visible wakes, `served` = PF1 + PF2, `unfetched` >= 1 (PF4); PF3's seed under `message/silent` |
+| PF6 | Only once G3 is on dev: `https://dev.canari-emse.fr/legal/privacy`, section 4, with dev at `wake`, then at `full` (reload after each) | - | at `wake`: the Google sentence "... n'est qu'un signal de réveil ..."; at `full`: "... le message chiffré, et **en clair** le nom de l'expéditeur ..." |
+
+PASS for G1 = PF0-PF4 PASS. PF5 and PF6 read the code of G2 and G3, and the web lane may take them.
+
 **Owner, 2026-11-17: the whole content-free push chantier goes AFTER `1.7.0`.** Only WP-W6 (the
 ring-end push without `groupId`, #3779) ships in `1.7.0`; its reading stays at `1.7.0`
 (read PASS on both phones on `1.7.0-alpha.10`, [readings](../device-verification.md#the-phone-readings-of-2026-11-17-170-alpha10-both-phones-and-the-rig)).

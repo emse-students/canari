@@ -34,6 +34,7 @@ import { RedisService } from '../common/redis';
 import { sanitizeLog } from '../common/log.utils';
 import { isBlockedBetween } from '../common/user-blocks';
 import { memberCanModerate } from './moderation-grant';
+import { closeNicknameReportsOfLeaving } from './community-nicknames';
 import { ReviewCohortBoundaryException, sameSideOfReviewCohort } from '../review-cohort';
 import {
   communityCrossesReviewCohortFor,
@@ -1431,6 +1432,7 @@ export class ChannelService implements OnApplicationBootstrap {
       }
       if (guard) await guard(m);
       await this.stripFromChannels(m, held, userId);
+      await closeNicknameReportsOfLeaving(m, workspaceId, userId);
       await m.getRepository(ChannelMember).delete({ workspaceId, userId });
     });
   }
@@ -1549,6 +1551,7 @@ export class ChannelService implements OnApplicationBootstrap {
       // (`grantPrivateChannelAccess`): the reverse is a deadlock cycle, and losing it here would
       // abort a deletion whose distribution groups are already gone.
       await mgr.delete(Channel, { workspaceId });
+      await closeNicknameReportsOfLeaving(mgr, workspaceId);
       await mgr.delete(ChannelMember, { workspaceId });
       await mgr.delete(ChannelRole, { workspaceId });
       await mgr.delete(WorkspaceInvite, { workspaceId });
