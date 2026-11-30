@@ -742,3 +742,13 @@ copies, which only shrink. (c) Keep (a), and skip the write of a copy the cap wo
 (the same outcome, without the write and the delete). The member's pick means a different thing
 under (b), so it is the owner's to choose; nothing is built.
 
+
+## What does a formation spanning two campuses mean for its spaces? (parked 2026-11-30)
+
+**The question** (G5, WP-D1b of [spaces-and-audiences-reform](spaces-and-audiences-reform.md)): the campus and
+formation admin would turn `SPACE_FORMATIONS` / `SPACE_CAMPUSES` and the CHECK constraints of migrations 071 and
+078 into rows. A space is a formation x campus, so a formation attached to two campuses needs an answer before any
+schema change: one space per campus with a BDE each (today's model), or one shared space. The first keeps the
+model and costs rows; the second changes who validates and who is in an audience. The owner rated the whole admin
+*"peu utile mais on sait jamais"*; nothing is built, and the schema change is a held migration.
+Backlog: [the campus and formation admin](backlog.d/p3-the-campus-and-formation-admin.md).

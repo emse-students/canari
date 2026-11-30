@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import type { DataSource, Repository } from 'typeorm';
 import { ProfileEditService } from './profile-edit.service';
 import { MiconnectEditorClient } from './miconnect-editor.client';
+import type { ReaderFeedPagesClient } from './reader-feed-pages.client';
 import { validateProfileEdit } from './miconnect-profile';
 import {
   PROFILE_EDIT_CODES,
@@ -108,7 +109,13 @@ describe('ProfileEditService', () => {
     const dataSource = {
       transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
     } as unknown as DataSource;
-    const service = new ProfileEditService(users, dataSource, new MiconnectEditorClient());
+    const feedPages = { dropFor: jest.fn(async () => undefined) };
+    const service = new ProfileEditService(
+      users,
+      dataSource,
+      new MiconnectEditorClient(),
+      feedPages as unknown as ReaderFeedPagesClient
+    );
     const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       if ((init?.method ?? 'GET') === 'GET') {
@@ -121,7 +128,7 @@ describe('ProfileEditService', () => {
       );
       return Response.json({ component: 'xak-flow-redirect', to: '/' });
     });
-    return { service, user, manager, userRows, saved, fetchMock, dataSource };
+    return { service, user, manager, userRows, saved, fetchMock, dataSource, feedPages };
   }
 
   it('writes authentik FIRST through the write flow, then the row, then the audit', async () => {
@@ -337,5 +344,33 @@ describe('ProfileEditService', () => {
     (dataSource.transaction as jest.Mock).mockRejectedValue(new Error('db down'));
     await expect(service.applyEdit('u-target', 'u-admin', EDIT)).rejects.toThrow('db down');
     expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('sources disagree'));
+  });
+
+  // Audit 2026-11-14: a profile correction did not drop the feed cache (30 s). The campus and the
+  // cursus decide the spaces a person reads, so a change of either drops THEIR pages.
+  describe('the corrected person feed pages', () => {
+    it('drops them when the campus or the cursus of the row moved', async () => {
+      const { service, feedPages } = make({
+        user: { campus: 'saint-etienne', cursus: [{ formation: 'ICM', promo: 2022 }] },
+      });
+      await service.applyEdit('u-target', 'u-admin', EDIT);
+      expect(feedPages.dropFor).toHaveBeenCalledTimes(1);
+      expect(feedPages.dropFor).toHaveBeenCalledWith('u-target', 'a profile correction');
+    });
+
+    it('leaves them when only the name or the posts changed', async () => {
+      const { service, feedPages } = make({
+        user: { campus: 'gardanne', cursus: [{ formation: 'ISMIN', promo: 2024 }] },
+      });
+      await service.applyEdit('u-target', 'u-admin', { ...EDIT, firstName: 'Camille-Anne' });
+      expect(feedPages.dropFor).not.toHaveBeenCalled();
+    });
+
+    it('drops nothing when the write failed: no profile moved', async () => {
+      const { service, dataSource, feedPages } = make();
+      (dataSource.transaction as jest.Mock).mockRejectedValue(new Error('db down'));
+      await expect(service.applyEdit('u-target', 'u-admin', EDIT)).rejects.toThrow('db down');
+      expect(feedPages.dropFor).not.toHaveBeenCalled();
+    });
   });
 });
