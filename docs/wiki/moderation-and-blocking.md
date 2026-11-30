@@ -155,16 +155,30 @@ in the `posts.comments` jsonb (no migration), written only by `writeComments` un
   association it holds `POST_AS_ASSO` in (those it edits or deletes as their author). It never grants
   `seesAccount`: an anonymous or association writer stays hidden from it. A platform admin or a BDE
   moderator is not a publisher as such, and deletes instead.
-- **Who may restore** (`canRestore`; `POST .../restore`): the publisher, or whoever moderates the comment
-  (`moderatesComment`, the platform admin included), whoever hid it. Pending reports stay for review; a
-  later report past the threshold hides it again, as for a post.
+- **Who may restore** (`canRestore`, `mayRestoreComment`; `POST .../restore`): for the publisher's own hide
+  (`by: 'author'`), the publisher or whoever moderates the comment (`moderatesComment`, the platform
+  admin included); **for an auto-hide (`by: 'reports'`), the comment's moderators ONLY - never the
+  publisher** (lead, 2026-11-30, reversible): five readers' reports are not the publisher's to undo on a
+  comment under their own post. Rights are asked BEFORE the idempotent no-op, so a caller who may not is
+  refused 403 whatever the state (no oracle on whether it is hidden), and the `[MODERATION]` line is
+  logged only when the mark really changed. Pending reports stay for review; a later report past the
+  threshold hides it again, as for a post. A hide already there is kept (`by` stays `author`).
 - **What is served.** A reader who may not restore it gets a TRACE (`hidden: true`, `hiddenBy`, no text,
   writer, likes or rights - the moderation tombstone's shape, with the client's own wording "hidden by
   the post's author" / "after several reports"). Whoever may restore it reads it whole, with the mark.
   **Its writer reads it as any comment and is told nothing** (decision 15: the owner's hide is a lighter
-  act than moderation, so no moderation notice applies; an auto-hide is no one's act). The block
-  filters exempt a hidden comment like a tombstone (`commentShownDespiteBlocks`, and its SQL twin in
-  `PostsService.postSelectBody`): hiding it from a blocker would answer who wrote it.
+  act than moderation, so no moderation notice applies; an auto-hide is no one's act - the charter's
+  first principle, "vos messages sont à vous" ([principes](../principes.md): the writer keeps reading
+  their own words, nothing is taken from them) and the sixth, kindness first: no public shaming of the
+  writer). The block filters exempt a hidden comment like a tombstone (`commentShownDespiteBlocks`, and
+  its SQL twin in `PostsService.postSelectBody`) - **only because what is served is the trace**: a reader
+  who would be served it WHOLE (the publisher, a moderator) and has a block with its unmasked writer gets
+  the trace instead (`CommentViewer.blockedWriterIds`, read in ONE query only when such a comment is
+  there), so a block never lets one read a blocked person's words.
+- **The bell keeps no preview of a hidden comment** (`hiddenCommentTextWithheldSql`,
+  `PostNotificationsService.withholdHiddenCommentText`): a `comment`, `reply` or comment-borne
+  `mention` row's `text` is blanked at the READ while the comment is hidden, for every recipient, and
+  comes back on a restore (nothing is rewritten).
 - **Likes and replies are not refused** on a hidden comment (unlike a tombstone): refusing them would tell
   its writer, whom the decision keeps silent. Its likes are not served to those who read the trace.
 - **The journal** ([the entry](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md), 1.8.6) is

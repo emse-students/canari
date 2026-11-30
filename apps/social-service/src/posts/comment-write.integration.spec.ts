@@ -21,6 +21,7 @@ import { Post } from './entities/post.entity';
 import { PostInteractionsService } from './post-interactions.service';
 import type { CommentViewer, StoredComment } from './comment-identity';
 import { ACTIVITY_DUMP_SQL, untilWaiting } from '../common/lock-wait.it-fixture';
+import { hiddenCommentTextWithheldSql } from './post-notifications.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -300,6 +301,90 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       `SELECT count(*)::int AS n FROM content_reports WHERE "contentId" = 'cm' AND status = 'pending'`
     );
     expect(rows[0].n).toBe(6);
+  });
+
+  it('two reports racing at three pending: the fifth is counted under the post lock, so the comment is hidden', async () => {
+    const postId = '40000000-0000-4000-8000-000000000014';
+    await seed(postId, [{ id: 'cr', userId: 'u1', text: 'reported', parentId: null }]);
+    for (const r of ['b1', 'b2', 'b3']) await fileCommentReport(r, 'cr', postId);
+    // Both reporters are queued on the post's lock before either runs: whichever goes second counts
+    // the first's report, whatever order the scheduler picks.
+    await raceUnderHeldLock(postId, [
+      () => fileCommentReport('b4', 'cr', postId),
+      () => fileCommentReport('b5', 'cr', postId),
+    ]);
+    expect((await stored(postId))[0].hidden).toEqual({ by: 'reports', at: expect.any(String) });
+    const { rows } = await client.query(
+      `SELECT count(*)::int AS n FROM content_reports WHERE "contentId" = 'cr' AND status = 'pending'`
+    );
+    expect(rows[0].n).toBe(5);
+  });
+
+  it('the publisher hides, then the fifth report arrives: the hide is kept as the publisher own', async () => {
+    standing = { isPostPublisher: true };
+    const postId = '40000000-0000-4000-8000-000000000015';
+    await seed(postId, [{ id: 'ch', userId: 'u1', text: 'reported', parentId: null }]);
+    await interactions.hideComment(postId, 'ch', 'author');
+    for (const r of ['d1', 'd2', 'd3', 'd4', 'd5']) await fileCommentReport(r, 'ch', postId);
+    expect((await stored(postId))[0].hidden).toEqual({ by: 'author', at: expect.any(String) });
+    // Restoring it is then the publisher's own, since its hide is the one standing.
+    await interactions.restoreComment(postId, 'ch', 'author');
+    expect((await stored(postId))[0]).not.toHaveProperty('hidden');
+    standing = {};
+  });
+
+  it('an auto-hide is restored by a moderator, never by the publisher; a refused caller is told 403 whatever the state', async () => {
+    const postId = '40000000-0000-4000-8000-000000000016';
+    await seed(postId, [{ id: 'ca', userId: 'u1', text: 'reported', parentId: null }]);
+    for (const r of ['e1', 'e2', 'e3', 'e4', 'e5']) await fileCommentReport(r, 'ca', postId);
+    standing = { isPostPublisher: true };
+    await expect(interactions.restoreComment(postId, 'ca', 'author')).rejects.toMatchObject({
+      response: { code: 'COMMENT_RESTORE_FORBIDDEN' },
+    });
+    takeLogged('warn', /^\[PERM\] comment restore refused user=author /);
+    expect((await stored(postId))[0].hidden?.by).toBe('reports');
+    // A reader who may not hide is refused even on a comment that is already hidden (no state oracle).
+    standing = {};
+    await expect(interactions.hideComment(postId, 'ca', 'reader')).rejects.toMatchObject({
+      response: { code: 'COMMENT_HIDE_FORBIDDEN' },
+    });
+    takeLogged('warn', /^\[PERM\] comment hide refused user=reader /);
+    standing = { isModerator: true, isGlobalAdmin: true };
+    await interactions.restoreComment(postId, 'ca', 'admin');
+    expect((await stored(postId))[0]).not.toHaveProperty('hidden');
+    standing = {};
+  });
+
+  it('the bell keeps no preview of a hidden comment, and gets it back on a restore (read-time)', async () => {
+    const postId = '40000000-0000-4000-8000-000000000017';
+    await seed(postId, [
+      { id: 'cb1', userId: 'u1', text: 'words', parentId: null, hidden: { by: 'author', at: 'x' } },
+      { id: 'cb2', userId: 'u1', text: 'plain', parentId: null },
+    ]);
+    const row = async (commentId: string | null) =>
+      (
+        await client.query(
+          `INSERT INTO post_notifications ("postId", "commentId", text) VALUES ($1, $2, 'preview') RETURNING id`,
+          [postId, commentId]
+        )
+      ).rows[0].id as number;
+    const hiddenRow = await row('cb1');
+    const plainRow = await row('cb2');
+    const postRow = await row(null);
+    const withheld = async () =>
+      (
+        await client.query(
+          `SELECT n.id FROM post_notifications n WHERE n."postId" = $1 AND ${hiddenCommentTextWithheldSql('n')}`,
+          [postId]
+        )
+      ).rows.map((r) => r.id as number);
+    expect(await withheld()).toEqual([hiddenRow]);
+    expect(await withheld()).not.toContain(plainRow);
+    expect(await withheld()).not.toContain(postRow);
+    await client.query(`UPDATE posts SET comments = (comments #- '{0,hidden}') WHERE id = $1`, [
+      postId,
+    ]);
+    expect(await withheld()).toEqual([]);
   });
 
   it('a duplicate report is the typed 409 and never pushes the count over the threshold', async () => {

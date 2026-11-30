@@ -142,7 +142,9 @@ questions the first draft of this page left open, the same day.
     [WP](backlog.d/p2-a-moderator-erases-a-bio.md).
 17. **Auto-hide extends to comments**, with the same threshold; live chat lines stay with the
     broadcaster and the bureau (no auto-hide). That a moderator of the comment restores an auto-hidden
-    one is the lead's reading, reversible (the post's rule).
+    one is the lead's reading, reversible; **since 2026-11-30 the post's publisher does NOT** (lead, reversible:
+    five readers' reports are not theirs to undo on a comment under their own post) - the publisher restores
+    only their own hide.
     Built: [moderation-and-blocking](moderation-and-blocking.md#a-hidden-comment).
 18. **A live chat line is hidden by the live's moderators (the BDE, the bureau, the platform admin)
     after the live ended**, as long as a report on it is open. Decision 7's WP.
@@ -226,7 +228,7 @@ the table above defines it.
 | Moderation read under a hidden post | yes (C1) | yes in scope (C1) | yes (C1) | no | no | no | no |
 | See the real writer (anonymous, association) | yes (C2) | yes in scope (C2) | yes (C2) | no, never | no | yes, their own | no |
 | Hide another's comment, silently (decisions 5, 15) | (delete covers it) | (delete covers it) | (delete covers it) | **yes**, never one of its own or in its association's name (C3) | - | - | no |
-| Restore a hidden comment, silently (decisions 15, 17) | **yes** (C3) | **yes in scope** (C3) | **yes** (C3) | **yes** (C3) | - | no | no |
+| Restore a hidden comment, silently (decisions 15, 17) | **yes**, their own hide only, never an auto-hide (C3) | **yes in scope** (C3) | **yes** (C3) | **yes** (C3) | - | no | no |
 | Delete (a tombstone where a protected reply stays) | yes (C4) | yes in scope (C4) | yes, a person's under its post and its own anywhere, never a club's (C4) | no - hide only | yes | yes, with its thread (C5) | no |
 | Edit the text | no (C6) | no (C6) | no | no | yes | yes | no |
 | Delete from the reports queue | yes | yes in scope (C7) | yes (C7) | - | - | - | - |

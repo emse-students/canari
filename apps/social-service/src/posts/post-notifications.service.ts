@@ -401,6 +401,19 @@ export function repostProposalTextWithheldSql(n: string): string {
 }
 
 /**
+ * A bell row whose COMMENT is hidden (`hidden` marker, `comment-identity.ts`) keeps no preview of it:
+ * the row carries the comment's words, and a reader shown only a trace in the thread must not read
+ * them in the bell (lead's review of #4300). Decided at the READ, so a restore brings the words
+ * back; every recipient is treated alike (one who may restore reads the comment whole in its
+ * thread). Only a row that names its comment (`commentId`) is asked.
+ */
+export function hiddenCommentTextWithheldSql(n: string): string {
+  return `(${n}."commentId" IS NOT NULL AND EXISTS (SELECT 1 FROM posts hc_post, jsonb_array_elements(hc_post.comments) hc_c
+    WHERE hc_post.id = ${asUuidSql(`${n}."postId"`)} AND hc_c->>'id' = ${n}."commentId"
+      AND hc_c->'hidden' IS NOT NULL))`;
+}
+
+/**
  * What a notification ABOUT an anonymous post carries instead of the real author - the identity
  * `PostsService.viewerSeesWriter` already withholds from a post's own reader, withheld here too. A
  * notification has no per-viewer read-time shaping the way a post does (`actorName` is
@@ -1322,6 +1335,7 @@ export class PostNotificationsService {
     );
     await this.resolveTrendLikedBy(rows);
     await this.serveReplacedPartyNotices(rows);
+    await this.withholdHiddenCommentText(rows);
     const proposed = rows.filter((r) => r.type === 'repost_proposed' && r.text);
     if (proposed.length === 0) return rows;
     // A repost proposal's preview is re-asked here, at the read (`repostProposalTextWithheldSql`).
@@ -1337,6 +1351,24 @@ export class PostNotificationsService {
     );
     for (const row of rows) if (ids.has(row.id)) row.text = '';
     return rows;
+  }
+
+  /**
+   * Blanks the preview of every served row whose comment is hidden ({@link hiddenCommentTextWithheldSql}).
+   * The row stays: only its words are withheld, and a restore brings them back, as nothing is rewritten.
+   */
+  private async withholdHiddenCommentText(rows: PostNotification[]): Promise<void> {
+    const candidates = rows.filter((r) => r.commentId && r.text);
+    if (candidates.length === 0) return;
+    const hidden: { id: string }[] = await this.notifRepo.manager.query(
+      `SELECT n.id FROM post_notifications n
+        WHERE n.id = ANY($1::uuid[]) AND ${hiddenCommentTextWithheldSql('n')}`,
+      [candidates.map((r) => r.id)]
+    );
+    if (hidden.length === 0) return;
+    const ids = new Set(hidden.map((r) => r.id));
+    this.logger.debug(`[MODERATION] bell: ${ids.size} hidden comment preview(s) withheld`);
+    for (const row of rows) if (ids.has(row.id)) row.text = '';
   }
 
   /**

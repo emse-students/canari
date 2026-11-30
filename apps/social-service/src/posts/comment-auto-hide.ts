@@ -5,8 +5,8 @@ import type { StoredComment } from './comment-identity';
  * post's (`AUTO_HIDE_THRESHOLD`, `moderation.service.ts`) hides it - marked `hidden: { by: 'reports' }`
  * in the `posts.comments` jsonb, written by `writeComments` under the post's lock in the transaction
  * of the report that crossed it. Not a delete (nothing is erased, no media released), and no one is
- * told: no one acted. Its replies stay; whoever may restore it (the post's publisher, a moderator of
- * the comment) does, and the pending reports stay for review.
+ * told: no one acted. Its replies stay; only a moderator of the comment (the platform admin, a BDE
+ * moderator) may restore it - never the post's publisher (`mayRestoreComment`); the pending reports stay for review.
  *
  * Pure: returns the comments to store, or `undefined` when nothing changes - the comment is gone,
  * already hidden (a publisher's hide is not overwritten), or a moderation tombstone.

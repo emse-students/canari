@@ -280,7 +280,7 @@ export class ModerationService {
   /**
    * Files a comment's report and, when it is the one that reaches `AUTO_HIDE_THRESHOLD` pending
    * reports, hides the comment in the SAME transaction (owner, 2026-11-15, decision 17): the count and
-   * the mark are one commit, so no reader sees five reports and a shown comment. The mark is written by
+   * the mark are one commit, taken under the post's lock, so no reader sees five reports and a shown comment. The mark is written by
    * `writeComments` under the post's lock, so it cannot lose or resurrect a concurrent reply, and
    * `hideAfterReports` never overwrites a hide already there. Nothing is told to anyone: no one acted.
    */
@@ -291,6 +291,10 @@ export class ModerationService {
   ): Promise<ContentReport> {
     return this.reportRepo.manager.transaction(async (tx) => {
       const repo = tx.getRepository(ContentReport);
+      // THE POST'S LOCK FIRST, then the report and the count: reports of one comment are serialised
+      // on it, so the report that makes the fifth always counts the four before it - two reports at
+      // four pending cannot each count four and leave the comment shown (lead's review of #4300).
+      await tx.query(`SELECT 1 FROM posts WHERE id = $1 FOR UPDATE`, [postId]);
       const saved = await this.insertReport(repo, { ...data, reportedUserId });
       const pendingCount = await repo.count({
         where: { contentType: 'comment', contentId: data.contentId, status: 'pending' },

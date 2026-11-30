@@ -18,3 +18,5 @@ Read on dev with three test accounts, on the web, then on a phone on a pre-relea
 3. A shows it again: C reads it normally. A has no hide control on A's own comments.
 4. Five accounts report one comment: the fifth makes it a grey line "après plusieurs signalements"; A and a
    moderator may show it again.
+5. A hidden comment's words are absent from the bell of whoever was notified of it (comment, reply,
+   mention), and back after a restore. A fifth report's auto-hide is restored by a moderator, not by A.
