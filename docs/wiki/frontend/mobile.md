@@ -651,6 +651,29 @@ removing the read-side call fails it; a line this build stored, capped or not, n
 writer's amplification test pins at zero, and it would buy nothing: the read-side pass already
 covers every line, and it also covers whatever a FUTURE rule change finds in lines stored today.
 
+### A line lost at a record seam is counted, not inferred (1.8.4)
+
+**The question.** In the iPhone ring pulled on 2026-11-26 the line naming a sweep's cause was absent
+while the pass's own line was present, with a record seam at that exact spot. The audit of
+`appLog.ts` found no defect (a batch is one record, a failed write re-queues its lines in front of the
+ones that arrived, the only silent drops are the memory bound and the capture re-entrancy guard, both
+counted in the header) - but nothing PROVED it, and a pulled ring did not carry the counters.
+
+**The proof, in the ring.** Every line gets a sequence number when it is captured (per session, from 1,
+kept through a re-queue); every record stores its `session`, `firstSeq`, `lastSeq` and `droppedFront` (the
+numbers the memory bound dropped from its front). `readAppLog` compares each record with the HIGHEST
+number an earlier record of THE SAME session reached (two tabs interleave; an older build's record has no
+numbers and is skipped) and `countSeamGaps` counts what is missing, minus what `droppedFront` explains:
+`G` is the UNEXPLAINED loss only, and a memory-bound drop (counted in `D`) is not in it. A number stored
+twice is counted as overlap. The export header says it: `# N lines - ... - D lines dropped - G lines
+missing at a record seam - O lines stored twice`, or `record seams not measured` when the records were
+not read (no storage, a discarded log, a failed read). A non-zero `G` is also ONE `[APPLOG]` warning per
+gap, keyed durably by the record's key (`canari_applog_gaps_said`), so an export never repeats it. A
+seam that loses lines with `D` at 0 is a defect of the writer, and the next iPhone pull now says which it was.
+
+Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Reading owed:
+[reading entry](../backlog.d/reading-owed-the-in-app-log-reports-a-lost-line-at-a-record-seam.md).
+
 ### The push service's lines in the in-app log (2026-11-04)
 
 **The log above is the WebView's console, and the Android push service is not in it.** The FCM
@@ -1123,9 +1146,58 @@ Notification Center over an open app was lost. The fix:
   `quickReplyDrain.test.ts` (the sweep before any take), and `an_android_hand_over_*` and
   `the_sweep_reads_the_waiting_ids_without_claiming_them` in `quick_reply_tests`. Read on a phone (2026-11-22, `1.7.3-alpha.6`)
   and pinned by `quickReplyDrain.test.ts` for the page that dies holding a reply.
-- `CanariHandleQuickReplyAction` asks the fact first (`canari_ios_page_holds_mls`, Rust
-  `live_manager_in_process`).
-- When a manager is loaded, `CanariHandQuickReplyToPage` APPENDS the reply to
+- **`CanariHandleQuickReplyAction` asks THE fact the refusal reads first, as Android does (2026-11-30):
+  the foreground guard** (`canari_ios_foreground_guard_holds`, Rust `foreground_is_active`), and logs
+  the route (`route PAGE` / `route NATIVE (foreground guard released)`). Held - the page in front,
+  Notification Center pulled over it, or its leave still in flight - a native encrypt would be
+  refused, and the running page sends the reply. Released, the page has handed the state over at its
+  leave (the leaving deliveries, the outbox hand-off that parks every later MLS operation until the
+  return, the checkpoint, then `pause_mls_foreground`), so the NATIVE drain is the sender:
+  `CanariSendQuickReplyNatively`, from `mls.bin`, which that leave made current - when its
+  checkpoint succeeded: a FAILED checkpoint still releases (`runLeave`'s `finally`), over a live
+  manager ahead of the file, and a native send then re-issues a generation it spent. Rare (a failed
+  seal or write at the leave), not closed here: [entry](../backlog.d/p2-a-failed-leave-checkpoint-releases-the-guard-over-a-live-manager-ahead.md).
+  "Delivered" is decided on THE REPLY'S OWN ID (`receivedAts[messageId]`, every entry the drain sent,
+  a receive time of 0 included - else the durable record `outbox_sent.ndjson`, read under the mirror
+  lock by `CanariOutboxSentReceivedAt`, since the reply's journal append is outside that lock and a
+  push's or the retry's drain may send it first: its row, banner and read mark are still this
+  branch's to write), never on "nothing remaining": with the guard released the mirror
+  also holds the page's handed-off lines, so a reply delivered beside one left queued wrote no row,
+  kept its banner and invited a second send (review of #4304, M1). An undelivered native reply stays
+  a native line of the mirror (kept by the page's write, adopted at its return), and says so: the
+  pending-sync notice and the outbox retry (`CanariMaybeNotifyPendingSync`); a delivered one beside
+  entries still queued schedules their retry with no notice. The drain itself asks the guard before
+  its encrypt, so the refusal it would meet in front is said as expected (`the foreground guard
+  holds - the page sends its own queue`), never as `encryptQueuedMessages: ok=false`.
+  **The guard is partly a DEADLINE.** It is the in-flight critical section OR a deadline the page's
+  10 s heartbeat refreshes (`FOREGROUND_GRACE_MS`, 30 s). A leave releases it at once
+  (`pause_mls_foreground`); a leave that never ran it - its hold failed, or the page was frozen
+  first - leaves it to lapse 30 s after the last heartbeat, and a reply in that span is routed to the
+  page ([the failed hold](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md)). **A reply that
+  arrives DURING the leave, after the hand-off and before the release**, sees the guard held and goes
+  to the page, whose MLS operations are parked by then: its send waits for the return, the page
+  answers `pending`, and the line leaves with the next native drain once the release has run.
+  **Why the fact changed.** The route was "a manager is loaded" (`canari_ios_page_holds_mls`,
+  `live_manager_in_process`), which stays true for an app in the background. Read on the iPhone 12
+  (`1.6.12-alpha.2`, [entry](../backlog.d/p2-ios-quick-reply-from-a-suspended-app-waits-for-the-next-open.md)):
+  the app on the home screen, a reply handed to the page, 25.9 s of background time, the expiry, the
+  pending-sync notice, and the reply left only when the app was opened by hand. Whichever of the two
+  causes the entry named held - WebKit suspends the page's content process with the app, whatever
+  task the app holds; the page parks its sends at the hand-off - neither can be fixed on the page's
+  side, and the native drain is what the hand-off exists to hand to. **Considered and refused:**
+  encrypting through the page's live manager from the native shell (a second sender of a state the
+  page's protocol has already handed to `mls.bin`), and keeping WebKit's content process awake (no
+  public API; an evaluated promise holds it only by an implementation detail).
+  **One case still goes to the page with the guard released:** NO push context at all
+  (`push_context.json` absent, a session whose device key never reached it) while the page holds a
+  manager - the native drain cannot send it, and the page, which needs no context (L2), sends it at
+  its return (its take drops another account's line, said as lost). A context of ANOTHER account is
+  not that case: another account is signed in, and the reply is refused and said "not sent" (review
+  of #4304, S1).
+  **Left, and named:** a reply routed to the page while the guard held whose app then leaves before
+  the page settled it - the hand-off parks the send, the page answers `pending`, and the page's own
+  mirror line leaves with the next native drain.
+- When the guard holds, `CanariHandQuickReplyToPage` APPENDS the reply to
   `pending_quick_replies.ndjson` (one `O_APPEND` line) and dispatches `canari:quick-reply`.
 - **The line is SEALED and names the ACCOUNT THE NOTIFICATION WAS ADDRESSED TO (reviews A2, M3).**
   Its plaintext is `{"replyId","accountId","groupId","text","notifiedAt","repliedAt"}`, sealed under
@@ -1177,10 +1249,11 @@ Notification Center over an open app was lost. The fix:
   the throw: `OutboxEnqueueError` for a refusal before any write (no storage layer, the write
   failed), `MessageWrittenError` (`$lib/utils/chat/messageWrittenError.ts`) once the row is on disk.
   The drain answers a `MessageWrittenError` "pending". Putting it back sent it twice.
-- **A SUSPENDED PAGE GETS THE TIME TO SEND THE REPLY (reviews A1, H1).** The decision cannot move to
-  "the app is active": `canari_ios_page_holds_mls()` stays true while the app is in the background
-  with its manager warm, and a native write under a warm manager is persisted over. What changed is
-  the WAIT. `CanariHoldQuickReply` begins a background task and keeps the response's completion
+- **A PAGE HANDED A REPLY GETS THE TIME TO SETTLE IT (reviews A1, H1).** (Until 2026-11-30 this was
+  "a suspended page gets the time to send the reply": the route then handed a backgrounded app's
+  reply to its page, and the reading above refuted that the page sends it in that time. The route is
+  now the guard, so the page receives a reply while it runs, or one the native side cannot send.)
+  What the hold changes is the WAIT. `CanariHoldQuickReply` begins a background task and keeps the response's completion
   handler, BEFORE the line is written. The page acknowledges each reply with how its OUTBOX SETTLED
   it, never merely that it queued it: `OutboxController.awaitSettled` answers `sent`, `failed` (a
   failed row the page shows) or `pending` (still queued, and no running flush can move it before a
@@ -1215,8 +1288,9 @@ Notification Center over an open app was lost. The fix:
   thread - an end is never left queued behind a handler that saw the id gone (round 4). Each task is
   ended exactly once. The expiry is iOS's own end
   of the background time, not a clock of ours: it logs an ERROR naming the reply and reads it as
-  pending; the reply is in the page's queue or in its file. Whether a suspended WebView's JavaScript
-  runs inside that background time is a reading owed on the iPhone.
+  pending; the reply is in the page's queue or in its file. On `1.6.12-alpha.2` this expiry WAS the
+  path for every reply typed over a backgrounded app; since the route reads the guard, those go
+  native and the expiry is left to a page that stopped running mid-settle.
 - **One loss is left, and it is named:** the take CLAIMS the file (a rename) before the page sends.
   A process that dies between that claim and the send's durable write (the echo plus outbox entry)
   loses the replies of that take. A take-then-acknowledge file, as the push cache has
@@ -5942,8 +6016,8 @@ on the Mi 9T: [reading entry](../backlog.d/reading-owed-the-next-start-logs-why-
 
 `nativeProcessWelcomeBackground` used to answer a bare boolean, so the push service logged
 `processReceivedWelcomeBackground: join failed group=...` at error with no cause, and the Rust line
-that held it is lost in a killed app (no logger yet,
-[entry](../backlog.d/p2-the-rust-half-of-a-push-in-a-killed-android-app-logs-nowhere.md)). It answers
+that held it was lost in a killed app (no logger yet; one is installed at `JNI_OnLoad` since 1.8.4,
+[below](#the-rust-half-of-a-push-in-a-killed-android-app-logs-184)). It answers
 a token classified where it is thrown (`BackgroundJoinError`): `joined`, or `failed:<cause>:<prospect>`
 with the cause `write-refused` (foreground active, `mls.bin` moved: NOT_YET, warn - the app's own load
 joins the group), `welcome-refused` or `state-unreadable` (never from this state: error).
@@ -5957,3 +6031,46 @@ success (`process_welcome` answers it `Ok`), so it never reaches the failure bra
 send path says ONE warn line (`drainOutboxBackground: batch encrypt failed (<prospect>: <cause>) -> N
 message(s) stay queued`): an info line reaches logcat only, so the cause would vanish from the exported
 log, and NOT_YET also covers untyped OpenMls faults.
+
+## The Rust half of a push in a killed Android app logs (1.8.4)
+
+**The hole.** `tauri_plugin_log` installs the logger when Tauri starts. A push in a dead app calls
+Rust through JNI in a process where Tauri never starts, so every `[PushBG]` line of
+`mobile/background.rs` went to the `log` crate's no-op logger - exactly the lines a killed-app
+notification defect needs.
+
+**One logger for the whole life of the process** (`src-tauri/src/process_logger.rs`):
+
+- `JNI_OnLoad` - the first Rust code any push can run - installs `ProcessLogger` as the global logger,
+  before it logs anything. Until the plugin's sink exists, a record goes to logcat through
+  `android_logger::log`, the very call the plugin's own stdout target makes, so a line reads the same
+  either way; `openmls` is filtered as the plugin's builder does (`level_for("openmls", Off)`), and the
+  level is Debug.
+- A NORMAL start must not break on it: the plugin's setup returns an error when its own
+  `set_boxed_logger` finds the slot taken. So on Android the plugin is no longer registered in the
+  builder chain. The first thing `setup` does is `Builder::split` (the same configuration,
+  `log_plugin_builder()`, shared with desktop and iOS, which keep the ordinary plugin), hand the sink to
+  `ProcessLogger::attach` and register the split plugin. From then on a record goes to the plugin's sink
+  (logcat, the log file, the WebView) and NOT also to the fallback: one write per record.
+- A second attach is refused and said at error (setup ran twice); a failed `set_logger` at load is
+  written to logcat directly, there being no logger to tell.
+
+**What reaches only logcat, stated.** The plugin's sink needs the `AppHandle` (the log directory, the
+WebView), which exists only in `setup`, so it cannot be attached earlier: the Rust lines of the other
+plugins' initialisation, and EVERY line of a killed-app process (no WebView lives there to carry a line
+into the in-app log), go to logcat only, in the plugin's own `[target] message` shape so one grep works on
+both phases. The exported in-app log therefore never contains a killed-app push's Rust lines; what that
+push says to the in-app log is the Kotlin service's file (`NativePushLog`). The level and the silenced
+`openmls` target are one constant each (`process_logger::MAX_LEVEL`, `SILENCED_TARGET`), read by the
+plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`) fails if
+`log_plugin_builder().build()` ever becomes reachable on Android, which is what would bring the second
+`set_boxed_logger` back. Dependency: `android_logger` at the version the log plugin already locks.
+
+**Still open.** The same typed answer as the Welcome join
+([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
+entry points that answer a bare boolean ([entry](../backlog.d/p2-the-other-native-push-entry-points-answer-a-bare-boolean.md)).
+
+Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
+a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
+starting with the same letters is kept). Android-only code compiles on CI's Android job. Reading owed:
+[reading entry](../backlog.d/reading-owed-the-rust-half-of-a-push-in-a-killed-android-app-logs.md).

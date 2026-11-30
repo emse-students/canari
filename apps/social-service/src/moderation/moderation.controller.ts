@@ -52,15 +52,16 @@ export class ModerationController {
     }
   }
 
-  /** Refuses (typed 403) unless the caller moderates `targetUserId` as a person: a mute, an unmute. */
+  /**
+   * Refuses (typed 403) unless the caller moderates `targetUserId` as a person: a mute, an unmute. The
+   * one answer, `AssociationsService.assertModeratesUser`, which core-service asks too for a bio erasure.
+   */
   private async assertModeratesUser(
     userId: string,
     isGlobalAdmin: boolean,
     targetUserId: string
   ): Promise<void> {
-    await this.assertModerator(userId, isGlobalAdmin);
-    if (await this.assocService.mayModerateUser(userId, targetUserId, { isGlobalAdmin })) return;
-    await this.assocService.refuseModeration(userId, { kind: 'user', id: targetUserId });
+    await this.assocService.assertModeratesUser(userId, targetUserId, { isGlobalAdmin });
   }
 
   // ── Public (authenticated) reports ───────────────────────────────────────

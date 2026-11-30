@@ -15,12 +15,14 @@
     EyeOff,
     Eye,
     Trash2,
+    Eraser,
     Copy,
     ExternalLink,
     Radio,
   } from '@lucide/svelte';
   import ModerationPostPreviewModal from '$lib/components/moderation/ModerationPostPreviewModal.svelte';
   import ModerationMuteDialog from '$lib/components/moderation/ModerationMuteDialog.svelte';
+  import ModerationEraseBioDialog from '$lib/components/moderation/ModerationEraseBioDialog.svelte';
   import ModerationLiveBlock from '$lib/components/moderation/ModerationLiveBlock.svelte';
   import ModerationWithdrawnList from '$lib/components/moderation/ModerationWithdrawnList.svelte';
   import ModerationChatLineBlock from '$lib/components/moderation/ModerationChatLineBlock.svelte';
@@ -42,6 +44,7 @@
     listMutedUsers,
     clearReportedNickname,
     deleteReportedComment,
+    eraseUserBio,
     type ContentReport,
     type MutedUser,
   } from '$lib/moderation/api';
@@ -90,6 +93,11 @@
   let names = $state<Record<string, string>>({});
   let previewOpen = $state(false);
   let previewPostId = $state<string | null>(null);
+  let eraseBioOpen = $state(false);
+  let eraseBioLoading = $state(false);
+  let eraseBioTarget = $state<{ userId: string; displayName: string; reportId: string } | null>(
+    null
+  );
   let muteDialogOpen = $state(false);
   let muteDialogLoading = $state(false);
   let muteDialogTarget = $state<{
@@ -259,6 +267,59 @@
     if (muteDialogLoading) return;
     muteDialogOpen = false;
     muteDialogTarget = null;
+  }
+
+  /**
+   * "Effacer la bio" on a report about a person (owner, 2026-11-15, decision 16): the dialog asks the
+   * REQUIRED reason (recorded with the erased text, so a wrongful erasure is recoverable); the bio is
+   * emptied, never rewritten, and the report is reviewed once it is. A refusal is named by its CODE and
+   * leaves the report pending. An erasure that SUCCEEDED and a review that then failed is its own
+   * message: the bio is gone, the report is still open.
+   */
+  function openEraseBioDialog(report: ContentReport) {
+    if (report.contentType !== 'user' || !report.reportedUserId) return;
+    eraseBioTarget = {
+      userId: report.reportedUserId,
+      displayName: displayNameFor(report.reportedUserId),
+      reportId: report.id,
+    };
+    eraseBioOpen = true;
+  }
+
+  function closeEraseBioDialog() {
+    if (eraseBioLoading) return;
+    eraseBioOpen = false;
+    eraseBioTarget = null;
+  }
+
+  async function confirmEraseBio(reason: string) {
+    if (!eraseBioTarget) return;
+    const { userId, reportId } = eraseBioTarget;
+    eraseBioLoading = true;
+    processingId = reportId;
+    error = '';
+    try {
+      await eraseUserBio(userId, reason);
+    } catch (e) {
+      Log.d('admin.moderation.confirmEraseBio failed', e);
+      error = describeModerationRefusal(e) ?? m.moderation_erase_bio_error();
+      eraseBioLoading = false;
+      processingId = null;
+      return;
+    }
+    showToast(m.moderation_erase_bio_done(), 'info');
+    try {
+      const updated = await reviewReport(reportId, 'reviewed');
+      reports = reports.map((r) => (r.id === reportId ? updated : r));
+    } catch (e) {
+      Log.w('admin.moderation.confirmEraseBio: bio erased, review failed', e);
+      error = m.moderation_erase_bio_review_failed();
+    } finally {
+      eraseBioOpen = false;
+      eraseBioTarget = null;
+      eraseBioLoading = false;
+      processingId = null;
+    }
   }
 
   async function confirmMuteDialog(userVisibleReason: string) {
@@ -791,6 +852,20 @@
                     {m.moderation_muter_auteur()}
                   </Button>
                 {/if}
+                <!-- The bio is the person's own text: only a report about the PERSON offers its
+                     erasure, to the same reach as the mute (decision 16). -->
+                {#if report.status === 'pending' && report.contentType === 'user' && report.reportedUserId && report.canMuteReportedUser === true}
+                  <Button
+                    variant="danger-outline"
+                    size="compact"
+                    onclick={() => openEraseBioDialog(report)}
+                    disabled={processingId === report.id}
+                    title={m.moderation_erase_bio_hint()}
+                  >
+                    <Eraser size={13} />
+                    {m.moderation_effacer_bio()}
+                  </Button>
+                {/if}
               </div>
               {#if report.contentType === 'post'}
                 <div class="flex flex-wrap items-center gap-2">
@@ -1151,4 +1226,12 @@
   loading={muteDialogLoading}
   onClose={closeMuteDialog}
   onConfirm={confirmMuteDialog}
+/>
+
+<ModerationEraseBioDialog
+  open={eraseBioOpen}
+  targetLabel={eraseBioTarget?.displayName ?? ''}
+  loading={eraseBioLoading}
+  onClose={closeEraseBioDialog}
+  onConfirm={confirmEraseBio}
 />

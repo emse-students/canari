@@ -80,3 +80,5 @@ on `1.8.0-alpha.6`. Owed: gallery, biometric, CallKit (above).
 **2026-11-25, `1.8.2-alpha.1` (written down 2026-11-30): the upload PASS again** (Xcode 27.2, no
 `ITMS-90725`); on the phone the glass tab bar and the relaunch with no PIN prompt PASS, the Files save
 sheet as expected. **Still owed:** gallery, biometric, CallKit.
+
+**2026-11-30, `1.8.4-alpha.6` (build 100800406), iPhone 12: the Xcode 27 build ran a whole day of readings with no regression** (the glass tab bar drawn with its unread dots, camera capture, the native keyboard, a notification tap from the lock screen into the app, the sign-in sheet and its consent alert). **Still owed, unchanged:** gallery (no "Save to Photos" action was seen in a chat photo's viewer, only the download glyph), biometric (Face ID: a human face), CallKit (a ring and an answer with a call partner).
