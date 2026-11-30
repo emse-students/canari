@@ -13,6 +13,7 @@ import {
   Logger,
   NotFoundException,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Raw, Repository, type EntityManager } from 'typeorm';
@@ -156,7 +157,14 @@ import {
   isTold,
 } from '../openings/opening-reminders';
 import { FormRespondent } from './entities/form-respondent.entity';
-import { CreateFormDto, SubmitFormDto } from './dto/form.dto';
+import { CreateFormDto, DuplicateFormDto, SubmitFormDto } from './dto/form.dto';
+import {
+  FORM_DUPLICATE_IMAGE_COPY_FAILED,
+  FORM_DUPLICATE_IMAGE_UNAVAILABLE,
+  duplicateInput,
+  inputFromForm,
+  trimmedOrNull,
+} from './form-duplicate';
 import axios from 'axios';
 import * as ExcelJS from 'exceljs';
 import { safeWorksheetName } from '../utils/worksheet-name';
@@ -321,6 +329,8 @@ import { PAYMENTS_DISABLED_MESSAGE } from '../associations/payment-delegation.ut
 import { FormOrganiserAlertService } from './organiser-alert.service';
 import {
   FormItemImagesService,
+  QuestionImageUnavailableError,
+  questionImageId,
   questionImageIds,
   questionImageUrl,
 } from './form-item-images.service';
@@ -1763,6 +1773,146 @@ export class FormsService {
       `[FORMS] draft ${formLabel} moved: association ${move} by user=${userId.slice(0, 8)}${isGlobalAdmin ? ' (global admin)' : ''}`
     );
     return next;
+  }
+
+  /**
+   * DUPLICATES a form (owner, 2026-11-30): a DRAFT copy of its questions, prices, grid and settings,
+   * for the caller, in the same association - no answer, payment, seat, date or banner (`forms.md`).
+   * Gated by `assertFormManager` (whoever may edit the original), then judged by the create's own
+   * rules (`create`): a form that is no longer valid is refused, never cloned silently. The source is
+   * the editor's unpublished revision when it holds one (a draft's work lives there), else the form
+   * as stored. Each question image is COPIED to an asset of its own: `form_item_images` allows a form
+   * to cite only an image bound to it, so a shared blob could not be kept by the copy's next save.
+   * `dto.clientCreateId` makes it idempotent, as a create. Returns `{ id }`.
+   */
+  async duplicate(
+    formId: string,
+    dto: DuplicateFormDto,
+    userId: string,
+    isGlobalAdmin: boolean,
+    authorization: string | undefined
+  ): Promise<{ id: string }> {
+    const label = formId.slice(0, 8);
+    this.logger.log(`[FORMS] duplicate ${label} asked by user=${userId.slice(0, 8)}`);
+    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    if (form.deletedAt) throw new NotFoundException('Form not found');
+    const revision = await readFormDraft(this.formRepo.manager, formId);
+    const source = revision.document
+      ? ((await this.validatedRevision(revision.document)) as unknown as Record<string, unknown>)
+      : inputFromForm(form);
+    this.logger.log(
+      `[FORMS] duplicate ${label}: copying ${revision.document ? 'its unpublished revision' : 'the stored form'}`
+    );
+    const input = duplicateInput(source, {
+      title: dto.title,
+      ownerId: userId,
+      // A revision may have moved a draft to another association (or to none): the copy follows what
+      // the manager sees. An empty or blank id is none, as the create reads it.
+      associationId: trimmedOrNull(
+        'associationId' in source ? source.associationId : form.associationId
+      ),
+      clientCreateId: dto.clientCreateId,
+    });
+    // A repeat of a duplicate already made answers it, before any image is copied again.
+    if (dto.clientCreateId) {
+      const existing = await this.formCreatedWith(input, dto.clientCreateId);
+      if (existing) return { id: existing.id };
+    }
+    const copied = await this.copyQuestionImages(
+      input.items,
+      source.items as { id?: string }[],
+      userId,
+      authorization,
+      label
+    );
+    try {
+      const created = await this.create({ ...input, items: copied.items }, isGlobalAdmin);
+      this.logger.log(`[FORMS] duplicate ${label} made draft ${created.id.slice(0, 8)}`);
+      // Two requests sharing a key both copied: the loser's create answers the WINNER's form, which
+      // cites the winner's copies, so the loser's are cited by nobody. Release what the answered form
+      // does not cite (a release re-reads the citations under the image's lock, so it never takes
+      // a copy a form cites).
+      const cited = new Set(questionImageIds(created.items));
+      const stray = copied.ids.filter((id) => !cited.has(id));
+      if (stray.length > 0) {
+        this.logger.warn(
+          `[FORMS] duplicate ${label}: ${stray.length} image copy(ies) not cited by draft ${created.id.slice(0, 8)} (a concurrent request with the same key won) - released`
+        );
+        await this.formItemImages.releaseUncited(stray, 'duplicate lost a race to its own key');
+      }
+      return { id: created.id };
+    } catch (err) {
+      this.logger.warn(
+        `[FORMS] duplicate ${label} refused after ${copied.ids.length} image copy(ies): ${err instanceof Error ? err.message : String(err)}`
+      );
+      await this.formItemImages.releaseUncited(copied.ids, 'duplicate refused');
+      throw err;
+    }
+  }
+
+  /**
+   * `items` with every question image replaced by a copy of its own (one per distinct image, shared
+   * by the questions that cite it), recorded unbound for `userId` so the create binds it. A failure
+   * on any image deletes the copies already made and refuses the whole duplicate (503): a copy that
+   * silently lost a picture is the quiet failure a manager finds a day late.
+   */
+  private async copyQuestionImages<T>(
+    items: T[],
+    originals: { id?: string }[],
+    userId: string,
+    authorization: string | undefined,
+    label: string
+  ): Promise<{ items: T[]; ids: string[] }> {
+    const sources = questionImageIds(items);
+    if (sources.length === 0) return { items, ids: [] };
+    if (!authorization?.startsWith('Bearer ')) {
+      throw new BadRequestException('Missing authorization header');
+    }
+    const copies = new Map<string, string>();
+    try {
+      for (const sourceId of sources) {
+        const file = await this.formItemImages.fetchPublic(sourceId);
+        const mediaId = await this.associationsService.uploadPublicImage(
+          file,
+          authorization,
+          'content'
+        );
+        try {
+          await this.formItemImages.record(mediaId, null, userId);
+        } catch (err) {
+          await this.formItemImages.deleteUnrecorded(mediaId);
+          throw err;
+        }
+        copies.set(sourceId, mediaId);
+      }
+    } catch (err) {
+      this.logger.error(
+        `[FORMS] duplicate ${label}: image copy ${copies.size + 1}/${sources.length} failed, ${copies.size} already made are released: ${err instanceof Error ? err.message : String(err)}`
+      );
+      await this.formItemImages.releaseUncited([...copies.values()], 'duplicate image copy failed');
+      if (err instanceof QuestionImageUnavailableError) {
+        const at = items.findIndex(
+          (i) => questionImageId((i as { imageUrl?: unknown } | null)?.imageUrl) === err.mediaId
+        );
+        // The ORIGINAL's id (the copy's is new): the page finds the question in the form it listed.
+        const question = originals[at] as { id?: string; label?: string } | undefined;
+        throw new UnprocessableEntityException({
+          code: FORM_DUPLICATE_IMAGE_UNAVAILABLE,
+          message: `The image of question "${question?.label ?? '?'}" is gone, is not an image or is too large to copy; nothing was duplicated.`,
+          itemId: question?.id,
+        });
+      }
+      throw new ServiceUnavailableException({
+        code: FORM_DUPLICATE_IMAGE_COPY_FAILED,
+        message: 'A question image could not be copied; nothing was duplicated. Try again.',
+      });
+    }
+    const moved = items.map((item) => {
+      const sourceId = questionImageId((item as { imageUrl?: unknown } | null)?.imageUrl);
+      const target = sourceId ? copies.get(sourceId) : undefined;
+      return target ? ({ ...(item as object), imageUrl: questionImageUrl(target) } as T) : item;
+    });
+    return { items: moved, ids: [...copies.values()] };
   }
 
   /**

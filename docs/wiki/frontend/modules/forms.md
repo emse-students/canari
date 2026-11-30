@@ -4334,3 +4334,80 @@ marker design above is still the way, and its audit must enumerate every reader 
 **Tests.** `routes/forms/[id]/page.preview.svelte.test.ts` (offered in a preview only; a complete answer
 passes and sends nothing; a required question left empty is refused as the send refuses it).
 The reading on a phone is a backlog entry.
+
+## Duplicating a form (G-DUP, owner, 2026-11-30)
+
+**Why.** Every yearly event rebuilt last year's form by hand, prices and grid included
+([audit](../../forms-capability-audit-2026-11-06.md), G-DUP). Charter: principle 7 (simplicity: one
+action, no rebuilding) and principle 2 (nothing of the original is touched).
+
+**What it is.** "Dupliquer" in the "..." menu of a row of the management list (`FormRowMenu`, so `/forms` and an
+association's "Formulaires" tab alike) calls `POST /api/forms/:id/duplicate` and opens the copy's editor. The
+copy is a DRAFT: nobody can answer it before its manager publishes it. The editor itself has no duplicate
+action (a decision of the lead, reversible: the list is where a manager looks for what to do with a form).
+
+**Who.** Exactly whoever may edit the original: `assertFormManager` (a global admin; MANAGE_FORMS on the
+association; the owner of a personal form), else 403. The copy belongs to the CALLER, in the original's
+association (`createNew` then asks MANAGE_FORMS on it as for any create). An archived original is 404.
+
+**What is copied (decision of the lead, reversible).** Every question and block with NEW ids (questions and
+options; a matrix's rows are labels), and the references that point at them follow: `dependsOn` / `dependsValue`, `showIf`,
+`submitCondition` and a pricing dimension naming a question or its options. The prices (`basePrice`, the
+price matrix), the priced grids (a grid's own row and column ids are scoped to it and kept, a price key is
+built from them), the audience, anonymity, the open-by-URL switch (`isPublic`), payment configuration and methods, cotisation grant,
+quota and waiting-list switch, "answer several times", "edit an answer", the guest and respondent fields,
+the cash expiry and the file retention.
+
+**What is never copied.** Answers, payments, seat holds, waiting-list rows, results, bell subscribers and every
+per-answer state: the copy reads no `submissions` row at all (`forms.service.duplicate.spec.ts` asserts it).
+The dates (`opensAt`, `closedAt`) are cleared, last year's dates being the wrong ones by construction. The
+banner (its own route, its own media id, cleared on its own) is not copied; the manager sets one on the copy.
+
+**The source is what the manager sees.** When the editor holds an unpublished revision (a draft's work
+lives there), that revision is copied, validated as its publication would; otherwise the form as stored.
+
+**The title** is written by the CLIENT (`duplicateTitle`: "{title} (copie)" / "{title} (copy)"), because
+only it knows the reader's language; the original is shortened, never the mark, past 255 characters. The body
+also carries a `clientCreateId` minted per click, so a duplicate whose answer was lost, sent again, answers the
+copy it made (the create's own idempotence, `formCreatedWith`); a duplicate of an unchanged source is otherwise a new copy.
+
+**Validation.** The copy is built as the CREATE a manager would have sent and goes through `create`, hence
+the same rules as any save (shape, options, public and cotisation configuration, grids): a form that is no
+longer valid is refused with the save's own coded error, never cloned silently. The payment readiness
+(Lydia) is judged at publication, as for any draft.
+
+**Images: each question image is COPIED, not shared (decision of the lead, reversible).** An image is a public
+media asset cited from `items[].imageUrl`, and `form_item_images` is the allowlist of what a form may cite:
+a save may cite only an image bound to ITS form. Its release is counted by citations, so sharing the blob
+would not have tied the two lifetimes together (it is deleted only once no form cites it) - but the copy's
+FIRST later edit would be refused (`QUESTION_IMAGE_NOT_YOURS`: the row is bound to the original), which is
+a defect, and loosening the allowlist is a worse trade than a copy. So `duplicate` reads each distinct image
+from the media service (`FormItemImagesService.fetchPublic`), uploads it again as an asset of its own, records
+it unbound for the caller (the create binds it), and cites the copy. A failure on any image deletes the copies
+already made and refuses the whole duplicate with 503 `FORM_DUPLICATE_IMAGE_COPY_FAILED` (the page says
+nothing was created): a copy that silently lost a picture is found a day late. A refused create releases the
+copies the same way, and so does a create that answered ANOTHER form (two requests sharing a
+`clientCreateId`: the loser's create returns the winner's form, whose copies are the winner's, so the loser's are
+released - `releaseUncited` re-reads the citations under the lock and never takes one a form cites).
+
+**An image that cannot be copied is a REFUSAL naming its question, not a skipped image (decision of the lead,
+reversible).** An image the media service no longer holds (404, 410), that is not an image, or is above
+`QUESTION_IMAGE_COPY_MAX_BYTES` (the re-upload's own cap: 2 MiB plus the envelope; `fetchPublic` reads under
+that `maxContentLength`) is a fact about THAT image, so retrying never helps: the duplicate answers 422
+`FORM_DUPLICATE_IMAGE_UNAVAILABLE` with the question's id in the ORIGINAL (`itemId`), the page names the
+question and says to remove the image from the original and duplicate again. Skipping it would hand the manager a
+copy that silently lost a picture; the 503 `FORM_DUPLICATE_IMAGE_COPY_FAILED` ("try again") is kept for the
+failures that are worth a retry (the media service down, the upload refused).
+
+**Ids are rewritten by field, not by value.** `remapIds` rewrites a string only in a field that carries an id of
+a question or option (`id`, `dependsOn`, `dependsValue`, `questionId`, `optionIds`, a bucket's `values`), and
+only when it is in the map; ids are whatever the client minted (a UUID today, a short token in an older
+form), so a label or a description that happens to equal one is never touched. The title sent is trimmed, and
+cut by whole characters.
+
+**Tests.** `forms.service.duplicate.spec.ts` (new ids and same questions and prices; a draft with no date; a
+non-editor and a global admin; the unpublished revision as source; no submission touched; image copied and cited; an image failure
+creates nothing, a gone image names its question; the copies released when the create is refused or lost a race to its key; a repeated key answers the copy), `form-duplicate.spec.ts` (id remapping at depth, a grid
+left alone, a label never rewritten, no old id left in a rich fixture, the exact columns read, the create's input), `form-item-images.fetch.spec.ts` (the bound, the typed unavailable image), `forms/duplicate.test.ts` and the "duplicate" block of
+`FormsManagerList.svelte.test.ts` (the action, one copy for two taps, the refusal branch). The reading on dev is
+[a backlog entry](../../backlog.d/reading-owed-forms-duplicate-a-form.md).

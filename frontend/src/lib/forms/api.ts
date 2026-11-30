@@ -520,6 +520,26 @@ export async function uploadFormItemImage(
   return res.json();
 }
 
+/**
+ * "Dupliquer": a DRAFT copy of the form's questions and settings (never its answers or its dates),
+ * titled `title`. `clientCreateId` is minted per click, so a duplicate whose answer was lost and
+ * sent again answers the copy already made. Returns the copy's id.
+ */
+export async function duplicateForm(
+  id: string,
+  title: string,
+  clientCreateId: string
+): Promise<{ id: string }> {
+  Log.d('FORMS', `duplicating form ${id.slice(0, 8)}`);
+  const res = await apiFetch(`${socialUrl()}/api/forms/${id}/duplicate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, clientCreateId }),
+  });
+  if (!res.ok) throw await refusal(res, 'Failed to duplicate form');
+  return res.json();
+}
+
 /** Deletes a form entirely. */
 export async function deleteForm(id: string): Promise<{ ok: boolean }> {
   const res = await apiFetch(`${socialUrl()}/api/forms/${id}`, { method: 'DELETE' });
