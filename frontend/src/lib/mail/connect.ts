@@ -23,5 +23,5 @@ export function platformTransport(apiBase: string, token?: string): TransportOpe
 
 /** Opens TLS connections to the mailbox over `transport`, loading the TLS WASM on first use. */
 export function mailStreamOpener(transport: TransportOpener): StreamOpener {
-  return async () => connectTls(transport, await loadMailTlsEngine());
+  return async (signal) => connectTls(transport, await loadMailTlsEngine(), signal);
 }

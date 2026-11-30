@@ -37,6 +37,39 @@ pub(crate) const MAIL_HOST: &str = "partage.emse.fr";
 pub(crate) const MAIL_PORT: u16 = 443;
 /// How long the connect may take before the open is refused.
 const CONNECT_DEADLINE: Duration = Duration::from_secs(15);
+/// TCP keepalive: after [`KEEPALIVE_IDLE`] with nothing crossing, the kernel probes the path every
+/// [`KEEPALIVE_INTERVAL`], and [`KEEPALIVE_PROBES`] unanswered probes end the socket (`ReadFailed`,
+/// "Connection timed out").
+///
+/// WHY. Partage keeps an idle keep-alive connection open for more than 400 s (measured 2026-11-30),
+/// so nothing from the server ever says an idle connection died; a NAT or a Wi-Fi firewall that
+/// dropped its state answers nothing either. Without a probe the socket stays "open" over a dead
+/// path, and the NEXT request written on it waits for the kernel's retransmission timeout (~115 s on
+/// the bench Mi 9T, `tcp_retries2` = 8) before failing - which the page showed as "the mail server
+/// does not answer" (1.8.4-alpha.7). The probe makes an IDLE path's death a FACT, an end the page
+/// reads (the connection is then spent and the next call opens a new one), and its traffic keeps the
+/// path's NAT state alive meanwhile. A page watcher's wait - a request already written AND
+/// acknowledged, so the connection is idle while the server holds it - is covered the same way.
+///
+/// The probe does not run while sent bytes wait for their acknowledgement: a request written onto a
+/// dead path is ended by [`USER_TIMEOUT`] instead, where the platform has it.
+///
+/// The numbers decide no outcome: shorter costs a few more 0-byte packets on an idle connection,
+/// longer learns a death later. Neither delivers a request twice or loses one.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(45);
+/// See [`KEEPALIVE_IDLE`].
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+/// See [`KEEPALIVE_IDLE`].
+const KEEPALIVE_PROBES: u32 = 4;
+/// `TCP_USER_TIMEOUT` (Linux, so Android): how long sent bytes may stay unacknowledged before the
+/// kernel ends the connection - the case keepalive does not probe (a request written onto a path
+/// that died). The same bound as the keepalive's, 45 + 15 x 4 = 105 s, so a dead path is learnt as
+/// fast whether the connection was idle or carrying a request; below the phone's own retransmission
+/// give-up (~115 s on the Mi 9T), well above any answer Partage takes (its longest, a held wait, is
+/// ~63 s and is acknowledged on arrival). It decides no outcome: a request it ends failed `ended`
+/// anyway, later.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+const USER_TIMEOUT: Duration = Duration::from_secs(105);
 /// Bytes read at a time, and so the largest message the page receives.
 const READ_CHUNK: usize = 64 * 1024;
 /// The most bytes one write may carry, DECODED. The page slices a larger send into writes of this
@@ -211,6 +244,7 @@ pub(crate) async fn mail_socket_open(
         }
     };
     let _ = stream.set_nodelay(true);
+    arm_keepalive(&stream);
     let id = sockets.next_id.fetch_add(1, Ordering::Relaxed);
     let (orders, rx) = mpsc::unbounded_channel();
     if let Err(refusal) = sockets.register(id, generation, orders) {
@@ -233,6 +267,28 @@ pub(crate) async fn mail_socket_open(
     });
     log::debug!("[MAIL-SOCKET] {id} open");
     Ok(id)
+}
+
+/// The keepalive every mail socket carries ([`KEEPALIVE_IDLE`]).
+fn keepalive() -> socket2::TcpKeepalive {
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL);
+    keepalive.with_retries(KEEPALIVE_PROBES)
+}
+
+/// Arms [`keepalive`] on `stream`, and [`USER_TIMEOUT`] where the platform has it - each on its
+/// own, so one refused never leaves the other unset. A socket missing either still works; only its
+/// death over a dead path is learnt late, so each refusal is logged, never swallowed.
+fn arm_keepalive(stream: &tokio::net::TcpStream) {
+    let sock = socket2::SockRef::from(stream);
+    if let Err(e) = sock.set_tcp_keepalive(&keepalive()) {
+        log::warn!("[MAIL-SOCKET] TCP keepalive not armed: {e}");
+    }
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    if let Err(e) = sock.set_tcp_user_timeout(Some(USER_TIMEOUT)) {
+        log::warn!("[MAIL-SOCKET] TCP user timeout not armed: {e}");
+    }
 }
 
 /// Writes `data`, base64, to socket `id`. ONE wire format on every platform: Android's IPC carries
@@ -553,6 +609,45 @@ mod tests {
             .map(|f| f.trim().parse::<usize>().expect("a product of integers"))
             .product();
         assert_eq!(value, MAX_WRITE_BYTES);
+    }
+
+    #[tokio::test]
+    async fn every_socket_carries_the_keepalive_probe() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let sock = socket2::SockRef::from(&stream);
+        assert!(!sock.keepalive().unwrap(), "off before it is armed");
+        arm_keepalive(&stream);
+        assert!(sock.keepalive().unwrap());
+        #[cfg(not(windows))]
+        {
+            assert_eq!(sock.tcp_keepalive_time().unwrap(), KEEPALIVE_IDLE);
+            assert_eq!(sock.tcp_keepalive_interval().unwrap(), KEEPALIVE_INTERVAL);
+            assert_eq!(sock.tcp_keepalive_retries().unwrap(), KEEPALIVE_PROBES);
+        }
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        assert_eq!(sock.tcp_user_timeout().unwrap(), Some(USER_TIMEOUT));
+    }
+
+    #[test]
+    fn the_user_timeout_is_the_keepalive_bound() {
+        // One bound for a dead path, idle or carrying a request.
+        assert_eq!(
+            KEEPALIVE_IDLE + KEEPALIVE_INTERVAL * KEEPALIVE_PROBES,
+            Duration::from_secs(105)
+        );
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        assert_eq!(USER_TIMEOUT, Duration::from_secs(105));
+    }
+
+    #[test]
+    fn the_open_arms_the_keepalive() {
+        let source = include_str!("mail_socket.rs");
+        let open = &source[source.find("async fn mail_socket_open").unwrap()..];
+        let body = &open[..open.find("\n}\n").unwrap()];
+        assert!(body.contains("arm_keepalive(&stream)"));
     }
 
     #[test]
