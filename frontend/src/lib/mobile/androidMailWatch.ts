@@ -3,43 +3,41 @@ import { Log } from '$lib/utils/Log';
 /**
  * THE PAGE'S SIDE OF ANDROID'S MAIL WATCH SERVICE (docs/wiki/mail-client-transport.md#as-built---lot-4).
  *
- * The new-mail watcher runs in the page (`mail/mailWatcher.ts`): its TLS is the WASM engine and its
- * socket the app's own (lot 1). A backgrounded Android process loses its network unless it holds a
- * foreground service - measured for calls on the Mi 9T, 2026-10-20 - so while the account's
- * "Notifications de nouveaux mails" switch is on and its mailbox open, `MailWatchService.kt` holds one,
- * with the persistent notification Android requires (the Thunderbird / K-9 model, owner 2026-11-27).
+ * OFF SCREEN, ONLY THE NATIVE WATCHER WATCHES. A backgrounded Android process loses its network unless
+ * it holds a foreground service (measured for calls on the Mi 9T, 2026-10-20), and a paused WebView
+ * defers the page's large IPC answers (a page watch hung on its delta until the app came back,
+ * 1.8.4-alpha.6). So while the account's "Notifications de nouveaux mails" switch is on and its
+ * password remembered, the page seals a copy (`arm`) and hands the watch to the native watcher
+ * (`native`), which `MailWatchService.kt` runs under a foreground service with the persistent
+ * notification Android requires (the Thunderbird / K-9 model, owner 2026-11-27), page or no page.
+ * With nothing sealed the page's own watcher (`mail/mailWatcher.ts`) runs on screen only.
  *
  * The bridge is `window.canariMail` (`MailWatchBridge.kt`), a WEB MESSAGE LISTENER rather than a
  * JavaScript interface: Android delivers a message only from the app's own origin in the TOP frame,
  * so no frame inside the page (a mail's sandbox) can drive it. Each message is one JSON `op`:
- * - `start` - enter the foreground, with the persistent notification's Paraglide text;
- * - `stop` - leave it (always sent: the native side ignores a stop with nothing held);
  * - `notify` - post ONE new-mail notification natively: its tap is a deep link
  *   (`fr.emse.canari://mail/<conversation>`), which the plugin's notifications cannot carry;
  * - `summary` - post the ONE notice that stands for a flood of new mails;
- * - `page` - a new document: the page before it is gone (lot 4b: the watch goes native if armed);
- * - `claim` - the page's watcher is about to run: the native run stops, JOINED, then `handed`
- *   carrying the claim's own id;
+ * - `page` - a new document: the page before it is gone (lot 4b: an armed native watch runs on);
+ * - `native` - the page armed the copy: the native watcher owns the watch from now (after that arm,
+ *   on the native op queue);
+ * - `view` - whether the Mail tab is shown: the native watcher posts nothing while it is, on screen;
+ * - `claim` - the page's ON-SCREEN watcher (nothing armed) is about to run: any native run stops,
+ *   JOINED, then `handed` carrying the claim's own id;
  * - `arm` - seal the password for the native watcher (lot 4b): sent only with "remember" ticked AND
  *   the switch on;
  * - `forget` - EVERY forget path: the sealed copy erased AND every native run stopped and joined, as
  *   one native op (`NativeMailWatcher.forget`) - sent whatever the page believes is running;
  * - `release` - the page's watcher stopped: a push check may read the delta again.
  *
- * Outcomes come back as ONE DOM event, {@link NATIVE_MAIL_EVENT}: `started` (`code` the mode, `page`
- * or `native`), `failed` (with a `code`: `off-screen` when Android refused to start it from the
- * background - the next return on screen asks again - or `refused`), `stopped` (the service left on
- * its own), `handed` and `armed` (`ok` / `failed`).
+ * Outcomes come back as ONE DOM event, {@link NATIVE_MAIL_EVENT}: `started` (`code` `native`),
+ * `failed` (with a `code`, logged only: the native side resumes a sealed watch nobody runs at the next
+ * return on screen, from durable state), `stopped` (the service left on its own), `handed`
+ * and `armed` (`ok` / `failed`).
  */
 
 /** The DOM event `MailWatchBridge.emit` dispatches. Its twin is `MailWatchBridge.EVENT` in Kotlin. */
 export const NATIVE_MAIL_EVENT = 'canari:mail-native';
-
-/** The persistent notification while the service holds the foreground. Mirrors `MailWatchSpec.kt`. */
-export interface MailWatchSpec {
-  title: string;
-  text: string;
-}
 
 /** One new-mail notification, as the native builder posts it. Mirrors `MailNotice.kt`. */
 export interface AndroidMailNotice {
@@ -84,26 +82,41 @@ function send(op: string, payload: Record<string, unknown>): boolean {
   return true;
 }
 
-/** Asks the service to hold the foreground. `false` when there is no bridge (said at error level). */
-export function startAndroidMailService(spec: MailWatchSpec): boolean {
-  Log.i('MAIL-WATCH', 'asking the mail watch service to start');
-  if (send('start', { title: spec.title, text: spec.text })) return true;
-  Log.w(
-    'MAIL-WATCH',
-    'ERROR: no window.canariMail on Android - the watch cannot survive the background'
-  );
-  return false;
-}
-
-/** Asks the service to leave the foreground. ALWAYS sent; idempotent on the native side. */
-export function stopAndroidMailService(reason: string): void {
-  Log.i('MAIL-WATCH', `asking the mail watch service to stop (${reason})`);
-  if (!send('stop', { reason })) Log.d('MAIL-WATCH', 'no window.canariMail - nothing to stop');
-}
-
-/** A new document: the page before it is gone - the native side hands an armed watch to native. */
+/** A new document: the page before it is gone - an armed native watch runs on, an unarmed one ends. */
 export function announceAndroidPageReplaced(): void {
   if (send('page', {})) Log.d('MAIL-WATCH', 'told the service a new document starts');
+}
+
+/**
+ * The page armed the sealed copy (sent AFTER its `arm`, and after its own on-screen run stopped): the
+ * native watcher owns the watch from now, page or no page. Idempotent on the native side.
+ */
+export function handAndroidMailWatchToNative(): void {
+  if (send('native', {})) {
+    Log.i('MAIL-WATCH', 'the watch is handed to the native watcher');
+    return;
+  }
+  Log.w('MAIL-WATCH', 'ERROR: no window.canariMail - the native watcher cannot take the watch');
+}
+
+/** What THIS document last said of its Mail tab, `null` before it said anything. */
+let mailTabSaid: boolean | null = null;
+
+/**
+ * Tells the native watcher whether the Mail tab is shown: with the app on screen it posts nothing
+ * then, the page's own rule (`notifyUnlessOnScreen`). The Mail route says it as it mounts and goes.
+ */
+export function showAndroidMailTab(shown: boolean): void {
+  mailTabSaid = shown;
+  if (send('view', { mailTab: shown })) Log.d('MAIL-WATCH', `the Mail tab is shown: ${shown}`);
+}
+
+/**
+ * A new document: what the document before it said of its Mail tab is not this one's - said `false`
+ * unless this document's Mail route already spoke.
+ */
+export function announceAndroidMailTab(): void {
+  if (mailTabSaid === null) showAndroidMailTab(false);
 }
 
 let lastClaimId = 0;

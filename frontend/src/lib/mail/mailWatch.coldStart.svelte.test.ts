@@ -23,8 +23,8 @@ vi.mock('$lib/mobile/androidMailWatch', () => ({
   armAndroidMailWatch: native.arm,
   claimAndroidMailWatch: vi.fn(async () => {}),
   releaseAndroidMailWatch: vi.fn(),
-  startAndroidMailService: vi.fn(() => true),
-  stopAndroidMailService: vi.fn(),
+  announceAndroidMailTab: vi.fn(),
+  handAndroidMailWatchToNative: vi.fn(),
 }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   serverMailMode: () => 'on',
