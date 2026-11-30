@@ -35,7 +35,7 @@ describe('InternalController.invalidateReaderFeedPages', () => {
       dropped: 2,
     });
     expect(redis.incrEach).toHaveBeenCalledTimes(1);
-    expect(redis.incrEach.mock.calls[0][0]).toHaveLength(1);
+    expect((redis.incrEach.mock.calls[0] as unknown[])[0]).toHaveLength(1);
     const keep = (redis.deleteMatching.mock.calls[0] as unknown[])[1] as (key: string) => boolean;
     const page = (viewerUserId: string | undefined) =>
       postListCacheKey({
