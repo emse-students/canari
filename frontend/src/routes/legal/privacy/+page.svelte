@@ -132,7 +132,8 @@
           ailleurs. Seul le mail que vous êtes en train d'écrire est gardé sur votre appareil,
           chiffré avec la clé de cet appareil et rattaché à la boîte d'où vous l'écrivez, pour qu'un
           réseau perdu ou une fermeture de l'application ne vous le fasse pas perdre : il est effacé
-          dès que le serveur de l'École le détient, et à la déconnexion de la boîte. Vous pouvez y
+          dès que le serveur de l'École le détient, et à la déconnexion de la boîte (il reste sur
+          l'appareil, rattaché à sa boîte, si le service Mail est coupé côté serveur). Vous pouvez y
           ouvrir n'importe quelle boîte de l'École dont vous avez le mot de passe (la vôtre, ou une
           boîte partagée ou d'association) en tapant son adresse. Votre mot de passe n'est conservé
           que si vous cochez « Se souvenir », et seulement sur votre appareil, chiffré avec la clé
@@ -1315,10 +1316,16 @@
           <tr>
             <td>Préférences et brouillons (stockage local)</td>
             <td>
-              Thème, émojis récents, brouillon de publication, identifiant de l'appareil, visite
-              guidée déjà vue
+              Thème, émojis récents, identifiant de l'appareil, visite guidée déjà vue. Ce que vous
+              êtes en train de saisir (réponses à un formulaire, publication, commentaire, bio,
+              textes d'une association) est gardé sur l'appareil jusqu'à son envoi ; les réponses à
+              un formulaire et le mail en cours d'écriture y sont chiffrés avec la clé de l'appareil
+              (le mail est rattaché à sa boîte et survit à une coupure du service Mail côté serveur)
             </td>
-            <td>Jusqu'à leur effacement</td>
+            <td>
+              Jusqu'à l'envoi, puis effacés ; tout est effacé à la déconnexion et à la suppression
+              du compte
+            </td>
           </tr>
           <tr>
             <td>Raccourcis de conversation (application Android)</td>

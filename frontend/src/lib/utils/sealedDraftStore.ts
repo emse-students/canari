@@ -199,9 +199,24 @@ export function sealedDraftStore(kind: SealedDraftKind): SealedDraftStore {
           );
           continue;
         }
+        // A clear, an erase or a sign-out that lands while the entry is open and sealed must win: the
+        // generations are captured before the first await and checked in the step that writes.
+        const slotAt = slotGen(key);
+        const accountAt = accountGen(userId);
+        const epochAt = currentSignOutEpoch();
         const underOld = await openSealedJson(entry, oldDeviceKeyB64);
         if (isPayload(underOld)) {
           const sealed = await sealJson(underOld, newDeviceKeyB64);
+          if (
+            slotGen(key) !== slotAt ||
+            accountGen(userId) !== accountAt ||
+            currentSignOutEpoch() !== epochAt
+          ) {
+            log(
+              `[SEALED-DRAFT] a kept ${kind.label} was erased while it was re-sealed - not written back`
+            );
+            continue;
+          }
           store.setItem(key, JSON.stringify(sealed));
           log(`[SEALED-DRAFT] a kept ${kind.label} is re-sealed under the new device key`);
           continue;

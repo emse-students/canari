@@ -132,4 +132,18 @@ describe('the mail kept on the device', () => {
     await pending;
     expect(mailLocalDraftKeys(USER)).toEqual([]);
   });
+
+  it('a clear or a sign-out during a device key change leaves nothing written back', async () => {
+    const s = storeFor(KEY_A);
+    await s.save('new:new', DRAFT);
+    const resealing = resealMailLocalDrafts(USER, KEY_A, KEY_B, () => {});
+    s.clear('new:new');
+    await resealing;
+    expect(mailLocalDraftKeys(USER)).toEqual([]);
+    await s.save('new:new', DRAFT);
+    const again = resealMailLocalDrafts(USER, KEY_A, KEY_B, () => {});
+    clearLocalDrafts();
+    await again;
+    expect(localStorage.length).toBe(0);
+  });
 });

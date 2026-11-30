@@ -21,9 +21,27 @@ vi.mock('$lib/stores/userState.svelte', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/userState.svelte')>()),
   currentUserId: () => 'u1',
 }));
-vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
-  globalSession: { deviceKeyB64: btoa(String.fromCharCode(...new Uint8Array(32).fill(5))) },
+// The session's key is reactive, as the real one is ($state): the page must retry when it arrives.
+const keyState = vi.hoisted(() => ({
+  map: undefined as undefined | Map<string, string>,
+  get key(): string {
+    return this.map?.get('key') ?? '';
+  },
+  set key(v: string) {
+    this.map?.set('key', v);
+  },
 }));
+vi.mock('$lib/stores/globalChatSingleton.svelte', async () => {
+  const { SvelteMap } = await import('svelte/reactivity');
+  keyState.map = new SvelteMap<string, string>();
+  return {
+    globalSession: {
+      get deviceKeyB64() {
+        return keyState.key;
+      },
+    },
+  };
+});
 vi.mock('$lib/stores/auth', () => ({ getToken: () => Promise.resolve('token') }));
 vi.mock('$lib/associations/activePaymentProvider.svelte', () => ({
   activePaymentProvider: { current: 'lydia' },
@@ -60,6 +78,7 @@ const DRAFT_KEY = ACCOUNT_KEY.sealedLocalDraft('u1', 'form-answers:f1');
 const mounted: (() => void)[] = [];
 
 beforeEach(() => {
+  keyState.key = btoa(String.fromCharCode(...new Uint8Array(32).fill(5)));
   localStorage.clear();
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -131,5 +150,30 @@ describe('the device copy of a form answer', () => {
     send().click();
     await settle();
     expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  });
+
+  it('a cold start whose device key arrives after the form never overwrites the kept answers', async () => {
+    await render();
+    field().value = 'kept answer';
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    await vi.waitFor(() => expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull());
+    const kept = localStorage.getItem(DRAFT_KEY);
+    mounted.pop()!();
+    document.body.innerHTML = '';
+
+    // The form loads while the session is still locked: nothing is restored, nothing is saved.
+    const key = keyState.key;
+    keyState.key = '';
+    await render();
+    field().value = '';
+    await settle();
+    expect(localStorage.getItem(DRAFT_KEY)).toBe(kept);
+    // The key arrives while the page is open: the restore is retried by the page itself.
+    keyState.key = key;
+    await vi.waitFor(async () => {
+      await settle();
+      expect(field().value).toBe('kept answer');
+    });
   });
 });

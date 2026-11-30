@@ -30,9 +30,15 @@
     type CashSwitchReply,
     type EditableAnswer,
     type Form,
+    type FormItem,
     type ResumableAnswer,
   } from '$lib/forms/api';
-  import { clearAnswersDraft, keepAnswersDraft, loadAnswersDraft } from '$lib/forms/answersDraft';
+  import {
+    clearAnswersDraft,
+    keepAnswersDraft,
+    loadAnswersDraft,
+    selectionsTouched,
+  } from '$lib/forms/answersDraft';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { failedPaymentOffer } from '$lib/forms/paymentResume';
   import { overCapacityDescription } from '$lib/forms/paymentReturn';
@@ -458,6 +464,7 @@
     win.clear();
     selections = {};
     answersDraftBase = null;
+    answersRestore = null;
     submitted = false;
     ownAnswers = null;
     shownAnswer = null;
@@ -648,16 +655,11 @@
           );
         }
       } else {
-        // Answering: what was typed before and never sent comes back (a failed send, a kill).
-        const empty = initialSelections(f.items);
-        const kept = await loadAnswersDraft(f.id, f.items, empty, globalSession.deviceKeyB64);
-        if (stale()) return;
-        if (kept) {
-          selections = kept;
-          Log.d('FormView', `answers of ${f.id} restored from the device`);
-          showToast(m.local_draft_restored(), 'info');
-        }
-        answersDraftBase = empty;
+        // Answering: what was typed before and never sent comes back (a failed send, a kill). Nothing
+        // is kept until a restore has been attempted WITH the device key: a cold start can load the
+        // form before the key arrives, and a save then would overwrite the kept answers.
+        answersRestore = { formId: f.id, items: f.items, empty: initialSelections(f.items) };
+        await restoreAnswersDraft(stale);
       }
     } catch (e: any) {
       if (stale()) return;
@@ -1026,6 +1028,42 @@
     testSendReport = { key: answerKey, total: calculateTotal() };
     Log.d('FormView', `test send accepted: total ${testSendReport.total}`);
   }
+
+  /** The form being answered whose kept answers are not restored yet (see {@link restoreAnswersDraft}). */
+  let answersRestore: { formId: string; items: FormItem[]; empty: Record<string, any> } | null =
+    null;
+
+  /**
+   * Puts the kept answers back, once, and only with the device key in hand; until then nothing is
+   * saved (`answersDraftBase` stays `null`). Re-run by the effect below when the key arrives.
+   */
+  async function restoreAnswersDraft(stale: () => boolean = () => false): Promise<void> {
+    const pending = answersRestore;
+    if (!pending) return;
+    const key = globalSession.deviceKeyB64;
+    if (!key) {
+      Log.d('FormView', `answers of ${pending.formId}: device key not here yet - restore waits`);
+      return;
+    }
+    answersRestore = null;
+    const kept = await loadAnswersDraft(pending.formId, pending.items, pending.empty, key);
+    if (stale() || form?.id !== pending.formId) return;
+    if (kept && !selectionsTouched(pending.empty, $state.snapshot(selections))) {
+      selections = kept;
+      Log.d('FormView', `answers of ${pending.formId} restored from the device`);
+      showToast(m.local_draft_restored(), 'info');
+    } else if (kept) {
+      Log.w(
+        'FormView',
+        `answers of ${pending.formId}: typed before the restore - the typed ones win`
+      );
+    }
+    answersDraftBase = pending.empty;
+  }
+
+  $effect(() => {
+    if (globalSession.deviceKeyB64 && answersRestore) void restoreAnswersDraft();
+  });
 
   /** Every typed change is kept on the device while the member is answering (see `answersDraftBase`). */
   $effect(() => {
