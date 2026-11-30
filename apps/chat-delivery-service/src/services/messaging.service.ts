@@ -44,6 +44,7 @@ import { DeviceGroupMembership } from '../entities/device-group-membership.entit
 import { PushToken } from '../entities/push-token.entity';
 import { countUsageActivity } from '../utils/usage-activity';
 import {
+  messageWakeCode,
   PushDeliveryTally,
   pushFailureCode,
   PUSH_DELIVERY_RECORDER,
@@ -1643,6 +1644,7 @@ export class MessagingService {
                   }
           );
           delivery.accepted(pt);
+          if (wake) delivery.woken(pt, messageWakeCode(messageInput.silent));
           if (batch) {
             // ONE LINE PER FAN-OUT, NOT PER DEVICE: a frame queued to ~100 offline seats wrote ~100
             // of these and rolled the production log over in ~20 minutes. The caller prints the sum.
@@ -8660,6 +8662,7 @@ export class MessagingService {
                 : { token: pt.token, data, android }
             );
             delivery.accepted(pt);
+            if (envelopeId) delivery.woken(pt, 'envelope');
             this.logger.log(
               `[WELCOME_REQ][${traceId}] FCM welcome_request_pending user=${pt.userId} device=${pt.deviceId} ` +
                 (envelopeId ? `mode=wake envelope=${envelopeId.slice(0, 8)}` : 'mode=full')
@@ -8958,6 +8961,7 @@ export class MessagingService {
             );
             sent++;
             delivery.accepted(pt);
+            delivery.woken(pt, 'envelope');
             this.logger.log(
               `[SOCIAL_PUSH][${traceId}] sent user=${userId} device=${pt.deviceId} platform=${pt.platform} ` +
                 `mode=wake kind=${pushKindOf(data)} envelope=${envelopeId.slice(0, 8)}`
