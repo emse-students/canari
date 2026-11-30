@@ -1218,7 +1218,9 @@ pub enum BackgroundJoinError {
 
 impl BackgroundJoinError {
     /// EVERY cause token this answer can carry - the closed set the Kotlin reader matches against
-    /// (`libs/contracts/background-join-answer.cases.json`, read by both sides' tests).
+    /// (`libs/contracts/background-join-answer.cases.json`, read by both sides' tests). Tests only:
+    /// the Android build has no reader of it, and warned it dead.
+    #[cfg(test)]
     pub const CAUSES: [&'static str; 5] = [
         "state-unreadable",
         "welcome-malformed",

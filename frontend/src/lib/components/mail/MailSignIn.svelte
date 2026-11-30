@@ -106,8 +106,10 @@
       await onSignIn(email, password, remember);
       password = '';
     } catch (err) {
-      failure = classifyMailFailure(err).kind;
-      Log.w('MAIL-UI', `sign-in failed (${failure})`);
+      const typed = classifyMailFailure(err);
+      failure = typed.kind;
+      // The code tells apart what one sentence covers: a transport `closed` from `unreachable`.
+      Log.w('MAIL-UI', `sign-in failed (${typed.kind}, ${typed.code})`);
     } finally {
       busy = false;
     }

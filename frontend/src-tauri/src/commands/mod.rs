@@ -33,3 +33,58 @@ pub mod push;
 pub mod push_registration;
 pub mod seen_posts;
 pub mod storage;
+
+#[cfg(test)]
+mod android_ipc_guard {
+    use std::path::Path;
+
+    /// Every `.rs` file under `dir`, recursively.
+    fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("src is readable") {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// ANDROID NEVER DELIVERS A RAW INVOKE BODY. Tauri's `ipc-protocol.js` sets
+    /// `canUseCustomProtocol = osName !== 'android'`: there every invoke goes through
+    /// `window.ipc.postMessage` with a JSON body, a `Uint8Array` becoming a JSON array of numbers.
+    /// A command that reads `InvokeBody::Raw` works on the desktop and iOS and refuses every call on
+    /// Android - the mail socket's write did exactly that, and no mailbox could sign in (1.8.4-alpha.4).
+    /// Bytes cross as base64 in a JSON argument (`mail_socket_write`).
+    #[test]
+    fn no_command_reads_a_raw_invoke_body_because_android_never_delivers_one() {
+        // Built from two halves so this file does not match itself.
+        let needle = concat!("InvokeBody", "::Raw");
+        let mut files = Vec::new();
+        rust_files(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut offenders = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("a source file is readable");
+            for (n, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                let found = code.match_indices(needle).any(|(at, _)| {
+                    !code[..at]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                });
+                if found {
+                    offenders.push(format!("{}:{}", file.display(), n + 1));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "a Tauri command reads a raw invoke body, which Android never delivers (its IPC \
+             is postMessage with a JSON body): carry bytes as base64 in a JSON argument. At: {offenders:?}"
+        );
+    }
+}

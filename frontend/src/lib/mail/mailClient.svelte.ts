@@ -76,7 +76,10 @@ export class MailClient {
     } catch (err) {
       const failure = classifyMailFailure(err);
       this.store.error = failure;
-      Log.w('MAIL', `the mailbox did not open from the remembered password (${failure.kind})`);
+      Log.w(
+        'MAIL',
+        `the mailbox did not open from the remembered password (${failure.kind}, ${failure.code})`
+      );
     }
   }
 

@@ -353,10 +353,32 @@ context does not contain `libs/contracts`, so nothing reads the file at run time
 
 `frontend/src-tauri/src/commands/mail_socket.rs`: four commands, `mail_socket_open`,
 `mail_socket_write`, `mail_socket_close` and `mail_socket_close_all`, to ONE compile-time destination
-(`MAIL_HOST`, `MAIL_PORT` = `partage.emse.fr:443`); nothing the page sends names a host. The bytes
-cross the IPC raw: the write is an `InvokeBody::Raw` request with the socket id in the
-`x-mail-socket` header, the reads arrive on a `Channel<InvokeResponseBody>` as raw bytes, never as
-JSON number arrays ([durable-rules](durable-rules.md)). The connect races IPv6 and IPv4
+(`MAIL_HOST`, `MAIL_PORT` = `partage.emse.fr:443`); nothing the page sends names a host. The reads
+arrive on a `Channel<InvokeResponseBody>` as raw bytes, never as JSON number arrays
+([durable-rules](durable-rules.md)).
+
+**The write's wire format, ONE on every platform**: `mail_socket_write({ id, data })`, `data` the
+bytes in standard padded base64 (`toBase64` in `tauriSocketTransport.ts`, decoded once by
+`decode_bounded` in `src-tauri/src/ipc_base64.rs`, the one bounded decoder, which the avatar
+mirror's `store_avatar_mirror` uses too). At most `MAX_WRITE_BYTES` = 1 MiB DECODED per write; the
+string's length is checked before it is decoded, which spares only the decode buffer (the IPC has
+already allocated the string). The page slices a larger send (an attachment's upload) into writes of
+`MAX_NATIVE_WRITE_BYTES`, the same number, held equal by `the_page_slices_its_sends_at_the_cap`.
+**Sends are serialised per transport**: each waits for the one before it (a promise tail in
+`tauriSocketTransport.ts`), so the slices of a large upload are never interleaved with a concurrent
+send - `close_notify` from `TlsConnection.close`, or the flush `onCiphertext` starts - which would
+corrupt the TLS stream. A send queued behind a REFUSED one rejects as `closed` without writing: the
+refused send may have left part of its bytes on the socket, so the stream is no longer one the server
+can read. A refused write is typed `malformed_write` with its `problem` (`not_base64`, `oversize`) and its length,
+never its content. Base64 costs 1.33x on an upload; a JSON number array (3-4 characters a byte) is
+never the answer. **Why not a raw body**: until 1.8.4-alpha.4 the write was an `InvokeBody::Raw`
+request with the socket id in an `x-mail-socket` header - and Android never delivers one. Tauri's
+`ipc-protocol.js` sets `canUseCustomProtocol = osName !== 'android'`, so there every invoke goes
+through `window.ipc.postMessage` as JSON, a `Uint8Array` becoming `Array.from(val)`; Rust received
+`InvokeBody::Json([22,3,1,...])`, refused every write (`a write whose body is not raw bytes`), and no
+mailbox could sign in on Android while iOS and the desktop worked. Reads were unaffected: channel
+data is fetched over the custom protocol on Android too. `no_command_reads_a_raw_invoke_body_because_android_never_delivers_one`
+(`commands/mod.rs`) now fails on any `InvokeBody::Raw` under `src-tauri/src`. The connect races IPv6 and IPv4
 (`happy_eyeballs::connect`, 15 s), and how the socket ended comes on a second channel as a tagged
 `MailSocketEnd` (`peer_closed`, `closed_by_page`, `read_failed`, `write_failed`), mapped by
 `nativeEnd`. A connection abandoned while its open is in flight closes the socket the moment the open
@@ -372,9 +394,14 @@ bumps a generation, so an open still in flight from the previous page is disowne
 its socket closed when it lands. Not on a page-load event in Rust: the first open of a document is
 the one moment the page is known to hold none.
 
-Eight unit tests (`cargo test --lib mail_socket`), the cap and the close-all of an open in flight
-among them. **Compiled only for the Windows desktop target in lot 1**; Android, iOS, macOS and Linux
-are compiled by their own CI jobs. **The app's OFF switch for the mail is `mail_mode`** (lot 3,
+The unit tests (`cargo test --lib mail_socket`) cover the cap and the close-all of an open in
+flight, and the write as Android sends it: four of them go through Tauri's own IPC (the `test`
+feature's mock runtime) with a JSON body, the bytes reaching the socket, a non-base64 and an
+oversized write refused typed, a number array refused by Tauri's deserialisation of `data`. **Those four run on Linux and macOS only**:
+on Windows the lib's test binary that builds a mock app links comctl32 calls with no Common-Controls
+v6 manifest and fails to load, so the Linux CI job is where they run. Every target compiles the
+module: Windows locally, Android, iOS, macOS and Linux in their own CI jobs; the Android fault above
+is the proof that compiling for a target proves nothing about its IPC. **The app's OFF switch for the mail is `mail_mode`** (lot 3,
 [below](#the-switch-d12)): off by default, and with it off no page opens a socket.
 
 ## The TypeScript layers (`frontend/src/lib/mail/`)
