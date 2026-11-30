@@ -251,7 +251,12 @@ entries:
   # still reachable - it is the configure flow of the live TOTP stage, offered under the MFA settings
   # of the user interface. The other default flows retitled that day (`default-request`,
   # `default-source-enrollment`) are named by nothing on production, so they are left alone.
+  # UPDATE-ONLY: the condition skips the entry while authentik's default blueprint has not made the
+  # flow yet, so an apply can never try to CREATE it from a title alone (it would fail, and fail the
+  # whole file).
   - model: authentik_flows.flow
+    conditions:
+      - !Find [authentik_flows.flow, [slug, "default-authenticator-totp-setup"]]
     identifiers:
       slug: "default-authenticator-totp-setup"
     attrs:

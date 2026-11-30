@@ -336,7 +336,12 @@ case "$*" in
     ;;
   *"compose"*"--dry-run up"*)
     svc="${*: -1}"
-    if [ -f "$S/confdrift" ]; then echo " DRY-RUN MODE -  Container miconnect-$svc-1  Recreate"; else echo " DRY-RUN MODE -  Container miconnect-$svc-1  Running"; fi
+    # compose recreates what its files no longer describe: a staged change (`confdrift`), or the .env's
+    # cache lines when the container runs without them (unless compose does not hand it the .env)
+    envc="$(sed -n 's/^\(export \)\{0,1\}\(AUTHENTIK_CACHE__[A-Z_]*\)=/\2=/p' "$S/dir/.env")"
+    if [ -f "$S/confdrift" ] || { [ ! -f "$S/env-ignored" ] && [ "$envc" != "$(cat "$S/cenv-$svc" 2>/dev/null)" ]; }; then
+      echo " DRY-RUN MODE -  Container miconnect-$svc-1  Recreate"
+    else echo " DRY-RUN MODE -  Container miconnect-$svc-1  Running"; fi
     ;;
   *"compose"*"up -d --no-deps server worker"*)
     # compose's own words name the stack's files by their host path
@@ -347,6 +352,10 @@ case "$*" in
     echo "ghcr.io/goauthentik/server:$tag" >"$S/worker"
     # the recreated containers run with the .env's cache lines, unless the host's compose does not
     # hand them the .env (`env-ignored`)
+    # `sick-after-up-once`: the first recreate starts containers that never get healthy, the next is fine
+    if [ -f "$S/sick-after-up-once" ]; then
+      rm -f "$S/sick-after-up-once"; echo "$tag" >"$S/broken"; touch "$S/heal-next-up"
+    elif [ -f "$S/heal-next-up" ]; then rm -f "$S/heal-next-up"; : >"$S/broken"; fi
     for c in server worker; do
       if [ -f "$S/env-ignored" ]; then : >"$S/cenv-$c"; else sed -n 's/^\(export \)\{0,1\}\(AUTHENTIK_CACHE__[A-Z_]*\)=/\2=/p' "$S/dir/.env" >"$S/cenv-$c"; fi
     done
@@ -894,7 +903,17 @@ run_deploy caches; st=$?
 eq "caches once set: exit 0" "$st" 0
 fake_reset "$pin" "$pin_tag"; printf 'AUTHENTIK_CACHE__TIMEOUT_FLOWS=0\nAUTHENTIK_CACHE__TIMEOUT_POLICIES=0\n' >>"$S/dir/.env"
 run_deploy set-caches; st=$?
-eq "set-caches, the .env right but the containers never recreated: exit 0, recreated once" "$st/$(ups)" 0/1
+eq "set-caches, the .env already holds the cache lines but the containers never took them: refused like any staged change, exit 1, nothing restarted" "$st/$(ups)" 1/0
+eq "  saying why, with the hand step" "$(grep -c 'would still recreate it' "$tmp/out")" 1
+fake_reset "$pin" "$pin_tag"; touch "$S/confdrift"; cp "$S/dir/.env" "$tmp/env-before"
+run_deploy set-caches; st=$?
+eq "set-caches, the host's files hold a change nobody applied: refused BEFORE writing, exit 1" "$st" 1
+eq "  nothing written, backed up or restarted" "$(cmp -s "$S/dir/.env" "$tmp/env-before" && echo same)/$(find "$tmp/dumps" -name '*-miconnect.env' 2>/dev/null | grep -c .)/$(ups)" same/0/0
+eq "  saying why" "$(grep -c 'would still recreate it' "$tmp/out")" 1
+fake_reset "$pin" "$pin_tag"; touch "$S/sick-after-up-once"; cp "$S/dir/.env" "$tmp/env-before"
+run_deploy set-caches; st=$?
+eq "set-caches, the recreate succeeds but the containers never get healthy: exit 1" "$st" 1
+eq "  the .env put back byte for byte, server and worker recreated on it, healthy" "$(cmp -s "$S/dir/.env" "$tmp/env-before" && echo same)/$(ups)/$(grep -c 'put back as it was and server and worker run on it again, healthy' "$tmp/out")" same/2/1
 fake_reset "$pin" "$pin_tag"; touch "$S/upfail-once"; cp "$S/dir/.env" "$tmp/env-before"
 run_deploy set-caches; st=$?
 eq "set-caches, the recreate fails: exit 1, so the release stops before its blueprints" "$st" 1
@@ -939,6 +958,10 @@ if before .github/workflows/serve-prod.yml "Put MiConnect's cache timeouts at 0,
 else fail "the stable's cache step is missing or comes after the blueprints"; fi
 eq "  the step writes, then refuses unless both containers run with them; no status function lets the apply run past it" \
   "$(grep -A6 -F -- "- name: Put MiConnect's cache timeouts at 0" .github/workflows/serve-prod.yml | grep -cE 'deploy-stack.sh (set-caches|caches) --project miconnect$')/$(grep -A1 -F -- "- name: Apply MiConnect's blueprints" .github/workflows/serve-prod.yml | grep -cE 'always\(\)|failure\(\)|!cancelled\(\)')" 2/0
+# step_block <workflow> <step name> - that step's lines, up to the next step.
+step_block() { awk -v n="- name: $2" 'index($0, n) { on = 1; print; next } on && /^      - name: / { on = 0 } on' "$1"; }
+eq "  and the cache step itself carries no if: and no continue-on-error (it always runs, and its failure stops the job)" \
+  "$(step_block .github/workflows/serve-prod.yml "Put MiConnect's cache timeouts at 0" | grep -cE '^ +(if|continue-on-error):')" 0
 eq "the daily drift job checks production's cache timeouts, red once released" \
   "$(grep -c 'deploy-stack.sh caches --project miconnect$' .github/workflows/scheduled.yml)/$(grep -c 'deploy-stack.sh caches --project miconnect --warn$' .github/workflows/scheduled.yml)" 1/1
 # job_env <workflow> <job> - the environment a job runs in (`environment: x` or its `name:`).

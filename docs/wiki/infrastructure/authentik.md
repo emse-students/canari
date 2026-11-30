@@ -1071,6 +1071,21 @@ id_token whose issuer ends in `/application/o/reseau/`, whose `sub` is the hashe
 `groups` is `acces-reseau` alone. `test-refresh-gate.py` probes its
 closed refresh grant like the other gated providers'.
 
+#### Jeu BDE: made by hand, kept, written down as it runs (owner, 2026-11-30)
+
+An administrator created the application `jeu-bde` and its provider `miconnect-jeu-bde` in the admin
+on 2026-11-29; the daily drift review found them the next day, and the owner KEPT them. They are in
+`50-providers.yaml` and `60-applications.yaml` exactly as production runs them, so the repo describes
+production and a later hand change to them shows in the drift dry run - not as a design of ours. They
+differ from our sites, and the blueprint keeps every difference: authentik's DEFAULT
+`openid`/`email`/`profile` mappings (the account's real e-mail), claims in the id_token, no policy
+binding (every account may sign in), no authentication flow of its own, one strict loopback redirect
+(`http://localhost:5173/auth/callback`, a development server). Its **client secret** is not named, like
+every provider's: authentik generated it on production and no apply touches it - `test-blueprints.sh`
+gives every provider a secret before its second apply and `test-secrets-kept.py` checks each survives
+([MIGRATION](../../../infrastructure/MIGRATION.md#3-github-secrets), the row "MiConnect client \"Jeu BDE\"").
+Tightening it (a real redirect, our mappings, a gate) is its owner's call.
+
 ### The three Canari providers, and what each one lets a client come back to
 
 Read this table before touching a redirect URI anywhere: the defect below was a single row of it
@@ -1730,7 +1745,17 @@ collection of name and first name, as one required tick, for new AND existing ac
     caching MiConnect. The morning preflight (gate 8's job) WARNS while they are missing (the stable
     writes them), and the daily `drift` job warns until a stable carrying this step is released, then
     fails red if they disappear. Postgres reads the same `.env` and ignores them; nothing here
-    restarts it (a hand `docker compose up -d` of the whole stack would, once).
+    restarts it (a hand `docker compose up -d` of the whole stack would, once). **NOTHING STAGED BY
+    HAND RIDES ALONG:** before it writes, `set-caches` asks compose's dry run, with the files as they
+    are, whether server and worker would be recreated - the version deploy's own check - and refuses,
+    with the same hand step, if anything already differs from what runs (a `.env` that holds the
+    cache lines while the containers run without them included: the step cannot tell it from any
+    other staged change).
+  - **The test MiConnect (`miconnect-test`, the pre-release's stack) keeps authentik's 300 s caches.**
+    Only `serve-prod` runs `set-caches`; the test stack's host compose file and `.env` are not changed
+    by any release. So a reading on dev may still meet a stale plan within 300 s of an acceptance or a
+    session change - that is the test stack's state, NOT production's behaviour, and the Docker rig
+    (compose.yml) runs uncached like production.
   - **Two authorizations at once in one session.** authentik keeps ONE plan per session
     (`authentik/flows/plan`): an authorization started in a second tab overwrites the first tab's plan,
     and a silent one (nothing owed) also clears it once it redirects - the first tab's flow page then

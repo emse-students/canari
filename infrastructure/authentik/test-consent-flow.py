@@ -95,9 +95,10 @@ TERMS_URL = "https://canari.emse.fr/legal/miconnect"
 PASSWORD = "consent-test-Password-0123456789"
 PREFIX = "consent-e2e-"
 # The providers that ask for the terms (50-providers.yaml): every one since the hold of 2026-10-17 was
-# lifted on 2026-11-20 (eight since Archives MINO was retired, 2026-11-27). Holding one again is removing it
-# here and in that file, in one pull request.
-BOUND = {"miconnect-canari", "miconnect-canari-dev", "miconnect-canari-local", "miconnect-cercle", "miconnect-migallery", "miconnect-mino-wiki", "miconnect-reseau", "miconnect-sky"}
+# lifted on 2026-11-20 (eight since Archives MINO was retired, 2026-11-27; nine since Jeu BDE, made by hand
+# on production and kept, was written down, 2026-11-30). Holding one again is removing it here and in
+# that file, in one pull request.
+BOUND = {"miconnect-canari", "miconnect-canari-dev", "miconnect-canari-local", "miconnect-cercle", "miconnect-jeu-bde", "miconnect-migallery", "miconnect-mino-wiki", "miconnect-reseau", "miconnect-sky"}
 PRODUCTION = "miconnect-canari"
 # What enrolment leaves on an account; the consent write must keep every key of it unchanged.
 # A post, so the cotisant gate of MiGallery, Le Cercle and MinoWiki (60-applications.yaml) admits them in step 6; no

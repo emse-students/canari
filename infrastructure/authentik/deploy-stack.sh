@@ -587,6 +587,30 @@ compose_cmd() {
   esac
 }
 
+# refuse_unseen_changes - asked with the tag each container already runs and the stack's files as they
+# are NOW, compose's own dry run must leave server and worker RUNNING; otherwise the host's compose file
+# or .env hold a change nobody applied, and any `up` of this script would roll it into production with
+# its own. Read-only. Its comparison is the one `up` makes (the config-hash label); `config --hash` is
+# not, measured 2026-11-13 on the host's compose 2.26.1, where it differed from the label even for an
+# untouched container. Used by the version deploy (and its preflight) and by set-caches, BEFORE either
+# writes the .env.
+refuse_unseen_changes() {
+  local service running_tag st plan
+  for service in server worker; do
+    running_tag="$(ak_tag_of "$(image_of "$(container_of "$service")")")"
+    st=0
+    plan="$(compose_cmd "AUTHENTIK_TAG=$running_tag" --dry-run up -d --no-deps --pull never "$service" 2>&1)" || st=$?
+    printf '%s\n' "$plan" >>"$compose_log"
+    [ "$st" -eq 0 ] || { err "docker compose's dry run of $service failed (its messages: $(shown "$compose_log")) - nothing was changed"; exit 1; }
+    if ak_dry_run_recreates <<<"$plan"; then
+      # THE EXACT HAND STEP, said where it is needed: no secret in it, and no host path (the directory is
+      # named by the label that holds it).
+      err "with the tag $service already runs ($running_tag), compose would still recreate it: the host's compose file or .env differ from what runs, and this step's recreate would apply that difference too. By hand, on the host, in the stack's directory (its containers' com.docker.compose.project.working_dir label): read what differs with 'AUTHENTIK_TAG=$running_tag docker compose --dry-run up -d --no-deps server worker', then recreate the stack on the version it runs with 'AUTHENTIK_TAG=$running_tag docker compose up -d --no-deps server worker' (sign-in on $project down about a minute) - or bring its files back to what runs. Then re-run this job. Nothing was changed."
+      exit 1
+    fi
+  done
+}
+
 # THE STABLE'S CACHE STEP (set-caches): see the header. Decided from what RUNS and what the `.env` says,
 # so a second run changes nothing and restarts nothing.
 if [ "$mode" = set-caches ]; then
@@ -596,6 +620,12 @@ if [ "$mode" = set-caches ]; then
     log "caches: the .env sets both cache timeouts to 0 and server and worker run with them - nothing changed"
     exit 0
   fi
+  # NOTHING STAGED BY HAND RIDES ALONG: the recreate below must change the cache lines and nothing else,
+  # so the files as they are, before this step writes, must be what runs. A .env that already holds the
+  # cache lines while the containers run without them is such a staged change too - this step cannot
+  # tell it from any other, and refuses it the same way (the hand step is in the message). Read-only, so
+  # an interrupt here is still the `preflight` phase: nothing was changed.
+  refuse_unseen_changes
   wrote=no
   if [ "$env_next" != "$env_before" ]; then
     backup_env
@@ -678,23 +708,8 @@ if ! grep -qxF "$pin" <<<"$images"; then
   err "with AUTHENTIK_TAG=$pin_tag, the host's compose would not run $pin (it resolves: $(tr '\n' ' ' <<<"$images")). Its image line must be \${AUTHENTIK_IMAGE:-ghcr.io/goauthentik/server}:\${AUTHENTIK_TAG:-...} and its .env must not set another AUTHENTIK_IMAGE. Nothing was changed."
   exit 1
 fi
-# THE UP CHANGES THE TAG AND NOTHING ELSE: asked with the tag each container already runs, compose's
-# own dry run must leave both RUNNING. Its comparison is the one `up` makes (the config-hash label);
-# `config --hash` is not, measured 2026-11-13 on the host's compose 2.26.1, where it differed from the
-# label even for an untouched container.
-for service in server worker; do
-  running_tag="$(ak_tag_of "$(image_of "$(container_of "$service")")")"
-  st=0
-  plan="$(compose_cmd "AUTHENTIK_TAG=$running_tag" --dry-run up -d --no-deps --pull never "$service" 2>&1)" || st=$?
-  printf '%s\n' "$plan" >>"$compose_log"
-  [ "$st" -eq 0 ] || { err "docker compose's dry run of $service failed (its messages: $(shown "$compose_log")) - nothing was changed"; exit 1; }
-  if ak_dry_run_recreates <<<"$plan"; then
-    # THE EXACT HAND STEP, said where it is needed: no secret in it, and no host path (the directory is
-    # named by the label that holds it).
-    err "with the tag $service already runs ($running_tag), compose would still recreate it: the host's compose file or .env differ from what runs, and the upgrade would apply that difference too. By hand, on the host, in the stack's directory (its containers' com.docker.compose.project.working_dir label): read what differs with 'AUTHENTIK_TAG=$running_tag docker compose --dry-run up -d --no-deps server worker', then recreate the stack on the version it runs with 'AUTHENTIK_TAG=$running_tag docker compose up -d --no-deps server worker' (sign-in on $project down about a minute) - or bring its files back to what runs. Then re-run this job. Nothing was changed."
-    exit 1
-  fi
-done
+# THE UP CHANGES THE TAG AND NOTHING ELSE (refuse_unseen_changes, above).
+refuse_unseen_changes
 if [ "$mode" = preflight ]; then
   log "preflight passed: the upgrade from $old_tag to $pin_tag would change the tag and nothing else"
   exit 0
