@@ -332,6 +332,8 @@ export class Http1Connection {
   private retiring = false;
   /** Woken when the last pending request settles after a {@link retire}. */
   private drained: (() => void) | null = null;
+  /** What {@link retire} answers: ONE promise, whatever the number of retirements. */
+  private drainedPromise: Promise<void> | null = null;
 
   constructor(
     private readonly stream: PlaintextStream,
@@ -360,10 +362,15 @@ export class Http1Connection {
    */
   retire(afterUse = false): Promise<void> {
     this.retiring = true;
-    if (this.pending === 0 && !afterUse) return Promise.resolve();
-    return new Promise<void>((resolve) => {
-      this.drained = resolve;
-    });
+    // A second retirement (a retry after a screen edge) waits on the same drain, never replaces it.
+    if (this.drainedPromise) return this.drainedPromise;
+    this.drainedPromise =
+      this.pending === 0 && !afterUse
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            this.drained = resolve;
+          });
+    return this.drainedPromise;
   }
 
   /** Sends `request` once its turn comes and resolves with the whole response. */

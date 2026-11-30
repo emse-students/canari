@@ -244,10 +244,7 @@ pub(crate) async fn mail_socket_open(
         }
     };
     let _ = stream.set_nodelay(true);
-    if let Err(e) = arm_keepalive(&stream) {
-        // A socket without its probe still works; only its death over an idle path is learnt late.
-        log::warn!("[MAIL-SOCKET] TCP keepalive not armed: {e}");
-    }
+    arm_keepalive(&stream);
     let id = sockets.next_id.fetch_add(1, Ordering::Relaxed);
     let (orders, rx) = mpsc::unbounded_channel();
     if let Err(refusal) = sockets.register(id, generation, orders) {
@@ -280,13 +277,18 @@ fn keepalive() -> socket2::TcpKeepalive {
     keepalive.with_retries(KEEPALIVE_PROBES)
 }
 
-/// Arms [`keepalive`] on `stream`, and [`USER_TIMEOUT`] where the platform has it.
-fn arm_keepalive(stream: &tokio::net::TcpStream) -> std::io::Result<()> {
+/// Arms [`keepalive`] on `stream`, and [`USER_TIMEOUT`] where the platform has it - each on its
+/// own, so one refused never leaves the other unset. A socket missing either still works; only its
+/// death over a dead path is learnt late, so each refusal is logged, never swallowed.
+fn arm_keepalive(stream: &tokio::net::TcpStream) {
     let sock = socket2::SockRef::from(stream);
-    sock.set_tcp_keepalive(&keepalive())?;
+    if let Err(e) = sock.set_tcp_keepalive(&keepalive()) {
+        log::warn!("[MAIL-SOCKET] TCP keepalive not armed: {e}");
+    }
     #[cfg(any(target_os = "android", target_os = "linux"))]
-    sock.set_tcp_user_timeout(Some(USER_TIMEOUT))?;
-    Ok(())
+    if let Err(e) = sock.set_tcp_user_timeout(Some(USER_TIMEOUT)) {
+        log::warn!("[MAIL-SOCKET] TCP user timeout not armed: {e}");
+    }
 }
 
 /// Writes `data`, base64, to socket `id`. ONE wire format on every platform: Android's IPC carries
@@ -617,7 +619,7 @@ mod tests {
             .unwrap();
         let sock = socket2::SockRef::from(&stream);
         assert!(!sock.keepalive().unwrap(), "off before it is armed");
-        arm_keepalive(&stream).unwrap();
+        arm_keepalive(&stream);
         assert!(sock.keepalive().unwrap());
         #[cfg(not(windows))]
         {

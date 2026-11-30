@@ -380,6 +380,82 @@ describe('ZimbraSoapClient', () => {
       expect(signals[1].aborted).toBe(true);
     });
 
+    it('a second retry never cuts the SendMsg the first one spared', async () => {
+      const { soap, streams } = client((s, request) => {
+        if (request.includes('SendMsgRequest')) return; // held: the server has not answered yet
+        s.push(answer(200, '{"Body":{"R":{}}}'));
+      });
+      const send = soap.call({ SendMsgRequest: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      soap.restart('a retry after a failure');
+      await soap.call({ GetFolderRequest: {} });
+      soap.restart('a retry after a failure');
+      expect(streams[0].ended).toBe(false);
+      await expect(soap.call({ GetFolderRequest: {} })).resolves.toEqual({ R: {} });
+      streams[0].push(answer(200, '{"Body":{"SendMsgResponse":{}}}'));
+      await expect(send).resolves.toEqual({ SendMsgResponse: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(streams[0].ended).toBe(true);
+    });
+
+    it('a call a retry spared that then crosses a screen edge is closed by the next retry', async () => {
+      const { soap, streams } = client((s, request) => {
+        if (request.includes('SendMsgRequest')) return;
+        s.push(answer(200, '{"Body":{"R":{}}}'));
+      });
+      const send = soap.call({ SendMsgRequest: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      soap.restart('a retry after a failure');
+      soap.retire('the app left the screen');
+      soap.restart('a retry after a failure');
+      expect(streams[0].ended).toBe(true);
+      await expect(send).rejects.toMatchObject({ kind: 'ended' });
+    });
+
+    it('a call that waited on an open a retry aborted is sent once on a new connection, never failed', async () => {
+      // A compose's SendMsg waiting for a connection when an unrelated "Réessayer" is pressed:
+      // none of its bytes left, so it goes out on the retry's connection instead of failing.
+      const signals: AbortSignal[] = [];
+      const streams: FakeStream[] = [];
+      const soap = new ZimbraSoapClient((signal) => {
+        signals.push(signal!);
+        if (signals.length === 1) {
+          return new Promise((_, reject) =>
+            signal!.addEventListener('abort', () =>
+              reject(new MailTransportError('closed', 'aborted'))
+            )
+          );
+        }
+        const stream = new FakeStream();
+        stream.onWrite = () => stream.push(answer(200, '{"Body":{"R":{}}}'));
+        streams.push(stream);
+        return Promise.resolve(stream);
+      });
+      const send = soap.call({ SendMsgRequest: {} });
+      soap.restart('a retry after a failure');
+      const retry = soap.call({ GetFolderRequest: {} });
+      await expect(send).resolves.toEqual({ R: {} });
+      await expect(retry).resolves.toEqual({ R: {} });
+      expect(signals[0].aborted).toBe(true);
+      expect(signals).toHaveLength(2);
+      expect(streams).toHaveLength(1);
+      expect(streams[0].written).toHaveLength(2);
+    });
+
+    it('a close still fails a call waiting on an open: nothing is re-sent on a closed client', async () => {
+      const soap = new ZimbraSoapClient(
+        (signal) =>
+          new Promise((_, reject) =>
+            signal!.addEventListener('abort', () =>
+              reject(new MailTransportError('closed', 'aborted'))
+            )
+          )
+      );
+      const waiting = soap.call({ A: {} });
+      soap.close();
+      await expect(waiting).rejects.toMatchObject({ kind: 'closed' });
+    });
+
     it('close fails a call whose answer never came, so a retry opens a fresh connection instead of queueing behind it', async () => {
       // The same reading: a retry's connection opened, its answer never came, and every later
       // "Réessayer" joined it - only a cold start recovered.

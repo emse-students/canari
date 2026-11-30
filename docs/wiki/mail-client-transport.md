@@ -381,8 +381,11 @@ is wedge the mailbox until a cold start**: on 1.8.4-alpha.7 a retry's connection
 open - no new socket, the error on screen, until the app was killed. A "Réessayer" now starts on a
 new connection (`MailSession.restartConnection`, [below](#a-connection-is-reused-only-while-its-liveness-is-followed-2026-11-30)):
 `ZimbraSoapClient.restart` retires the current connection (a call still in flight on it finishes,
-never cut), closes the connections still draining from before a screen edge, and ABORTS every open
-in flight (`connectTls`'s `signal`), which closes its transport and gives the native socket back.
+never cut), closes the connections still draining from before a screen edge - never one an earlier
+retry left draining, so a second press does not cut the `SendMsg` the first one spared - and ABORTS
+every open in flight (`connectTls`'s `signal`), which closes its transport and gives the native
+socket back. A call that was only WAITING on that open sent nothing, so it goes out once on the new
+connection (`OpenAbandonedByRetry`, as `not_sent`): a retry never fails an unrelated compose send.
 
 **The write's wire format, ONE on every platform**: `mail_socket_write({ id, data })`, `data` the
 bytes in standard padded base64 (`toBase64` in `tauriSocketTransport.ts`, decoded once by
@@ -473,7 +476,10 @@ idempotent).
   45 + 15 x 4), below the Mi 9T's retransmission give-up (~115 s): that call still fails `ended`
   (below), only sooner. The numbers decide no outcome: shorter costs a few 0-byte packets, longer
   learns a death later. iOS and the desktops have no user timeout through this crate: there the
-  kernel's retransmission give-up stands. The web needs none of it: the relay closes an idle
+  kernel's retransmission give-up stands, and it alone bounds a connection DRAINING over a dead
+  path (a call left in flight across an edge, or spared by a retry): until it gives up, that socket
+  still counts against `MAX_OPEN_SOCKETS` = 4, so in the worst case a few such held sockets cap
+  the opens. The web needs none of it: the relay closes an idle
   connection itself at 90 s, as an end the page reads (4004).
 
 **What is still reported**: a connection that dies UNDER a call on screen (a Wi-Fi to mobile
