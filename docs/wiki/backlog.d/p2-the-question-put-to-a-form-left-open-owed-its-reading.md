@@ -24,3 +24,5 @@ Fixer une date; each answer takes the card AND the bell row away; a second sweep
 followed by 21 silent days asks once more. A fail is a second row, a push, or a row surviving its answer.
 **On production, after the stable:** the first sweep should claim the 7 forms measured on 2026-11-21
 (20 rows, 12 people, to be re-measured the day before).
+
+**Read on dev, `1.8.4-alpha.6`, web (2026-11-30, a platform-admin test account in a desktop browser): PARTIAL, the card half PASSES.** A personal form backdated by the earlier sitting carried ONE bell row ("Canari demande si ce formulaire, toujours ouvert, doit etre ferme") and the card on `/forms` offering Fermer, Garder ouvert and Fixer une date. "Garder ouvert" took the card AND the bell row away at once, and both stayed gone after a reload. **Left:** Fermer and Fixer une date answered (a second form with the card was left untouched, its date picker not opened), that no push went (a browser reads none), the second sweep asking nothing, a new answer followed by 21 silent days asking once more, an association form (`MANAGE_FORMS` holder in, creator without the flag out), and the production claim after the stable.
