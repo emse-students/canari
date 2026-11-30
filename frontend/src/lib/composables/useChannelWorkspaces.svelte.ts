@@ -50,6 +50,13 @@ import { currentUserId } from '$lib/stores/userState.svelte';
 import { getSavedUserId } from '$lib/stores/user';
 import { applyChannelEdit, revertChannelEdit } from '$lib/utils/chat/channelEdit';
 import { deliverSalonWrite, nothingLeftTheDevice } from '$lib/utils/chat/salonOwed';
+import { forgetOwedWritesFor } from '$lib/utils/chat/owedWrites';
+import {
+  OWED_SALON_EDIT,
+  OWED_SALON_REACTION,
+  type SalonEditPayload,
+  type SalonReactionPayload,
+} from '$lib/utils/chat/owedWriteHandlers';
 import { applyChannelReactionFrame, getChannelReactions } from '$lib/stores/reactionStore.svelte';
 import {
   activeReactions,
@@ -2394,6 +2401,12 @@ export function useChannelWorkspaces() {
     if (!channelConversationId || !messageId) return;
     try {
       await service.deleteChannelMessage(channelConversationId, messageId);
+      // What was owed for a message that no longer exists (its edit, its reactions) is not sent.
+      const owner = currentUserId();
+      if (owner) {
+        forgetOwedWritesFor(owner, OWED_SALON_EDIT, messageId);
+        forgetOwedWritesFor(owner, OWED_SALON_REACTION, `${messageId}:`);
+      }
       markChannelMessageDeleted(channelConversationId, messageId, ctx);
       ctx.invalidateChannelHistoryCache?.(channelConversationId);
     } catch (error) {
@@ -2471,6 +2484,20 @@ export function useChannelWorkspaces() {
           ctx.log(`[CHANNEL] edit of ${messageId.slice(0, 8)} outcome unknown, kept on screen`);
         }
         ctx.log(toUiActionError(m.channel_action_message_edit(), outcome.error));
+      },
+      {
+        userId,
+        spec: {
+          kind: OWED_SALON_EDIT,
+          target: messageId,
+          clientId: rowId,
+          payload: {
+            channelId: channelConversationId,
+            messageId,
+            text,
+            editedAt,
+          } satisfies SalonEditPayload,
+        },
       }
     );
   }
@@ -2564,6 +2591,24 @@ export function useChannelWorkspaces() {
           ctx.log(`[CHANNEL] reaction outcome unknown, local pill kept: the server may hold it`);
         }
         ctx.log(toUiActionError(m.channel_action_message_react(), outcome.error));
+      },
+      {
+        userId,
+        spec: {
+          kind: OWED_SALON_REACTION,
+          target: `${messageId}:${emoji}`,
+          clientId: rowId,
+          payload: {
+            channelId: channelConversationId,
+            messageId,
+            emoji,
+            at,
+            removed: standing,
+            targetAuthorId: ctx.conversations
+              .get(channelConversationId)
+              ?.messages.find((msg) => msg.id === messageId)?.senderId,
+          } satisfies SalonReactionPayload,
+        },
       }
     );
   }

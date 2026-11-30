@@ -1,3 +1,4 @@
+import { heldSalonAttachmentIds } from '$lib/utils/chat/salonUnsent';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
 import { readStoredTimestampMs, storedTimeInWindow } from '$lib/utils/dates';
@@ -241,12 +242,14 @@ export class SqliteStorage implements IStorage {
   private readonly dbPath: string;
   /** The bytes of queued attachments: IndexedDB, never the SQL bridge (see outboxBlob.ts). */
   private readonly blobs: OutboxBlobStore;
+  private readonly userId: string;
   /** One order-key derivation in flight per conversation (`$lib/db/orderKeyDerivation`). */
   private readonly orderKeyDerivations = new OrderKeyDerivations();
 
   /** Create a storage instance for the given user. Call init() before using. */
   constructor(userId: string) {
     this.dbPath = `sqlite:canari_${userId}.db`;
+    this.userId = userId;
     this.blobs = new OutboxBlobStore(userId);
   }
 
@@ -2228,10 +2231,14 @@ export class SqliteStorage implements IStorage {
 
   /** See {@link IStorage.sweepOutboxBlobs}. */
   async sweepOutboxBlobs(): Promise<number> {
-    const removed = await this.blobs.sweep(async () => {
-      const rows: any[] = await this.db.select('SELECT id FROM outbox');
-      return rows.map((r) => String(r.id));
-    });
+    const removed = await this.blobs.sweep(
+      async () => {
+        const rows: any[] = await this.db.select('SELECT id FROM outbox');
+        return rows.map((r) => String(r.id));
+      },
+      Date.now(),
+      () => heldSalonAttachmentIds(this.userId)
+    );
     return removed.length;
   }
 

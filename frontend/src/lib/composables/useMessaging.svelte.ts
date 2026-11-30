@@ -37,6 +37,7 @@ import {
   setConversationNickname,
 } from '$lib/utils/chat/messaging';
 import { applySalonEchoChange } from '$lib/utils/chat/salonEcho';
+import { mediaPlaceholder } from '$lib/utils/chat/mediaPlaceholder';
 import {
   forgetSalonAttachments,
   SalonEchoNotDrawnError,
@@ -44,8 +45,12 @@ import {
   type SalonAttachmentDeps,
 } from '$lib/utils/chat/salonAttachmentSend';
 import { connectivity } from '$lib/stores/connectivity.svelte';
-import type { UnsentSalonText } from '$lib/utils/chat/salonUnsent';
+import { showToast } from '$lib/stores/toast.svelte';
+import { clearUnsentSalonText, type UnsentSalonText } from '$lib/utils/chat/salonUnsent';
+import { readSalonAttachment } from '$lib/utils/chat/salonAttachmentBlob';
+import { OutboxBlobCorruptError, OutboxBlobMissingError } from '$lib/db/outboxBlob';
 import { resetOwedSalonWrites } from '$lib/utils/chat/salonOwed';
+import { stopOwedWrites } from '$lib/utils/chat/owedWrites';
 import { editSupersedes } from '$lib/utils/chat/editPrecedence';
 import { applyPin, isMessagePinned, pinEntries } from '$lib/stores/pinStore.svelte';
 import {
@@ -651,6 +656,8 @@ export function useMessaging() {
     );
     // Salon writes owed to a reconnect were the leaving account's: none may go out under the next.
     resetOwedSalonWrites();
+    // The durable ones stay on the device for the account's next session, never sent under another.
+    stopOwedWrites();
     forgetSalonSendsOfEndedSession();
     // And its salon attachments still uploading: aborted, their rows withdrawn, nothing sent.
     forgetSalonAttachments();
@@ -2122,6 +2129,12 @@ export function useMessaging() {
         else
           ctx.log(`[MEDIA] ${messageId.slice(0, 8)}… refusal not shown: the conversation changed`);
       },
+      notKept: (quota) => {
+        showToast(
+          quota ? m.chat_salon_attachment_not_kept_quota() : m.chat_salon_attachment_not_kept(),
+          'warning'
+        );
+      },
       isOffline: () => connectivity.isOffline,
       describe: (failure) =>
         failure.kind === 'gate'
@@ -2164,8 +2177,96 @@ export function useMessaging() {
         const convo = ctx.conversations.get(key);
         return convo ? makeSendDeps(ctx, convo) : null;
       },
-      conversationKey
+      conversationKey,
+      (entry) => resumeSalonAttachment(ctx, entry)
     );
+  }
+
+  /**
+   * Draws again, and uploads again from the file kept on the device, a salon attachment a past page
+   * life left in the ledger (`salonAttachmentBlob.ts`). Returns false when its salon has no
+   * conversation or the row could not be drawn: the entry stays for the salon's next opening. A file
+   * that is no longer on the device cannot be sent - the entry is dropped and the member told.
+   */
+  async function resumeSalonAttachment(
+    ctx: MessagingContext,
+    entry: UnsentSalonText & {
+      sentAt: number;
+      attachment: NonNullable<UnsentSalonText['attachment']>;
+    }
+  ): Promise<boolean> {
+    const { messageId, conversationKey, sentAt, attachment } = entry;
+    const id = messageId.slice(0, 8);
+    const convo = ctx.conversations.get(conversationKey);
+    if (!convo) return false;
+    let file: File;
+    try {
+      file = await readSalonAttachment(
+        ctx.userId,
+        messageId,
+        attachment.blobKeyB64,
+        attachment.media
+      );
+    } catch (error) {
+      // ONLY A FILE PROVEN GONE OR UNREADABLE IS DROPPED. Any other failure (the store busy, a
+      // transient IndexedDB error) says nothing about the bytes: the entry stays for the next opening.
+      if (!(error instanceof OutboxBlobMissingError || error instanceof OutboxBlobCorruptError)) {
+        console.warn(
+          `[MEDIA] salon attachment ${id}… not resumed: its file could not be read now, entry kept:`,
+          error
+        );
+        return false;
+      }
+      console.error(
+        `[MEDIA] salon attachment ${id}… of a past page life DROPPED: its file is no longer on this device:`,
+        error
+      );
+      clearUnsentSalonText(ctx.userId, messageId);
+      showToast(m.chat_salon_attachment_lost(), 'warning');
+      return true;
+    }
+    const echoReply = entry.replyTo
+      ? { id: entry.replyTo.id, senderId: entry.replyTo.senderId, content: entry.replyTo.preview }
+      : undefined;
+    await addMessageToChat(
+      ctx.userId,
+      mediaPlaceholder(attachment.media, echoReply),
+      conversationKey,
+      ctx,
+      {
+        messageId,
+        status: 'pending',
+        timestamp: new SvelteDate(sentAt),
+        skipDbSave: true,
+        salonEcho: true,
+        ...(echoReply ? { replyTo: echoReply } : {}),
+      }
+    );
+    if (!ctx.conversations.get(conversationKey)?.messages.some((row) => row.id === messageId)) {
+      console.warn(
+        `[MEDIA] salon attachment ${id}… not resumed: its row could not be drawn - kept`
+      );
+      return false;
+    }
+    ctx.log(
+      `[MEDIA] salon attachment ${id}… of a past page life drawn again, uploaded from the kept file`
+    );
+    startSalonAttachment({
+      generation: signOutGeneration(),
+      messageId,
+      conversationKey,
+      sentAt,
+      file,
+      media: attachment.media,
+      replyTo: entry.replyTo,
+      deps: salonAttachmentDeps(ctx, conversationKey, convo, messageId, {
+        width: attachment.media.width,
+        height: attachment.media.height,
+      }),
+      userId: ctx.userId,
+      alreadyKept: true,
+    });
+    return true;
   }
 
   /** Drops a failed salon message the member gave up on: its registration and its row. */
@@ -3968,26 +4069,7 @@ export function useMessaging() {
                 content: echoReplyForFile.content,
               }
             : undefined;
-          const placeholder = serializeEnvelope(
-            mkMediaEnvelope(
-              {
-                type,
-                mediaId: '',
-                key: '',
-                iv: '',
-                mimeType: entry.file.type,
-                size: entry.file.size,
-                fileName: entry.file.name,
-                width: entry.width,
-                height: entry.height,
-                ...(entry.placeholder ? { placeholder: entry.placeholder } : {}),
-                ...(entry.voiceNote ? { voiceNote: true } : {}),
-                ...(entry.durationMs ? { durationMs: entry.durationMs } : {}),
-              },
-              captionForFile,
-              placeholderReply
-            )
-          );
+          const placeholder = mediaPlaceholder(described, placeholderReply);
 
           if (isChannel) {
             // A SALON ATTACHMENT IS DRAWN AT THE TAP, AND ITS ROW CARRIES ITS UPLOAD (2026-11-02).
@@ -4022,6 +4104,8 @@ export function useMessaging() {
                 width: entry.width,
                 height: entry.height,
               }),
+              // Its file and ledger entry are kept on the device before the first byte leaves.
+              userId: ctx.userId,
             });
           } else {
             // MLS: queue the media. The flusher uploads then sends once the group is ready

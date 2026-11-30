@@ -82,6 +82,7 @@ import {
   toMessagePayload,
 } from './messagePayload';
 import { readStoredTimestampMs, storedTimeInWindow } from '$lib/utils/dates';
+import { heldSalonAttachmentIds } from '$lib/utils/chat/salonUnsent';
 import { MESSAGES_INCARNATION_KEY, newStoreIncarnation } from './storeIncarnation';
 import {
   deriveOrderKeysInChunks,
@@ -574,12 +575,14 @@ export class IndexedDbStorage implements IStorage {
   private usable = false;
   /** The bytes of queued attachments, in their own database (see outboxBlob.ts). */
   private readonly blobs: OutboxBlobStore;
+  private readonly userId: string;
   /** One order-key derivation in flight per conversation (`$lib/db/orderKeyDerivation`). */
   private readonly orderKeyDerivations = new OrderKeyDerivations();
 
   /** Create a storage instance for the given user. Call init() before using. */
   constructor(userId: string) {
     this.dbName = `CanariDB_${userId}`;
+    this.userId = userId;
     this.blobs = new OutboxBlobStore(userId);
     this.connection = new IdbConnection({
       name: this.dbName,
@@ -2544,7 +2547,9 @@ export class IndexedDbStorage implements IStorage {
             .getAllKeys();
           req.onsuccess = () => resolve(req.result);
           req.onerror = () => reject(req.error);
-        }) as Promise<string[]>
+        }) as Promise<string[]>,
+      Date.now(),
+      () => heldSalonAttachmentIds(this.userId)
     );
     return removed.length;
   }
