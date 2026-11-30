@@ -1591,6 +1591,8 @@
         (outcome) => {
           if (outcome.kind === 'owed') {
             log(`[PIN] pinned=${next} of ${messageId.slice(0, 8)} kept, sent on reconnect`);
+            // Memory only, on purpose (a pin replayed tomorrow would overwrite the community's): said.
+            showToast(m.channel_owed_memory_only(), 'warning');
             return;
           }
           if (outcome.kind === 'sent') return;
@@ -1661,6 +1663,8 @@
       (outcome) => {
         if (outcome.kind === 'owed') {
           log(`[POLL] vote on ${messageId.slice(0, 8)} kept, sent on reconnect`);
+          // Memory only, on purpose (a vote replayed tomorrow may meet a closed poll): said.
+          showToast(m.channel_owed_memory_only(), 'warning');
           return;
         }
         if (outcome.kind === 'sent') return;
