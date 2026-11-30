@@ -204,7 +204,7 @@ describe('submitting a timed log', () => {
     ],
   ])(
     'accepts a verified win on a challenge %s, scored by the claimed time',
-    async (_n, patch) => {
+    async (_n, patch: Partial<MinesweeperChallenge>) => {
       const { service, challenges } = build();
       challenges.findOne.mockResolvedValue({ ...challengeRow(), ...patch });
       const warn = jest.spyOn(Logger.prototype, 'warn');
