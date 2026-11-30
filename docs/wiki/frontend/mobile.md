@@ -5899,6 +5899,45 @@ The bundle needs Chrome 111 or newer: Vite's default build target, Tailwind 4 an
 
 **Native side: log only.** `CanariApplication.logWebViewVersion` logs the WebView package and version at startup, at info level (`adb logcat -s CanariApplication`, whatever `TAG` holds). It is not sent with the device registration: that payload is being changed in another pull request, and the page already knows the version from its user agent.
 
+## How the last process ended is written at the next start
+
+`[APPLOG] the previous session ended while on screen (killed or crashed)` could not say which, and a
+death IN FRONT is not an Android background reclaim (the 1.8.2 log of a MiGallery handoff,
+[sessions](../sessions.md#one-tap-is-one-open-the-handoff-has-an-in-flight-guard-owners-log-of-2026-11-27-184)).
+Android 11+ keeps the reason of each of an app's last deaths. `CanariApplication.reportPreviousProcessExit`
+reads them (`ActivityManager.getHistoricalProcessExitReasons`, the newest of the MAIN process among five)
+in the storage-backed start-up, after `logWebViewVersion`, and writes ONE line through the push
+service's own log (`FcmLog`, the file the page takes into the in-app log as `[NATIVE_PUSH]`):
+
+`[PROCESS_EXIT] the previous process ended at <local time>: reason=<name> importance=<bucket> status=<n>`
+
+- **Pure formatter** `fr.emse.canari.push.ProcessExitLine` (JVM-tested, `ProcessExitLineTest`): the
+  reason's name (`low-memory`, `native-crash`, `anr`, `user-stopped`, ... - an unknown code keeps its
+  number), the importance bucket the process had when it died (`foreground` ... `cached`), the status
+  (the signal for a kill, the exit code for a self-exit) and the instant. No description string - the
+  system fills it with free text - and nothing of the app's content, so the line is safe under the
+  native log-content rule.
+- **Which level.** A WARNING must accuse something. Crash, native crash, ANR, initialisation failure and
+  excessive resource usage are `W` whatever the process was doing. A kill by the system (low memory,
+  a signal, a dead dependency) is `W` only when the process was one the user could see or hear
+  (importance at or below `perceptible`); a CACHED or service process reclaimed is the system working
+  as designed and an `I`, recorded on purpose (`FcmLog.iRecorded`). A stop the user, the app or an
+  update asked for is an `I`.
+- **Once per death, by identity.** The `pid:instant` of the newest death reported is durable state
+  (`canari_one_time_steps` / `last_process_exit_reported`), compared for EQUALITY, never ordered: a clock
+  corrected backwards cannot silence a later death. Every record in front of it in the system's list
+  (newest first, at most five) is reported, oldest first, so several deaths during direct boot are all
+  said. The marker moves only once the line REACHED the in-app log (`NativePushLog.recordLine` answers
+  its success); a refused append is tried again at the next start. Each silent return (before Android
+  11, no manager, no main-process record, already reported) leaves a logcat-only `Log.d`. A low-memory
+  kill is `W` for a `top-sleeping` process too. The time carries its UTC offset.
+- **Never fatal, never noisy.** A failed read is one error line by class (`FcmLog.e`, so it reaches the in-app log); a locked (direct boot) start
+  defers with the rest of the storage-backed work.
+
+Tests: `ProcessExitLineTest` (the line, every documented reason named, the importance thresholds, the
+level table, once-only). The Kotlin compiles only on CI's Android job (no Linux NDK here). Reading owed
+on the Mi 9T: [reading entry](../backlog.d/reading-owed-the-next-start-logs-why-the-last-process-died.md).
+
 ## The background join says WHY it failed (owner's log of 2026-11-27, 1.8.4)
 
 `nativeProcessWelcomeBackground` used to answer a bare boolean, so the push service logged
