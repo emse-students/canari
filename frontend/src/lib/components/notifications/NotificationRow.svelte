@@ -37,7 +37,7 @@
   import { reactionTypeToEmoji } from '$lib/posts/reactions';
   import { formatRelative } from '$lib/utils/time';
   import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
-  import { MENTION_USER_ID_PATTERN, normalizeMentionUserId } from '$lib/utils/mentions';
+  import { mentionTokenInTextRegex, normalizeMentionUserId } from '$lib/utils/mentions';
   import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import type { PostNotification } from '$lib/posts/api';
   import {
@@ -146,7 +146,7 @@
   // Warm the display-name cache for anyone mentioned in this row, then re-render.
   $effect(() => {
     if (!notif.text) return;
-    const re = new RegExp(`@\\[(${MENTION_USER_ID_PATTERN})\\]`, 'gi');
+    const re = mentionTokenInTextRegex();
     // A plain record rather than a Set: this is a local dedupe inside one effect run, and a Set
     // here trips `svelte/prefer-svelte-reactivity`, which cannot tell that nothing reads it.
     const seen: Record<string, true> = {};
