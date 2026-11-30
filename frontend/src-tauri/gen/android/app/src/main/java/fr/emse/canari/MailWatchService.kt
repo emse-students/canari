@@ -15,12 +15,14 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import fr.emse.canari.call.StartRefusal
 import fr.emse.canari.call.classifyStartRefusal
 import fr.emse.canari.mail.MailWatchCommand
 import fr.emse.canari.mail.MailWatchEffect
 import fr.emse.canari.mail.MailWatchMode
 import fr.emse.canari.mail.MailWatchSpec
+import fr.emse.canari.mail.NativeHand
+import fr.emse.canari.mail.decideHandToNative
+import fr.emse.canari.mail.resumeOnScreen
 import fr.emse.canari.mail.decideMailWatch
 import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.push.throwableSite
@@ -57,6 +59,7 @@ class MailWatchService : Service() {
 
         private const val ACTION_PAGE_GONE = "fr.emse.canari.mail.PAGE_GONE"
         private const val ACTION_RESUME = "fr.emse.canari.mail.RESUME"
+        private const val ACTION_REDRAW = "fr.emse.canari.mail.REDRAW"
         private const val ACTION_NATIVE_ENDED = "fr.emse.canari.mail.NATIVE_ENDED"
         private const val ACTION_FORGOTTEN = "fr.emse.canari.mail.FORGOTTEN"
         private const val EXTRA_RUN = "run"
@@ -110,6 +113,9 @@ class MailWatchService : Service() {
                 is MailWatchCommand.Resume -> intent.setAction(ACTION_RESUME)
                     .putExtra(EXTRA_TITLE, command.spec.title)
                     .putExtra(EXTRA_TEXT, command.spec.text)
+                is MailWatchCommand.Redraw -> intent.setAction(ACTION_REDRAW)
+                    .putExtra(EXTRA_TITLE, command.spec.title)
+                    .putExtra(EXTRA_TEXT, command.spec.text)
                 is MailWatchCommand.NativeEnded -> intent.setAction(ACTION_NATIVE_ENDED)
                     .putExtra(EXTRA_REASON, command.reason)
                     .putExtra(EXTRA_RUN, command.run)
@@ -126,6 +132,12 @@ class MailWatchService : Service() {
                 if (title.isNullOrBlank() || text.isNullOrBlank()) null
                 else MailWatchCommand.Resume(MailWatchSpec(title, text))
             }
+            ACTION_REDRAW -> {
+                val title = intent.getStringExtra(EXTRA_TITLE)
+                val text = intent.getStringExtra(EXTRA_TEXT)
+                if (title.isNullOrBlank() || text.isNullOrBlank()) null
+                else MailWatchCommand.Redraw(MailWatchSpec(title, text))
+            }
             ACTION_NATIVE_ENDED -> MailWatchCommand.NativeEnded(intent.getStringExtra(EXTRA_REASON) ?: "unspecified", intent.getLongExtra(EXTRA_RUN, -1))
             ACTION_FORGOTTEN -> MailWatchCommand.Forgotten
             else -> null
@@ -137,33 +149,52 @@ class MailWatchService : Service() {
          * arm sealed the copy: the page's hold is released, then a service holding nothing RESUMES
          * the native watch, and one already holding it is told the page let go (`PageGone`: a NATIVE
          * whose run a claim stopped starts it again). Idempotent: a native run that is there stays.
-         * Refused off screen (a foreground start from the background), said to the page as `failed`
-         * `off-screen`, which asks again at its next return on screen.
+         * Off screen (a foreground start from the background is refused) it is left to the next
+         * return on screen, which resumes it from the sealed copy ([onAppOnScreen]) - no page round trip.
          */
         fun handToNative(context: Context) {
             val app = context.applicationContext
             MailWatchVault.ops.execute(guardedMailOp(NativeMailWatcher.threw("hand to native")) {
                 NativeMailWatcher.pageReleased()
-                if (MailWatchVault.armed(app) == null) {
+                val armed = MailWatchVault.armed(app) != null
+                when (decideHandToNative(mode, armed, MainActivity.isInForeground)) {
                     // The arm before this sealed nothing (`armed` `failed` told the page): no watcher.
-                    Log.e(TAG, "ERROR: the page handed the watch over with nothing sealed - no watch runs")
+                    NativeHand.NOTHING_SEALED -> Log.e(TAG, "ERROR: the page handed the watch over with nothing sealed - no watch runs")
+                    NativeHand.TELL_SERVICE -> app.startService(intentFor(app, MailWatchCommand.PageGone))
+                    // Not a failure: the next return on screen resumes it (`resumeOnScreen`).
+                    NativeHand.DEFERRED_OFF_SCREEN -> Log.w(TAG, "hand to native deferred: the app is not on screen - resumed at its next return")
+                    NativeHand.RESUME -> try {
+                        app.startForegroundService(intentFor(app, MailWatchCommand.Resume(resumeSpec(app))))
+                        Log.i(TAG, "the page handed the watch to the native watcher")
+                    } catch (e: IllegalStateException) {
+                        Log.e(TAG, "ERROR: hand to native refused: ${e.javaClass.simpleName} - resumed at the next return on screen")
+                    }
+                }
+            })
+        }
+
+        /**
+         * `MainActivity.onResume`: the app is on screen, the one moment a foreground start is always
+         * allowed. On the ops thread (after any claim, arm or forget queued before it): with nothing
+         * held, a copy sealed and the page not holding the watch ([resumeOnScreen]), the native watch
+         * resumes - whatever left nobody watching (a refused hand-over, a run that ended by itself, a
+         * relaunch whose page cannot arm yet). With the watch held, its notification is redrawn in the
+         * app's language (an in-app language change).
+         */
+        fun onAppOnScreen(context: Context) {
+            val app = context.applicationContext
+            MailWatchVault.ops.execute(guardedMailOp(NativeMailWatcher.threw("on screen")) {
+                if (mode == MailWatchMode.NATIVE) {
+                    app.startService(intentFor(app, MailWatchCommand.Redraw(resumeSpec(app))))
                     return@guardedMailOp
                 }
-                if (mode != MailWatchMode.OFF) {
-                    app.startService(intentFor(app, MailWatchCommand.PageGone))
-                    return@guardedMailOp
-                }
-                if (!MainActivity.isInForeground) {
-                    Log.i(TAG, "hand to native deferred: the app is not on screen")
-                    MailWatchBridge.emit("failed", StartRefusal.OFF_SCREEN.code)
-                    return@guardedMailOp
-                }
+                val armed = MailWatchVault.armed(app) != null
+                if (!resumeOnScreen(mode, armed, NativeMailWatcher.pageHolding)) return@guardedMailOp
                 try {
                     app.startForegroundService(intentFor(app, MailWatchCommand.Resume(resumeSpec(app))))
-                    Log.i(TAG, "the page handed the watch to the native watcher")
+                    Log.i(TAG, "back on screen with a copy sealed and nobody watching - the native watch resumes")
                 } catch (e: IllegalStateException) {
-                    Log.e(TAG, "hand to native refused: ${e.javaClass.simpleName}")
-                    MailWatchBridge.emit("failed", StartRefusal.REFUSED.code)
+                    Log.e(TAG, "ERROR: the on-screen resume was refused: ${e.javaClass.simpleName}")
                 }
             })
         }
@@ -211,7 +242,8 @@ class MailWatchService : Service() {
             return stickiness()
         }
         when (effect) {
-            is MailWatchEffect.EnterForeground -> enterForeground(effect.spec, effect.mode, startId)
+            is MailWatchEffect.EnterForeground -> enterForeground(effect.spec, startId)
+            is MailWatchEffect.Refresh -> notificationManager().notify(NOTIFICATION_ID, notification(effect.spec))
             MailWatchEffect.HandToNative -> if (!startNative()) leave("the page holds the watch", startId)
             is MailWatchEffect.Leave -> leave(effect.reason, startId)
             is MailWatchEffect.Ignore -> {
@@ -254,14 +286,14 @@ class MailWatchService : Service() {
         if (effect is MailWatchEffect.Leave) leave(effect.reason, null)
     }
 
-    private fun enterForeground(spec: MailWatchSpec, target: MailWatchMode, startId: Int) {
+    private fun enterForeground(spec: MailWatchSpec, startId: Int) {
         if (!enterForegroundOnly(spec, startId)) return
-        Log.i(TAG, "in the foreground ($target): the mail watch keeps its connection")
+        Log.i(TAG, "in the foreground: the native mail watch keeps its connection")
         if (!startNative()) {
             leave("the page holds the watch", startId)
             return
         }
-        MailWatchBridge.emit("started", target.name.lowercase())
+        MailWatchBridge.emit("started", MailWatchMode.NATIVE.name.lowercase())
     }
 
     /** Holds the foreground with [spec]; `false` (said to the page, the service stopped) when refused. */

@@ -202,6 +202,9 @@ object NativeMailWatcher {
         }, "canari-mail-native-stop").start()
     }
 
+    /** Whether the page holds the watch for its own on-screen run (read on [MailWatchVault.ops]). */
+    val pageHolding: Boolean get() = pageHolds
+
     /** The page stopped watching, or is gone (on [MailWatchVault.ops]): a native run may start again. */
     fun pageReleased() {
         if (pageHolds) Log.d(TAG, "the page no longer holds the watch")

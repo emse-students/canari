@@ -8,7 +8,10 @@ import fr.emse.canari.mail.MailWatchMode
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.decideMailWatch
 import fr.emse.canari.mail.forgetTellsService
+import fr.emse.canari.mail.NativeHand
+import fr.emse.canari.mail.decideHandToNative
 import fr.emse.canari.mail.nativeNoticesPosted
+import fr.emse.canari.mail.resumeOnScreen
 import fr.emse.canari.mail.MAIL_NOTICE_TAGS
 import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
 import fr.emse.canari.mail.MAIL_SUMMARY_TAG
@@ -52,10 +55,46 @@ class MailWatchTest {
     @Test
     fun `boot, an update, a restart or the page's hand-over resumes native only when armed and idle`() {
         val resume = MailWatchCommand.Resume(spec)
-        assertEquals(MailWatchEffect.EnterForeground(spec, native), decideMailWatch(off, resume, armed = true))
+        assertEquals(MailWatchEffect.EnterForeground(spec), decideMailWatch(off, resume, armed = true))
         assertTrue(decideMailWatch(off, resume, armed = false) is MailWatchEffect.Ignore)
         // A second hand-over while the native watcher runs: one watcher, nothing started twice.
         assertTrue(decideMailWatch(native, resume, armed = true) is MailWatchEffect.Ignore)
+    }
+
+    @Test
+    fun `the page's hand-over resumes on screen, tells a held service, and starts nothing unsealed`() {
+        assertEquals(NativeHand.RESUME, decideHandToNative(off, armed = true, appOnScreen = true))
+        assertEquals(NativeHand.TELL_SERVICE, decideHandToNative(native, armed = true, appOnScreen = false))
+        assertEquals(NativeHand.NOTHING_SEALED, decideHandToNative(off, armed = false, appOnScreen = true))
+        assertEquals(NativeHand.NOTHING_SEALED, decideHandToNative(native, armed = false, appOnScreen = true))
+        assertEquals(NativeHand.DEFERRED_OFF_SCREEN, decideHandToNative(off, armed = true, appOnScreen = false))
+    }
+
+    @Test
+    fun `a hand-over refused off screen is resumed at the return on screen, from durable state`() {
+        // S1: the hand-over arrives with the app already in the background - deferred, not retried by
+        // the page; the next onResume finds the copy sealed and nobody watching, and resumes.
+        assertEquals(NativeHand.DEFERRED_OFF_SCREEN, decideHandToNative(off, armed = true, appOnScreen = false))
+        assertTrue(resumeOnScreen(off, armed = true, pageHolds = false))
+        assertEquals(MailWatchEffect.EnterForeground(spec), decideMailWatch(off, MailWatchCommand.Resume(spec), armed = true))
+    }
+
+    @Test
+    fun `a return on screen resumes only a sealed watch nobody runs and the page does not hold`() {
+        // S2/S3: a run that ended by itself (crashed, inactive) with the copy sealed, or a relaunch whose
+        // page cannot arm yet (the device key locked), leaves OFF with a copy: resumed here.
+        assertTrue(resumeOnScreen(off, armed = true, pageHolds = false))
+        assertFalse(resumeOnScreen(off, armed = false, pageHolds = false))
+        assertFalse(resumeOnScreen(native, armed = true, pageHolds = false))
+        // The page's own on-screen run holds the watch: never a second writer.
+        assertFalse(resumeOnScreen(off, armed = true, pageHolds = true))
+    }
+
+    @Test
+    fun `a redraw refreshes the held native notification, and nothing when none is held`() {
+        val redraw = MailWatchCommand.Redraw(spec)
+        assertEquals(MailWatchEffect.Refresh(spec), decideMailWatch(native, redraw, armed = true))
+        assertTrue(decideMailWatch(off, redraw, armed = true) is MailWatchEffect.Ignore)
     }
 
     @Test

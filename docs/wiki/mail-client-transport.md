@@ -1306,9 +1306,15 @@ so turning it on again takes a new baseline: nothing that came while it was off 
     nothing.
   - Lot 4 held it for the page's own watcher, and left with the page. That hold is gone (no `start`,
     no `stop`, no PAGE mode): a page that watches only on screen needs no foreground service.
-  - Android refuses a foreground start from the background (`off-screen`). The page's next apply
-    (its return on screen is one) arms and hands over again; that event triggers the retry, never a
-    timer.
+  - Android refuses a foreground start from the background. **Nobody watching is repaired from
+    durable state, never from a page round trip**: at every `MainActivity.onResume` (the one moment a
+    foreground start is always allowed), `MailWatchService.onAppOnScreen` resumes the native watch when
+    nothing is held, a copy is sealed and the page does not hold the watch (`resumeOnScreen`). That
+    covers a hand-over that arrived off screen (`decideHandToNative`: `DEFERRED_OFF_SCREEN`), a native
+    run that ended by itself with the copy kept (a crash, an account the school reports inactive - one
+    sign-in per return on screen then, never a loop), and a relaunch whose page cannot arm yet (the
+    device key locked). With the watch held, the same hook redraws its notification in the app's
+    language (`Redraw`), so an in-app language change reaches it at the next return on screen.
   - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail`,
     bundled under one silent group summary. They are silent while a call holds the sound.
   - **The page reaches the native side through one web message listener**, `window.canariMail`
@@ -1320,7 +1326,10 @@ so turning it on again takes a new baseline: nothing that came while it was off 
   - **No notice while the reader looks at the Mail tab**, as the page does: the Mail route says
     whether it is shown (`view`, and a new document says `false` unless its Mail route already spoke),
     and the native watcher posts nothing while it is shown AND the app is on screen
-    (`nativeNoticesPosted`); the cursor is written all the same.
+    (`nativeNoticesPosted`); the cursor is written all the same. The flag belongs to ONE document,
+    so the native side resets it whenever that document may be gone without its teardown having run
+    (a WebView attached or detached, a new document's `page`): a stale `true` would otherwise silence
+    every notice of an app relaunched in front, its cursor advancing past them.
   - Pure decisions live in `mail/MailWatch.kt`, tested by `MailWatchTest.kt`.
 - **iOS: `BGAppRefreshTask` `fr.emse.canari.mailRefresh`**, best effort (`canari_ios.mm`).
   - In the foreground, the watcher runs as anywhere else.
@@ -1394,9 +1403,10 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
     never when stopped meanwhile, and waits on the newer of two erases.
 - **`MailNotificationsSetting.svelte.test.ts`:** the settings row reads the switch without writing
   state from a derived.
-- **Kotlin `MailWatchTest.kt`:** the service lifecycle, the link allowlist, the summary, the
-  bridge's ops and its top-frame rule, a stop answered in process with no watch held and no start
-  queued (`stopReachesService`), and the mail notice tags a Canari sign-out clears.
+- **Kotlin `MailWatchTest.kt`:** the service lifecycle, the hand-over's decision
+  (`decideHandToNative`) and the on-screen resume (`resumeOnScreen`), the redraw, the link
+  allowlist, the summary, the bridge's ops and its top-frame rule, and the mail notice tags a Canari
+  sign-out clears.
 - **Rust `mail_watch.rs`:** the flag file, the cursor file per account, its erasure and its
   refusals. **`mail_relay` tests:** the per-account cap holds two clients each with a watcher and a
   reconnect.
@@ -1464,9 +1474,10 @@ page's own watcher, is gone with the page's background watch).
 
 | Event | OFF | NATIVE |
 | --- | --- | --- |
-| the page armed the copy and hands the watch over (`native`) | NATIVE if armed (foreground start; refused off screen, said `off-screen`) | `PageGone` below |
+| the page armed the copy and hands the watch over (`native`) | NATIVE if armed and on screen; off screen, resumed at the next `onResume` | `PageGone` below |
 | the page lets go (activity destroyed, task removed, a new document's `page`, a `native` while held) | ignored | ignored while a native run is alive; else NATIVE again if armed, else leave |
-| boot, an update, a restart of the killed process (`Resume`) | NATIVE if armed | ignored |
+| boot, an update, a restart of the killed process, a return on screen with nobody watching (`Resume`) | NATIVE if armed | ignored |
+| a return on screen with the watch held (`Redraw`) | ignored | notification redrawn in the app's language |
 | the native run ends by itself (that run's id: an earlier run's end is ignored) | ignored | leave |
 | the copy is forgotten (`forget`, done: copy erased, runs joined) | ignored | leave |
 

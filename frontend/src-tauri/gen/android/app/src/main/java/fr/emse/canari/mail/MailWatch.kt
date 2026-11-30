@@ -45,6 +45,12 @@ sealed interface MailWatchCommand {
     data class Resume(val spec: MailWatchSpec) : MailWatchCommand
 
     /**
+     * The app came back on screen while the native watch is held: the persistent notification is
+     * drawn again from the resources in the app's language (an in-app language change, N1).
+     */
+    data class Redraw(val spec: MailWatchSpec) : MailWatchCommand
+
+    /**
      * The native run [run] ended by itself (the password refused, the account closed, the sealed copy
      * erased). [run] is the id [fr.emse.canari.NativeMailWatcher.start] gave it: the end of an EARLIER
      * run, delivered after a new one started, ends nothing.
@@ -57,7 +63,11 @@ sealed interface MailWatchCommand {
 
 /** What the service does about a command. */
 sealed interface MailWatchEffect {
-    data class EnterForeground(val spec: MailWatchSpec, val mode: MailWatchMode) : MailWatchEffect
+    /** Nothing held: the foreground is entered and the native watcher starts. */
+    data class EnterForeground(val spec: MailWatchSpec) : MailWatchEffect
+
+    /** The native watch is held: its persistent notification is drawn again with [spec]. */
+    data class Refresh(val spec: MailWatchSpec) : MailWatchEffect
 
     /** In the foreground with no native run left and a sealed copy there: the native watcher starts. */
     data object HandToNative : MailWatchEffect
@@ -98,8 +108,11 @@ fun decideMailWatch(
     is MailWatchCommand.Resume -> when {
         mode != MailWatchMode.OFF -> MailWatchEffect.Ignore("resume while already watching")
         !armed -> MailWatchEffect.Ignore("resume with nothing sealed")
-        else -> MailWatchEffect.EnterForeground(command.spec, MailWatchMode.NATIVE)
+        else -> MailWatchEffect.EnterForeground(command.spec)
     }
+    is MailWatchCommand.Redraw ->
+        if (mode == MailWatchMode.NATIVE) MailWatchEffect.Refresh(command.spec)
+        else MailWatchEffect.Ignore("redraw with no watch held")
     is MailWatchCommand.NativeEnded -> when {
         mode != MailWatchMode.NATIVE -> MailWatchEffect.Ignore("a native end while not native (${command.reason})")
         command.run != currentRun -> MailWatchEffect.Ignore("the end of an earlier native run (${command.reason})")
@@ -109,6 +122,39 @@ fun decideMailWatch(
         if (mode == MailWatchMode.NATIVE) MailWatchEffect.Leave("the sealed copy is forgotten")
         else MailWatchEffect.Ignore("forgotten with no native watch held")
 }
+
+/** What the page's hand-over (`native`) does, decided on the ops thread after the arm before it. */
+enum class NativeHand {
+    /** The arm before it sealed nothing: no watcher runs, said at error level. */
+    NOTHING_SEALED,
+
+    /** The service already holds the watch: told the page let go (`PageGone` restarts a stopped run). */
+    TELL_SERVICE,
+
+    /** Off screen: a foreground start would be refused. The next return on screen resumes it ([resumeOnScreen]). */
+    DEFERRED_OFF_SCREEN,
+
+    /** Nothing held, on screen: the native watch is resumed (`Resume`). */
+    RESUME,
+}
+
+/** The hand-over's decision ([NativeHand]). Pure. */
+fun decideHandToNative(mode: MailWatchMode, armed: Boolean, appOnScreen: Boolean): NativeHand = when {
+    !armed -> NativeHand.NOTHING_SEALED
+    mode != MailWatchMode.OFF -> NativeHand.TELL_SERVICE
+    !appOnScreen -> NativeHand.DEFERRED_OFF_SCREEN
+    else -> NativeHand.RESUME
+}
+
+/**
+ * Whether a return on screen RESUMES the native watch (`MainActivity.onResume`): nothing held, a copy
+ * sealed, and the page not holding the watch for its own on-screen run. The durable state decides,
+ * never a page round trip: a hand-over refused off screen, a native run that ended by itself (a crash,
+ * an inactive account) with the copy still sealed, or a relaunch whose page cannot arm yet (the device
+ * key locked) are all watched again from here. A copy that should not be sealed is the page's to forget.
+ */
+fun resumeOnScreen(mode: MailWatchMode, armed: Boolean, pageHolds: Boolean): Boolean =
+    mode == MailWatchMode.OFF && armed && !pageHolds
 
 /**
  * Whether the native watcher posts the notices it found: not while the reader is looking at the Mail

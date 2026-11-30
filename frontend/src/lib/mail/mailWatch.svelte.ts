@@ -443,6 +443,11 @@ export function watchMailNotifications(): void {
   let lastFacts: WatchFacts | null = null;
   /** The last native-copy decision acted on, keyed by what it was decided from (lot 4b). */
   let lastNativeKey: string | null = null;
+  /**
+   * Bumped by every native-copy decision acted on (an arm, an erase, the mail off, a failed seal): an
+   * arm's hand-over goes out only while its own decision is still the last one (review N4).
+   */
+  let nativeDecision = 0;
   /** The reason the copy was last LEFT as it is, so that reason is logged once, not per pass. */
   let lastLeftBecause: string | null = null;
   /**
@@ -520,6 +525,7 @@ export function watchMailNotifications(): void {
         // queue, so a hand-off to native finds no stale copy to sign in with.
         if (lastNativeKey !== MAIL_OFF_NATIVE_KEY) {
           lastNativeKey = MAIL_OFF_NATIVE_KEY;
+          nativeDecision += 1;
           Log.i('MAIL-WATCH', 'the server turned the mail off - every native copy is forgotten');
           forgetEveryNativeMailCopy();
         }
@@ -563,11 +569,12 @@ export function watchMailNotifications(): void {
     const key = `${client.userId}|${want}|${factsKey(facts)}|${facts.remembered}`;
     if (key === lastNativeKey) return;
     lastNativeKey = key;
+    const decision = ++nativeDecision;
     if (!want) {
       void eraseNativeMailPassword(client.userId);
       return;
     }
-    const current = () => lastNativeKey === key;
+    const current = () => nativeDecision === decision;
     void armNativeCopyIfCurrent(client, current).then(async (sent) => {
       if (!sent) return;
       await lastPageStop;
@@ -651,15 +658,17 @@ export function watchMailNotifications(): void {
         if (lastFacts && nativeOwnsWatch(lastFacts, null))
           Log.w('MAIL-WATCH', 'ERROR: the sealed copy was not written - no watcher runs');
         lastNativeKey = null;
+        nativeDecision += 1;
         return;
       }
       if (detail.kind === 'failed') {
-        // The native watch's foreground start was refused (off screen: Android refuses it from the
-        // background). The key is cleared, so the next apply - the return on screen is one, since
-        // `loopAllowed` reads it - arms and hands over again: told by that event, never by a timer.
-        lastNativeKey = null;
-        if (detail.code !== 'off-screen')
-          Log.w('MAIL-WATCH', 'ERROR: the native watch was refused');
+        // The native watch's foreground start was refused. Nothing to retry here: the native side
+        // resumes a sealed watch nobody runs at the next return on screen (`MailWatchService.
+        // onAppOnScreen`, from durable state), never from this event's timing.
+        Log.w(
+          'MAIL-WATCH',
+          `the native watch's foreground start was refused (${detail.code ?? 'no code'}) - it resumes at the next return on screen`
+        );
       }
     });
   }

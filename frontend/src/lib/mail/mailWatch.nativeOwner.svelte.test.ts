@@ -107,15 +107,19 @@ const ready = (remembered: boolean): MailSessionState => ({
 /** A fresh document: the controller is once per document, so each test imports it anew. */
 async function documentWith(remembered: boolean): Promise<void> {
   vi.resetModules();
-  const state = ready(remembered);
+  const store = { sessionState: ready(remembered), eligibility: 'eligible' };
   env.client = {
     userId: 'u1',
-    store: { sessionState: state, eligibility: 'eligible' },
+    store,
     session: {
       generation: 0,
-      state,
+      get state() {
+        return store.sessionState;
+      },
       rememberedForNativeWatch: async () =>
-        remembered ? { account: ADDRESS, password: 'pw' } : null,
+        store.sessionState.kind === 'ready' && store.sessionState.remembered
+          ? { account: ADDRESS, password: 'pw' }
+          : null,
     },
   };
   const { watchMailNotifications } = await import('./mailWatch.svelte');

@@ -31,8 +31,8 @@ import { Log } from '$lib/utils/Log';
  * - `release` - the page's watcher stopped: a push check may read the delta again.
  *
  * Outcomes come back as ONE DOM event, {@link NATIVE_MAIL_EVENT}: `started` (`code` `native`),
- * `failed` (with a `code`: `off-screen` when Android refused to start it from the background - the
- * next return on screen asks again - or `refused`), `stopped` (the service left on its own), `handed`
+ * `failed` (with a `code`, logged only: the native side resumes a sealed watch nobody runs at the next
+ * return on screen, from durable state), `stopped` (the service left on its own), `handed`
  * and `armed` (`ok` / `failed`).
  */
 

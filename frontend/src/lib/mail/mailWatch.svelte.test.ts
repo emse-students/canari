@@ -40,6 +40,7 @@ import {
   eraseCursorOnceStopped,
   mailTabOnScreen,
   nativeCopyLeftBecause,
+  nativeOwnsWatch,
   nativeWatchWanted,
   pageFactsSettled,
   pauseUntilRetry,
@@ -136,6 +137,24 @@ describe('backgroundRefreshWanted (the iOS flag)', () => {
         backgroundRefreshWanted(facts({ state: 'needs_password', passwordReason }), 'ready')
       ).toBeNull();
     expect(backgroundRefreshWanted(facts({ state: 'unavailable' }), 'ready')).toBeNull();
+  });
+});
+
+describe('nativeOwnsWatch (Android: the sealed copy decides who watches, 1.8.4-alpha.6)', () => {
+  it('the native watcher owns the watch exactly when the copy is armed: switch on AND remembered', () => {
+    expect(nativeOwnsWatch(facts(), null)).toBe(true);
+    // "Remember" unticked: nothing sealed, the page watches on screen only.
+    expect(nativeOwnsWatch(facts({ remembered: false }), null)).toBe(false);
+    expect(nativeOwnsWatch(facts({ wanted: false }), 'ready')).toBe(false);
+    expect(nativeOwnsWatch(facts({ mailOn: false }), 'ready')).toBe(false);
+  });
+
+  it('never on a fact not yet read: an unknown decision is not a hand-over', () => {
+    expect(nativeOwnsWatch(facts({ mailKnown: false }), null)).toBe(false);
+    expect(nativeOwnsWatch(facts({ client: null }), 'ready')).toBe(false);
+    expect(
+      nativeOwnsWatch(facts({ state: 'needs_password', passwordReason: 'device_locked' }), 'ready')
+    ).toBe(false);
   });
 });
 
