@@ -1691,37 +1691,50 @@ unreachable` (33), `[PENDING] ... UNDRAINED` (28), `[SYNC] user group list got n
 stopped the app. Of the two shapes the entry weighed, the second is built (`utils/suspensionEpoch.ts`),
 because it needs no per-site abort wiring.
 
-**The mechanism.** The suspension epoch counts the foreground -> background edges of the page
-(`onAppScreenChange`, one subscription installed at the first read). `trackRequestOutcome` - the one
-place every REST call, the MLS delivery POST and the upload transport pass through - reads the epoch
-when the request STARTS and again when it fails:
+**What a request notes, and when its failure is the suspension's.** At its start a request takes a
+`SuspensionStamp`: the epoch (foreground -> background edges so far) and whether the app was then off
+screen. It is EXPOSED when an edge passed since (it straddled one) or when it started off screen (a push
+wake, a background task). The failure of an exposed request - a `TransportFailureError` or a
+`RequestDeadlineError`, nothing else - is the suspension's **while no successful answer has arrived since
+the last screen edge**: durable state, no clock. The first answer after the return proves the link and
+ends the window; the next edge opens a new one. The listener is installed at the first read and takes the
+screen state as it stands, so the first request of a page born off screen is classified too.
 
-- the epoch moved and the failure is a `TransportFailureError`: thrown as a `SuspendedRequestError`,
-  **a subclass of it** - it is still "no answer", so every retry, hold and queue that asks
-  `isTransportFailure` behaves exactly as before - and the connectivity store is told
-  `suspended()`: the request is settled with NO verdict (no stall, no answer noted, reachability
-  untouched);
-- the epoch moved and the failure is a `RequestDeadlineError`: the same, the error itself marked (its
-  type is not ours to change), so a pair of expiries across a pause never reaches
-  `STALLS_BEFORE_UNREACHABLE`;
-- any other failure, and any request that started after the edge, keeps its ordinary verdict.
+**The ERROR ITSELF is marked** (a `WeakSet`, `isSuspendedFailure`), not wrapped: `UploadNetworkError`,
+`DeliveryUnreachableError` and every other subclass keep their class, and every retry, hold and queue
+that asks `isTransportFailure` behaves as before. A wrapper that carries a cut error as its `cause` is
+seen as suspended (the `[DELIVERY]` send warn becomes an info). A suspended failure settles its request
+with NO verdict in the connectivity store (`tracked.suspended()`: no stall, no answer noted).
 
-**What it must not hide, and does not.** Only a request that was in flight ACROSS the edge is covered.
-An outage that merely overlaps a pause is told by the first request that starts after the return,
-whose epoch has not moved; a request that failed before the edge was already accused.
+**Where it is classified.** At the two throw points: `trackRequestOutcome` (every `trackedFetch`, the
+delivery POST, the upload transport) and `guardFetchAcrossSuspension`, wrapped ONCE around the delivery
+API's own `fetch` in its constructor - the raw routes that never pass `trackedFetch` (user group list,
+roster batch, history batch, pending pull, key packages) - which also notes an API answer as the proof
+that ends the window.
 
-**The sites read the type** (`isSuspendedFailure`, never a message): the two direct
-`notifyServerUnreachable` calls (the history batch, the pending pull) skip it; the pending pull says
-`[PENDING] Pending fetch cut by the app's suspension ... the backlog stays queued until the return` at
-info; `[SYNC] the user group list was cut by the app's suspension`, `[ROSTER] batch ... cut by the app's
-suspension - nothing is decided` (info) and `[KP] Publication cut by the app's suspension - welcome_request
-deferred` replace their accusations. The consequence each line names is unchanged.
+**The sites read the mark** (`isSuspendedFailure`, never a message): the connectivity store; the history
+batch and the pending pull (no `notifyServerUnreachable`; `[PENDING] ... cut by the app's suspension ...
+stays queued until the return`, info); `[SYNC] the user group list was cut by the app's suspension`;
+`[ROSTER] batch ... cut by the app's suspension` (info); `[KP] Publication cut by the app's suspension`;
+`[DELIVERY] send ... cut by the app's suspension` (info, kept for a retry). The consequence each line
+names is unchanged.
+
+**The limits, stated.** (1) An exposed request that fails after the return but before any answer is
+still read as the suspension's; a real outage is told by the first request that starts after the return
+(not exposed, so it keeps its verdict) and the first answer ends the window. (2) A body read cut
+mid-stream (`BodyInterruptedError`) is not classified. (3) How many of the 33 logged lines were requests
+started off screen could not be measured from the pulled log (no start stamp in it); they are covered
+anyway, since the exposure is cheap and the window ends at the first answer.
 
 **The suspension says itself once.** The first cut of a suspension is one `[SUSPENSION]` info line; the
-others are counted and summed in one line at the return to the screen, when there was more than one. A
-suspension that cut nothing says nothing.
+others are counted - including a cut that lands after the return - and the count is said ONCE at the
+first answer after the return, or at the next departure if none comes. A suspension that cut at most one
+request adds nothing.
 
-Tests: `suspensionEpoch.test.ts` (straddling failure typed and still no answer, never marks the server
-unreachable however many; no edge keeps the verdict; a request started after the edge keeps it; a
-non-transport failure is left alone; deadlines marked and uncounted; the one line and the sum).
-Reading owed on the Mi 9T: [reading entry](../backlog.d/reading-owed-a-request-cut-by-the-suspension-is-not-a-server-failure.md).
+Tests: `suspensionEpoch.test.ts` (marked on the original and the subclass kept; the `cause` chain; no
+verdict however many are cut; no edge keeps the verdict; a request started on screen after the edge keeps
+it; a straggler is covered before the first answer and not after; started off screen; the first request
+of a page born off screen; deadlines marked and uncounted; the one line, the late cut, the sum),
+`mlsDeliveryApi.suspension.test.ts` (the user group list, the sweep line, the roster batch and the
+pending pull driven with a fetch that rejects across a background edge). Reading owed on the Mi 9T:
+[reading entry](../backlog.d/reading-owed-a-request-cut-by-the-suspension-is-not-a-server-failure.md).

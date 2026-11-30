@@ -2,21 +2,16 @@
 /**
  * WORK THE OS CUT IS NOT A SERVER FAILURE (`suspensionEpoch.ts`, backlog 1.8.4).
  *
- * A request in flight when the app leaves the screen fails in transport; it must be thrown as a
- * `SuspendedRequestError` (still "no answer" for every retry), never feed the connectivity store, and
- * never cover a real outage that merely overlaps a pause.
+ * A request exposed to a suspension (in flight across an edge, or started off screen) whose transport
+ * failure arrives before any answer since the last edge is marked on the ORIGINAL error, never feeds the
+ * connectivity store, and never covers a real outage that starts after the return.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-type Modules = {
-  connectivity: typeof import('$lib/stores/connectivity.svelte').connectivity;
-  trackRequestOutcome: typeof import('$lib/utils/trackedFetch').trackRequestOutcome;
-  epoch: typeof import('./suspensionEpoch');
-  failure: typeof import('./transportFailure');
-  deadline: typeof import('./requestDeadline');
-};
-
-let m: Modules;
+import { connectivity } from '$lib/stores/connectivity.svelte';
+import { trackRequestOutcome } from '$lib/utils/trackedFetch';
+import * as epoch from './suspensionEpoch';
+import { TransportFailureError, isTransportFailure } from './transportFailure';
+import { RequestDeadlineError } from './requestDeadline';
 
 /** The shell's foreground edge, as `canari:foreground` carries it. */
 function foregroundEdge(foreground: boolean): void {
@@ -28,46 +23,68 @@ function foregroundEdge(foreground: boolean): void {
 function startRequest(): { settle: (error: unknown) => void; outcome: Promise<unknown> } {
   let reject!: (e: unknown) => void;
   const pending = new Promise<Response>((_, r) => (reject = r));
-  const outcome = m.trackRequestOutcome('GET', '/x', 0, () => pending).catch((e: unknown) => e);
+  const outcome = trackRequestOutcome('GET', '/x', 0, () => pending).catch((e: unknown) => e);
   return { settle: reject, outcome };
+}
+
+/** One answer from our API, which proves the link and ends the window of the last edge. */
+async function answerFromApi(): Promise<void> {
+  await trackRequestOutcome('GET', '/ok', 0, async () => Response.json({ ok: true }));
 }
 
 const noAnswer = () => new TypeError('Failed to fetch');
 
-beforeEach(async () => {
-  // ONE module instance for the file: the edge listener lives on `window`, which outlives a module
-  // reset, so a second instance would answer every edge too. The epoch is read as a delta.
+/** A subclass of the transport failure, as `UploadNetworkError` and `DeliveryUnreachableError` are. */
+class UploadLikeError extends TransportFailureError {}
+
+// ONE module instance for the file: the edge listener lives on `window`, which outlives a module reset,
+// so a second instance would answer every edge too. State is read as deltas and settled in afterEach.
+beforeEach(() => {
   (window as unknown as Record<string, unknown>).__canariForeground = true;
-  m = {
-    connectivity: (await import('$lib/stores/connectivity.svelte')).connectivity,
-    trackRequestOutcome: (await import('$lib/utils/trackedFetch')).trackRequestOutcome,
-    epoch: await import('./suspensionEpoch'),
-    failure: await import('./transportFailure'),
-    deadline: await import('./requestDeadline'),
-  };
-  m.connectivity.reset();
+  connectivity.reset();
   vi.spyOn(console, 'info').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
-afterEach(() => {
-  // Back on screen, so the next case's first edge is a CHANGE the listener reports (it dedups).
+afterEach(async () => {
+  // Back on screen and answered, so the next case starts from a settled window.
   foregroundEdge(true);
+  await answerFromApi();
+  connectivity.reset();
   vi.restoreAllMocks();
 });
 
 describe('a transport failure that straddles a suspension', () => {
-  it('is thrown as a SuspendedRequestError - still no answer, never the server', async () => {
+  it('is marked ON THE ORIGINAL ERROR - still no answer, never the server', async () => {
+    const { settle, outcome } = startRequest();
+    foregroundEdge(false);
+    const raw = new TransportFailureError(noAnswer());
+    settle(raw);
+    const thrown = await outcome;
+    expect(thrown).toBe(raw);
+    expect(isTransportFailure(thrown)).toBe(true);
+    expect(epoch.isSuspendedFailure(thrown)).toBe(true);
+    expect(connectivity.isOffline).toBe(false);
+  });
+
+  it('keeps the class of a subclass: UploadNetworkError-like errors still match', async () => {
+    const { settle, outcome } = startRequest();
+    foregroundEdge(false);
+    settle(new UploadLikeError(noAnswer()));
+    const thrown = await outcome;
+    expect(thrown).toBeInstanceOf(UploadLikeError);
+    expect(epoch.isSuspendedFailure(thrown)).toBe(true);
+  });
+
+  it('a wrapper that carries a cut error as its cause is seen as suspended too', async () => {
     const { settle, outcome } = startRequest();
     foregroundEdge(false);
     settle(noAnswer());
-    const thrown = await outcome;
-    expect(thrown).toBeInstanceOf(m.epoch.SuspendedRequestError);
-    expect(thrown).toBeInstanceOf(m.failure.TransportFailureError);
-    expect(m.failure.isTransportFailure(thrown)).toBe(true);
-    expect(m.epoch.isSuspendedFailure(thrown)).toBe(true);
-    expect(m.connectivity.isOffline).toBe(false);
+    const cut = await outcome;
+    const wrapper = new TransportFailureError(cut);
+    expect(epoch.isSuspendedFailure(wrapper)).toBe(true);
+    expect(epoch.isSuspendedFailure(new TransportFailureError(noAnswer()))).toBe(false);
   });
 
   it('never marks the server unreachable, however many are cut', async () => {
@@ -75,26 +92,45 @@ describe('a transport failure that straddles a suspension', () => {
     foregroundEdge(false);
     for (const r of requests) r.settle(noAnswer());
     await Promise.all(requests.map((r) => r.outcome));
-    expect(m.connectivity.isOffline).toBe(false);
+    expect(connectivity.isOffline).toBe(false);
   });
 
   it('keeps the connection verdict for a failure with no edge in between', async () => {
     const { settle, outcome } = startRequest();
     settle(noAnswer());
     const thrown = await outcome;
-    expect(thrown).not.toBeInstanceOf(m.epoch.SuspendedRequestError);
-    expect(m.epoch.isSuspendedFailure(thrown)).toBe(false);
-    expect(m.connectivity.isOffline).toBe(true);
+    expect(epoch.isSuspendedFailure(thrown)).toBe(false);
+    expect(connectivity.isOffline).toBe(true);
   });
 
-  it('does not cover a request that STARTED after the edge: a real outage still shows', async () => {
+  it('does not cover a request that STARTED on screen after the edge: a real outage still shows', async () => {
     foregroundEdge(false);
     foregroundEdge(true);
     const { settle, outcome } = startRequest();
     settle(noAnswer());
     const thrown = await outcome;
-    expect(m.epoch.isSuspendedFailure(thrown)).toBe(false);
-    expect(m.connectivity.isOffline).toBe(true);
+    expect(epoch.isSuspendedFailure(thrown)).toBe(false);
+    expect(connectivity.isOffline).toBe(true);
+  });
+
+  it('stops covering once an answer arrived since the return: a late straggler keeps its verdict', async () => {
+    const straggler = startRequest();
+    foregroundEdge(false);
+    foregroundEdge(true);
+    await answerFromApi();
+    straggler.settle(noAnswer());
+    const thrown = await straggler.outcome;
+    expect(epoch.isSuspendedFailure(thrown)).toBe(false);
+    expect(connectivity.isOffline).toBe(true);
+  });
+
+  it('covers a straggler that fails after the return but BEFORE any answer', async () => {
+    const straggler = startRequest();
+    foregroundEdge(false);
+    foregroundEdge(true);
+    straggler.settle(noAnswer());
+    expect(epoch.isSuspendedFailure(await straggler.outcome)).toBe(true);
+    expect(connectivity.isOffline).toBe(false);
   });
 
   it('leaves a failure that is not a transport failure alone', async () => {
@@ -103,6 +139,30 @@ describe('a transport failure that straddles a suspension', () => {
     const abort = new DOMException('aborted', 'AbortError');
     settle(abort);
     expect(await outcome).toBe(abort);
+    expect(epoch.isSuspendedFailure(abort)).toBe(false);
+  });
+});
+
+describe('a request started while the app is off screen', () => {
+  it("is exposed: its failure is the suspension's until an answer arrives", async () => {
+    foregroundEdge(false);
+    const { settle, outcome } = startRequest();
+    settle(noAnswer());
+    expect(epoch.isSuspendedFailure(await outcome)).toBe(true);
+    expect(connectivity.isOffline).toBe(false);
+  });
+
+  it('the very first request of a page born off screen (a push wake) is classified too', async () => {
+    // A fresh module graph: nothing has installed the listener yet, and the shell says off screen.
+    vi.resetModules();
+    (window as unknown as Record<string, unknown>).__canariForeground = false;
+    const fresh = await import('./suspensionEpoch');
+    const stamp = fresh.suspensionStamp();
+    expect(stamp.offScreen).toBe(true);
+    const { TransportFailureError: Fresh } = await import('./transportFailure');
+    const failure = new Fresh(noAnswer());
+    expect(fresh.markIfSuspended(stamp, failure)).toBe(true);
+    expect(fresh.isSuspendedFailure(failure)).toBe(true);
   });
 });
 
@@ -110,46 +170,62 @@ describe('a deadline expiry that straddles a suspension', () => {
   it('is marked, and counts no stall towards the unreachable verdict', async () => {
     const expiries = [startRequest(), startRequest(), startRequest()];
     foregroundEdge(false);
-    const errors = expiries.map(
-      () => new m.deadline.RequestDeadlineError('read', 20000, 'GET', '/x', 0)
-    );
+    const errors = expiries.map(() => new RequestDeadlineError('read', 20000, 'GET', '/x', 0));
     expiries.forEach((r, i) => r.settle(errors[i]));
     const thrown = await Promise.all(expiries.map((r) => r.outcome));
     expect(thrown).toEqual(errors);
-    expect(thrown.every((e) => m.epoch.isSuspendedFailure(e))).toBe(true);
-    expect(m.failure.isTransportFailure(thrown[0])).toBe(true);
-    expect(m.connectivity.isOffline).toBe(false);
+    expect(thrown.every((e) => epoch.isSuspendedFailure(e))).toBe(true);
+    expect(isTransportFailure(thrown[0])).toBe(true);
+    expect(connectivity.isOffline).toBe(false);
   });
 });
 
 describe('what the suspension says about itself', () => {
-  it('says the first cut once, counts the rest, and sums them at the return', async () => {
+  const said = (info: { mock: { calls: unknown[][] } }): string[] =>
+    info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[SUSPENSION]'));
+
+  it('says the first cut once, counts the rest, and sums them at the first answer after the return', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const requests = [startRequest(), startRequest(), startRequest()];
     foregroundEdge(false);
     for (const r of requests) r.settle(noAnswer());
     await Promise.all(requests.map((r) => r.outcome));
-    const said = () =>
-      info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[SUSPENSION]'));
-    expect(said()).toHaveLength(1);
+    expect(said(info)).toHaveLength(1);
     foregroundEdge(true);
-    expect(said()).toHaveLength(2);
-    expect(said()[1]).toContain('3 request(s) were cut');
+    expect(said(info)).toHaveLength(1);
+    await answerFromApi();
+    expect(said(info)).toHaveLength(2);
+    expect(said(info)[1]).toContain('3 request(s) were cut');
+  });
+
+  it('counts a cut that lands AFTER the return into the same suspension', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const early = startRequest();
+    const late = startRequest();
+    foregroundEdge(false);
+    early.settle(noAnswer());
+    await early.outcome;
+    foregroundEdge(true);
+    late.settle(noAnswer());
+    await late.outcome;
+    await answerFromApi();
+    expect(said(info)[1]).toContain('2 request(s) were cut');
   });
 
   it('says nothing for a suspension that cut nothing', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    m.epoch.currentSuspensionEpoch();
+    epoch.currentSuspensionEpoch();
     foregroundEdge(false);
     foregroundEdge(true);
-    expect(info.mock.calls.filter((c) => String(c[0]).startsWith('[SUSPENSION]'))).toHaveLength(0);
+    await answerFromApi();
+    expect(said(info)).toHaveLength(0);
   });
 
   it('counts one edge per trip to the background', () => {
-    const first = m.epoch.currentSuspensionEpoch();
+    const first = epoch.currentSuspensionEpoch();
     foregroundEdge(false);
     foregroundEdge(true);
     foregroundEdge(false);
-    expect(m.epoch.currentSuspensionEpoch()).toBe(first + 2);
+    expect(epoch.currentSuspensionEpoch()).toBe(first + 2);
   });
 });

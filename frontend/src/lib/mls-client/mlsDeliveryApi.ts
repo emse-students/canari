@@ -28,7 +28,7 @@ import {
   TransportFailureError,
   transportFailureEvidence,
 } from '$lib/utils/transportFailure';
-import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
+import { guardFetchAcrossSuspension, isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from '$lib/utils/apiRefusal';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -1233,7 +1233,9 @@ export class MlsDeliveryApi {
   constructor(opts: MlsDeliveryApiOptions) {
     this.historyUrl = opts.historyUrl;
     this.getToken = opts.getToken;
-    const f = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    // Every route through `this.f` and the pending pull's `rawF` classifies a transport failure cut by
+    // the app's suspension at the throw (`suspensionEpoch.ts`): none of them passes `trackedFetch`.
+    const f = guardFetchAcrossSuspension(opts.fetchImpl ?? globalThis.fetch.bind(globalThis));
     // A 401 on `/api/mls` is the auth guard's answer about the BEARER, given before any handler
     // runs (no handler there answers 401 today), so the request did nothing and the same bytes may go
     // again: a commit answered 401 used to end an Add with the group left at its old epoch (TOK-1).
@@ -2676,7 +2678,15 @@ export class MlsDeliveryApi {
       );
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') throw e;
-      console.warn(`[DELIVERY] send to ${groupId.slice(0, 8)} could not be reached:`, e);
+      if (isSuspendedFailure(e)) {
+        // Cut by the app's suspension (`suspensionEpoch.ts`): kept for a retry like any no-answer, said
+        // at info - the OS stopped it, the service did not fail it.
+        console.info(
+          `[DELIVERY] send to ${groupId.slice(0, 8)} cut by the app's suspension - kept for a retry`
+        );
+      } else {
+        console.warn(`[DELIVERY] send to ${groupId.slice(0, 8)} could not be reached:`, e);
+      }
       throw new DeliveryUnreachableError(e);
     }
     if (!res.ok) {
