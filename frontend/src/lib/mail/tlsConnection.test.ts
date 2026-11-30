@@ -130,6 +130,28 @@ describe('TlsConnection', () => {
     expect(transport.closed).toBe(true);
     expect(transport.sent).toEqual([]);
   });
+
+  it('an abort while the handshake waits for an answer that never comes rejects it and gives the transport back', async () => {
+    const transport = new FakeTransport();
+    const abort = new AbortController();
+    const pending = connectTls(transport.open, () => new FakeEngine(), abort.signal);
+    // The ClientHello left; the server never answers.
+    await until(() => transport.sent.includes('HELLO'));
+    abort.abort();
+    await expect(pending).rejects.toMatchObject({ kind: 'closed' });
+    await until(() => transport.closed);
+  });
+
+  it('an open already aborted never sends a byte', async () => {
+    const transport = new FakeTransport();
+    const abort = new AbortController();
+    abort.abort();
+    await expect(
+      connectTls(transport.open, () => new FakeEngine(), abort.signal)
+    ).rejects.toMatchObject({ kind: 'closed' });
+    expect(transport.sent).toEqual([]);
+    expect(transport.closed).toBe(true);
+  });
 });
 
 describe('asMailTlsError', () => {

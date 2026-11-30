@@ -284,6 +284,18 @@ export class MailSession {
   }
 
   /**
+   * A RETRY STARTS ON A NEW CONNECTION. The member pressed "Réessayer" after a failure: nothing
+   * proves the connection the next call would reuse is alive, and a call still pending on it (an
+   * answer that never came) would hold every call queued behind it, so a retry over it could fail or
+   * hang the same way. Closing it fails what it still carried (`closed`) and the next call opens a
+   * fresh one; the session's token is untouched.
+   */
+  restartConnection(reason: string): void {
+    Log.i('MAIL', `the connection is restarted (${reason})`);
+    this.soap.close();
+  }
+
+  /**
    * Signs out: the epoch moves, the token is dropped and the remembered password forgotten BEFORE
    * the first await (a renewal or a sign-in in flight finds the epoch moved and installs nothing),
    * then the server is told, then the connection closed.

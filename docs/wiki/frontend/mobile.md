@@ -4285,7 +4285,12 @@ only its own: [auth](modules/auth.md#the-seed-mirror-labels-each-entry-with-its-
   "holds nothing" for every salon. `nativeCacheSeal.test.ts` allows exactly one raw read.
 - **One key read per push, and absence said once.** A salon push on Android unwraps the key once
   and hands it down. `take_fcm_cache` runs on a poll, so `app_cache_key` logs a missing key when it
-  goes missing and again when it comes back, never once per poll.
+  goes missing and again when it comes back, never once per poll. **And the key is read only when
+  there is something to open** (1.8.4-alpha.8): a take first asks `fcm_cache_waiting` - the live
+  cache, or a taken file never acknowledged - and with neither (and the once-per-process legacy
+  pass done) it answers empty without touching the keystore. Until then every empty take read the
+  key, one `[KEYSTORE] retrieve_device_key: unattended read` line every 5 s for as long as the app
+  was on screen (Mi 9T, 1.8.4-alpha.7). The poll itself is still a clock: [its entry](../backlog.d/p2-the-fcm-cache-take-is-driven-by-a-five-second-timer.md).
 - **Backups**: Android already excludes its whole data domain (`data_extraction_rules.xml`, see
   below). **Since 1.7.2 iOS excludes the DIRECTORIES whole at every launch**, the data directory,
   WebKit's stores and the App Group's `store/` included ([below](#nothing-local-travels-to-another-phone-2026-11-20)),

@@ -326,6 +326,12 @@ export class Http1Connection {
   private readonly reader: ResponseReader;
   private queue: Promise<unknown> = Promise.resolve();
   private spent = false;
+  /** Requests handed to {@link request} and not settled yet, queued ones included. */
+  private pending = 0;
+  /** Set by {@link retire}: no request is handed to this connection any more. */
+  private retiring = false;
+  /** Woken when the last pending request settles after a {@link retire}. */
+  private drained: (() => void) | null = null;
 
   constructor(
     private readonly stream: PlaintextStream,
@@ -336,19 +342,50 @@ export class Http1Connection {
 
   /** Whether another request may be sent on this connection. */
   get usable(): boolean {
-    return !this.spent && !this.stream.ended;
+    return !this.spent && !this.retiring && !this.stream.ended;
+  }
+
+  /** Whether no request is in flight or queued: closing the stream now cuts nobody's answer. */
+  get idle(): boolean {
+    return this.pending === 0;
+  }
+
+  /**
+   * Takes the connection out of service WITHOUT cutting what it carries: the requests already
+   * handed to it finish, and the promise resolves once the last of them settled (at once when none
+   * is pending) - the moment its stream can be closed without cutting anybody's answer. Used when
+   * the connection's liveness can no longer be followed (the app left the screen: the process may be
+   * frozen and the path cut under it, and a request written on a silently dead connection waits for
+   * the kernel's retransmission timeout, ~100 s on a phone, before failing `ended`).
+   */
+  retire(): Promise<void> {
+    this.retiring = true;
+    if (this.pending === 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      this.drained = resolve;
+    });
   }
 
   /** Sends `request` once its turn comes and resolves with the whole response. */
   request(request: HttpRequest): Promise<HttpResponse> {
+    this.pending++;
     const run = this.queue.then(() => this.exchange(request));
     // The next request waits for this one to settle, whatever its outcome.
     this.queue = run.catch(() => undefined);
+    const settle = () => {
+      this.pending--;
+      if (this.pending === 0 && this.drained) {
+        const wake = this.drained;
+        this.drained = null;
+        wake();
+      }
+    };
+    void run.then(settle, settle);
     return run;
   }
 
   private async exchange(request: HttpRequest): Promise<HttpResponse> {
-    if (!this.usable) {
+    if (this.spent || this.stream.ended) {
       // Queued behind an answer that closed the connection: nothing of it left this device.
       Log.d('MAIL-HTTP', `${request.method} ${request.path} not sent: the connection is spent`);
       throw new HttpProtocolError('not_sent', 'the connection was spent before its turn');

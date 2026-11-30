@@ -156,10 +156,24 @@ export type StreamEnd =
  */
 export async function connectTls(
   open: TransportOpener,
-  newEngine: TlsEngineFactory
+  newEngine: TlsEngineFactory,
+  signal?: AbortSignal
 ): Promise<TlsConnection> {
   const connection = new TlsConnection(newEngine());
-  await connection.start(open);
+  // An abort while it opens or handshakes CLOSES it: the transport is given back (a native socket
+  // counts against its cap) and the handshake rejects `closed` - nothing waits on an answer that
+  // may never come once its caller gave up.
+  const abandon = () => {
+    Log.d('MAIL-TLS', 'the open was abandoned by its caller - closing');
+    connection.close();
+  };
+  if (signal?.aborted) abandon();
+  else signal?.addEventListener('abort', abandon, { once: true });
+  try {
+    await connection.start(open);
+  } finally {
+    signal?.removeEventListener('abort', abandon);
+  }
   return connection;
 }
 

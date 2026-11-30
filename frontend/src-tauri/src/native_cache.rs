@@ -348,9 +348,8 @@ pub(crate) fn seal_legacy_seed_mirror(
 /// step that failed is logged and retried by the next process.
 #[cfg(mobile)]
 pub(crate) fn migrate_legacy_files(data_dir: &std::path::Path, key: &CacheKey) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static DONE: AtomicBool = AtomicBool::new(false);
-    if DONE.load(Ordering::Acquire) {
+    use std::sync::atomic::Ordering;
+    if LEGACY_PASS_DONE.load(Ordering::Acquire) {
         return;
     }
     log::debug!("[NATIVE_CACHE] legacy plaintext pass");
@@ -395,8 +394,19 @@ pub(crate) fn migrate_legacy_files(data_dir: &std::path::Path, key: &CacheKey) {
     #[cfg(target_os = "ios")]
     remove_legacy_channel_keys(data_dir);
     if !failed {
-        DONE.store(true, Ordering::Release);
+        LEGACY_PASS_DONE.store(true, Ordering::Release);
     }
+}
+
+/// Set once [`migrate_legacy_files`] passed in this process.
+#[cfg(mobile)]
+static LEGACY_PASS_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process still owes [`migrate_legacy_files`] its pass - the one reason a take with
+/// nothing to take still needs the cache key (`take_fcm_cache`).
+#[cfg(mobile)]
+pub(crate) fn legacy_pass_owed() -> bool {
+    !LEGACY_PASS_DONE.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Runs `body` with `[NSURL fileURLWithPath:path]` and the `NSURLIsExcludedFromBackupKey` constant,

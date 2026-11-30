@@ -3,6 +3,7 @@ import { serverMailMode } from '$lib/stores/appVersionCheck.svelte';
 import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { gatewayUrl } from '$lib/utils/apiUrl';
+import { onAppScreenChange } from '$lib/utils/appForeground';
 import { Log } from '$lib/utils/Log';
 import { mailStreamOpener, platformTransport } from './connect';
 import { MailApi } from './mailApi';
@@ -38,6 +39,9 @@ export class MailClient {
 
   /** Whether {@link readEligibility} has answered once: before that the tab is not drawn at all. */
   eligibilityRead = $state(false);
+
+  /** Stops {@link retireConnectionOffScreen}'s subscription; called by {@link end}. */
+  private stopFollowingScreen: (() => void) | null = null;
 
   constructor(
     soap: MailSoap,
@@ -84,11 +88,27 @@ export class MailClient {
   }
 
   /**
+   * Retires the screens' connection EVERY TIME THE APP LEAVES THE SCREEN (`ZimbraSoapClient.retire`):
+   * off screen the process may be frozen and the network path cut without a word, so the connection
+   * the next call would reuse on return is not proven alive - and a request written on a silently
+   * dead one fails only after the kernel's retransmission timeout, ~2 min on the bench Mi 9T
+   * (1.8.4-alpha.7, 2026-11-30). The calls in flight finish; the next call opens a fresh connection.
+   */
+  retireConnectionOffScreen(retire: (reason: string) => void): void {
+    this.stopFollowingScreen?.();
+    this.stopFollowingScreen = onAppScreenChange((onScreen) => {
+      if (!onScreen) retire('the app left the screen');
+    });
+  }
+
+  /**
    * Signs the mailbox out and stops the store following it. `keepRemembered` keeps the sealed
    * password (the server's switch turned off only - `MailSession.signOut`).
    */
   async end(reason: string, options: { keepRemembered?: boolean } = {}): Promise<void> {
     Log.d('MAIL', `mail client ended (${reason})`);
+    this.stopFollowingScreen?.();
+    this.stopFollowingScreen = null;
     // Signed out FIRST: the store still follows the session, so the sign-out empties it (its
     // `signed_out` reset) before it stops listening.
     await this.session.signOut(options);
@@ -99,10 +119,12 @@ export class MailClient {
 /** The production client of `userId`: the platform's transport (D4), TLS in the client (D3). */
 function buildClient(userId: string): MailClient {
   const soap = new ZimbraSoapClient(mailStreamOpener(platformTransport(gatewayUrl())));
-  return new MailClient(
+  const client = new MailClient(
     soap,
     canariMailContext(userId, () => globalSession.deviceKeyB64 || null)
   );
+  client.retireConnectionOffScreen((reason) => soap.retire(reason));
+  return client;
 }
 
 let current = $state<MailClient | null>(null);

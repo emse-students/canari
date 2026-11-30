@@ -235,4 +235,92 @@ describe('ZimbraSoapClient', () => {
     soap.close();
     expect(streams[0].ended).toBe(true);
   });
+
+  describe('a connection whose liveness was not followed is never handed a new call', () => {
+    // 1.8.4-alpha.7, bench Mi 9T: the app came back after 80 min off screen, the next call went out
+    // on the idle connection it left, the path was dead and the call failed `ended` ~2 min later,
+    // shown as "the mail server does not answer".
+    it('an idle connection retired when the app left the screen is closed, and the next call opens a new one', async () => {
+      const { soap, streams } = client((s) => s.push(answer(200, '{"Body":{"R":{}}}')));
+      await soap.call({ A: {} });
+      soap.retire('the app left the screen');
+      expect(streams[0].ended).toBe(true);
+      await soap.call({ B: {} });
+      expect(streams).toHaveLength(2);
+      expect(streams[1].written).toHaveLength(1);
+    });
+
+    it('a call in flight when the app left the screen finishes on its connection, which closes after it', async () => {
+      const { soap, streams } = client(() => undefined);
+      const inFlight = soap.call({ A: {} });
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(streams[0].written).toHaveLength(1);
+      soap.retire('the app left the screen');
+      expect(streams[0].ended).toBe(false);
+      streams[0].push(answer(200, '{"Body":{"R":{}}}'));
+      await expect(inFlight).resolves.toEqual({ R: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(streams[0].ended).toBe(true);
+      // The next call is not queued behind it: a new connection.
+      const next = soap.call({ B: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      streams[1].push(answer(200, '{"Body":{"R":{}}}'));
+      await next;
+      expect(streams).toHaveLength(2);
+      expect(streams[0].written).toHaveLength(1);
+    });
+
+    it('a connection whose open was in flight when the app left serves its call, then is retired', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const streams: FakeStream[] = [];
+      const soap = new ZimbraSoapClient(async () => {
+        await gate;
+        const stream = new FakeStream();
+        stream.onWrite = () => stream.push(answer(200, '{"Body":{"R":{}}}'));
+        streams.push(stream);
+        return stream;
+      });
+      const first = soap.call({ A: {} });
+      soap.retire('the app left the screen');
+      release();
+      await first;
+      await soap.call({ B: {} });
+      expect(streams).toHaveLength(2);
+      expect(streams[0].ended).toBe(true);
+    });
+
+    it('close fails a call whose answer never came, so a retry opens a fresh connection instead of queueing behind it', async () => {
+      // The same reading: a retry's connection opened, its answer never came, and every later
+      // "Réessayer" joined it - only a cold start recovered.
+      const { soap, streams } = client(() => undefined);
+      const stuck = soap.call({ A: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      soap.close();
+      await expect(stuck).rejects.toMatchObject({ kind: 'ended' });
+      const retry = soap.call({ A: {} });
+      await new Promise((r) => setTimeout(r, 0));
+      streams[1].push(answer(200, '{"Body":{"R":{}}}'));
+      await expect(retry).resolves.toEqual({ R: {} });
+    });
+
+    it('close aborts an open that never completes (a handshake that hangs), and the retry opens a fresh one', async () => {
+      const signals: (AbortSignal | undefined)[] = [];
+      const soap = new ZimbraSoapClient((signal) => {
+        signals.push(signal);
+        if (signals.length === 1) return new Promise(() => undefined);
+        const stream = new FakeStream();
+        stream.onWrite = () => stream.push(answer(200, '{"Body":{"R":{}}}'));
+        return Promise.resolve(stream);
+      });
+      void soap.call({ A: {} });
+      soap.close();
+      // The hung open is told to give its socket back; the retry does not join it.
+      expect(signals[0]?.aborted).toBe(true);
+      await expect(soap.call({ A: {} })).resolves.toEqual({ R: {} });
+      expect(signals).toHaveLength(2);
+      expect(signals[1]?.aborted).toBe(false);
+    });
+  });
 });
