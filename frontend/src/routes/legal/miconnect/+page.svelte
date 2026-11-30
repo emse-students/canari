@@ -205,8 +205,8 @@
       formulation précisée, un service ajouté qui ne reçoit les données que des personnes qui s'y
       connectent elles-mêmes) change seulement la date en haut de cette page, sans rien te
       redemander. L'ajout du Jeu BDE compte comme une modification importante : il reçoit ton
-      adresse e-mail réelle, que les autres services ne reçoivent pas. Version en vigueur pour
-      l'acceptation :
+      adresse e-mail réelle quelle que soit son origine, y compris celle des Alumni, ce qu'aucun
+      autre service ne reçoit. Version en vigueur pour l'acceptation :
       {acceptedVersionLabel}.
     </p>
   </section>
