@@ -22,7 +22,7 @@ import {
   registerDecorator,
   ValidationOptions,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   FILE_RETENTION_MAX_DAYS,
   FILE_RETENTION_MIN_DAYS,
@@ -478,6 +478,8 @@ export class UpdateFormDto extends CreateFormDto {}
  * a duplicate whose answer was lost, sent again, answers the copy it already made.
  */
 export class DuplicateFormDto {
+  /** Trimmed: a title of spaces is no title. */
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)

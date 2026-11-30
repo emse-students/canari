@@ -13,6 +13,7 @@ import {
   Logger,
   NotFoundException,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Raw, Repository, type EntityManager } from 'typeorm';
@@ -157,7 +158,13 @@ import {
 } from '../openings/opening-reminders';
 import { FormRespondent } from './entities/form-respondent.entity';
 import { CreateFormDto, DuplicateFormDto, SubmitFormDto } from './dto/form.dto';
-import { FORM_DUPLICATE_IMAGE_COPY_FAILED, duplicateInput, inputFromForm } from './form-duplicate';
+import {
+  FORM_DUPLICATE_IMAGE_COPY_FAILED,
+  FORM_DUPLICATE_IMAGE_UNAVAILABLE,
+  duplicateInput,
+  inputFromForm,
+  trimmedOrNull,
+} from './form-duplicate';
 import axios from 'axios';
 import * as ExcelJS from 'exceljs';
 import { safeWorksheetName } from '../utils/worksheet-name';
@@ -322,6 +329,7 @@ import { PAYMENTS_DISABLED_MESSAGE } from '../associations/payment-delegation.ut
 import { FormOrganiserAlertService } from './organiser-alert.service';
 import {
   FormItemImagesService,
+  QuestionImageUnavailableError,
   questionImageId,
   questionImageIds,
   questionImageUrl,
@@ -1798,9 +1806,11 @@ export class FormsService {
     const input = duplicateInput(source, {
       title: dto.title,
       ownerId: userId,
-      // A revision may have moved a draft to another association: the copy follows what the manager sees.
-      associationId:
-        (source.associationId as string | null | undefined) ?? form.associationId ?? null,
+      // A revision may have moved a draft to another association (or to none): the copy follows what
+      // the manager sees. An empty or blank id is none, as the create reads it.
+      associationId: trimmedOrNull(
+        'associationId' in source ? source.associationId : form.associationId
+      ),
       clientCreateId: dto.clientCreateId,
     });
     // A repeat of a duplicate already made answers it, before any image is copied again.
@@ -1808,10 +1818,28 @@ export class FormsService {
       const existing = await this.formCreatedWith(input, dto.clientCreateId);
       if (existing) return { id: existing.id };
     }
-    const copied = await this.copyQuestionImages(input.items, userId, authorization, label);
+    const copied = await this.copyQuestionImages(
+      input.items,
+      source.items as { id?: string }[],
+      userId,
+      authorization,
+      label
+    );
     try {
       const created = await this.create({ ...input, items: copied.items }, isGlobalAdmin);
       this.logger.log(`[FORMS] duplicate ${label} made draft ${created.id.slice(0, 8)}`);
+      // Two requests sharing a key both copied: the loser's create answers the WINNER's form, which
+      // cites the winner's copies, so the loser's are cited by nobody. Release what the answered form
+      // does not cite (a release re-reads the citations under the image's lock, so it never takes
+      // a copy a form cites).
+      const cited = new Set(questionImageIds(created.items));
+      const stray = copied.ids.filter((id) => !cited.has(id));
+      if (stray.length > 0) {
+        this.logger.warn(
+          `[FORMS] duplicate ${label}: ${stray.length} image copy(ies) not cited by draft ${created.id.slice(0, 8)} (a concurrent request with the same key won) - released`
+        );
+        await this.formItemImages.releaseUncited(stray, 'duplicate lost a race to its own key');
+      }
       return { id: created.id };
     } catch (err) {
       this.logger.warn(
@@ -1830,6 +1858,7 @@ export class FormsService {
    */
   private async copyQuestionImages<T>(
     items: T[],
+    originals: { id?: string }[],
     userId: string,
     authorization: string | undefined,
     label: string
@@ -1861,6 +1890,18 @@ export class FormsService {
         `[FORMS] duplicate ${label}: image copy ${copies.size + 1}/${sources.length} failed, ${copies.size} already made are released: ${err instanceof Error ? err.message : String(err)}`
       );
       await this.formItemImages.releaseUncited([...copies.values()], 'duplicate image copy failed');
+      if (err instanceof QuestionImageUnavailableError) {
+        const at = items.findIndex(
+          (i) => questionImageId((i as { imageUrl?: unknown } | null)?.imageUrl) === err.mediaId
+        );
+        // The ORIGINAL's id (the copy's is new): the page finds the question in the form it listed.
+        const question = originals[at] as { id?: string; label?: string } | undefined;
+        throw new UnprocessableEntityException({
+          code: FORM_DUPLICATE_IMAGE_UNAVAILABLE,
+          message: `The image of question "${question?.label ?? '?'}" is gone, is not an image or is too large to copy; nothing was duplicated.`,
+          itemId: question?.id,
+        });
+      }
       throw new ServiceUnavailableException({
         code: FORM_DUPLICATE_IMAGE_COPY_FAILED,
         message: 'A question image could not be copied; nothing was duplicated. Try again.',

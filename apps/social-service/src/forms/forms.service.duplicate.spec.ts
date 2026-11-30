@@ -1,8 +1,15 @@
 /// <reference types="jest" />
-import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { FormsService } from './forms.service';
-import { questionImageUrl } from './form-item-images.service';
-import { FORM_DUPLICATE_IMAGE_COPY_FAILED } from './form-duplicate';
+import { QuestionImageUnavailableError, questionImageUrl } from './form-item-images.service';
+import {
+  FORM_DUPLICATE_IMAGE_COPY_FAILED,
+  FORM_DUPLICATE_IMAGE_UNAVAILABLE,
+} from './form-duplicate';
 
 /** "Dupliquer": the copy is a DRAFT create of the same questions under new ids, with nothing else. */
 describe('FormsService - duplicate a form', () => {
@@ -158,6 +165,88 @@ describe('FormsService - duplicate a form', () => {
     await expect(run).rejects.toBeInstanceOf(ServiceUnavailableException);
     await expect(run).rejects.toMatchObject({
       response: { code: FORM_DUPLICATE_IMAGE_COPY_FAILED },
+    });
+    expect(formRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('releases the copies when the create is refused after they were made', async () => {
+    const { service, images } = makeService();
+    jest.spyOn(service, 'create').mockRejectedValueOnce(new ForbiddenException('no'));
+    await expect(
+      service.duplicate('f-source', dto, 'alice', false, 'Bearer t')
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(images.releaseUncited).toHaveBeenCalledWith([COPY], 'duplicate refused');
+  });
+
+  it('releases the copies a concurrent request with the same key left uncited', async () => {
+    const { service, images } = makeService();
+    // The create answers the WINNER's form, which cites the winner's own copy.
+    const winner = { id: 'f-winner', items: [{ imageUrl: questionImageUrl(IMG) }] };
+    jest.spyOn(service, 'create').mockResolvedValueOnce(winner as any);
+    const out = await service.duplicate('f-source', dto, 'alice', false, 'Bearer t');
+    expect(out).toEqual({ id: 'f-winner' });
+    expect(images.releaseUncited).toHaveBeenCalledWith(
+      [COPY],
+      'duplicate lost a race to its own key'
+    );
+  });
+
+  it('releases nothing when the stored form cites its copies', async () => {
+    const { service, images } = makeService();
+    jest.spyOn(service, 'create').mockResolvedValueOnce({
+      id: 'f-copy',
+      items: [{ imageUrl: questionImageUrl(COPY) }],
+    } as any);
+    await service.duplicate('f-source', dto, 'alice', false, 'Bearer t');
+    expect(images.releaseUncited).not.toHaveBeenCalled();
+  });
+
+  it('copies the unpublished revision, not the stored form, when the editor holds one', async () => {
+    const { service, formRepo } = makeService();
+    formRepo.manager.query.mockResolvedValueOnce([
+      {
+        revision: 3,
+        savedAt: new Date(),
+        saveId: null,
+        recentSaveIds: [],
+        document: {
+          title: 'Revision title',
+          basePrice: 700,
+          currency: 'eur',
+          items: [{ id: 'r1', label: 'From the revision', type: 'short_text', required: false }],
+        },
+      },
+    ]);
+    await service.duplicate('f-source', dto, 'alice', false, 'Bearer t');
+    const row = formRepo.create.mock.calls[0][0];
+    expect(row.items.map((i: any) => i.label)).toEqual(['From the revision']);
+    expect(row.basePrice).toBe(700);
+    // The title is the caller's, never the revision's.
+    expect(row.title).toBe('Gala 2025 (copie)');
+  });
+
+  it('lets a global admin duplicate a form they do not own, owning the copy', async () => {
+    const { service, formRepo } = makeService();
+    await service.duplicate('f-source', dto, 'root', true, 'Bearer t');
+    expect(formRepo.create.mock.calls[0][0]).toMatchObject({ ownerId: 'root', status: 'draft' });
+  });
+
+  it('reads a blank association id as none', async () => {
+    const { service, formRepo } = makeService({ associationId: '  ' });
+    await service.duplicate('f-source', dto, 'root', true, 'Bearer t');
+    expect(formRepo.create.mock.calls[0][0].associationId).toBeNull();
+  });
+
+  it('names the question whose image is gone, with its own code, and creates nothing', async () => {
+    const { service, formRepo, images } = makeService();
+    images.fetchPublic.mockRejectedValueOnce(new QuestionImageUnavailableError(IMG, 'gone'));
+    const run = service.duplicate('f-source', dto, 'alice', false, 'Bearer t');
+    await expect(run).rejects.toBeInstanceOf(UnprocessableEntityException);
+    await expect(run).rejects.toMatchObject({
+      response: { code: FORM_DUPLICATE_IMAGE_UNAVAILABLE, itemId: 'q1' },
+    });
+    await expect(run).rejects.toMatchObject({
+      response: { message: expect.stringContaining('"Menu"') },
     });
     expect(formRepo.create).not.toHaveBeenCalled();
   });

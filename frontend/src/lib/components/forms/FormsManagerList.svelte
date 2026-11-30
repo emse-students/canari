@@ -201,7 +201,7 @@
       await goto(resolve(internalPath(`/forms/${copy.id}/edit`)));
     } catch (e) {
       console.error(`[FORMS] duplicating form ${form.id.slice(0, 8)} failed:`, e);
-      showToast(duplicateRefusalMessage(e));
+      showToast(duplicateRefusalMessage(e, form.items ?? []));
     } finally {
       duplicatingId = null;
     }

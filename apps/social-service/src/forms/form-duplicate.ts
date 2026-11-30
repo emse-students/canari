@@ -14,13 +14,22 @@ import type { CreateFormDto } from './dto/form.dto';
 /** The 503 refusing a duplicate whose question images could not all be copied; nothing is created. */
 export const FORM_DUPLICATE_IMAGE_COPY_FAILED = 'FORM_DUPLICATE_IMAGE_COPY_FAILED';
 
+/**
+ * The 422 refusing a duplicate because one question's image is gone, is not an image or is too large
+ * to copy: a fact about that image, so retrying never helps. It carries `itemId` (the question,
+ * under its id in the ORIGINAL), and the page names the question and says to remove the image from the
+ * original and duplicate again. Nothing is created and no image of the other questions is kept.
+ */
+export const FORM_DUPLICATE_IMAGE_UNAVAILABLE = 'FORM_DUPLICATE_IMAGE_UNAVAILABLE';
+
 /** An object, as opposed to null and an array. */
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
- * The new id of every question, option and matrix row of `items`. Ids are random (a UUID or a
- * 12-character token), so a value equal to one of them is a reference to it and nothing else.
+ * The new id of every question and every option of `items`. (A matrix's rows are labels, not ids.)
+ * An id is whatever the client minted - a UUID today, a short token in an older form - so it is NOT
+ * recognised by its shape: `remapIds` rewrites it only in the fields that carry ids.
  */
 export function freshIdMap(items: unknown): Map<string, string> {
   const map = new Map<string, string>();
@@ -30,26 +39,34 @@ export function freshIdMap(items: unknown): Map<string, string> {
   for (const item of Array.isArray(items) ? items : []) {
     if (!isRecord(item)) continue;
     take(item.id);
-    for (const list of [item.options, item.rows]) {
-      if (!Array.isArray(list)) continue;
-      for (const entry of list) if (isRecord(entry)) take(entry.id);
+    if (Array.isArray(item.options)) {
+      for (const option of item.options) if (isRecord(option)) take(option.id);
     }
   }
   return map;
 }
 
 /**
- * `value` with every string that equals an old id replaced by its new one, at any depth: the
- * question's own id, `dependsOn` and `dependsValue`, `showIf` and `submitCondition` answer
- * conditions, a pricing dimension naming a question and its options. A priced grid's own row and
- * column ids are not in the map and stay as they are: they are scoped to their question, and a
- * price key is built from them.
+ * The fields that hold the id of a question or of an option, wherever they sit: a question's and an
+ * option's own `id`, `dependsOn` and `dependsValue`, an answer condition's `questionId` and
+ * `optionIds` (`showIf`, `submitCondition`), a pricing dimension's `questionId` and its buckets'
+ * `values`. A string anywhere else - a label, a description - is text and is never rewritten, whatever
+ * it says.
  */
-export function remapIds<T>(value: T, map: ReadonlyMap<string, string>): T {
-  if (typeof value === 'string') return (map.get(value) ?? value) as T;
-  if (Array.isArray(value)) return value.map((v) => remapIds(v, map)) as T;
+const ID_FIELDS = new Set(['id', 'dependsOn', 'dependsValue', 'questionId', 'optionIds', 'values']);
+
+/**
+ * `value` with the old id in every id field (above) replaced by its new one, at any depth. A priced
+ * grid's own row and column ids are not in the map and stay as they are: they are scoped to their
+ * question, and a price key is built from them.
+ */
+export function remapIds<T>(value: T, map: ReadonlyMap<string, string>, inIdField = false): T {
+  if (typeof value === 'string') return (inIdField ? (map.get(value) ?? value) : value) as T;
+  if (Array.isArray(value)) return value.map((v) => remapIds(v, map, inIdField)) as T;
   if (isRecord(value)) {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, remapIds(v, map)])) as T;
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, remapIds(v, map, ID_FIELDS.has(k))])
+    ) as T;
   }
   return value;
 }
@@ -115,4 +132,9 @@ export function duplicateInput(
     gridRequiredSwitch: true,
     clientCreateId: params.clientCreateId,
   } as unknown as CreateFormDto;
+}
+
+/** `value` trimmed, or null when it is not a string or is blank: an association id, as the create reads it. */
+export function trimmedOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }

@@ -3142,6 +3142,8 @@
   "form_duplicate_error": "Impossible de dupliquer ce formulaire.",
   "form_duplicate_error_forbidden": "Vous n'avez pas le droit de dupliquer ce formulaire.",
   "form_duplicate_error_image": "Une image du formulaire n'a pas pu être copiée. Rien n'a été créé, réessayez.",
+  "form_duplicate_error_image_unavailable": "Une question (\"{question}\") a une image introuvable ou trop lourde : elle ne peut pas être copiée. Rien n'a été créé. Retirez cette image du formulaire d'origine, puis dupliquez à nouveau.",
+  "form_duplicate_error_image_unavailable_unnamed": "Une image du formulaire est introuvable ou trop lourde : elle ne peut pas être copiée. Rien n'a été créé. Retirez-la du formulaire d'origine, puis dupliquez à nouveau.",
   "form_title_label": "Titre du formulaire",
   "form_title_placeholder": "ex : Inscription événement",
   "form_description_label": "Description",
