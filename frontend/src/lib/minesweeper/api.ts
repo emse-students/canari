@@ -156,21 +156,32 @@ export async function startMinesweeperChallenge(): Promise<MinesweeperChallengeR
 export async function submitMinesweeperChallenge(
   challengeId: string,
   moves: TimedMove[],
-  claimedDurationMs: number,
-  challengeRoundTripMs?: number
+  claimedDurationMs: number
 ): Promise<MinesweeperSubmitResponse> {
   const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/submit`, {
     method: 'POST',
     body: JSON.stringify({
       moves,
       claimedDurationMs,
-      ...(challengeRoundTripMs !== undefined ? { challengeRoundTripMs } : {}),
     }),
   });
   if (!res.ok) {
     throw await refusalFromResponse(res, 'Submit failed');
   }
   return res.json();
+}
+
+/**
+ * Tells the server the player made the first dig of a challenge (idempotent; a submit implies it).
+ * It keeps a played game out of the cleanup of unplayed spares and counts it in the stats.
+ */
+export async function reportMinesweeperChallengeStarted(challengeId: string): Promise<void> {
+  const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/started`, {
+    method: 'POST',
+  });
+  if (!res.ok) {
+    throw await refusalFromResponse(res, 'Failed to report the first dig');
+  }
 }
 
 /** One promo that has a ranking, with how many ranked players it holds. */

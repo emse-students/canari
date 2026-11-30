@@ -5,17 +5,19 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
+import { isUniqueViolation } from '../common/pg-errors';
 import { inReviewCohortSql, isInReviewCohort, sameSideOfReviewCohort } from '../review-cohort';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
-import { timingsFault, type TimedMove } from './minesweeper.timings';
+import { implausiblePace, timingsFault, type TimedMove } from './minesweeper.timings';
 import {
   CHALLENGE as BOARD_CONFIG,
   LATEST_GENERATOR_VERSION,
@@ -33,43 +35,21 @@ const MIN_DURATION_MS = 8_000;
 const CHALLENGE_TTL_MS = 2 * 60 * 60 * 1000;
 /** Claimed time may exceed server elapsed by at most this (clock / ms jitter). */
 const CLIENT_CLOCK_SKEW_MS = 1_500;
+/** Challenges without a score a user may be issued in an hour before it is logged as board shopping. */
+const MAX_ISSUED_PER_HOUR = 10;
+const ISSUE_WINDOW_MS = 60 * 60 * 1000;
 /**
- * Max amount by which we may credit the client timer below server wall-clock
- * (covers challenge RTT + mine generation + submit travel). Hard cap so a
- * forged short claim cannot collapse a long server window.
+ * `stats` counts an `open` challenge issued BEFORE this instant as played: until then every challenge
+ * was issued at the first dig (no spare), so an old `open` row WAS a started game. The deploy of the
+ * spare challenge, as a fixed date so the history of the stats never moves.
  */
-const MAX_NETWORK_CREDIT_MS = 4_000;
-/** Extra slack beyond measured challenge RTT for submit hop + generation. */
-const NETWORK_CREDIT_SLACK_MS = 1_000;
+const STATS_STARTED_CUTOFF = '2026-12-01T00:00:00Z';
 const LEADERBOARD_LIMIT = 25;
 /** How many of a player's latest wins `stats` returns. */
 const RECENT_WINS_LIMIT = 10;
 
-/**
- * Picks the scored duration: prefer the client timer when it sits in
- * `[server - credit, server + skew]`, otherwise fall back to server elapsed.
- *
- * The server cannot know true request emit time - only arrival - so limited
- * trust in `claimedDurationMs` is the practical way to strip network lag.
- */
-function resolveScoredDurationMs(
-  serverDurationMs: number,
-  claimedDurationMs: number,
-  challengeRoundTripMs: number | undefined
-): number {
-  const measuredCredit =
-    challengeRoundTripMs === undefined
-      ? MAX_NETWORK_CREDIT_MS
-      : challengeRoundTripMs + NETWORK_CREDIT_SLACK_MS;
-  const credit = Math.min(MAX_NETWORK_CREDIT_MS, Math.max(0, measuredCredit));
-  const floor = Math.max(MIN_DURATION_MS, serverDurationMs - credit);
-  const ceiling = serverDurationMs + CLIENT_CLOCK_SKEW_MS;
-
-  if (claimedDurationMs >= floor && claimedDurationMs <= ceiling) {
-    return Math.max(MIN_DURATION_MS, claimedDurationMs);
-  }
-  return serverDurationMs;
-}
+/** Statuses a submit may verify: `rejected` and `submitted` are final. */
+const SUBMITTABLE: ReadonlyArray<string> = ['open', 'played', 'expired'];
 
 /** Ranked Minesweeper: issue seeds, verify solves by replay, store best times. */
 /**
@@ -126,9 +106,57 @@ export class MinesweeperService {
   }
 
   /**
-   * Starts a ranked run: cancels prior open challenges for this user and returns
-   * a fresh seed. Duration is measured from `startedAt` on the server. A client that cannot make the
-   * latest generator is refused (`426`, `generator_update_required`).
+   * The client reports the first dig of a challenge: `open` / `expired` become `played` (idempotent;
+   * a submit implies it). A CONDITIONAL UPDATE, so it can never overwrite `submitted` or `rejected`
+   * whatever raced it.
+   */
+  async markStarted(userId: string, challengeId: string) {
+    const challenge = await this.challenges.findOne({ where: { id: challengeId } });
+    // Not found and not yours read the same: a challenge of another account is not confirmed to exist.
+    if (!challenge || challenge.userId !== userId) {
+      throw new NotFoundException('Challenge not found');
+    }
+    await this.challenges.query(
+      `UPDATE minesweeper_challenges SET status = 'played'
+       WHERE id = $1 AND "userId" = $2 AND status IN ('open', 'expired')`,
+      [challengeId, userId]
+    );
+    this.logger.debug(`minesweeper challenge started reported user=${userId} id=${challengeId}`);
+    return {
+      status:
+        challenge.status === 'open' || challenge.status === 'expired' ? 'played' : challenge.status,
+    };
+  }
+
+  /**
+   * BOARD SHOPPING IS VISIBLE, NOT BOUNDED (owner, 2026-11-30: a win is never lost, so no challenge is
+   * ever voided or refused for its age): WARN when this user has been issued more than
+   * `MAX_ISSUED_PER_HOUR` challenges in the last hour that were NEVER STARTED (`open` / `expired`, no
+   * score). An honest client starts every challenge it is issued except the one spare it holds, so a
+   * lost game (`played`) never counts: only boards fetched and not played, which is what shopping
+   * looks like. A build before this change never reports a start and can trip it until it updates.
+   * The hour is a window for a signal, not a timer anything depends on.
+   */
+  private async warnIssuedWithoutScore(userId: string, now: Date): Promise<void> {
+    const since = new Date(now.getTime() - ISSUE_WINDOW_MS);
+    const rows = (await this.challenges.query(
+      `SELECT COUNT(*)::int AS n FROM minesweeper_challenges c
+       WHERE c."userId" = $1 AND c."startedAt" > $2 AND c.status IN ('open', 'expired')
+         AND NOT EXISTS (SELECT 1 FROM minesweeper_scores s WHERE s."challengeId" = c.id)`,
+      [userId, since]
+    )) as Array<{ n: number | string }>;
+    const issued = Number(rows[0]?.n ?? 0);
+    if (issued > MAX_ISSUED_PER_HOUR) {
+      this.logger.warn(
+        `minesweeper many unstarted challenges issued user=${userId} last_hour=${issued}`
+      );
+    }
+  }
+
+  /**
+   * Issues a ranked challenge, never voiding an earlier one (a held spare of another device must stay
+   * playable). `startedAt` is the ISSUE time: a client may hold the challenge before playing it. A
+   * client that cannot make the latest generator is refused (`426`, `generator_update_required`).
    */
   async startChallenge(userId: string, maxGeneratorVersion?: number) {
     await this.assertNotBanned(userId);
@@ -148,12 +176,6 @@ export class MinesweeperService {
       );
     }
     const now = new Date();
-    await this.challenges
-      .createQueryBuilder()
-      .update(MinesweeperChallenge)
-      .set({ status: 'expired' })
-      .where('"userId" = :userId AND status = :status', { userId, status: 'open' })
-      .execute();
 
     const seed = randomBytes(16).toString('hex');
     const row = this.challenges.create({
@@ -168,6 +190,7 @@ export class MinesweeperService {
       status: 'open',
     });
     await this.challenges.save(row);
+    await this.warnIssuedWithoutScore(userId, now);
     this.logger.log(
       `minesweeper challenge started user=${userId} id=${row.id} generator=${generatorVersion}`
     );
@@ -188,31 +211,44 @@ export class MinesweeperService {
   }
 
   /**
-   * Verifies a claimed clear: regenerates the board from the challenge seed,
-   * replays moves, and records server-measured `durationMs` when valid.
+   * Verifies a claimed clear: regenerates the board from the challenge seed, replays the moves, checks
+   * the timings, and records the CLAIMED duration when valid.
+   *
+   * A WIN IS NEVER LOST TO A CLOCK (owner, 2026-11-30: ranked Minesweeper is playable offline). The
+   * server's elapsed time is no evidence of how long a game took - the challenge may be a spare
+   * issued in advance, and the win may arrive hours later - so the scored time is the claimed one, and
+   * the checks that still mean something remain: the replay, the timings, the minimum, and a claim
+   * never longer than the time since issue. A challenge is submittable while `open` or `expired`
+   * (a label a later start or the clock gives it: it refuses nothing); only `rejected` and
+   * `submitted` are final.
    */
   async submit(userId: string, challengeId: string, dto: SubmitMinesweeperDto) {
     await this.assertNotBanned(userId);
     const challenge = await this.challenges.findOne({ where: { id: challengeId } });
     if (!challenge) throw new NotFoundException('Challenge not found');
     if (challenge.userId !== userId) throw new ForbiddenException('Not your challenge');
-    if (challenge.status !== 'open') {
+    if (challenge.status === 'submitted') {
+      // A RETRY OF A SUBMIT WHOSE ANSWER WAS LOST: the first one landed, so the client's durable copy
+      // is still waiting for an answer. It gets the stored score back, in the same shape, and
+      // converges. Only the owner reaches this line (checked above). A `submitted` challenge with NO
+      // score (written by a build that marked it before storing the score) is verified like an open
+      // one: the win is not lost to a half-written state.
+      const replayed = await this.answerResubmit(userId, challenge, dto);
+      if (replayed) return replayed;
+      this.logger.warn(
+        `minesweeper submitted challenge holds no score, verifying again user=${userId} id=${challengeId}`
+      );
+    } else if (!SUBMITTABLE.includes(challenge.status)) {
       throw new BadRequestException(`Challenge is ${challenge.status}`);
     }
 
     const now = new Date();
-    if (now.getTime() > challenge.expiresAt.getTime()) {
-      challenge.status = 'expired';
-      await this.challenges.save(challenge);
-      throw new BadRequestException('Challenge expired');
-    }
-
     const serverDurationMs = now.getTime() - challenge.startedAt.getTime();
-    if (serverDurationMs < MIN_DURATION_MS) {
+    if (dto.claimedDurationMs < MIN_DURATION_MS) {
       challenge.status = 'rejected';
       await this.challenges.save(challenge);
       this.logger.warn(
-        `minesweeper reject too_fast user=${userId} id=${challengeId} ms=${serverDurationMs}`
+        `minesweeper reject too_fast user=${userId} id=${challengeId} claimed=${dto.claimedDurationMs}`
       );
       throw new BadRequestException('Solve too fast to be plausible');
     }
@@ -254,7 +290,8 @@ export class MinesweeperService {
       this.logger.error(
         `minesweeper refuse unknown_generator user=${userId} id=${challengeId} generator=${challenge.generatorVersion}`
       );
-      throw new BadRequestException('Challenge was issued with an unknown generator');
+      // 503, retryable: the client keeps its entry until a build that knows this generator answers.
+      throw new ServiceUnavailableException('Challenge was issued with an unknown generator');
     }
 
     const result = verifySolve(
@@ -285,11 +322,16 @@ export class MinesweeperService {
       throw new BadRequestException(`Solve verification failed: ${result.reason ?? 'invalid'}`);
     }
 
-    const durationMs = resolveScoredDurationMs(
-      serverDurationMs,
-      dto.claimedDurationMs,
-      dto.challengeRoundTripMs
-    );
+    const durationMs = dto.claimedDurationMs;
+    const gapMs = serverDurationMs - durationMs;
+    if (now.getTime() > challenge.expiresAt.getTime()) {
+      // Accepted, and visible: a win delivered after the challenge's window. Real age only - never
+      // the `expired` label, which a later start gives to every normal game's challenge.
+      this.logger.warn(
+        `minesweeper late submit accepted user=${userId} id=${challengeId} gap=${gapMs}ms`
+      );
+    }
+    await this.warnImplausiblePace(userId, challengeId, dto.moves, durationMs);
 
     // Snapshot standing before insert so we can report ranks gained.
     const previousBest = await this.getPersonalBest(userId);
@@ -298,8 +340,6 @@ export class MinesweeperService {
       : null;
 
     challenge.status = 'submitted';
-    await this.challenges.save(challenge);
-
     const score = this.scores.create({
       challengeId: challenge.id,
       userId,
@@ -307,10 +347,25 @@ export class MinesweeperService {
       moveCount: moves.length,
       verifiedAt: now,
     });
-    await this.scores.save(score);
+    // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
+    // the challenge submittable for the retry instead of `submitted` with no score.
+    try {
+      await this.challenges.manager.transaction(async (em) => {
+        await em.save(MinesweeperChallenge, challenge);
+        await em.save(MinesweeperScore, score);
+      });
+    } catch (err) {
+      // Two devices racing the same win: the unique index on `challengeId` let one in. The loser
+      // gets the stored score - an idempotent answer, never a 500.
+      if (isUniqueViolation(err)) {
+        const stored = await this.answerResubmit(userId, challenge, dto);
+        if (stored) return stored;
+      }
+      throw err;
+    }
     await this.keepReplay(score.id, dto.moves);
     this.logger.log(
-      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} rtt=${dto.challengeRoundTripMs ?? 'n/a'} moves=${moves.length}`
+      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length}`
     );
 
     const personalBestMs = previousBest
@@ -330,6 +385,59 @@ export class MinesweeperService {
       rank,
       previousRank,
       ranksGained,
+    };
+  }
+
+  /**
+   * WARN, never refuse, when a verified win's pace looks inhuman (`implausiblePace`): with the server
+   * clock no longer bounding a game, this line is how a moderator sees what that costs.
+   */
+  private async warnImplausiblePace(
+    userId: string,
+    challengeId: string,
+    moves: ReadonlyArray<TimedMove>,
+    durationMs: number
+  ): Promise<void> {
+    const record = await this.scores.findOne({ where: {}, order: { durationMs: 'ASC' } });
+    const reasons = implausiblePace(moves, durationMs, record?.durationMs ?? null);
+    if (reasons.length === 0) return;
+    this.logger.warn(
+      `minesweeper implausible pace user=${userId} id=${challengeId} duration=${durationMs} reasons=${reasons.join(',')}`
+    );
+  }
+
+  /**
+   * The answer to a second submit of a challenge already `submitted`: the score stored for it, in the
+   * shape of the first answer. `null` when no score is kept (an admin removed it): the caller then
+   * refuses as before. Nothing is recomputed from the new request - the log is not replayed again -
+   * and the standing is today's (`previousRank` null, `ranksGained` 0: a retry gains nothing).
+   */
+  private async answerResubmit(
+    userId: string,
+    challenge: MinesweeperChallenge,
+    dto: SubmitMinesweeperDto
+  ) {
+    const score = await this.scores.findOne({ where: { challengeId: challenge.id, userId } });
+    if (!score) return null;
+    // The log is never compared move by move, but a different claimed length is not a retry of the
+    // same game: it is said, and the stored score is still the answer.
+    const differs =
+      dto.claimedDurationMs === score.durationMs
+        ? ''
+        : ` DIFFERENT claimed=${dto.claimedDurationMs} stored=${score.durationMs}`;
+    this.logger.warn(
+      `minesweeper resubmit of a submitted challenge user=${userId} id=${challenge.id} - answered with the stored score${differs}`
+    );
+    const best = (await this.getPersonalBest(userId)) ?? score;
+    return {
+      accepted: true,
+      durationMs: score.durationMs,
+      moveCount: score.moveCount,
+      personalBestMs: best.durationMs,
+      isPersonalBest: best.id === score.id,
+      rank: await this.rankForDurationMs(best.durationMs),
+      previousRank: null,
+      ranksGained: 0,
     };
   }
 
@@ -498,14 +606,19 @@ export class MinesweeperService {
 
   /**
    * The caller's own ranked record. Only RANKED games are known to the server: a casual game never
-   * opens a challenge, so "played" is the player's challenges and "won" their stored scores; the
-   * difference is every ranked game that was lost, abandoned, rejected or left to expire.
+   * opens a challenge, so "played" is the challenges ACTUALLY STARTED (`played`, `submitted`,
+   * `rejected`, the legacy `expired`, and the `open` rows issued before `STATS_STARTED_CUTOFF`, which
+   * were started games: the history does not move) - never an unplayed spare - and "won" their stored scores; the difference is every ranked
+   * game that was lost, abandoned or rejected.
    */
   async stats(userId: string) {
     const [challengeRows, aggregateRows, recent, standing] = await Promise.all([
       this.challenges.query(
-        `SELECT COUNT(*)::int AS played FROM minesweeper_challenges WHERE "userId" = $1`,
-        [userId]
+        `SELECT COUNT(*)::int AS played FROM minesweeper_challenges
+         WHERE "userId" = $1
+           AND (status IN ('played', 'submitted', 'rejected', 'expired')
+                OR (status = 'open' AND "startedAt" < $2))`,
+        [userId, STATS_STARTED_CUTOFF]
       ) as Promise<Array<{ played: number | string }>>,
       this.scores.query(
         `

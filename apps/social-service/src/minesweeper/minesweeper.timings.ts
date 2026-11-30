@@ -29,3 +29,32 @@ export function timingsFault(
   if (moves[moves.length - 1].t !== claimedDurationMs) return 'timings_length';
   return null;
 }
+
+/** A median gap between moves under this is not a hand. */
+const MIN_PLAUSIBLE_MEDIAN_GAP_MS = 120;
+
+/**
+ * Why a VERIFIED win's pace looks inhuman, as names for a log line: `median_gap` (the median time
+ * between consecutive moves is under 120 ms) and `beats_record` (the game is under half the best
+ * time on the board). Empty when nothing stands out. A signal for moderators, never a refusal: the
+ * server clock no longer bounds a game (late and offline wins are accepted), and this is what
+ * makes the cost visible.
+ */
+export function implausiblePace(
+  moves: ReadonlyArray<TimedMove>,
+  durationMs: number,
+  recordMs: number | null
+): string[] {
+  const reasons: string[] = [];
+  if (moves.length >= 2) {
+    const gaps = moves
+      .slice(1)
+      .map((mv, i) => mv.t - moves[i].t)
+      .sort((x, y) => x - y);
+    const mid = gaps.length >> 1;
+    const median = gaps.length % 2 === 1 ? gaps[mid] : (gaps[mid - 1] + gaps[mid]) / 2;
+    if (median < MIN_PLAUSIBLE_MEDIAN_GAP_MS) reasons.push('median_gap');
+  }
+  if (recordMs !== null && durationMs < recordMs / 2) reasons.push('beats_record');
+  return reasons;
+}

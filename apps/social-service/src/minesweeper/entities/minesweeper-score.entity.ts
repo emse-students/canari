@@ -2,8 +2,9 @@ import { Column, Entity, Index, JoinColumn, OneToOne, PrimaryGeneratedColumn } f
 import { MinesweeperChallenge } from './minesweeper-challenge.entity';
 
 /**
- * Verified personal-best (or attempt) time. `durationMs` is always measured on
- * the server (`submittedAt - startedAt`) - never taken from the client claim.
+ * Verified personal-best (or attempt) time. `durationMs` is the CLAIMED game length of the verified
+ * log (since 2026-11-30): the server's elapsed time is no evidence for a spare or a late win, so the
+ * replay and the timings are what bind the claim.
  */
 @Entity('minesweeper_scores')
 export class MinesweeperScore {
@@ -22,7 +23,7 @@ export class MinesweeperScore {
   @Column({ type: 'varchar', length: 255 })
   userId!: string;
 
-  /** Server-measured clear time in milliseconds. */
+  /** Claimed clear time in milliseconds (the verified log's last move). */
   @Index()
   @Column({ type: 'int' })
   durationMs!: number;
