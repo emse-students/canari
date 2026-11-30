@@ -2008,7 +2008,7 @@
           return;
         }
 
-        // Step 1: check whether biometrics are CONFIGURED (user flag) — P1-A
+        // Step 1: check whether biometrics are CONFIGURED (user flag) - P1-A
         // NEVER query the keystore if the user disabled biometrics, even if a leftover key exists.
         let biometricAttempted = false;
         const isBiometricConfigured = await BiometricService.isConfigured();
@@ -2071,7 +2071,7 @@
 
         if (!globalSession.isLoggedIn) {
           // P2-A: no automatic fallback after a biometric failure. If biometrics were attempted
-          // and failed or were cancelled, the user must enter their PIN explicitly — no
+          // and failed or were cancelled, the user must enter their PIN explicitly - no
           // nativeStorageLogin.
           if (!biometricAttempted) {
             globalSession.isLoginInProgress = false;

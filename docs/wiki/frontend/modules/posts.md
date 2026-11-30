@@ -312,9 +312,9 @@ reached on a phone only by a long press (hard to hold without voting) and as tal
   refused with `markdown should not be empty` - read on the Mi 9T while proving CanaReels R2.
 - Optional image upload. **Encrypted like any other media** (`encryptAndUpload`, per-file CEK, the
   key travelling in the post row) and marked `retentionClass: 'archive'` so the media service's idle
-  sweep never takes it — see
+  sweep never takes it - see
   [media-service](../../services/media-service.md#the-archive-class-the-feed-is-not-a-conversation-2026-09-23).
-  This line claimed the opposite until 2026-09-23: *"CEK not used here — public media via
+  This line claimed the opposite until 2026-09-23: *"CEK not used here - public media via
   `POST /api/media/upload/public`"*, a route only `AssociationsService` has ever called. Read
   literally it said a post image was permanent, which is the one thing it was not.
 - Optional poll (question + options).
@@ -764,17 +764,17 @@ logs how many overlays a navigation closes, which was silent.
 
 ### Why the feed reads `postsOverride` OUTSIDE the `{#await}`
 
-`load` returns `posts: listPosts(...)` **unawaited** — a streamed promise, so the page renders while
+`load` returns `posts: listPosts(...)` **unawaited** - a streamed promise, so the page renders while
 it is still in flight. The consequence is a Svelte semantic worth knowing before writing any
 `{#await}` over route data: **a promise that has REJECTED stays rejected, so the `{#await}` sits in
 `{:catch}` for the life of the component.** Nothing re-enters `{:then}`; only a new promise does,
 which in practice means a remount.
 
 That is what made the feed's "Réessayer" dead. `refreshPosts()` writes `postsOverride`, and the
-template read it only as `postsOverride ?? initialPosts` **inside `{:then}`** — unreachable exactly
+template read it only as `postsOverride ?? initialPosts` **inside `{:then}`** - unreachable exactly
 when the retry mattered. Measured on device: the retry's own fetch returned `200` in 326 ms and the
 error screen stayed up with zero cards. Leaving the page and coming back worked, which is why the
-whole thing read as a network problem (it was not — `/api/version` and `/api/posts` both answered
+whole thing read as a network problem (it was not - `/api/version` and `/api/posts` both answered
 200 from the same WebView at the time).
 
 So the list rendering lives in a `feedList` snippet consulted **before** the await:
@@ -788,7 +788,7 @@ The generalisation, which applies to every retry in the app: **state a retry wri
 from outside the thing that failed.** A retry whose result is only consulted on the success path of
 the failed attempt cannot work by construction.
 
-**This class is not unit-testable here** — the defect is purely *where* the template reads its
+**This class is not unit-testable here** - the defect is purely *where* the template reads its
 state, and the repo has no component-rendering setup.
 `tools/cross-client-harness/check-feed-retry.mjs` covers it, injecting a one-shot `/api/posts`
 failure and asserting the retry both fetches and renders. Verified on device: the error screen and
@@ -1142,16 +1142,16 @@ on a desktop was never affected - the media query is the whole scope.
 ## Attachment layout (PostContent / PostMedia)
 
 A post attachment is decrypted client-side, so its container has to hold a shape before the bytes
-arrive. That reservation is per media type, not universal — `reservesAspectRatio` in
+arrive. That reservation is per media type, not universal - `reservesAspectRatio` in
 `utils/mediaLayout.ts` is the single decision, and `resolveMediaType` is the single
 explicit-type-then-mime fallback:
 
-- **image / video** — the container sets `aspect-ratio` (from `width`/`height`, else 4:3) so the
+- **image / video** - the container sets `aspect-ratio` (from `width`/`height`, else 4:3) so the
   feed does not jump when the media lands. `PostMedia` fills it with `absolute inset-0`
   placeholders.
-- **file / audio** — no reservation: the card sizes itself. A document has no `width`/`height`, so
+- **file / audio** - no reservation: the card sizes itself. A document has no `width`/`height`, so
   reserving would apply the 4:3 fallback and strand a ~70 px card in a ~430 px box. Its skeleton
-  and its error box must therefore be in the flow, not `absolute` — a parent with no reserved
+  and its error box must therefore be in the flow, not `absolute` - a parent with no reserved
   height renders an absolutely-positioned child as nothing, including the decrypt-failure state.
 
 **The reservation also carries a CEILING, and that is the half that keeps a feed scrollable.** The
@@ -1389,17 +1389,17 @@ whole document, canvases shown as they are) both go through it. Two constraints 
 - **No server-side thumbnail is possible.** Media is encrypted with a per-file CEK before upload;
   the backend only ever holds an opaque blob.
 - **No `<iframe>` either.** Desktop browsers and iOS WKWebView render a PDF natively, Android's
-  WebView does not — it would be blank on the main mobile platform. Rasterising is what lets one
+  WebView does not - it would be blank on the main mobile platform. Rasterising is what lets one
   component serve web, Android, iOS and desktop identically.
 
 pdf.js and its worker load through a dynamic `import()`, so they stay out of the main bundle. The
 preview is a bonus and never a gate: on any failure the file icon and the download button remain.
 A post renders the page full-width under the file row; a chat bubble uses the 44 px icon square.
 List surfaces that do not decrypt their files (`ConversationMediaPanel`, `AssociationDocumentManager`)
-are excluded on purpose — previewing there would mean downloading and decrypting every listed
+are excluded on purpose - previewing there would mean downloading and decrypting every listed
 document, and a password-protected vault document cannot be decrypted at all without its password.
 
-**The whole card opens the reader**, header row and preview alike — a preview nobody can click is
+**The whole card opens the reader**, header row and preview alike - a preview nobody can click is
 decoration. The download button is carved out of that area, which is why the clickable region wraps
 the row's *content* rather than the row (a `<button>` inside a `<button>` is not markup), and the
 preview repeats the header's action with `tabindex="-1"` rather than adding a second tab stop.
@@ -1511,7 +1511,7 @@ was enough to make pinching *do* something, and it shipped that way on 2026-08-0
 
 It was not enough to make it usable. Reported from the device the same day: the zoom grew but "ca
 augmente pas a l'endroit qu'on veut". The column scaled about `origin-top` and nothing touched the
-scroll, so the paragraph under the fingers slid away exactly as the zoom took hold — on a phone,
+scroll, so the paragraph under the fingers slid away exactly as the zoom took hold - on a phone,
 where the pinch IS how you aim, that makes the feature worse than the buttons.
 
 The correction has two halves that must share one focal point, or the preview visibly jumps as it
@@ -1519,7 +1519,7 @@ hands over to the real zoom:
 
 - **During the gesture**, `transform-origin` is the pinch midpoint in the column's own coordinates.
   Scaling about a point leaves that point fixed, so the preview tracks the fingers. Both rects are
-  measured at `touchstart`, while `pinchScale` is still 1 — reading them mid-gesture would fold the
+  measured at `touchstart`, while `pinchScale` is still 1 - reading them mid-gesture would fold the
   preview's own transform back into the origin.
 - **On settle**, the column is re-laid out at the new width, and only THEN can the scroll be
   corrected. `anchorScroll` in [`utils/pinchZoom.ts`](../../../../frontend/src/lib/utils/pinchZoom.ts)
@@ -1527,12 +1527,12 @@ hands over to the real zoom:
   before the flush the column is still the old width.
 
 **The correction anchors on the pinched PAGE, not on the zoom ratio, and that distinction is the
-whole reason this needed a second pass.** A ratio-based correction — content sits at
-`(scroll + focal) / from`, lands at `content * to`, so scroll becomes `content * to - focal` — is
+whole reason this needed a second pass.** A ratio-based correction - content sits at
+`(scroll + focal) / from`, lands at `content * to`, so scroll becomes `content * to - focal` - is
 what shipped first, and it is only exact if every pixel of the document scales together. It does
 not: the scroll container's `py-3` and the column's `gap-3` are fixed CSS lengths. Measured on
 device at x3, page 2 sits at `12 + 1677 + 12 = 1701` where the ratio believes `3 × 583 = 1749`, so
-the correction overshot by **48 px** — and by one more gutter-pair for every page deeper in, ~192 px
+the correction overshot by **48 px** - and by one more gutter-pair for every page deeper in, ~192 px
 by page 8. So the settle records WHICH page was pinched plus the fraction within it
 (`anchorFraction`, `nearestBoxIndex` for a pinch that lands in a gutter), re-measures that page's
 box after the relayout, and scrolls by the measured difference. That is exact whatever the
@@ -1561,15 +1561,15 @@ Two consequences worth keeping:
 
 `nearestStepIndex` breaks a tie towards the LOWER step, because overshooting into a more expensive
 re-render on an ambiguous gesture is the worse outcome. `anchorScroll` and `anchorFraction` return
-their input unchanged (respectively `null`) on an area-less or non-finite box rather than `NaN` — a
+their input unchanged (respectively `null`) on an area-less or non-finite box rather than `NaN` - a
 `NaN` assigned to `scrollLeft` is swallowed by the DOM, which would make the whole correction fail
 invisibly.
 
 ### The two viewers share one shell, and two zoom models (WP-VIEWER-1, 2026-08-11)
 
 Asked for on 2026-08-07: *"c'est presque la meme interface, ca meriterait d'etre joli, pratique et
-homogene"*. The image lightbox and the PDF reader did the same job — take over the screen, name what
-is shown, offer download and close — with two independent implementations of every part of it.
+homogene"*. The image lightbox and the PDF reader did the same job - take over the screen, name what
+is shown, offer download and close - with two independent implementations of every part of it.
 
 [`FullScreenViewer.svelte`](../../../../frontend/src/lib/components/shared/FullScreenViewer.svelte)
 now owns the portal, the backdrop, the card, the header (`headerLead` / `headerActions` snippets plus
@@ -1581,13 +1581,13 @@ what is theirs.
 **The drift the merge exposed is the argument for having done it.** Neither copy looked wrong on its
 own, and side by side they disagreed about things a reviewer cannot see from one file: one close
 button carried a raw `aria-label="Fermer"` next to `m.common_close_label()` on the other (plus a
-literal `"Suivant"` and `"Image {n}"` — three untranslated strings, now
+literal `"Suivant"` and `"Image {n}"` - three untranslated strings, now
 `media_lightbox_next_aria` / `media_lightbox_dot_aria`), and one card said `z-[300]` where the other
 said `z-300`. Two copies of a dialog do not stay identical; they stay *plausible*.
 
 **What the shell deliberately does NOT own is the content area**, and the reason is the same
 difference the pinch section above is about. A photo is one bitmap centred in a box that must never
-scroll — so `MediaLightbox` passes `lockTouch`, which puts `touch-action: none` over the whole card.
+scroll - so `MediaLightbox` passes `lockTouch`, which puts `touch-action: none` over the whole card.
 A PDF is a scrolling column of re-rasterised pages, and that same `touch-action: none` would kill the
 one-finger scroll that is *how a document is read*. Giving the shell a prop to decide which layout to
 be would only move the knowledge of both viewers into the one component that was supposed to know
@@ -1596,15 +1596,15 @@ about neither, so `children` is rendered as the card's flex child and each viewe
 The gesture is shared as arithmetic rather than as a component, for the same reason:
 `clampTranslation` and `zoomAboutPivot` join `anchorScroll` and friends in
 [`utils/pinchZoom.ts`](../../../../frontend/src/lib/utils/pinchZoom.ts), so the module now carries
-**both** models — the global translate for a single bitmap, the anchor for a paged column — with the
+**both** models - the global translate for a single bitmap, the anchor for a paged column - with the
 warning that they are not interchangeable. The lightbox's DOM reads shrank to one `panBounds()`
 helper; everything else is pure and tested (36 tests, 20 of them new). `zoomAboutPivot` *resets*
 rather than clamps the translation at the minimum scale, which is not a detail: a clamp would leave
 a photo wherever a gesture ended whenever the arithmetic happened to land inside the bounds, and
 "unzoom puts it back" is the one thing a user is entitled to assume.
 
-**Drag-to-pan now exists on the PDF, for a mouse only.** A finger already panned — the pages live in
-a real scroll container with `touch-pan-x touch-pan-y` — but a mouse had nothing, and at x3 a page is
+**Drag-to-pan now exists on the PDF, for a mouse only.** A finger already panned - the pages live in
+a real scroll container with `touch-pan-x touch-pan-y` - but a mouse had nothing, and at x3 a page is
 wider than the window, so following a line meant hunting for the horizontal scrollbar. It moves the
 container's own `scrollLeft`/`scrollTop` rather than a transform, so it composes with the zoom
 instead of competing with it. **It must not steal a text selection**, and `PdfTextLayer` makes that
@@ -1628,8 +1628,8 @@ uncancelled `dragstart`. Text selection and the native image drag are two differ
 only one of them was being refused.
 
 The refusal is `ondragstart` **on the transform wrapper**, not `draggable="false"` on the image. The
-content is `{@render children}` and five call sites pass their own markup — `PostMedia`,
-`PostContent`, `MessageMediaRenderer`, `ConversationMediaPanel`, `ChatComposer` — so an attribute
+content is `{@render children}` and five call sites pass their own markup - `PostMedia`,
+`PostContent`, `MessageMediaRenderer`, `ConversationMediaPanel`, `ChatComposer` - so an attribute
 each of them has to remember is one of them eventually not remembering it. The wrapper already owns
 the zoom, the pan and the dismiss drag; it owns their competitor too, for whatever is rendered
 inside it. `MediaLightbox.nativeDrag.svelte.test.ts` pins both halves and fails when the handler is
@@ -1696,7 +1696,7 @@ Measured 2026-09-27 on a local preview, in Chrome with real `TouchEvent`s at 393
 
 Reported from the app: "avec la visionneuse pdf on ne peut pas selectionner le texte, ni rechercher,
 tout a ete transforme en image". Both halves of that are accurate, and the first clause is a correct
-description of a decision that has to stay — a bitmap is the only renderer Android's WebView has (see
+description of a decision that has to stay - a bitmap is the only renderer Android's WebView has (see
 above). But **rasterising costs the text only if nothing puts it back**, and that is a gap rather
 than a price: pdf.js's own viewer draws the same bitmap and lays the real characters over it,
 transparent and positioned. That is what `PdfTextLayer.svelte` now does, fed by
@@ -1710,11 +1710,11 @@ decides its units:
   nothing is recomputed when a page re-renders. A pixel layer would have been tied to one particular
   rasterisation and silently misaligned at the next.
 - **Sizes are `em` against a `font-size` set to the page HEIGHT**, so the whole layer scales with the
-  page by CSS alone — no measurement, no `ResizeObserver`, nothing to go stale between a relayout and
+  page by CSS alone - no measurement, no `ResizeObserver`, nothing to go stale between a relayout and
   the next frame.
 - **The glyph height is `hypot(t[2], t[3])`, not `t[3]`**, and the run's advance `hypot(t[0], t[1])`:
   read off the matrix entries directly, a run rotated 90° collapses to zero height. Rotated text in a
-  PDF is not exotic — a page-margin watermark is usually exactly that.
+  PDF is not exotic - a page-margin watermark is usually exactly that.
 - **A run whose box cannot be computed is DROPPED, not placed at the origin.** A pile of spans in the
   top-left corner is selectable text that belongs nowhere, which is worse than text that is absent.
   Same reason `asMatrix` checks the length instead of casting: pdf.js types these transforms as plain
@@ -1729,7 +1729,7 @@ have to stay transparent to the pinch and scroll handlers above, or a text-heavy
 impossible to drag.
 
 `getPageText` is separate from `renderPage` rather than returned with it because the two have
-different lifetimes — a page is re-rasterised on every zoom step and its text never changes — and
+different lifetimes - a page is re-rasterised on every zoom step and its text never changes - and
 because it is the cheap half, no canvas and no PNG encode, which is what makes it affordable for
 every page merely on screen.
 
@@ -1742,7 +1742,7 @@ here passed on "width% 100 → 300" against a build the user immediately reporte
 wrong place. `tools/cross-client-harness/check-pdf-anchor.mjs` identifies a content point (page
 index + fraction) before the gesture and re-locates it after, and it was validated as a negative
 control against the unfixed build first: drift (395, 1370) px there, (-17, -49) with the ratio
-correction, and the anchor correction closes the rest — measured (-0.8, -0.5) on device.
+correction, and the anchor correction closes the rest - measured (-0.8, -0.5) on device.
 
 ## Autolinking bare domains, and why the TLD shape cannot decide it (WP-LINK-1)
 
@@ -1954,12 +1954,12 @@ an association has no person to mention. A reply to a top-level comment pre-fill
 
 A comment can carry one image or GIF (encrypted + uploaded via `MediaService.encryptAndUpload`,
 stored as a `PostImageRef`). Three entry points, all funnelled through one `stageMediaFile` helper:
-paste, the in-app GIF picker (`GifPickerModal`/KLIPY — fetches the chosen `.gif` bytes), and the
+paste, the in-app GIF picker (`GifPickerModal`/KLIPY - fetches the chosen `.gif` bytes), and the
 Android keyboard's GIF button (the `canari-keyboard-media` event; only the focused comment box
-handles it). GIFs are uploaded as-is — never canvas-compressed, which would flatten the animation.
+handles it). GIFs are uploaded as-is - never canvas-compressed, which would flatten the animation.
 
 **The picker's path reads the bytes through Canari since 2026-10-18.** A picked GIF's bytes are
-read (`fetchGifFile`, `gifMediaProxy.ts`) so they can be encrypted before upload — unlike a GIF in
+read (`fetchGifFile`, `gifMediaProxy.ts`) so they can be encrypted before upload - unlike a GIF in
 **chat**, which is sent as its URL. They come through chat-delivery's GIF relay
 (`/api/mls/gifs/media`), so KLIPY's CDN no longer sees the person attaching it
 ([chat](chat.md#the-gif-relay-no-readers-browser-asks-klipy-for-a-gif-2026-10-18)). Before that the
@@ -1968,7 +1968,7 @@ listing only the search API (`api.klipy.com`) once blocked every picked GIF whil
 visible: the failure and the one-definition policy that replaced three copies are on
 [cloudflare-edge](../../infrastructure/cloudflare-edge.md#the-origin-policy-is-stated-once-and-it-is-a-description-of-the-clients-code),
 guarded by `frontend/src/lib/security/csp.test.ts` (the host stays listed for a tab on an older
-bundle). The keyboard path is unaffected — it is handed the bytes directly.
+bundle). The keyboard path is unaffected - it is handed the bytes directly.
 
 **All three paths report their failure.** Each one ends in a toast (`post_comment_gif_fetch_error`
 for the CDN fetch, `post_comment_media_error` for the encrypt/upload and the keyboard decode), and

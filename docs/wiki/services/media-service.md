@@ -13,7 +13,7 @@ The media-service is the encrypted blob store. It:
 - Exposes download endpoints (authenticated for private blobs, public for profile images).
 - Supports both single-shot uploads and chunked uploads for large files.
 - Auto-resizes public images (logos, avatars) to 256x256 WebP on upload.
-- Never decrypts content — the client provides AES-256-GCM ciphertext; the encryption key travels inside the MLS ciphertext.
+- Never decrypts content - the client provides AES-256-GCM ciphertext; the encryption key travels inside the MLS ciphertext.
 
 ## Encryption model
 

@@ -448,7 +448,7 @@ export function useChatSession() {
     set pinIntent(v: PinIntent) {
       pinIntent = v;
     },
-    /** Device key (base64, 44 chars) derived from the PIN — used for MLS + local encryption. */
+    /** Device key (base64, 44 chars) derived from the PIN - used for MLS + local encryption. */
     get deviceKeyB64() {
       return deviceKeyB64;
     },

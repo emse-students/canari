@@ -168,7 +168,7 @@
         bind:value={currentPin}
         oninput={() => (internalError = '')}
         disabled={isLoading}
-        placeholder="••••••"
+        placeholder="······"
         class={inputClass}
       />
     </div>
@@ -182,7 +182,7 @@
         bind:value={newPin}
         oninput={() => (internalError = '')}
         disabled={isLoading}
-        placeholder="••••••"
+        placeholder="······"
         class={inputClass}
       />
     </div>
@@ -198,7 +198,7 @@
         bind:value={confirmPin}
         oninput={() => (internalError = '')}
         disabled={isLoading}
-        placeholder="••••••"
+        placeholder="······"
         class={inputClass}
       />
     </div>

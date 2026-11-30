@@ -18,7 +18,7 @@ import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
 
-/** Ranked Minesweeper API — challenges, verified submits, leaderboard. */
+/** Ranked Minesweeper API - challenges, verified submits, leaderboard. */
 @RouteParams({ id: 'uuid', scoreId: 'uuid', userId: 'opaque' })
 @Controller('minesweeper')
 @UseGuards(NginxAuthGuard)

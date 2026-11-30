@@ -121,7 +121,7 @@ class OutboxRetryWorker(context: Context, workerParams: WorkerParameters) :
          */
         fun enqueueIfHealthy(context: Context) {
             if (isInFailureState(context)) {
-                Log.w(TAG, "enqueueIfHealthy: persistent failure — ignored (user must open the app)")
+                Log.w(TAG, "enqueueIfHealthy: persistent failure - ignored (user must open the app)")
                 return
             }
             val workManager = WorkManager.getInstance(context)

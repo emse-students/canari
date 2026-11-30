@@ -5278,7 +5278,7 @@
   "leave_iab_open_safari": "Ouvrir dans Safari",
   "leave_iab_open_browser": "Ouvrir dans le navigateur",
   "leave_iab_open_app": "Ouvrir dans l'application",
-  "leave_iab_manual_ios": "Sinon, touchez ••• en haut à droite, puis \"Ouvrir dans Safari\" (ou \"Ouvrir dans le navigateur\").",
+  "leave_iab_manual_ios": "Sinon, touchez ··· en haut à droite, puis \"Ouvrir dans Safari\" (ou \"Ouvrir dans le navigateur\").",
   "leave_iab_manual_android": "Sinon, touchez ⋮ en haut à droite, puis \"Ouvrir dans Chrome\" (ou \"Ouvrir dans le navigateur\").",
   "leave_iab_link_label": "Le lien :",
   "leave_iab_copy": "Copier le lien",

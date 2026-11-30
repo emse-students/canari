@@ -61,7 +61,7 @@ describe('serializeRequest', () => {
 
 describe('Http1Connection', () => {
   it('reads a Content-Length body split anywhere, multi-byte characters included', async () => {
-    const body = utf8('{"Subject":"Réunion à 14h – café ☕"}');
+    const body = utf8('{"Subject":"Réunion à 14h - café ☕"}');
     const head = utf8(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n`);
     const whole = new Uint8Array([...head, ...body]);
     for (let cut = 1; cut < whole.length; cut++) {
@@ -71,7 +71,7 @@ describe('Http1Connection', () => {
       pushSplit(stream, whole, [cut]);
       const response = await answer;
       expect(response.status).toBe(200);
-      expect(text(response.body)).toBe('{"Subject":"Réunion à 14h – café ☕"}');
+      expect(text(response.body)).toBe('{"Subject":"Réunion à 14h - café ☕"}');
       expect(http.usable).toBe(true);
     }
   });

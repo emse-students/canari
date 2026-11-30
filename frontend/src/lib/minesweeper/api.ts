@@ -235,7 +235,7 @@ export async function fetchMinesweeperMe(): Promise<MinesweeperStanding> {
   return res.json();
 }
 
-/** Standing for any user — used on public/own profile badges. */
+/** Standing for any user - used on public/own profile badges. */
 export async function fetchMinesweeperUserStanding(userId: string): Promise<MinesweeperStanding> {
   const res = await apiFetch(`${minesweeperBase()}/users/${encodeURIComponent(userId)}`);
   if (!res.ok) {

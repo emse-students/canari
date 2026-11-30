@@ -1517,7 +1517,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
         if (linkDown(e)) unreachable = e;
         else
           ctx.log(
-            `[WARN] getUserGroups unavailable — DM/group classification from the local cache: ${String(e)}`
+            `[WARN] getUserGroups unavailable - DM/group classification from the local cache: ${String(e)}`
           );
       }
 

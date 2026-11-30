@@ -331,6 +331,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/action-pins.test.mjs
 	@bun .github/scripts/tests/ecosystem-shape-vendored.test.mjs
 	@bun .github/scripts/tests/secret-levels.test.mjs
+	@bun .github/scripts/tests/no-long-dashes.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs

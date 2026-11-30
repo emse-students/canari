@@ -330,7 +330,7 @@ prerelease once, off the version being released, and the same answer reaches the
 track and the App Store channel. A hyphen in a semver version IS the definition, and there is now
 exactly one implementation of that sentence.
 
-`GITHUB_TOKEN` pushes from the version-bump workflow do **not** trigger `on: push`. CD is chained via `workflow_run` instead (no `branches:` filter — GitHub would silently drop release-triggered parents).
+`GITHUB_TOKEN` pushes from the version-bump workflow do **not** trigger `on: push`. CD is chained via `workflow_run` instead (no `branches:` filter - GitHub would silently drop release-triggered parents).
 
 #### There is no baseline: every service is built every release, and production deploys by `v<version>` (2026-10-06)
 
@@ -1116,7 +1116,7 @@ carrying it RECREATES the edge on each estate - the ~1 s gap of an edge image bu
 #### Every job checks out the SHA `release-kind` resolved, because `main` is a moving reference (2026-09-03)
 
 All five jobs used to check out `ref: main`, and the comment above `CHECKOUT_REF` explained why it
-is `main` and not the event's SHA — correctly, and only half the question. **`main` moves.** Five
+is `main` and not the event's SHA - correctly, and only half the question. **`main` moves.** Five
 jobs resolving it independently can resolve five different commits, and the window is not
 theoretical: the bump's own push raises a `push` event (see the App-token side effect above), so
 `ci.yml` is running on `main` while this workflow starts, and any pull request merged in those
@@ -1124,7 +1124,7 @@ minutes lands inside it.
 
 **What made it a correctness bug rather than a race nobody would notice** is that
 `release-kind.outputs.sha` is what tags the images and writes the `prod-released` / `dev-deployed`
-markers. A second commit arriving mid-run would have been BUILT while the first one was RECORDED —
+markers. A second commit arriving mid-run would have been BUILT while the first one was RECORDED -
 so the marker naming what production runs would have been wrong, with nothing anywhere disagreeing.
 A recorded provenance that can be false is worse than none, because it stops the next person looking.
 
@@ -1198,12 +1198,12 @@ somebody publishes one. That is the trade the user chose, and it is written here
 does not "restore" the promotion by accident.
 
 All of the dev arm is gated on the repository variable `vars.DEV_ENVIRONMENT_ENABLED`, **`true` since
-2026-09-02**. It is a `vars` and not a `secrets` entry so its value shows in the run log — a silent
+2026-09-02**. It is a `vars` and not a `secrets` entry so its value shows in the run log - a silent
 gate is one nobody can debug. Setting it to anything but `true` makes a pre-release deploy nothing.
 
 **A skip is not a success, and `deploy-dev` learned that the hard way.** Its `if:` accepted
-`result == 'skipped'` for the jobs it listed — correct in itself, since a skip legitimately means
-"this service did not change" — but the frontend BUILD was not in its `needs:` at all, so a FAILED
+`result == 'skipped'` for the jobs it listed - correct in itself, since a skip legitimately means
+"this service did not change" - but the frontend BUILD was not in its `needs:` at all, so a FAILED
 frontend build let the deploy run and point the stack at `frontend-ssr:dev`, an image never pushed.
 GitHub reports a job whose dependency failed as **skipped**, not failed, so the two states are
 indistinguishable from the status alone; what makes the disjunction honest is the `needs:` edge,
@@ -1630,7 +1630,7 @@ recorded (`dev-deployed`), only the store arms die, and the waiting run starts.
 
 #### The bump job
 
-It stages `git add -u`, so whatever the bump script writes is what gets committed — see
+It stages `git add -u`, so whatever the bump script writes is what gets committed - see
 [Version bump](#version-bump) below for why that replaced a path list.
 
 #### The push this workflow makes is the ONE push to `main` that is not a pull request, and the ruleset refused it (measured 2026-09-03)
@@ -1639,7 +1639,7 @@ It stages `git add -u`, so whatever the bump script writes is what gets committe
 `22152902`: no direct push, `CI passed` required. The bump then ended in `git push origin HEAD:main`
 (since 2026-10-30 it is the `land` job that pushes to `main`; the bump pushes a release branch), and
 with `GITHUB_TOKEN` that push is made by `github-actions[bot]`, which is not a bypass actor. So the
-push was refused, the run went red, and **nothing downstream started** — every arm needed the bump.
+push was refused, the run went red, and **nothing downstream started** - every arm needed the bump.
 Fail-safe, and a chain that does not run. **That accident is now the design**: the preflight sits in
 front of the bump precisely because everything already depended on the bump succeeding.
 
@@ -1648,7 +1648,7 @@ front of the bump precisely because everything already depended on the bump succ
 for a repository-level ruleset. That was measured, and the ruleset read back unchanged afterwards.
 
 **What works is the App that is already installed.** `canari-auto-merge` (app id `4791068`) is an
-organisation installation, so GitHub accepts it as a bypass actor — and
+organisation installation, so GitHub accepts it as a bypass actor - and
 `arm-auto-merge.yml` already mints installation tokens for it. The bump job now does the
 same and checks out with that token, because a later `git push` uses whatever credential the
 checkout persisted. **That same file mints the same identity for the same asymmetry read the
@@ -1657,7 +1657,7 @@ and `auto-merge.yml`; `release-chain.test.sh` asserts neither has come back. The
 long-lived PAT here: there is no secret to rotate before it silently expires.
 
 **One side effect, and why it is harmless HERE.** A push made with an App token _does_ raise a
-`push` event, where a `GITHUB_TOKEN` push does not — `arm-auto-merge.yml` documents that
+`push` event, where a `GITHUB_TOKEN` push does not - `arm-auto-merge.yml` documents that
 asymmetry and depends on it. The consequence is that `ci.yml` runs once on the bump commit, which is
 useful rather than costly. **It does not double a deploy, only because the three deploy libraries have no trigger at all** - it is
 `workflow_call` only. Anyone giving a deploy workflow a `push` trigger has to read this paragraph
@@ -1691,8 +1691,8 @@ test in `.github/scripts/tests/bump-staging.test.sh`:
 
 - **STABLE ONLY**, which is the whole reason `RANK` is passed in. An `-alpha.N` is a tester build,
   not the release of those notes: promoting on it would close the section and leave the stable that
-  follows days later publishing an empty one — the same drift, inverted.
-- **IDEMPOTENT**, because a re-run is ordinary — the workflow is hand-dispatchable and a release can
+  follows days later publishing an empty one - the same drift, inverted.
+- **IDEMPOTENT**, because a re-run is ordinary - the workflow is hand-dispatchable and a release can
   be re-published. A heading for that version already present means the work is done.
 - **IT REFUSES TO PROMOTE AN EMPTY SECTION, and emits a `::warning::` rather than a log line.** A
   version heading with nothing under it reads as a fact ("this release documented nothing") instead
@@ -1710,7 +1710,7 @@ and the notes land in the bump's own commit. A workflow step doing it after the 
 second commit and a second push, and the push is the part the ruleset scrutinises.
 
 `v0.15.0` is the first release promoted this way, and its section therefore spans everything since
-`0.14.0` rather than only its own changes — the fourteen releases in between were published while
+`0.14.0` rather than only its own changes - the fourteen releases in between were published while
 the drift was live. That is stated inside the section rather than corrected, because re-attributing
 4098 lines to fifteen tags after the fact would be a guess.
 
@@ -1733,7 +1733,7 @@ Play's 2100000000. `alpha.N` is capped at 98 for the same reason.
 
 **AND THE ONE THING THAT WAS NOT SETTLED NOW IS (measured on `v0.15.0-alpha.1`, 2026-09-03).** The
 open question was whether `tauri ios build` re-syncs both version keys from `tauri.conf.json` during
-the build and so overwrites the committed `CFBundleVersion` — which would make the second alpha of a
+the build and so overwrites the committed `CFBundleVersion` - which would make the second alpha of a
 version a duplicate build TestFlight refuses. **The shipped `.ipa` carries
 `CFBundleShortVersionString 0.15.0` and `CFBundleVersion 1500001`, which is the band.** Whether
 Tauri rewrote the plist or left it alone is therefore moot: the script writes the same numbers into
@@ -1976,8 +1976,8 @@ endpoint answered 200 with a silently fail-open verdict rather than an error.
 
 ## Rotating `JWT_SECRET`
 
-A single secret signs the services' tokens. Rotating it is already a supported operation — nothing in the workflows needs
-changing — but nothing schedules it either, which is why it is written down here.
+A single secret signs the services' tokens. Rotating it is already a supported operation - nothing in the workflows needs
+changing - but nothing schedules it either, which is why it is written down here.
 
 **The procedure is two steps**, and the second is not optional:
 
@@ -1988,7 +1988,7 @@ changing — but nothing schedules it either, which is why it is written down he
 
 | Step      | What it does                                                                                                            |
 | --------- | ----------------------------------------------------------------------------------------------------------------------- |
-| l.498     | Fails the deploy outright when `JWT_SECRET` is absent — no accidental default                                           |
+| l.498     | Fails the deploy outright when `JWT_SECRET` is absent - no accidental default                                           |
 | l.538     | Upserts it into `infrastructure/.env` on the server                                                                     |
 | l.863-869 | Re-reads the value **from inside the running core-service container** and compares its sha256 against the GitHub secret |
 
@@ -1998,13 +1998,13 @@ the old key.
 
 **Rotation is a hard cut, on purpose.** There is no `JWT_OLD_SECRET` grace window in Canari and
 none should be added: the grace period is paid for with a second step that is invisible and
-therefore never taken (Le Cercle's production is the standing proof — its old secret still signed
+therefore never taken (Le Cercle's production is the standing proof - its old secret still signed
 sessions months after the rotation "happened"), and it is exactly backwards for the case you
 actually rotate in, a leak, where the old key must die _now_. Canari signs in through Authentik, so
 the cost of the hard cut is one mostly transparent SSO redirect.
 
 **A rotation is not the everyday revocation lever.** Signing one device out, or ending one stolen
-session, is a row in `auth_sessions` — see [`services/core-service.md`](services/core-service.md).
+session, is a row in `auth_sessions` - see [`services/core-service.md`](services/core-service.md).
 Reach for the secret only when the secret itself is suspect.
 
 ## Container registry
@@ -2212,7 +2212,7 @@ mobile arms are the wall, and everything else already finished inside their shad
 `android.yml` and `ios.yml` both accept `workflow_dispatch`, and **every** publish step (GitHub
 Release, Google Play, TestFlight, the App Store submission) is gated on the `publish` input, which a
 hand dispatch defaults to **false**. A manual run is therefore a pure compile check that ships
-nothing — and it is the only way to compile Swift, ObjC or Kotlin from a Windows machine. Dispatch
+nothing - and it is the only way to compile Swift, ObjC or Kotlin from a Windows machine. Dispatch
 both before believing any native change.
 
 **THE GATE USED TO BE `github.event_name == 'workflow_run'`, AND THAT BROKE THE DAY THE CHAIN
@@ -2228,7 +2228,7 @@ What replaced it carries the distinction as DATA, from the one place that knows 
 This is not a formality. A Swift `guard` body that falls through, a Kotlin nested type declared in
 a companion object, a plugin command missing from its ACL: none of these are visible to
 `cargo clippy`, `bun run check` or any gate that runs locally. On Android specifically, the release
-build (`:app:compileUniversalReleaseKotlin`) is the first real Kotlin compile — a debug build does
+build (`:app:compileUniversalReleaseKotlin`) is the first real Kotlin compile - a debug build does
 not exercise it.
 
 ### A pull request compiles the iOS app, unsigned (`compile-ios-app`, 2026-11-04)
@@ -2382,16 +2382,16 @@ the secret is unset - `Info.plist` stays as committed, and the TestFlight upload
 ## Version bump
 
 `scripts/bump-app-version.sh` must patch the NSE's `MARKETING_VERSION` and
-`CURRENT_PROJECT_VERSION` alongside the app's — an NSE left behind on an older version is rejected
+`CURRENT_PROJECT_VERSION` alongside the app's - an NSE left behind on an older version is rejected
 at upload.
 
 **`bump-version.yml` used to stage an explicit `git add` list, and that was a standing hazard this
 page carried as a warning: any new file the script learned to patch had to be added there too, or
 the bump silently left it uncommitted.** A warning is not a mechanism. Since 2026-09-03 the step
-stages **`git add -u`**, which asks git what changed instead of asking a human to remember — the
+stages **`git add -u`**, which asks git what changed instead of asking a human to remember - the
 list was a second, silent statement of which files carry a version, and nothing compared the two
 statements. `-u` and not `-A`, deliberately: it stages modifications to TRACKED files only, so an
-untracked artefact cannot ride along. `frontend/mls-core/Cargo.lock` is the live example — the
+untracked artefact cannot ride along. `frontend/mls-core/Cargo.lock` is the live example - the
 script rewrites it, `.gitignore`'s `*.lock` means git does not track it, and it must stay out of the
 commit. `.github/scripts/tests/bump-staging.test.sh` asserts the whole shape in a detached
 worktree: 17 tracked files modified and all covered, no untracked file created, no manifest left on
@@ -2401,7 +2401,7 @@ A `Cargo.lock` pins the version of every LOCAL crate as well, and it does **not*
 crate it pins: `mls-core` is pinned in `frontend/src-tauri/Cargo.lock` **and** in
 `frontend/mls-wasm/Cargo.lock`. So the script
 collects the `[package] name` of every manifest it bumps and rewrites every matching `[[package]]`
-block in every lock — a per-crate patch, not a per-directory one.
+block in every lock - a per-crate patch, not a per-directory one.
 
 Until 2026-08-06 it patched no lock at all, and the symptom was not a broken build (nothing runs
 `cargo --locked`) but a **misattributed diff**: the entry stayed a release behind until some
@@ -2410,7 +2410,7 @@ unrelated commit happened to run cargo and the pre-commit sweep carried the rege
 
 Which locks are committed is a separate decision, kept in `.gitignore`: a lock is committed when the
 package it locks is itself built into a **shipped artefact** (`frontend/src-tauri`, `frontend/mls-wasm`,
-`apps/*`), and ignored when the crate is only ever consumed as a dependency (`mls-core`) —
+`apps/*`), and ignored when the crate is only ever consumed as a dependency (`mls-core`) -
 those resolve inside their consumer's lock. The negations must sit **after** the
 generic `*.lock` line: last matching pattern wins, and for two releases a `*.lock` added lower in the
 file silently overrode the `!apps/*/Cargo.lock` written above it. `frontend/src-tauri/Cargo.lock`
@@ -4108,10 +4108,10 @@ release ([ecosystem-convergence](ecosystem-convergence.md#6-the-gates-and-whethe
 - **`CHANGELOG.md`'s `## [Unreleased]` heading WAS an anchor every fix wrote to, so two PRs opened the same day conflicted by construction** - #837 and #838 did exactly that (2026-09-18). The first answer, `CHANGELOG.md merge=union` in `.gitattributes`, was verified with `git merge-file --union` and **never worked where it mattered: GitHub ignores `.gitattributes` merge drivers when it computes mergeability and squash-merges a PR.** Measured 2026-09-24 on #1067: `git merge-tree origin/main HEAD` merged clean locally while GitHub reported `CONFLICTING`. The anchor is gone instead: each PR adds its entry as a file in `changelog.d/`, the stable bump folds them under `## [X.Y.Z]` and deletes them ([changelog.d/README.md](../../changelog.d/README.md)), and `.github/scripts/tests/docs-merge-artefacts.test.mjs` fails a PR that writes under `[Unreleased]`. **A merge behaviour verified with local git is verified for local git** - the platform that performs the merge is the one to measure.
 - **A Tauri plugin's JS package and its Rust crate must agree on major.minor, and only a RELEASE used to discover when they did not.** The CLI refuses to build (`tauri-plugin-log (v2.8.0) : @tauri-apps/plugin-log (v2.9.0)`), but nothing else in this pipeline compiles the Tauri app, so an ordinary `bun install` that re-resolves the JS half lands green and kills the next tag - it took out Android Release and AppImage Release on v0.14.6, while iOS Release passed because its path never runs the check. `frontend/scripts/check-tauri-plugin-versions.mjs` (step `Guard the Tauri JS/Rust version parity` in `code-analysis.yml`) now compares the two committed files on every run. Fix the Rust side with `cd frontend/src-tauri && cargo update -p <crate>`.
 - **Recorded flake, not reproduced:** `chat-delivery-service` failed one test in one of five local runs on 2026-08-31; if it recurs, capture the suite name first and do not widen the dependency ceiling to feel safe.
-- iOS `altool` can exit 0 while output says `UPLOAD FAILED` — the workflow greps for failure markers in the transcript.
-- Android Play API rejects `changesNotSentForReview` post-launch — never include this flag.
+- iOS `altool` can exit 0 while output says `UPLOAD FAILED` - the workflow greps for failure markers in the transcript.
+- Android Play API rejects `changesNotSentForReview` post-launch - never include this flag.
 - `workflow_run` triggered off a release-triggered workflow must NOT have a `branches` filter (GitHub silently drops them).
-- Pre-commit hooks sweep the whole frontend and re-stage — isolate unrelated dirty files before committing (`git stash` them). The pre-push refuses a dirty tree outright ([the tiers](#checks-at-commit-at-push-and-in-ci-only)).
+- Pre-commit hooks sweep the whole frontend and re-stage - isolate unrelated dirty files before committing (`git stash` them). The pre-push refuses a dirty tree outright ([the tiers](#checks-at-commit-at-push-and-in-ci-only)).
 - Never assert a wall clock in a test. An unseeded generator with rejection sampling once drew 31s against a 15s budget on a runner and took CD down: seed the input, and let the `it` timeout guard non-termination.
 - **`gh run rerun` replays the workflow FILE as it existed at that run's ORIGINAL trigger, never the current one on `main`.** Fixing a workflow bug and re-running the failed run will silently re-run the old, broken definition - confirmed on the v0.14.5 iOS recovery, where the rerun's step list was missing a step added by the fix. Only a fresh trigger (`workflow_dispatch`, or a new event) resolves the current file.
 - **`softprops/action-gh-release` is no longer used in this repository, and this is why.** It can 403 with `Resource not accessible by integration` pointing at `update-a-release`, on its OWN second, `github.ref`-shaped lookup - after it has already found the release by `tag_name`. First seen for `refs/heads/main` under `workflow_dispatch` (where `github.ref` is the branch, not the tag). **The tag variant then cost Apple a whole release**: on the stable `v0.16.0` the iOS arm was refused with `Contents: write` granted and printed by the runner, on `refs/tags/v0.16.0` under a `release` event, and the re-run reproduced it - while the Android arm's identical step succeeded on the same release 24 minutes earlier, and on every stable since. The cause of that refusal is unexplained and now unanswerable, which does not matter: **attaching a file to a release needs no release UPDATE**, so both arms use `gh release upload "$TAG" ... --clobber`, one call, creating nothing when the release is absent. `release-chain.test.sh` refuses an `uses:` in either step.
@@ -4120,6 +4120,6 @@ release ([ecosystem-convergence](ecosystem-convergence.md#6-the-gates-and-whethe
 
 ## See also
 
-- [`development.md`](development.md) — Local dev workflow, Makefile targets
-- [`infrastructure/docker.md`](infrastructure/docker.md) — Docker Compose setup
-- [`infrastructure/MIGRATION.md`](../../infrastructure/MIGRATION.md) — Server bootstrap and migration guide
+- [`development.md`](development.md) - Local dev workflow, Makefile targets
+- [`infrastructure/docker.md`](infrastructure/docker.md) - Docker Compose setup
+- [`infrastructure/MIGRATION.md`](../../infrastructure/MIGRATION.md) - Server bootstrap and migration guide

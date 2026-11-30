@@ -539,7 +539,7 @@
       dig(x, y);
       logGeneration();
       startTimer();
-      // Board size is unchanged — keep the player's framed pan/zoom.
+      // Board size is unchanged - keep the player's framed pan/zoom.
       await tick();
     } finally {
       firstClickBusy = false;

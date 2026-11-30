@@ -739,7 +739,7 @@ export async function replayConversationHistory(params: {
   saveConversation?: (contactName: string) => Promise<void>;
   messageReactions: ReactionsByConversation;
   log: (msg: string) => void;
-  /** First page already fetched (e.g. login batch history) — skipped on the first loop iteration. */
+  /** First page already fetched (e.g. login batch history) - skipped on the first loop iteration. */
   primedFirstPage?: HistoryPage;
 }): Promise<MlsReplayCommit | undefined> {
   const {

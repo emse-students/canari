@@ -727,7 +727,7 @@ export class IndexedDbStorage implements IStorage {
 
     if (oldVersion < 6) {
       // v5→v6: PBKDF2+salt replaced by direct deviceKeyB64 AES-256-GCM.
-      // All encrypted rows (messages, outbox) are dropped — messages will be
+      // All encrypted rows (messages, outbox) are dropped - messages will be
       // re-fetched from the server and re-encrypted with the device key.
       // Conversations (plaintext metadata) are preserved.
       if (db.objectStoreNames.contains('messages')) {
@@ -1182,7 +1182,7 @@ export class IndexedDbStorage implements IStorage {
   /**
    * Encrypt and persist a batch of messages in a single IndexedDB transaction.
    * Each message's senderId, content, reactions, and flags are JSON-serialized and
-   * encrypted with AES-256-GCM (deviceKeyB64 imported directly as a CryptoKey — no
+   * encrypted with AES-256-GCM (deviceKeyB64 imported directly as a CryptoKey - no
    * PBKDF2 derivation or per-message salt needed).
    */
   async saveMessages(msgs: StoredMessage[], deviceKeyB64: string): Promise<void> {

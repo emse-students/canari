@@ -316,7 +316,7 @@ describe('mergeOEmbedIntoPayload', () => {
       { authorName: 'Alice', providerName: 'Vimeo' },
       page
     );
-    expect(merged.description).toBe('Vimeo • Alice');
+    expect(merged.description).toBe('Vimeo · Alice');
   });
 
   it('uses the oEmbed thumbnail when the page declared no og:image', () => {

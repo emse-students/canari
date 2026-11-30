@@ -373,7 +373,7 @@ export class SqliteStorage implements IStorage {
     // TEXT (base64) columns for iv/cipher_text.
     // The old schema used BLOB columns, which caused the Tauri SQL plugin to
     // serialise Uint8Array values as JSON text "[1,2,3]" → unreadable after restart.
-    // No salt column — the deviceKeyB64 is imported directly as an AES-256-GCM key
+    // No salt column - the deviceKeyB64 is imported directly as an AES-256-GCM key
     // (no PBKDF2 derivation needed per message).
     // Keyed by `(conversation_id, id)` since v23 (`messagesTableStatement`): an older file keeps
     // its single-column key until the v23 rebuild below.
@@ -544,7 +544,7 @@ export class SqliteStorage implements IStorage {
 
     if (currentVersion < 5) {
       // v4→v5: PBKDF2+salt replaced by direct deviceKeyB64 AES-256-GCM.
-      // All encrypted rows are dropped — messages will be re-fetched from the server
+      // All encrypted rows are dropped - messages will be re-fetched from the server
       // and re-encrypted with the device key. Conversations (plaintext) are preserved.
       await this.db.execute('DELETE FROM messages');
       await this.db.execute('DELETE FROM outbox');
@@ -1063,7 +1063,7 @@ export class SqliteStorage implements IStorage {
    * Encrypt and persist a batch of messages wrapped in a single SQLite transaction.
    * Binary iv/cipherText are stored as base64 TEXT to avoid a Tauri SQL plugin
    * serialisation bug where BLOB bindings are read back as JSON arrays on restart.
-   * No salt column — the deviceKeyB64 is imported directly as an AES-256-GCM key.
+   * No salt column - the deviceKeyB64 is imported directly as an AES-256-GCM key.
    */
   async saveMessages(msgs: StoredMessage[], deviceKeyB64: string): Promise<void> {
     // Every write through this class passes here - `saveMessage` and `updateMessage` both delegate

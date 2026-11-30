@@ -162,7 +162,7 @@ export function hashSeedToU32(seed: string): number {
   return h >>> 0;
 }
 
-/** Mulberry32 PRNG — small, fast, good enough for board generation. */
+/** Mulberry32 PRNG - small, fast, good enough for board generation. */
 export function mulberry32(seed: number): Rng {
   let state = seed >>> 0;
   return () => {
@@ -660,7 +660,7 @@ function applyCspAssists(
     return changed;
   }
 
-  // Always split into components — joint 2^n on a wide frontier is too costly at high density.
+  // Always split into components - joint 2^n on a wide frontier is too costly at high density.
   for (const component of frontierComponents(constraints, frontier)) {
     if (component.length > maxVars) continue;
     const { forcedMines, forcedSafe } = deduceForced(
@@ -679,7 +679,7 @@ function applyCspAssists(
 
 /**
  * Runs logical assists until the board stabilizes (basic chords + CSP).
- * Used for no-guess generation / solvability checks only — not during play.
+ * Used for no-guess generation / solvability checks only - not during play.
  * During play, flag-then-open chords are manual via {@link chordCell}.
  */
 export function runAutoAssists(
@@ -817,7 +817,7 @@ function solveUntilStuck(
   let stuckSets: number[][] = [];
   if (!won && !lost) {
     const { constraints } = collectConstraints(sim);
-    // Prefer mixed sets (both mines and clears) — uniform sets yield empty perturbs.
+    // Prefer mixed sets (both mines and clears) - uniform sets yield empty perturbs.
     stuckSets = constraints
       .map((c) => c.vars)
       .filter((vars) => {
@@ -912,7 +912,7 @@ function tathamPerturb(
 
     let type: number;
     if (knownAny.has(i)) {
-      type = 3; // already deduced — last resort swap partner
+      type = 3; // already deduced - last resort swap partner
     } else {
       const x = i % board.width;
       const y = Math.floor(i / board.width);

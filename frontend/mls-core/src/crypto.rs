@@ -75,13 +75,13 @@ impl MlsManager {
         let alias = format!("mls_device_key_{user_id}_{device_id}");
 
         // Path B: device_key_b64 provided (C3 first login or C4/C5 with PinVault).
-        // Decode the base64 key directly — no Argon2id needed.
+        // Decode the base64 key directly - no Argon2id needed.
         if let Some(key_b64) = device_key_b64 {
             return decode_base64_to_32_bytes(&key_b64)
                 .map_err(|e| MlsError::OpenMls(format!("invalid device_key_b64: {e}")));
         }
 
-        // Path A (no device_key_b64 — biometric mode): retrieve key from platform keystore.
+        // Path A (no device_key_b64 - biometric mode): retrieve key from platform keystore.
         let read = keystore.read_device_key(&alias);
         if read == crate::keystore::DeviceKeyRead::PromptDismissed {
             return Err(MlsError::KeystorePromptDismissed(
@@ -111,7 +111,7 @@ impl MlsManager {
                     // is to delete one. Keep it and let the load report the real reason.
                     Err(_) => true,
                 },
-                None => true, // No blob yet (first launch) — key is valid by definition.
+                None => true, // No blob yet (first launch) - key is valid by definition.
             };
             if key_valid {
                 return Ok(key);
@@ -126,7 +126,7 @@ impl MlsManager {
             }
         }
 
-        // No device_key_b64 and no keystore key — nothing we can do.
+        // No device_key_b64 and no keystore key - nothing we can do.
         Err(MlsError::KeystoreKeyUnavailable(
             "no keystore key and no device_key_b64 provided".into(),
         ))
