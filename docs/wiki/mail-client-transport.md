@@ -1297,10 +1297,15 @@ so turning it on again takes a new baseline: nothing that came while it was off 
   - Its type is **`specialUse`**: `dataSync` is capped at 6 h a day on Android 15, and
     `remoteMessaging` does not fit a client that only receives.
   - It holds a persistent, low-importance, silent notification (channel `canari_mail_watch`).
-    Its text says that hiding it does not stop the watch (owner, 2026-11-30): from Android 14 a
-    foreground-service notification can be swiped away and the service keeps running, measured on
-    the Mi 9T (Android 16) on 1.8.4-alpha.5 (the service record stayed after the notice was
-    dismissed). Below Android 14 a swipe is ignored and the notice is hidden from the channel's settings.
+    **It carries a title only, "Réception des mails" / "Receiving mail"** (owner, 2026-11-30, on
+    1.8.4-alpha.7: no explanatory text). The title is what a foreground-service notification owes:
+    Android requires a notification so the reader can tell the service runs, and Play's `specialUse`
+    declaration asks for a use the user can perceive - neither asks for a body. The line it carried
+    before ("Canari te prévient dès qu'un mail de l'école arrive. Masquer cette notification n'arrête
+    pas la réception.") is gone with its resource. From Android 14 a foreground-service notification
+    can be swiped away and the service keeps running, measured on the Mi 9T (Android 16) on
+    1.8.4-alpha.5 (the service record stayed after the notice was dismissed). Below Android 14 a
+    swipe is ignored and the notice is hidden from the channel's settings.
   - It is `START_STICKY` while a copy is armed, and it leaves when the copy is forgotten (switch off,
     a sign-out, the password refused) or the native run ends by itself. A page coming or going ends
     nothing.
@@ -1319,8 +1324,22 @@ so turning it on again takes a new baseline: nothing that came while it was off 
     document, or the page's facts moving), and so does a forget. With the watch held, the same hook
     redraws its notification only when the app's language changed since it was drawn (`Redraw`,
     `redrawWanted`), so an in-app language change reaches it at the next return on screen.
-  - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail`,
+  - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail_v2`
+    (HIGH: a heads-up banner, [below](#a-new-mail-pops-up-the-heads-up-channel-owner-2026-11-30)),
     bundled under one silent group summary. They are silent while a call holds the sound.
+  - **The group summary is re-posted with every notice as an identical in-place update.** On
+    1.8.4-alpha.7 two mails 20 s apart "flickered" on the Mi 9T: `post` re-posted the summary after
+    every notice (`postGroupSummary`), each time with the Builder's default `when` (the post time).
+    Android ranks a notification by a given `when`, else by the ranking time of the instance it updates
+    (`NotificationRecord.calculateRankingTimeMs`), so each re-post re-sorted the bundle. The summary
+    now carries `when` 0 (`MAIL_GROUP_SUMMARY_WHEN`, no time shown) and `setOnlyAlertOnce`, so a
+    re-post changes nothing the shade sorts or alerts on. No "is it shown already" read decides it:
+    `notify` is asynchronous, so a burst could read the shade before the first summary landed (review
+    of #4319) - an identical update needs no read, and a summary the reader dismissed comes back with
+    the next mail. The ongoing notification was not touched between the two mails (the Canari logcat
+    shows the two `item N notified` lines and nothing else), and nothing cancels a mail notice before
+    posting. The bundle forming when a second notice joins the first is the platform's own layout
+    change, not a re-post.
   - **The page reaches the native side through one web message listener**, `window.canariMail`
     (`WebViewCompat.addWebMessageListener`), not a JavaScript interface: Android delivers only
     messages from the app's origin (`http://tauri.localhost`; any in a debug build), and
@@ -1352,6 +1371,45 @@ so turning it on again takes a new baseline: nothing that came while it was off 
     expiration handler drops a run still pending. **Unverified**: whether a page loads within the
     system's background budget on a cold launch has not been read on a phone. Until MAIL-N reads
     it, an iPhone may notify only after a refresh that found the app already in memory.
+
+### A new mail pops up: the heads-up channel (owner, 2026-11-30)
+
+**The reading.** On 1.8.4-alpha.7 (Mi 9T), the owner "did not see the notification appear": the mail
+notice and its group summary sat in the shade at `importance=3` (DEFAULT), and Android draws a
+heads-up banner only at HIGH. Canari's chat messages (`canari_messages_v2`) are HIGH, and the owner
+expects a new school mail to pop up as they do.
+
+**The decision: HIGH, on a new channel id.** An app cannot raise a channel's importance once it
+exists, so the HIGH channel is **`canari_mail_v2`** (`MAIL_CHANNEL_ID`), and `canari_mail` is
+superseded (`SUPERSEDED_MAIL_CHANNEL_IDS`), as `canari_calls` was by `canari_calls_v2`.
+
+- **The reader's choice is carried, never overridden** (`mailChannelImportance`, JVM-tested). Before
+  deleting the old channel, `MailWatchBridge.ensureChannel` reads it. An importance the reader SET
+  there (`hasUserSetImportance`, Android 10+) is the new channel's - lowered, blocked, or even kept at
+  DEFAULT by hand. An old channel the reader never touched, or none (a fresh install), gives HIGH. On
+  Android 9, which cannot say who set it, anything but the DEFAULT the app created is read as the
+  reader's. The sound turned off, the vibration, the lock-screen visibility and the badge are carried
+  too, a ringtone they picked included (`setSound(old.sound, old.audioAttributes)`).
+- **Who gets banners without a new gesture** (the owner's decision): a reader who turned the switch
+  on before this change and never touched `canari_mail` in Android's settings gets the heads-up with
+  no new opt-in - their switch already said "tell me". A reader who changed that channel keeps what
+  they set.
+- **The flood notice** (`postSummary`, more than five new mails at once) is on the same channel and
+  alerts at every replacement, deliberately: each replacement stands for new mails.
+- **MIUI / HyperOS** (the Mi 9T) has its own per-app "floating notifications" switch, off by default
+  for many apps, which hides the banner whatever the channel's importance. Canari's chat banners show
+  on the bench phone, so it is on there; a reader without banners checks it first.
+- **When**: at the watch's start (`MailWatchService.enterForegroundOnly`) and before any notice, so
+  the move happens as the watch begins, not at a mail. Deleting the old channel takes down the mail
+  notices still shown on it, once. The delete runs at every `ensureChannel`, before its early return
+  (as `CanariApplication.deleteSupersededChannels` does): a process killed between the create and the
+  delete would otherwise leave the dead channel for good.
+- **Charter principle 3, your attention is not for sale** ([principes](../principes.md)): the heads-up
+  is OPT-IN twice over. The switch "Notifications de nouveaux mails" is off by default and the reader
+  turns it on to be told; the channel stays theirs, lowered in one gesture in Android's settings, and
+  a lowered channel survives this move. A school mail the reader asked to be told about is the
+  essential, not a lure, and it alerts once per mail - never again for the same one (the cursor), and
+  the summary never alerts.
 
 ### Battery measurement (owed)
 
@@ -1409,7 +1467,9 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
     never when stopped meanwhile, and waits on the newer of two erases.
 - **`MailNotificationsSetting.svelte.test.ts`:** the settings row reads the switch without writing
   state from a derived.
-- **Kotlin `MailWatchTest.kt`:** the service lifecycle, the hand-over's decision
+- **Kotlin `MailWatchTest.kt`:** the heads-up channel's importance (HIGH unless the reader set the
+  old one) and its superseded id, the group summary's absent `when`, the mail tag kept apart from the
+  channel id, the service lifecycle, the hand-over's decision
   (`decideHandToNative`) and the on-screen resume (`resumeOnScreen`), the redraw, the link
   allowlist, the summary, the bridge's ops and its top-frame rule, and the mail notice tags a Canari
   sign-out clears.
