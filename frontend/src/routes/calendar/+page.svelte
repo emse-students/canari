@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import { rewriteRouteOf } from '$lib/calendar/rewriteRoute';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { internalPath } from '$lib/utils/internalPath';
   import { resolve } from '$app/paths';
@@ -350,18 +351,7 @@
    * a member. A validator and the platform admin regulate - the bin below - and never rewrite.
    */
   function canEditEvent(ev: AssociationCalendarFeedEvent): boolean {
-    return rewriteRouteOf(ev) !== null;
-  }
-
-  /**
-   * The association an edit of `ev` is routed THROUGH, which is the right's own: the organiser when
-   * the viewer holds PROPOSE_EVENT there, else an ACCEPTED co-organiser they hold it in (the
-   * server's `assertMayRewriteEvent` reads the route's association and `findCalendarEventForAssociation`
-   * the partnership; the partner's narrower side is `getEventWriteSide`). Null: nothing to edit with.
-   */
-  function rewriteRouteOf(ev: AssociationCalendarFeedEvent): string | null {
-    if (proposeAssocIds.has(ev.associationId)) return ev.associationId;
-    return ev.coOwners.find((c) => proposeAssocIds.has(c.associationId))?.associationId ?? null;
+    return rewriteRouteOf(ev, proposeAssocIds) !== null;
   }
 
   /** The bin: the rewriting member, a validator of its space, the platform admin (recourse). */
@@ -564,7 +554,7 @@
     editingEventId = ev.id;
     editingOwnerName = ev.associationName;
     // Routed through the association that holds the right (`rewriteRouteOf`): the saving and the poster read it.
-    const via = rewriteRouteOf(ev) ?? ev.associationId;
+    const via = rewriteRouteOf(ev, proposeAssocIds) ?? ev.associationId;
     depositValues = { ...eventFormValuesFrom(ev), targetAssociationId: via };
     poster.set(ev.imageUrl ?? null);
     depositModalOpen = true;
