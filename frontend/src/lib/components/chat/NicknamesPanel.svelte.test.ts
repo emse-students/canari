@@ -24,10 +24,14 @@ vi.mock('$lib/users/blocks', () => ({
 }));
 const listCommunityNicknames = vi.fn(async () => [] as unknown[]);
 const setCommunityNickname = vi.fn();
+const listReportedNicknames = vi.fn(async (_workspaceId: string) => [] as unknown[]);
+const dismissReportedNickname = vi.fn(async (_w: string, _r: string) => {});
 vi.mock('$lib/services/ChannelService', () => ({
   channelService: {
     listCommunityNicknames: (...a: unknown[]) => listCommunityNicknames(...(a as [])),
     setCommunityNickname: (...a: unknown[]) => setCommunityNickname(...a),
+    listReportedNicknames: (w: string) => listReportedNicknames(w),
+    dismissReportedNickname: (w: string, r: string) => dismissReportedNickname(w, r),
   },
 }));
 const createReport = vi.fn(async () => ({}));
@@ -208,5 +212,68 @@ describe('NicknamesPanel in a community', () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
       m.chat_nicknames_error_blocked()
     );
+  });
+});
+
+describe('the reported nicknames of a community (decision 6)', () => {
+  const reported = (over: Record<string, unknown> = {}) => ({
+    reportId: 'r1',
+    userId: 'bob',
+    nickname: 'Insulte',
+    setBy: 'ann',
+    reason: 'harassment',
+    details: null,
+    createdAt: '2026-11-30T10:00:00.000Z',
+    ...over,
+  });
+
+  it('is read for a moderator only, and draws each report with a clear and a dismiss control', async () => {
+    listReportedNicknames.mockResolvedValueOnce([reported()]);
+    await render({ place: { kind: 'community', workspaceId: 'w1', canModerate: true } });
+    await settle();
+    expect(listReportedNicknames).toHaveBeenCalledWith('w1');
+    const rowEl = document.querySelector('[data-nickname-reported-row="r1"]') as HTMLElement;
+    expect(rowEl.textContent).toContain('Insulte');
+    expect(rowEl.querySelector('[data-nickname-reported-clear]')).not.toBeNull();
+    expect(rowEl.querySelector('[data-nickname-reported-dismiss]')).not.toBeNull();
+  });
+
+  it('is never asked of a member who does not moderate', async () => {
+    listReportedNicknames.mockClear();
+    await render({ place: { kind: 'community', workspaceId: 'w1', canModerate: false } });
+    await settle();
+    expect(listReportedNicknames).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-nickname-reported]')).toBeNull();
+  });
+
+  it('clears the reported nickname through the ordinary write, then reads the list again', async () => {
+    listReportedNicknames.mockResolvedValueOnce([reported()]).mockResolvedValueOnce([]);
+    setCommunityNickname.mockResolvedValueOnce({
+      userId: 'bob',
+      nickname: null,
+      setBy: 'me',
+      at: 5,
+      reportSubject: 'row@5',
+    });
+    await render({ place: { kind: 'community', workspaceId: 'w1', canModerate: true } });
+    await settle();
+    (document.querySelector('[data-nickname-reported-clear="r1"]') as HTMLButtonElement).click();
+    await settle();
+    expect(setCommunityNickname).toHaveBeenLastCalledWith('w1', 'bob', null);
+    expect(listReportedNicknames).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('[data-nickname-reported]')).toBeNull();
+  });
+
+  it('dismisses a report, then reads the list again; a cleared version offers no clear', async () => {
+    listReportedNicknames
+      .mockResolvedValueOnce([reported({ nickname: null })])
+      .mockResolvedValueOnce([]);
+    await render({ place: { kind: 'community', workspaceId: 'w1', canModerate: true } });
+    await settle();
+    expect(document.querySelector('[data-nickname-reported-clear]')).toBeNull();
+    (document.querySelector('[data-nickname-reported-dismiss="r1"]') as HTMLButtonElement).click();
+    await settle();
+    expect(dismissReportedNickname).toHaveBeenCalledWith('w1', 'r1');
+    expect(document.querySelector('[data-nickname-reported]')).toBeNull();
   });
 });

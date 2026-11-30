@@ -15,4 +15,7 @@
  * The rule itself is `visibleText.ts`, kept byte-identical on both sides (a declared duplicate).
  */
 
+/** 403 `code` of a write by a MUTED account (owner, 2026-11-15): only clearing their own nickname is open. */
+export const NICKNAME_ACTOR_MUTED = 'NICKNAME_ACTOR_MUTED';
+
 export { NICKNAME_MAX_LENGTH, NICKNAME_TOO_LONG, normalizeNickname } from './visibleText';
