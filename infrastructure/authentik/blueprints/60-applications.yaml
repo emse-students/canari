@@ -234,3 +234,13 @@ entries:
     attrs:
       enabled: true
       negate: false
+  # JEU BDE (owner, 2026-11-30): made by hand on production on 2026-11-29 and kept, written here as it
+  # runs (its provider, 50-providers.yaml). NO policy binding, as on production: every account may sign
+  # in to it. Shown on the dashboard, without a launch URL (none was set).
+  - model: authentik_core.application
+    identifiers:
+      slug: "jeu-bde"
+    attrs:
+      name: "Jeu BDE"
+      policy_engine_mode: "any"
+      provider: !Find [authentik_providers_oauth2.oauth2provider, [name, "miconnect-jeu-bde"]]

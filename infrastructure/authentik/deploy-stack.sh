@@ -12,6 +12,8 @@
 #   deploy-stack.sh prune  --project <compose project>
 #   deploy-stack.sh preflight --project <compose project> [--compose <pinning compose.yml>] [--newer keep|refuse]
 #   deploy-stack.sh rehearsal --project <test project> --production <production project> [--compose <pinning compose.yml>]
+#   deploy-stack.sh caches --project <compose project> [--warn]
+#   deploy-stack.sh set-caches --project <compose project>
 #
 # deploy: decides from the RUNNING images and the `.env` tag line (release-lib.sh, ak_decide) and
 #   restarts only when they differ from the pin. Before a change: compose, in a scrubbed environment,
@@ -45,6 +47,18 @@
 #   with the exact hand command, before a release reaches its MiConnect step.
 # rehearsal: the pre-release's test stack must start from the version PRODUCTION runs, or it would
 #   rehearse an upgrade the stable never makes (release-lib.sh, ak_rehearsal_verdict); read-only.
+# caches: read-only - do `server` AND `worker` RUN with both authentik cache timeouts at 0
+#   (release-lib.sh, ak_cache_vars: the authorization flow decides at plan time, 45-consent.yaml)?
+#   Read from each container's own environment (`docker inspect`), filtered to those two names before
+#   anything is printed. The stable's gate before its blueprints, and the daily `drift` job's report.
+#   The morning preflight asks it too and WARNS: the stable writes them itself. `--warn` makes this
+#   mode a warning and exit 0 as well - the drift job's, until a stable carrying the step is released.
+# set-caches: the stable's step before its blueprints - both lines set to 0 in the stack's `.env`
+#   (backed up first, the file rewritten in place as the tag line is), then server and worker
+#   recreated on the tag they run, ONLY when the `.env` changed or a container does not run with them;
+#   then the same after-checks as a deploy. A failure puts the `.env` back, recreates on it, and fails.
+#   The `.env` is the one file of the stack the runner may write, and compose hands it to server and
+#   worker (and to postgres, which ignores it; nothing here restarts postgres).
 #
 # WHAT IT DOES NOT DEPLOY: the stack's compose.yml and `.env` beyond that one line. The stack's
 # directory, compose files and project are read from the running containers' compose labels, so no
@@ -74,6 +88,7 @@ compose="$here/compose.yml"
 oidc_slug="canari"
 newer_policy="refuse"
 production_project=""
+caches_level=error
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) project="$2"; shift 2 ;;
@@ -81,11 +96,12 @@ while [ $# -gt 0 ]; do
     --oidc-slug) oidc_slug="$2"; shift 2 ;;
     --newer) newer_policy="$2"; shift 2 ;;
     --production) production_project="$2"; shift 2 ;;
+    --warn) caches_level=warn; shift ;;
     *) echo "unknown argument: $1" >&2; exit 64 ;;
   esac
 done
-case "$mode" in deploy | health | access | prune | preflight | rehearsal) ;; *)
-  echo "usage: deploy-stack.sh deploy|health|access|prune|preflight|rehearsal --project <name> [--compose <file>] [--oidc-slug <slug>] [--newer keep|refuse] [--production <name>]" >&2
+case "$mode" in deploy | health | access | prune | preflight | rehearsal | caches | set-caches) ;; *)
+  echo "usage: deploy-stack.sh deploy|health|access|prune|preflight|rehearsal|caches|set-caches --project <name> [--compose <file>] [--oidc-slug <slug>] [--newer keep|refuse] [--production <name>]" >&2
   exit 64
   ;;
 esac
@@ -201,6 +217,40 @@ if [ "$mode" = access ]; then
   [ -n "$server_id" ] || { err "no running server container in project $project, so its .env cannot be found"; exit 1; }
   env_access_ok || { err "$env_access_refusal"; exit 1; }
   log "the runner account reads and writes the stack's .env"
+  exit 0
+fi
+
+# check_caches [warn|quiet] - do server and worker run with both cache timeouts at 0
+# (release-lib.sh, ak_cache_vars)? Each container's environment is FILTERED to those two names before
+# anything reads it: the rest holds the stack's secrets. 0 when both do; otherwise 1 and, unless
+# `quiet`, a line per container naming what is missing - an error, or a warning with `warn`.
+check_caches() {
+  local level="${1:-error}" service id verdict bad=0
+  for service in server worker; do
+    id="$(container_of "$service")"
+    if [ -z "$id" ]; then
+      verdict="missing:no running $service container"
+    else
+      verdict="$( (docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$id" 2>/dev/null || true) | grep -E "^(${ak_cache_vars// /|})=" | ak_cache_verdict)"
+    fi
+    [ "$verdict" = ok ] && continue
+    bad=1
+    case "$level" in
+      quiet) ;;
+      warn) echo "::warning title=MiConnect ($project)::$service does not run with authentik's cache timeouts at 0 (${verdict#missing:}). The next stable's MiConnect step writes them into the stack's .env and recreates server and worker (sign-in down about a minute) before its blueprints (deploy-stack.sh set-caches)." ;;
+      *) err "$service does not run with authentik's cache timeouts at 0 (${verdict#missing:}): the authorization flow decides at plan time whether the terms or the Alumni step is owed (45-consent.yaml), and a cached plan can omit one. deploy-stack.sh set-caches --project $project writes them and recreates server and worker." ;;
+    esac
+  done
+  return "$bad"
+}
+
+if [ "$mode" = caches ]; then
+  [ -n "$server_id" ] || { err "no running server container in project $project"; exit 1; }
+  if ! check_caches "$caches_level"; then
+    [ "$caches_level" = warn ] && exit 0
+    exit 1
+  fi
+  log "server and worker run with both cache timeouts at 0 ($ak_cache_vars)"
   exit 0
 fi
 
@@ -377,7 +427,9 @@ old_tag="$(ak_tag_of "$old_server")"
 env_before="$(cat -- "$env_file" 2>/dev/null)" || { err "the stack's .env could not be read - nothing was changed"; exit 1; }
 env_tag="$(printf '%s\n' "$env_before" | ak_env_tag)"
 decision="$(ak_decide "$pin" "$old_server" "$old_worker" "$env_tag" "$newer_policy")"
-log "pinned $pin; running server=$old_server worker=${old_worker:-none}; .env tag=${env_tag:-unset} -> $decision"
+if [ "$mode" != set-caches ]; then
+  log "pinned $pin; running server=$old_server worker=${old_worker:-none}; .env tag=${env_tag:-unset} -> $decision"
+fi
 
 # PREFLIGHT ASKS ONLY WHAT THE DEPLOY WOULD REFUSE: a refusal, or an upgrade whose compose proof (below)
 # fails. A no-op, a record or a kept newer version restarts nothing, so compose has nothing to prove.
@@ -385,6 +437,8 @@ if [ "$mode" = preflight ]; then
   # The front door first: a dead one is what every sign-in meets, whatever the release decides.
   check_front_door ||
     { err "MiConnect's front door fails - the host's nginx proxies every sign-in to it. Nothing was changed."; exit 1; }
+  # A WARNING, not a refusal: the stable writes the cache timeouts itself, before its blueprints.
+  check_caches warn || true
   case "$decision" in
     refuse:*) err "${decision#refuse:}. Nothing was changed."; exit 1 ;;
     upgrade) ;;
@@ -442,6 +496,11 @@ on_signal() {
     err "INTERRUPTED ($1) while the .env line was being set to the tag the stack already runs, nothing restarted: $(state_now). The .env as it was is $(shown "$env_backup"); check the stack answers (deploy-stack.sh health)."
     exit 2
   fi
+  case "$phase" in caches*)
+    err "INTERRUPTED ($1) during the cache-timeout step ($phase): $(state_now). The .env as it was is $(shown "$env_backup"); read 'deploy-stack.sh caches' and 'deploy-stack.sh health', and put the backup back by hand if the stack does not answer."
+    exit 2
+    ;;
+  esac
   if [ "$phase" = recorded ]; then
     err "interrupted ($1) during the checks: the .env line already names the tag the stack runs, and nothing was restarted ($(state_now)). Check the stack answers (deploy-stack.sh health)."
     exit 1
@@ -504,6 +563,110 @@ record_line() {
   log "the stack already runs $1; the .env line now says so too (nothing restarted)"
 }
 
+# compose_cmd [--log | --errlog] [AUTHENTIK_TAG=<tag>] <compose arguments> - docker compose on this
+# stack's files, in a SCRUBBED environment: compose lets the caller's environment override `.env`, so
+# a runner exporting PG_PASS, POSTGRES_* or AUTHENTIK_* would leak into what it renders and starts.
+# Only the variables the docker CLI itself needs pass, and the tag when one is given.
+# --log sends compose's output and messages, --errlog its messages only, to the 0600 compose log:
+# they name the stack's files by their host path, and the job log is public. THE REDIRECTION IS ON
+# THE DOCKER COMMAND ITSELF, never on a call of this function: a signal's trap runs inside the
+# redirections of the command it interrupts, and the INT/TERM report must reach the job log.
+compose_cmd() {
+  local envs=("PATH=$PATH" "HOME=$HOME") args=(--project-name "$project" --project-directory "$stack_dir") f files v to=""
+  case "${1:-}" in --log | --errlog) to="$1"; shift ;; esac
+  case "${1:-}" in AUTHENTIK_TAG=*) envs+=("$1"); shift ;; esac
+  for v in DOCKER_HOST DOCKER_CONFIG DOCKER_CONTEXT DOCKER_CERT_PATH DOCKER_TLS_VERIFY XDG_RUNTIME_DIR; do
+    if [ -n "${!v:-}" ]; then envs+=("$v=${!v}"); fi
+  done
+  IFS=',' read -r -a files <<<"$config_files"
+  for f in "${files[@]}"; do args+=(-f "$f"); done
+  case "$to" in
+    --log) env -i "${envs[@]}" docker compose "${args[@]}" "$@" >>"$compose_log" 2>&1 ;;
+    --errlog) env -i "${envs[@]}" docker compose "${args[@]}" "$@" 2>>"$compose_log" ;;
+    *) env -i "${envs[@]}" docker compose "${args[@]}" "$@" ;;
+  esac
+}
+
+# refuse_unseen_changes - asked with the tag each container already runs and the stack's files as they
+# are NOW, compose's own dry run must leave server and worker RUNNING; otherwise the host's compose file
+# or .env hold a change nobody applied, and any `up` of this script would roll it into production with
+# its own. Read-only. Its comparison is the one `up` makes (the config-hash label); `config --hash` is
+# not, measured 2026-11-13 on the host's compose 2.26.1, where it differed from the label even for an
+# untouched container. Used by the version deploy (and its preflight) and by set-caches, BEFORE either
+# writes the .env.
+refuse_unseen_changes() {
+  local service running_tag st plan
+  for service in server worker; do
+    running_tag="$(ak_tag_of "$(image_of "$(container_of "$service")")")"
+    st=0
+    plan="$(compose_cmd "AUTHENTIK_TAG=$running_tag" --dry-run up -d --no-deps --pull never "$service" 2>&1)" || st=$?
+    printf '%s\n' "$plan" >>"$compose_log"
+    [ "$st" -eq 0 ] || { err "docker compose's dry run of $service failed (its messages: $(shown "$compose_log")) - nothing was changed"; exit 1; }
+    if ak_dry_run_recreates <<<"$plan"; then
+      # THE EXACT HAND STEP, said where it is needed: no secret in it, and no host path (the directory is
+      # named by the label that holds it).
+      err "with the tag $service already runs ($running_tag), compose would still recreate it: the host's compose file or .env differ from what runs, and this step's recreate would apply that difference too. By hand, on the host, in the stack's directory (its containers' com.docker.compose.project.working_dir label): read what differs with 'AUTHENTIK_TAG=$running_tag docker compose --dry-run up -d --no-deps server worker', then recreate the stack on the version it runs with 'AUTHENTIK_TAG=$running_tag docker compose up -d --no-deps server worker' (sign-in on $project down about a minute) - or bring its files back to what runs. Then re-run this job. Nothing was changed."
+      exit 1
+    fi
+  done
+}
+
+# THE STABLE'S CACHE STEP (set-caches): see the header. Decided from what RUNS and what the `.env` says,
+# so a second run changes nothing and restarts nothing.
+if [ "$mode" = set-caches ]; then
+  running_tag="$(ak_tag_of "$old_server")"
+  env_next="$(printf '%s\n' "$env_before" | ak_env_set_caches)"
+  if [ "$env_next" = "$env_before" ] && check_caches quiet; then
+    log "caches: the .env sets both cache timeouts to 0 and server and worker run with them - nothing changed"
+    exit 0
+  fi
+  # NOTHING STAGED BY HAND RIDES ALONG: the recreate below must change the cache lines and nothing else,
+  # so the files as they are, before this step writes, must be what runs. A .env that already holds the
+  # cache lines while the containers run without them is such a staged change too - this step cannot
+  # tell it from any other, and refuses it the same way (the hand step is in the message). Read-only, so
+  # an interrupt here is still the `preflight` phase: nothing was changed.
+  refuse_unseen_changes
+  wrote=no
+  if [ "$env_next" != "$env_before" ]; then
+    backup_env
+    phase=caches-write
+    st=0
+    write_env "$env_next" || st=$?
+    case "$st" in
+      0) wrote=yes ;;
+      1) err "the .env could not be written; the file is as it was - nothing was changed"; exit 1 ;;
+      *) err "the .env could not be written NOR put back: compose will misread the stack's secrets on its next start. Put $(shown "$env_backup") back by hand."; exit 2 ;;
+    esac
+    log "caches: the .env now sets $ak_cache_vars to 0 (the .env as it was: $(shown "$env_backup"))"
+  fi
+  phase=caches-recreate
+  log "caches: recreating server and worker on $running_tag so they run with them (postgres keeps running; sign-in down about a minute)"
+  if compose_cmd --log "AUTHENTIK_TAG=$running_tag" up -d --no-deps server worker && after_checks "$running_tag" && check_caches; then
+    phase=finished
+    log "caches: server and worker run with both cache timeouts at 0, healthy on $running_tag"
+    prune_copies || err "the retention failed (above); the daily drift job's prune fails red until it is fixed"
+    exit 0
+  fi
+  if [ "$wrote" = no ]; then
+    err "caches: the .env already set them, and server and worker still do not run with them, or are not healthy, after a recreate ($(state_now); compose's messages: $(shown "$compose_log")) - does the host's compose file hand the .env to them? The blueprints are NOT applied."
+    exit 1
+  fi
+  phase=caches-restore
+  trap '' INT TERM
+  if { cat -- "$env_backup" >"$env_file"; } 2>/dev/null && cmp -s -- "$env_backup" "$env_file"; then
+    arm_traps
+    if compose_cmd --log "AUTHENTIK_TAG=$running_tag" up -d --no-deps server worker && after_checks "$running_tag"; then
+      err "caches: the recreate with the cache timeouts failed, so the .env was put back as it was and server and worker run on it again, healthy ($(state_now)). The blueprints are NOT applied; compose's messages: $(shown "$compose_log")."
+      exit 1
+    fi
+    err "caches: the recreate failed, the .env was put back, and the stack is STILL not healthy on it ($(state_now)). By hand, on the host, in the stack's directory: docker compose up -d --no-deps server worker, then deploy-stack.sh health."
+    exit 2
+  fi
+  arm_traps
+  err "caches: the recreate failed and the .env could not be put back from $(shown "$env_backup") ($(state_now)). Put it back by hand, then docker compose up -d --no-deps server worker."
+  exit 2
+fi
+
 case "$decision" in
   noop)
     log "nothing to restart"
@@ -535,29 +698,6 @@ case "$decision" in
     ;;
 esac
 
-# compose_cmd [--log | --errlog] [AUTHENTIK_TAG=<tag>] <compose arguments> - docker compose on this
-# stack's files, in a SCRUBBED environment: compose lets the caller's environment override `.env`, so
-# a runner exporting PG_PASS, POSTGRES_* or AUTHENTIK_* would leak into what it renders and starts.
-# Only the variables the docker CLI itself needs pass, and the tag when one is given.
-# --log sends compose's output and messages, --errlog its messages only, to the 0600 compose log:
-# they name the stack's files by their host path, and the job log is public. THE REDIRECTION IS ON
-# THE DOCKER COMMAND ITSELF, never on a call of this function: a signal's trap runs inside the
-# redirections of the command it interrupts, and the INT/TERM report must reach the job log.
-compose_cmd() {
-  local envs=("PATH=$PATH" "HOME=$HOME") args=(--project-name "$project" --project-directory "$stack_dir") f files v to=""
-  case "${1:-}" in --log | --errlog) to="$1"; shift ;; esac
-  case "${1:-}" in AUTHENTIK_TAG=*) envs+=("$1"); shift ;; esac
-  for v in DOCKER_HOST DOCKER_CONFIG DOCKER_CONTEXT DOCKER_CERT_PATH DOCKER_TLS_VERIFY XDG_RUNTIME_DIR; do
-    if [ -n "${!v:-}" ]; then envs+=("$v=${!v}"); fi
-  done
-  IFS=',' read -r -a files <<<"$config_files"
-  for f in "${files[@]}"; do args+=(-f "$f"); done
-  case "$to" in
-    --log) env -i "${envs[@]}" docker compose "${args[@]}" "$@" >>"$compose_log" 2>&1 ;;
-    --errlog) env -i "${envs[@]}" docker compose "${args[@]}" "$@" 2>>"$compose_log" ;;
-    *) env -i "${envs[@]}" docker compose "${args[@]}" "$@" ;;
-  esac
-}
 [ -n "$pg_id" ] || { err "no running postgresql container - nothing to dump, so nothing is changed"; exit 1; }
 
 # 1. Everything that can fail without touching the stack, first - and READ-ONLY up to the end of the
@@ -568,23 +708,8 @@ if ! grep -qxF "$pin" <<<"$images"; then
   err "with AUTHENTIK_TAG=$pin_tag, the host's compose would not run $pin (it resolves: $(tr '\n' ' ' <<<"$images")). Its image line must be \${AUTHENTIK_IMAGE:-ghcr.io/goauthentik/server}:\${AUTHENTIK_TAG:-...} and its .env must not set another AUTHENTIK_IMAGE. Nothing was changed."
   exit 1
 fi
-# THE UP CHANGES THE TAG AND NOTHING ELSE: asked with the tag each container already runs, compose's
-# own dry run must leave both RUNNING. Its comparison is the one `up` makes (the config-hash label);
-# `config --hash` is not, measured 2026-11-13 on the host's compose 2.26.1, where it differed from the
-# label even for an untouched container.
-for service in server worker; do
-  running_tag="$(ak_tag_of "$(image_of "$(container_of "$service")")")"
-  st=0
-  plan="$(compose_cmd "AUTHENTIK_TAG=$running_tag" --dry-run up -d --no-deps --pull never "$service" 2>&1)" || st=$?
-  printf '%s\n' "$plan" >>"$compose_log"
-  [ "$st" -eq 0 ] || { err "docker compose's dry run of $service failed (its messages: $(shown "$compose_log")) - nothing was changed"; exit 1; }
-  if ak_dry_run_recreates <<<"$plan"; then
-    # THE EXACT HAND STEP, said where it is needed: no secret in it, and no host path (the directory is
-    # named by the label that holds it).
-    err "with the tag $service already runs ($running_tag), compose would still recreate it: the host's compose file or .env differ from what runs, and the upgrade would apply that difference too. By hand, on the host, in the stack's directory (its containers' com.docker.compose.project.working_dir label): read what differs with 'AUTHENTIK_TAG=$running_tag docker compose --dry-run up -d --no-deps server worker', then recreate the stack on the version it runs with 'AUTHENTIK_TAG=$running_tag docker compose up -d --no-deps server worker' (sign-in on $project down about a minute) - or bring its files back to what runs. Then re-run this job. Nothing was changed."
-    exit 1
-  fi
-done
+# THE UP CHANGES THE TAG AND NOTHING ELSE (refuse_unseen_changes, above).
+refuse_unseen_changes
 if [ "$mode" = preflight ]; then
   log "preflight passed: the upgrade from $old_tag to $pin_tag would change the tag and nothing else"
   exit 0

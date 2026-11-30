@@ -192,6 +192,54 @@ ak_env_set_tag() {
   '
 }
 
+# THE TWO CACHE TIMEOUTS MICONNECT RUNS AT 0 (2026-11-30). The authorization flow decides at PLAN time
+# whether the terms or the Alumni step is owed (45-consent.yaml); authentik caches a plan per flow and
+# account, and a policy result per session and account, for 300 s by default, and saving the account
+# invalidates neither - so a cached plan could OMIT a stage that is owed (an impersonation's plan
+# replayed for the person, another session's plan skipping its reminder, a date boundary crossed).
+# 0 = stored already expired, never served. The release writes them into the stack's `.env`
+# (deploy-stack.sh set-caches) and refuses its blueprints unless both containers run with them.
+ak_cache_vars="AUTHENTIK_CACHE__TIMEOUT_FLOWS AUTHENTIK_CACHE__TIMEOUT_POLICIES"
+
+# ak_env_set_caches  - the `.env` on stdin with exactly ONE `<var>=0` line for each of ak_cache_vars:
+# the first rewritten in place (an `export ` prefix kept), any later one dropped, appended when absent.
+# Every other line is copied untouched, as ak_env_set_tag does.
+ak_env_set_caches() {
+  awk -v names="$ak_cache_vars" '
+    BEGIN { n = split(names, list, " "); for (i = 1; i <= n; i++) want[list[i]] = 1 }
+    {
+      line = $0; prefix = ""
+      if (line ~ /^[[:space:]]*export[[:space:]]/) { prefix = "export "; sub(/^[[:space:]]*export[[:space:]]+/, "", line) }
+      key = line; sub(/[[:space:]]*=.*$/, "", key); sub(/^[[:space:]]+/, "", key)
+      if (index(line, "=") && (key in want)) {
+        if (!(key in done)) { print prefix key "=0"; done[key] = 1 }
+        next
+      }
+      print
+    }
+    END { for (i = 1; i <= n; i++) if (!(list[i] in done)) print list[i] "=0" }
+  '
+}
+
+# ak_cache_verdict  - a container's environment on stdin (`VAR=value` per line) -> `ok` when every one
+# of ak_cache_vars is exactly `0`, else `missing:<each one unset or its value>`. The caller filters the
+# environment to these names BEFORE it reaches here or any log: the rest holds the stack's secrets.
+ak_cache_verdict() {
+  awk -v names="$ak_cache_vars" '
+    BEGIN { n = split(names, list, " ") }
+    { i = index($0, "="); if (i) val[substr($0, 1, i - 1)] = substr($0, i + 1) }
+    END {
+      bad = ""
+      for (k = 1; k <= n; k++) {
+        v = list[k]
+        if (!(v in val)) bad = bad ", " v " unset"
+        else if (val[v] != "0") bad = bad ", " v "=" val[v]
+      }
+      if (bad == "") print "ok"; else print "missing:" substr(bad, 3)
+    }
+  '
+}
+
 # ak_rollback_plan <state-before> <state-after>  - each state is `<django migrations>:<version row>`
 # (deploy-stack.sh, db_state), read with server and worker STOPPED, so nothing can still be migrating:
 #   retag    the database is where it was: putting the old tag back is the whole rollback

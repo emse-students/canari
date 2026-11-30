@@ -55,7 +55,8 @@ entries:
       slug: "miconnect-auth-cas"
     attrs:
       name: "miconnect-auth-cas"
-      title: "Connexion avec le CAS de l'École"
+      # A typographic apostrophe: an ASCII one reaches the loading card as `&#x27;` (45-consent.yaml, the title).
+      title: "Connexion avec le CAS de l’École"
       designation: "authentication"
       authentication: "require_unauthenticated"
       background: "no_background.png"
@@ -245,3 +246,18 @@ entries:
     attrs:
       evaluate_on_plan: true
       re_evaluate_policies: false
+  # AUTHENTIK'S OWN TOTP SETUP FLOW, its TITLE only (2026-11-30). Set by hand in French on 2026-09-25
+  # with an ASCII apostrophe, which its loading card printed as `&#x27;` (45-consent.yaml, the title);
+  # still reachable - it is the configure flow of the live TOTP stage, offered under the MFA settings
+  # of the user interface. The other default flows retitled that day (`default-request`,
+  # `default-source-enrollment`) are named by nothing on production, so they are left alone.
+  # UPDATE-ONLY: the condition skips the entry while authentik's default blueprint has not made the
+  # flow yet, so an apply can never try to CREATE it from a title alone (it would fail, and fail the
+  # whole file).
+  - model: authentik_flows.flow
+    conditions:
+      - !Find [authentik_flows.flow, [slug, "default-authenticator-totp-setup"]]
+    identifiers:
+      slug: "default-authenticator-totp-setup"
+    attrs:
+      title: "Configurer l’authentification à deux facteurs"
