@@ -31,6 +31,7 @@ import { classifyOwnUninvitedEntry, reportOwnUninvitedEntry } from '$lib/mls-cli
 import { isNeverAdmitted } from './admissionState';
 import { readGroupSweepSnapshot } from './groupSweep';
 import { noteNoHolderReading, readNoHolder, releaseHiddenOnceActive } from './noHolder.svelte';
+import { noteAskedAsANewPerson, resetAskedAsANewPerson } from './newPersonAsk.svelte';
 
 /**
  * Minimum interval between two recovery attempts for the same not-ready group (throttle + cadence).
@@ -105,6 +106,29 @@ const lastReAddAt = new Map<string, number>();
  */
 const noRepairerAt = new Map<string, string>();
 
+/**
+ * Per-group record of an ask THIS DEVICE PUT AS A NEW PERSON (slice 3 of the admission fix-forward):
+ * the served tree held no leaf of the account, a member was asked, and the server answered. Keyed by
+ * what the answer was taken against - the group's epoch pair and this device's seat reading,
+ * `${baseEpoch}/${activeEpoch}|${reading}`.
+ *
+ * **WRITTEN ONLY FOR AN `unhonoured-seat` READING** - a `pending` device row with no Welcome queued
+ * and no Add in flight - because only that seat stays asked WITHOUT this device: every member's own
+ * sweep reads the group's `pending` rows and raises the card for one with no leaf (slice 2,
+ * `askAMemberToAdmit`), whatever became of the ask - a `forwarded` ask the member's next sweep took
+ * down, a `stored` ask past its 24 h. An `active` row (`not-pending`) or no row (`no-device-row`) is
+ * read by no sweep: there the ask IS the only thing standing, so it is put again on every pass of the
+ * cadence, as before (review of #4297).
+ *
+ * **A PROOF, NOT A CLOCK.** The ask's answer is a member's Add, and an Add is a commit: it moves
+ * `activeEpoch`, which every pass reads on the call it already makes (`getGroupMeta`). While the pair
+ * and the seat reading stand, the same join would read the same tree and put the same ask - so the
+ * pass skips the base fetch, the standing read and the ask, and keeps only the reads that can END
+ * the wait: the seat (a Decline removes it, and the pass then stops on `none`) and the pair. A
+ * member's Add, a Decline, a new session, a reconnection and a peer coming online each end it.
+ */
+const askedAsANewPersonAt = new Map<string, string>();
+
 /** Groups whose "own KeyPackage not published" refusal was already logged, by the reason logged. */
 const ownKeyPackageLogged = new Map<string, string>();
 
@@ -115,6 +139,11 @@ function epochPair(input: { baseEpoch?: number | null; activeEpoch?: number }): 
   if (typeof input.activeEpoch !== 'number') return undefined;
   if (typeof input.baseEpoch !== 'number') return undefined;
   return `${input.baseEpoch}/${input.activeEpoch}`;
+}
+
+/** The key a new person's ask is recorded against ({@link askedAsANewPersonAt}), or `undefined`. */
+function askedAsANewPersonKey(pair: string | undefined, reading: string): string | undefined {
+  return pair === undefined ? undefined : `${pair}|${reading}`;
 }
 
 /**
@@ -129,6 +158,8 @@ function epochPair(input: { baseEpoch?: number | null; activeEpoch?: number }): 
 export function resetReAddCooldowns(): void {
   lastReAddAt.clear();
   noRepairerAt.clear();
+  askedAsANewPersonAt.clear();
+  resetAskedAsANewPerson();
 }
 
 /**
@@ -153,6 +184,16 @@ export function resetReAddCooldowns(): void {
  * locked-out group into a pass per edge.
  */
 export function forgetProvenDeadEnds(log: (msg: string) => void): void {
+  // THE SAME EDGE ENDS A NEW PERSON'S RECORDED ASK: a member coming online may not hold the stored
+  // copy (a forwarded ask lives on one member's screen), so the next pass asks again.
+  if (askedAsANewPersonAt.size > 0) {
+    log(
+      `[READD] a peer came back online - ${askedAsANewPersonAt.size} new person's ask(s) will be put again on the next pass`
+    );
+    // The notice comes down with its record; the next pass's answer puts it back.
+    for (const groupId of askedAsANewPersonAt.keys()) noteAskedAsANewPerson(groupId, false);
+    askedAsANewPersonAt.clear();
+  }
   if (noRepairerAt.size === 0) return;
   log(
     `[READD] a peer came back online - ${noRepairerAt.size} group(s) recorded as unrepairable will ` +
@@ -778,13 +819,36 @@ export async function requestReAdd(
   // Self-service external-commit join first (Phase 4): fetch the stored GroupInfo and rejoin at the
   // current epoch without a peer. On success, clear the recovery bookkeeping and return.
   deps.log(`[READD] ${groupId.slice(0, 8)}... externalJoin…`);
+  // A NEW PERSON DOES NOT LET THEMSELVES INTO A GROUP CONVERSATION (slice 3 of the admission
+  // fix-forward, docs/wiki/protocols/admission-fix-forward.md): a served tree holding no leaf of this
+  // account answers `no_leaf_of_user`, nothing is built, and a member is asked below. Asked on EVERY
+  // conversation join of this seam - the D1 self-join included, whose fresh base may have lost the
+  // account's other leaf - and never in a 1:1, whose peer IS the conversation (`entrant-direct-peer`
+  // stays legitimate). `meta.isGroup` is read above, never defaulted.
+  const newPersonDoor = meta.isGroup ? ({ asANewPerson: 'ask' } as const) : {};
+  // AN ASK ALREADY PUT AS A NEW PERSON, AND NOTHING MOVED SINCE: the same join would read the same
+  // tree and put the same ask ({@link askedAsANewPersonAt}). Nothing is fetched or asked; the pair
+  // and the seat read above are what end the wait.
+  const askedKey = askedAsANewPersonKey(pair, reading);
+  const askedAt = askedAsANewPersonAt.get(groupId);
+  if (askedAt !== undefined && askedKey !== undefined && askedAt === askedKey) return;
+  if (askedAt !== undefined) {
+    deps.log(
+      `[READD] ${groupId.slice(0, 8)}... moved since this device asked as a new person (${askedAt} -> ${askedKey ?? 'unknown'}) - its door is read again`
+    );
+    askedAsANewPersonAt.delete(groupId);
+    noteAskedAsANewPerson(groupId, false);
+  }
   let outcome: ExternalJoinOutcome;
   try {
     // A FURTHER DEVICE OF A MEMBER (2026-10-27) - the tree holds a leaf of its user and none of its
     // own - is not let in by its own commit: the join answers `further_device` and the device asks
     // a member below, whose device shows it and its key. Read off the very GroupInfo the commit
     // would be built on, so an honest device never makes the entry members say as nobody's.
-    outcome = await deps.mlsService.externalJoin(groupId, { asAFurtherDevice: 'ask' });
+    outcome = await deps.mlsService.externalJoin(groupId, {
+      asAFurtherDevice: 'ask',
+      ...newPersonDoor,
+    });
   } catch (e) {
     // A STATUS CODE IS AN ANSWER. The server holds no membership row for us, so there is no base to
     // join and no point asking a member to re-add us - the group's own roster is what refused. This
@@ -800,6 +864,9 @@ export async function requestReAdd(
     deps.log(`[READD] ${groupId.slice(0, 8)}... externalJoin threw: ${String(e).slice(0, 120)}`);
     outcome = { joined: false, reason: 'unreachable' };
   }
+  // ANY OTHER OUTCOME OF THE FIRST JOIN is not a new person's wait: a notice an earlier pass put up
+  // says nothing true any more (the D1 self-join below asks once, and never as a new person).
+  if (outcome.joined || outcome.reason !== 'no_leaf_of_user') noteAskedAsANewPerson(groupId, false);
   // A FURTHER DEVICE ASKS FIRST, AND LETS ITSELF IN WHEN NOBODY CAN ANSWER (owner, 2026-10-31, D1 of
   // docs/wiki/protocols/mls-availability-no-holder.md). A member online is shown the ask and Adds the
   // device - its Welcome is the door, and the cadence asks again until it lands. But a `stored`
@@ -815,6 +882,7 @@ export async function requestReAdd(
   // way is waited for; were two doors still to meet, the strict epoch gate accepts exactly one and
   // the loser rebuilds (`mls-core/tests/further_device_door.rs`). The entry is announced to every
   // member as an ordinary added device of the account (D2), and its history follows rule 2 (D3).
+  let afterD1 = false;
   if (!outcome.joined && outcome.reason === 'further_device') {
     const answer = await askAMemberToReAddUs(
       groupId,
@@ -831,8 +899,12 @@ export async function requestReAdd(
     deps.log(
       `[READD] ${groupId.slice(0, 8)}... no member device online to Add this one - joining by itself in this pass (D1)`
     );
+    afterD1 = true;
     try {
-      outcome = await deps.mlsService.externalJoin(groupId, { welcomeOwed: 'ask' });
+      outcome = await deps.mlsService.externalJoin(groupId, {
+        welcomeOwed: 'ask',
+        ...newPersonDoor,
+      });
     } catch (e) {
       if (e instanceof NotAGroupMemberError) {
         await stopRecovering(groupId, 'server holds no membership row for us', deps);
@@ -854,6 +926,41 @@ export async function requestReAdd(
   deps.log(
     `[READD] ${groupId.slice(0, 8)}... externalJoin -> ${outcome.joined ? 'joined' : outcome.reason}`
   );
+  // NO LEAF OF THIS ACCOUNT IN A GROUP CONVERSATION'S TREE: a member's Add is the only door, so a
+  // member is asked - and NOTHING ELSE, whoever answers: a user with no leaf has nothing in the tree
+  // to vouch for it, so there is no self-join when nobody is online (mls-availability-no-holder.md,
+  // decisions of 2026-10-31). A stored ask reaches every member at their next connection; the member
+  // shows "X veut rejoindre la conversation" (slice 2, `askAMemberToAdmit`), and its Welcome is the
+  // door. Reached from the first join or from the D1 self-join, whose own ask (`selfJoinIfNobody`)
+  // the server did not keep - so this ask is the one that waits for a member. The cadence asks again
+  // until the Welcome lands, as for an invitation link's seat.
+  if (!outcome.joined && outcome.reason === 'no_leaf_of_user') {
+    // FROM THE D1 SELF-JOIN, ONE ASK WAS ALREADY PUT THIS PASS (`selfJoinIfNobody`, which the server
+    // did not keep): no second request now. The next pass's first join reads the same tree, answers
+    // `no_leaf_of_user`, and puts the new person's ask.
+    if (afterD1) {
+      deps.log(
+        `[READD] ${groupId.slice(0, 8)}... the self-join's base holds no leaf of this account any more - not joined; the next pass asks as a new person`
+      );
+      return;
+    }
+    const answer = await askAMemberToReAddUs(
+      groupId,
+      deps,
+      "no leaf of this account in the group's tree - a new person's door is a member's Add, never their own commit",
+      { asANewPerson: true }
+    );
+    // THE NOTICE IS THIS PASS'S OUTCOME: an ask the server took (`stored`, `forwarded`) puts it up, a
+    // refusal or no answer takes it down - neither is an ask, and the next pass puts it again.
+    const put = answer?.status === 'stored' || answer?.status === 'forwarded';
+    noteAskedAsANewPerson(groupId, put);
+    // RECORDED ONLY WHERE THE SEAT STAYS ASKED WITHOUT US ({@link askedAsANewPersonAt}): a `pending`
+    // row every member's sweep reads. Anywhere else the cadence puts the ask again on every pass.
+    if (put && reading === 'unhonoured-seat' && askedKey !== undefined) {
+      askedAsANewPersonAt.set(groupId, askedKey);
+    }
+    return;
+  }
   if (outcome.joined && outcome.alreadyHeld) {
     // THE GROUP WAS ALREADY HELD WHEN THE JOIN TOOK THE MLS LOCK, and nothing was built (review of
     // #2466). Usually a Welcome installed it while this recovery was on its way; or the engine held
@@ -907,6 +1014,8 @@ export async function requestReAdd(
     // docs/wiki/protocols/admission-fix-forward.md). The join read the served tree and found no leaf
     // of this account; only this seam knows which legitimate path brought it here - the
     // conversation's kind and the seat reading that opened the door - so it says so, once.
+    // Since slice 3 only a 1:1 reaches this (`entrant-direct-peer`): a group join asks instead, so a
+    // group kind reported here is the door failing, and the gate's reading (a) is what names it.
     if (outcome.enteredWithNoLeafAtEpoch !== undefined) {
       reportOwnUninvitedEntry(
         groupId,
@@ -1327,7 +1436,7 @@ async function askAMemberToReAddUs(
   groupId: string,
   deps: RecoveryDeps,
   context: string,
-  opts?: { selfJoinIfNobody?: boolean }
+  opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean }
 ): Promise<WelcomeRequestAnswer> {
   const short = groupId.slice(0, 8);
   deps.log(`[READD] ${short}... sendWelcomeRequest… (${context})`);
@@ -1525,6 +1634,9 @@ export function cancelReAdd(groupId: string): void {
   // outlive the thing it describes. Every caller of this function reaches it because the group is
   // healthy again - a Welcome landed, an external join succeeded, or WASM already holds the tree.
   noRepairerAt.delete(groupId);
+  // Nor an ask put as a new person: the group is joinable, the notice saying it waits comes down.
+  askedAsANewPersonAt.delete(groupId);
+  noteAskedAsANewPerson(groupId, false);
   // And so has the banner that said it could not be opened here (D5), and the user's choice to take
   // it off the list while it could not open.
   noteNoHolderReading(groupId, 'unknown', console.log);
