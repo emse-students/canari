@@ -302,6 +302,7 @@ export class MessagingController {
       requesterUserId: string;
       requesterDeviceId: string;
       selfJoinIfNobody?: boolean;
+      asANewPerson?: boolean;
     }
   ) {
     return this.messagingService.notifyWelcomeRequest(authUserId, {
@@ -309,6 +310,7 @@ export class MessagingController {
       requesterUserId: body.requesterUserId,
       requesterDeviceId: body.requesterDeviceId,
       selfJoinIfNobody: body.selfJoinIfNobody === true,
+      asANewPerson: body.asANewPerson === true,
     });
   }
 

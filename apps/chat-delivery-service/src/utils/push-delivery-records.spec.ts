@@ -4,6 +4,7 @@ import { Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import {
   APNS_VOIP_GONE,
+  messageWakeCode,
   PushDeliveryTally,
   pushFailureCode,
   PushDeliveryRecorder,
@@ -73,6 +74,33 @@ describe('push delivery records', () => {
       b.attempted(ios('x'));
       b.failed(ios('x'), 'messaging/b');
       expect(a.rows()).toEqual(b.rows());
+    });
+
+    it('counts a wake ON TOP of its accepted, and a wake fetch by its answer (content-free push, reading 4)', () => {
+      const sent = new PushDeliveryTally('message');
+      sent.attempted(android('t1'));
+      sent.accepted(android('t1'));
+      sent.woken(android('t1'), messageWakeCode(false));
+      sent.attempted(android('t2'));
+      sent.accepted(android('t2'));
+      sent.woken(android('t2'), messageWakeCode(true));
+      expect(sent.rows()).toEqual([
+        { platform: 'android', outcome: 'accepted', code: '', count: 2 },
+        { platform: 'android', outcome: 'attempted', code: '', count: 2 },
+        { platform: 'android', outcome: 'woken', code: 'message/silent', count: 1 },
+        { platform: 'android', outcome: 'woken', code: 'message/visible', count: 1 },
+      ]);
+
+      const fetched = new PushDeliveryTally('wake_fetch');
+      fetched.wakeFetched('android', 'served', 'message/visible');
+      fetched.wakeFetched('android', 'gone', 'message/visible');
+      fetched.wakeFetched('android', 'served', 'message/visible');
+      expect(fetched.rows()).toEqual([
+        { platform: 'android', outcome: 'gone', code: 'message/visible', count: 1 },
+        { platform: 'android', outcome: 'served', code: 'message/visible', count: 2 },
+      ]);
+      // A fetch is no provider acceptance: it stamps no `lastPushSentAt`.
+      expect(fetched.acceptedTokenIds()).toEqual([]);
     });
 
     it('names a throw that carries no code `none`, never its prose', () => {
@@ -259,12 +287,16 @@ describe('push delivery records', () => {
       recorder.record(manager, batch('social', 't2'), 'tr-2');
       recorder.record(manager, batch('social', 't3'), 'tr-3');
       recorder.fetched(manager, 'user-1', 'phone-1', 'wake');
+      const answers = new PushDeliveryTally('wake_fetch');
+      answers.wakeFetched('android', 'served', 'message/visible');
+      answers.wakeFetched('android', 'gone', 'message/silent');
+      recorder.record(manager, answers, 'wake');
 
       const exit = recorder.drainForExit();
       // Synchronously: nothing was awaited between the call and this line.
       expect(log).toHaveBeenCalledTimes(1);
       expect(String(log.mock.calls[0][0])).toBe(
-        '[PUSH_RECORD] exit - not yet written: attempted social:2, 1 fetched device(s); ' +
+        '[PUSH_RECORD] exit - not yet written: attempted social:2 wake_fetch(answers):2, 1 fetched device(s); ' +
           'write in flight: trace=tr-1 kinds=message fetched=0 - waiting for the writer'
       );
 

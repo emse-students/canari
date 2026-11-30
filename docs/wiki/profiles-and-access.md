@@ -776,8 +776,12 @@ is deleted, and the client no longer decides from `formation === 'ICM'`.
   `rulesOutsideCeiling` and the read-time ceiling are deleted). A post's audience widens only
   through a republication.
 - **Cache**: `SpacesService.setAudiences`/`setBde` and `addMember`/`removeMember` drop the
-  feed cache (keyed per reader; no TTL was added). A change to a user's campus or cursus is
-  served stale for at most the existing 30 s TTL. **A follow that begins or ends drops ITS READER'S
+  feed cache (keyed per reader; no TTL was added). A change to a user's campus or cursus
+  by an administrator's profile correction drops THAT READER'S pages (`ReaderFeedPagesClient` in core-service,
+  `POST internal/users/:userId/feed-pages/invalidate` in social-service, `invalidatePostListCacheFor`;
+  best-effort and loud, `[FEED_PAGES]`, fired by `ProfileEditService` only when the row's campus or cursus
+  moved; 2026-11-30). The sign-in sync of a profile changed at MiConnect still serves stale for at most the
+  30 s TTL: a person's session opens a feed AFTER that sync. **A follow that begins or ends drops ITS READER'S
   pages and nobody else's** (`dropFeedPagesOfReader`, `follows/follow-feed-cache.ts`, 2026-11-15):
   an association followed (on every successful call, a repeat included, so the retry of a call whose drop failed still leaves the pages right) or unfollowed, a request accepted (the new follower's pages). What a
   reader follows decides their own pages only, so the per-reader generation moves

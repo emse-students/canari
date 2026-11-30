@@ -651,6 +651,29 @@ removing the read-side call fails it; a line this build stored, capped or not, n
 writer's amplification test pins at zero, and it would buy nothing: the read-side pass already
 covers every line, and it also covers whatever a FUTURE rule change finds in lines stored today.
 
+### A line lost at a record seam is counted, not inferred (1.8.4)
+
+**The question.** In the iPhone ring pulled on 2026-11-26 the line naming a sweep's cause was absent
+while the pass's own line was present, with a record seam at that exact spot. The audit of
+`appLog.ts` found no defect (a batch is one record, a failed write re-queues its lines in front of the
+ones that arrived, the only silent drops are the memory bound and the capture re-entrancy guard, both
+counted in the header) - but nothing PROVED it, and a pulled ring did not carry the counters.
+
+**The proof, in the ring.** Every line gets a sequence number when it is captured (per session, from 1,
+kept through a re-queue); every record stores its `session`, `firstSeq`, `lastSeq` and `droppedFront` (the
+numbers the memory bound dropped from its front). `readAppLog` compares each record with the HIGHEST
+number an earlier record of THE SAME session reached (two tabs interleave; an older build's record has no
+numbers and is skipped) and `countSeamGaps` counts what is missing, minus what `droppedFront` explains:
+`G` is the UNEXPLAINED loss only, and a memory-bound drop (counted in `D`) is not in it. A number stored
+twice is counted as overlap. The export header says it: `# N lines - ... - D lines dropped - G lines
+missing at a record seam - O lines stored twice`, or `record seams not measured` when the records were
+not read (no storage, a discarded log, a failed read). A non-zero `G` is also ONE `[APPLOG]` warning per
+gap, keyed durably by the record's key (`canari_applog_gaps_said`), so an export never repeats it. A
+seam that loses lines with `D` at 0 is a defect of the writer, and the next iPhone pull now says which it was.
+
+Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Reading owed:
+[reading entry](../backlog.d/reading-owed-the-in-app-log-reports-a-lost-line-at-a-record-seam.md).
+
 ### The push service's lines in the in-app log (2026-11-04)
 
 **The log above is the WebView's console, and the Android push service is not in it.** The FCM
@@ -5899,12 +5922,51 @@ The bundle needs Chrome 111 or newer: Vite's default build target, Tailwind 4 an
 
 **Native side: log only.** `CanariApplication.logWebViewVersion` logs the WebView package and version at startup, at info level (`adb logcat -s CanariApplication`, whatever `TAG` holds). It is not sent with the device registration: that payload is being changed in another pull request, and the page already knows the version from its user agent.
 
+## How the last process ended is written at the next start
+
+`[APPLOG] the previous session ended while on screen (killed or crashed)` could not say which, and a
+death IN FRONT is not an Android background reclaim (the 1.8.2 log of a MiGallery handoff,
+[sessions](../sessions.md#one-tap-is-one-open-the-handoff-has-an-in-flight-guard-owners-log-of-2026-11-27-184)).
+Android 11+ keeps the reason of each of an app's last deaths. `CanariApplication.reportPreviousProcessExit`
+reads them (`ActivityManager.getHistoricalProcessExitReasons`, the newest of the MAIN process among five)
+in the storage-backed start-up, after `logWebViewVersion`, and writes ONE line through the push
+service's own log (`FcmLog`, the file the page takes into the in-app log as `[NATIVE_PUSH]`):
+
+`[PROCESS_EXIT] the previous process ended at <local time>: reason=<name> importance=<bucket> status=<n>`
+
+- **Pure formatter** `fr.emse.canari.push.ProcessExitLine` (JVM-tested, `ProcessExitLineTest`): the
+  reason's name (`low-memory`, `native-crash`, `anr`, `user-stopped`, ... - an unknown code keeps its
+  number), the importance bucket the process had when it died (`foreground` ... `cached`), the status
+  (the signal for a kill, the exit code for a self-exit) and the instant. No description string - the
+  system fills it with free text - and nothing of the app's content, so the line is safe under the
+  native log-content rule.
+- **Which level.** A WARNING must accuse something. Crash, native crash, ANR, initialisation failure and
+  excessive resource usage are `W` whatever the process was doing. A kill by the system (low memory,
+  a signal, a dead dependency) is `W` only when the process was one the user could see or hear
+  (importance at or below `perceptible`); a CACHED or service process reclaimed is the system working
+  as designed and an `I`, recorded on purpose (`FcmLog.iRecorded`). A stop the user, the app or an
+  update asked for is an `I`.
+- **Once per death, by identity.** The `pid:instant` of the newest death reported is durable state
+  (`canari_one_time_steps` / `last_process_exit_reported`), compared for EQUALITY, never ordered: a clock
+  corrected backwards cannot silence a later death. Every record in front of it in the system's list
+  (newest first, at most five) is reported, oldest first, so several deaths during direct boot are all
+  said. The marker moves only once the line REACHED the in-app log (`NativePushLog.recordLine` answers
+  its success); a refused append is tried again at the next start. Each silent return (before Android
+  11, no manager, no main-process record, already reported) leaves a logcat-only `Log.d`. A low-memory
+  kill is `W` for a `top-sleeping` process too. The time carries its UTC offset.
+- **Never fatal, never noisy.** A failed read is one error line by class (`FcmLog.e`, so it reaches the in-app log); a locked (direct boot) start
+  defers with the rest of the storage-backed work.
+
+Tests: `ProcessExitLineTest` (the line, every documented reason named, the importance thresholds, the
+level table, once-only). The Kotlin compiles only on CI's Android job (no Linux NDK here). Reading owed
+on the Mi 9T: [reading entry](../backlog.d/reading-owed-the-next-start-logs-why-the-last-process-died.md).
+
 ## The background join says WHY it failed (owner's log of 2026-11-27, 1.8.4)
 
 `nativeProcessWelcomeBackground` used to answer a bare boolean, so the push service logged
 `processReceivedWelcomeBackground: join failed group=...` at error with no cause, and the Rust line
-that held it is lost in a killed app (no logger yet,
-[entry](../backlog.d/p2-the-rust-half-of-a-push-in-a-killed-android-app-logs-nowhere.md)). It answers
+that held it was lost in a killed app (no logger yet; one is installed at `JNI_OnLoad` since 1.8.4,
+[below](#the-rust-half-of-a-push-in-a-killed-android-app-logs-184)). It answers
 a token classified where it is thrown (`BackgroundJoinError`): `joined`, or `failed:<cause>:<prospect>`
 with the cause `write-refused` (foreground active, `mls.bin` moved: NOT_YET, warn - the app's own load
 joins the group), `welcome-refused` or `state-unreadable` (never from this state: error).
@@ -5918,3 +5980,46 @@ success (`process_welcome` answers it `Ok`), so it never reaches the failure bra
 send path says ONE warn line (`drainOutboxBackground: batch encrypt failed (<prospect>: <cause>) -> N
 message(s) stay queued`): an info line reaches logcat only, so the cause would vanish from the exported
 log, and NOT_YET also covers untyped OpenMls faults.
+
+## The Rust half of a push in a killed Android app logs (1.8.4)
+
+**The hole.** `tauri_plugin_log` installs the logger when Tauri starts. A push in a dead app calls
+Rust through JNI in a process where Tauri never starts, so every `[PushBG]` line of
+`mobile/background.rs` went to the `log` crate's no-op logger - exactly the lines a killed-app
+notification defect needs.
+
+**One logger for the whole life of the process** (`src-tauri/src/process_logger.rs`):
+
+- `JNI_OnLoad` - the first Rust code any push can run - installs `ProcessLogger` as the global logger,
+  before it logs anything. Until the plugin's sink exists, a record goes to logcat through
+  `android_logger::log`, the very call the plugin's own stdout target makes, so a line reads the same
+  either way; `openmls` is filtered as the plugin's builder does (`level_for("openmls", Off)`), and the
+  level is Debug.
+- A NORMAL start must not break on it: the plugin's setup returns an error when its own
+  `set_boxed_logger` finds the slot taken. So on Android the plugin is no longer registered in the
+  builder chain. The first thing `setup` does is `Builder::split` (the same configuration,
+  `log_plugin_builder()`, shared with desktop and iOS, which keep the ordinary plugin), hand the sink to
+  `ProcessLogger::attach` and register the split plugin. From then on a record goes to the plugin's sink
+  (logcat, the log file, the WebView) and NOT also to the fallback: one write per record.
+- A second attach is refused and said at error (setup ran twice); a failed `set_logger` at load is
+  written to logcat directly, there being no logger to tell.
+
+**What reaches only logcat, stated.** The plugin's sink needs the `AppHandle` (the log directory, the
+WebView), which exists only in `setup`, so it cannot be attached earlier: the Rust lines of the other
+plugins' initialisation, and EVERY line of a killed-app process (no WebView lives there to carry a line
+into the in-app log), go to logcat only, in the plugin's own `[target] message` shape so one grep works on
+both phases. The exported in-app log therefore never contains a killed-app push's Rust lines; what that
+push says to the in-app log is the Kotlin service's file (`NativePushLog`). The level and the silenced
+`openmls` target are one constant each (`process_logger::MAX_LEVEL`, `SILENCED_TARGET`), read by the
+plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`) fails if
+`log_plugin_builder().build()` ever becomes reachable on Android, which is what would bring the second
+`set_boxed_logger` back. Dependency: `android_logger` at the version the log plugin already locks.
+
+**Still open.** The same typed answer as the Welcome join
+([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
+entry points that answer a bare boolean ([entry](../backlog.d/p2-the-other-native-push-entry-points-answer-a-bare-boolean.md)).
+
+Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
+a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
+starting with the same letters is kept). Android-only code compiles on CI's Android job. Reading owed:
+[reading entry](../backlog.d/reading-owed-the-rust-half-of-a-push-in-a-killed-android-app-logs.md).
