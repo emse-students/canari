@@ -988,6 +988,9 @@ class MainActivity : TauriActivity() {
         }
         MlsBackgroundWorker.resetFailureFlag(this)
         OutboxRetryWorker.resetFailureFlag(this)
+        // The mail watch, from durable state: a copy sealed and nobody watching resumes the native
+        // watcher now, the one moment a foreground start is always allowed (MailWatchService.onAppOnScreen).
+        MailWatchService.onAppOnScreen(this)
         // No replay of a held frame runs beside the app's engine ([HeldFrameWorker]): its jobs are
         // cancelled, its frames KEPT (an app opened offline drains nothing) and handed back at onPause.
         // Off the main thread (a file read and a WorkManager call), AFTER `isInForeground = true`
