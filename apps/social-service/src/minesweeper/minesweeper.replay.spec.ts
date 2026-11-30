@@ -417,18 +417,41 @@ describe('issuing and starting challenges: nothing is voided, shopping is visibl
 
   it('stays quiet for 10 challenges without a score in the hour, warns at 11', async () => {
     expect((await startWithRecentCount(10)).warn).not.toHaveBeenCalledWith(
-      expect.stringContaining('many challenges issued')
+      expect.stringContaining('many unstarted challenges issued')
     );
     const eleven = await startWithRecentCount(11);
     expect(eleven.warn).toHaveBeenCalledWith(expect.stringContaining('last_hour=11'));
   });
 
-  it('counts boards FETCHED in the last hour that hold no score: a player losing many games is not shopping', async () => {
+  it('counts only boards never started: 30 lost (played) challenges stay quiet, 11 unstarted warn', async () => {
+    // A tiny fake of the table: the count honours the statuses the SQL names.
+    const run = async (statuses: string[]) => {
+      const { service, challenges } = build();
+      challenges.query.mockImplementation(async (sql: unknown) => {
+        const named = /c\.status IN \(([^)]*)\)/.exec(String(sql))?.[1] ?? '';
+        const allowed = [...named.matchAll(/'(\w+)'/g)].map((m) => m[1]);
+        return [{ n: statuses.filter((st) => allowed.includes(st)).length }];
+      });
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      warn.mockClear();
+      await service.startChallenge('user-1', 2);
+      return warn;
+    };
+    expect(await run(Array(30).fill('played'))).not.toHaveBeenCalledWith(
+      expect.stringContaining('many unstarted challenges issued')
+    );
+    expect(await run(Array(11).fill('open'))).toHaveBeenCalledWith(
+      expect.stringContaining('last_hour=11')
+    );
+  });
+
+  it('the count query names the never-started statuses, the window and the no-score rule', async () => {
     const { challenges } = await startWithRecentCount(0);
     const [sql, params] = challenges.query.mock.calls[0] as unknown as [string, unknown[]];
     expect(sql).toContain('NOT EXISTS (SELECT 1 FROM minesweeper_scores');
     expect(sql).toContain('"startedAt" >');
-    expect(sql).not.toContain('status');
+    expect(sql).toContain("c.status IN ('open', 'expired')");
+    expect(sql).not.toContain('played');
     expect(params[0]).toBe('user-1');
   });
 

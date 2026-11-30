@@ -131,22 +131,24 @@ export class MinesweeperService {
   /**
    * BOARD SHOPPING IS VISIBLE, NOT BOUNDED (owner, 2026-11-30: a win is never lost, so no challenge is
    * ever voided or refused for its age): WARN when this user has been issued more than
-   * `MAX_ISSUED_PER_HOUR` challenges in the last hour that hold no score. It counts boards FETCHED,
-   * not games lost, so a player losing many games stays quiet and a hoarder or shopper does not. The
-   * hour is a window for a signal, not a timer anything depends on.
+   * `MAX_ISSUED_PER_HOUR` challenges in the last hour that were NEVER STARTED (`open` / `expired`, no
+   * score). An honest client starts every challenge it is issued except the one spare it holds, so a
+   * lost game (`played`) never counts: only boards fetched and not played, which is what shopping
+   * looks like. A build before this change never reports a start and can trip it until it updates.
+   * The hour is a window for a signal, not a timer anything depends on.
    */
   private async warnIssuedWithoutScore(userId: string, now: Date): Promise<void> {
     const since = new Date(now.getTime() - ISSUE_WINDOW_MS);
     const rows = (await this.challenges.query(
       `SELECT COUNT(*)::int AS n FROM minesweeper_challenges c
-       WHERE c."userId" = $1 AND c."startedAt" > $2
+       WHERE c."userId" = $1 AND c."startedAt" > $2 AND c.status IN ('open', 'expired')
          AND NOT EXISTS (SELECT 1 FROM minesweeper_scores s WHERE s."challengeId" = c.id)`,
       [userId, since]
     )) as Array<{ n: number | string }>;
     const issued = Number(rows[0]?.n ?? 0);
     if (issued > MAX_ISSUED_PER_HOUR) {
       this.logger.warn(
-        `minesweeper many challenges issued without a score user=${userId} last_hour=${issued}`
+        `minesweeper many unstarted challenges issued user=${userId} last_hour=${issued}`
       );
     }
   }
