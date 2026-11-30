@@ -1087,7 +1087,7 @@ launches, and the app then ended (the next start logged `the previous session en
 **What killed the app is NOT established**: the marker says the process died IN FRONT, which does not
 fit Android reclaiming a backgrounded app, and the log cannot say more. The tap-triple is the proven
 defect and is removed; whether it was the trigger is for the next log to say - the cause is owed by
-[the exit-reason entry](backlog.d/p3-the-next-start-logs-why-the-last-process-died.md).
+[the exit-reason line](frontend/mobile.md#how-the-last-process-ended-is-written-at-the-next-start), written at the next start since 1.8.4.
 
 The opener keeps the opens whose mint has not settled (`opening`, keyed site + destination): a second
 tap on the SAME open is dropped with one info line, and the key is released only when the open has
