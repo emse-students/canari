@@ -3090,6 +3090,12 @@ reports it as a bare `TypeError: fetch failed` and the handler answered a generi
 `url-guard.spec.ts` pins the pairing offline: a fetch to `localhost` must fail with `ESSRFBLOCKED`
 (our lookup ran) and nothing else.
 
+#### Canva serves a bot User-Agent a shell page (2026-11-30)
+
+Canva answered `CanariLinkPreview/1.0` with a 200 "Unsupported client" page (`og:title=""`, a non-empty `<title>` and description both reading "Unsupported client - Canva", a generic image) after `canva.link` 301ed to `canva.com`. The same link gave the real tags to browsers, `facebookexternalhit`, `Twitterbot`, `Discordbot`, and to any UA carrying a `Safari/537.36` token. Only Canva was measured. `LINK_PREVIEW_USER_AGENT` (`utils/url-guard.ts`) is now the one UA of every outbound preview call: `Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36` - a browser-shaped frame (AppleWebKit/Safari tokens) carrying our bot name and contact URL. Impersonating another unfurler or Chrome was refused.
+
+**No shell detector, decided.** A detector was written (blank `og:title`) and dropped after review: the shell's `<title>`, description and image are all non-empty, so a rule narrow enough to avoid false positives (a blank `og:title` beside a good `<title>`, image or oEmbed link still gives a good card through the existing fallback) cannot catch it structurally, and only its wording would. A defence with false positives is worse than none. If another site ships such a shell, the fix is that site's UA, found by measuring it. The success cache is in memory (`TtlCache`), so cards cached before this fix expire within six hours or at the next deploy; nothing in the database or redis to purge.
+
 #### One fetch per page per six hours, not one per reader per render
 
 `TtlCache` (`utils/ttl-cache.ts`) is a bounded map with a per-entry TTL and LRU eviction, and
