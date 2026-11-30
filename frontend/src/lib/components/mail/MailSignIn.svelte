@@ -60,6 +60,12 @@
   let busy = $state(false);
   let addressInvalid = $state(false);
   let failure = $state<MailErrorKind | null>(null);
+  /**
+   * Whether this screen sent a sign-in of its own: from then on ITS outcome is what is said, and the
+   * refusal a resume met (`relayRefused`) is no longer - neither while the submit is in flight nor
+   * after it.
+   */
+  let submitted = $state(false);
   let activating = $state(false);
   let activationFailed = $state(false);
 
@@ -69,9 +75,12 @@
       ? m.mail_signin_address_invalid({ domains: DOMAINS })
       : undefined
   );
-  /** What failed last: this screen's own submit, else the refusal a resume met (`relayRefused`). */
+  /**
+   * What failed last: this screen's own submit, else - until the member submits - the refusal a
+   * resume met (`relayRefused`).
+   */
   const shownFailure = $derived<MailErrorKind | null>(
-    failure ?? (relayRefused ? 'relay_not_eligible' : null)
+    failure ?? (relayRefused && !submitted ? 'relay_not_eligible' : null)
   );
   const passwordError = $derived(
     shownFailure && shownFailure !== 'not_eligible' ? mailErrorText(shownFailure) : undefined
@@ -92,6 +101,7 @@
       `sign-in submitted (remember: ${remember}, address ${address !== null && email.trim().toLowerCase() === address.trim().toLowerCase() ? 'prefilled' : 'typed'})`
     );
     busy = true;
+    submitted = true;
     try {
       await onSignIn(email, password, remember);
       password = '';

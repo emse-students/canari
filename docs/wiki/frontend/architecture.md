@@ -976,7 +976,7 @@ Reported by the owner: in the form editor, dragging across the question title to
 
 Decide where a move or a measure lives by asking WHICH element it needs: put it on that element's own action, or drive it from the DOM that changes.
 
-## A write from an effect re-runs a block that re-reads later (Svelte 5.59, 2026-11-25)
+## A write from an effect re-runs a block that re-reads later (Svelte 5.58.1, 2026-11-25)
 
 **Never write, from an `$effect`, state that an `{#each}` reads when that each sits under a branch another write of the same flush can close - derive it instead.** A write from an `$effect` re-runs the blocks that read it EAGERLY, in a new batch, and since 5.58.1 (sveltejs/svelte#19030; 5.58.0 passes, 5.58.1, 5.59.0 and 5.59.1 throw) an eagerly re-run `{#each}` registers a commit callback that reads its collection AGAIN when the batch commits (`each.js`, `commit`: *"we read the collection as the committing batch sees it"*). Callbacks run in registration order, so when a later effect of the same flush empties the list, the each's commit reads the emptied value BEFORE the `{#if}` around it (registered after it) is torn down. A snippet argument and a component prop are getters, so narrowing in the `{#if}` protects nothing: the each re-reads the source. **Upstream:** tracked as sveltejs/svelte#19371, fix PR #19372 (it skips the deferred commit of a deselected branch), verified locally to fix our variant too. The rule (derive, never write from an effect) stays whichever release carries the fix.
 

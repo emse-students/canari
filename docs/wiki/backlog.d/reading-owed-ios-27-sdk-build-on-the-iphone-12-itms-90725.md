@@ -76,3 +76,7 @@ with its unread dots (system_components); a relaunch straight to the feed with n
 and its tap launching the app on that conversation (notification); "Our other sites" opening MiGallery
 in Safari (opener); the native document picker and the native save sheet (dialog). customtabs was read
 on `1.8.0-alpha.6`. Owed: gallery, biometric, CallKit (above).
+
+**2026-11-25, `1.8.2-alpha.1` (written down 2026-11-30): the upload PASS again** (Xcode 27.2, no
+`ITMS-90725`); on the phone the glass tab bar and the relaunch with no PIN prompt PASS, the Files save
+sheet as expected. **Still owed:** gallery, biometric, CallKit.

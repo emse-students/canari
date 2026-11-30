@@ -93,13 +93,17 @@ Sources: `infrastructure/authentik/blueprints/`, [authentik](../infrastructure/a
 (pending merge, branch `feat/miconnect-terms-of-use`). Recipients: Canari, Sky, MiGallery, Le Cercle,
 the wiki Mino (Wiki.js - [mino-access](../infrastructure/mino-access.md); the Omeka archives were retired on
 2026-11-27, their provider deleted by the next stable), and since 2026-11-25
-the Rootz association's MDE network console, for the members of `acces-reseau` only; the school's CAS
-is the source. **The public face is `/legal/miconnect`, the ONE detailed copy** (the notice of
+the Rootz association's MDE network console, for the members of `acces-reseau` only; and since
+2026-11-30 the "Jeu BDE", a game of the student office (application slug `jeu-bde`, created by hand
+on 2026-11-29 and kept by the owner, [decisions](../decisions/owner-decisions-of-2026-11-30.md) item 10,
+absorbed into the blueprints): EVERY account may sign in to it, and for whoever does it receives the
+member's REAL e-mail address (not the synthetic one other clients get), with refresh tokens valid
+30 days; the school's CAS is the source. **The public face is `/legal/miconnect`, the ONE detailed copy** (the notice of
 `45-consent.yaml` is two sentences and its link since 2026-11-27). Its revision of 2026-11-27 names
 every recipient above - the console and what it receives, and the two OIDC subjects Sky, MiGallery and
 Le Cercle receive in a signed token at an Alumni merge - describes the manual merge (D55: the e-mail
 and last sign-in of every eligible account a name search finds, read and not kept; the names re-checked
-at the sign-in), drops the archives, and says the cotisant rule opens MiGallery, Le Cercle and MinoWiki. **Only a MATERIAL change asks every account
+at the sign-in), drops the archives, and says the cotisant rule opens MiGallery, Le Cercle and MinoWiki. Its minor revision of 2026-11-30 (`updated` only) names the Jeu BDE and what it receives; Canari's own privacy policy lists no MiConnect client, so it is unchanged. **Only a MATERIAL change asks every account
 again** (owner, 2026-11-27, [decisions](../decisions/owner-decisions-of-2026-11-27.md)): a minor revision
 moves the page's `updated` date and not `acceptedVersion`, which stays `2026-11-24` for this one. Backups: `authentik_db.sql.gz`, 14 days (section 7); the release's rollback copies, 3 copies
 and 30 days at most (M3). The public face is the MiConnect terms (`/legal/miconnect`, section 5),

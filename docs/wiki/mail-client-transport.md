@@ -771,8 +771,13 @@ passe" (ticked by default, on every platform - D6), the button, and ONE muted li
   link "Se reconnecter avec MiConnect" (`startSchoolMailActivation('/mail')`) appears under the
   error, and nowhere else. A 4005 met by the badge's warm-up (a resume from the remembered password)
   shows the same refusal and link at once (`relayRefused`, from the store's typed `error`), not only
-  after a press. Before the 1.8.4 stable that link still loops (the live MiConnect lacks
-  `school_mail`, below).
+  after a press, and is HIDDEN from the moment the member presses "Se connecter" (`submitted`): from
+  then on that sign-in's own outcome is what the screen says (review of #4279). Before the 1.8.4
+  stable that link still loops (the live MiConnect lacks `school_mail`, below).
+- **Nothing remembered is said before the device key is asked** (review of #4279): a renewal first
+  reads whether a sealed entry EXISTS (`hasRememberedMailPassword`, no key needed), so an account with
+  nothing remembered stays signed out (or is asked `not_remembered`) and never reads
+  `device_locked`, a lock that would hide nothing.
 - **A typed, remembered mailbox resumes at every start** (review of #4279, P2-1): the tab's opening
   (`openTabOf`) warms up on `unknown` too - a no-op with nothing remembered - and D1 then follows the
   READY session (`MailStore.eligibility` reads the session's mailbox before the identity's), so the

@@ -436,6 +436,25 @@ describe('MailSession renewal (driven by the answer, never a clock)', () => {
     expect(s.state).toEqual({ kind: 'needs_password', account: ADDRESS, reason: 'device_locked' });
   });
 
+  it('a locked device with NOTHING remembered says nothing is remembered, not that it is locked', async () => {
+    const server = mailbox();
+    const { s, lock } = session(server);
+    await s.signIn(ADDRESS, GOOD, false);
+    lock();
+    server.expireAll();
+    await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'session_expired' });
+    expect(s.state).toEqual({ kind: 'needs_password', account: ADDRESS, reason: 'not_remembered' });
+  });
+
+  it('a cold resume on a locked device with nothing remembered stays signed out', async () => {
+    const server = mailbox();
+    const { s, lock } = session(server);
+    lock();
+    expect(await s.resume()).toBe(false);
+    expect(s.state.kind).toBe('signed_out');
+    expect(server.zimbra.requests).toHaveLength(0);
+  });
+
   it('resume opens the mailbox from the remembered password, and stays signed out without one', async () => {
     const server = mailbox();
     const first = session(server).s;

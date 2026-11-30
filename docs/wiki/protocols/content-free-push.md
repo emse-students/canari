@@ -375,7 +375,10 @@ app or signs out" - true as written, since serving does not delete.
   entitlement (granted by Apple on request) the extension must deliver SOMETHING for every alert push.
   So a `gone` answer is drawn passive ("already received"), and a failure is drawn as the honest
   sentence. **Owner, 2026-11-04 (N1): no request to Apple for that entitlement** - iOS keeps drawing an
-  honest alert for every wake (section 11).
+  honest alert for every wake (section 11). **Reversed by the owner on 2026-11-30**: the entitlement is
+  to be REQUESTED, for two cases (a campus trend for a post this device already displayed; a push stale
+  once decrypted, such as a message already read elsewhere). The request is not sent yet, and until
+  Apple grants it iOS behaves exactly as described here.
 - **Silent wakes are best effort**, as silent frames already are: `content-available` pushes are
   throttled by the system and not delivered to an app the user force-quit. Read receipts and
   own-device dismissals lose nothing new: the next activation clears every conversation's
@@ -647,7 +650,7 @@ both platforms and deletes the full builders, `push_mode` and the legacy-sentenc
 
 | # | Question | Owner's decision |
 | --- | --- | --- |
-| N1 | Ask Apple for the notification-filtering entitlement, so a `gone` wake draws nothing on iOS? | **No.** iOS keeps drawing an honest alert for every wake: the "could not be loaded" sentence for a failed fetch, the passive "already received" line for a `gone` answer (section 4.2) |
+| N1 | Ask Apple for the notification-filtering entitlement, so a `gone` wake draws nothing on iOS? | **No** (2026-11-04). iOS keeps drawing an honest alert for every wake: the "could not be loaded" sentence for a failed fetch, the passive "already received" line for a `gone` answer (section 4.2). **Reversed 2026-11-30 ([decisions](../decisions/owner-decisions-of-2026-11-30.md)): request it, for BOTH cases** - a campus trend for a post this device already displayed, and a push that is stale once decrypted (a message already read elsewhere). Not yet requested; iOS is unchanged until Apple grants it, and the design that uses it is written then. |
 | N2 | Calls through a fetch (an opaque `ringId` ring)? | **No.** Only the cheap half: `call_ring_end` drops `groupId` (WP-W6); the ring stays immediate, ids only (section 6) |
 | N3 | Retire the full path (WP-W7, raise `minClientVersion`)? | **Yes**, once the devices still on it are few - the measure and its thresholds are in section 8.1 |
 

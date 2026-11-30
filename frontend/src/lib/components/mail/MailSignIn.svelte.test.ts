@@ -161,4 +161,25 @@ describe('MailSignIn', () => {
     expect(root.textContent).toContain(mailErrorText('relay_not_eligible'));
     expect(root.querySelector('[data-mail-activate]')).not.toBeNull();
   });
+
+  it('a sign-in pressed after a resume 4005 hides the refusal and the link while it runs', async () => {
+    let finish!: () => void;
+    const onSignIn = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const root = render({ address: 'camille.martin@etu.emse.fr', relayRefused: true, onSignIn });
+    type(fields(root).password, 'secret');
+    await submit(root);
+    expect(onSignIn).toHaveBeenCalledOnce();
+    expect(root.textContent).not.toContain(mailErrorText('relay_not_eligible'));
+    expect(root.querySelector('[data-mail-activate]')).toBeNull();
+    finish();
+    await tick();
+    flushSync();
+    expect(root.textContent).not.toContain(mailErrorText('relay_not_eligible'));
+    expect(root.querySelector('[data-mail-activate]')).toBeNull();
+  });
 });

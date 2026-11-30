@@ -144,6 +144,16 @@ export async function rememberMailPassword(
   return written;
 }
 
+/**
+ * Whether an entry is stored for `userId` at all - read WITHOUT the device key, so a renewal with
+ * nothing remembered answers "nothing remembered" even while the key is not held, rather than
+ * "the device is locked" (a lock that would hide nothing). An entry that will not open still counts:
+ * only the key can tell it apart.
+ */
+export function hasRememberedMailPassword(userId: string, store: Storage = localStorage): boolean {
+  return store.getItem(ACCOUNT_KEY.mailSealedPassword(userId)) !== null;
+}
+
 /** Reads the remembered password, inside the storage gate. */
 export async function readRememberedMailPassword(
   userId: string,

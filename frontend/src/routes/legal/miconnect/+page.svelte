@@ -32,7 +32,7 @@
 <LegalDocument
   title={m.legal_miconnect_title()}
   subtitle={m.legal_miconnect_subtitle()}
-  updated="29/11/2026"
+  updated="30/11/2026"
   {sections}
 >
   <section id="objet">
@@ -145,6 +145,12 @@
       complet, leur identifiant, un identifiant technique et le nom de son groupe d'accès (<code
         >acces-reseau</code
       >), rien de leur profil.
+    </p>
+    <p>
+      Le "Jeu BDE", un jeu du bureau des élèves, est ouvert à tout compte MiConnect. Il ne reçoit
+      des données que si tu t'y connectes, et reçoit alors ton adresse e-mail réelle (pas l'adresse
+      technique que MiConnect donne à certains services). Ta connexion y reste valable jusqu'à 30
+      jours sans te redemander de te connecter.
     </p>
     <p>
       MiConnect fonctionne sur le serveur partagé de l'École, administré avec sa direction des

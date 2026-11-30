@@ -121,3 +121,8 @@ target (-16 to -18, the lever named above, peak clamp kept). **Still open:** tha
 **2026-11-25, `1.8.1-alpha.1` (iPhone 12): row 1 PASS again.** A note through the lock gesture in a DM: `capture as recording (call phase none)`, `the microphone reports unknown (ch=unreported): recorded through a one-channel downmix at 48000 Hz, context suspended`, `capture: echo=false noise=unsupported agc=unsupported rate=48000 size=unreported ch=unsupported rec=mono-downmix ... mime=audio/mp4 bps=192000`, `downmix context running`; no `downmix context did not start`, no field `undefined`; the audio session `ambient -> play-and-record` for the note and back to `ambient` at release. **Still owed, and only this:** the loudspeaker after a note (row 2), read by ear on the iPhone.
 
 **2026-11-25, `1.8.1-alpha.2` (Mi 9T): rows 1, 2, 6 and 7 PASS; row 3 still owed.** Capture line `echo=false noise=false agc=false ch=1 rec=as-granted`; `dumpsys audio` while holding: mode NORMAL, source CAMCORDER. A press through the permission prompt logged `the press was interrupted while arming (page hidden)` and recovered; a banner during a 12 s hold did not end it. **Still owed:** row 3 (loudness, spectral cutoff, Bluetooth headset): the notes were near-silent because no real sound reached the phone; it needs a voice or a source at the microphone, or the headset.
+
+**2026-11-25, `1.8.2-alpha.1` (written down 2026-11-30).** Mi 9T: rows 1 and 2 PASS, row 3 not taken.
+iPhone 12: row 1 PASS; row 3's container is now MONO (`channels=1`, it was 2 on `1.8.0-alpha.4`), the
+loudness comparison itself not taken; row 2 partial; rows 6 and 7 not taken that day (already closed on
+the iPhone on 2026-11-23). **Still owed:** row 3's sound on both phones.
