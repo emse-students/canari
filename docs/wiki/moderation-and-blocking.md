@@ -404,6 +404,38 @@ in its scope - which says the author belongs to another BDE's spaces. This follo
 moderation goes to the author's BDE: serving the controls to the right BDE alone is what tells the
 others they are not it.
 
+### A moderator erases a bio (decision 16, 2026-11-30)
+
+An offensive bio used to end in a mute, which leaves the text up. The platform admin and a BDE moderator
+of one of the person's spaces may now EMPTY it ([moderation-authority](moderation-authority.md), decision 16:
+erased, never rewritten).
+
+- **The route** is core-service's, because `users.bio` is its column: `POST /api/users/:id/bio/erase`
+  (`users/bio-erasure.controller.ts`), 204, body `{ reason? }` and NOTHING else. A `bio` or any other field is a
+  400 `BIO_ERASURE_TAKES_NO_TEXT` (the route's own pipe, `dto/erase-bio.dto.ts`: the global pipe would strip it
+  silently), so the route can never become a rewrite. The write is `UsersService.eraseBio`, one column-scoped
+  `UPDATE ... SET bio = NULL`; an erased bio reads empty everywhere (`bio: null`), a deleted person is a 404, an
+  already empty bio is not an error.
+- **The platform admin** (`x-global-admin`) is global. **A BDE moderator is judged by social-service**, never by a
+  copy of the predicate: core-service holds no association membership. `BioErasureService` posts
+  `{ moderatorId }` to `POST /api/internal/moderation/users/:userId/may-moderate` with the internal secret
+  (`internal/internal-moderation.controller.ts`), which runs `AssociationsService.assertModeratesUser`: the door
+  (`isContentModerator`), then `mayModerateUser` (`bdeModeratesUserSql`), the predicate of the mute. A refusal is the
+  mute's typed 403 (`MODERATOR_REQUIRED`, `MODERATION_OUT_OF_SCOPE`, `MODERATION_OUTSIDE_OWN_INSTITUTION`), forwarded
+  untouched, so the one client wording (`describeModerationRefusal`) covers it. **A failure to ASK** (social-service
+  down, a timeout, the secret refused) is a typed 503 `BIO_ERASURE_SCOPE_UNAVAILABLE` and nothing is erased.
+- **The reports queue.** A `user` report offers *Effacer la bio* beside the mutes, drawn from the same
+  `canMuteReportedUser` the server serves (the reach of the two acts is the same, per the grid); the act then
+  reviews the report. A failed erasure leaves it pending. A post or a comment report does not offer it: the bio is a
+  person's text, and the report to file is the person's.
+- **The reason** (optional, 500 characters) is accepted and logged by length only: it has no home until
+  [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) (1.8.6). Nor is the person told
+  until [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) (1.8.7), which also covers
+  mutes. No migration.
+- **Only the bio**: the name, the cursus and the posts are MiConnect's, rewritten at every sign-in, and are not
+  covered. `ModerationController.assertModeratesUser` (the mute's) composes the same three calls inline;
+  folding it onto `AssociationsService.assertModeratesUser` is left for the journal's change to that controller.
+
 ### Anonymous posts - the fourth control that predicate now gates
 
 A personal post (never an association one - the two are mutually exclusive, and an association

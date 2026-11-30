@@ -1167,6 +1167,31 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       }
     });
 
+    it("answers the bio erasure's question on the real predicate: in scope passes, the rest is typed (decision 16)", async () => {
+      const svc = service();
+      const codeOf = async (moderator: string, target: string) =>
+        svc.assertModeratesUser(moderator, target).then(
+          () => 'allowed',
+          (e: unknown) => (e as ForbiddenException).getResponse() as { code: string }
+        );
+      // A BDE moderator of a person's space: allowed; of another BDE's space: out of scope.
+      expect(await codeOf('seMod', 'seStudent')).toBe('allowed');
+      expect(await codeOf('seMod', 'gaStudent')).toEqual(
+        expect.objectContaining({ code: MODERATION_OUT_OF_SCOPE })
+      );
+      // An institution's moderator, or its governor, reaches no person.
+      expect(await codeOf('instMod', 'seStudent')).toEqual(
+        expect.objectContaining({ code: MODERATION_OUTSIDE_OWN_INSTITUTION })
+      );
+      expect(await codeOf('govMod', 'pdisStudent')).toEqual(
+        expect.objectContaining({ code: MODERATION_OUTSIDE_OWN_INSTITUTION })
+      );
+      // Not a moderator anywhere: the door's own code.
+      expect(await codeOf('seStudent', 'seStudent')).toEqual(
+        expect.objectContaining({ code: MODERATOR_REQUIRED })
+      );
+    });
+
     it('classifies a refusal: reserved for a BDE on its content, its own code for an institution on a student', async () => {
       const svc = service();
       const codeOf = async (

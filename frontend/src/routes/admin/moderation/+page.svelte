@@ -15,6 +15,7 @@
     EyeOff,
     Eye,
     Trash2,
+    Eraser,
     Copy,
     ExternalLink,
     Radio,
@@ -41,6 +42,7 @@
     unmuteUser,
     listMutedUsers,
     deleteReportedComment,
+    eraseUserBio,
     type ContentReport,
     type MutedUser,
   } from '$lib/moderation/api';
@@ -258,6 +260,35 @@
     if (muteDialogLoading) return;
     muteDialogOpen = false;
     muteDialogTarget = null;
+  }
+
+  /**
+   * "Effacer la bio" on a report about a person (owner, 2026-11-15, decision 16): the bio is emptied,
+   * never rewritten, and the report is reviewed once it is. The erasure is refused to whoever does
+   * not moderate the person (the server's `canMuteReportedUser` draws the button), so a refusal here
+   * is named by its CODE; a failed erasure leaves the report pending.
+   */
+  async function handleEraseBio(report: ContentReport) {
+    if (report.contentType !== 'user' || !report.reportedUserId) return;
+    const name = displayNameFor(report.reportedUserId);
+    if (
+      !(await showConfirm(m.moderation_erase_bio_confirm({ name }), {
+        danger: true,
+        confirmLabel: m.moderation_effacer_bio(),
+      }))
+    )
+      return;
+    processingId = report.id;
+    error = '';
+    try {
+      await eraseUserBio(report.reportedUserId);
+      showToast(m.moderation_erase_bio_done(), 'info');
+      await handleReview(report.id, 'reviewed');
+    } catch (e) {
+      Log.d('admin.moderation.handleEraseBio failed', e);
+      error = describeModerationRefusal(e) ?? m.moderation_erase_bio_error();
+      processingId = null;
+    }
   }
 
   async function confirmMuteDialog(userVisibleReason: string) {
@@ -772,6 +803,20 @@
                   >
                     <UserX size={13} />
                     {m.moderation_muter_auteur()}
+                  </Button>
+                {/if}
+                <!-- The bio is the person's own text: only a report about the PERSON offers its
+                     erasure, to the same reach as the mute (decision 16). -->
+                {#if report.contentType === 'user' && report.reportedUserId && report.canMuteReportedUser === true}
+                  <Button
+                    variant="danger-outline"
+                    size="compact"
+                    onclick={() => handleEraseBio(report)}
+                    disabled={processingId === report.id}
+                    title={m.moderation_erase_bio_hint()}
+                  >
+                    <Eraser size={13} />
+                    {m.moderation_effacer_bio()}
                   </Button>
                 {/if}
               </div>

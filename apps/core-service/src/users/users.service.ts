@@ -161,6 +161,15 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
+   * Empties a person's bio (a moderator's erasure, owner 2026-11-15, decision 16): the column goes to
+   * NULL, never to a text. One column-scoped update like every user write, so a deleted row is the
+   * typed `UserRowGoneError` (404) and nothing is inserted. Idempotent on an already empty bio.
+   */
+  async eraseBio(id: string): Promise<void> {
+    await updateUserColumns(this.userRepository, id, { bio: null }, 'users.eraseBio', this.logger);
+  }
+
+  /**
    * Returns the caller's personal notepad as stored: the ciphertext, plus the
    * legacy plaintext when the note predates encryption and has not been
    * re-saved yet. Only one of the two is ever meaningful.

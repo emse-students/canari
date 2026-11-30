@@ -312,6 +312,32 @@ describe('UsersService.update', () => {
   });
 });
 
+describe('UsersService.eraseBio', () => {
+  it('sets the bio column to NULL and nothing else, never a save', async () => {
+    const update = jest.fn().mockResolvedValue({ affected: 1 });
+    const save = jest.fn();
+    const service = new UsersService(
+      { update, save } as unknown as Repository<User>,
+      {} as DataSource,
+      makeBlocksStub()
+    );
+    await service.eraseBio('u1');
+    expect(update).toHaveBeenCalledWith({ id: 'u1' }, { bio: null });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 for a row that is gone', async () => {
+    const service = new UsersService(
+      { update: jest.fn().mockResolvedValue({ affected: 0 }) } as unknown as Repository<User>,
+      {} as DataSource,
+      makeBlocksStub()
+    );
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    await expect(service.eraseBio('u1')).rejects.toBeInstanceOf(UserRowGoneError);
+    warn.mockRestore();
+  });
+});
+
 /**
  * The MiConnect profile is REPLACED at every sign-in (WP3): a claim that vanished at authentik must
  * clear the column, and `promo`/`formation` follow the first cursus entry.

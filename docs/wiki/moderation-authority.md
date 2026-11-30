@@ -139,7 +139,7 @@ questions the first draft of this page left open, the same day.
     Decision 5's WP.
 16. **A bio: "Effacement par l'admin et le BDE".** Erase only, never rewrite, by the platform admin and
     the BDE in scope; the person is told (decision 14) and the act is journaled (decision 13).
-    [WP](backlog.d/p2-a-moderator-erases-a-bio.md).
+    BUILT (2026-11-30): [the mechanism](moderation-and-blocking.md#a-moderator-erases-a-bio-decision-16-2026-11-30); the notice and the journal follow their own entries.
 17. **Auto-hide extends to comments**, with the same threshold; live chat lines stay with the
     broadcaster and the bureau (no auto-hide). That a moderator of the comment restores an auto-hidden
     one is the lead's reading, reversible (the post's rule).
@@ -381,7 +381,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | Outside the mute, deliberately | - | community and salon messages, DMs and groups: each place regulates itself (decision 9) | same |
 | Not decided | - | events, forms | not covered |
 | Broadcast ladder | AP, BM | warning, 30-day suspension of broadcasting, withdrawal ([lives](services/lives.md#the-strike-ladder-wp-l8b)) | same |
-| Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | **does not exist** [BIO] |
+| Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | built 2026-11-30, ONE route (`POST /users/:id/bio/erase`, core-service) asking social-service for the scope; **not yet journaled nor told** (the two entries below) |
 | Account suspension | - | [decided 2026-11-19, not built](backlog.d/a-platform-admin-suspends-an-account-in-canari.md) | does not exist |
 
 ---
@@ -397,7 +397,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | `AGENDA` | a BDE, a super-admin and the AP rewrite another body's event or form | [validate, never rewrite](backlog.d/p2-a-bde-validates-an-event-but-never-rewrites-it.md) | `1.9.0` |
 | `JOURNAL` | no moderator sees what its peers did | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.9.0` |
 | `NOTICE` | a moderated person is never told | [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.9.0` |
-| `BIO` | a bio cannot be erased by anyone but its owner | [bio erasure](backlog.d/p2-a-moderator-erases-a-bio.md) | `1.9.0` |
+| `BIO` | built; no journal row and no notice yet | [the reading](backlog.d/a-moderator-erases-a-bio-reading.md), [journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md), [notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.8.4` |
 | `AUTOHIDE` | a massively reported comment stays up | [auto-hide for comments](backlog.d/p2-auto-hide-extends-to-comments.md) | `1.9.0` |
 | `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |
 

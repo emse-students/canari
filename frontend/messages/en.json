@@ -1457,6 +1457,12 @@
   "moderation_open_post_short_label": "Open post",
   "moderation_mute_reporter_hint": "Restrict the account of the person who reported",
   "moderation_mute_author_hint": "Restrict the author of the reported content",
+  "moderation_effacer_bio": "Erase bio",
+  "moderation_erase_bio_hint": "Empty the reported person's bio: it is erased, never rewritten",
+  "moderation_erase_bio_confirm": "Permanently erase the bio of {name}? The text is not replaced.",
+  "moderation_erase_bio_done": "Bio erased.",
+  "moderation_erase_bio_error": "Error while erasing the bio.",
+  "moderation_refusal_bio_scope_unavailable": "The moderation scope could not be verified: nothing was erased. Try again in a moment.",
   "moderation_auto_hide_hint": "Posts reaching 5 reports are automatically hidden here.",
   "moderation_association_post_label": "Association post",
   "moderation_pending_reports_count_label": [

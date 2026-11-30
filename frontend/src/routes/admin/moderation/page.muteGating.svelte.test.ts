@@ -27,7 +27,15 @@ vi.mock('$lib/utils/users/displayName', () => ({
   getUserDisplayNameSync: (id: string) => id,
   resolveUserDisplayName: (id: string) => Promise.resolve(id),
 }));
-const moderationApi = vi.hoisted(() => ({ listReports: vi.fn() }));
+const moderationApi = vi.hoisted(() => ({
+  listReports: vi.fn(),
+  eraseUserBio: vi.fn(),
+  reviewReport: vi.fn(),
+}));
+vi.mock('$lib/stores/confirm.svelte', async (orig) => ({
+  ...(await orig<typeof import('$lib/stores/confirm.svelte')>()),
+  showConfirm: vi.fn(async () => true),
+}));
 vi.mock('$lib/moderation/api', async (orig) => ({
   ...(await orig<typeof import('$lib/moderation/api')>()),
   ...moderationApi,
@@ -105,5 +113,51 @@ describe('the moderation queue mute buttons', () => {
     await openWith(report(false, true));
     await vi.waitFor(() => expect(buttonLabelled(m.moderation_muter_auteur())).toBeDefined());
     expect(buttonLabelled(m.moderation_muter_signaleur())).toBeUndefined();
+  });
+});
+
+describe('the moderation queue bio erasure (owner, 2026-11-15, decision 16)', () => {
+  it('draws it for a report about a person the caller moderates, and for nothing else', async () => {
+    await openWith(report(false, true));
+    await vi.waitFor(() => expect(buttonLabelled(m.moderation_effacer_bio())).toBeDefined());
+  });
+
+  it('draws none when the server refuses the person, whatever the report', async () => {
+    await openWith(report(true, false));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Reported preview'));
+    expect(buttonLabelled(m.moderation_effacer_bio())).toBeUndefined();
+  });
+
+  it('draws none on a report about a post, though its author may be muted', async () => {
+    await openWith({ ...report(true, true), contentType: 'post', contentId: 'p1' });
+    await vi.waitFor(() => expect(buttonLabelled(m.moderation_muter_auteur())).toBeDefined());
+    expect(buttonLabelled(m.moderation_effacer_bio())).toBeUndefined();
+  });
+
+  it('erases the bio of the reported person, then reviews the report', async () => {
+    moderationApi.eraseUserBio.mockResolvedValue(undefined);
+    moderationApi.reviewReport.mockResolvedValue({ ...report(false, true), status: 'reviewed' });
+    await openWith(report(false, true));
+    await vi.waitFor(() => expect(buttonLabelled(m.moderation_effacer_bio())).toBeDefined());
+    buttonLabelled(m.moderation_effacer_bio())!.click();
+    await vi.waitFor(() => expect(moderationApi.eraseUserBio).toHaveBeenCalledWith('author'));
+    await vi.waitFor(() =>
+      expect(moderationApi.reviewReport).toHaveBeenCalledWith('r1', 'reviewed')
+    );
+  });
+
+  it('keeps the report pending and names the refusal when the erasure is refused', async () => {
+    const { ApiRefusalError } = await import('$lib/utils/apiRefusalError');
+    moderationApi.reviewReport.mockClear();
+    moderationApi.eraseUserBio.mockRejectedValue(
+      new ApiRefusalError(403, 'MODERATION_OUT_OF_SCOPE', 'x')
+    );
+    await openWith(report(false, true));
+    await vi.waitFor(() => expect(buttonLabelled(m.moderation_effacer_bio())).toBeDefined());
+    buttonLabelled(m.moderation_effacer_bio())!.click();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(m.moderation_refusal_out_of_scope())
+    );
+    expect(moderationApi.reviewReport).not.toHaveBeenCalled();
   });
 });
