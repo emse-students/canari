@@ -1327,15 +1327,19 @@ so turning it on again takes a new baseline: nothing that came while it was off 
   - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail_v2`
     (HIGH: a heads-up banner, [below](#a-new-mail-pops-up-the-heads-up-channel-owner-2026-11-30)),
     bundled under one silent group summary. They are silent while a call holds the sound.
-  - **The group summary is posted ONCE, while absent** (`mailGroupSummaryPostWanted`, read from the
-    manager's active notifications). On 1.8.4-alpha.7 two mails 20 s apart "flickered" on the Mi 9T:
-    `post` re-posted the summary after every notice (`MailWatchBridge.kt`, `postGroupSummary` called
-    from `post`), each time a fresh build with a new `when`, which re-sorted the bundle in the shade.
-    The ongoing notification was not touched between the two mails (the Canari logcat shows the two
-    `item N notified` lines and nothing else), and nothing cancels a mail notice before posting. Its
-    content never changes, so it is left alone once shown, and it carries `setOnlyAlertOnce`. The
-    bundle forming when a second notice joins the first (one row becoming a group of two) is the
-    platform's own layout change, not a re-post.
+  - **The group summary is re-posted with every notice as an identical in-place update.** On
+    1.8.4-alpha.7 two mails 20 s apart "flickered" on the Mi 9T: `post` re-posted the summary after
+    every notice (`postGroupSummary`), each time with the Builder's default `when` (the post time).
+    Android ranks a notification by a given `when`, else by the ranking time of the instance it updates
+    (`NotificationRecord.calculateRankingTimeMs`), so each re-post re-sorted the bundle. The summary
+    now carries `when` 0 (`MAIL_GROUP_SUMMARY_WHEN`, no time shown) and `setOnlyAlertOnce`, so a
+    re-post changes nothing the shade sorts or alerts on. No "is it shown already" read decides it:
+    `notify` is asynchronous, so a burst could read the shade before the first summary landed (review
+    of #4319) - an identical update needs no read, and a summary the reader dismissed comes back with
+    the next mail. The ongoing notification was not touched between the two mails (the Canari logcat
+    shows the two `item N notified` lines and nothing else), and nothing cancels a mail notice before
+    posting. The bundle forming when a second notice joins the first is the platform's own layout
+    change, not a re-post.
   - **The page reaches the native side through one web message listener**, `window.canariMail`
     (`WebViewCompat.addWebMessageListener`), not a JavaScript interface: Android delivers only
     messages from the app's origin (`http://tauri.localhost`; any in a debug build), and
@@ -1385,10 +1389,21 @@ superseded (`SUPERSEDED_MAIL_CHANNEL_IDS`), as `canari_calls` was by `canari_cal
   DEFAULT by hand. An old channel the reader never touched, or none (a fresh install), gives HIGH. On
   Android 9, which cannot say who set it, anything but the DEFAULT the app created is read as the
   reader's. The sound turned off, the vibration, the lock-screen visibility and the badge are carried
-  too.
+  too, a ringtone they picked included (`setSound(old.sound, old.audioAttributes)`).
+- **Who gets banners without a new gesture** (the owner's decision): a reader who turned the switch
+  on before this change and never touched `canari_mail` in Android's settings gets the heads-up with
+  no new opt-in - their switch already said "tell me". A reader who changed that channel keeps what
+  they set.
+- **The flood notice** (`postSummary`, more than five new mails at once) is on the same channel and
+  alerts at every replacement, deliberately: each replacement stands for new mails.
+- **MIUI / HyperOS** (the Mi 9T) has its own per-app "floating notifications" switch, off by default
+  for many apps, which hides the banner whatever the channel's importance. Canari's chat banners show
+  on the bench phone, so it is on there; a reader without banners checks it first.
 - **When**: at the watch's start (`MailWatchService.enterForegroundOnly`) and before any notice, so
   the move happens as the watch begins, not at a mail. Deleting the old channel takes down the mail
-  notices still shown on it, once.
+  notices still shown on it, once. The delete runs at every `ensureChannel`, before its early return
+  (as `CanariApplication.deleteSupersededChannels` does): a process killed between the create and the
+  delete would otherwise leave the dead channel for good.
 - **Charter principle 3, your attention is not for sale** ([principes](../principes.md)): the heads-up
   is OPT-IN twice over. The switch "Notifications de nouveaux mails" is off by default and the reader
   turns it on to be told; the channel stays theirs, lowered in one gesture in Android's settings, and
@@ -1453,7 +1468,8 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
 - **`MailNotificationsSetting.svelte.test.ts`:** the settings row reads the switch without writing
   state from a derived.
 - **Kotlin `MailWatchTest.kt`:** the heads-up channel's importance (HIGH unless the reader set the
-  old one) and its superseded id, the group summary posted once, the service lifecycle, the hand-over's decision
+  old one) and its superseded id, the group summary's absent `when`, the mail tag kept apart from the
+  channel id, the service lifecycle, the hand-over's decision
   (`decideHandToNative`) and the on-screen resume (`resumeOnScreen`), the redraw, the link
   allowlist, the summary, the bridge's ops and its top-frame rule, and the mail notice tags a Canari
   sign-out clears.

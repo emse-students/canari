@@ -8,8 +8,8 @@ target: 1.8.4
 
 1. **The move**: at the watch's start the logcat says `created channel canari_mail_v2 at importance 4 (superseded: canari_mail, ...)`, and `dumpsys notification` lists no `canari_mail` channel any more.
 2. **It pops up**: send one mail to the account. A heads-up banner shows; the record says `channel=canari_mail_v2` and `importance=4`.
-3. **No flicker**: send two mails about 20 s apart. Both alert once; the bundle forms once, and the group summary (`tag=canari_mail_group`) is posted once (its `when` unchanged between the two).
+3. **No flicker**: send two mails about 20 s apart. Both alert once, the bundle forms once and does not re-sort, and the group summary (`tag=canari_mail_group`) keeps `when=0` across the two.
 4. **The watch notice**: "Réception des mails" shows a title and no line under it.
-5. **A lowered channel stays lowered** (optional, on a build installed over one whose `canari_mail` was lowered by hand in Android's settings): `canari_mail_v2` is created at that importance, and no banner shows.
+5. **A lowered channel stays lowered** (REQUIRED): install a build WITHOUT this change, lower `canari_mail` by hand in Android's settings (to "silent" or no pop-up), then install the build carrying it over it. `canari_mail_v2` is created at that importance (the logcat line says `set by the reader: true`), and no banner shows for a new mail.
 
-**What closes it**: items 1 to 4 pass on the Mi 9T. A failure names the item.
+**What closes it**: items 1 to 5 pass on the Mi 9T. A failure names the item.

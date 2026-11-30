@@ -198,7 +198,10 @@ fun mailTabShownAfter(op: MailBridgeOp, current: Boolean, sent: Boolean): Boolea
  */
 fun nativeNoticesPosted(appOnScreen: Boolean, mailTabShown: Boolean): Boolean = !(appOnScreen && mailTabShown)
 
-/** The tag every new-mail notification is posted under: its id is the message's, in its own space. */
+/**
+ * The tag every new-mail notification is posted under: its id is the message's, in its own space. A
+ * NOTIFICATION TAG, not a channel id: it is not the superseded `canari_mail` channel and stays as is.
+ */
 const val MAIL_NOTIFICATION_TAG = "canari_mail"
 
 /** The only links a mail notice may open: the Mail tab of this app. */
@@ -243,12 +246,13 @@ const val MAIL_SUMMARY_TAG = "canari_mail_summary"
 const val MAIL_GROUP_SUMMARY_TAG = "canari_mail_group"
 
 /**
- * Whether the group summary must be posted with this notice: only when it is not in the shade already
- * ([groupSummaryShown], read from the manager's active notifications). Re-posting it at every mail gave
- * it a new `when` each time and re-sorted the bundle under the reader's eyes - the "flicker" of two
- * mails 20 s apart (1.8.4-alpha.7, Mi 9T). Its content never changes, so there is nothing to update.
+ * The group summary's `when`: NONE (0). Android ranks a notification by its `when` when one is given,
+ * else by the ranking time of the instance it updates (`NotificationRecord.calculateRankingTimeMs`).
+ * The Builder's default `when` is the post time, so the summary re-posted with every mail took a new
+ * ranking time each time and re-sorted the bundle under the reader's eyes - the "flicker" of two mails
+ * 20 s apart (1.8.4-alpha.7, Mi 9T). With 0, every re-post is an identical in-place update.
  */
-fun mailGroupSummaryPostWanted(groupSummaryShown: Boolean): Boolean = !groupSummaryShown
+const val MAIL_GROUP_SUMMARY_WHEN: Long = 0L
 
 /** The new-mail channel (heads-up, owner 2026-11-30). `canari_mail` was created DEFAULT and cannot be raised. */
 const val MAIL_CHANNEL_ID = "canari_mail_v2"

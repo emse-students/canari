@@ -32,7 +32,7 @@ import fr.emse.canari.mail.MAIL_IMPORTANCE_HIGH
 import fr.emse.canari.mail.OldMailChannel
 import fr.emse.canari.mail.SUPERSEDED_MAIL_CHANNEL_IDS
 import fr.emse.canari.mail.mailChannelImportance
-import fr.emse.canari.mail.mailGroupSummaryPostWanted
+import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_WHEN
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -200,9 +200,17 @@ class MailWatchTest {
     }
 
     @Test
-    fun `the group summary is posted once, never re-posted at each mail`() {
-        assertTrue(mailGroupSummaryPostWanted(groupSummaryShown = false))
-        assertFalse(mailGroupSummaryPostWanted(groupSummaryShown = true))
+    fun `the group summary carries no when, so a re-post keeps its first ranking time`() {
+        // Android takes a given `when` as the ranking time and otherwise inherits the updated
+        // instance's: 0 is "none", the only value that does not re-sort the bundle at every mail.
+        assertEquals(0L, MAIL_GROUP_SUMMARY_WHEN)
+    }
+
+    @Test
+    fun `the mail notice tag is not the heads-up channel and is no superseded channel either`() {
+        // `canari_mail` survives as a tag; only the channel of that name was superseded.
+        assertEquals("canari_mail", MAIL_NOTIFICATION_TAG)
+        assertFalse(MAIL_NOTIFICATION_TAG == MAIL_CHANNEL_ID)
     }
 
     @Test
