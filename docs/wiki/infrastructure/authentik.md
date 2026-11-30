@@ -171,8 +171,8 @@ script runs compose under `env -i`):
    pre-release would have refused here until the test stack was recreated on its current version by
    hand, done on 2026-11-20 ([the order](#the-order-the-hand-step-then-the-merge)); a stack that
    drifts again is refused the same way, and the refusal names the exact hand command.
-   **One difference is carried, not refused: an ENVIRONMENT staged in the `.env` with DECLARED names
-   only** (owner, 2026-11-30). The case: a secret written into production's `.env` on 2026-11-28 for
+   **One difference is carried, not refused: an ENVIRONMENT staged in the `.env`, in DECLARED names,
+   whose values the OTHER container already runs** (owner, 2026-11-30). The case: a secret written into production's `.env` on 2026-11-28 for
    the worker, which the 1.8.3 deploy recreated; the server, which never needed it, kept running the
    older environment, so every later dry run of the server says `Recreate` - and the first stable
    would have stopped at its cache step. When compose would recreate a container, the runner reads the
@@ -180,16 +180,26 @@ script runs compose under `env -i`):
    inspect` and `docker image inspect` `.Config.Env`, `docker compose config --format json`, compared
    inside `jq`; values never printed, never in an argument), then PROVES nothing else differs: compose's
    own dry run, handed a private override that gives the container exactly the environment it runs
-   (`env_file: !reset []`, `environment: !override`, every `$` doubled; a `mktemp` file deleted at
-   once), must say `Running` - so the compose file, any field interpolated from the `.env` (a port)
-   and the image are unchanged (verified on a toy stack: an added variable passes, a changed `command`
-   or an interpolated label does not). If every differing name is declared in
-   `infrastructure/authentik/.env.example` - **THE ONE LIST** of MiConnect stack variables, which
-   `authentik-release.test.sh` holds to contain every `${NAME}` compose.yml interpolates, every name a
-   blueprint reads and the cache timeouts - the run logs the names and carries them in its recreate;
-   an undeclared name is refused (named, with where to declare it), and anything beyond the
-   environment is refused as before. A variable set in the host compose file's own `environment:`
-   block is judged by the same names. **Up to
+   (`env_file: !reset []`, `environment: !override`, every `$` doubled), must say `Running` - so no
+   other field of the compose file, no field interpolated from the `.env` (a port) and not the image
+   differ (verified on a toy stack: an added variable passes, a changed `command` or an interpolated
+   label does not). The override holds every value of the container's environment, so it is written in
+   the run's 0700 dump directory (never a shared `/tmp`) by the shell whose `on_signal` deletes it,
+   never inside a `$(...)`, and the retention always selects one a SIGKILL left. **A differing name is
+   carried only when all three hold:** it is declared in `infrastructure/authentik/.env.example` -
+   **THE ONE LIST** of MiConnect stack variables, which `authentik-release.test.sh` holds to contain
+   every `${NAME}` compose.yml interpolates, every name a blueprint reads and the cache timeouts; it
+   is not a security setting (`# never-carried:` lines: `AUTHENTIK_COOKIE_SAMESITE`,
+   `AUTHENTIK_SECURE`, `AUTHENTIK_VERSION`); and **the value the recreated container would get is
+   EXACTLY the one its sibling (server for worker, worker for server, the same `.env`) runs right
+   now, healthy** - compared inside `jq` with the sibling's `.Config.Env`. So a release only brings a
+   container up to what production already runs. A hand-staged ROTATION is never carried: a new
+   `AUTHENTIK_SECRET_KEY` would sign everyone out, a new `PG_PASS` lock authentik out of its database,
+   a new CAS or MiGallery secret change a client in another repository uncoordinated - and the `.env`
+   backup, taken after such a change, could not undo it. Each stays refused, named with its reason and
+   the hand step (recreate on the host, check, re-run). An edit of a declared name in the host compose
+   file's own `environment:` block passes the compose proof like a `.env` line; it is carried only
+   when the sibling already runs that value, which makes the distinction moot. **Up to
    here everything is read-only, and that is `deploy-stack.sh preflight`**, which both release jobs run
    first and the daily `drift` job runs every morning. **The preflight asks the dry run EVERY time,
    whatever the release would decide** (2026-11-30; before, a no-op or a record stopped it there): the

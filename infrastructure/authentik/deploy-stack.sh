@@ -454,6 +454,7 @@ env_backup=""
 state_before=""
 pull_config=""
 env_override=""
+env_override_file=""
 preflight_log=""
 if [ "$mode" = preflight ]; then
   # A PREFLIGHT LEAVES NO FILE (review of #3486, 2026-11-19): it runs every morning and first in every
@@ -488,7 +489,7 @@ on_signal() {
   trap '' INT TERM
   # The anonymous pull's empty config, if a signal met the pull: nothing in it, but nothing left either.
   if [ -n "$pull_config" ]; then rm -rf -- "$pull_config"; fi
-  if [ -n "${env_override:-}" ]; then rm -f -- "$env_override"; fi
+  if [ -n "${env_override_file:-}" ]; then rm -f -- "$env_override_file"; fi
   if [ "$phase" = preflight ]; then
     err "interrupted ($1) before any change - nothing was changed. The dump, if taken: $(shown "$dump")"
     exit 1
@@ -598,30 +599,53 @@ compose_cmd() {
 # release would decide) and by set-caches, BEFORE either writes the .env.
 #
 # ONE DIFFERENCE IS CARRIED, NOT REFUSED: a container that would be recreated for its ENVIRONMENT ALONE,
-# every differing variable a DECLARED stack variable (.env.example, ak_declared_names) - a value an
-# operator put in the .env that only the containers recreated since took (owner, 2026-11-30: a secret
-# added for the worker, which the server never needed and never restarted for). Proven, not inferred:
-# the names come from the container's environment against compose's rendering of the files
-# (env_only_names, values never printed), and compose's OWN dry run, handed an override that gives the
-# container exactly the environment it runs, must then say `Running` - so the compose file, an
-# interpolated field and the image are unchanged. Anything else is refused as before.
+# where every differing variable is DECLARED (.env.example, ak_declared_names), is not a security
+# setting (ak_never_carried_names), and would get the value its SIBLING - server for worker, worker
+# for server, the same .env - ALREADY RUNS, healthy (owner, 2026-11-30: a secret added for the worker,
+# which the server never needed and never restarted for). So a release only ever brings a container
+# up to a value production already runs: never a hand-staged rotation (a new AUTHENTIK_SECRET_KEY
+# would sign everyone out, a new PG_PASS lock authentik out of its database, a new CAS or MiGallery
+# secret change a client in another repository), which stays refused with the hand step - and the
+# .env backup, taken after such a change, could not undo it. Proven, not inferred: the names and the
+# sibling comparison come from the containers' environments against compose's rendering of the files
+# (env_only_diff, compared inside jq, values never printed), and compose's OWN dry run, handed an
+# override that gives the container exactly the environment it runs, must then say `Running` - so
+# nothing but the environment differs: not the compose file's other fields, not a field interpolated
+# from the .env, not the image. An edit of a declared name in the host compose file's own
+# `environment:` block passes that proof like a .env line; it is carried only when the sibling
+# already runs that value, which is what makes it moot.
 refuse_unseen_changes() {
-  local service running_tag st plan names undeclared
+  local service sibling running_tag st plan name kind refused carried
   for service in server worker; do
+    if [ "$service" = server ]; then sibling=worker; else sibling=server; fi
     running_tag="$(ak_tag_of "$(image_of "$(container_of "$service")")")"
     st=0
     plan="$(compose_cmd "AUTHENTIK_TAG=$running_tag" --dry-run up -d --no-deps --pull never "$service" 2>&1)" || st=$?
     printf '%s\n' "$plan" >>"$compose_log"
     [ "$st" -eq 0 ] || { err "docker compose's dry run of $service failed (its messages: $(shown "$compose_log")) - nothing was changed"; exit 1; }
     ak_dry_run_recreates <<<"$plan" || continue
-    names=""
-    if names="$(env_only_names "$service" "$running_tag")" && [ -n "$names" ]; then
-      undeclared="$(LC_ALL=C comm -23 <(printf '%s\n' "$names") <(ak_declared_names "$here/.env.example"))"
-      if [ -z "$undeclared" ]; then
-        log "$service: compose would recreate it for its environment alone - $(tr '\n' ' ' <<<"$names")differ between the .env and what it runs, each a declared stack variable (.env.example); carried by this run's recreate"
+    if env_only_diff "$service" "$sibling" "$running_tag"; then
+      refused=""
+      carried=""
+      while IFS=' ' read -r name kind; do
+        [ -n "$name" ] || continue
+        if ! grep -qxF -- "$name" <<<"$env_declared"; then
+          refused="$refused, $name (not declared in infrastructure/authentik/.env.example)"
+        elif grep -qxF -- "$name" <<<"$env_never"; then
+          refused="$refused, $name (a security setting, never carried by a release)"
+        elif [ "$kind" = sibling-unhealthy ]; then
+          refused="$refused, $name (the value $sibling runs, but $sibling is not healthy)"
+        elif [ "$kind" != sibling ]; then
+          refused="$refused, $name (the value $service would get is not the one $sibling runs)"
+        else
+          carried="$carried $name"
+        fi
+      done <<<"$env_diff"
+      if [ -z "$refused" ]; then
+        log "$service: compose would recreate it for its environment alone -$carried differ between the .env and what it runs, each declared and already run by $sibling, healthy; carried by this run's recreate"
         continue
       fi
-      err "$service: its environment differs from the .env in names the repository does not declare ($(tr '\n' ' ' <<<"$undeclared" | sed 's/ $//')): declare each in infrastructure/authentik/.env.example (and MIGRATION.md) in a pull request, or take it out of the host's .env. Nothing was changed."
+      err "$service: its environment differs from the .env in what a release does not carry: ${refused#, }. A release carries only a declared variable whose value $sibling already runs, healthy; anything else is a change for a human: apply it on the host with 'AUTHENTIK_TAG=$running_tag docker compose up -d --no-deps server worker' in the stack's directory (its containers' com.docker.compose.project.working_dir label; sign-in on $project down about a minute), check MiConnect, then re-run this job - or take it out of the .env. Nothing was changed."
       exit 1
     fi
     # THE EXACT HAND STEP, said where it is needed: no secret in it, and no host path (the directory is
@@ -631,36 +655,52 @@ refuse_unseen_changes() {
   done
 }
 
-# env_only_names <service> <running-tag> - when compose would recreate the service for its ENVIRONMENT
-# ALONE, the names that differ (one per line, none when the environment is the same) and status 0;
-# status 1 when anything else differs, or when that cannot be read. The values go from docker and
-# compose straight into jq, and into ONE private file compose reads (`umask 077`, deleted before this
-# returns, and by on_signal), never into an argument, the log or a variable printed.
-env_only_names() {
-  local service="$1" tag="$2" id names st plan docs
+# env_only_diff <service> <sibling> <running-tag> - status 0 when compose would recreate the service for
+# its ENVIRONMENT ALONE; then `env_diff` holds one line per differing name, `NAME sibling` when the
+# value the service would get is the one its sibling runs (and the sibling is healthy),
+# `NAME sibling-unhealthy` when it is but the sibling is not healthy, `NAME other` otherwise; and
+# `env_declared` / `env_never` the template's lists. Status 1 when anything else differs, or when it
+# cannot be read. Called directly, NEVER in a `$(...)`: the override it writes holds every value of
+# the container's environment, and only this shell's on_signal can delete it if a signal lands. Its
+# path is created first, in the 0700 dump directory (never a shared /tmp), named so the retention
+# always removes one a SIGKILL left (ak_prune_select). Values go from docker and compose into jq and
+# that one file, never into an argument, the log or a variable printed.
+env_only_diff() {
+  local service="$1" sibling="$2" tag="$3" id sib_id healthy st plan
+  env_diff=""
+  env_declared="$(ak_declared_names "$here/.env.example")"
+  env_never="$(ak_never_carried_names "$here/.env.example")"
   id="$(container_of "$service")"
-  [ -n "$id" ] || return 1
-  names="$(env_documents "$id" "$tag" | ak_env_diff_names "$service")" || return 1
-  [ -n "$names" ] || return 1
-  # The documents are read BEFORE the override exists (compose_cmd hands it to every call while set).
-  docs="$(mktemp 2>/dev/null)" || return 1
-  if ! env_documents "$id" "$tag" | ak_env_override "$service" >"$docs"; then rm -f -- "$docs"; return 1; fi
-  env_override="$docs"
+  sib_id="$(container_of "$sibling")"
+  [ -n "$id" ] && [ -n "$sib_id" ] || return 1
+  env_diff="$(env_documents "$id" "$tag" "$sib_id" | ak_env_diff_names "$service")" || return 1
+  [ -n "$env_diff" ] || return 1
+  healthy="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$sib_id" 2>/dev/null || true)"
+  if [ "$healthy" != healthy ]; then env_diff="${env_diff// sibling/ sibling-unhealthy}"; fi
+  mkdir -p -- "$dump_dir" 2>/dev/null || return 1
+  env_override_file="$(mktemp "$dump_dir/$stamp-env-override.XXXXXX" 2>/dev/null)" || { env_override_file=""; return 1; }
+  if ! env_documents "$id" "$tag" "$sib_id" | ak_env_override "$service" >"$env_override_file"; then
+    rm -f -- "$env_override_file"; env_override_file=""; return 1
+  fi
+  env_override="$env_override_file"
   st=0
   plan="$(compose_cmd "AUTHENTIK_TAG=$tag" --dry-run up -d --no-deps --pull never "$service" 2>&1)" || st=$?
-  rm -f -- "$env_override"
   env_override=""
+  rm -f -- "$env_override_file"
+  env_override_file=""
   printf '%s\n' "$plan" >>"$compose_log"
   [ "$st" -eq 0 ] || return 1
   if ak_dry_run_recreates <<<"$plan"; then return 1; fi
-  printf '%s\n' "$names"
+  return 0
 }
 
-# env_documents <container> <tag> - the three JSON documents ak_env_diff_names and ak_env_override read.
+# env_documents <container> <tag> <sibling> - the four JSON documents ak_env_diff_names and
+# ak_env_override read: the container's environment, its image's, compose's rendering, the sibling's.
 env_documents() {
   docker inspect -f '{{json .Config.Env}}' "$1" &&
     docker image inspect -f '{{json .Config.Env}}' "$(docker inspect -f '{{.Image}}' "$1")" &&
-    compose_cmd --errlog "AUTHENTIK_TAG=$2" config --format json
+    compose_cmd --errlog "AUTHENTIK_TAG=$2" config --format json &&
+    docker inspect -f '{{json .Config.Env}}' "$3"
 }
 
 if [ "$mode" = preflight ] && [ "$decision" != upgrade ]; then
