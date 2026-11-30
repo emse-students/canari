@@ -33,7 +33,13 @@ import {
 } from './keyboardTransition';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { syncNativeGround } from './nativeGround';
-import { parseImeTarget, resolveImeTarget, type ImeAnimation, type ImeTarget } from './imeTarget';
+import {
+  handoffLandingMismatch,
+  parseImeTarget,
+  resolveImeTarget,
+  type ImeAnimation,
+  type ImeTarget,
+} from './imeTarget';
 import {
   afterLayoutReactions,
   captureKeyboardRide,
@@ -162,6 +168,69 @@ export function isDoubleReport(m: ViewportMeasurement, baselineHeight: number): 
   if (layoutGaveUp <= SAME_HEIGHT_ROUNDING_PX) return false;
   const visualBelowLayout = m.winH - m.vvHeight;
   return Math.abs(visualBelowLayout - layoutGaveUp) <= SAME_HEIGHT_ROUNDING_PX;
+}
+
+/** What the iOS shell's frame says of the window - see {@link readShellFrame}. */
+export type ShellFrameReading = {
+  /** The measurement the keyboard store reads: the layout viewport, the visual viewport set to it. */
+  measurement: ViewportMeasurement;
+  /**
+   * How far the visual viewport stood below the layout viewport, in whole CSS px: a SECOND keyboard
+   * inset, WebKit's own. 0 with the shell alone, and 0 under a pinch-zoom (a zoom is not an inset).
+   */
+  strayInsetPx: number;
+};
+
+/**
+ * THE iOS SHELL'S FRAME IS THE KEYBOARD'S ONE INSET, ON THE PAGE'S SIDE TOO.
+ *
+ * `canari_ios.mm` (`CanariApplyKeyboardLayout`) shrinks the WebView's FRAME by the keyboard's overlap,
+ * so the layout viewport (`innerHeight`) is already the room the keyboard leaves. The visual viewport
+ * can only shrink further by an inset WebKit applies to its own scroll view - and that is the doubled
+ * inset of the iPhone 12 (`1.8.0-alpha.6`, 2026-11-24): `innerHeight` 496 (the 301 pt keyboard taken
+ * off by the frame), `visualViewport.height` 195 (taken off again by WebKit), so the store measured
+ * `keyboard open 602px`, pinned the shell 195 px tall and left the rest of the screen blank. The shell
+ * detaches WebKit's keyboard observers (`CanariDetachWebKitKeyboardInset`); this makes the page unable
+ * to sum the two even if one survives: in the iOS shell the keyboard is read from the frame ALONE, and
+ * a visual viewport short of it is reported, never followed. A pinch-zoom is left as measured, so
+ * `computeSnapshot` still bails out on it.
+ *
+ * @param m the raw viewport measurement, in the iOS shell.
+ */
+export function readShellFrame(m: ViewportMeasurement): ShellFrameReading {
+  if (m.scale > ZOOM_SCALE_EPSILON) return { measurement: m, strayInsetPx: 0 };
+  const below = m.winH - m.vvHeight;
+  return {
+    measurement: { winH: m.winH, vvHeight: m.winH, offsetTop: 0, scale: m.scale },
+    strayInsetPx: below > SAME_HEIGHT_ROUNDING_PX ? Math.round(below) : 0,
+  };
+}
+
+/** Whether this page runs in the iOS app, whose WebView frame the shell resizes for the keyboard. */
+function inIosShell(): boolean {
+  return isTauriRuntime() && detectRuntimeDeviceOs() === 'ios';
+}
+
+/** The second inset last reported, so a reading repeated by every event logs once per change. */
+let reportedStrayInsetPx = 0;
+
+/**
+ * Reports a change of the second keyboard inset {@link readShellFrame} refused to follow: a WARN that
+ * accuses it when it appears (the shell's detach failed, or something new insets the WebView), an
+ * INFO when it is gone. Once per change, never per event.
+ */
+function reportStrayInset(px: number, winH: number): void {
+  if (px === reportedStrayInsetPx) return;
+  if (px > 0) {
+    Log.w(
+      'keyboardViewport',
+      `ERROR a second keyboard inset: the visual viewport stands ${px} px below the layout (${winH}) - ` +
+        `WebKit's own, NOT followed: the shell's frame is the keyboard's one inset`
+    );
+  } else {
+    Log.i('keyboardViewport', `the second keyboard inset (${reportedStrayInsetPx} px) is gone`);
+  }
+  reportedStrayInsetPx = px;
 }
 
 /**
@@ -397,7 +466,8 @@ export function isSettledWindow(w: WindowReading): boolean {
 /**
  * The viewport measurement of a window reading. A desktop OS has no on-screen keyboard, so its
  * visual viewport is read as the layout viewport: a shorter window there is a resize
- * (`hasVirtualKeyboard`). While the native shell has announced a keyboard, the measurement is the one
+ * (`hasVirtualKeyboard`). In the iOS app the layout viewport is read alone too: the shell's frame is
+ * the keyboard's one inset (`readShellFrame`). While the native shell has announced a keyboard, the measurement is the one
  * the announcement implies (`resolveImeTarget`): the iOS resize to come, or the Android overlay.
  */
 function measureViewport(w: WindowReading = readWindow()): ViewportMeasurement {
@@ -405,13 +475,35 @@ function measureViewport(w: WindowReading = readWindow()): ViewportMeasurement {
   if (!hasVirtualKeyboard(detectRuntimeDeviceOs())) {
     return { winH, vvHeight: winH, offsetTop: 0, scale: 1 };
   }
-  const raw = { winH, vvHeight: w.vvHeight, offsetTop: w.offsetTop, scale: w.scale };
+  let raw: ViewportMeasurement = {
+    winH,
+    vvHeight: w.vvHeight,
+    offsetTop: w.offsetTop,
+    scale: w.scale,
+  };
+  if (inIosShell()) {
+    const frame = readShellFrame(raw);
+    reportStrayInset(frame.strayInsetPx, winH);
+    raw = frame.measurement;
+  }
   const { measurement, drop } = resolveImeTarget(raw, baselineHeight, imeTarget);
   if (drop) {
     const spent = `keyboard target ${imeTarget?.px} spent (layout ${winH}, visual ${raw.vvHeight})`;
     Log.d('keyboardViewport', spent);
     // The hand-off's frame is on the page: a keyboard transition may now rest (`keyboardTransition.ts`).
-    if (imeTarget?.kind === 'handoff') noteKeyboardFrameLanded(spent);
+    if (imeTarget?.kind === 'handoff') {
+      noteKeyboardFrameLanded(spent);
+      const landed =
+        imeTarget.px > 0 ? handoffLandingMismatch(imeTarget.px, baselineHeight, winH) : null;
+      if (landed !== null) {
+        Log.w(
+          'keyboardViewport',
+          `ERROR the frame landed short of the shell's word: keyboard ${imeTarget.px} announced, ` +
+            `the layout gave up ${landed} (layout ${winH}, visual ${w.vvHeight}, baseline ` +
+            `${baselineHeight}) - a second keyboard inset in the layout viewport`
+        );
+      }
+    }
     imeTarget = null;
   }
   return measurement;
@@ -681,7 +773,7 @@ export function shiftedPageBox(target: EventTarget | null): string | null {
 export function scrollFocusedFieldIntoView(behavior: ScrollBehavior = 'smooth'): void {
   const el = document.activeElement;
   if (!(el instanceof HTMLElement) || !isFocusableField(el)) return;
-  if (!pageRevealsField(el, isTauriRuntime() && detectRuntimeDeviceOs() === 'ios')) return;
+  if (!pageRevealsField(el, inIosShell())) return;
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   const how = revealBehavior(behavior, reduced);
   Log.d('keyboardViewport', `revealing the focused field (${how})`);
@@ -1067,7 +1159,7 @@ export function initKeyboardViewport(seams: KeyboardViewportSeams = {}): () => v
     // A KEYBOARD TRANSITION (`keyboardTransition.ts`): once per open or close, and in the iOS shell
     // once per height change while open - the shell resizes once per change there, where a browser
     // resizes per frame. It rests at the shell's word in the iOS shell, at once everywhere else.
-    const iosShell = isTauriRuntime() && detectRuntimeDeviceOs() === 'ios';
+    const iosShell = inIosShell();
     const heightChanged =
       iosShell && next.isOpen && next.keyboardHeight !== snapshot.keyboardHeight;
     if (next.isOpen !== snapshot.isOpen || heightChanged) {
@@ -1314,7 +1406,7 @@ export function initKeyboardViewport(seams: KeyboardViewportSeams = {}): () => v
         `(focus ${document.activeElement?.tagName ?? 'none'}, keyboard ${snapshot.isOpen ? 'open' : 'closed'})`
     );
   };
-  const witnessesPage = isTauriRuntime() && detectRuntimeDeviceOs() === 'ios';
+  const witnessesPage = inIosShell();
   if (witnessesPage) document.addEventListener('scroll', witnessShiftedPage, true);
 
   // A press during a ride (a picker opening, a tap on a row) ends it: while a piece rides it is the

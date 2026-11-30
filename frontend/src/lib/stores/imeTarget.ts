@@ -44,8 +44,11 @@ export type ImeTargetResolution = {
  *
  * A HAND-OFF lays the page out as it WILL be after the resize: the layout and visual viewports both
  * `baseline - px` tall, nothing panned. That is exactly what the resize then measures, so the resize
- * changes nothing on screen. It is spent - and the real measurement read - as soon as either viewport
- * has given up height of its own, or when the shell announces 0 (the keyboard fell).
+ * changes nothing on screen. It is spent - and the real measurement read - as soon as the LAYOUT
+ * viewport has given up height (the frame has shrunk), or when the shell announces 0 (the keyboard
+ * fell). Never by the visual viewport alone: in the iOS shell that is WebKit's own keyboard inset, a
+ * second source the page does not follow (`readShellFrame`), and spending the hand-off on it let the
+ * page read the keyboard twice (iPhone 12, 2026-11-24, `keyboard open 602px`).
  *
  * An OVERLAY is never spent by the viewport: the layout keeps the window's REAL height (`m.winH`,
  * `innerHeight`), the visual viewport is that height less `px`, and `overlayPx` tells
@@ -81,14 +84,37 @@ export function resolveImeTarget(
     };
   }
   if (!(target.px > 0)) return { measurement: m, drop: true };
-  const reached =
-    baselineHeight - m.winH > SAME_HEIGHT_PX || baselineHeight - m.vvHeight > SAME_HEIGHT_PX;
-  if (reached) return { measurement: m, drop: true };
+  if (baselineHeight - m.winH > SAME_HEIGHT_PX) return { measurement: m, drop: true };
   const height = Math.max(0, baselineHeight - target.px);
   return {
     measurement: { winH: height, vvHeight: height, offsetTop: 0, scale: m.scale },
     drop: false,
   };
+}
+
+/**
+ * The keyboard the page reads once a hand-off's frame has landed, when it is NOT the keyboard the
+ * shell announced - or null when the two agree within rounding.
+ *
+ * THE WITNESS OF A SECOND INSET IN THE LAYOUT VIEWPORT ITSELF. The shell announced `px` and took
+ * exactly `px` off the WebView's frame, so the layout viewport must give up `px`. iPhone 12,
+ * `1.8.0-alpha.6`, 2026-11-24: the page read `keyboard open 602px` for a 301 pt keyboard. Had only the
+ * visual viewport carried WebKit's 301 (layout 496, visual 195), `isDoubleReport` would have absorbed
+ * it and the page read 301; it read 602, so the LAYOUT viewport was short too - which no viewport
+ * reading can tell from a real keyboard. The shell's number can: this is that comparison, made once
+ * per rise, at the moment the frame lands.
+ *
+ * @param px the overlap the shell announced (> 0).
+ * @param baselineHeight the tallest the layout viewport has been with no keyboard.
+ * @param winH the layout viewport's height now that the frame has landed.
+ */
+export function handoffLandingMismatch(
+  px: number,
+  baselineHeight: number,
+  winH: number
+): number | null {
+  const landed = baselineHeight - winH;
+  return Math.abs(landed - px) > SAME_HEIGHT_PX ? Math.round(landed) : null;
 }
 
 /** A finite, non-negative number. */

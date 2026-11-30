@@ -54,3 +54,35 @@ as unreachable by tooling.
 human hand and is not a regression goes to the next alpha): the row "a field focused in a sheet still
 sliding in" is KEPT for a human finger and read on the next alpha's sitting; it is not closed as
 unreachable, and no question is put to the owner for it.
+
+**2026-11-30, `fix/ios-doubled-keyboard-inset`: the frame is the keyboard's one inset on both sides
+([mobile](../frontend/mobile.md#the-window-layout-the-keyboard-and-the-orientation-lock)).** #4058
+removed the second SOURCE (WebKit's observers). This change removes what let a surviving inset do
+harm, and adds a report for it:
+- **Why the screen stayed blank.** `CanariClampDocumentScroll`'s range added the scroll view's
+  bottom inset, so WebKit's 301 kept the document scrolled one keyboard up (`offset=301.0`) and the
+  view showed the empty space under the page. The range is now the content's alone. A settle that
+  still finds a bottom inset logs `ERROR a second keyboard inset survives the settle`.
+- **The page reads the frame alone** (`readShellFrame`): in the iOS shell a visual viewport below the
+  layout is reported (`ERROR a second keyboard inset`) and never followed. The hand-off is spent only
+  by the layout viewport.
+- **The 602 itself was read in the LAYOUT viewport.** Layout 496 with visual 195 is the double-report
+  shape and would have read 301. So when a hand-off lands, the page checks it against the shell's
+  announced number and logs `ERROR the frame landed short of the shell's word` with both viewport
+  heights.
+
+**The reading, on the iPhone 12, on the first alpha that carries this** (this branch adds no new
+reading; it re-runs the inset half and adds three log checks):
+1. Ten rises by tapping the composer of a DM, the same as on `1.8.1-alpha.2`: every `[CHAT_VIEW]`
+   line reads `keyboard open 301px`. Every syslog `keyboard settled` line reads `native offset=0.0`
+   and `inset bottom=0.0`. The "+" stays level with the composer.
+2. The in-app log export has no `a second keyboard inset` line and no `the frame landed short of the
+   shell's word` line. The syslog has no `ERROR a second keyboard inset survives the settle` line, and
+   no `scroll view off its content` line with a non-zero `inset bottom`.
+3. A height change while open (switch to the emoji keyboard and back) and a fall: the same lines
+   are absent, and the composer lands on the keyboard each time.
+4. If either ERROR does appear, the run is not a pass. Its `layout`, `visual` and `baseline` numbers
+   say which viewport carried the second inset. Record them here before anything else.
+
+The row a field focused in a sheet still sliding in stays owed (above) and is read in the same
+sitting. Then this entry is deleted.

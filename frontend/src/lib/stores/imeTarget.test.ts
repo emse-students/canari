@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { computeSnapshot, type ViewportMeasurement } from './keyboardViewport.svelte';
-import { parseImeTarget, resolveImeTarget, type ImeTarget } from './imeTarget';
+import {
+  handoffLandingMismatch,
+  parseImeTarget,
+  resolveImeTarget,
+  type ImeTarget,
+} from './imeTarget';
 
 // Mi 9T, LatinIME, 2026-11-13: a 945 CSS px viewport and a 357.98 CSS px keyboard (886 px / 2.475).
 const baseline = 945;
@@ -48,9 +53,16 @@ describe('resolveImeTarget - an iOS hand-off (a bare number)', () => {
     expect(resolveImeTarget(m, baseline, handoff(kb))).toEqual({ measurement: m, drop: true });
   });
 
-  it('is spent once the WebView has shrunk its visual viewport by itself', () => {
-    const m = measure({ vvHeight: 588 });
-    expect(resolveImeTarget(m, baseline, handoff(kb))).toEqual({ measurement: m, drop: true });
+  it("is NOT spent by the visual viewport alone: that is WebKit's inset, not the frame", () => {
+    // iPhone 12, 2026-11-24: WebKit insetting against the full-height frame before the shell set it.
+    const { measurement, drop } = resolveImeTarget(
+      measure({ vvHeight: 588 }),
+      baseline,
+      handoff(kb)
+    );
+    expect(drop).toBe(false);
+    expect(measurement.winH).toBeCloseTo(baseline - kb);
+    expect(measurement.vvHeight).toBeCloseTo(baseline - kb);
   });
 
   it('is spent by an announced 0: the keyboard fell before the resize landed', () => {
@@ -61,6 +73,22 @@ describe('resolveImeTarget - an iOS hand-off (a bare number)', () => {
   it('keeps a pinch-zoom visible to the snapshot, which then bails out as for a real zoom', () => {
     const { measurement } = resolveImeTarget(measure({ scale: 2 }), baseline, handoff(kb));
     expect(computeSnapshot(measurement, baseline, ANDROID_THRESHOLD).zoomed).toBe(true);
+  });
+});
+
+describe("handoffLandingMismatch - the shell's word against the landed frame (iPhone 12, 2026-11-24)", () => {
+  // A 797 CSS px keyboard-free layout and a 301 pt keyboard: the frame lands at 496.
+  it('is silent when the layout gave up what the shell announced, within rounding', () => {
+    expect(handoffLandingMismatch(301, 797, 496)).toBeNull();
+    expect(handoffLandingMismatch(301, 797, 497.5)).toBeNull();
+  });
+
+  it('names the keyboard the layout read when a second inset shortened it (602 for 301)', () => {
+    expect(handoffLandingMismatch(301, 797, 195)).toBe(602);
+  });
+
+  it('names a frame that landed taller than announced as well', () => {
+    expect(handoffLandingMismatch(301, 797, 797)).toBe(0);
   });
 });
 

@@ -184,6 +184,36 @@ describe('the iOS keyboard hand-off (canari_ios.mm)', () => {
     );
   });
 
+  /**
+   * THE DOUBLED INSET (iPhone 12, `1.8.0-alpha.6`, 2026-11-24: `keyboard open 602px`, `native
+   * offset=301.0`): one inset, the frame, on both sides. The clamp's range is the content's - a bottom
+   * inset, WebKit's, must not widen it and hold the document one keyboard up - and the page reads the
+   * keyboard from the layout viewport alone in this shell (`readShellFrame`).
+   */
+  it('one keyboard inset: the clamp ignores a bottom inset and the page reads the frame alone', () => {
+    const clamp = body('static void CanariClampDocumentScroll(');
+    expect(clamp).toMatch(
+      /CGFloat maxY = MAX\(minY, scrollView\.contentSize\.height - CGRectGetHeight\(scrollView\.bounds\)\);/
+    );
+    expect(clamp).not.toContain('+ inset.bottom');
+    // The put-back names the inset that tried.
+    expect(clamp).toContain('inset bottom %.1f');
+    const measure = viewport.slice(viewport.indexOf('function measureViewport('));
+    const shell = measure.indexOf('if (inIosShell()) {');
+    expect(shell).toBeGreaterThan(-1);
+    expect(measure.indexOf('readShellFrame(raw)')).toBeGreaterThan(shell);
+    // Before the hand-off is resolved, so a hand-off is spent by the frame and never by WebKit.
+    expect(measure.indexOf('readShellFrame(raw)')).toBeLessThan(
+      measure.indexOf('resolveImeTarget(')
+    );
+    // A second inset that survives is accused at the settle, natively, and at the landing, by the page.
+    const settled = body('static void CanariReportSettledKeyboardGeometry(');
+    expect(settled).toMatch(
+      /if \(inset > 0\.5\) \{[\s\S]{0,200}ERROR a second keyboard inset survives the settle/
+    );
+    expect(measure).toContain('handoffLandingMismatch(imeTarget.px, baselineHeight, winH)');
+  });
+
   it('the proof is the public screen-update snapshot, never the private presentation hook', () => {
     expect(proof).toContain('proof.afterScreenUpdates = YES;');
     expect(proof).toContain('[webView takeSnapshotWithConfiguration:proof');
