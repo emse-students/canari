@@ -1264,7 +1264,7 @@ export class AssociationsController {
    * `isBde` is scoped to THE EVENT (WP6c step 2): VALIDATE_EVENTS in the BDE of a space the event's
    * own association reaches, read from the row - never "a BDE somewhere".
    */
-  private assertMayWriteEvent(
+  private assertMayRegulateEvent(
     userId: string,
     ga: string | undefined,
     associationId: string,
@@ -1272,12 +1272,34 @@ export class AssociationsController {
   ): Promise<{ isGlobalAdmin: boolean; isBde: boolean }> {
     // The rule itself is the service's, because the co-organiser route (`coorganisation/`) asks it
     // too, and a rule written twice is the one the third route forgets.
-    return this.service.assertMayWriteEvent(userId, ga === 'true', associationId, eventId);
+    return this.service.assertMayRegulateEvent(userId, ga === 'true', associationId, eventId);
   }
 
   /**
-   * Updates a calendar event.
-   * BDE admins and global admins may update events from any association.
+   * THE RIGHT TO REWRITE (update, poster): the organiser's own `PROPOSE_EVENT` holders and its
+   * accepted co-organisers, never a validator, a parent super-admin or the platform admin (owner,
+   * 2026-11-15, decision 8) - they regulate with `assertMayRegulateEvent`.
+   */
+  private assertMayRewriteEvent(
+    userId: string,
+    ga: string | undefined,
+    associationId: string,
+    eventId: string,
+    update?: object
+  ): Promise<{ isGlobalAdmin: boolean; isBde: boolean }> {
+    return this.service.assertMayRewriteEvent(
+      userId,
+      ga === 'true',
+      associationId,
+      eventId,
+      update
+    );
+  }
+
+  /**
+   * Rewrites a calendar event: the organiser's own `PROPOSE_EVENT` members and its accepted
+   * co-organisers (typed 403 `CALENDAR_EVENT_REWRITE_ORGANISER_ONLY` for anyone else, the BDE and the
+   * platform admin included, who regulate instead; only a `kind` decision stays theirs).
    */
   @UseGuards(NginxAuthGuard)
   @Patch(':id/events/:eventId')
@@ -1288,7 +1310,7 @@ export class AssociationsController {
     @Param('eventId') eventId: string,
     @Body() dto: UpdateAssociationCalendarEventDto
   ) {
-    const { isGlobalAdmin, isBde } = await this.assertMayWriteEvent(userId, ga, id, eventId);
+    const { isGlobalAdmin, isBde } = await this.assertMayRewriteEvent(userId, ga, id, eventId, dto);
     return this.service.updateCalendarEvent(id, eventId, dto, {
       isGlobalAdmin,
       isBde,
@@ -1297,8 +1319,8 @@ export class AssociationsController {
   }
 
   /**
-   * Deletes a calendar event.
-   * BDE admins and global admins may delete events from any association.
+   * Deletes a calendar event - REGULATING, not rewriting: the organiser's members, a BDE governing
+   * the event, and the platform admin as recourse.
    */
   @UseGuards(NginxAuthGuard)
   @Delete(':id/events/:eventId')
@@ -1308,7 +1330,7 @@ export class AssociationsController {
     @Param('id') id: string,
     @Param('eventId') eventId: string
   ) {
-    const { isGlobalAdmin, isBde } = await this.assertMayWriteEvent(userId, ga, id, eventId);
+    const { isGlobalAdmin, isBde } = await this.assertMayRegulateEvent(userId, ga, id, eventId);
     return this.service.deleteCalendarEvent(id, eventId, {
       isGlobalAdmin,
       isBde,
@@ -1373,7 +1395,7 @@ export class AssociationsController {
 
   /**
    * Uploads a poster/banner image for a calendar event. Same right as editing the event itself:
-   * PROPOSE_EVENT on the association, or BDE / global admin.
+   * the organiser's own PROPOSE_EVENT members (never a validator or the platform admin).
    */
   @UseGuards(NginxAuthGuard)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 8 * 1024 * 1024 } }))
@@ -1387,13 +1409,13 @@ export class AssociationsController {
     @Headers('authorization') authorization: string | undefined
   ) {
     if (!file) throw new BadRequestException('No file provided');
-    const tier = await this.assertMayWriteEvent(userId, ga, id, eventId);
+    const tier = await this.assertMayRewriteEvent(userId, ga, id, eventId);
     return this.service.setEventImageFromUpload(id, eventId, file, authorization, tier);
   }
 
   /**
    * Removes the poster image from a calendar event. Same right as editing the event itself:
-   * PROPOSE_EVENT on the association, or BDE / global admin.
+   * the organiser's own PROPOSE_EVENT members (never a validator or the platform admin).
    */
   @UseGuards(NginxAuthGuard)
   @Delete(':id/events/:eventId/image')
@@ -1404,7 +1426,7 @@ export class AssociationsController {
     @Param('eventId') eventId: string,
     @Headers('authorization') authorization: string | undefined
   ) {
-    const tier = await this.assertMayWriteEvent(userId, ga, id, eventId);
+    const tier = await this.assertMayRewriteEvent(userId, ga, id, eventId);
     return this.service.clearEventImage(id, eventId, authorization, tier);
   }
 
