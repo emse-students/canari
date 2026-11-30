@@ -1,0 +1,3 @@
+### Fixed - a Canva link showed "Unsupported client - Canva" as its preview
+
+Canva serves a shell page to a bare bot User-Agent. The preview fetcher now identifies as `Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) ... Safari/537.36` (still honest, no browser impersonated), and a page that declares a blank `og:title` is refused (WARN, plain link, cached only for the 10-minute failure TTL) instead of drawn as a card. The preview cache is in memory, so earlier bad cards vanish on the next deploy. See [chat-delivery](docs/wiki/services/chat-delivery.md#a-site-may-answer-our-bot-with-a-shell-and-the-answer-is-a-refusal-2026-11-30).

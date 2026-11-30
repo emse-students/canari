@@ -3051,6 +3051,10 @@ reports it as a bare `TypeError: fetch failed` and the handler answered a generi
 `url-guard.spec.ts` pins the pairing offline: a fetch to `localhost` must fail with `ESSRFBLOCKED`
 (our lookup ran) and nothing else.
 
+#### A site may answer our bot with a shell, and the answer is a refusal (2026-11-30)
+
+Canva answered `CanariLinkPreview/1.0` with a 200 "Unsupported client" page (`og:title=""`, generic image) after `canva.link` 301ed to `canva.com`; the same link gave the real tags to browsers, `facebookexternalhit`, `Twitterbot` and `Discordbot`, and to any UA carrying a `Safari/537.36` token. Impersonating those unfurlers or Chrome was refused as dishonest. `LINK_PREVIEW_USER_AGENT` (`utils/url-guard.ts`) is the one UA of every outbound preview call: `Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36` - the bot's name and contact stay in, only the frame Canva requires is added. If a site rejects it again, the fetcher no longer draws the shell: a page declaring only blank `og:title` (`declaresOnlyBlankOgTitle`, structure not wording) is a 400, a WARN naming the host, remembered for the 10-minute failure TTL, and the client shows a plain link. The success cache is in memory (`TtlCache`), so cards cached before this fix expire at most six hours later or at the next deploy; there is nothing in the database or redis to purge.
+
 #### One fetch per page per six hours, not one per reader per render
 
 `TtlCache` (`utils/ttl-cache.ts`) is a bounded map with a per-entry TTL and LRU eviction, and

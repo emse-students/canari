@@ -367,6 +367,34 @@ export function extractMetaContent(html: string, key: string): string | null {
   return null;
 }
 
+/**
+ * The User-Agent of every outbound preview request. It names Canari's bot honestly, inside the
+ * browser-shaped frame some sites require: Canva answers a bare `CanariLinkPreview/1.0` (and a
+ * `Mozilla/5.0 (compatible; ...)` without a `Safari/` token) with its "Unsupported client" shell,
+ * and the real Open Graph tags to anything carrying `Safari/537.36` (measured 2026-11-30). No
+ * browser is impersonated: there is no `Chrome/` token and the bot's name and contact URL stay in.
+ */
+export const LINK_PREVIEW_USER_AGENT =
+  'Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36';
+
+/**
+ * True when the page declares an `og:title` and leaves every one of them empty. That is the shape
+ * of a site's "I do not serve this client" shell (Canva's `Unsupported client` page declares
+ * `og:title=""` beside its generic image): a page that has real metadata states a title, a page
+ * with none declares no tag at all. Judged on structure, never on the shell's wording, so a
+ * translated or reworded shell is caught the same way.
+ */
+export function declaresOnlyBlankOgTitle(html: string): boolean {
+  let declared = false;
+  for (const attrs of extractMetaTags(html)) {
+    const key = (attrs.property || attrs.name)?.toLowerCase();
+    if (key !== 'og:title') continue;
+    if (attrs.content?.trim()) return false;
+    declared = true;
+  }
+  return declared;
+}
+
 /** Extracts and trims the text content of the first `<title>` element, or returns `null` if absent. */
 export function extractTitle(html: string): string | null {
   const match = html.match(/<title[^>]*>([^<]+)<\/title>/i);
@@ -608,7 +636,7 @@ export async function fetchOEmbedData(
       redirect: 'manual',
       signal,
       headers: {
-        'user-agent': 'CanariLinkPreview/1.0',
+        'user-agent': LINK_PREVIEW_USER_AGENT,
         accept: 'application/json',
       },
     });
@@ -812,7 +840,7 @@ export async function fetchMiGalleryPreview(targetUrl: URL): Promise<{
     res = await fetch(`${galleryBaseUrl}/api/albums/${albumId}/preview`, {
       method: 'GET',
       headers: {
-        'user-agent': 'CanariLinkPreview/1.0',
+        'user-agent': LINK_PREVIEW_USER_AGENT,
         accept: 'application/json',
         'x-api-key': apiKey,
       },
@@ -910,7 +938,7 @@ export async function fetchYouTubeOEmbed(
     method: 'GET',
     signal,
     headers: {
-      'user-agent': 'CanariLinkPreview/1.0',
+      'user-agent': LINK_PREVIEW_USER_AGENT,
       accept: 'application/json',
     },
   });

@@ -38,6 +38,8 @@ import {
   fetchYouTubeOEmbed,
   fetchMiGalleryPreview,
   buildLinkPreviewPayload,
+  declaresOnlyBlankOgTitle,
+  LINK_PREVIEW_USER_AGENT,
   extractOEmbedEndpoint,
   fetchOEmbedData,
   OEmbedUnavailable,
@@ -789,6 +791,16 @@ export class SecurityController {
     // the redirect loop above is exactly what makes them differ. Every relative reference in the
     // markup - image, icon, oEmbed href - belongs to the page that answered, and resolving one
     // against the link instead is what built `https://bit.ly/files/event/1461421.jpg`.
+    // A SHELL IS NOT A PREVIEW. A site that refuses our client answers 200 with a page whose
+    // `og:title` is declared and blank; building a card from it shows the shell's generic title.
+    // It is a refusal (a 400, remembered only for the short failure TTL, so a fixed UA or a
+    // changed site heals in minutes), and a WARN: reaching it means our request shape was refused.
+    if (declaresOnlyBlankOgTitle(html)) {
+      this.logger.warn(
+        `[LINK_PREVIEW] ${targetUrl.hostname} served a shell with a blank og:title (served from ${currentUrl.hostname}): plain link shown, not cached as a preview`
+      );
+      throw new BadRequestException('Page declares no preview');
+    }
     const payload = buildLinkPreviewPayload(html, targetUrl, currentUrl);
 
     // Follow the page's own oEmbed endpoint when it declares one. It is the
@@ -966,7 +978,7 @@ export class SecurityController {
           method: 'GET',
           redirect: 'manual', // every hop comes back here to be judged
           signal: options.signal,
-          headers: { 'user-agent': 'CanariLinkPreview/1.0', accept: options.accept },
+          headers: { 'user-agent': LINK_PREVIEW_USER_AGENT, accept: options.accept },
         })
       );
 

@@ -13,6 +13,8 @@ import {
   mergeOEmbedIntoPayload,
   galleryWideCoverFor,
   fetchMiGalleryPreview,
+  declaresOnlyBlankOgTitle,
+  LINK_PREVIEW_USER_AGENT,
 } from './url-guard';
 
 describe('isPrivateIpAddress', () => {
@@ -509,5 +511,26 @@ describe('MiGallery album cover', () => {
       expect(await fetchMiGalleryPreview(new URL(`https://example.org/albums/${ID}`))).toBeNull();
       expect(fetchMock).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('declaresOnlyBlankOgTitle', () => {
+  it('recognises a refusal shell by its blank og:title, whatever its wording', () => {
+    const shell =
+      '<title>Client non pris en charge</title><meta property="og:title" content=""><meta property="og:image" content="https://x.example/cover.jpg">';
+    expect(declaresOnlyBlankOgTitle(shell)).toBe(true);
+  });
+
+  it('accepts a page with a real og:title, and a page with no og:title at all', () => {
+    expect(declaresOnlyBlankOgTitle('<meta property="og:title" content="Arbre">')).toBe(false);
+    expect(declaresOnlyBlankOgTitle('<title>A plain page</title>')).toBe(false);
+  });
+});
+
+describe('LINK_PREVIEW_USER_AGENT', () => {
+  it('names the bot and its contact, and impersonates no browser', () => {
+    expect(LINK_PREVIEW_USER_AGENT).toContain('CanariLinkPreview/');
+    expect(LINK_PREVIEW_USER_AGENT).toContain('+https://');
+    expect(LINK_PREVIEW_USER_AGENT).not.toMatch(/Chrome\//);
   });
 });
