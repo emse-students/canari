@@ -4791,7 +4791,7 @@ Mi 9T `fa71073b` as `alpha` and the iPhone 12 as `gamma`, dev serving `1.7.0-alp
 
 **Not read in this sitting.** The ring-end push (#3779) and the HEAL repair walk (the sitting's time went to the rows above); Minesweeper replay (a won game cannot be played to the end through WebDriverAgent or adb taps in reasonable time); the push-token row, which is read on production after the stable; item 5 of "Modifier les pseudos" (an older build).
 
-**Also seen.** A community member removal aimed at `beta` removed `alpha` on the bench, four times out of four, and the confirmation never names whom ([fixed](frontend/modules/chat.md#a-removal-names-its-member-and-no-remove-control-is-live-while-the-order-is-settling-2026-11-17)). An Android background Welcome that failed said only "join failed" ([the existing entry](backlog.d/p2-the-rust-half-of-a-push-in-a-killed-android-app-logs-nowhere.md), amended).
+**Also seen.** A community member removal aimed at `beta` removed `alpha` on the bench, four times out of four, and the confirmation never names whom ([fixed](frontend/modules/chat.md#a-removal-names-its-member-and-no-remove-control-is-live-while-the-order-is-settling-2026-11-17)). An Android background Welcome that failed said only "join failed" ([the Rust logger, installed since 1.8.4](frontend/mobile.md#the-rust-half-of-a-push-in-a-killed-android-app-logs-184), amended).
 
 **Dev data written** (all in the harness's `WRITTEN-IDS.txt`): the catch-up community and its `beta` join and removal cycles; the two nickname groups and their nicknames; the two lives (each ended through the product); chat sends in the lives. The Mi's screen timeout was left at 60 s.
 
