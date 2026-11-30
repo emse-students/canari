@@ -41,8 +41,6 @@ export type MailErrorKind =
   | 'too_large'
   /** The mailbox is full. */
   | 'quota_exceeded'
-  /** The Canari account's identity carries no school address: there is no mailbox to sign in to. */
-  | 'address_unknown'
   /** The address is not on an eligible domain (D1): refused before any byte is sent. */
   | 'not_eligible'
   /** A call was made with no session. */

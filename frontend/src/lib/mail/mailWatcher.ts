@@ -239,7 +239,6 @@ const ENDS_THE_RUN: ReadonlySet<MailErrorKind> = new Set<MailErrorKind>([
   'password_change_required',
   'account_closed',
   'account_unavailable',
-  'address_unknown',
   'not_eligible',
   // The relay refuses the account (4005): no reopen will change it, the facts must change first.
   'relay_not_eligible',

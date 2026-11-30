@@ -309,10 +309,13 @@ and the person still types their password.
 decision, 2026-11-27, reversible). Nothing back-fills the column: the class exists only where a
 sign-in granted the scope wrote it, so after the stable every account already signed in has NULL -
 the mail not offered - until it signs in through MiConnect again. Canari's own sessions last, so that
-could be weeks. Lot 3 therefore shows, when `schoolMailAddress()` is `null`, an "Activer le mail"
-button calling `startSchoolMailActivation(returnTo)`: it is the ordinary sign-in entry point
-(`startOidcLogin`), and since the MiConnect session is usually still alive it is one tap - the
-callback stores the class and the device's address, then comes back. One path writes the class. An address the client classes as no school address
+could be weeks. The mail sign-in no longer forces that sign-in to obtain the address (owner,
+2026-11-29: the member types it, [the screen](#the-sign-in-screen)); it offers it only after the relay
+refused the account (4005), as a "Se reconnecter avec MiConnect" link calling
+`startSchoolMailActivation(returnTo)`: the ordinary sign-in entry point (`startOidcLogin`), one tap
+while the MiConnect session is alive - the callback stores the class and the device's address, then
+comes back. One path writes the class. **Before the 1.8.4 stable applies the blueprint that link
+still loops**: the live MiConnect has no `school_mail` mapping, so the sign-in brings no class. An address the client classes as no school address
 (`mailClassOf`, `frontend/src/lib/mail/eligibility.ts`) is not kept and accused at warn: core-service
 validates against the same contract, so reaching that line is a disagreement between the two.
 
@@ -433,7 +436,7 @@ and an HS256 token signed with that secret.
 
 - **The claim reaches MiConnect at a stable**: until then no account is eligible (above). The readings
   owed after it - a CAS student and a staff account, an older client, an Alumni-created account, and
-  lot 3's "Activer le mail" button - are [an entry](backlog.d/the-mail-eligibility-readings-once-lot-1-ships.md).
+  the MiConnect link the sign-in offers after a relay refusal - are [an entry](backlog.d/the-mail-eligibility-readings-once-lot-1-ships.md).
 - **Before the relay goes on**: RENATER's per-IP limits and the egress exemption (an owner action),
   D2 on the migration target, and the register line in the pull request that flips it on dev
   ([precondition](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md)).
@@ -463,15 +466,18 @@ client and a `MailContext` - the Canari account id, a getter for the session's d
 `canariMailContext(userId, deviceKey)` (`mailContext.ts`), whose `mailAddress` is lot 1's
 `schoolMailAddress()` (`stores/auth.ts`); the session itself reaches into no session module.
 
-- **The sign-in asks ONLY the password** (owner, 2026-11-27): `signIn(password, remember)` takes the
-  address from `mailAddress()` - the `school_mail` claim MiConnect named at the Canari sign-in, kept
-  client-side by lot 1 - never from what a user typed. No address is `address_unknown`. **D1 comes from that same address**
-  (`MailSession.eligibility()`, `MailStore.loadEligibility()`): the tab's verdict before any mail
-  sign-in, not a relay refusal.
+- **The sign-in is an address and a password** (owner, 2026-11-29, replacing the password-only
+  sign-in of 2026-11-27): `signIn(address, password, remember)` takes the address the screen holds -
+  PREFILLED from `mailAddress()` (the `school_mail` claim MiConnect named at the Canari sign-in, kept
+  client-side by lot 1) when the device has it, typed otherwise ([the screen](#the-sign-in-screen)).
+  **D1 before any sign-in still comes from `mailAddress()`** (`MailSession.eligibility()`,
+  `MailStore.loadEligibility()`): the tab's verdict, not a relay refusal.
 - An address `mailClassOf` (lot 1's `eligibility.ts`, held to `libs/contracts/mail-domains.json`) gives no class is refused BEFORE a byte is sent (`not_eligible`); then `AuthRequest`, then `GetInfoRequest`, whose canonical
   address is checked again (an alias may differ from what was typed - an ineligible one ends the new
-  session on the server and is refused). The renewal does the same before ANY byte: the remembered
-  entry's address must be `mailAddress()`'s, and eligible - one for another address is removed.
+  session on the server and is refused). The renewal does the same before ANY byte: it signs in to the
+  address stored beside the password (the mailbox the member signed in to), which must be eligible
+  and, while a session names its mailbox (`authName`), that one - an entry for another address, or an
+  ineligible one, is removed.
 - **A sign-out cannot be undone by an `await` in flight: the session EPOCH.** `signOut()`, a new
   `signIn()` and the erasure of a closed account bump it; a sign-in or a renewal captures it and
   re-checks it after every `await`. A token that comes back for an older epoch is ended on the server
@@ -593,7 +599,6 @@ and CODE, at the one seam every call goes through. The screens switch on `kind`.
 | `incompatible` | lot 1's `MailTlsError` `incompatible`: a TLS this build cannot speak | nothing; permanent until an update |
 | `too_large` | `mail.MESSAGE_TOO_BIG`, `mail.UPLOAD_REJECTED`, HTTP or servlet 413 | - |
 | `quota_exceeded` | `mail.QUOTA_EXCEEDED` | - |
-| `address_unknown` | the account's identity carries no address | refused before sending |
 | `not_eligible` | an address `mailClassOf` gives no class (D1) | refused before sending |
 | `not_signed_in` | a call with no token | - |
 | `transport` | `MailTransportError`, `MailTlsError` (other kinds), `MailTlsLoadError`, `HttpProtocolError` (other kinds) | - |
@@ -747,19 +752,59 @@ switch on, it builds the account's ONE `MailClient` (`mailClientFor`, which ends
 account's client first), reads its eligibility and, when eligible, resumes the session from a
 remembered password so the badge has a count.
 
-### The address, and "Activer le mail"
+### The sign-in screen
 
-The session is built with lot 2's `canariMailContext(userId, deviceKey)` (`mail/mailContext.ts`),
-whose address is lot 1's `schoolMailAddress()` - MiConnect's `school_mail` claim, never typed. The
-sign-in (`MailSignIn.svelte`) shows the address read-only and asks for the password and "Retenir"
-(ticked by default, on every platform, no warning - D6).
+**Two fields, nothing else to read** (owner, 2026-11-29: *"je ne veux pas autant de texte, juste deux
+champs mail et mdp (avec le mail automatiquement rempli si deja connu via MiConnect)"*).
+`MailSignIn.svelte` is a title, an ADDRESS field (`type=email`, `autocomplete=username`), a PASSWORD
+field (`autocomplete=current-password`, so a password manager fills both), "Se souvenir du mot de
+passe" (ticked by default, on every platform - D6), the button, and ONE muted line under the card,
+"Les serveurs de Canari ne peuvent lire ni tes mails ni ton mot de passe" (the relay carries TLS ciphertext it cannot read, and the password is sealed on the device only; "never goes through Canari's servers" was refused as untrue of the relay).
 
-**No address is the ordinary state before rollout**: an account signed in before the claim existed
-gets it only at its next full MiConnect sign-in. The screen then says so in plain words
-(`mail_error_address_unknown`, drawn as information, not as an alert) and offers ONE button,
-"Activer le mail", which calls lot 1's `startSchoolMailActivation('/mail')` (`stores/auth.ts`): the
-MiConnect sign-in again, back to `/mail`. **The tab is shown in that state on purpose** (lead,
-2026-11-27): it is how the reader reaches the button.
+- **The address is prefilled, and editable**: the mailbox whose password is asked again
+  (`needs_password`'s `account`), else lot 1's `schoolMailAddress()`, else empty - the member types
+  it. **No MiConnect sign-in is forced to obtain it.** The session is built with lot 2's
+  `canariMailContext(userId, deviceKey)` (`mail/mailContext.ts`).
+- **A typed address is checked before the session is asked**: `mailClassOf` (the D1 contract) - off
+  the school domains, the field says *"Utilise ton adresse de l'ecole (@etu.emse.fr, @emse.fr)"*
+  (the domains read from `MAIL_CLASS_BY_DOMAIN`), and nothing is sent. The session refuses it again
+  (`not_eligible`), and `authenticate` checks the CANONICAL address.
+- **Why a typed address is safe.** It widens nothing the relay admits: the relay admits on the
+  Canari account's stored CLASS ([eligibility](#eligibility)), and Partage still demands that
+  mailbox's own password - the same reasoning as "What the class does NOT follow": the relay lets
+  nobody read a mailbox they could not already open. The password is never logged; the logs name
+  `prefilled` or `typed`, never the address.
+- **The MiConnect sign-in is offered only after the relay refused the account** (`relay_not_eligible`,
+  4005): the class it admits on is written only by a MiConnect sign-in granted `school_mail`, so a
+  link "Se reconnecter avec MiConnect" (`startSchoolMailActivation('/mail')`) appears under the
+  error, and nowhere else. A 4005 met by the badge's warm-up (a resume from the remembered password)
+  shows the same refusal and link at once (`relayRefused`, from the store's typed `error`), not only
+  after a press. Before the 1.8.4 stable that link still loops (the live MiConnect lacks
+  `school_mail`, below).
+- **A typed, remembered mailbox resumes at every start** (review of #4279, P2-1): the tab's opening
+  (`openTabOf`) warms up on `unknown` too - a no-op with nothing remembered - and D1 then follows the
+  READY session (`MailStore.eligibility` reads the session's mailbox before the identity's), so the
+  badge, the new-mail watch and the notification setting see it. The sealed entry and the renewal name
+  the server's CANONICAL address, never a typed alias. **The tab is still shown with no address** (eligibility `unknown`): it is
+  how the member reaches the two fields.
+- **The privacy line.** The charter asks that every kept datum be declared ([principes](../principes.md),
+  principle 1) - which the privacy policy and the register do, not this screen - and that things stay
+  simple (principle 7). The former card ("Ce que Canari voit de tes mails - Rien...") and the
+  remember hint are folded into the one line above; the full explanation stays on this page and in
+  the privacy policy.
+
+**Why "Activer le mail" looped (measured 2026-11-29, dev, Mi 9T).** The former screen, with no
+address, offered only "Activer le mail" (a MiConnect sign-in). The client asks for `school_mail`
+(`startOidcLogin`), but the LIVE MiConnect carries no `school_mail` scope mapping (0 of 21 scope
+mappings, read-only) and its three Canari providers still include claims in the id_token: the lot 1
+blueprints (`10-mappings.yaml`, `50-providers.yaml`) are applied to MiConnect only at a STABLE, and
+lot 1 is in no stable yet. authentik drops a scope it has no mapping for, so core-service logs
+`mail scope=not granted class=none` at every sign-in, hands no address, and the screen came back
+unchanged - a loop. Dev uses `miconnect-canari-dev` on the SAME production MiConnect, so **dev cannot
+read the claim before the stable that ships it**: the prefill and the relay's class appear on any
+estate only once the blueprints are applied (`infrastructure/authentik/apply-blueprints.sh`). The
+two-field screen removes the loop either way; the relay still refuses (4005) every account until the
+class is written.
 
 ### The screens (`frontend/src/lib/components/mail/`)
 
@@ -770,7 +815,7 @@ MiConnect sign-in again, back to `/mail`. **The tab is shown in that state on pu
 | `MailActionBar` | the selection bar (archive, trash, read or unread, more) and the conversation's bar |
 | `MailFolderList` | system folders with unread counts, "Suivis" (`is:flagged` over the whole mailbox, the reader's search in its own parentheses so an `or` cannot escape it - `viewSearch`), "Archives", the user's folders; never a half list - no row before the tree first loads (a failed mailbox says so there), the last known tree kept when a refresh fails |
 | `MailThread` | the conversation, oldest first: the newest open, earlier ones folded, beyond three a "N messages plus anciens" pill; marked read as it opens (through the store, so the badge follows); its read and flag state follow every action the server applied to it, whoever pressed it (`MailStore.onActed`); attachments downloaded with `saveBlobAs`; reply, reply all, forward |
-| `MailCompose`, `MailRecipientField` | to/cc/bcc chips with the directory's suggestions (`MailApi.directory`, a request counter so a late answer never replaces a newer one), attachments uploaded as attached, sent as plain text through lot 2's `mailCompose.ts`; closing with something the reader WROTE saves a draft (`composeDirty`: a reply's or a `mailto:`'s prefilled recipients do not count), and every way out - the X, the scrim, Escape, system Back - goes through the composer's own `close` |
+| `MailCompose`, `MailRecipientField` | to/cc/bcc chips with the directory's suggestions (`MailApi.directory`, a request counter so a late answer never replaces a newer one), attachments uploaded as attached, sent as plain text through lot 2's `mailCompose.ts`; closing with something the reader WROTE saves a draft (`composeDirty`: a reply's or a `mailto:`'s prefilled recipients do not count), and every way out - the X, the scrim, Escape, system Back - goes through the composer's own `close`. **Below `sm` it is the whole screen** (owner, 2026-11-29): no scrim margin, no corners, the safe areas and `--keyboard-occlusion-bottom` padded inside it; from `sm` up the centred sheet. Done by `ModalOverlay`'s `phoneFullScreen` flag rather than a layer of the composer's own: the portal, the overlay stack's z-order, the history entry for Back and the double Escape binding stay ONE implementation, and only the plate's and the panel's classes vary |
 | `MailHtmlFrame` | D9, below |
 | `MailStatePanel` | every state: an error is an `alert` with "Réessayer" only when `mailErrorRetryable`, anything else a `status` |
 

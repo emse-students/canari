@@ -70,6 +70,13 @@
     panelClass?: string;
     /** A pinned gate (`GATES_TOP_FIRST`): a fixed place above the whole normal stack, never open order. */
     gate?: GateName;
+    /**
+     * Below `sm` the panel IS the screen - no plate padding, no tint, the safe areas and the keyboard
+     * occlusion padded INSIDE the panel - and from `sm` up the ordinary centred panel. For a surface
+     * a person works in (the mail composer, owner 2026-11-29), not a question asked over a page.
+     * The plate stays the click target from `sm` up; below it the panel covers it entirely.
+     */
+    phoneFullScreen?: boolean;
     children: Snippet;
   }
 
@@ -82,8 +89,19 @@
     scrim = true,
     panelClass = '',
     gate,
+    phoneFullScreen = false,
     children,
   }: Props = $props();
+
+  /** The plate: a bottom sheet with a margin, or (`phoneFullScreen`) nothing around the panel below `sm`. */
+  const plateClass = $derived(
+    phoneFullScreen
+      ? `items-stretch sm:items-center sm:p-4 sm:pb-[calc(max(1rem,var(--safe-area-inset-bottom,0px))+var(--keyboard-occlusion-bottom,0px))] ${scrim ? 'sm:bg-black/40' : ''}`
+      : `items-end p-4 pb-[calc(max(1rem,var(--safe-area-inset-bottom,0px))+var(--keyboard-occlusion-bottom,0px))] sm:items-center ${scrim ? 'bg-black/40' : ''}`
+  );
+  /** Below `sm`, a full-screen panel keeps its content clear of the notch, the home bar and the keyboard. */
+  const fullScreenPanelClass =
+    'pt-[var(--safe-area-inset-top,0px)] pb-[calc(var(--safe-area-inset-bottom,0px)+var(--keyboard-occlusion-bottom,0px))] sm:pt-0 sm:pb-0';
 
   /** Registered while open: the z-index is the open order, the last opened on top (`utils/overlayStack.ts`). */
   const layer = useOverlayLayer(
@@ -130,9 +148,7 @@
       role="presentation"
       use:coversScreen
       style:z-index={layer.z}
-      class="fixed inset-0 flex items-end justify-center p-4 pb-[calc(max(1rem,var(--safe-area-inset-bottom,0px))+var(--keyboard-occlusion-bottom,0px))] sm:items-center {scrim
-        ? 'bg-black/40'
-        : ''}"
+      class="fixed inset-0 flex justify-center {plateClass}"
       onclick={(e) => e.target === e.currentTarget && onClose()}
       in:fly={{ duration: 150, opacity: 0 }}
     >
@@ -143,7 +159,7 @@
         tabindex="-1"
         use:focusTrap
         onkeydown={handleKeydown}
-        class={panelClass}
+        class="{panelClass} {phoneFullScreen ? fullScreenPanelClass : ''}"
         in:fly={{ duration: 200, y: 16 }}
       >
         {@render children()}

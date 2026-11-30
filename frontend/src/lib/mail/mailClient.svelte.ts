@@ -24,8 +24,9 @@ import { ZimbraSoapClient } from './soapClient';
  * Canari sign-out ends it through `mailSignOut.ts`.
  *
  * THE TAB (D10) IS SHOWN WHEN TWO FACTS AGREE: the server's switch `mail_mode` is `on` (D12, read from
- * `/api/version`, off by default) and the account's own address is on an eligible domain (D1). Before
- * either is known the tab is hidden - never shown and then withdrawn.
+ * `/api/version`, off by default) and the account's address is not off the school domains (D1: an
+ * eligible address, or none known yet - the sign-in then asks for it). Before either is known the
+ * tab is hidden - never shown and then withdrawn.
  */
 
 /** The session, the API and the store of one Canari account's mailbox. */
@@ -58,16 +59,7 @@ export class MailClient {
     this.eligibilityRead = true;
   }
 
-  /**
-   * Whether the account has no school address on this device yet: an existing account gets it only
-   * at its next full MiConnect sign-in (the `school_mail` claim, lot 1), so this is the ordinary
-   * state before that - the screen offers "Activer le mail", never an error.
-   */
-  needsActivation(): boolean {
-    return this.eligibilityRead && this.store.eligibility === 'unknown';
-  }
-
-  /** The account's own school address, as the sign-in screen shows it (`null`: not handed yet). */
+  /** The account's own school address, as the sign-in screen prefills it (`null`: not handed yet). */
   ownAddress(): Promise<string | null> {
     return this.context.mailAddress();
   }
@@ -153,8 +145,8 @@ export function currentMailClient(): MailClient | null {
 
 /**
  * Whether the Mail tab is shown (D10): the server's switch is on (D12) AND the account's eligibility
- * has been read and is not a refusal (D1) - an eligible address, or no address yet (the screen then
- * offers "Activer le mail", the decided product rule). An address off the school domains hides it.
+ * has been read and is not a refusal (D1) - an eligible address, or no address yet (the sign-in then
+ * asks for it, owner 2026-11-29). An address off the school domains hides it.
  * Reactive: a bar that reads it follows both.
  */
 export function mailTabVisible(): boolean {
@@ -225,7 +217,10 @@ export function followMailSwitch(
   openTabOf(userId, build);
 }
 
-/** Builds `userId`'s client, reads its eligibility, and opens an eligible mailbox for the badge. */
+/**
+ * Builds `userId`'s client, reads its eligibility, and opens a remembered mailbox for the badge - for
+ * an eligible address AND for none known (a typed one may be remembered); never for an ineligible one.
+ */
 function openTabOf(userId: string, build: (userId: string) => MailClient): void {
   const client = mailClientFor(userId, build);
   void (async () => {
@@ -241,11 +236,15 @@ function openTabOf(userId: string, build: (userId: string) => MailClient): void 
       Log.d('MAIL', 'the mail tab stays hidden (not an eligible address)');
       return;
     }
-    if (eligibility === 'unknown') {
-      Log.i('MAIL', 'the mail tab is shown to activate (no school address on this device yet)');
-      return;
-    }
-    Log.d('MAIL', 'the mail tab is shown');
+    // `unknown` (no school address on this device) is warmed up too: a member who TYPED the address
+    // and ticked "Se souvenir" has a sealed entry to resume from (D6); with nothing remembered the
+    // resume is a no-op and the sign-in asks.
+    Log.d(
+      'MAIL',
+      eligibility === 'unknown'
+        ? 'the mail tab is shown (no school address on this device: the sign-in asks for it)'
+        : 'the mail tab is shown'
+    );
     if (client.session.state.kind === 'signed_out') await client.warmUp();
   })();
 }

@@ -231,8 +231,8 @@ export interface UserProposalKindHandler {
    */
   announce(proposal: UserProposal): Promise<void>;
   /**
-   * Undoes, inside the withdrawal's transaction, what `announce` left in the person's bell - a
-   * request taken back is not a thing to answer any more.
+   * Undoes, inside the deciding transaction, what `announce` left in the person's bell - a request
+   * taken back, settled by its own recipient, accepted or refused is not a thing to answer any more.
    */
   withdrawn(manager: EntityManager, proposal: UserProposal): Promise<void>;
   /** Tells the proposer what the person decided, once it has committed. Best effort. */
@@ -488,6 +488,7 @@ export class ProposalsService {
             fromAssociationId,
             actorId
           );
+          if (settled) await handler.withdrawn(manager, settled);
           after = await handler.apply(
             manager,
             { subjectId, fromAssociationId, proposedBy: actorId },
@@ -585,6 +586,7 @@ export class ProposalsService {
         }
         await handler.assertConsentCurrent(manager, asked, consent);
         const row = await this.decide(manager, asked.id, 'accepted', actorId);
+        await handler.withdrawn(manager, row as UserProposal);
         after = await handler.apply(manager, row as UserProposal, actorId);
         return { decided: row as UserProposal };
       });
@@ -627,7 +629,9 @@ export class ProposalsService {
       const asked = this.assertRecipient(proposal, actorId);
       const decided = await this.repo.manager.transaction(async (manager) => {
         await this.lockInOrder(manager, handler, asked.subjectId, [asked.fromAssociationId]);
-        return this.decide(manager, asked.id, 'refused', actorId);
+        const row = await this.decide(manager, asked.id, 'refused', actorId);
+        await handler.withdrawn(manager, row as UserProposal);
+        return row;
       });
       this.logger.log(`[PROPOSAL] ${decided.id.slice(0, 8)} refused by its recipient`);
       await this.tellProposer(handler, decided as UserProposal);
