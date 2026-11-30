@@ -1,4 +1,4 @@
-import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import { Check, Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 /** Who erased a bio: the platform admin, or a BDE moderator of one of the person's spaces. */
 export type BioErasureActorRole = 'platform-admin' | 'bde-moderator';
@@ -7,17 +7,19 @@ export type BioErasureActorRole = 'platform-admin' | 'bde-moderator';
  * One moderator's erasure of a bio (owner, 2026-11-15, decision 16; migration `035_bio_erasures.sql`).
  *
  * RECORDED AND RECOVERABLE (lead, 2026-11-30): the erased text is kept so a wrongful erasure can be put
- * back by hand. Written in the same transaction as `users.bio = NULL`. It lives as long as the target's
+ * back by hand - FOR 90 DAYS (`BioErasureRetentionService`), then the text is blanked and the row stays. Written
+ * in the same transaction as `users.bio = NULL`. It lives as long as the target's
  * account and goes with it (`bio_erasures_target`); the actor's id is blanked when THEIR account goes.
  * No foreign key: `users.id` is the OIDC subject.
  */
 @Entity('bio_erasures')
+@Index('IDX_bio_erasures_target_at', ['targetUserId', 'erasedAt'])
+@Check('CHK_bio_erasures_actor_role', `"actorRole" IN ('platform-admin', 'bde-moderator')`)
 export class BioErasure {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
   @Column({ type: 'varchar', length: 255 })
-  @Index()
   targetUserId!: string;
 
   @Column({ type: 'varchar', length: 255 })
@@ -26,7 +28,10 @@ export class BioErasure {
   @Column({ type: 'varchar', length: 32 })
   actorRole!: BioErasureActorRole;
 
-  /** The text that was erased, whole. Personal data: deleted with the target's account. */
+  /**
+   * The text that was erased, whole - for 90 days (`BioErasureRetentionService`), then '' (the row stays).
+   * Personal data: also deleted with the target's account.
+   */
   @Column({ type: 'text' })
   erasedBio!: string;
 

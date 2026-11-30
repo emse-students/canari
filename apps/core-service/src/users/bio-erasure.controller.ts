@@ -16,7 +16,7 @@ export class BioErasureController {
 
   /**
    * Empties the bio of `:id`. The platform admin, or a BDE moderator of one of the person's spaces
-   * (judged by social-service). The body is `{ reason? }` and nothing else - any other field is a 400
+   * (judged by social-service). The body is `{ reason }` (REQUIRED, recorded with the erased text) and nothing else - any other field is a 400
    * `BIO_ERASURE_TAKES_NO_TEXT`, so the route can never become a rewrite.
    */
   @UseGuards(NginxAuthGuard)

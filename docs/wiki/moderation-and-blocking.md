@@ -476,11 +476,18 @@ erased, never rewritten).
   from the row and no record exists of an erasure that did not happen. A bio already empty writes nothing. The
   reason is mandatory in the DTO and asked by the queue's dialog. [The journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)
   (1.8.6) adopts this row rather than adding a store. Logs carry the full ids and the role, never the text.
-- **Retention**: the row lives as long as the target's account; the erased text is deleted WITH the account
+- **Retention** (lead, 2026-11-30, reversible: a fixed window, not a setting): the ERASED TEXT is kept 90 days, then
+  blanked by `BioErasureRetentionService` (hourly, idempotent, `BIO_ERASED_TEXT_RETENTION_DAYS`); the accountability
+  row (actor, role, reason, date) lives as long as the target's account and goes WITH it
   (`bio_erasures_target` in `erasure-policy.ts`), and the actor's id is blanked to `[deleted]` when the actor's
   account goes (`bio_erasures_actor`). It is a moderation record of the same category as reports
   ([register](compliance/register-of-processing.md), row C12, and the privacy policy, both updated). Nobody reads it
   in the app yet; the journal will show it to the moderator's peers.
+- **Two writers, one stale editor**: the erasure takes the per-subject erasure lock and refuses (409
+  `BIO_ERASURE_ACCOUNT_BEING_ERASED`) while the account is being erased, so it never records a row the erasure
+  would miss. A profile editor opened BEFORE the erasure and saved AFTER it writes the old bio back through the
+  person's OWN `PATCH /users/me`: that is the person's act on their own text, not a defect of the erasure, and the
+  record shows the earlier erasure; the moderator erases again. Documented, not blocked.
 - **The person may re-post a bio**: nothing blocks it. The record makes repeated abuse VISIBLE (several rows for one
   target), which is the lever; the person is told by [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) (1.8.7).
 - **Only the bio**: the name, the cursus and the posts are MiConnect's, rewritten at every sign-in, and are not

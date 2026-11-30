@@ -12,6 +12,8 @@ import { randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { User } from './entities/user.entity';
 import { BioErasure, type BioErasureActorRole } from './entities/bio-erasure.entity';
+import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
+import { erasureStateIn, lockSubject } from '../account-erasure/account-erasure.service';
 import {
   CreateUserDto,
   UpdateUserDto,
@@ -174,6 +176,14 @@ export class UsersService implements OnModuleInit {
     record: { actorId: string; actorRole: BioErasureActorRole; reason: string }
   ): Promise<boolean> {
     return this.dataSource.transaction(async (manager) => {
+      // The SAME per-subject lock `requestErasure` takes, before anything is read: an erasure of the
+      // account either committed before this (the row is gone: 404) or waits for it. Without it, one
+      // could run between the read and the insert and leave the erased text of a deleted account here.
+      await lockSubject(manager, id);
+      if ((await erasureStateIn(manager, id)) !== 'none') {
+        this.logger.log(`[users.eraseBio] user=${id} account being erased - nothing recorded`);
+        throw new BioErasureAccountBeingErasedError();
+      }
       const rows: { bio: string | null }[] = await manager.query(
         'SELECT bio FROM users WHERE id = $1 FOR UPDATE',
         [id]

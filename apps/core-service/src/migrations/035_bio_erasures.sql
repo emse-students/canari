@@ -9,9 +9,11 @@
 --
 -- Written in the SAME transaction as `users.bio = NULL`. Nothing is written when the bio was already empty.
 --
--- RETENTION: the row lives as long as the ACCOUNT. The erased text is personal data the person wrote, so it
--- goes WITH the account (`bio_erasures_target` in erasure-policy.ts); where the erased account was the
--- moderator, the row is the target's history and keeps it without the actor's id (`bio_erasures_actor`).
+-- RETENTION: the ERASED TEXT is kept 90 days, then blanked (`erasedBio` = '') by the core sweep
+-- (`BioErasureRetentionService`); the accountability row (actor, role, reason, date) lives as long as the
+-- ACCOUNT. The text is personal data the person wrote, so it also goes WITH the account
+-- (`bio_erasures_target` in erasure-policy.ts); where the erased account was the moderator, the row is the
+-- target's history and keeps it without the actor's id (`bio_erasures_actor`).
 --
 -- No foreign keys, like `profile_changes` (009): `users.id` is the OIDC subject, and an account's
 -- deletion is handled by the erasure statements, not by a cascade.
@@ -24,10 +26,11 @@ CREATE TABLE IF NOT EXISTS bio_erasures (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     "targetUserId"  VARCHAR(255) NOT NULL,
     "actorUserId"   VARCHAR(255) NOT NULL,
-    "actorRole"     VARCHAR(32)  NOT NULL CHECK ("actorRole" IN ('platform-admin', 'bde-moderator')),
+    "actorRole"     VARCHAR(32)  NOT NULL,
     "erasedBio"     TEXT         NOT NULL,
     "reason"        TEXT         NOT NULL,
-    "erasedAt"      TIMESTAMPTZ  NOT NULL DEFAULT now()
+    "erasedAt"      TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT "CHK_bio_erasures_actor_role" CHECK ("actorRole" IN ('platform-admin', 'bde-moderator'))
 );
 
-CREATE INDEX IF NOT EXISTS "IDX_bio_erasures_target_at" ON bio_erasures ("targetUserId", "erasedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IDX_bio_erasures_target_at" ON bio_erasures ("targetUserId", "erasedAt");

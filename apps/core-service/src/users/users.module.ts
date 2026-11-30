@@ -18,6 +18,7 @@ import { AlumniMergeSiteJobsService } from './alumni-merge-site-jobs.service';
 import { AlumniMergeHookController } from './alumni-merge-hook.controller';
 import { BioErasureController } from './bio-erasure.controller';
 import { BioErasureService } from './bio-erasure.service';
+import { BioErasureRetentionService } from './bio-erasure-retention.service';
 import { AccountErasureModule } from '../account-erasure/account-erasure.module';
 import { SessionsModule } from '../auth/sessions.module';
 
@@ -39,6 +40,7 @@ import { SessionsModule } from '../auth/sessions.module';
     AlumniDuplicateQueue,
     AlumniMergeSiteJobsService,
     BioErasureService,
+    BioErasureRetentionService,
   ],
   controllers: [UsersController, AlumniMergeHookController, BioErasureController],
   exports: [UsersService, AvatarService, UserBlocksService, ProfileEditService],

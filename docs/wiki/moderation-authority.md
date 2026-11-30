@@ -144,7 +144,7 @@ questions the first draft of this page left open, the same day.
     (`bio_erasures`: the actor, their role, a REQUIRED reason, and THE ERASED TEXT) is written in the same
     transaction as the erasure, so a wrongful one can be put back by hand - [principe 2](../principes.md),
     *the essential is never lost*; the person's own words are theirs - and the row is the one the journal
-    adopts, so the journal needs no second store. Kept as long as the person's account, the text deleted with
+    adopts, so the journal needs no second store. The erased text is kept 90 days then blanked; the accountability row lives as long as the person's account and goes with
     it ([the processing](compliance/register-of-processing.md)).
 17. **Auto-hide extends to comments**, with the same threshold; live chat lines stay with the
     broadcaster and the bureau (no auto-hide). That a moderator of the comment restores an auto-hidden

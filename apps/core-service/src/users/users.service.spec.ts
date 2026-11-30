@@ -5,6 +5,7 @@ import { UsersService } from './users.service';
 import type { UserBlocksService } from './user-blocks.service';
 import { User } from './entities/user.entity';
 import { UserRowGoneError } from './user-write';
+import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
 import {
   HELD_NOTEPAD_SQL,
   NotepadChangedException,
@@ -316,8 +317,12 @@ describe('UsersService.eraseBio', () => {
   const record = { actorId: 'actor-1', actorRole: 'bde-moderator' as const, reason: 'insult' };
 
   /** A DataSource whose transaction runs on a manager holding `bio` for `u1` (or no row at all). */
-  function make(bio: string | null | undefined, affected = 1) {
-    const query = jest.fn(async () => (bio === undefined ? [] : [{ bio }]));
+  function make(bio: string | null | undefined, affected = 1, pendingErasure = 0) {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('pg_advisory_xact_lock')) return [];
+      if (sql.includes('account_erasure_jobs')) return [{ pending: pendingErasure, blocked: 0 }];
+      return bio === undefined ? [] : [{ bio }];
+    });
     const save = jest.fn(async (_e: unknown, row: unknown) => row);
     const update = jest.fn().mockResolvedValue({ affected });
     const manager = {
@@ -341,6 +346,12 @@ describe('UsersService.eraseBio', () => {
     const { service, save, update, query } = make('an offensive bio');
     await expect(service.eraseBio('u1', record)).resolves.toBe(true);
     expect(query).toHaveBeenCalledWith(expect.stringContaining('FOR UPDATE'), ['u1']);
+    // THE RACE: the per-subject erasure lock comes FIRST, then the erasure state, then the row.
+    const order = query.mock.calls.map(([sql]) => sql);
+    expect(order[0]).toContain('pg_advisory_xact_lock');
+    expect(order[1]).toContain('account_erasure_jobs');
+    expect(order[2]).toContain('FOR UPDATE');
+    expect((query.mock.calls[0] as unknown[])[1]).toEqual(['account-erasure:u1']);
     expect(save).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
@@ -352,6 +363,18 @@ describe('UsersService.eraseBio', () => {
       })
     );
     expect(update).toHaveBeenCalledWith({ id: 'u1' }, { bio: null });
+  });
+
+  it('records NOTHING while the account is being erased (409), and never reads the bio', async () => {
+    const { service, save, update, query } = make('text', 1, 1);
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(
+      BioErasureAccountBeingErasedError
+    );
+    expect(save).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(query.mock.calls.some(([sql]) => sql.includes('FOR UPDATE'))).toBe(false);
+    log.mockRestore();
   });
 
   it('writes nothing for a bio already empty', async () => {

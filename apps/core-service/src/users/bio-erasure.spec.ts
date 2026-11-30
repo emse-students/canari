@@ -144,6 +144,11 @@ describe('a moderator erases a bio', () => {
     expect(eraseBio).not.toHaveBeenCalled();
   });
 
+  it('canonicalises both ids like social-service: an uppercase id is the same person, not a 404', async () => {
+    await service().erase({ ...asBde, actorId: ' Admin-ID ', targetId: 'U1', isGlobalAdmin: true });
+    expect(eraseBio).toHaveBeenCalledWith('u1', expect.objectContaining({ actorId: 'admin-id' }));
+  });
+
   it('logs full ids and the role, never the bio text or the reason', async () => {
     await service().erase({ ...asBde, isGlobalAdmin: true, reason: 'a secret reason' });
     const line = (infoLog.mock.calls[0] as [string])[0];

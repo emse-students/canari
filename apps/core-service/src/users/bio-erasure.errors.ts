@@ -1,4 +1,10 @@
-import { BadRequestException, ForbiddenException, HttpException, HttpStatus } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
 
 /**
  * Every way a moderator's erasure of a bio can be refused, as a TYPE with a stable `code` in the
@@ -8,6 +14,8 @@ import { BadRequestException, ForbiddenException, HttpException, HttpStatus } fr
 export const BIO_ERASURE_CODES = {
   /** 400 - the body carried a field other than `reason`: an erasure takes no text, never a rewrite. */
   takesNoText: 'BIO_ERASURE_TAKES_NO_TEXT',
+  /** 409 - the person's account is being erased: nothing is recorded about it. */
+  accountBeingErased: 'BIO_ERASURE_ACCOUNT_BEING_ERASED',
   /** 503 - social-service could not be asked whether the caller moderates the person. */
   scopeUnavailable: 'BIO_ERASURE_SCOPE_UNAVAILABLE',
 } as const;
@@ -35,8 +43,9 @@ export class BioErasureTakesNoTextError extends BadRequestException {
 }
 
 /**
- * social-service answered that the caller does not moderate this person. `code` is ITS typed code
- * (`MODERATOR_REQUIRED`, `MODERATION_OUT_OF_SCOPE`, `MODERATION_OUTSIDE_OWN_INSTITUTION`), forwarded
+ * social-service answered that the caller does not moderate this person. `code` is ITS typed code,
+ * one of {@link BIO_SCOPE_REFUSAL_CODES} (`MODERATOR_REQUIRED`, `MODERATION_OUT_OF_SCOPE`,
+ * `MODERATION_OUTSIDE_OWN_INSTITUTION`, `MODERATION_RESERVED_TO_PLATFORM_ADMIN`), forwarded
  * untouched so the one client wording of a refused moderation act covers this route too.
  */
 export class BioErasureOutOfScopeError extends ForbiddenException {
@@ -61,5 +70,18 @@ export class BioErasureScopeUnavailableError extends HttpException {
       },
       HttpStatus.SERVICE_UNAVAILABLE
     );
+  }
+}
+
+/**
+ * The person's account is being erased (an `account_erasure_jobs` row is open). Recording the erased
+ * text now would leave it behind an account that is leaving, so nothing is written (409).
+ */
+export class BioErasureAccountBeingErasedError extends ConflictException {
+  constructor() {
+    super({
+      code: BIO_ERASURE_CODES.accountBeingErased,
+      message: 'This account is being erased: its bio is not recorded and nothing is changed.',
+    });
   }
 }

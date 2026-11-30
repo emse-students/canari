@@ -43,7 +43,10 @@ export class BioErasureService {
 
   /** Erases the bio of `erasure.targetId`, or throws a typed refusal; answers nothing on success. */
   async erase(erasure: BioErasure): Promise<void> {
-    const { actorId, isGlobalAdmin, targetId, reason } = erasure;
+    const { isGlobalAdmin, reason } = erasure;
+    // Canonical spelling, as social-service compares and stores ids: an uppercase id is the same person.
+    const actorId = erasure.actorId.trim().toLowerCase();
+    const targetId = erasure.targetId.trim().toLowerCase();
     const actorRole: BioErasureActorRole = isGlobalAdmin ? 'platform-admin' : 'bde-moderator';
     this.logger.debug(`[BIO_ERASURE] asked actor=${actorId} role=${actorRole} target=${targetId}`);
     if (!isGlobalAdmin) await this.assertModeratesUser(actorId, targetId);
