@@ -1,3 +1,4 @@
+import { PUSH_MODES, type PushMode } from '$lib/admin/pushMode';
 import { compareSemver } from '$lib/utils/semverCompare';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { APP_STORE_URL, PLAY_STORE_URL } from '$lib/mobile/storeUrls';
@@ -138,6 +139,8 @@ export type ServerVersionInfo = {
   livesMode: LivesMode;
   liveReplaysMode: LiveReplaysMode;
   mailMode: MailMode;
+  /** What an MLS push tells Google and Apple (`push.mode`) - see {@link AppVersionCheckResult}. */
+  pushMode: PushMode;
   checkpointSkipMode: CheckpointSkipMode;
   /** Whether this core-service redeems a code with a PKCE verifier - see {@link AppVersionCheckResult}. */
   oidcPkce: boolean;
@@ -181,6 +184,12 @@ export type AppVersionCheckResult = {
   liveReplaysMode: LiveReplaysMode;
   /** Whether the Mail tab is shown to eligible accounts; `off` until a server has said otherwise. */
   mailMode: MailMode;
+  /**
+   * What an MLS push tells Google and Apple (`platform_config.push_mode`); `full` until a server has
+   * said otherwise - the description that never understates what they see. Read by the privacy
+   * policy only: chat-delivery-service enforces the switch on every push.
+   */
+  pushMode: PushMode;
   /** Whether a receive-only drain may defer its MLS checkpoint; `off` until a server has said otherwise. */
   checkpointSkipMode: CheckpointSkipMode;
   /**
@@ -332,6 +341,16 @@ function normalizeMailMode(raw: unknown): MailMode {
 }
 
 /**
+ * The push mode a `/api/version` body carries (`push.mode`). ABSENT OR UNKNOWN READS AS `full`: the
+ * privacy policy then describes the full payload, which says MORE than the estate may send - a
+ * server older than the field, or a value this client does not know, never makes it claim less.
+ */
+function normalizePushMode(raw: unknown): PushMode {
+  const mode = raw && typeof raw === 'object' ? (raw as { mode?: unknown }).mode : undefined;
+  return PUSH_MODES.find((known) => known === mode) ?? 'full';
+}
+
+/**
  * The checkpoint-skip mode a `/api/version` body carries. ABSENT OR UNKNOWN READS AS `off`: `off` is
  * the behaviour every client has always had, so a server that does not publish the switch - or a
  * value this client does not know - can only ever mean today's durability.
@@ -351,6 +370,7 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     calls?: unknown;
     liveReplays?: unknown;
     mail?: unknown;
+    push?: unknown;
     lives?: unknown;
     checkpointSkip?: unknown;
     oidcPkce?: unknown;
@@ -377,6 +397,7 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     livesMode: normalizeLivesMode(obj.lives),
     liveReplaysMode: normalizeLiveReplaysMode(obj.liveReplays),
     mailMode: normalizeMailMode(obj.mail),
+    pushMode: normalizePushMode(obj.push),
     checkpointSkipMode: normalizeCheckpointSkipMode(obj.checkpointSkip),
     oidcPkce: obj.oidcPkce === true,
     presencePost: obj.presencePost === true,
@@ -405,6 +426,7 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   lives: { mode: LivesMode };
   liveReplays: { mode: LiveReplaysMode };
   mail: { mode: MailMode };
+  push: { mode: PushMode };
   checkpointSkip: { mode: CheckpointSkipMode };
   oidcPkce: boolean;
   presencePost: boolean;
@@ -425,6 +447,7 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     lives: { mode: info.livesMode },
     liveReplays: { mode: info.liveReplaysMode },
     mail: { mode: info.mailMode },
+    push: { mode: info.pushMode },
     checkpointSkip: { mode: info.checkpointSkipMode },
     oidcPkce: info.oidcPkce,
     presencePost: info.presencePost,
@@ -546,6 +569,7 @@ export function buildAppVersionCheckResult(
     livesMode: serverInfo?.livesMode ?? 'off',
     liveReplaysMode: serverInfo?.liveReplaysMode ?? 'off',
     mailMode: serverInfo?.mailMode ?? 'off',
+    pushMode: serverInfo?.pushMode ?? 'full',
     checkpointSkipMode: serverInfo?.checkpointSkipMode ?? 'off',
     oidcPkce: serverInfo?.oidcPkce ?? false,
     presencePost: serverInfo?.presencePost ?? false,
