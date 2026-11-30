@@ -2732,6 +2732,24 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         ]);
       });
 
+      it("an association's live ended before its announcement was read is not announced to nobody - the race that once pushed `[]` (2026-11-13)", async () => {
+        await setUp();
+        // Segment 0 claims the live; its announcement is started but its read is HELD BACK by this
+        // test, so the end is the first to commit: the order the 2026-11-13 CI failure took by
+        // chance, taken here by construction. Before #3598 the audience joined the live's ROW, which
+        // the end's purge had deleted, so the association's push went out with `recipientIds: []`.
+        const live = await lives.start(ALICE, { key: KEY, associationId: ASSO });
+        await lives.ingest(ALICE, live.id, 0, segment(0));
+        await lives.announcementsSettled();
+        notices.length = 0;
+        await lives.end(ALICE, live.id);
+        expect(await q(`SELECT 1 FROM lives WHERE id = $1`, [live.id])).toEqual([]);
+        await expect(
+          announcer.announce(live.id, { broadcasterId: ALICE, associationId: ASSO })
+        ).resolves.toBeNull();
+        expect(notices).toEqual([]);
+      });
+
       it('an ARCHIVED association cannot go live, and one archived after its start is not announced', async () => {
         await setUp();
         await q(`UPDATE associations SET archived = true WHERE id = $1`, [ASSO]);
