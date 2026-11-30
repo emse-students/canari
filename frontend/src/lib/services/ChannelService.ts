@@ -69,6 +69,21 @@ export interface CommunityNicknameDto {
 }
 
 /**
+ * One pending report of a community nickname, as the community's moderators read it
+ * (`GET /channels/workspaces/:id/nickname-reports`): the person named, the reported version's text
+ * while it is still the one shown (null once changed or cleared), the reason. Never the reporter.
+ */
+export interface ReportedNicknameDto {
+  reportId: string;
+  userId: string;
+  nickname: string | null;
+  setBy: string | null;
+  reason: string;
+  details: string | null;
+  createdAt: string;
+}
+
+/**
  * A community's ONE live invite link. The bounds travel with the token because a link a human can
  * reason about has to show what bounds it - a token alone cannot say whether it expires.
  */
@@ -1442,9 +1457,27 @@ export class ChannelService {
     return res.json();
   }
 
+  /** The pending nickname reports of a community, for its moderators (a 403 for anyone else). */
+  async listReportedNicknames(workspaceId: string): Promise<ReportedNicknameDto[]> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-reports`
+    );
+    await this.handleError(res);
+    return res.json();
+  }
+
+  /** A community moderator dismisses one pending nickname report of that community. */
+  async dismissReportedNickname(workspaceId: string, reportId: string): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-reports/${encodeURIComponent(reportId)}/dismiss`,
+      { method: 'POST' }
+    );
+    await this.handleError(res);
+  }
+
   /**
    * Sets (or, with `null`, clears) `userId`'s nickname in a community. The server re-checks the
-   * moderation grant and answers typed refusals (`NICKNAME_REQUIRES_MODERATION`, `USER_BLOCKED`,
+   * moderation grant and answers typed refusals (`NICKNAME_REQUIRES_MODERATION`, `NICKNAME_ACTOR_MUTED`, `USER_BLOCKED`,
    * `nickname_too_long`, `NICKNAME_TARGET_NOT_MEMBER`), read through `refusalCode`.
    */
   async setCommunityNickname(
