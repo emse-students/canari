@@ -1,6 +1,6 @@
 ## P2 - the receiver cannot refund a delegate's payment from the screen
 
-target: 1.8.5
+target: 1.8.7
 
 Found while building the refund notice of 2026-12-01 ([decisions](../decisions/owner-decisions-of-2026-12-01.md)).
 The association whose Business took a delegate's payment is the one that refunds it

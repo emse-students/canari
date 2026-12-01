@@ -1,6 +1,6 @@
 ## P2 - A read of dev's landing page through the public path stalled for 10 s right after a deploy
 
-target: 1.8.5
+target: 1.8.7
 
 On 2026-11-29 the release run of `v1.8.4-alpha.2` failed its dev deploy at `deployed-wasm-check.mjs`: the
 step lasted exactly 10.1 s, which is its one read of `/` timing out. Measured afterwards, read-only:
