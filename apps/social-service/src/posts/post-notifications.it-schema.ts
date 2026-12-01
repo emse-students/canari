@@ -130,6 +130,34 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS "reviewedAt" timestamptz,
       ADD COLUMN IF NOT EXISTS "reportedUserId" varchar,
       ADD COLUMN IF NOT EXISTS "createdAt" timestamp NOT NULL DEFAULT now();
+    -- A reported community nickname's notice (community_nickname_report, owner, 2026-12-01) reads
+    -- the community's members and roles. A FULL COPY of the two entities' columns, not the four the
+    -- gate reads, on purpose: a suite that runs the account erasure on this schema executes its
+    -- statements on these tables once they exist, and a column missing here aborts that erasure.
+    -- (The simple-array columns are comma-separated text, as production holds them.)
+    CREATE TABLE IF NOT EXISTS channel_roles (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+    ALTER TABLE channel_roles
+      ADD COLUMN IF NOT EXISTS "workspaceId" uuid,
+      ADD COLUMN IF NOT EXISTS name varchar NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS priority int NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS permissions text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "displayLabel" varchar(40),
+      ADD COLUMN IF NOT EXISTS "createdAt" timestamp NOT NULL DEFAULT now();
+    CREATE TABLE IF NOT EXISTS channel_members (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+    ALTER TABLE channel_members
+      ADD COLUMN IF NOT EXISTS "workspaceId" uuid,
+      ADD COLUMN IF NOT EXISTS "userId" varchar(255),
+      ADD COLUMN IF NOT EXISTS "roleIds" text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "notifLevels" jsonb NOT NULL DEFAULT '{}',
+      ADD COLUMN IF NOT EXISTS "sortOrder" int NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "readMarks" jsonb NOT NULL DEFAULT '{}',
+      ADD COLUMN IF NOT EXISTS "clearedMarks" jsonb NOT NULL DEFAULT '{}',
+      ADD COLUMN IF NOT EXISTS "admissionVoucher" text,
+      ADD COLUMN IF NOT EXISTS nickname varchar(100),
+      ADD COLUMN IF NOT EXISTS "nicknameSetBy" varchar(255),
+      ADD COLUMN IF NOT EXISTS "nicknameSetAt" timestamptz,
+      ADD COLUMN IF NOT EXISTS "createdAt" timestamp NOT NULL DEFAULT now(),
+      ADD COLUMN IF NOT EXISTS "updatedAt" timestamp NOT NULL DEFAULT now();
   `);
   // core-service's queue, from the file every estate ran (its `profile_changes` line needs the table).
   await q(

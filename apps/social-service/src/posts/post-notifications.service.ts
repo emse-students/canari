@@ -33,6 +33,7 @@ import {
   eventPendingCoorganiserContent,
   eventCoorganiserAcceptedContent,
   adminAlumniDuplicateContent,
+  communityNicknameReportContent,
   adminProfileCorrectionContent,
   adminReportContent,
   associationPostContent,
@@ -650,6 +651,8 @@ export class PostNotificationsService {
         return adminReportContent();
       case 'admin_alumni_duplicate':
         return adminAlumniDuplicateContent();
+      case 'community_nickname_report':
+        return communityNicknameReportContent();
       default:
         return null;
     }

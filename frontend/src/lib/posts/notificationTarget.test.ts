@@ -111,9 +111,10 @@ describe('notificationHref', () => {
 
   it('gives every known type a destination, bar the two resolved by slug', () => {
     // Compared with a hand-written count so a type removed from the set cannot pass silently.
-    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(61);
+    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(62);
     // The live moderation notices go nowhere: a cut live is deleted when it ends, and a suspension
-    // or a withdrawal has no page.
+    // or a withdrawal has no page. Nor does a community's reported nickname: no route opens its
+    // "Modifier les pseudos" (owner, 2026-12-01).
     const liveModeration = ['live_cut', 'live_suspended', 'live_withdrawn', 'live_reinstated'];
     for (const type of KNOWN_NOTIFICATION_TYPES) {
       const noHref =
@@ -123,6 +124,7 @@ describe('notificationHref', () => {
         type === 'lydia_payments_paused' ||
         type.startsWith('delegation_') ||
         type === 'form_paid_over_capacity_refund' ||
+        type === 'community_nickname_report' ||
         liveModeration.includes(type);
       expect(notificationHref({ type, postId: 'x1' }) === null, type).toBe(noHref);
     }
@@ -170,6 +172,8 @@ describe('notificationHref', () => {
       '/admin/profile-corrections'
     );
     expect(notificationHref({ type: 'admin_report', postId: 'rep-1' })).toBe('/admin/moderation');
+    // A reported nickname told to its community's moderators: no page, the list (2026-12-01).
+    expect(notificationHref({ type: 'community_nickname_report', postId: 'rep-2' })).toBeNull();
     expect(notificationHref({ type: 'admin_alumni_duplicate', postId: 'dup-1' })).toBe(
       '/admin/alumni-duplicates'
     );

@@ -50,6 +50,7 @@ export type PushContentKey =
   | 'social_admin_profile_correction'
   | 'social_admin_report'
   | 'social_admin_alumni_duplicate'
+  | 'social_community_nickname_report'
   | 'social_booking_cancelled'
   | 'social_booking_withdrawn'
   | 'social_booking_added'
@@ -162,7 +163,7 @@ export type PushContent = {
    *   empty - the reason is a WORD, so it stays on the in-app row, which the client words
    * - the two form reminder keys: nothing, always empty
    * - the three admin queue keys (`social_admin_profile_correction`, `social_admin_report`,
-   *   `social_admin_alumni_duplicate`): nothing,
+   *   `social_admin_alumni_duplicate`) and `social_community_nickname_report`: nothing,
    *   always empty - the content-free rule
    * - `form_paid_over_capacity` and `form_paid_over_capacity_waitlisted`: the form's own title -
    *   never the payer's name, never the amount
@@ -1193,6 +1194,21 @@ export function adminAlumniDuplicateContent(): PushContent {
     arg: '',
     legacyTitle: 'Doublon Alumni à rattacher',
     legacyBody: 'Un compte créé par Alumni ressemble à un compte existant.',
+  };
+}
+
+/**
+ * A nickname was reported in a community the reader moderates (owner, 2026-12-01). See
+ * {@link adminProfileCorrectionContent} - the same content-free rule: neither the nickname, nor who
+ * wears it, nor the community is on a lock screen; the row in the app says where to judge it.
+ */
+export function communityNicknameReportContent(): PushContent {
+  return {
+    key: 'social_community_nickname_report',
+    actorName: '',
+    arg: '',
+    legacyTitle: 'Pseudo signalé',
+    legacyBody: 'Un pseudo a été signalé dans une de vos communautés.',
   };
 }
 

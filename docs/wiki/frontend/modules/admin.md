@@ -118,17 +118,55 @@ Proved against PostgreSQL in `bde-moderation.integration.spec.ts` (a BDE moderat
 spaces' reports, a validator its governed events, a member nothing).
 
 **The notices** (`AdminQueuesService.announce*`): to every global admin (`users.admin`) but the
-person who filed the item, actor = the platform, no text, one bell row each and one push each.
+person who filed the item, actor = the platform, no text, one bell row each and one push each - and,
+for a report only, to the moderators whose scope covers it (below).
 
 - `admin_profile_correction`: when core-service files a request (`ProfileCorrectionService.create` ->
   `POST /internal/notifications/profile-correction-filed`). Opens `/admin/profile-corrections`.
-- `admin_report`: when a report is filed and NO notice about its subject is still owed
-  (`REPORT_ALREADY_ANNOUNCED_SQL`): five reports on one post are one notice. Decided from what was
-  WRITTEN - an `admin_report` row naming another report of the subject - never from "an older report
-  waits": a subject that already waited when this shipped, or whose announcement failed, is
+- `admin_report`: when a report is filed, to each regulator whose bell holds no notice about its
+  subject that is still owed (`reportAlreadyToldSql`, below): five reports on one post are one notice.
+  Decided from what was WRITTEN - a row naming another report of the subject - never from "an older
+  report waits": a subject that already waited when this shipped, or whose announcement failed, is
   announced by its next report (review of 2026-11-18). The read and the write run under the subject's
   transaction-scoped advisory lock (`LOCK_REPORT_SUBJECT_SQL`), so two reports filed at once write
-  one notice. Opens `/admin/moderation`.
+  one notice. Opens `/admin/moderation`. **Who is told** (owner, 2026-12-01,
+  [decisions](../../decisions/owner-decisions-of-2026-12-01.md)), read from ONE statement,
+  `REPORT_REGULATORS_SQL` (`admin-queue-signal.service.ts`), which answers each regulator with its
+  role, never the reporter:
+  - any report but a nickname: every global admin (`admin`, *"Oui, toujours"*) AND every staff member
+    the queue's `reportInBdeScopeSql` admits (`scope`: a BDE's or an institution's `MODERATE` holders,
+    *"Oui, ceux du périmètre"*);
+  - a reported community NICKNAME: that community's moderators who may judge it (`community`,
+    `communityModeratesNicknameReportSql`: their roles grant moderation - `memberCanModerateSql`, the
+    SQL twin of `memberCanModerate`, legacy role keys included - and it is not their own case,
+    `notOwnNicknameCaseSql`, the rule their list and their dismissal apply), by their OWN type,
+    `community_nickname_report` (floor `1.8.5`, push key `social_community_nickname_report`): its push
+    opens the notifications list (`NOTIFICATIONS_TARGET`) and the row names the "Modifier les pseudos"
+    button by its own label, since no route opens a community's panel. The global admins ONLY when
+    there is none (*"Modérateurs, admins en recours"*), by their ordinary `admin_report`. A reporter
+    who is the community's only able moderator tells nobody (they can act).
+
+  **ONE NOTICE PER READER AND PER TYPE**: a regulator is not told again while their bell still holds
+  a notice of the same type about the same subject that is still owed (`reportAlreadyToldSql`, under
+  the subject's lock) - so five reports on one post are one row on each bell, while a regulator who
+  holds none (named since, whose notice failed, the admins once a community has nobody left to judge)
+  IS told. A notice of one type never stands for the other.
+
+  **The gates** (review of #4347). `admin_report` is served while the notice is owed AND its reader is
+  a global admin or still holds `MODERATE` in some association row - ONE scalar on the `userId` index.
+  The scope is NOT re-asked: the row exists only because the announce chose its reader through the
+  scope, and `/admin/moderation` applies it itself. So a moderator who loses `MODERATE` everywhere
+  loses the row; one whose scope merely shrinks keeps it until the report is handled - accepted, the
+  row carries no content. (Re-asking `reportInBdeScopeSql` per row was a correlated scan of posts and
+  comments on every bell read, and +40 ms of planning for every reader.) `community_nickname_report`
+  IS re-asked exactly: still a moderator of that community, not their own case. An ARCHIVED
+  association's `MODERATE` holders are chosen and kept like any other's: neither the door
+  (`MODERATES_SOMEWHERE_SQL`) nor the scope reads `archived`, so the notice does not either. The
+  badge's frame (`AdminQueueSignal`) reads `REPORT_REGULATORS_SQL` minus the `community` role: a
+  community moderator does not open `/admin/moderation`, so they are never pinged to recount it, and
+  the count route answers them no `moderation` key. Proved against PostgreSQL in
+  `bde-moderation.integration.spec.ts`. Until 2026-12-01 a BDE moderator saw a new report only as a
+  badge, and a community moderator not at all.
 - `admin_alumni_duplicate` (owner, 2026-11-26: "quand il y a une fusion d'alumni, je devrais recevoir
   une notif, comme toutes les autres fonctionnalités de la console admin"; what a duplicate IS: the
   lead's reading of D55, [decisions of 2026-11-27](../../decisions/owner-decisions-of-2026-11-27.md)):
@@ -186,7 +224,8 @@ person who filed the item, actor = the platform, no text, one bell row each and 
 
 **They clear for every admin at once, from state**: the bell gate (`BELL_ROW_GATE`,
 [posts](posts.md#the-bell-re-checks-what-a-row-points-at-audit-of-2026-11-14)) serves a row only
-while its reader is a global admin AND the item still waits; nothing deletes it, the 90-day sweep
+while its reader is a global admin (for a report, also a moderator anywhere; for a nickname's
+community notice, its community's moderator) AND the item still waits; nothing deletes it, the 90-day sweep
 does. A notice that reached somebody who is not (or no longer) an admin is served to nobody. A
 report notice is owed while a report of its subject waits that is the announced one, older, or newer
 but filed before the subject's NEXT notice (`reportNoticeOwedSql`): each notice answers for its own

@@ -840,6 +840,7 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     @"social_admin_profile_correction" : @"admin_profile_correction",
     @"social_admin_report" : @"admin_report",
     @"social_admin_alumni_duplicate" : @"admin_alumni_duplicate",
+    @"social_community_nickname_report" : @"community_nickname_report",
   };
   NSString *fixedStem = fixedSocial[key];
   if (fixedStem) {

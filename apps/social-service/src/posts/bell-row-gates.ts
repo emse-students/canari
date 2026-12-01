@@ -1,5 +1,6 @@
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import { communityModeratesNicknameReportSql } from '../channels/community-nicknames';
 import { associationVisibleToViewerSql, eventVisibleToViewerSql } from '../spaces/reader-spaces';
 import { staleOpenAskedSql } from '../forms/stale-open-forms';
 import { cashNoticeFormLiveSql, cashWaitingSql } from '../forms/cash-pending-notice';
@@ -11,18 +12,10 @@ import {
   profileCorrectionPendingSql,
   reportNoticeOwedSql,
 } from '../admin-queues/admin-queue-sql';
+import { UUID_SHAPE, asUuidSql } from '../common/sql-uuid';
 
-/** The shape of a uuid, which a varchar column must have before it is cast to one. */
-export const UUID_SHAPE = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
-
-/**
- * `column` (a VARCHAR, or a text expression) as a uuid, or NULL when it does not have the shape of
- * one. Never for a column that already is a `uuid` (`associationId` is, since migration 061): `uuid
- * ~* text` has no operator and fails the whole bell with a 500 (#3019 on dev).
- */
-export function asUuidSql(column: string): string {
-  return `(CASE WHEN ${column} ~* '${UUID_SHAPE}' THEN ${column}::uuid END)`;
-}
+/** Re-exported for the bell's other readers (`post-notifications.service.ts`). */
+export { UUID_SHAPE, asUuidSql };
 
 /**
  * WHAT ONE KIND OF BELL ROW IS RE-ASKED AGAINST WHEN IT IS READ:
@@ -66,6 +59,17 @@ function holdsFlagSql(
   return `((COALESCE((SELECT bit_or(bell_role.permissions) FROM association_members bell_role
       WHERE bell_role."associationId" = ${association} AND bell_role."userId" = ${reader}), 0)
       & ${flag}) <> 0)`;
+}
+
+/**
+ * Bell reader `reader` holds `MODERATE` in SOME association - any membership row, of any kind. The
+ * coarse half of the report notice's gate (`admin_report` below): one scalar over the `userId` index,
+ * never the scope tree, for the reason `holdsFlagSql` gives. A bit held in a club, where it grants
+ * nothing, answers true as well: the gate only has to drop the reader who moderates NOWHERE.
+ */
+function holdsModerateAnywhereSql(reader: string): string {
+  return `((COALESCE((SELECT bit_or(bell_mod.permissions) FROM association_members bell_mod
+      WHERE bell_mod."userId" = ${reader}), 0) & ${AssociationPermissionFlag.MODERATE}) <> 0)`;
 }
 
 /**
@@ -250,8 +254,30 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   admin_profile_correction: ({ reader, target }) => `(${isGlobalAdminSql(reader)}
     AND EXISTS (SELECT 1 FROM profile_correction_requests bell_pcr
       WHERE bell_pcr.id = ${target} AND ${profileCorrectionPendingSql('bell_pcr')}))`,
-  admin_report: ({ reader, target }) =>
-    `(${isGlobalAdminSql(reader)} AND ${reportNoticeOwedSql(target)})`,
+  // A report's notice to its regulators (owner, 2026-12-01): shown while it is OWED (a report it
+  // announced still waits, `reportNoticeOwedSql`) AND its reader is a global admin or still holds
+  // `MODERATE` somewhere. The SCOPE is not re-asked: the row exists only because the announce chose
+  // its reader through the queue's scope (`REPORT_REGULATORS_SQL`), and `/admin/moderation` applies
+  // that scope itself to every list and every act. A moderator who loses `MODERATE` everywhere loses
+  // the row; one whose scope merely shrinks keeps it until the report is handled - accepted, the row
+  // carries no content (it names nothing but "a report waits") and opens a queue that no longer
+  // lists what is out of reach. The scope tree per row was a correlated scan of posts and comments
+  // (review of #4347; admin.md, "Pending counts and the admin notices").
+  admin_report: ({ reader, target }) => `((${isGlobalAdminSql(reader)}
+      OR ${holdsModerateAnywhereSql(reader)})
+    AND ${reportNoticeOwedSql(target, 'admin_report')})`,
+  // A reported community NICKNAME, told to that community's moderators (owner, 2026-12-01): shown
+  // while it is owed AND its reader still moderates that community and it is not their own case
+  // (`communityModeratesNicknameReportSql`, the predicate that chose them) - so one moderator's clear
+  // or dismissal takes it off every bell, and a moderator who loses the grant loses it. When no
+  // moderator of the community could judge it, the ADMINS were told instead, by their own
+  // `admin_report`: this type is never theirs.
+  community_nickname_report: ({
+    reader,
+    target,
+  }) => `(${reportNoticeOwedSql(target, 'community_nickname_report')}
+    AND EXISTS (SELECT 1 FROM content_reports bell_nrep WHERE bell_nrep.id = ${target}
+      AND ${communityModeratesNicknameReportSql('bell_nrep', reader)}))`,
   // An Alumni duplicates notice is ONE row for a batch: keyed on the batch's first duplicate, naming
   // every one in `meta.duplicateUuids`. It stays while ANY of them still waits for an attachment
   // and is gone from every admin bell once none does. A row with no batch in its meta names the one
