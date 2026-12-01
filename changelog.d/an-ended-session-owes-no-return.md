@@ -1,3 +1,0 @@
-### Fixed - a new login never says "reconnecting" for the last session, and a leave that cannot hand the state off says why it keeps it
-
-A sign-out or lost session now clears a return the last session owed, even one still in progress, so the next login no longer shows "reconnecting" over a working connection; a leave that could not take its MLS hold now says at ERROR that it keeps the state in the app (handing it to the background engines then would let both spend the same generations), and a failed native guard command is logged instead of dropped ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#the-pause-follows-the-screen-not-the-visibility-api-184-alpha1-2026-11-29)).

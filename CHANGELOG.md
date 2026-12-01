@@ -14,6 +14,418 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.8.4] - 2026-12-01
+
+### Changed - a validator, a parent super-admin and the platform admin no longer rewrite another body's event or form
+
+They still validate, reject, close and delete; editing the text, date, questions or poster is the organiser's own members' (typed 403, and the pencil is drawn apart from the bin) ([moderation-authority](docs/wiki/moderation-authority.md#validate-never-rewrite-built-2026-11-30)).
+
+### Fixed - after a night in the background on iOS, nothing could be sent until the app was restarted
+
+iOS closes the WebView's IndexedDB connections during a long suspension, and every store kept its dead handle: texts stayed "En attente" and media were refused. Every store now opens through one owner that drops a closed connection and reopens it once ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#1310-a-connection-the-system-closed-is-reopened-2026-11-30)).
+
+### Added - the author of a post hides another person's comment under it, and five reports hide a comment
+
+The post's publisher (the author, or an association's `POST_AS_ASSO` holders) may HIDE, never delete, someone else's comment under the post; its writer is told nothing, and readers see a trace. Five pending reports hide a comment the same way, in the transaction of the fifth. Whoever may restore it (the publisher, a moderator) shows it again. Nothing is erased and no migration is needed ([moderation-and-blocking](docs/wiki/moderation-and-blocking.md#a-hidden-comment)).
+
+### Fixed - a Canva link showed "Unsupported client - Canva" as its preview
+
+Canva serves a shell page to a bare bot User-Agent. The preview fetcher now sends `Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) ... Safari/537.36` (a browser-shaped frame carrying our bot name). Earlier bad cards vanish at the next deploy (in-memory cache). See [chat-delivery](docs/wiki/services/chat-delivery.md#canva-serves-a-bot-user-agent-a-shell-page-2026-11-30).
+
+### Fixed - the mailbox no longer says "the mail server does not answer" after the app was in the background
+
+Every screen edge retires the mail connection, so the first call after a return (a notice's tap included) opens a fresh one; the native socket carries a TCP keepalive and, on Android, a user timeout, and "Réessayer" starts on a new connection instead of joining a call that never answered ([mail-client-transport](docs/wiki/mail-client-transport.md#a-connection-is-reused-only-while-its-liveness-is-followed-2026-11-30)).
+
+### Added - a platform admin or a BDE moderator can erase an offensive bio, never rewrite it; the erased text is recorded
+
+A `user` report in the moderation queue now offers "Effacer la bio" beside the mutes, with a required reason. The route is core-service's and asks social-service whether a BDE moderator moderates the person; the erased text, actor, role and reason are kept in `bio_erasures` (migration 035) for as long as the account, so a wrongful erasure can be put back ([moderation-and-blocking](docs/wiki/moderation-and-blocking.md#a-moderator-erases-a-bio-decision-16-2026-11-30)).
+
+### Fixed - after an administrator corrected a profile, the person's feed kept the pages of the old campus or cursus for up to 30 seconds
+
+The correction now drops that reader's cached feed pages, and nobody else's ([profiles-and-access](docs/wiki/profiles-and-access.md#the-work-packages-in-order)).
+
+### Fixed - a reply to a reply showed `text@[64 hex]` instead of a mention
+
+The reply box put the caret before the pre-filled mention and the renderer refused a token glued to a word; the caret now lands after the prefill and one token grammar is read everywhere, stored comments included ([posts](docs/wiki/frontend/modules/posts.md#the-caret-after-the-prefill-and-one-token-grammar-2026-11-30)).
+
+### Fixed - a reported community nickname reaches that community's moderators, and a muted person can no longer name members
+
+The moderators of a community read and handle the nickname reports of THEIR community (a route under the community, gated by its own moderation grant); clearing or replacing the reported version reviews its reports in the same transaction, and the platform admin keeps the global queue as recourse with a new "clear" act. A muted account is refused 403 `NICKNAME_ACTOR_MUTED` on anything but clearing its own nickname ([moderation-and-blocking](docs/wiki/moderation-and-blocking.md#community-nickname-reports)).
+
+### Fixed - work the Android suspension cut was logged as the server being unreachable
+
+A request exposed to the app's suspension (in flight across the edge, or started off screen) whose transport failure arrives before any answer since the edge is now marked on its own error (its class and retries are unchanged), never fed to the connectivity store, and said as such at the raw delivery routes, the pending pull, the sweep, the roster, key packages and sends, with one summary line ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#a-request-the-suspension-cut-is-not-a-server-failure)).
+
+### Changed - a new device's restore is no longer paced by one Add per hold of the MLS mutex
+
+The one-device Adds a member device answers a restore with now share holds: up to 16 groups per hold, one checkpoint for every stage, their first requests together, each answer read alone ([backlog entry](docs/wiki/backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md), [mls-protocol](docs/wiki/protocols/mls-protocol.md#adds-waiting-for-the-mutex-share-one-hold-2026-11-29)).
+
+### Fixed - a return queued before a sign-out no longer runs against the next session
+
+A return still waiting in the screen sequence when its session ended now stops before its first step instead of preparing the next session's connection ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#the-pause-follows-the-screen-not-the-visibility-api-184-alpha1-2026-11-29)).
+
+### Fixed - a won ranked Minesweeper game is never lost, and a ranked game starts offline
+
+The win is stored on the device before it is sent and resent app-wide until the server answers; the server now verifies a late win by replay and timings and scores the claimed time (no expiry refusal), a re-submit gets the stored score back, and the device holds one spare challenge so a ranked game starts with no network. A failed ranked start is told ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#a-won-ranked-game-is-never-lost-and-ranked-is-playable-offline-owner-2026-11-30)).
+
+### Changed - a person holding no leaf asks a member instead of entering a group conversation by their own commit
+
+Slice 3 of the admission fix-forward: in a group conversation, a device whose served tree holds no leaf of its account builds no external commit and asks a member, whose card and Add are its door - with no phone woken for it, put again only when the group or the seat moves where members still see the seat (every minute elsewhere), and the asker told a member must add them; a 1:1 is unchanged. See [admission-fix-forward](docs/wiki/protocols/admission-fix-forward.md#slice-3---the-emission-side-built-2026-11-30).
+
+### Fixed - an Alumni merge no longer strands a Le Cercle top-up the duplicate paid
+
+The duplicate's erasure now names the merge target as its successor, and social-service re-points the top-ups not yet delivered to Le Cercle onto it in the transaction that used to anonymise them. See [profiles-and-access](docs/wiki/profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183) (D52).
+
+### Fixed - the phones no longer read the keystore every five seconds
+
+An empty push-cache take reads no cache key: the key is read only when an entry waits ([mobile](docs/wiki/frontend/mobile.md)).
+
+### Fixed - a new login never says "reconnecting" for the last session, and a leave that cannot hand the state off says why it keeps it
+
+A sign-out or lost session now clears a return the last session owed, even one still in progress, so the next login no longer shows "reconnecting" over a working connection; a leave that could not take its MLS hold now says at ERROR that it keeps the state in the app (handing it to the background engines then would let both spend the same generations), and a failed native guard command is logged instead of dropped ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#the-pause-follows-the-screen-not-the-visibility-api-184-alpha1-2026-11-29)).
+
+### Fixed - on Android the mailbox signs in: the native mail socket accepts the page's writes
+
+Android's IPC never carries a raw invoke body, so the native socket refused every write and every sign-in read "Le serveur mail ne répond pas". A write is now one base64 argument on every platform, and a test refuses any command that reads a raw body ([mail-client-transport](docs/wiki/mail-client-transport.md#the-native-socket-tauri)).
+
+### Fixed - the dependency audit is green again: glob 14.0.7 and no more allowlist for npm's old bundled copies
+
+`glob` moves to 14.0.7 in the frontend, social-service and chat-delivery-service (GHSA-qxr8-q827-836c, fixed in 14.0.6). `node:24-alpine` was rebuilt without the vulnerable `brace-expansion` 5.0.9 and `undici` 6.28.0 inside its npm, so their six image-scan allowlist entries no longer cover anything and are deleted, as [cicd](docs/wiki/cicd.md#the-audit-blocks-on-what-we-ship-2026-11-17) requires.
+
+### Fixed - the RUSTSEC-2026-0620 ignore names the right compiler for call-service
+
+The call-service ignore no longer cites `rust-toolchain.toml` (its Docker build never copies it): it names the image's stable compiler and the x-only dtls path. The same change dedupes `cssparser-macros 0.7.1` onto syn 3.0.9 in `frontend/src-tauri/Cargo.lock`, a harmless lockfile side effect of #4259. See [cicd](docs/wiki/cicd.md).
+
+### Fixed - an author's republication leaves no stale "asked you" row, and a muted author is not offered it
+
+Settling, accepting or refusing a request now removes the author's bell row, a muted author's card no longer offers "Republier en tant que", and republishing after withdrawing is tested. See [profiles-and-access](docs/wiki/profiles-and-access.md).
+
+### Added - an author republishes their own post as an association they speak for
+
+"Republier en tant que..." on one's own personal post: an author holding `POST_AS_ASSO` makes the
+republication at once on the request's route, with every other D38b check and the D38 announce
+unchanged ([D38b amended](docs/wiki/profiles-and-access.md#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)).
+
+### Fixed - a background join that fails now says why, from the typed error
+
+The native Welcome join answers a closed, typed cause (shared Rust/Kotlin contract) instead of a bare false, and a failed background send batch says one warn line carrying its prospect and cause. See [mobile](docs/wiki/frontend/mobile.md#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184).
+
+### Changed - an answer on the call ring shows the call at once and joins without waiting for every conversation
+
+Answering on the ring now shows the call screen straight away, connecting, and the call's keys wait only for its own conversation to reach the server's epoch - that conversation caught up first - instead of every conversation's messages (10.7 s on a resumed Android phone) ([calls](docs/wiki/frontend/modules/calls.md#the-answer-joins-on-its-own-group-184-2026-11-28)).
+
+### Changed - the two open call entries of 1.8.4 are readings, and the second now has its script
+
+The answer-on-the-ring fix is already built and waits only for its phone reading. The pairing-stall and late-ring entry had no cause to fix, so it now carries a precise two-phone reading ([entry](docs/wiki/backlog.d/p2-a-call-that-never-paired-and-a-ring-for-a-call-already-hung-up-2026-10-20.md)).
+
+### Fixed - a call's voice start aborted by our own code is no longer logged as a failure
+
+`[Call] voice did not start ... interrupted by a call to pause()` was written when a newer start, or the call surface releasing its sound output, aborted the pending `play()`; those two cases now say one decision line and nothing more. Any other abort (the system or the WebView pausing the sound output during a call) is still logged as a failure and now shows "tap to hear", a tap playing the voice again; other failures are unchanged ([calls](docs/wiki/frontend/modules/calls.md)).
+
+### Added - CanaReels: slide to the padlock to film hands-free
+
+While holding the shutter, sliding the thumb onto the padlock to its left and lifting keeps the take recording; one tap on the stop button ends it. A plain hold-and-release and a short tap behave as before ([reels](docs/wiki/frontend/modules/reels.md#slide-to-lock-owner-2026-11-27)).
+
+### Fixed - the Rust dependency audit is green again after `RUSTSEC-2026-0620` (curve25519-dalek, AVX-512 backend)
+
+The 5.0.0 copies move to 5.1.0 in the four lockfiles; the 4.1.3 copy has no fix and is ignored with its reason, the backend being nightly-only there and the repo pinning stable ([cicd](docs/wiki/cicd.md#the-rust-ignores-live-in-cargoaudittoml-and-retire-themselves-too-2026-10-24)).
+
+### Fixed - a leader-tab reload no longer replaces the conversation you opened after it
+
+After a tab reload on the web, the conversation open before it came back up to a minute later, over the one you had picked and were typing in. Your own choice - a tap, a notification click, a link - now cancels it, as it cancels a profile's pending "Message" and a creation still running; the restore is put back as soon as its row is drawn, in that load only. See [chat](docs/wiki/frontend/modules/chat.md#a-carried-selection-never-overrides-the-readers-own-fixed-2026-11-28).
+
+### Changed - a catch-up writes the reactions and the peer's read marks once per conversation, not once per frame
+
+During a drain the store was written once per reaction (~75 ms) and once per peer read mark (~65 ms), about 4 s of a 10 s catch-up on a phone. They are now held until the drain's window closes and written in one merge and one save per conversation, in the same order and to the same final rows; a frame's ack still waits for its write ([chat](docs/wiki/frontend/modules/chat.md#the-reactions-and-read-marks-of-a-catch-up-are-written-once-2026-11-28)).
+
+### Changed - chat photos leave at 1600 px by default, with an HD switch before sending
+
+A photo sent in a conversation is now resized to 1600 px at quality 0.85 (a 12 MP phone photo goes from about 1.1 MB to about 0.35 MB), like WhatsApp and Signal; an "HD" switch in the attachment preview keeps the 2560 px format for that send ([chat](docs/wiki/frontend/modules/chat.md#chat-photos-are-sent-at-1600-px-with-an-hd-switch-2026-11-29)).
+
+### Fixed - a photo never leaves with its GPS position: it is always re-encoded, or refused
+
+A photo small enough to be sent unchanged went out with its EXIF (location, device, time). Every picture is now re-encoded through the canvas (WebP, or the smaller of WebP and JPEG), which keeps no metadata; a format this phone cannot re-encode (HEIC on Android) is refused with a notice instead of being sent whole; GIFs are kept as they are ([chat](docs/wiki/frontend/modules/chat.md#a-picture-is-always-re-encoded-and-one-that-cannot-be-is-refused-2026-11-29)).
+
+### Fixed - iPhone photos could not be encoded as WebP, and the picture format is read from its bytes
+
+WebKit (iOS) answers a PNG when asked for a WebP, so a photo the old code judged "smaller" could leave as a PNG labelled WebP (a 24 MP camera photo resized to 1600 px is 3.9 MB as a PNG, against 0.35 MB as a WebP); a candidate now counts as WebP only if the engine really produced one, and JPEG is tried otherwise. Pictures are recognised by their bytes, not their label, GIFs are cleaned of their XMP and comments, and a video still carries its metadata until the 720p work ([chat](docs/wiki/frontend/modules/chat.md#a-picture-is-always-re-encoded-and-one-that-cannot-be-is-refused-2026-11-29)).
+
+### Fixed - the fresh MiConnect blueprints leg no longer runs into its CI budget
+
+Its last ten runs took up to 18.1 min and two were cancelled at the 20-minute budget with no assertion
+failed; the budget is now 40, twice the measured maximum ([cicd](docs/wiki/cicd.md)).
+
+### Fixed - a batch of Adds no longer overtakes a Remove of its group, nor spends a waiting answer's budget on a rebuild
+
+A batched Add waits behind a commit of its group that asked for the MLS mutex first; answers in hand are resolved before any seat-claim rebuild; a stage left with no record whose clear fails is logged and indexed for settlement ([mls-protocol](docs/wiki/protocols/mls-protocol.md#adds-waiting-for-the-mutex-share-one-hold-2026-11-29)).
+
+### Fixed - the answers every community and salon route shares now carry a stable code
+
+"Not a member", "no access to this salon", "missing permission" and the three "not found" answers were bare English sentences at about 110 throw sites, so a 403 could only be worded by its status. They carry a `code` now and the community screens word each one. See [social-service](docs/wiki/services/social-service.md#the-community-and-salon-refusals-share-ten-codes-2026-11-30).
+
+### Added - the content-free push switch can be judged across a deploy, and the privacy policy says what it does
+
+`push_delivery_daily` now counts each wake push and each wake fetch, so the week of production readings the switch waits for survives the weekly deploy; `/api/version` publishes `push.mode` and the privacy policy renders its Google paragraph from it. See [the entry](docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+
+### Fixed - the post-deploy wasm check names what it received when it cannot find the wasm
+
+`v1.8.4-alpha.2` failed its dev deploy on one 10 s read of the landing page that left no trace behind the host proxy. The check still makes one attempt (30 s for the landing page) and now prints, per URL, the `server`, `cf-ray` and `cf-cache-status` headers, status, title or first bytes, or the error with its elapsed time, so the next stall names its hop ([backlog](docs/wiki/backlog.d/p2-dev-public-path-stalls-after-a-deploy.md)).
+
+### Added - duplicate a form
+
+"Dupliquer" in a form's "..." menu makes a draft copy of its questions, prices, grid and settings, with no answers and no dates. See [forms](docs/wiki/frontend/modules/forms.md#duplicating-a-form-g-dup-owner-2026-11-30).
+
+### Fixed - a booking notice or a follow request now becomes "vu" and leaves the notification bar once its page is seen
+
+Only the notifications page, and a post, ever marked a notice read, and no social or form banner was ever taken down from the Android shade or the iOS Notification Center. A notice is now seen when its target page is (or when the list opens, for a kind with no page): its row is read and its banner goes, for every kind through one mechanism ([notice-seen](docs/wiki/notice-seen.md)).
+
+### Removed - the Lydia key paste routes and the explicit association slug
+
+The floor-only shims `1.8.3` unlocked: `PUT`/`GET associations/:id/lydia-business-key` and the slug an old client typed on association creation are gone (a slug is only derived). The client keeps declaring `admin-queues-1` for one more release, with an entry to remove it at floor `1.8.4` ([legacy-compatibility](docs/wiki/legacy-compatibility.md#entries-183-retires-the-floor-raise-of-both-estates-2026-11-29)).
+
+### Removed - the shims the `1.8.3` client floor retires
+
+`minClientVersion` reads `1.8.3` on both estates (2026-11-29): the `admin-queues-1` capability gate, the restore options' `originsDigest` and four floor-only entries are gone, while every entry that also waits on a silence, a date or rows at rest stays ([legacy-compatibility](docs/wiki/legacy-compatibility.md#entries-183-retires-the-floor-raise-of-both-estates-2026-11-29)).
+
+### Fixed - a form payment whose issue timed out is read at Lydia by its order_ref, then resumed
+
+The order_ref is now written on the answer before the request is sent, so an answer left with an unknown outcome is no longer stuck: once its hold lapses it is read at Lydia and paid, resumed or refused while the request is still open ([forms](docs/wiki/frontend/modules/forms.md)).
+
+### Fixed - a new answer reads every older unnamed payment of the member first
+
+A fresh submit now reads all of the member's older answers that may hold an unnamed Lydia request (recording a paid one, refusing while one is unverifiable, dropping a dead one), so a lost callback can no longer double-charge; a previous payment that stays unverifiable past its hold is worded as such, with the organisers as the way out. Multi-answer forms and guests are not covered by this read, only by the confirm callback ([forms](docs/wiki/frontend/modules/forms.md)).
+
+### Fixed - tapping a MiGallery link in a message three times no longer opens it three times
+
+The sign-in handoff keeps the opens still minting, drops a second tap on the same one and shows a toast that the tap was taken, so a slow mint no longer launches the browser three times (the app ending after it is not explained yet). See [sessions](docs/wiki/sessions.md#one-tap-is-one-open-the-handoff-has-an-in-flight-guard-owners-log-of-2026-11-27-184).
+
+### Fixed - iOS: the keyboard frame is the only keyboard inset, on the shell side and on the page side
+
+The WebView's scroll range no longer grows by a bottom inset, so a second keyboard inset from WebKit can no longer keep the page scrolled off screen. Every keyboard fall now withdraws the page's keyboard target, so a fast focus then blur can no longer leave the page one keyboard short. In the iOS app the page reads the keyboard from the frame only, and logs a disagreement with the shell's settled frame instead of acting on it ([mobile](docs/wiki/frontend/mobile.md#the-window-layout-the-keyboard-and-the-orientation-lock)).
+
+### Fixed - the iPhone notification extension is no longer killed for memory on a large MLS state, and a refused key package round no longer leaves fifty private bundles behind
+
+The extension maps `mls.bin` and loads it once, borrowed and without the key packages it never reads (the load refuses to be written), and logs its footprint at every stage; a round whose fallback is not published forgets the pool it never sent. Measured cause and numbers in [mobile](docs/wiki/frontend/mobile.md#the-extensions-memory-budget-2026-12-01).
+
+### Fixed - iOS: a reply typed in a notification while the app is in the background is sent at once
+
+It was handed to the app's suspended page and left only when the app was next opened; it is now
+routed on the foreground guard, as on Android, sent natively once the page has handed the state
+over, and counted delivered on its own id ([mobile](docs/wiki/frontend/mobile.md#one-notification-delegate-and-a-tap-that-waits-for-the-page-2026-11-01)).
+
+### Fixed - a joined history load no longer lowers another conversation's loading skeleton
+
+The loading flag now has holders, so a discussion load that settles after the reader tapped a community salon leaves the salon's skeleton up; a Welcome's history refresh is never merged into an earlier load of the same group ([S17 entry](docs/wiki/backlog.d/p3-ios-opening-a-salon-loads-the-history-page-four-times-within-50-ms.md)).
+
+### Fixed - the lives spec that once saw an association's live pushed to nobody is explained, and the race is pinned by construction
+
+The 2026-11-13 CI failure was a spec ending a live before its announcement was read, against an audience query that joined the purged row; #3598 fixed both, and a new case now orders the end first on purpose for an association's live (it failed on the old query, with a push to 0). See [lives](docs/wiki/services/lives.md).
+
+### Fixed - the local migration replay self-test no longer races the PostgreSQL image's temporary server
+
+The test treated the first answered `SELECT 1` as ready, but the image first serves a temporary socket-only server and then restarts it, losing the fixtures created in between (red main, [cicd](docs/wiki/cicd.md)). Readiness now means answering over TCP, which only the final server does.
+
+### Fixed - the local stack replays the schema-only migration files, so a table only a migration creates exists there
+
+`make run-services`, `reload-services` and `reset-services` wait for healthy services, then replay an allowlist of schema-only migration files (149 of 272; the 123 that move or delete data are skipped and counted), never touching a developer's rows. Production's migration loop is untouched. See [development](docs/wiki/development.md#the-local-database-replays-the-schema-only-migration-files-2026-11-30).
+
+### Fixed - quieter log: the history pass stops when the app is paused, and four repeated lines say their news once
+
+The connection's history pass stops on a pause or an unreachable server, "nobody online" and "roster
+pass skipped" are counted or said once per version, a resume asks the admin queues once, and a
+superseded video play is no longer a warning. See [chat](docs/wiki/frontend/modules/chat.md#the-connection-pass-stops-on-a-fact-and-counts-instead-of-listing-owners-log-of-2026-11-27-184).
+
+### Fixed - on Android, a mail watch that could not start no longer leaves its notification up
+
+When the native side refuses the page's claim, the run ends and the "watching" notification goes with it ([transport](docs/wiki/mail-client-transport.md#as-built---lot-4b-the-native-android-watcher)).
+
+### Added - the mail client's Zimbra session and mailbox API (lot 2), switched off
+
+Sign-in with the password optionally remembered sealed under the device key (forgotten at every
+Canari sign-out), renewal driven by the server's answer, typed errors, the closed-account erasure,
+and the folders, lists, reading, actions, sending, drafts, attachments and directory the screens will
+use; nothing a user sees yet ([mail-client-transport](docs/wiki/mail-client-transport.md#as-built---lot-2)).
+
+### Added - the mail client's transport (lot 1), switched off
+
+A TLS client in WASM for the school mailbox, a blind relay on chat-gateway for eligible accounts
+(off unless `MAIL_RELAY_ENABLED`), a native socket for the apps, and HTTP/1.1 + Zimbra SOAP on top.
+Eligibility is MiConnect's new `school_mail` claim (CAS accounts, Canari only), of which Canari
+stores the class, never the address; the relay caps each account's new connections and bytes and
+refuses with typed close codes; the design ships with it (a remembered school password is sealed on
+the device only, owner, 2026-11-28) ([mail-client](docs/wiki/mail-client.md), [mail-client-transport](docs/wiki/mail-client-transport.md)).
+The MiConnect terms move to version 2026-11-29 (the school address to Canari is a new purpose).
+
+### Fixed - a cold start no longer erases the remembered mail password's Android copy
+
+The mailbox could resume before the device key was unlocked, read "device locked" and erase the native watcher's sealed copy; a state not yet known now leaves it, and the mailbox resumes when the key arrives ([mail-client-transport](docs/wiki/mail-client-transport.md#d6---the-remembered-password-sealed-under-the-device-key)).
+
+### Added - the school mailbox in a Mail tab, behind a server switch that is off
+
+The Mail tab, its screens (list, conversation, composer, folders, selection and swipes) and a sandbox that runs nothing from a mail and blocks remote images until asked, shown only when `mail_mode` is on ([mail-client-transport](docs/wiki/mail-client-transport.md#as-built---lot-3)).
+
+### Added - a notification for each new school mail, behind a switch that is off
+
+"Notifications de nouveaux mails" (off by default): a Zimbra wait set says when the mailbox changed, and a cursor kept on the device says what is new, so each mail is notified once; Android holds a foreground service, iOS asks at background refresh, web and desktop while open ([mail-client-transport](docs/wiki/mail-client-transport.md#as-built---lot-4)).
+
+### Added - the Android new-mail watch restarts by itself at boot and after the app is killed
+
+With the switch on and the password remembered, a native watcher runs the same protocol over the same cursor from a Keystore-sealed copy of the password, erased by every forget path; the page takes the watch back when it opens ([mail-client-transport](docs/wiki/mail-client-transport.md#as-built---lot-4b-the-native-android-watcher)).
+
+### Fixed - a new school mail pops up on Android, the shade no longer flickers, and the "Réception des mails" notice is a title only
+
+New mail notices move to a heads-up channel (`canari_mail_v2`, HIGH like chat messages; an importance the reader set on the old channel is kept), the group summary is posted once instead of at every mail, and the watch's ongoing notice drops its explanatory line. See [mail-client-transport](docs/wiki/mail-client-transport.md#a-new-mail-pops-up-the-heads-up-channel-owner-2026-11-30).
+
+### Changed - the mail relay is on on dev, off on production
+
+`MAIL_RELAY_ENABLED` is computed per estate by `render-env.sh`: `true` on `dev.canari-emse.fr` (the
+Android new-mail watch is recorded there for Google Play's `FOREGROUND_SERVICE_SPECIAL_USE`
+declaration), `false` on production until RENATER's per-IP limits are settled
+([mail-client](docs/wiki/mail-client.md), D12). The register (C33) now names the TLS record counts of
+the relay's connection log.
+
+### Changed - Canari never writes to the member's Partage mailbox: the mail server path is refused
+
+Owner decision of 2026-11-29: no rule, filter or preference written to the mailbox and no third party in the mail path; mail lot 5 (Cloudflare Email Routing) is refused and the device-only path stays the only one ([decision](docs/wiki/decisions/owner-decisions-of-2026-11-29.md), [D11](docs/wiki/mail-client.md)).
+
+### Fixed - the mail sign-in no longer says "device locked" when nothing is remembered, nor keeps a relay refusal on screen during a new sign-in
+
+A renewal with no remembered password answers "nothing remembered" before it asks for the device key, and a sign-in pressed after a resume's relay refusal hides that refusal and its MiConnect link while it runs ([the sign-in screen](docs/wiki/mail-client-transport.md#the-sign-in-screen)).
+
+### Changed - the mail sign-in is two fields (the school address, prefilled when known, and the password), and the composer takes the whole phone screen
+
+No more paragraphs and no forced MiConnect sign-in to obtain the address: the member types it when the device does not know it, which ends the "Activer le mail" loop (MiConnect does not emit the address before the stable that applies its blueprint). See [the sign-in screen](docs/wiki/mail-client-transport.md#the-sign-in-screen).
+
+### Fixed - the Mail screens are consistent with the rest of the app, and a wrong mail password says so
+
+One header and one avatar on the Mail tab, the list clear of the "Écrire" button, an eye on the sign-in's password, Settings in "tu", the new-mail switch drawn like the other rows, and a mail banner that says "Mail de ...". A wrong password no longer reads "Vérifie ta connexion": the native socket's end event overtook the last bytes of the server's answer ([mail-client-transport](docs/wiki/mail-client-transport.md#the-graphic-consistency-pass-2026-11-30-184)).
+
+### Fixed - Android: a new school mail is notified while the app is in the background
+
+A mail watch left running in the backgrounded page hung on its delta until the app came back. With
+the password remembered the native watcher now owns the watch at all times, and without it the page
+watches only on screen and says so ([mail-client-transport](docs/wiki/mail-client-transport.md#android-the-sealed-copy-decides-who-watches-184-alpha6)).
+
+### Changed - the mail watch's notifications say they are mail
+
+On Android, the persistent "Réception des mails" notification now says that Canari tells you when a school mail arrives and that hiding it does not stop the watch, and a new-mail notification's header shows "Mail" next to "Canari", so it no longer looks like a chat message ([mail-client-transport](docs/wiki/mail-client-transport.md)).
+
+### Fixed - an error in the Android mail watcher's background threads no longer closes the whole app
+
+Every thread the native mail watcher owns now runs guarded: what it throws is logged at error and the next operation runs, and a step the page waits on (taking the watch over, saving the password, forgetting it) always answers, even when it fails ([transport](docs/wiki/mail-client-transport.md#as-built---lot-4b-the-native-android-watcher)).
+
+### Fixed - a stable no longer stops on a MiConnect secret added to the stack by hand
+
+A release recreates MiConnect's server and worker on an environment staged in the stack's `.env` when every name that differs is a declared stack variable (`infrastructure/authentik/.env.example`) whose value the other container already runs, proven by compose's own dry run - never a rotated secret or a security setting; the morning preflight asks it every day ([authentik](docs/wiki/infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13)).
+
+### Fixed - MiConnect no longer flashes the terms page at every sign-in, and its title reads right
+
+Every authorization loaded the terms flow's page, whose loading card showed `Conditions d&#x27;utilisation de MiConnect` before redirecting: the bindings are now decided when the authorization is planned, so a person who owes nothing is answered with the code directly; a stable sets authentik's plan and policy cache timeouts to 0 on the stack and refuses its blueprints without them, and flow titles use a typographic apostrophe ([authentik](docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16)).
+
+The "Jeu BDE" client created by hand on production is now described by the blueprints as it runs, its secret untouched by any apply ([authentik](docs/wiki/infrastructure/authentik.md#jeu-bde-made-by-hand-kept-written-down-as-it-runs-owner-2026-11-30)).
+
+### Fixed - "Jouer" asks ranked or training, the scores show their day and hour, and the tutorial follows its design
+
+The mode modal opened by itself only at the very first game on a device, so anyone with a trace of history pressed "Jouer" and never saw it: arriving at `/games/play` now opens it, on the stored mode. The Games ranking shows the day AND the hour of each record. The tutorial path, a lesson and the solved screen are brought back to the owner's mockups (the bottom sheet, the celebration, the hint tag, the large call to action) ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#the-game-mode-modal-owner-2026-11-27)).
+
+The learning path now runs upward with its scenery, a catalogue button and a green "Continuer" ("Motif suivant" is green too); the path's header is "Apprendre". A lesson has its own header (family, title, position), full-width progress segments, a one-row legend and a full-bleed bottom bar above the tab bar; the mines counter shows only when the lesson knows its total. The whole game takes the mockups' relief (raised and sunk tiles, thick outlines, hard-edged panels) from one set of tokens in both themes; the lamp's glass is no longer black (a Tailwind purge, not the drawing); the path is a picture with banners and scenery instead of a text list; the lesson's bar is pinned for real (`sticky`, measured in the shell).
+
+The production audit's findings are fixed ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#the-mockups-visual-language-applied-to-the-whole-game-owner-2026-11-28)): the lesson's legend is no longer clipped and nothing sits between the bar and the tab bar, the hint no longer makes the panel jump, the `/games` title is not truncated at 360 px, the mode modal's scrim covers the safe-area bands, and the HUD pill and the bottom bar keep their size and place during play.
+
+### Fixed - the minesweeper tutorial keeps the grid on screen when a step is solved
+
+The success card no longer replaces the grid the instant the answer is found: the solved grid stays visible with its last marks, and a pinned panel under it offers "next" ([minesweeper](docs/wiki/frontend/modules/minesweeper.md)). No timer.
+
+### Changed - no long dash and no bullet glyph anywhere, `-` and `·` only
+
+Every en dash, em dash and bullet of the messages, native strings, store texts, code and docs became `-` or the middle dot `·`, and a test (`no-long-dashes.test.mjs`) keeps them out ([durable-rules](docs/wiki/durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts)).
+
+### Fixed - an Android app paused off screen closes its socket and stops polling, even while its page still says `visible`
+
+The socket pause, the resume sequence and every pausable interval (the presence poll, the native foreground heartbeat) now follow the app's screen fact rather than `visibilitychange`, so a paused activity whose WebView stays `visible` no longer leaves a socket to die in silence (`4 pings without server response`) or a starved poll read as `server unreachable`; a return interrupted by a new leave stops and never reopens the socket off screen, and no MLS operation (send, decrypt, commit) runs in the app between the leave's checkpoint and the return's reload, whose failure is now retried or sent to the PIN gate instead of ignored, so a read mark sent as a permission dialog opens can no longer reuse a generation the native drain spends ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#the-pause-follows-the-screen-not-the-visibility-api-184-alpha1-2026-11-29)).
+
+### Fixed - a salon edit, reaction or attachment and a moderation report made offline survive an app kill
+
+They are kept on the device under their client id and sent when the network is back (a salon pin or vote stays in memory and now says so; a failed agenda delete is said instead of swallowed) ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#the-durable-owed-writes-owner-2026-11-30)).
+
+### Fixed - opening a discussion asks the server for its history once
+
+The press, a notification landing and the reconnect catch-up used to each replay the same discussion's stream; they now share the load in flight, while a stream change or a forced reload still loads ([S17 entry](docs/wiki/backlog.d/p3-ios-opening-a-salon-loads-the-history-page-four-times-within-50-ms.md)).
+
+### Fixed - the owner's web log of 1.8.3: eight noisy or misclassified lines put right
+
+A follower tab no longer attempts a checkpoint it would be refused; a page's own reload is no longer
+reported as the server being unreachable ([offline](docs/wiki/frontend/offline-and-weak-network.md#a-request-the-page-cancelled-by-leaving-is-not-a-transport-failure-2026-11-28));
+the inbound-queue STUCK alarm counts on-screen time only; a history reconciliation waiting for a peer
+waits on its own group's members ([history-reconciliation](docs/wiki/protocols/history-reconciliation.md));
+"Mes notes" no longer asks for its group id as a user, and warns about its title only when the own
+profile answers with no name; the media cap says its state once per change
+([media-service](docs/wiki/services/media-service.md#why-a-device-stays-over-its-cap-and-what-the-log-says-about-it-2026-11-28));
+the restore says how long the history replay took.
+
+### Fixed - a page opened by a link no longer inherits the previous page's scroll
+
+The app's pages scroll in one box kept across routes, which SvelteKit's window reset never touches; the layout now opens every non-Back page at its top before the page mounts (so a page's own mount-time scroll, like a `?comment=` deep link, still wins), keeps a hash anchor, and a Back with no saved place lands at the top too ([section-navigation](docs/wiki/frontend/section-navigation.md)).
+
+### Fixed - the profile cache test no longer times out on a contended worker
+
+Its first case carried the cold import of the whole graph behind `stores/user` and could blow its timeout in a full parallel run; the import is now paid once in a hook, outside every case. Test-only change, nothing user-visible.
+
+### Changed - the public names no longer cross a home tunnel
+
+`canari-emse.fr`, `dev.`, `auth.` and `cercle.` now resolve as Cloudflare-proxied records straight to the school host, with SSL mode Full ending at its own certificate; the home tunnel keeps only unrelated routes. See [cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#topology).
+
+### Fixed - a shared phone's previous account no longer keeps its calls ringing there
+
+Registering or rotating a push token now deletes any other account's row naming the same token or PushKit token, and the evicted device's envelopes are swept ([sessions](docs/wiki/sessions.md)).
+
+### Fixed - a release no longer lets the proxies choose the new replica before it listens
+
+Docker's DNS names a container the moment it starts, so the resting list (the service's DNS name) could send a request to the new replica while it still booted: a refused connect, healed only by nginx's retry (main CI run 46232910456). `replace_overlap` now pins the proxies to a healthy running replica by name before starting the new one, and removes stopped replicas a failed deploy left behind; the self-test asserts zero refused connects in the retired frontend, the edge and the mesh while a late-listening replica boots, with an unpinned control that must see some. See [cicd](docs/wiki/cicd.md).
+
+### Changed - the revoked-device check of a key group no longer uploads the whole tree
+
+`GET /api/mls/groups/:groupId/revoked-leaves` answers the group's device keys and the revoked ones among them; the app intersects it with its tree and posts only the leaves no device row covers - usually none - instead of posting tens of kB of leaf identities per community at every cold start ([audit](docs/wiki/frontend/weak-network-audit-2026-11-10.md), [legacy-compatibility](docs/wiki/legacy-compatibility.md)).
+
+### Fixed - signing out no longer logs a push deregistration `HTTP 401`
+
+The sign-out sent its own push deregistration with a stale access token; the server already ends the device's push rows with the session, so the client call is gone ([sessions](docs/wiki/sessions.md)).
+
+### Fixed - a tab that cancels leaving keeps the lead of the encrypted messaging, and its connection
+
+The leader tab let go of its lock, and told the gateway it was leaving, on `beforeunload`, which an
+unsaved-changes prompt or a `mailto:` link fires without the page leaving; both now happen at the
+`pagehide` that confirms the departure, and a reload's page waits for its predecessor's lock
+([chat](docs/wiki/frontend/modules/chat.md#the-lead-is-released-when-the-page-leaves-never-at-beforeunload-2026-11-29)).
+
+### Fixed - the home "Discussions" widget draws the notes conversation with your own photo, like the conversations view
+
+Before the live list is ready the widget typed the stored notes row as a group and drew group initials; it now goes through the same derivation as the live rows ([chat](docs/wiki/frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)).
+
+### Fixed - MiConnect's in-app-browser gate logged `/interstitial.html` as the route of every page it served
+
+The log's route was mapped from `$uri`, which the internal redirect to the interstitial rewrites; it now comes from `$request_uri` (first segment, no query) ([leaving-in-app-browsers](docs/wiki/frontend/leaving-in-app-browsers.md#miconnect---the-gate-service)).
+
+### Added - the in-app log's export header says how many lines went missing between two stored records
+
+Each line carries a per-session sequence number and each record its first and last, so a loss at a seam is counted (`lines missing at a record seam`) instead of inferred from a hole in a pulled ring ([mobile](docs/wiki/frontend/mobile.md#a-line-lost-at-a-record-seam-is-counted-not-inferred-184)).
+
+### Added - the next start of the Android app says how the last process ended
+
+`ApplicationExitInfo` is read at start (Android 11+) and one `[PROCESS_EXIT]` line (reason, importance, status, instant; a warning only when the death accuses something) reaches the in-app log, so the `[APPLOG] ended while on screen` line can finally name a cause ([mobile](docs/wiki/frontend/mobile.md#how-the-last-process-ended-is-written-at-the-next-start)).
+
+### Fixed - the Rust half of a push handled by a killed Android app logged nowhere
+
+The `[PushBG]` lines of a push in a dead app went to a no-op logger because Tauri had not started. One process logger is now installed at `JNI_OnLoad` (logcat until the log plugin's sink is attached, then that sink alone), so a normal start is unaffected ([mobile](docs/wiki/frontend/mobile.md#the-rust-half-of-a-push-in-a-killed-android-app-logs-184)).
+
+### Fixed - the tutorial path opens at its top on iPhone, the solved screen's actions clear the tab bar, a new picture pick clears the old refusal
+
+The path no longer centres a target that is already visible (it scrolled a page overflowing by a few points), Le Pic no longer sits under the next tile, "Back to the path" is pinned on the tab bar, and a new chat pick clears the previous refusal notice. See [minesweeper](docs/wiki/frontend/modules/minesweeper.md).
+
+### Fixed - what you type survives a lost network and an app kill: form answers, a post edit, your bio, an association form and a mail being written
+
+A failed send or a kill no longer costs the text: it is kept on the device per account, put back at the next open, cleared when the server holds it and erased at sign-out and account deletion; a mail being written is kept sealed under the device key. This is the first part of the owner's offline rule, and the audit with the versions that carry the rest is [offline](docs/wiki/offline.md).
+
 ## [1.8.3] - 2026-11-28
 
 ### Fixed - the dashboard's moderation row no longer speaks of the agenda over a count of reports
