@@ -14,3 +14,5 @@ _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 4. Export the app log: a `[idbConnection.closedBySystem]` or `[idbConnection.reopen]` line names the database reopened; no `InvalidStateError` line follows it.
 
 **What closes it**: items 2 and 3 pass. Item 4 says which of the two signals the system gave; neither appearing means the night did not close the connection, and the reading is taken again.
+
+**2026-12-01, phones lane: NOT PRODUCIBLE tonight, the clock is started.** The iPhone 12 (`1.8.5-alpha.3`, build `100800503`, signed in on a bench account) was put in the BACKGROUND (Home, WDA state 2 = suspended) at 23:28 local, 2026-12-01, and left as is. Item 1 needs about 8 h of it; the morning lane reads items 2 to 4 from there (check first with `bun tools/ios-device/ios.mjs state`: 2 means it was never terminated).

@@ -1,6 +1,6 @@
 ## P2 - the app is slow everywhere on a weak link (owner, 2026-11-10): five serial chains cut, the rest designed
 
-target: 1.8.5
+target: 1.8.6
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

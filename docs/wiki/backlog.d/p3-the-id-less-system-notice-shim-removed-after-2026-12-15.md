@@ -1,6 +1,6 @@
 ## P3 - the id-less visible system notice shim is removed once the archive is past 2026-12-15
 
-target: 1.8.5
+target: 1.8.7
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

@@ -1,6 +1,6 @@
 ## P3 - in the iOS app, the form manager's "View the form" opens nothing
 
-target: 1.8.5
+target: 1.8.7
 
 Found on 2026-12-01 on the iPhone 12 (`1.8.4-alpha.9`) while taking the form-answer draft reading
 ([sitting](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)).

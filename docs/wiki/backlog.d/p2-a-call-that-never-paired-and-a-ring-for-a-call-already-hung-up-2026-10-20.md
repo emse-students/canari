@@ -1,6 +1,6 @@
 ## P2 - a call that never paired, and a ring for a call already hung up (2026-10-20)
 
-target: 1.8.5
+target: 1.8.6
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

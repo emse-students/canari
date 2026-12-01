@@ -1,6 +1,6 @@
 ## P3 - the small residuals the 1.8.3 and 1.8.4 reviews left, each with the test that closes it
 
-target: 1.8.5
+target: 1.8.7
 
 Non-blocking findings of the adversarial reviews, gathered so none lives only in a chat. Each line is
 deleted when it ships; a line that grows becomes its own entry.
