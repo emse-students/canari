@@ -325,18 +325,20 @@ the count on each row of the hub and the dashboard's Administration row stay the
   pages call `markQueueSeen(queue, ids)` with the ids they DREW - never "everything pending now", so
   an item filed between the page's read and the call stays new.
 - **Durable, per account, on the server** (migration `192_admin_queue_seen.sql`, table
-  `admin_queue_seen(userId, queue, itemId)`): no clock, and the same answer after a reload and on
+  `admin_queue_seen(userId, queue, itemId)`, and `193_admin_queue_seen_triggers.sql` for the
+  triggers, kept apart so a local stack that replays only schema-only migrations still gets the table): no clock, and the same answer after a reload and on
   every device of the account. `GET /api/moderation/admin-queues` answers `unseen` next to `counts`
   from ONE scan per queue (`AdminQueuesService.queueStatus`: `count(*)` and `count(*) FILTER (WHERE NOT
   seen)` over the same pending-in-scope rows); `POST /api/moderation/admin-queues/:queue/seen`
   `{ ids }` records the ids that are pending AND in the caller's scope (a forged or out-of-scope id
-  records nothing; 403 for a queue the caller cannot act on) and answers `{ marked, counts, unseen }`
+  records nothing; the item rows are read `FOR SHARE`, so a handling running at the same moment makes
+  the marking wait and re-check `pending` - `FOR KEY SHARE` would not conflict with a status UPDATE; 403 for a queue the caller cannot act on) and answers `{ marked, counts, unseen }`
   - the status AFTER the write, drawn directly by the client with no second request. Only when
   something was NEWLY marked does it send the caller's own sessions the `admin.queues.changed` frame
   (`AdminQueueSignal.changedFor`: nobody else is told), so a second phone drops its dot without being
   opened, and a page re-marking what it already marked changes and tells nothing.
 - **A marker never outlives its item's wait, whichever code moved the item**: database triggers of
-  migration 192 delete it in the SAME transaction as any status change of the report or the event
+  migration 193 delete it in the SAME transaction as any status change of the report or the event
   (validation, rejection, review, dismissal - and a REOPENING, the date move of
   `AssociationsService` or the co-organiser acceptance of `CoorganisationService`) and as its deletion.
   There is no code to forget: a new path can only leave the dot lit, never dark. A report enters the
@@ -350,6 +352,9 @@ the count on each row of the hub and the dashboard's Administration row stay the
   with the real store). The agenda page and the store send nothing when the server sent no `unseen` for
   the queue (an association admin who is no validator opens the page: no 403 at every load), nor when
   it counts none unseen; before the first answer the store awaits the counts.
+- **Answers are drawn in the order the server was asked** (`sentSeq` / `drawnSeq`): a marking's answer
+  that lands after a newer load carries the state from before the marking and is dropped, so it cannot
+  roll `unseen` back (the frame the marking sent, or the next ask, draws the truth).
 - **A wrong "seen" would hide news, so every failure keeps the dot lit**: a refusal, a lost answer or
   an ended session sends nothing more and the next listing tries again. An answer with a count and no
   `unseen` (a server older than the markers) counts the whole queue, as before, and is accused at

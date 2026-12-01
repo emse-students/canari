@@ -667,9 +667,11 @@ reported posts by what the reader never had listed (`unseen`, answered by `GET /
 since migration 192). A server that answers a count with NO `unseen` for one of them predates the
 markers; the dot then falls back to the WHOLE queue, which is how it behaved before, and the
 fallback is accused at error level once per account (`[adminQueueCounts] ... older server`), because a
-current server never sends one without the other. A client and its server deploy from the same tag, so
-the only older server a new client meets is an estate that lags the other (the declared dev/prod
-version gap, [dev-environment](infrastructure/dev-environment.md)).
+current server never sends one without the other. The store apps update BEFORE production does (a
+stable reaches Play and the App Store while production still runs the previous server until its
+deploy lands), so a new client meets an older production server for a while, and an estate that lags
+the other (the declared dev/prod version gap, [dev-environment](infrastructure/dev-environment.md))
+does the same.
 
 **Removed when** both estates serve the release carrying the markers, and at the latest on 2026-12-15:
 delete the `?? counts[key]` fallback in `news`, the `accusedOlderServer` branch of `applyAnswer`, and

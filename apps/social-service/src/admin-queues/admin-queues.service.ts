@@ -238,7 +238,11 @@ export class AdminQueuesService {
    * so they stop lighting the navigation bar's dot. `itemIds` are the ids the page DREW - never
    * "everything pending now", which would swallow an item that arrived between the page's read and
    * this call. Only ids that are pending AND within the caller's scope are recorded, so a forged id
-   * records nothing. A marker never outlives its item's wait: the triggers of migration 192 delete it
+   * records nothing. The item rows are read `FOR SHARE`: a handling that is running at the same time
+   * (its UPDATE holds the row) makes the marking WAIT, then re-checks `pending` on the committed row,
+   * so an item handled a moment ago is never marked after its triggers already ran - the marker would
+   * outlive the wait. (`FOR KEY SHARE` would not: a status UPDATE takes a lock it does not conflict
+   * with.) A marker never outlives its item's wait: the triggers of migration 193 delete it
    * in the transaction of whatever handles, reopens or deletes the item. The caller's sessions are
    * told to recount ONLY when something was newly marked (a page re-marking what it already marked
    * changes nothing and tells nobody). Answers the number newly marked and the caller's status AFTER
@@ -262,6 +266,7 @@ export class AdminQueuesService {
         `INSERT INTO admin_queue_seen ("userId", queue, "itemId")
          SELECT $1::varchar, '${queue}', ${q.alias}.id FROM ${q.from} ${q.alias}
          WHERE ${q.alias}.id = ANY($3::uuid[]) AND ${q.pending} AND ${q.scope}
+         FOR SHARE OF ${q.alias}
          ON CONFLICT DO NOTHING RETURNING "itemId"`,
         [userId, isGlobalAdmin, ids]
       );

@@ -328,6 +328,32 @@ describe('adminQueueCounts', () => {
       expect(adminQueueCounts.news).toBe(0);
     });
 
+    it('a marking answer older than a load already drawn does not roll the dot back', async () => {
+      apiFetch.mockResolvedValueOnce(
+        answer(200, { counts: { moderation: 2 }, unseen: { moderation: 2 } })
+      );
+      await loadAdminQueueCounts();
+      apiFetch.mockClear();
+      // The marking leaves first and its answer is held; a newer load answers first.
+      let releaseMarking!: (r: Response) => void;
+      apiFetch.mockImplementationOnce(
+        () => new Promise<Response>((resolve) => (releaseMarking = resolve))
+      );
+      const marking = markQueueSeen('moderation', ['r1']);
+      await vi.waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
+      apiFetch.mockResolvedValueOnce(
+        answer(200, { counts: { moderation: 2 }, unseen: { moderation: 0 } })
+      );
+      await loadAdminQueueCounts();
+      expect(adminQueueCounts.news).toBe(0);
+      // The marking's own answer carries the state from BEFORE the load: it must not be drawn.
+      releaseMarking(
+        answer(200, { marked: 1, counts: { moderation: 2 }, unseen: { moderation: 2 } })
+      );
+      await marking;
+      expect(adminQueueCounts.news).toBe(0);
+    });
+
     it('accuses the whole-queue fallback of an older server, once', async () => {
       ended.listeners.forEach((l) => l());
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});

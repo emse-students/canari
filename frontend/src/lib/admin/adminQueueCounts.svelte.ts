@@ -60,6 +60,16 @@ let askedAgain = false;
  * flight at a sign-out never draws one account's queue sizes for the next.
  */
 let epoch = 0;
+/**
+ * The order the server was ASKED in: every request that returns the status (a load, a marking) takes
+ * the next number as it is sent, and an answer is drawn only if no request sent LATER has already
+ * been drawn. An answer that left before a newer one and lands after it carries an older state (a
+ * marking's answer rolling `unseen` back to before the marking would light the dot again for items
+ * already seen). A dropped answer fails LIT: the server's frame (sent when
+ * something was newly marked) or the next ask draws the truth.
+ */
+let sentSeq = 0;
+let drawnSeq = 0;
 
 /** A sign-out or a change of account: the counts leave with the account that could see them. */
 onPeerNamesEnded(() => {
@@ -145,7 +155,12 @@ export const adminQueueCounts = {
  * accused once per account at error level - a current server never answers one without the other,
  * so reaching it means the primary path failed.
  */
-function applyAnswer(body: unknown): void {
+function applyAnswer(body: unknown, seq: number): void {
+  if (seq < drawnSeq) {
+    Log.d('adminQueueCounts', `answer ${seq} is older than the one drawn (${drawnSeq}): dropped`);
+    return;
+  }
+  drawnSeq = seq;
   counts = readAdminQueueCounts(body);
   unseen = readAdminQueueUnseen(body);
   answered = true;
@@ -180,6 +195,7 @@ export async function markQueueSeen(queue: SeenQueueKey, ids: readonly string[])
   if (open === undefined || open === 0) return;
   const owner = currentUserId();
   const sentIn = epoch;
+  const seq = ++sentSeq;
   try {
     const res = await apiFetch(`${socialUrl()}/api/moderation/admin-queues/${queue}/seen`, {
       method: 'POST',
@@ -195,7 +211,7 @@ export async function markQueueSeen(queue: SeenQueueKey, ids: readonly string[])
       Log.d('adminQueueCounts', `${queue} seen for an account that has ended: not drawn`);
       return;
     }
-    applyAnswer(body);
+    applyAnswer(body, seq);
     Log.d('adminQueueCounts', `${queue} marked seen (${ids.length} listed)`);
   } catch (err) {
     if (isTransportFailure(err)) {
@@ -225,6 +241,7 @@ export function loadAdminQueueCounts(): Promise<void> {
     return inFlight.done;
   }
   const sentIn = epoch;
+  const seq = ++sentSeq;
   const done = (async () => {
     try {
       const res = await apiFetch(`${socialUrl()}/api/moderation/admin-queues`);
@@ -237,7 +254,7 @@ export function loadAdminQueueCounts(): Promise<void> {
         Log.d('adminQueueCounts', 'answer for an account that has ended: dropped');
         return;
       }
-      applyAnswer(body);
+      applyAnswer(body, seq);
     } catch (err) {
       if (isTransportFailure(err)) {
         Log.d('adminQueueCounts', 'no answer, the badges keep their last counts');

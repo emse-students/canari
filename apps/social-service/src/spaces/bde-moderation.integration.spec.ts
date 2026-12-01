@@ -622,6 +622,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     );
     // Migration 192: which items each staff member has already seen (the navigation bar's dot).
     await client.query(migration('192_admin_queue_seen.sql'));
+    await client.query(migration('193_admin_queue_seen_triggers.sql'));
     const ds = new DataSource({
       type: 'postgres',
       url: URL,
@@ -760,6 +761,40 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(await seenRows('seVal', 'agenda')).toEqual([ev]);
       await client.query(`DELETE FROM association_calendar_events WHERE id = $1`, [ev]);
       expect(await seenRows('seVal', 'agenda')).toEqual([]);
+
+      // A HANDLING RUNNING AT THE SAME TIME as a marking: the marking waits for the row, re-checks
+      // `pending` on the committed version and records nothing, so no marker outlives the wait (the
+      // trigger had already run when the marking would have written). A second connection holds the
+      // handling open.
+      const racing = '30000000-0000-4000-8000-0000000000bb';
+      await client.query(
+        `INSERT INTO content_reports (id, "contentType", "contentId") VALUES ($1, 'post', $2)`,
+        [racing, P.clubSePost]
+      );
+      await client.query('BEGIN');
+      let marking: Promise<{ marked: number }> | undefined;
+      try {
+        await client.query(`UPDATE content_reports SET status = 'dismissed' WHERE id = $1`, [
+          racing,
+        ]);
+        marking = queues.markSeen('seMod', false, 'moderation', [racing]);
+        // Wait until the marking is blocked on the row, never on a clock.
+        let blocked = 0;
+        for (let tries = 0; tries < 200 && blocked === 0; tries++) {
+          blocked = (
+            await ds.query(
+              `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%INSERT INTO admin_queue_seen%'`
+            )
+          ).length;
+          if (blocked === 0) await new Promise((r) => setTimeout(r, 50));
+        }
+        expect(blocked).toBeGreaterThan(0);
+      } finally {
+        await client.query('COMMIT');
+      }
+      expect((await marking!).marked).toBe(0);
+      expect(await seenRows('seMod', 'moderation')).toEqual([]);
+      await client.query(`DELETE FROM content_reports WHERE id = $1`, [racing]);
     } finally {
       await ds.destroy();
       await client.query(`UPDATE content_reports SET status = 'pending'`);
