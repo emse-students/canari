@@ -228,6 +228,37 @@ describe('a lesson screen', () => {
   });
 });
 
+describe('learning continues before a game (owner, 2026-12-01)', () => {
+  /** Plays a lesson to its goal the way a player does. */
+  async function solveLast(place: NonNullable<ReturnType<typeof locateLesson>>) {
+    app = mount(MinesweeperLessonRunner, { target: document.body, props: { place } });
+    flushSync();
+    const lesson = place.lesson;
+    const width = lesson.rows[0].length;
+    for (const [x, y] of lesson.goal.reveal) await press(cell(y * width + x));
+    for (const [x, y] of lesson.goal.flag) await flag(cell(y * width + x));
+  }
+
+  it('after the last lesson of the basics the primary action is the first pattern, not a game', async () => {
+    await solveLast(locateLesson(LESSONS.at(-1)!.id)!);
+    const next = testId('tutorial-solved-next');
+    expect(next?.getAttribute('href')).toContain(`/games/tutorial/${PATTERNS[0].id}`);
+    expect(next?.textContent).toContain('Les motifs ·');
+    expect(testId('tutorial-solved')?.querySelector('a[href$="/games/play"]')).toBeNull();
+  });
+
+  it('after the last pattern there is nothing left to learn: a game is the primary action', async () => {
+    await solveLast(locateLesson(PATTERNS.at(-1)!.id)!);
+    expect(testId('tutorial-solved-next')).toBeNull();
+    expect(testId('tutorial-solved')?.querySelector('a[href$="/games/play"]')).not.toBeNull();
+  });
+
+  it('skip keeps the tab own order: the end of the basics leaves for the path', () => {
+    open(LESSONS.at(-1)!.id);
+    expect(testId('tutorial-skip')?.getAttribute('href')).toMatch(/\/games\/tutorial\?tab=basics$/);
+  });
+});
+
 describe('the bottom bar and the tab bar', () => {
   it('sits above the shell measure of the tab bar, never a hard-coded offset (iPhone reading, 2026-11-27)', () => {
     open('flag');

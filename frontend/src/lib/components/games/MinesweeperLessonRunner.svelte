@@ -8,7 +8,9 @@
   import MinesweeperControlsChoice from '$lib/components/games/MinesweeperControlsChoice.svelte';
   import { loadFlagPrimary, playedByTouch, saveFlagPrimary } from '$lib/minesweeper/controls';
   import {
+    continueAfter,
     countDone,
+    locateLesson,
     shortName,
     tutorialPathHref,
     type LessonPlace,
@@ -134,10 +136,17 @@
         : m.minesweeper_tutorial_hint_hide()
   );
 
-  const nextHref = $derived(
+  /** Where the solved panel leads: the next lesson, or the first motif after the basics; null at the path's end. */
+  const target = $derived(continueAfter(place, done));
+  const targetIsPattern = $derived(target ? locateLesson(target.id)?.tab === 'patterns' : false);
+  /** "Skip" only walks the tab's own order: at its end it leaves for the path. */
+  const skipHref = $derived(
     place.next
       ? resolve('/games/tutorial/[id]', { id: place.next.id })
       : tutorialPathHref(place.tab)
+  );
+  const nextHref = $derived(
+    target ? resolve('/games/tutorial/[id]', { id: target.id }) : tutorialPathHref(place.tab)
   );
 </script>
 
@@ -306,16 +315,18 @@
         </span>
       </div>
       <div data-testid="tutorial-solved-actions" class="flex items-center gap-2.5">
-        {#if place.next}
+        {#if target}
           <Button
             variant="success"
             href={nextHref}
             class="font-display min-h-12 min-w-0 flex-1 text-base leading-tight font-bold"
             data-testid="tutorial-solved-next"
           >
-            {isPattern
-              ? m.minesweeper_done_next_pattern({ name: shortName(place.next.title()) })
-              : m.minesweeper_done_next_lesson({ name: shortName(place.next.title()) })}
+            {targetIsPattern
+              ? isPattern
+                ? m.minesweeper_done_next_pattern({ name: shortName(target.title()) })
+                : m.minesweeper_done_first_pattern({ name: shortName(target.title()) })
+              : m.minesweeper_done_next_lesson({ name: shortName(target.title()) })}
           </Button>
         {:else}
           <Button
@@ -377,7 +388,7 @@
       </Button>
 
       <Button
-        href={nextHref}
+        href={skipHref}
         variant="bare"
         class="text-text-muted flex w-20 flex-col items-center gap-1.5 text-xs font-bold"
         data-testid="tutorial-skip"

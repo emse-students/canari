@@ -4281,6 +4281,7 @@
   "minesweeper_done_title_pattern": "Pattern mastered!",
   "minesweeper_done_title_lesson": "Lesson done!",
   "minesweeper_done_next_pattern": "Next pattern · {name}",
+  "minesweeper_done_first_pattern": "Patterns · {name}",
   "minesweeper_done_next_lesson": "Next lesson · {name}",
   "minesweeper_training": "Training",
   "minesweeper_mode_training_desc": "Hints allowed, nothing is counted.",

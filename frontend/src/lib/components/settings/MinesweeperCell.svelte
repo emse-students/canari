@@ -102,16 +102,16 @@
 <button
   type="button"
   data-cell={index}
-  class="font-display box-border flex h-[length:var(--ms-cell)] w-[length:var(--ms-cell)] shrink-0 touch-manipulation items-center justify-center rounded-lg text-sm font-bold select-none sm:text-base {tone} {numberColor} {ring}"
+  class="ms-cell font-display box-border flex h-[length:var(--ms-cell)] w-[length:var(--ms-cell)] shrink-0 touch-manipulation items-center justify-center text-(length:--ms-glyph) font-bold select-none {tone} {numberColor} {ring}"
   data-hint={highlight ?? undefined}
   aria-label={hintLabel}
 >
   {#if highlight === 'unknown'}
     ?
   {:else if cell.state === 'flagged'}
-    <Flag size={14} class="dark:text-accent-icon text-accent-text" />
+    <Flag class="ms-icon dark:text-accent-icon text-accent-text" />
   {:else if cell.state === 'revealed' && cell.mine}
-    <Bomb size={14} class="text-white" />
+    <Bomb class="ms-icon text-white" />
   {:else if cell.state === 'revealed' && cell.adjacent > 0}
     {cell.adjacent}
   {/if}
@@ -128,6 +128,22 @@
    */
   button {
     transition: none;
+  }
+
+  /*
+   * ONE CELL AT EVERY SIZE (owner, 2026-12-01: the tutorial's cells and the game's were two styles, "un entre-deux"): the
+   * corner, the relief and the glyphs are all PROPORTIONS of `--ms-cell`, so a 28 px cell of the game, a 60 px cell of a
+   * lesson and the replay's cells are the same tile at three scales, and a zoomed board keeps its look. The grid sets
+   * `--ms-cell`; nothing else decides a size.
+   */
+  .ms-cell {
+    --ms-glyph: calc(var(--ms-cell) * 0.5);
+    border-radius: calc(var(--ms-cell) * 0.2);
+  }
+
+  .ms-cell :global(.ms-icon) {
+    width: calc(var(--ms-cell) * 0.5);
+    height: calc(var(--ms-cell) * 0.5);
   }
 
   /*
@@ -174,10 +190,10 @@
     background-color: var(--ms-hidden);
     background-image: linear-gradient(
       to bottom,
-      var(--ms-hidden-hi) 0.1875rem,
-      transparent 0.1875rem
+      var(--ms-hidden-hi) calc(var(--ms-cell) * 0.06),
+      transparent calc(var(--ms-cell) * 0.06)
     );
-    border-bottom: 0.25rem solid var(--ms-hidden-edge);
+    border-bottom: calc(var(--ms-cell) * 0.1) solid var(--ms-hidden-edge);
   }
 
   /* No hover and no pressed state: a state is a repaint of the cell, and a touch screen would stick the hover to the last tap. */

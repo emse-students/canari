@@ -10,6 +10,7 @@ it can be cleared without guessing, with a ranked leaderboard checked by server-
 | Screen (a full-screen PAGE at `/games/play`; the file keeps its historical `Modal` name and path, see below) | `frontend/src/lib/components/settings/MinesweeperModal.svelte`, `frontend/src/routes/games/play/+page.svelte` |
 | THE leaderboard (ranking, promo, Stats, moderation) | `frontend/src/routes/games/+page.svelte`, `frontend/src/lib/components/games/MinesweeperStats.svelte` |
 | View geometry (fit, bounds, zoom, flick) | `frontend/src/lib/minesweeper/view.ts` |
+| The zoom and pan itself (pinch, wheel, drag, flick, double-tap), shared by the game and the replay | `frontend/src/lib/minesweeper/viewport.svelte.ts` |
 | Vibration patterns | `frontend/src/lib/minesweeper/haptics.ts` |
 | Player settings (per device) | `frontend/src/lib/minesweeper/settings.ts` |
 | Per-cell diff behind the render | `frontend/src/lib/minesweeper/cellViews.ts`, `MinesweeperCell.svelte` |
@@ -750,6 +751,15 @@ a worker would keep the interface alive for the ~0.3 s a phone spends, and is no
 stops short is unexplained beyond "the budget ended". The boards were rated on ONE phone, and the first
 Challenge-sized game of a player who has only met generator 1 is the real reading
 (written as a reading once generator 2 ships in a stable; [the worker](../../backlog.d/p3-minesweeper-generation-off-the-main-thread.md)).
+
+## One tile, one viewport, and a lesson that leads on (owner, 2026-12-01)
+
+Four changes in the tutorial, game and replay area.
+
+- **A lesson leads to the next one, not to a game.** `continueAfter` (`tutorial/path.ts`) answers where the solved panel goes: the next lesson of the tab, and after the last "basics" lesson the first "patterns" one not done (the first of the catalogue when all are), through the ONE order `tabLessons` already gives. "Jouer une partie" is the primary action only when `continueAfter` is null, after the last pattern. "Skip" keeps the tab's own order (at the end of the basics it leaves for the path).
+- **One cell, at every size.** `MinesweeperCell` draws the tutorial's, the game's and the replay's cells. Its corner (0.2), the bottom edge of a hidden tile (0.1), the lit top edge (0.06) and its digit and icon (0.5) are all proportions of `--ms-cell`, which each grid sets; the mini-grid's own font and icon overrides are gone. So a 28 px game cell, a 60 px lesson cell and a zoomed one are the same tile at different scales (the middle ground the owner asked for). The revealed, flag, number-colour and dashed "outside" states are untouched.
+- **The replay moves like the game, as a spectator.** The pinch, wheel, drag, flick and double-tap live in ONE class, `MinesweeperViewport` (`viewport.svelte.ts`), over `view.ts`; the game (`MinesweeperModal.svelte`) and the replay both drive it, the game adding its long-press hooks (`onViewGesture`, `onRelease`). The replay draws the game's own grid (28/32 px cells, 1 px gap) in a transformed layer fitted to the stage, then zoomable up to the game's bounds. Nothing on the replay's stage is bound to a cell: no input plays a move. The old `fitCellSize` / `replayGlyphSizes` fitting is deleted. **Owed:** how it feels on the phones, as for the game's own gestures.
+- **Stacking in a lesson's marks: cells, then frames, then badges.** The frames layer (`ms-layer-frames`, a group's frame above the mine and safe ones) and the badges layer (`ms-layer-badges`: every count and every reduction pill) are siblings, each its own stacking context, so a group's mine-count badge can no longer hide behind the safe frame of the cell above it. Pinned in `MinesweeperMiniGrid.svelte.test.ts`.
 
 ## The replay: timed moves, and a moderator who can watch a win (owner, 2026-11-17)
 

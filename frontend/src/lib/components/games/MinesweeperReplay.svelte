@@ -7,13 +7,9 @@
   import { fetchMinesweeperReplay, formatDurationMs } from '$lib/minesweeper/api';
   import type { MinesweeperReplayData } from '$lib/minesweeper/api';
   import { EMPTY_CELL_VIEWS, syncCellViews } from '$lib/minesweeper/cellViews';
-  import {
-    createReplay,
-    fitCellSize,
-    replayGlyphSizes,
-    type Replay,
-  } from '$lib/minesweeper/replay';
-  import { animationFactor, loadMinesweeperSettings } from '$lib/minesweeper/settings';
+  import { createReplay, type Replay } from '$lib/minesweeper/replay';
+  import { animationFactor, animationMs, loadMinesweeperSettings } from '$lib/minesweeper/settings';
+  import { MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
   import { m } from '$lib/paraglide/messages';
   import { refusalStatus } from '$lib/utils/apiRefusal';
   import { sideSafePadding } from '$lib/utils/sideSafeArea';
@@ -26,8 +22,10 @@
    * it. Opened from a row of the Games ranking. docs/wiki/frontend/modules/minesweeper.md, "The replay".
    *
    * The screen is the board: a full-screen place (`/games/replay/[id]`, no shell chrome), the whole grid
-   * fitted to the space it is given (`fitCellSize`, re-fitted on every resize or rotation), the controls
-   * in one bar under it. It pads itself by the safe area, as the shell gives that padding back.
+   * fitted to the space it is given and then ZOOMABLE AND PANNABLE exactly like the game (the SAME
+   * `MinesweeperViewport`: pinch, wheel, drag, flick, double-tap; owner, 2026-12-01), the controls in one bar
+   * under it. A SPECTATOR: no handler of this screen reaches a cell, so no input can play a move. It pads
+   * itself by the safe area, as the shell gives that padding back.
    */
   interface Props {
     /** The score to replay. */
@@ -35,6 +33,13 @@
   }
 
   let { scoreId }: Props = $props();
+
+  /** Room kept around the board in the stage: a little breathing space, no floating controls here. */
+  const VIEW_INSETS = { top: 8, right: 8, bottom: 8, left: 8 };
+  /** Base duration of the animated double-tap zoom, scaled by the animation setting (the game's value). */
+  const VIEW_TRANSITION_BASE_MS = 220;
+  /** Two taps within this window zoom. */
+  const DOUBLE_TAP_MS = 280;
 
   /** Playback speeds offered: a real game is often a minute or more. */
   const SPEEDS = [1, 2, 4, 8] as const;
@@ -52,21 +57,16 @@
   let positionMs = $state(0);
   let playing = $state(false);
   let speed = $state<Speed>(1);
-  /** The board's room, measured, and the cell size at which the whole grid fits it. */
-  let stage = $state<HTMLDivElement | null>(null);
-  let cellPx = $state(20);
-  /**
-   * Breathing room around the grid inside the stage, and the space between two cells, in px. The
-   * stage's padding and the grid's gap are DRAWN from these (inline styles), so the fit cannot drift
-   * from what is on screen.
-   */
-  const STAGE_PADDING_PX = 16;
-  const GRID_GAP_PX = 1;
+  /** The game's own zoom and pan, over the same grid geometry (28 px cells, 1 px gap) the game draws. */
+  const vp = new MinesweeperViewport({
+    insets: VIEW_INSETS,
+    transitionMs: () => animationMs(VIEW_TRANSITION_BASE_MS, loadMinesweeperSettings().animations),
+  });
   /** The device's animation setting: the cells' colour crossfade follows it, as in the game itself. */
   const animFactor = animationFactor(loadMinesweeperSettings().animations);
+  /** Time of the last tap, to recognise a double-tap (zoom in on the point, or back to the fit). */
+  let lastTapAt = 0;
 
-  /** The digit and icon sizes the fitted cell can hold (a 13 px cell cannot hold the game's 12 px digit). */
-  const glyphs = $derived(replayGlyphSizes(cellPx));
   const lastMove = $derived(data && shown > 0 ? data.moves[shown - 1] : null);
   /** Where the game ends: its last move. */
   const lengthMs = $derived(data ? (data.moves[data.moves.length - 1]?.t ?? 0) : 0);
@@ -75,25 +75,30 @@
   );
   const atEnd = $derived(positionMs >= lengthMs);
 
-  /** Keeps the grid fitted to its room: the cell size follows the stage (rotation, window resize). */
+  /** Keeps the fit current when the stage changes (rotation, window resize); a view the viewer moved is only kept in bounds. */
   $effect(() => {
-    if (!stage || !data || typeof ResizeObserver === 'undefined') return;
-    const { width: cols, height: rows } = data.config;
-    const el = stage;
-    const fit = () => {
-      cellPx = fitCellSize(
-        el.clientWidth - STAGE_PADDING_PX,
-        el.clientHeight - STAGE_PADDING_PX,
-        cols,
-        rows,
-        GRID_GAP_PX
-      );
-    };
-    fit();
-    const observer = new ResizeObserver(fit);
+    const el = vp.viewportEl;
+    if (!el || !data || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => vp.refit());
     observer.observe(el);
     return () => observer.disconnect();
   });
+
+  /** A tap that follows a drag is the end of the drag; two quick taps zoom, as in the game. */
+  function handleStageClick(e: MouseEvent) {
+    if (vp.justPanned) {
+      vp.justPanned = false;
+      lastTapAt = 0;
+      return;
+    }
+    const now = performance.now();
+    if (lastTapAt && now - lastTapAt < DOUBLE_TAP_MS) {
+      lastTapAt = 0;
+      vp.toggleZoomAt(e.clientX, e.clientY);
+      return;
+    }
+    lastTapAt = now;
+  }
 
   onMount(() => {
     let cancelled = false;
@@ -118,6 +123,7 @@
     })();
     return () => {
       cancelled = true;
+      vp.dispose();
     };
   });
 
@@ -214,26 +220,39 @@
         })}
       </p>
 
-      <!-- The stage takes every pixel the controls leave and the grid is fitted to it. `m-auto` on the
-         grid, not `justify-center` on the stage: a grid larger than the stage (below the minimum cell)
-         then overflows to the right and bottom, where it can be scrolled to, instead of both ways,
-         where the top and left edges would be unreachable. -->
+      <!-- The stage takes every pixel the controls leave. The grid keeps its natural size (the game's cell size) inside a
+         transformed layer, fitted at first and then moved by the viewport's gestures: nothing here is bound to a cell, so
+         the viewer can look anywhere and play nothing. -->
       <div
-        bind:this={stage}
-        class="bg-cn-bg flex min-h-0 flex-1 overflow-auto"
-        style="padding: {STAGE_PADDING_PX / 2}px;"
+        bind:this={vp.viewportEl}
+        role="presentation"
+        class="bg-cn-bg relative min-h-0 flex-1 overflow-hidden"
+        style="touch-action: none;"
         data-testid="replay-stage"
+        onwheel={vp.handleWheel}
+        onpointerdown={vp.handlePointerDown}
+        onpointermove={vp.handlePointerMove}
+        onpointerup={vp.handlePointerUp}
+        onpointercancel={vp.handlePointerUp}
+        onclick={handleStageClick}
       >
         <div
-          role="presentation"
-          class="m-auto grid w-max [&_button]:text-(length:--ms-digit) [&_svg]:size-(--ms-icon)"
-          style="--ms-cell: {cellPx}px; --ms-digit: {glyphs.digitPx}px; --ms-icon: {glyphs.iconPx}px; gap: {GRID_GAP_PX}px; grid-template-columns: repeat({data
-            .config.width}, var(--ms-cell));"
-          data-testid="replay-board"
+          bind:this={vp.layerEl}
+          class="absolute top-0 left-0 w-fit will-change-transform"
+          style="transform: translate3d({vp.panX}px, {vp.panY}px, 0) scale({vp.scale}); transform-origin: 0 0; transition: {vp.viewTransition
+            ? `transform ${animationMs(VIEW_TRANSITION_BASE_MS, loadMinesweeperSettings().animations)}ms ease-out`
+            : 'none'};"
         >
-          {#each views.views as cell, i (i)}
-            <MinesweeperCell {cell} index={i} pending={false} marked={markedCell === i} />
-          {/each}
+          <div
+            role="presentation"
+            class="grid w-max gap-px [--ms-cell:1.75rem] sm:[--ms-cell:2rem]"
+            style="grid-template-columns: repeat({data.config.width}, var(--ms-cell));"
+            data-testid="replay-board"
+          >
+            {#each views.views as cell, i (i)}
+              <MinesweeperCell {cell} index={i} pending={false} marked={markedCell === i} />
+            {/each}
+          </div>
         </div>
       </div>
 
