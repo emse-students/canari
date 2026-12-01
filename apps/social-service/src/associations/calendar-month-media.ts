@@ -23,6 +23,18 @@ export function calendarSheetBinding(spaceId: string): string {
   return `calendar:${spaceId}`;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The space a claim binding names (`calendar:<spaceId>`, {@link calendarSheetBinding}), or null for
+ * a binding this family did not write - such an object is never called a deleted space's.
+ */
+export function spaceOfBinding(binding: string | null): string | null {
+  if (!binding?.startsWith('calendar:')) return null;
+  const id = binding.slice('calendar:'.length);
+  return UUID_RE.test(id) ? id.toLowerCase() : null;
+}
+
 /**
  * The lock every write that changes WHO CITES a month object takes on its id, inside its
  * transaction: a claim (held until the citing row commits) and a release (held across its re-read
@@ -215,7 +227,8 @@ export class CalendarMonthMedia {
         { headers: internalHeaders() }
       )
     );
-    const ids = (res.data?.sheets ?? []).map((s) => s.mediaId);
+    const sheets = res.data?.sheets ?? [];
+    const ids = sheets.map((s) => s.mediaId);
     if (ids.length === 0) return 0;
     const cited = new Set(
       (
@@ -227,12 +240,42 @@ export class CalendarMonthMedia {
         )) as { id: string }[]
       ).map((r) => r.id)
     );
-    const orphans = ids.filter((id) => !cited.has(id));
+    const orphans = sheets.filter((s) => !cited.has(s.mediaId));
     if (orphans.length === 0) return 0;
-    this.logger.warn(
-      `[AGENDA_MONTH] ${orphans.length} claimed calendar object(s) cited by no month (a deleted space, a write that died between its claim and its commit, or a failed release) - released`
+    // A DELETED SPACE'S OBJECTS ARE EXPECTED orphans - its rows cascaded away, and this is the path
+    // that releases them - so they are told at info. One whose space still exists is a write that
+    // died between its claim and its commit, or a release that failed: that accuses, at WARN.
+    const bound = [
+      ...new Set(orphans.map((s) => spaceOfBinding(s.spaceId)).filter((id) => id !== null)),
+    ];
+    const living = new Set(
+      bound.length === 0
+        ? []
+        : (
+            (await this.db.query(`SELECT id::text AS id FROM spaces WHERE id = ANY($1::uuid[])`, [
+              bound,
+            ])) as { id: string }[]
+          ).map((r) => r.id)
     );
-    await this.releaseUncited(orphans, 'reconciliation');
+    const ofDeleted = orphans.filter((s) => {
+      const space = spaceOfBinding(s.spaceId);
+      return space !== null && !living.has(space);
+    });
+    const unexplained = orphans.length - ofDeleted.length;
+    if (ofDeleted.length > 0) {
+      this.logger.log(
+        `[AGENDA_MONTH] ${ofDeleted.length} calendar object(s) of deleted space(s) - released`
+      );
+    }
+    if (unexplained > 0) {
+      this.logger.warn(
+        `[AGENDA_MONTH] ${unexplained} claimed calendar object(s) of a living space cited by no month (a write that died between its claim and its commit, or a failed release) - released`
+      );
+    }
+    await this.releaseUncited(
+      orphans.map((s) => s.mediaId),
+      'reconciliation'
+    );
     return orphans.length;
   }
 }

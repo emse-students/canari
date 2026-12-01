@@ -802,6 +802,9 @@ next month by the pre-fill is the SAME object and stays). The release route move
 fails the write. **An hourly reconcile** (`@Cron('53 * * * *')`) lists every claimed month object
 and releases those no row cites - a release that failed, a commit that crashed after its claim, and
 **a deleted space**, whose rows cascade away: its photos and files are released within the hour.
+The orphans of a deleted space are EXPECTED (this is the path that releases them) and are told at
+info; an orphan whose space still exists accuses a dead write or a failed release, at WARN - the
+space is read out of the claim's binding (`spaceOfBinding`).
 
 **The client never names a photo by id except the one it just uploaded.** A save names its photo by
 SOURCE (`photoSource`: `current` keeps the month's own, `none` drops it, `YYYY-MM` takes the photo
@@ -820,7 +823,15 @@ The events a month's sheet draws come from `GET editor/events?spaceId&from&to`:
 what a student of that space is shown, identical for every editor. `eventReachesSpaceMatchingSql`
 still withholds the events reaching only the space's staff; `spaceReader` keeps those whose reach is
 its students, which the anonymous selection drops. A staff member whose own agenda reaches the space
-reads the same student-facing sheet - a poster for the students, as the Canva it replaces was.
+reads the same student-facing sheet - a poster for the students, as the Canva it replaces was. **So
+does every other reader the download route admits**: a member of an association, or the holder of
+a read grant, whose live agenda shows them an event reserved to their association or grant, finds
+the published sheet without it - the sheet carries what the space's STUDENTS are shown, nothing a
+membership or a grant adds; their live agenda still shows it.
+
+**It fails closed**: `spaceReader` lifts the anonymous restriction, so `listAggregatedCalendarFeed`
+refuses it (500, logged at error) unless a campus AND a formation narrow it - never every space's
+students' events (`associations.space-reader-feed.spec.ts`).
 
 ### The editor acts on what was on screen when it was asked (review of #4342)
 

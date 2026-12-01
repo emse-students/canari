@@ -465,10 +465,12 @@
           chiffrés, la photo de fond choisie tant qu'un mois enregistré l'utilise, et le PDF et le
           PNG publiés (titres et organisateurs des événements, sans nom de personne, dessinés sur
           cette photo) jusqu'à leur retrait ou la publication suivante : la photo reste donc visible
-          dans ces fichiers tant qu'ils ne sont pas remplacés ou retirés. Un fichier qui n'est plus
-          utilisé (remplacé, retiré, ou l'espace supprimé) perd aussitôt sa clé de déchiffrement,
-          est libéré dans l'heure, puis effacé par la purge des fichiers inactifs. Seuls les membres
-          connectés dont l'agenda couvre cet espace peuvent les télécharger.
+          dans ces fichiers tant qu'ils ne sont pas remplacés ou retirés. Quand un fichier n'est
+          plus utilisé (remplacé, retiré, ou l'espace supprimé), Canari cesse aussitôt d'en servir
+          la clé de déchiffrement, le libère dans l'heure, puis l'efface après le délai d'inactivité
+          des fichiers, compté depuis son dernier accès ; les sauvegardes suivent leur propre durée
+          de conservation. Seuls les membres connectés dont l'agenda couvre cet espace peuvent les
+          télécharger.
         </dd>
       </div>
       <div>

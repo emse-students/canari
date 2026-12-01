@@ -1,7 +1,7 @@
 import { of, throwError } from 'rxjs';
 import type { HttpService } from '@nestjs/axios';
 import type { DataSource, EntityManager } from 'typeorm';
-import { CalendarMonthMedia, calendarSheetBinding } from './calendar-month-media';
+import { CalendarMonthMedia, calendarSheetBinding, spaceOfBinding } from './calendar-month-media';
 import { CALENDAR_MONTH_ERROR } from './calendar-month-rules';
 
 /**
@@ -9,10 +9,18 @@ import { CALENDAR_MONTH_ERROR } from './calendar-month-rules';
  * on trust; a release re-reads the citations under the object's lock and never throws; the hourly
  * reconciliation releases exactly the claimed objects no row cites - a deleted space's among them.
  */
-function setup(opts: { cited?: string[]; listed?: string[] } = {}) {
+const LIVING = '11111111-1111-4111-8111-111111111111';
+const DELETED = '22222222-2222-4222-8222-222222222222';
+
+function setup(
+  opts: { cited?: string[]; listed?: Array<{ mediaId: string; space: string }> } = {}
+) {
   const cited = new Set(opts.cited ?? []);
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     if (sql.includes('pg_advisory_xact_lock')) return [];
+    if (sql.includes('FROM spaces')) {
+      return (params[0] as string[]).filter((id) => id === LIVING).map((id) => ({ id }));
+    }
     if (sql.includes('UNION ALL')) return cited.has(params[0] as string) ? [{}] : [];
     if (sql.includes('= ANY($1)')) {
       return (params[0] as string[]).filter((id) => cited.has(id)).map((id) => ({ id }));
@@ -32,15 +40,22 @@ function setup(opts: { cited?: string[]; listed?: string[] } = {}) {
     })
   );
   const get = jest.fn(() =>
-    of({ data: { sheets: (opts.listed ?? []).map((mediaId) => ({ mediaId, spaceId: 's' })) } })
+    of({
+      data: {
+        sheets: (opts.listed ?? []).map((l) => ({
+          mediaId: l.mediaId,
+          spaceId: calendarSheetBinding(l.space),
+        })),
+      },
+    })
   );
   const http = { post, get } as unknown as HttpService;
   const media = new CalendarMonthMedia(http, db);
-  const logged = { error: jest.fn(), warn: jest.fn() };
+  const logged = { error: jest.fn(), warn: jest.fn(), log: jest.fn() };
   Object.assign((media as unknown as { logger: object }).logger, {
     error: logged.error,
     warn: logged.warn,
-    log: () => {},
+    log: logged.log,
     debug: () => {},
   });
   return { media, post, manager, logged };
@@ -80,9 +95,33 @@ describe('CalendarMonthMedia', () => {
   });
 
   it("reconciles: releases the claimed objects no row cites - a deleted space's", async () => {
-    const { media, post } = setup({ listed: ['cited', 'orphan'], cited: ['cited'] });
+    const { media, post } = setup({
+      listed: [
+        { mediaId: 'cited', space: LIVING },
+        { mediaId: 'orphan', space: DELETED },
+      ],
+      cited: ['cited'],
+    });
     expect(await media.reconcileOnce()).toBe(1);
     const released = post.mock.calls.filter((c) => String(c[0]).endsWith('release'));
     expect(released.map((c) => c[1])).toEqual([{ mediaIds: ['orphan'] }]);
+  });
+
+  it("tells a deleted space's orphans at info, and accuses one of a living space at WARN", async () => {
+    const gone = setup({ listed: [{ mediaId: 'orphan', space: DELETED }] });
+    await gone.media.reconcileOnce();
+    expect(gone.logged.log).toHaveBeenCalledWith(expect.stringContaining('deleted space'));
+    expect(gone.logged.warn).not.toHaveBeenCalled();
+
+    const alive = setup({ listed: [{ mediaId: 'orphan', space: LIVING }] });
+    await alive.media.reconcileOnce();
+    expect(alive.logged.warn).toHaveBeenCalledWith(expect.stringContaining('living space'));
+  });
+
+  it('reads a space out of its own binding only', () => {
+    expect(spaceOfBinding(calendarSheetBinding(LIVING))).toBe(LIVING);
+    expect(spaceOfBinding('poster-space')).toBeNull();
+    expect(spaceOfBinding('calendar:not-a-uuid')).toBeNull();
+    expect(spaceOfBinding(null)).toBeNull();
   });
 });

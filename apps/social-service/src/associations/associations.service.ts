@@ -8,6 +8,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   Inject,
@@ -4220,6 +4221,12 @@ export class AssociationsService {
       spaceReader?: boolean;
     }
   ) {
+    // FAIL CLOSED (review of #4342): `spaceReader` lifts the anonymous restriction, so without BOTH
+    // halves of a selection to narrow it, it would hand every space's students' events to its caller.
+    if (opts?.spaceReader && !(opts.selection?.campus && opts.selection?.formation)) {
+      this.logger.error('[AGENDA] a space-reader feed asked without a full selection - refused');
+      throw new InternalServerErrorException('A space-reader feed needs a campus and a formation');
+    }
     const defaultRange = AssociationsService.defaultCalendarFeedRange();
     const from = fromIso?.trim() ? new Date(fromIso.trim()) : defaultRange.from;
     const to = toIso?.trim() ? new Date(toIso.trim()) : defaultRange.to;
