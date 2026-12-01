@@ -73,6 +73,19 @@ it is either left at `wake` (G4, if PF0-PF4 PASS) or put back to `full`. Server 
 
 PASS for G1 = PF0-PF4 PASS. PF5 and PF6 read the code of G2 and G3, and the web lane may take them.
 
+**Read 2026-12-01 (`1.8.5-alpha.3`, build `100800503`, the Mi 9T on dev, [sitting](../device-verification.md#the-phone-readings-of-2026-12-01-night-185-alpha3-the-content-free-wake-on-the-mi-9t-the-mail-cold-start-the-killed-app-rust-half)): PF0, PF1, PF2, PF4, PF5 and PF6 PASS; PF3 NOT TAKEN.** Dev's `push_mode` was set to `wake` for the sitting by SQL on dev's `platform_config` (production untouched) and **left at `wake`** (the lead's G4 call; `GET /api/version` reads `push.mode = wake`; a revert is one UPDATE). The Mi 9T's row: `wakeVersion = 1`, `wakeCapable = t` (PF0). The phone's process had to be dead: the mail watch's foreground service keeps it alive, and with a live socket the server counts the device ONLINE and sends no push at all (`pushed=0 of 12 offline device(s)`); `am crash` ended it (the service restarts a process with no WebView, which is the killed-app state).
+
+| Row | What was read |
+| --- | --- |
+| PF1, a 1:1 text | server `FCM sent batch pushed=1 of 4 offline device(s) mode=wake:1`, then `[PUSH_WAKE] served queued=<id> silent=false welcome=false`; phone `onMessageReceived: type=wake`, `[PUSH_WAKE] fetched ... type=message silent=false -> dispatched as the full push`, `decryptProto: success`, `[PUSH_SHOW] outcome=posted`; the banner's title is the sender (a test account). The first wake of the sitting, `welcome=true silent=true` (the new DM's Welcome), joined the group in the background (`[BG_JOIN] joined group via Welcome`) |
+| PF2, a group text | the same three lines on the group; `showMessageNotification: shape groupConversation=true titled=true declaredGroup=true` |
+| PF3 | **NOT TAKEN**: the Mi 9T's account belongs to no community with a second sender on the bench; it needs a salon and a sender seat |
+| PF4, airplane mode within the push | a phone-side trigger (`logcat -e "onMessageReceived: type=wake" -m 1`, then `cmd connectivity airplane-mode enable`; a trigger started from the workstation over ssh was 4 s too late) cut the radio right after the wake arrived: `[PUSH_WAKE] no response (phase=connecting): ConnectException`, `fetch FAILED ... stage=transport ... drawn as not loaded`, `not-loaded notification posted notifId=9995` (title "Canari"); airplane off and the app opened: notification 9995 gone from the shade and the message in its conversation |
+| PF5, the query of reading 4 on dev | `android` / `message/visible`: woken 6, served 3, unfetched 3 (PF4's one, plus two wakes delivered late while the app was in front, drawn `suppressed-foreground-wake`: "the WebSocket delivers"); `message/silent`: woken 2, served 2 (the two Welcomes) |
+| PF6, the privacy page on dev | at `wake`: "... cette notification n'est qu'un signal de reveil : un identifiant aleatoire qui ne designe ni une personne ni une conversation ..."; at `full` (set for the read, then back to `wake`, `/api/version` read each time): no wake sentence, the Google paragraph reads "Google recoit le jeton de l'appareil et la notification elle-meme : le message chiffre ..." |
+
+G1 holds for PF0-PF2 and PF4 on the current alpha; PF3 (a salon stays full) is the one row left of it, and it reads the server's `[SOCIAL_PUSH] ... mode=full kind=channel` line.
+
 **Owner, 2026-11-17: the whole content-free push chantier goes AFTER `1.7.0`.** Only WP-W6 (the
 ring-end push without `groupId`, #3779) ships in `1.7.0`; its reading stays at `1.7.0`
 (read PASS on both phones on `1.7.0-alpha.10`, [readings](../device-verification.md#the-phone-readings-of-2026-11-17-170-alpha10-both-phones-and-the-rig)).

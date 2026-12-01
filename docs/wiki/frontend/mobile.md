@@ -6264,5 +6264,6 @@ entry points that answer a bare boolean ([entry](../backlog.d/p2-the-other-nativ
 
 Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
 a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
-starting with the same letters is kept). Android-only code compiles on CI's Android job. Reading owed:
-[reading entry](../backlog.d/reading-owed-the-rust-half-of-a-push-in-a-killed-android-app-logs.md).
+starting with the same letters is kept). Android-only code compiles on CI's Android job. Read on the Mi 9T
+(2026-12-01, `1.8.5-alpha.3`; [readings](../device-verification.md#the-phone-readings-of-2026-12-01-night-185-alpha3-the-content-free-wake-on-the-mi-9t-the-mail-cold-start-the-killed-app-rust-half)):
+a killed-app text push logged `[PushText]` and `[mls_core::state]`, and a re-admission Welcome logged `[BG_JOIN]`.
