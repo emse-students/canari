@@ -142,6 +142,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         const val TAG = "CanariFCM"
 
         /**
+         * The groups whose push was titled by the name the push carried, said ONCE per process each
+         * ([groupTitle]): the `[LEGACY]` line measures the drain until slice C, and a line repeated
+         * on every push of one group is one its reader learns to skip.
+         */
+        private val legacyTitledGroups: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        /**
          * Seals one push-cache line under the install's native cache key (Rust `native_cache`).
          * Returns null when [cacheKeyB64] is empty or unusable, and the caller then writes NOTHING.
          * On the companion because the notification action receiver writes the cache too.
@@ -4898,15 +4905,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * The title of a push for an UNNAMED group: its other members' first names, the app's rule, in
      * the one native copy both platforms call (`mobile/unnamed_group_label.rs`). [membersJson] is the
      * decrypt answer's `treeMembers` array; the names are read from `display_names.json` and
-     * `conversation_nicknames.json` under [dataDir]. Answers `{"label": ...}` or
-     * `{"label": null, "reason": ...}` - see [groupTitle].
+     * `conversation_nicknames.json` under [dataDir], and the group's own name first from the sealed
+     * `group_names.json`, opened with [cacheKeyB64] (the install's native cache key; empty: not
+     * read). Answers `{"label": ...}` or `{"label": null, "reason": ...}` - see [groupTitle].
      */
     external fun nativeUnnamedGroupTitle(
         dataDir: String,
         userId: String,
         groupId: String,
         membersJson: String,
-        locale: String
+        locale: String,
+        cacheKeyB64: String
     ): String
 
     // Opens a community-channel push sealed under a Graine session (AES-256-GCM, not MLS) against
@@ -9189,6 +9198,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val answer = try {
             JSONObject(nativeUnnamedGroupTitle(
                 MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, members, ctx.locale,
+                NativeCacheKey.retrieve(this),
             ))
         } catch (e: Exception) {
             Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the title answer is unreadable: ${e.javaClass.simpleName} - the generic title")
@@ -9201,7 +9211,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             return label
         }
         if (serverName.isNotEmpty()) {
-            Log.i(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} [LEGACY] titled by the name the push carried - the device holds none (${answer.optString("nameReason")})") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+            if (legacyTitledGroups.add(groupId)) Log.i(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} [LEGACY] titled by the name the push carried - the device holds none (${answer.optString("nameReason")})") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
             return serverName
         }
         if (label != null) {

@@ -8,7 +8,13 @@ import {
   sendNameStatement,
   warnSkippedKeyPackages,
 } from '$lib/utils/chat/groupActions';
-import { ownNameStatementOutcome, withNameSync, type OwnNameStatement } from './groupName';
+import {
+  claimNameStatementSend,
+  ownNameStatementOutcome,
+  releaseNameStatementSend,
+  withNameSync,
+  type OwnNameStatement,
+} from './groupName';
 import { globalMessaging } from '$lib/stores/globalChatSingleton.svelte';
 import type { SvelteMap } from 'svelte/reactivity';
 import { sendVisibleNotice, type NoticeWriter } from './visibleNotices';
@@ -261,23 +267,31 @@ async function stateCreatedGroupName(params: {
   log: (msg: string) => void;
 }): Promise<void> {
   const { mlsService, userId, deviceKeyB64, conversations, conversationKey, minted, log } = params;
-  const outcome = await sendNameStatement({
-    mlsService,
-    groupId: conversationKey,
-    userId,
-    deviceKeyB64,
-    minted,
-  });
-  // RE-READ AFTER THE AWAIT: a frame read meanwhile may have changed the row.
-  const current = conversations.get(conversationKey);
-  const next = current ? ownNameStatementOutcome(current, minted, outcome) : null;
-  if (next) {
-    conversations.set(conversationKey, next);
-    await params.save().catch((e: unknown) => {
-      console.error(
-        `[GROUP_NAME] ${conversationKey.slice(0, 8)}… name statement settled but not saved: ${String(e).slice(0, 120)}`
-      );
+  // The send was claimed by the caller before the row's first save (`claimNameStatementSend`), so a
+  // sweep in the gap leaves it; released here once its outcome is on the row, whatever happens.
+  let outcome: Awaited<ReturnType<typeof sendNameStatement>>;
+  let next: Conversation | null;
+  try {
+    outcome = await sendNameStatement({
+      mlsService,
+      groupId: conversationKey,
+      userId,
+      deviceKeyB64,
+      minted,
     });
+    // RE-READ AFTER THE AWAIT: a frame read meanwhile may have changed the row.
+    const current = conversations.get(conversationKey);
+    next = current ? ownNameStatementOutcome(current, minted, outcome) : null;
+    if (next) {
+      conversations.set(conversationKey, next);
+      await params.save().catch((e: unknown) => {
+        console.error(
+          `[GROUP_NAME] ${conversationKey.slice(0, 8)}… name statement settled but not saved: ${String(e).slice(0, 120)}`
+        );
+      });
+    }
+  } finally {
+    releaseNameStatementSend(conversationKey);
   }
   log(
     `[GROUP_NAME] creation's name statement for ${conversationKey.slice(0, 8)}…: ${Object.keys(outcome)[0]} - the row ${next?.nameAt !== undefined ? 'dated' : 'undated, settled by the next connection'}`
@@ -580,12 +594,21 @@ async function createOwnedGroup(
       // server's write-once fact and a local clock would pre-empt it.
       lastMessageAt: Date.now(),
     });
+    // ITS SEND IS CLAIMED BEFORE THE RECORD IS VISIBLE: a connection sweep reading the row in the gap
+    // before `stateCreatedGroupName` sends would otherwise send the same `messageId` too. Released
+    // by that send, or here if the save fails before it starts.
+    if (createdStatement) claimNameStatementSend(groupId);
     conversations.set(
       conversationKey,
       createdStatement ? withNameSync(createdRow, { statement: createdStatement }) : createdRow
     );
     selectConversation(conversationKey);
-    await saveConversation(conversationKey);
+    try {
+      await saveConversation(conversationKey);
+    } catch (e) {
+      if (createdStatement) releaseNameStatementSend(groupId);
+      throw e;
+    }
     dischargeCreatedGroupAudit(mlsService, userId, groupId);
     // THE NAME IS DATED AT CREATION, by a silent statement in the group's first epoch (sealed-names.md,
     // step 2). An invitee admitted after it lands is handed the name dated by the join push; one whose

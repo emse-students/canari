@@ -187,16 +187,18 @@ pub fn unnamed_group_title(
 /// - every `{"label": null}` answer also carries `nameReason`, why the copy named nothing
 ///   ([`GroupNameAbsent::token`]), for the caller's line.
 ///
-/// `locale` is the tag in `push_context.json`.
+/// `locale` is the tag in `push_context.json`; `cache_key` is the install's native cache key the
+/// platform handed over, which opens the sealed copy (none: the copy is not read, `group-names-no-key`).
 pub fn unnamed_group_title_from_json(
     data_dir: &Path,
     viewer: &str,
     group_id: &str,
     members_json: &str,
     locale: &str,
+    cache_key: Option<&crate::native_cache::CacheKey>,
 ) -> serde_json::Value {
     let me = canonical_user_id(viewer.trim());
-    let absent = match lookup_group_name(data_dir, &me, group_id) {
+    let absent = match lookup_group_name(data_dir, &me, cache_key, group_id) {
         Ok(name) => return serde_json::json!({ "label": name, "source": "sealed" }),
         Err(absent) => absent,
     };
@@ -280,6 +282,7 @@ mod tests {
     }
 
     const ME: u32 = 1;
+    const KEY: crate::native_cache::CacheKey = [7u8; 32];
 
     fn write_names(dir: &Path, names: &[(u32, &str, Option<&str>)]) {
         let all: HashMap<String, String> = names
@@ -382,28 +385,32 @@ mod tests {
         let members = serde_json::json!([id(ME), id(2), id(3)]).to_string();
         let copy: std::collections::BTreeMap<String, String> =
             [("grp".to_string(), "Les ROOTz".to_string())].into();
-        crate::commands::group_names::replace_group_names(&dir, &id(ME), &copy).unwrap();
+        crate::commands::group_names::replace_group_names(&dir, &id(ME), &KEY, &copy).unwrap();
 
-        let named = unnamed_group_title_from_json(&dir, &id(ME), "grp", &members, "fr");
+        let named = unnamed_group_title_from_json(&dir, &id(ME), "grp", &members, "fr", Some(&KEY));
         assert_eq!(
             named,
             serde_json::json!({ "label": "Les ROOTz", "source": "sealed" })
         );
         // No tree (an unreadable message): the name is still read.
         assert_eq!(
-            unnamed_group_title_from_json(&dir, &id(ME), "grp", "", "fr")["label"],
+            unnamed_group_title_from_json(&dir, &id(ME), "grp", "", "fr", Some(&KEY))["label"],
             "Les ROOTz"
         );
         // A group the copy does not name is drawn by its members, and says so.
-        let unnamed = unnamed_group_title_from_json(&dir, &id(ME), "other", &members, "fr");
+        let unnamed =
+            unnamed_group_title_from_json(&dir, &id(ME), "other", &members, "fr", Some(&KEY));
         assert_eq!(unnamed["label"], "Alice et Bob");
         assert_eq!(unnamed["source"], "members");
         // No name and no tree: the generic title, with both reasons.
-        let neither = unnamed_group_title_from_json(&dir, &id(ME), "other", "", "fr");
+        let neither = unnamed_group_title_from_json(&dir, &id(ME), "other", "", "fr", Some(&KEY));
         assert_eq!(neither["reason"], "no-tree");
         assert_eq!(neither["nameReason"], GroupNameAbsent::NotHeld.token());
+        // No key handed over: the sealed copy is not read, and the answer says so.
+        let locked = unnamed_group_title_from_json(&dir, &id(ME), "grp", "", "fr", None);
+        assert_eq!(locked["nameReason"], GroupNameAbsent::NoKey.token());
         // Another account's copy is never read for this one.
-        let other = unnamed_group_title_from_json(&dir, &id(9), "grp", "", "fr");
+        let other = unnamed_group_title_from_json(&dir, &id(9), "grp", "", "fr", Some(&KEY));
         assert_eq!(other["nameReason"], GroupNameAbsent::OtherAccount.token());
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -416,11 +423,13 @@ mod tests {
         write_names(&dir, &[(2, "Alice", None), (3, "Bob", None)]);
         let members = serde_json::json!([id(ME), id(2), id(3)]).to_string();
         assert_eq!(
-            unnamed_group_title_from_json(&dir, &id(ME), "g", &members, "en-GB")["label"],
+            unnamed_group_title_from_json(&dir, &id(ME), "g", &members, "en-GB", Some(&KEY))
+                ["label"],
             "Alice and Bob"
         );
         assert_eq!(
-            unnamed_group_title_from_json(&dir, &id(ME), "g", "not json", "fr")["reason"],
+            unnamed_group_title_from_json(&dir, &id(ME), "g", "not json", "fr", Some(&KEY))
+                ["reason"],
             "members-unreadable"
         );
         std::fs::remove_dir_all(&dir).ok();

@@ -4891,7 +4891,8 @@ static NSString *_Nullable CanariGroupTitle(NSString *groupId,
   char *raw = canari_native_unnamed_group_title(dir.UTF8String, ctx.userId.UTF8String,
                                                 groupId.UTF8String,
                                                 members.UTF8String,
-                                                (ctx.locale ?: @"").UTF8String);
+                                                (ctx.locale ?: @"").UTF8String,
+                                                CanariRetrieveNativeCacheKey().UTF8String);
   if (raw == NULL) {
     NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR the title call returned nothing - the generic title",
           groupId);
@@ -4911,8 +4912,20 @@ static NSString *_Nullable CanariGroupTitle(NSString *groupId,
     return label;
   }
   if (serverName.length > 0) {
-    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ [LEGACY] titled by the name the push carried - the device holds none (%@)",
-          groupId, nameReason); // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+    // Said ONCE per process per group: the line measures the drain until slice C.
+    static NSMutableSet<NSString *> *legacyTitled = nil;
+    static dispatch_once_t legacyOnce;
+    dispatch_once(&legacyOnce, ^{
+      legacyTitled = [NSMutableSet set];
+    });
+    BOOL firstTime = NO;
+    @synchronized(legacyTitled) {
+      firstTime = ![legacyTitled containsObject:groupId];
+      [legacyTitled addObject:groupId];
+    }
+    if (firstTime)
+      NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ [LEGACY] titled by the name the push carried - the device holds none (%@)",
+            groupId, nameReason); // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
     return serverName;
   }
   if (hasLabel) {

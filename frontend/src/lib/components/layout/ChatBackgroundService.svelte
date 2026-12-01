@@ -645,14 +645,19 @@
   // A GROUP PUSH IS TITLED BY THE NAME THIS DEVICE SHOWS (sealed names, slice B): the server is
   // never told a group's name, so a killed app's push path reads the device's copy
   // (`groupNameMirror.ts`). The set is derived from the rows the list draws, and restated whenever
-  // it changes; an unchanged set writes nothing.
-  const groupNames = $derived(
-    globalSession.isLoggedIn ? heldGroupNames(globalConvs.conversations) : null
+  // it changes; an unchanged set writes nothing. The derived value is a TEXT, so a message that
+  // changes no name re-runs the derivation but never the effect; it carries the account the rows
+  // belong to, which tags the write (never the account signed in when the write runs).
+  const groupNamesKey = $derived(
+    globalSession.isLoggedIn && globalSession.userId
+      ? JSON.stringify([globalSession.userId, heldGroupNames(globalConvs.conversations)])
+      : ''
   );
   $effect(() => {
-    const names = groupNames;
-    if (!names) return;
-    untrack(() => void mirrorGroupNames(names));
+    const key = groupNamesKey;
+    if (!key) return;
+    const [account, names] = JSON.parse(key) as [string, Record<string, string>];
+    untrack(() => void mirrorGroupNames(account, names));
   });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */

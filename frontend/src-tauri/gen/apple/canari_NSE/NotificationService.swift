@@ -103,6 +103,10 @@ class NotificationService: UNNotificationServiceExtension {
   /// process from the app, so it does not need to share the app's lock, but its own
   /// concurrent invocations must serialize writes to avoid torn NDJSON.
   private static let fcmCacheLock = NSLock()
+  /// The groups whose push was titled by the name the push carried, said once per process each
+  /// (`groupTitle`), under `legacyTitledLock`.
+  private static var legacyTitledGroups = Set<String>()
+  private static let legacyTitledLock = NSLock()
 
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
@@ -1411,7 +1415,9 @@ class NotificationService: UNNotificationServiceExtension {
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR no App Group container - the generic title")
       return nil
     }
-    guard let raw = canari_native_unnamed_group_title(dir.path, ctx.userId, groupId, members, ctx.locale)
+    guard
+      let raw = canari_native_unnamed_group_title(
+        dir.path, ctx.userId, groupId, members, ctx.locale, Self.retrieveNativeCacheKey())
     else {
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the title call returned nothing - the generic title")
       return nil
@@ -1426,7 +1432,13 @@ class NotificationService: UNNotificationServiceExtension {
       return label
     }
     if !serverName.isEmpty {
-      NseLog.log.notice("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) [LEGACY] titled by the name the push carried - the device holds none (\(nameReason, privacy: .public))") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+      // Said ONCE per process per group: the line measures the drain until slice C.
+      Self.legacyTitledLock.lock()
+      let firstTime = Self.legacyTitledGroups.insert(groupId).inserted
+      Self.legacyTitledLock.unlock()
+      if firstTime {
+        NseLog.log.notice("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) [LEGACY] titled by the name the push carried - the device holds none (\(nameReason, privacy: .public))") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+      }
       return serverName
     }
     if let label = label {

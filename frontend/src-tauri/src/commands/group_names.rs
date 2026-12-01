@@ -7,7 +7,16 @@
 //! `canari_push.mm` cannot ask the WebView - so the WebView restates the names of its group rows here
 //! (`groupNameMirror.ts`) and the one Rust title rule (`mobile/unnamed_group_label.rs`) reads them.
 //!
-//! The file is `{"userId": <owner>, "groups": {<group id>: <name>}}`. It names its OWNER because it
+//! **THE NAMES ARE SEALED AT REST** (`native_cache`, `Purpose::GroupNames`), as the push cache is:
+//! a group's name is the members' word (principle 1), and this file sits beside the push cache in a
+//! directory a background process reads. The file is
+//! `{"userId": <owner>, "groups": <base64 of the sealed {"userId", "groups": {<group id>: <name>}}>}`:
+//! the owner is in the clear so the sign-out and the account deletion can prove whose copy it is
+//! with no key, and again INSIDE the seal, which a reader compares, so a sealed set cannot be
+//! spliced under another owner. The key is the install's native cache key; with none, nothing is
+//! written and nothing sealed is read, never anything in the clear.
+//!
+//! It names its OWNER because it
 //! is one file per install: a reader uses it only when the owner is the account in
 //! `push_context.json`, a write for another owner REPLACES it, and the sign-out
 //! ([`forget_group_names`]) and the account deletion remove it only when it is that account's.
@@ -17,6 +26,11 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+
+use crate::native_cache::{open_file, seal_file, CacheKey, Opened, Purpose};
 
 /// The file every native reader opens, in the app's data directory (and, on iOS, in the App Group
 /// container the notification extension reads).
@@ -40,10 +54,16 @@ fn is_key(key: &str) -> bool {
 /// Replaces `{dir}/group_names.json` with `names` for `owner`, and returns how many it holds.
 ///
 /// A malformed entry (no key, an empty name) is skipped and counted; a name is trimmed and cut at
-/// [`NAME_MAX_CHARS`]. Over [`GROUP_NAMES_MAX`] the last keys go first - deterministic.
+/// [`NAME_MAX_CHARS`]. Over [`GROUP_NAMES_MAX`] the last keys go first - deterministic. The set is
+/// sealed under `key` (the module doc).
+#[cfg_attr(
+    not(any(test, target_os = "android", target_os = "ios")),
+    allow(dead_code)
+)]
 pub(crate) fn replace_group_names(
     dir: &Path,
     owner: &str,
+    key: &CacheKey,
     names: &BTreeMap<String, String>,
 ) -> Result<usize, String> {
     let owner = owner.trim().to_lowercase();
@@ -71,7 +91,9 @@ pub(crate) fn replace_group_names(
         log::warn!("[GROUP_NAME_MIRROR] over {GROUP_NAMES_MAX} groups - {excess} dropped");
     }
     let count = kept.len();
-    let root = serde_json::json!({ "userId": owner, "groups": kept });
+    let inner = serde_json::json!({ "userId": owner, "groups": kept });
+    let sealed = seal_file(key, Purpose::GroupNames, inner.to_string().as_bytes());
+    let root = serde_json::json!({ "userId": owner, "groups": STANDARD.encode(sealed) });
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(format!("{GROUP_NAMES_FILE}.tmp"));
     std::fs::write(&tmp, root.to_string())
@@ -110,8 +132,11 @@ pub(crate) enum GroupNameAbsent {
     NoFile,
     /// The file is another account's.
     OtherAccount,
-    /// The file could not be read or parsed - a fault.
+    /// The file could not be read or parsed, or its seal did not open - a fault.
     Unreadable,
+    /// The platform handed no cache key (its store locked, or the key never created): nothing
+    /// sealed is read.
+    NoKey,
     /// The file is this account's and names no such group: an unnamed group, or one the WebView has
     /// not restated since it joined.
     NotHeld,
@@ -128,12 +153,14 @@ impl GroupNameAbsent {
             GroupNameAbsent::NoFile => "no-group-name-file",
             GroupNameAbsent::OtherAccount => "group-names-other-account",
             GroupNameAbsent::Unreadable => "group-names-unreadable",
+            GroupNameAbsent::NoKey => "group-names-no-key",
             GroupNameAbsent::NotHeld => "group-name-not-held",
         }
     }
 }
 
-/// The name `{dir}/group_names.json` holds for `group_id` when the file is `viewer`'s.
+/// The name `{dir}/group_names.json` holds for `group_id` when the file is `viewer`'s, opened with
+/// the install's cache `key`. Only a sealed set is read: this build never writes one in the clear.
 #[cfg_attr(
     not(any(test, target_os = "android", target_os = "ios")),
     allow(dead_code)
@@ -141,6 +168,7 @@ impl GroupNameAbsent {
 pub(crate) fn lookup_group_name(
     dir: &Path,
     viewer: &str,
+    key: Option<&CacheKey>,
     group_id: &str,
 ) -> Result<String, GroupNameAbsent> {
     let bytes = match std::fs::read(dir.join(GROUP_NAMES_FILE)) {
@@ -150,10 +178,28 @@ pub(crate) fn lookup_group_name(
     };
     let root: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| GroupNameAbsent::Unreadable)?;
-    if root.get("userId").and_then(|o| o.as_str()) != Some(viewer.trim().to_lowercase().as_str()) {
+    let viewer = viewer.trim().to_lowercase();
+    if root.get("userId").and_then(|o| o.as_str()) != Some(viewer.as_str()) {
         return Err(GroupNameAbsent::OtherAccount);
     }
-    root.get("groups")
+    let key = key.ok_or(GroupNameAbsent::NoKey)?;
+    let sealed = root
+        .get("groups")
+        .and_then(|g| g.as_str())
+        .and_then(|b| STANDARD.decode(b).ok())
+        .ok_or(GroupNameAbsent::Unreadable)?;
+    let inner: serde_json::Value = match open_file(key, Purpose::GroupNames, &sealed) {
+        Ok(Opened::Sealed(plain)) => {
+            serde_json::from_slice(&plain).map_err(|_| GroupNameAbsent::Unreadable)?
+        }
+        Ok(Opened::Plaintext(_)) | Err(_) => return Err(GroupNameAbsent::Unreadable),
+    };
+    // The owner inside the seal is the one compared: the clear one only routes a removal.
+    if inner.get("userId").and_then(|o| o.as_str()) != Some(viewer.as_str()) {
+        return Err(GroupNameAbsent::Unreadable);
+    }
+    inner
+        .get("groups")
         .and_then(|g| g.get(group_id.trim()))
         .and_then(|n| n.as_str())
         .map(str::trim)
@@ -192,11 +238,24 @@ pub(crate) fn store_group_names(
         "[GROUP_NAME_MIRROR] store_group_names: {} group(s)",
         names.len()
     );
-    let mut held = 0;
-    for dir in mirror_dirs(&app)? {
-        held = replace_group_names(&dir, &user_id, &names)?;
+    #[cfg(mobile)]
+    {
+        // Sealed under the install's cache key; with none readable nothing is written, and the
+        // WebView keeps the set owed.
+        let key = crate::native_cache::app_cache_key(&app)?;
+        let mut held = 0;
+        for dir in mirror_dirs(&app)? {
+            held = replace_group_names(&dir, &user_id, &key, &names)?;
+        }
+        Ok(held)
     }
-    Ok(held)
+    #[cfg(not(mobile))]
+    {
+        // No native push reader exists off a phone; the WebView never asks there.
+        let _ = (app, user_id);
+        log::warn!("[GROUP_NAME_MIRROR] store_group_names called off a phone - nothing written");
+        Ok(0)
+    }
 }
 
 /// Removes `user_id`'s copy at sign-out: a group's name is the members' word, and outlives the
@@ -241,22 +300,34 @@ mod tests {
     }
 
     const OWNER: &str = "ab";
+    const KEY: CacheKey = [7u8; 32];
 
     #[test]
     fn a_write_restates_the_whole_set_and_the_lookup_reads_it() {
         let dir = temp_dir("restate");
         assert_eq!(
-            replace_group_names(&dir, OWNER, &names(&[("g1", " Les ROOTz "), ("g2", "B")])),
+            replace_group_names(
+                &dir,
+                OWNER,
+                &KEY,
+                &names(&[("g1", " Les ROOTz "), ("g2", "B")])
+            ),
             Ok(2)
         );
-        assert_eq!(lookup_group_name(&dir, OWNER, "g1"), Ok("Les ROOTz".into()));
-        replace_group_names(&dir, OWNER, &names(&[("g2", "B2")])).unwrap();
         assert_eq!(
-            lookup_group_name(&dir, OWNER, "g1"),
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
+            Ok("Les ROOTz".into())
+        );
+        replace_group_names(&dir, OWNER, &KEY, &names(&[("g2", "B2")])).unwrap();
+        assert_eq!(
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
             Err(GroupNameAbsent::NotHeld),
             "a group the WebView no longer names leaves the copy"
         );
-        assert_eq!(lookup_group_name(&dir, OWNER, "g2"), Ok("B2".into()));
+        assert_eq!(
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g2"),
+            Ok("B2".into())
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -267,11 +338,12 @@ mod tests {
         let held = replace_group_names(
             &dir,
             OWNER,
+            &KEY,
             &names(&[("", "A"), ("g1", "   "), ("g2", &long), ("g\n3", "C")]),
         );
         assert_eq!(held, Ok(1));
         assert_eq!(
-            lookup_group_name(&dir, OWNER, "g2")
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g2")
                 .unwrap()
                 .chars()
                 .count(),
@@ -284,21 +356,31 @@ mod tests {
     fn only_the_owners_copy_answers_and_only_the_owner_removes_it() {
         let dir = temp_dir("owner");
         assert_eq!(
-            lookup_group_name(&dir, OWNER, "g1"),
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
             Err(GroupNameAbsent::NoFile)
         );
-        replace_group_names(&dir, "other", &names(&[("g1", "A")])).unwrap();
+        replace_group_names(&dir, "other", &KEY, &names(&[("g1", "A")])).unwrap();
         assert_eq!(
-            lookup_group_name(&dir, OWNER, "g1"),
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
             Err(GroupNameAbsent::OtherAccount)
         );
         assert_eq!(remove_group_names_of(&dir, OWNER), Ok(false));
         assert!(dir.join(GROUP_NAMES_FILE).exists());
         assert_eq!(remove_group_names_of(&dir, "OTHER"), Ok(true));
         assert!(!dir.join(GROUP_NAMES_FILE).exists());
+        replace_group_names(&dir, OWNER, &KEY, &names(&[("g1", "A")])).unwrap();
+        assert_eq!(
+            lookup_group_name(&dir, OWNER, None, "g1"),
+            Err(GroupNameAbsent::NoKey)
+        );
+        assert_eq!(
+            lookup_group_name(&dir, OWNER, Some(&[8u8; 32]), "g1"),
+            Err(GroupNameAbsent::Unreadable),
+            "another install's key opens nothing"
+        );
         std::fs::write(dir.join(GROUP_NAMES_FILE), "not json").unwrap();
         assert_eq!(
-            lookup_group_name(&dir, OWNER, "g1"),
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
             Err(GroupNameAbsent::Unreadable)
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -307,8 +389,26 @@ mod tests {
     #[test]
     fn no_owner_writes_nothing() {
         let dir = temp_dir("no-owner");
-        assert!(replace_group_names(&dir, " ", &names(&[("g1", "A")])).is_err());
+        assert!(replace_group_names(&dir, " ", &KEY, &names(&[("g1", "A")])).is_err());
         assert!(!dir.join(GROUP_NAMES_FILE).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// No name is on disk in the clear, and a sealed set moved under another owner's clear tag is
+    /// refused by the owner inside the seal.
+    #[test]
+    fn the_names_are_sealed_and_bound_to_their_owner() {
+        let dir = temp_dir("sealed");
+        replace_group_names(&dir, OWNER, &KEY, &names(&[("g1", "Les ROOTz")])).unwrap();
+        let raw = std::fs::read_to_string(dir.join(GROUP_NAMES_FILE)).unwrap();
+        assert!(!raw.contains("ROOTz"), "{raw}");
+        let mut root: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        root["userId"] = "cd".into();
+        std::fs::write(dir.join(GROUP_NAMES_FILE), root.to_string()).unwrap();
+        assert_eq!(
+            lookup_group_name(&dir, "cd", Some(&KEY), "g1"),
+            Err(GroupNameAbsent::Unreadable)
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }

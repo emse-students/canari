@@ -114,7 +114,7 @@ describe('an unreadable direct message does not repeat its sender (owner, 2026-1
     // Both iOS paths title EVERY group push through the ONE Rust rule, declared in both headers
     // (`mobile/unnamed_group_label.rs`; sealed names slice B: an empty push name no longer means
     // unnamed).
-    expect(nse).toContain('canari_native_unnamed_group_title(dir.path, ctx.userId, groupId');
+    expect(nse).toMatch(/canari_native_unnamed_group_title\(\s*dir\.path, ctx\.userId, groupId/);
     expect(nse).not.toContain('groupName.isEmpty && isGroup == true');
     expect(app).toContain(
       'canari_native_unnamed_group_title(dir.UTF8String, ctx.userId.UTF8String'
@@ -290,6 +290,27 @@ describe('sealed names slice B: every group push asks the device for its name fi
     expect(nse).toMatch(/isGroup == true\s*\? \(Self\.groupTitle\(/);
     expect(app).toMatch(
       /if \(isGroup != nil && isGroup\.boolValue\) \{\s*titleName = CanariGroupTitle\(groupId, decrypted, groupName\)/
+    );
+  });
+
+  it('every reader hands the install cache key, which opens the sealed copy', () => {
+    expect(kotlin).toMatch(/ctx\.locale,\s*NativeCacheKey\.retrieve\(this\),\s*\)\)/);
+    expect(nse).toContain('ctx.locale, Self.retrieveNativeCacheKey())');
+    expect(app).toMatch(
+      /\(ctx\.locale \?: @""\)\.UTF8String,\s*CanariRetrieveNativeCacheKey\(\)\.UTF8String\);/
+    );
+    for (const header of ['canari_NSE/canari_mls_ffi.h', 'Sources/canari/canari_rust_bridge.h']) {
+      expect(readFileSync(join(APPLE, header), 'utf8'), header).toContain(
+        'const char *locale, const char *cache_key_b64);'
+      );
+    }
+  });
+
+  it('the [LEGACY] line is said once per process per group, in all three', () => {
+    expect(kotlin).toContain('if (legacyTitledGroups.add(groupId)) Log.i(TAG,');
+    expect(nse).toContain('Self.legacyTitledGroups.insert(groupId).inserted');
+    expect(app).toMatch(
+      /if \(firstTime\)\s*NSLog\(@"\[CanariPush\] \[GROUP_LABEL\] group=%@ \[LEGACY\]/
     );
   });
 

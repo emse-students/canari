@@ -536,20 +536,36 @@ A and B merge together (review of #4369): without B, a killed app's notification
 build created would carry no name on any build.
 
 - **The WebView mirrors the name each group row shows** (`groupNameMirror.ts`, an `$effect` in
-  `ChatBackgroundService.svelte`): `heldGroupNames` keeps every `group` row with a name of its own
-  (an empty name and a raw-id placeholder are left out), and `mirrorGroupNames` restates the WHOLE
-  set to `store_group_names` whenever it changes - one write in flight, a failed one kept owed,
-  hiding the app flushes, never written under the next account. The sign-out removes it
+  `ChatBackgroundService.svelte`): `heldGroupNames` keeps every group row (a row with no
+  `conversationType` is one, as every other reader takes it) with a name of its own (an empty name
+  and a raw-id placeholder are left out), and `mirrorGroupNames` restates the WHOLE set to
+  `store_group_names` whenever it changes - one write in flight, a failed one kept owed, hiding the
+  app flushes. The effect reads a TEXT key (the account and its names), so a message that changes no
+  name never re-runs it. **Each write is tagged with the account the rows belong to**, read with them
+  in the same derivation, never the account signed in when the write runs: a set read during an
+  account switch is never written under the next account, and that account's sign-out removes it
+  (review of #4369). The sign-out removes it
   (`forget_group_names`, from `stores/user.ts` and `sessionAuth.ts`), as does an account deletion
   (`remove_account_push_and_name_files`) and the iOS wipe (`wipe_group_names`).
-- **The copy** (`commands/group_names.rs`): `group_names.json`, `{"userId", "groups": {id: name}}`,
-  written through a temporary file renamed over the old one, in the data directory and on iOS in the
+- **The copy** (`commands/group_names.rs`) is **SEALED AT REST, exactly as the push cache**
+  (`native_cache`, its own purpose `GroupNames`, under the install's native cache key): principle 1,
+  and the file sits beside the push cache in a directory a background process reads. The file is
+  `{"userId", "groups": <base64 of the sealed {"userId", "groups": {id: name}}>}`: the owner in the
+  clear lets the sign-out and the account deletion prove whose copy it is with no key, and the owner
+  inside the seal is the one a reader compares, so a sealed set moved under another owner opens to
+  nothing. The app writes it with `app_cache_key`; the three native readers hand the key they already
+  read for the push cache (`NativeCacheKey.retrieve`, `retrieveNativeCacheKey`,
+  `CanariRetrieveNativeCacheKey`) to the rule, a new last argument of `nativeUnnamedGroupTitle` and
+  `canari_native_unnamed_group_title`. With no key (the iOS Keychain before the first unlock, where
+  the push cache is unreadable too) nothing is written and nothing sealed is read
+  (`group-names-no-key`), never anything in the clear. Written through a temporary file renamed over
+  the old one, in the data directory and on iOS in the
   App Group (`mirror_dirs`); capped at 5000 groups and 200 characters a name; a mirror stem of the
   backup exclusion (`backup_exclusion.rs`, `ShareCapture.swift`). A copy naming another account is
   never read (`group-names-other-account`).
 - **ONE Rust rule titles every group push** (`unnamed_group_title_from_json`,
   `mobile/unnamed_group_label.rs`, behind `nativeUnnamedGroupTitle` and
-  `canari_native_unnamed_group_title`, names kept so no FFI signature changes): the device's copy
+  `canari_native_unnamed_group_title`, names kept, the cache key added): the device's copy
   (`"source": "sealed"`, read even when the message could not be opened), else the members' first
   names (`"source": "members"`; an empty members array means no tree, `no-tree`, an ordinary state),
   with `nameReason` on every answer with no label.
@@ -557,14 +573,26 @@ build created would carry no name on any build.
   push's `groupName` is empty - the discriminator the #4188 review named: once the server knows no
   name, "empty" no longer means "unnamed". Each (`groupTitle` in `CanariFirebaseMessagingService.kt`
   and `canari_NSE/NotificationService.swift`, `CanariGroupTitle` in `canari_push.mm`) takes the
-  device's name first, then a name the push still carries (logged `[LEGACY]`, until slice C), then
-  the members' label, then the generic word.
+  device's name first, then a name the push still carries (logged `[LEGACY]` ONCE per process per
+  group, until slice C - a line per push is one its reader learns to skip), then the members' label,
+  then the generic word.
+- **The creation's statement has ONE send** (`claimNameStatementSend`, `groupName.ts`): claimed
+  before the row holding the record is saved, released once its outcome is on the row; a connection
+  sweep reading the record in that gap leaves it, rather than sending the same `messageId` again.
+- **A legacy `serverCopy` is dropped from EVERY row that held it** (`takeLegacyServerCopyRows`,
+  saved once at the end of the discovery sweep in `actions.ts`), a group this account left included,
+  which the per-group pass never visits: the `[LEGACY]` line goes quiet after one start.
 
 Tests: `group_names.rs` and `unnamed_group_label.rs` (`the_device_copy_of_the_name_comes_first`),
 `groupNameMirror.test.ts`, `messageNotificationShape.test.ts` (every group push asks; the order of the
-three sources in all three natives), `nativeCacheSeal.test.ts` (the stem). **Unverified:** Swift and
-Objective-C compile only on the release runner (the edits mirror the existing calls, no new FFI);
-Kotlin compiles in CI. **Readings owed on the Mi 9T AND the iPhone** (the first alpha carrying A and
+three sources in all three natives, the cache key handed by all three, the `[LEGACY]` line once per
+group), `nativeCacheSeal.test.ts` (the stem), `group_names.rs`
+(`the_names_are_sealed_and_bound_to_their_owner`, no key and another key read nothing),
+`serverGroupConversation.nameSync.test.ts` (a sweep in the gap leaves the creation's send).
+**Unverified:** Swift and Objective-C compile only on the release runner (the edits mirror the
+existing calls and the existing `retrieveNativeCacheKey` / `CanariRetrieveNativeCacheKey` pattern;
+the FFI gains one argument, changed in both headers); Kotlin and the Android JNI compile in CI only
+(no NDK on the workstation). **Readings owed on the Mi 9T AND the iPhone** (the first alpha carrying A and
 B): a killed app's notification for a NEW named group shows its name; after a rename made on a
 `1.8.6` device, a killed app's notification shows the NEW name.
 

@@ -21,7 +21,7 @@ import {
   nameSyncField,
   ownRenameFromRelay,
   parseNameSync,
-  takeLegacyServerCopyRow,
+  takeLegacyServerCopyRows,
   unconfirmedFrom,
   pendingRenameOutcome,
   pendingRenameVerdict,
@@ -418,8 +418,9 @@ describe('the stored name sync', () => {
     expect(parseNameSync({ serverCopy: { name: 'A', from: 'Old' } })).toBeUndefined();
     // The row is noted for the sweep to save once, so the half leaves the store for good.
     parseNameSync({ serverCopy: { name: 'A', from: 'Old' } }, 'g-legacy');
-    expect(takeLegacyServerCopyRow('g-legacy')).toBe(true);
-    expect(takeLegacyServerCopyRow('g-legacy')).toBe(false);
+    parseNameSync({ serverCopy: { name: 'B', from: 'Old' } }, 'g-left');
+    expect(takeLegacyServerCopyRows().sort()).toEqual(['g-left', 'g-legacy']);
+    expect(takeLegacyServerCopyRows()).toEqual([]);
     const legacy = info.mock.calls.filter((c) => String(c[0]).startsWith('[LEGACY]'));
     expect(legacy.length).toBeLessThanOrEqual(1);
     expect(error).not.toHaveBeenCalled();

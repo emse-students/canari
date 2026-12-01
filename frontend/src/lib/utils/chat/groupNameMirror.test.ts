@@ -3,15 +3,14 @@ import type { Conversation } from '$lib/types';
 
 /**
  * The names a group push is titled by while the app is dead (sealed names, slice B): the set the
- * list shows, restated whole, written once per change, kept owed after a failure, never written
- * under another account, and removed at sign-out.
+ * list shows, restated whole, written once per change, kept owed after a failure, tagged with the
+ * account its rows belong to, and removed at sign-out.
  */
 const invoke = vi.fn();
 let mobile = true;
-let me: string | null = 'a'.repeat(64);
+let me: string = 'a'.repeat(64);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock('$lib/utils/appVersion', () => ({ isMobileTauriRuntime: () => mobile }));
-vi.mock('$lib/stores/user', () => ({ currentUserId: () => me }));
 
 const { heldGroupNames, mirrorGroupNames, flushGroupNameMirror, forgetGroupNameMirror } =
   await import('./groupNameMirror');
@@ -39,23 +38,26 @@ describe('heldGroupNames', () => {
       ['g4', row({ conversationType: 'group', name: 'ab'.repeat(32) })],
       ['d1', row({ conversationType: 'direct', name: 'Alice' })],
       ['c1', row({ conversationType: 'channel', name: 'general' })],
+      ['s1', row({ conversationType: 'self', name: 'Mes notes' })],
+      // No type is a group, as every other reader of the row takes it.
+      ['g5', row({ name: 'Sans type' })],
     ]);
-    expect(names).toEqual({ g1: 'Les ROOTz' });
+    expect(names).toEqual({ g1: 'Les ROOTz', g5: 'Sans type' });
   });
 });
 
 describe('mirrorGroupNames', () => {
   it('restates the whole set for the signed-in account, once per change', async () => {
-    await mirrorGroupNames({ g1: 'A', g2: 'B' });
+    await mirrorGroupNames(me, { g1: 'A', g2: 'B' });
     expect(invoke).toHaveBeenCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A', g2: 'B' },
     });
     // The same set, in another order: nothing to write.
-    await mirrorGroupNames({ g2: 'B', g1: 'A' });
+    await mirrorGroupNames(me, { g2: 'B', g1: 'A' });
     expect(invoke).toHaveBeenCalledTimes(1);
     // A rename and a group gone: the new whole set.
-    await mirrorGroupNames({ g1: 'A2' });
+    await mirrorGroupNames(me, { g1: 'A2' });
     expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A2' },
@@ -65,7 +67,7 @@ describe('mirrorGroupNames', () => {
   it('keeps a failed set owed, and the next flush writes it', async () => {
     invoke.mockRejectedValueOnce(new Error('disk full'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await mirrorGroupNames({ g1: 'A' });
+    await mirrorGroupNames(me, { g1: 'A' });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('[GROUP_NAME_MIRROR] store failed'));
     await flushGroupNameMirror();
     expect(invoke).toHaveBeenCalledTimes(2);
@@ -76,36 +78,39 @@ describe('mirrorGroupNames', () => {
     warn.mockRestore();
   });
 
-  it('writes nothing off the mobile app, or signed out', async () => {
+  it('writes nothing off the mobile app, or for no account', async () => {
     mobile = false;
-    await mirrorGroupNames({ g1: 'A' });
+    await mirrorGroupNames(me, { g1: 'A' });
     mobile = true;
-    me = null;
-    await mirrorGroupNames({ g1: 'A' });
+    await mirrorGroupNames(' ', { g1: 'A' });
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it('never writes one account set under the next', async () => {
+  it('tags each write with the account its set belongs to, whatever runs the write', async () => {
     let release: (v: number) => void = () => {};
     const gate = new Promise<number>((r) => (release = r));
     invoke.mockImplementationOnce(() => gate);
-    const first = mirrorGroupNames({ g1: 'A' });
-    const second = mirrorGroupNames({ g2: 'B' });
-    me = 'b'.repeat(64);
+    const a = 'a'.repeat(64);
+    const b = 'b'.repeat(64);
+    const first = mirrorGroupNames(a, { g1: 'A' });
+    // The switch: the next account's set is noted while the first write is in flight.
+    const second = mirrorGroupNames(b, { g2: 'B' });
     release(1);
     await first;
     await second;
-    // The first write was in flight under `a`; the set owed under `a` is dropped, not written as `b`.
-    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls).toEqual([
+      ['store_group_names', { userId: a, names: { g1: 'A' } }],
+      ['store_group_names', { userId: b, names: { g2: 'B' } }],
+    ]);
   });
 });
 
 describe('forgetGroupNameMirror', () => {
   it('removes the copy of the account leaving, and the next session writes again', async () => {
-    await mirrorGroupNames({ g1: 'A' });
-    await forgetGroupNameMirror(me!);
+    await mirrorGroupNames(me, { g1: 'A' });
+    await forgetGroupNameMirror(me);
     expect(invoke).toHaveBeenLastCalledWith('forget_group_names', { userId: me });
-    await mirrorGroupNames({ g1: 'A' });
+    await mirrorGroupNames(me, { g1: 'A' });
     expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A' },

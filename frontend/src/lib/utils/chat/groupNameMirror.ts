@@ -1,4 +1,3 @@
-import { currentUserId } from '$lib/stores/user';
 import { onAppScreenChange } from '$lib/utils/appForeground';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { Log } from '$lib/utils/Log';
@@ -29,7 +28,8 @@ export function heldGroupNames(
 ): Record<string, string> {
   const names: Record<string, string> = {};
   for (const [id, row] of conversations) {
-    if (row.conversationType !== 'group') continue;
+    // A row with no type is a group: the reading every other site makes (`conversationType ?? 'group'`).
+    if ((row.conversationType ?? 'group') !== 'group') continue;
     const name = row.name.trim();
     // An empty name is an unnamed group (drawn by its members natively too); a raw id is a
     // placeholder, never a name (`placeholderIdentityForPushEntry`).
@@ -46,9 +46,9 @@ let written: { owner: string; signature: string } | null = null;
 /** The write in flight, if any - there is never more than one. */
 let inFlight: Promise<void> | null = null;
 
-/** The signed-in account when a native reader exists to mirror for; null otherwise. */
-function owner(): string | null {
-  const id = currentUserId()?.trim().toLowerCase();
+/** `account` in the form the copy names its owner, or null when there is no native reader. */
+function ownerOf(account: string | null | undefined): string | null {
+  const id = account?.trim().toLowerCase();
   return id && isMobileTauriRuntime() ? id : null;
 }
 
@@ -62,11 +62,17 @@ function signatureOf(names: Record<string, string>): string {
 }
 
 /**
- * Owes a write of `names` (from {@link heldGroupNames}) for the signed-in account, unless that exact
- * set is the one already written. Resolves once the write it scheduled is done or kept.
+ * Owes a write of `names` (from {@link heldGroupNames}) under `account`, THE ACCOUNT THE
+ * CONVERSATION SET BELONGS TO - never the one signed in when the write runs, so a set read during
+ * an account switch is never tagged as the next account's (review of #4369); the sign-out's
+ * {@link forgetGroupNameMirror} of that account removes it. Skipped when that exact set is the one
+ * already written. Resolves once the write it scheduled is done or kept.
  */
-export async function mirrorGroupNames(names: Record<string, string>): Promise<void> {
-  const who = owner();
+export async function mirrorGroupNames(
+  account: string,
+  names: Record<string, string>
+): Promise<void> {
+  const who = ownerOf(account);
   if (!who) return;
   const signature = signatureOf(names);
   if (written?.owner === who && written.signature === signature) {
@@ -81,11 +87,6 @@ export async function mirrorGroupNames(names: Record<string, string>): Promise<v
 async function writeOwed(): Promise<void> {
   const batch = owed;
   if (!batch) return;
-  if (owner() !== batch.owner) {
-    Log.d('GroupNameMirror', 'account changed since the set was noted - dropped');
-    owed = null;
-    return;
-  }
   owed = null;
   try {
     const { invoke } = await import('@tauri-apps/api/core');

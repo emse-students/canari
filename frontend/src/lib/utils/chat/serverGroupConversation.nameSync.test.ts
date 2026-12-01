@@ -13,7 +13,13 @@
  */
 import type { Conversation } from '$lib/types';
 import { MailboxListingIncompleteError, type IMlsService } from '$lib/mls-client/IMlsService';
-import { applyNameStatement, type NameStatementOutcome, type PendingRename } from './groupName';
+import {
+  applyNameStatement,
+  claimNameStatementSend,
+  releaseNameStatementSend,
+  type NameStatementOutcome,
+  type PendingRename,
+} from './groupName';
 import { restoredConversationRow, toConversationMeta } from './conversations';
 import { answerOutrankedStatement } from './nameStatementAnswer';
 import { SqliteStorage } from '$lib/db/sqlite';
@@ -515,6 +521,22 @@ describe('the one-time name statement of an undated group', () => {
     expect(next.state).toHaveBeenCalledTimes(1);
     expect(next.state.mock.calls[0][0]).toEqual(minted);
     expect(reopened.get(GROUP_ID)).toMatchObject({ nameFromStatement: true });
+  });
+
+  it("a sweep in the gap before the creation's own send leaves it: one send, one messageId", async () => {
+    const storage = await sqliteStore();
+    const minted = { name: 'Les ROOTz', messageId: 'created-2', sentAt: T };
+    const phone = new Map([
+      [GROUP_ID, row({ name: 'Les ROOTz', nameSync: { statement: minted } })],
+    ]);
+    // The creation claimed its send before the row's first save, and has not sent yet.
+    expect(claimNameStatementSend(GROUP_ID)).toBe(true);
+    const during = await connect(phone, storage, '');
+    expect(during.state).not.toHaveBeenCalled();
+    releaseNameStatementSend(GROUP_ID);
+    // Released, an unanswered record is the next sweep's to re-send.
+    const after = await connect(phone, storage, '');
+    expect(after.state).toHaveBeenCalledTimes(1);
   });
 
   it('A1: an answer owed when the app stopped - drain never reached - is sent by the next connection, once', async () => {

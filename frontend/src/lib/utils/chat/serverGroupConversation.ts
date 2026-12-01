@@ -14,11 +14,12 @@ import { Log } from '$lib/utils/Log';
 import {
   GROUP_NAME_SKIP_TEXT,
   nameStatementDue,
-  takeLegacyServerCopyRow,
   owedAnswerDue,
   ownAnswerOutcome,
+  claimNameStatementSend,
   ownNameStatementOutcome,
   ownRenameOutcome,
+  releaseNameStatementSend,
   pendingRenameVerdict,
   unconfirmedFrom,
   withAnswerSettled,
@@ -609,18 +610,30 @@ async function stateGroupNameOnce(
     }
     minted = { name: start.name, messageId: crypto.randomUUID(), sentAt };
   }
-  const outcome = await settler.state(minted, group.groupId);
-  // Re-read: a frame read during the send may have dated the row already.
-  const after = conversations.get(key);
-  if (!after) return;
-  const next = ownNameStatementOutcome(after, minted, outcome);
-  if (next) {
-    conversations.set(key, next);
-    await saveConversation?.(key).catch((e) => {
-      console.error(
-        `[GROUP_NAME] ${short} name statement settled but not saved - it runs again next connection: ${String(e).slice(0, 120)}`
-      );
-    });
+  // ONE SEND AT A TIME PER GROUP: the creation's own send may still be in flight (its statement is
+  // on the row before it goes), and a second send would repeat its `messageId`.
+  if (!claimNameStatementSend(group.groupId)) {
+    log(`[GROUP_NAME] ${short} name statement already being sent - this sweep leaves it`);
+    return;
+  }
+  let next: Conversation | null = null;
+  let outcome: Awaited<ReturnType<NameSyncSettler['state']>>;
+  try {
+    outcome = await settler.state(minted, group.groupId);
+    // Re-read: a frame read during the send may have dated the row already.
+    const after = conversations.get(key);
+    if (!after) return;
+    next = ownNameStatementOutcome(after, minted, outcome);
+    if (next) {
+      conversations.set(key, next);
+      await saveConversation?.(key).catch((e) => {
+        console.error(
+          `[GROUP_NAME] ${short} name statement settled but not saved - it runs again next connection: ${String(e).slice(0, 120)}`
+        );
+      });
+    }
+  } finally {
+    releaseNameStatementSend(group.groupId);
   }
   log(
     `[GROUP_NAME] ${short} name ${due.due === 'resend' && minted.messageId === due.statement.messageId ? 're-stated (same frame)' : 'stated'} ${minted.messageId.slice(0, 8)}: ${Object.keys(outcome)[0]} - the row is ${next?.nameAt !== undefined ? 'dated' : 'undated'}`
@@ -890,18 +903,6 @@ export async function ensureConversationForServerGroup(
         conversations,
         saveConversation,
         log
-      );
-    }
-    if (takeLegacyServerCopyRow(groupId)) {
-      // The row was read back holding an older build's owed server copy, dropped on read (sealed
-      // names, step 3): saved once, so the half leaves the store and is not reported again.
-      await saveConversation?.(known[0]).catch((e: unknown) =>
-        console.warn(
-          `[GROUP_NAME] ${groupIdShort(groupId)} legacy server copy dropped in memory, not yet in the store - the next start drops it again: ${String(e).slice(0, 120)}`
-        )
-      );
-      log(
-        `[LEGACY] ${groupIdShort(groupId)} owed server copy of an older build removed from the store`
       );
     }
     const row = conversations.get(known[0]) ?? known[1];

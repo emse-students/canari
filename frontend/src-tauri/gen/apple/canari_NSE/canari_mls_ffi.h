@@ -85,10 +85,11 @@ char *canari_native_claim_device_notices(const char *data_dir, const char *keys_
 /// (mobile/unnamed_group_label.rs). data_dir is the App Group directory holding display_names.json
 /// and conversation_nicknames.json, members_json the decrypt answer's `treeMembers` array, locale
 /// push_context.json's `locale`. Returns `{"label": ...}` or `{"label": null, "reason": ...}`;
-/// caller frees with canari_free_string.
+/// The group's own name is read first from the sealed group_names.json, opened with cache_key_b64
+/// (the install's native cache key; "" reads nothing). Caller frees with canari_free_string.
 char *canari_native_unnamed_group_title(const char *data_dir, const char *user_id,
                                         const char *group_id, const char *members_json,
-                                        const char *locale);
+                                        const char *locale, const char *cache_key_b64);
 
 /// Decrypts an end-to-end-encrypted media blob (AES-256-GCM) into raw plaintext bytes for a
 /// notification thumbnail (WP-XP-3). key_b64/iv_b64 are the base64 CEK (32 bytes) + IV (12 bytes)

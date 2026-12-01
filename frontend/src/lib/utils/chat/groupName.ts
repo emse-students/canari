@@ -722,12 +722,15 @@ let legacyServerCopySaid = false;
 const legacyServerCopyRows = new Set<string>();
 
 /**
- * Whether conversation `id` was read back holding a legacy `serverCopy` half that no save has
- * dropped yet - answered ONCE: the caller (the connection sweep) saves the row, so the half leaves
- * the store and the `[LEGACY]` line does not come back at every start.
+ * The conversations read back holding a legacy `serverCopy` half that no save has dropped yet -
+ * taken ONCE: the caller (the connection sweep) saves each row it holds, so the half leaves the
+ * store and the `[LEGACY]` line does not come back at every start. Every row, a group this account
+ * left included: the sweep's per-group pass never visits those (review of #4369).
  */
-export function takeLegacyServerCopyRow(id: string): boolean {
-  return legacyServerCopyRows.delete(id);
+export function takeLegacyServerCopyRows(): string[] {
+  const ids = [...legacyServerCopyRows];
+  legacyServerCopyRows.clear();
+  return ids;
 }
 
 /**
@@ -752,7 +755,7 @@ function noteLegacyServerCopyDropped(): void {
  * A `serverCopy` half - the server's copy of a renamed group's name, which a build before sealed
  * names step 3 still owed - is a legacy shape AT REST: this build writes no name to the server, so
  * the half is dropped, said once per process ({@link noteLegacyServerCopyDropped}), and the row `id`
- * is noted for the connection sweep to save ({@link takeLegacyServerCopyRow}), which removes it.
+ * is noted for the connection sweep to save ({@link takeLegacyServerCopyRows}), which removes it.
  */
 export function parseNameSync(raw: unknown, id?: string): NameSync | undefined {
   if (raw === null || raw === undefined) return undefined;
@@ -961,6 +964,27 @@ export type NameStatementDue =
   | { due: 'mint' }
   | { due: 'resend'; statement: OwnNameStatement }
   | { not: 'not-a-group' | 'not-active' | 'dated' | 'answered' | 'unnamed' | 'rename-owed' };
+
+/** The groups whose name statement is being sent right now, by group id. */
+const statementsInFlight = new Set<string>();
+
+/**
+ * Claims the ONE send of a name statement for `groupId`: false when another is in flight. The
+ * creation records its statement on the row BEFORE it sends it (so an unanswered one is re-sent),
+ * and a connection sweep running in that gap would otherwise read it as owed and send the SAME
+ * `messageId` a second time (review of #4369). Released by {@link releaseNameStatementSend} once the
+ * outcome is on the row.
+ */
+export function claimNameStatementSend(groupId: string): boolean {
+  if (statementsInFlight.has(groupId)) return false;
+  statementsInFlight.add(groupId);
+  return true;
+}
+
+/** Ends the send {@link claimNameStatementSend} claimed. */
+export function releaseNameStatementSend(groupId: string): void {
+  statementsInFlight.delete(groupId);
+}
 
 /** The verdict {@link NameStatementDue} describes, read off the row and the name the list holds. */
 export function nameStatementDue(row: Conversation, listedName: string): NameStatementDue {
