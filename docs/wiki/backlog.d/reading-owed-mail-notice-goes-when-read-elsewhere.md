@@ -1,0 +1,14 @@
+## Reading owed - a school-mail notice on the Mi 9T goes when the mail is read elsewhere, within one wake-up (2026-12-01)
+
+target: 1.8.4
+
+**Built and JVM-tested, never seen on a device** ([a notice goes when its mail is read](../mail-client-transport.md#a-notice-goes-when-its-mail-is-read-2026-12-01)). On `1.8.4-alpha.8` the owner read two test mails in the school webmail and both notices stayed in the shade: nothing ever cancelled a mail notice. The native watch now keeps the ids it shows in `mail_watch/shown_<id>.json` and rechecks exactly those, in one `SearchRequest` (`inid:"2" item:{...}`), at the start of every run and at every wake-up that reports a change.
+
+**What to read, on the Mi 9T** (a build carrying this change, the mail switch on with "remember" ticked, the app in the background; only `dumpsys notification` for `fr.emse.canari` and the Canari pid's logcat - never a body or a subject):
+
+1. **The reading itself**: send one mail to the account; its notice shows. Read that mail in the school webmail. Within ONE wake-up (the logcat's next `the mailbox changed` line) the logcat says `recheck: checked 1, cancelled 1 (...) read, deleted or moved - summary cancelled`, and the notice and the group summary (`tag=canari_mail_group`) are gone from `dumpsys notification`. No `ERROR: recheck` line (that would mean Partage refused the `item:{...}` query form).
+2. **One of two**: send two mails, read one in the webmail. Only its notice goes; the line says `summary kept`, and the other notice and the summary stay without re-alerting or re-sorting.
+3. **Across a restart**: send one mail, kill the app from Recents, read the mail in the webmail, then let the watch restart (open the app once). The run's start line says `cancelled 1` and the notice goes.
+4. **Dismissed and tapped**: swipe one notice away - the logcat says `notice(s) dismissed by the reader left the list`; tap another - `tapped by the reader`. The next wake's recheck no longer names either id.
+
+**What closes it**: items 1 to 4 pass on the Mi 9T. A failure names the item.

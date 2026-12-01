@@ -247,6 +247,8 @@ object MailWatchVault {
             if (alsoCursor && userId != null) {
                 val c = cursorFile(context, userId)
                 if (c.exists() && !c.delete()) Log.e(TAG, "the closed account's cursor was NOT erased")
+                // The shown list goes with the cursor, its notices cancelled (D8: no watch will take them down).
+                MailShownNotices.erase(context, userId)
             }
             if (files.isEmpty()) Log.d(TAG, "erase: no sealed copy to erase")
             else Log.i(TAG, "erase done: $removed of ${files.size} files, cursor too: $alsoCursor") // log-safe: counts and a boolean

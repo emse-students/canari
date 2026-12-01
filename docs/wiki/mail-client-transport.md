@@ -1480,6 +1480,105 @@ superseded (`SUPERSEDED_MAIL_CHANNEL_IDS`), as `canari_calls` was by `canari_cal
   essential, not a lure, and it alerts once per mail - never again for the same one (the cursor), and
   the summary never alerts.
 
+### A notice goes when its mail is read (2026-12-01)
+
+**The reading.** On 1.8.4-alpha.8 (Mi 9T) the owner read two test mails elsewhere (the school
+webmail; another phone or Canari's web client is the same case) and both notices stayed in the shade.
+Nothing ever cancelled a mail notice: the delta looks only ABOVE the cursor (`fresh = above.filter {
+it.unread }` in `NativeMailRun.kt`), so a mail already notified was never looked at again, and
+`MailWatchBridge` only posted.
+
+**What wakes the watch is already there.** The wait set is created on the account's messages
+(`defTypes="m"`), and ANY change to them answers the wait - a flag change included. Measured on
+Partage on 2026-11-28 ([above](#a-real-change-measured-on-partage-2026-11-28-one-mail-the-owner-approved-sent-to-himself)):
+one mail sent woke it twice, the second wake being the delivery; [the design](#the-design-two-questions-and-neither-is-a-clock)
+already reads "a change that only reads, flags or moves mail wakes the wait". A mail read in the
+webmail clears its `u` flag, which is a change to that message, so it answers the wait. No timer is
+added: the recheck rides the wake-up the server already sends. (That a READ wakes it is the design's
+statement, not a separate measurement: the Mi 9T reading below is what proves it.)
+
+**The design: a durable list, rechecked at every wake.** Pure rules in `mail/MailShown.kt`
+(`MailShownTest`), the run's use of them in `NativeMailRun.recheckShown` (`NativeMailRunTest`), the
+file and the shade in `MailShownNotices.kt`.
+
+- **The list.** The native watch keeps the ids of the single notices it shows in
+  `mail_watch/shown_<id>.json`, beside the cursor, written atomically (`{"v":1,"ids":[...]}`). A
+  process restart reads it back, so a notice posted before a kill is still followed. Each id is
+  written BEFORE its notice is posted: a process killed between the two leaves an id whose cancel is
+  a no-op, never a notice nobody will take down. The list follows at most `MAIL_SHOWN_CAP` = 50 notices
+  (Android keeps at most 50 per app): a new one beyond it pushes the oldest out, and that one's notice
+  is cancelled with it, so the list is always every notice the watch may still be showing.
+- **The recheck.** Once at the start of every run (after the wait set is created, before the delta)
+  and at every wake-up that reports a change (before the delta), the run asks, in ONE request, which
+  of exactly the listed ids are still unread in the inbox: `SearchRequest` with the query
+  `inid:"2" item:{<ids>}` and a limit of the list's size (`mailShownCheckRequest`). A listed mail that
+  is absent from the answer (deleted, or moved out of the inbox) or present without the `u` flag
+  (read) has its notice cancelled and leaves the list (`mailShownCheckOf`). An answer that says
+  `more` cannot prove anything and cancels nothing. An empty list asks nothing.
+- **The summary.** The list emptied, the bundle's group summary (`canari_mail_group`) is cancelled
+  (`mailGroupSummaryAfter`). While notices are left it is NOT touched: its content never changes (a
+  title, no count, `when` 0), so a refresh would change nothing, and posting nothing is the surest way
+  to keep #4319's no-flicker rule (it never re-sorts and never alerts again).
+- **The faults.** The recheck's call is an ordinary call of the run: a transport failure or a lapsed
+  session goes to the run's ladder as any call does. A fault of no other meaning (say
+  `mail.QUERY_PARSE_ERROR`, were Partage to refuse the `item:` form) or an unreadable answer cancels
+  nothing and is said at ERROR level: the watch itself goes on, and the next wake asks again.
+- **One lock for the list and the shade.** The run's post, the recheck's cancel, a dismissal and a
+  tap each change the list and post or cancel under ONE lock (`MailShownNotices`), so an emptied list
+  cancelling the summary can never interleave with a post adding a notice and re-posting it: the
+  NotificationManager receives the two in the lock's order. Cancel first, then the list shortened: a
+  kill between the two leaves an id whose next cancel is a no-op.
+- **The logs (the NOISE rule).** A recheck that cancelled something is ONE info line: `recheck:
+  checked N, cancelled K (<ids>) read, deleted or moved - summary kept|cancelled`. One that changed
+  nothing is a debug line, and so is an empty list. A dismissal or a tap that changed the list is one
+  info line from `MailShownNotices`.
+
+**A notice the reader dismissed or tapped leaves the list by the system's own event for it.**
+
+- **Dismissed** (a swipe, "clear all"): each followed notice, and the group summary, carries a delete
+  intent to `MailNoticeDismissReceiver` (`exported="false"`, explicit) naming the account and the item
+  (`MAIL_SHOWN_ALL` = 0 for the summary: dismissing a bundle takes its children with it). Android sends
+  it when the READER removes the notice, never when the app cancels it.
+- **Tapped**: an auto-cancel notice removed by a tap sends NO delete intent, so the tap's own intent
+  carries the same two extras and `MainActivity` (`onNewIntent`, and `onCreate` for a cold start -
+  never a re-delivered intent, `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`, which for the summary would empty
+  the list of newer notices) takes it off the list. The group summary's tap uses request code -1, not
+  the flood notice's 0: two activity intents that differ only in their extras are ONE PendingIntent
+  (`Intent.filterEquals` ignores extras), and `FLAG_UPDATE_CURRENT` would hand one's extras to the other.
+- **Why events, and not `NotificationManager.getActiveNotifications()`.** Reconciling the list
+  against the shade was the other option, and it is a race: `notify` is ASYNCHRONOUS (the review of
+  #4319 met the same fact), so a reconciliation can run between a post and its landing and drop the
+  id of a notice that is about to show - which would then never be taken down, the very defect. The
+  platform's per-app enqueue rate limit can also drop a post silently. An event, by contrast, is sent
+  only after the notice was shown and only for that notice: it cannot fire early. **What no event
+  reports** (a reboot, a force-stop, the Canari sign-out's cancel of the mail tags, the one-time
+  deletion of the superseded channel) leaves an id on the list whose notice is already gone: the
+  next recheck that finds the mail read, deleted or moved cancels it as a no-op and drops it. Until
+  then the id costs one entry in the list and one in the query, and keeps the summary from being
+  cancelled - which cannot leave a lone summary behind, since the summary is posted only with a new
+  notice.
+- **The list goes with the cursor** (the switch off, D8, the account's wipe): `MailShownNotices.erase`
+  cancels every notice it names and the summary, since no watch will take them down after that; the
+  Rust `forget` (`commands/mail_watch.rs`) removes `shown_<id>.json` too.
+
+**What this does not cover.**
+
+- **The flood notice** (`canari_mail_summary`, more than five new mails at once) is not on the list:
+  it opens the inbox and stands for a count, and it stays until tapped or dismissed. Tracked in
+  [backlog](backlog.d/p3-the-mail-flood-notice-is-not-taken-down-when-its-mails-are-read.md).
+- **A notice the PAGE posted** (Android with "remember" unticked: the page watches on screen only) is
+  not followed - no native run is there to recheck it, and the page posts only while the app is on
+  screen and not on the Mail tab.
+- **iOS.** Mail notices exist there: the page's watcher posts them through the notification plugin
+  (`stableNotifId('mail:' + id)`), in the foreground and in a `BGAppRefreshTask` run. Nothing removes
+  them when the mail is read elsewhere either: the delta also looks only above the cursor, and the
+  page keeps no list of what it posted. The same recheck would run at each foreground wake and each
+  background refresh (best effort, no wait set there). Tracked in
+  [backlog](backlog.d/p2-ios-mail-notices-are-not-taken-down-when-the-mail-is-read.md).
+- **Unverified on Partage**: the `item:{...}` query form. A refusal is said at ERROR level and changes
+  nothing else; the Mi 9T reading is what proves it
+  ([backlog](backlog.d/reading-owed-mail-notice-goes-when-read-elsewhere.md)).
+
 ### Battery measurement (owed)
 
 The procedure, on the bench Mi 9T, with an idle mailbox:
@@ -1536,13 +1635,18 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
     never when stopped meanwhile, and waits on the newer of two erases.
 - **`MailNotificationsSetting.svelte.test.ts`:** the settings row reads the switch without writing
   state from a derived.
+- **Kotlin `MailShownTest.kt` and `NativeMailRunTest.kt`:** which listed notices a recheck cancels
+  (read, deleted, moved) and keeps, an answer with `more` cancelling nothing, the summary going with the
+  last notice only, the cap, a dismissal or a tap, the list file; the run rechecks once at its start
+  and at every change (not at an empty wake), asks for exactly the listed ids, logs a change at info and
+  nothing else at debug, and goes on after a refused recheck.
 - **Kotlin `MailWatchTest.kt`:** the heads-up channel's importance (HIGH unless the reader set the
   old one) and its superseded id, the group summary's absent `when`, the mail tag kept apart from the
   channel id, the service lifecycle, the hand-over's decision
   (`decideHandToNative`) and the on-screen resume (`resumeOnScreen`), the redraw, the link
   allowlist, the summary, the bridge's ops and its top-frame rule, and the mail notice tags a Canari
   sign-out clears.
-- **Rust `mail_watch.rs`:** the flag file, the cursor file per account, its erasure and its
+- **Rust `mail_watch.rs`:** the flag file, the cursor file per account (the shown list erased with it), its erasure and its
   refusals. **`mail_relay` tests:** the per-account cap holds two clients each with a watcher and a
   reconnect.
 - `deepLinkRoutes.test.ts` covers the mail link.

@@ -5,6 +5,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.SystemClock
 import android.util.Log
+import fr.emse.canari.mail.MailGroupSummary
+import fr.emse.canari.mail.MailNotice
 import fr.emse.canari.mail.MailNoticeError
 import fr.emse.canari.mail.MailWatchCommand
 import fr.emse.canari.mail.NATIVE_MAIL_SOAP_URL
@@ -249,8 +251,12 @@ object NativeMailWatcher {
         val stopWatch = watch?.takeIf(::concerned)
         stopWatch?.stop(forget = true)
         stopWatch?.thread?.join()
-        // Every run that could write this account's cursor is joined: it goes now, for good.
-        if (alsoCursor && userId != null) MailWatchVault.eraseCursor(app, userId)
+        // Every run that could write this account's cursor is joined: it goes now, for good - and
+        // the shown list with it, its notices cancelled (no watch will take them down any more).
+        if (alsoCursor && userId != null) {
+            MailWatchVault.eraseCursor(app, userId)
+            MailShownNotices.erase(app, userId)
+        }
         if (watch != null && stopWatch == null) {
             Log.i(TAG, "forget: the native run watches another account - left running")
             return
@@ -331,7 +337,14 @@ object NativeMailWatcher {
             }
         }
 
-        override fun notify(fresh: List<NativeInboxItem>) = postNotices(context, fresh)
+        override fun notify(fresh: List<NativeInboxItem>) = postNotices(context, run.account, fresh)
+
+        override fun shownNotices(): List<Long> = run.account?.let { MailShownNotices.shown(context, it) }.orEmpty()
+
+        override fun clearNotices(gone: List<Long>): MailGroupSummary {
+            val account = run.account ?: return MailGroupSummary.KEEP
+            return MailShownNotices.clear(context, account, gone)
+        }
 
         override fun pause(ms: Long) = run.lock.withLock {
             checkStopped()
@@ -345,6 +358,10 @@ object NativeMailWatcher {
 
         override fun log(line: String) {
             Log.i(TAG, line) // log-safe: the run's lines name codes, counts, item ids and class names - never content
+        }
+
+        override fun debug(line: String) {
+            Log.d(TAG, line) // log-safe: the same lines as `log`, when nothing changed
         }
 
         /**
@@ -389,8 +406,11 @@ object NativeMailWatcher {
         }
     }
 
-    /** The page's `postMailNotices`, with the app's own words. */
-    private fun postNotices(context: Context, fresh: List<NativeInboxItem>) {
+    /**
+     * The page's `postMailNotices`, with the app's own words. The single notices go through
+     * [MailShownNotices.post], which lists each for [userId] so it is taken down once its mail is read.
+     */
+    private fun postNotices(context: Context, userId: String?, fresh: List<NativeInboxItem>) {
         if (!nativeNoticesPosted(MainActivity.isInForeground, MailWatchBridge.mailTabShown)) {
             // The page's rule: the reader looks at the Mail tab, the mail is seen landing.
             Log.i(TAG, "${fresh.size} new mail(s) - the Mail tab is on screen, nothing posted")
@@ -414,10 +434,18 @@ object NativeMailWatcher {
             return
         }
         Log.i(TAG, "${fresh.size} new mail notification(s) to post")
+        val notices = mutableListOf<MailNotice>()
         for (item in fresh) {
             val notice = nativeNoticeOf(item, texts) ?: continue
-            notice.fold(onSuccess = { MailWatchBridge.post(context, it) }, onFailure = { refused(it) })
+            notice.fold(onSuccess = { notices += it }, onFailure = { refused(it) })
         }
+        if (userId == null) {
+            // Never after a sign-in (the run's account is set there): said, and posted untracked.
+            Log.e(TAG, "ERROR: ${notices.size} notice(s) with no account - posted untracked")
+            for (notice in notices) MailWatchBridge.post(context, notice)
+            return
+        }
+        MailShownNotices.post(context, userId, notices)
     }
 
     private fun refused(error: Throwable) {

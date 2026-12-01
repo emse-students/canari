@@ -77,7 +77,22 @@ interface NativeMailPorts {
 
     fun writeCursor(text: String): Boolean
 
+    /**
+     * Posts the notices of [fresh] - each id written to the shown list BEFORE its notice is posted, so a
+     * process killed between the two leaves an id with no notice (its cancel later is a no-op), never
+     * a notice nobody will take down.
+     */
     fun notify(fresh: List<NativeInboxItem>)
+
+    /** The ids of the mail notices the watch shows (the durable list beside the cursor). */
+    fun shownNotices(): List<Long>
+
+    /**
+     * Cancels the notices of [gone], removes them from the list, and cancels the group summary when
+     * the list is then empty - in one step against the dismiss and tap events. Returns what the
+     * summary did.
+     */
+    fun clearNotices(gone: List<Long>): MailGroupSummary
 
     /** The ladder's pause: ends at [ms], when a network comes back, or by throwing on a stop. */
     fun pause(ms: Long)
@@ -86,6 +101,9 @@ interface NativeMailPorts {
     fun checkStopped()
 
     fun log(line: String)
+
+    /** A line that reports nothing changed (the NOISE rule): debug level. */
+    fun debug(line: String)
 }
 
 /** A fault, classified at the throw. */
@@ -124,6 +142,8 @@ class NativeMailRun(private val ports: NativeMailPorts) {
                     signIn()
                     val created = waitSetOf(call(nativeCreateWaitSetRequest(account!!)))
                     waitSet = created.id
+                    // Once at the start of a run: a mail read while no run watched takes its notice down now.
+                    recheckShown()
                     readAndNotify()
                     var seq = created.seq
                     while (true) {
@@ -146,6 +166,9 @@ class NativeMailRun(private val ports: NativeMailPorts) {
                         seq = answer.seq
                         if (answer.changed) {
                             ports.log("the mailbox changed - reading the delta")
+                            // Any change wakes the wait, a mail read elsewhere included (measured on
+                            // Partage, 2026-11-28): the notices shown are rechecked at every one.
+                            recheckShown()
                             readAndNotify()
                         }
                     }
@@ -287,6 +310,45 @@ class NativeMailRun(private val ports: NativeMailPorts) {
         if (fresh.isEmpty()) return
         ensureArmed()
         ports.notify(fresh)
+    }
+
+    /**
+     * THE RECHECK OF THE NOTICES SHOWN (2026-12-01): ONE search for exactly the listed ids; every one
+     * that is no longer unread in the inbox (read, deleted, moved) has its notice cancelled and leaves
+     * the list, and an empty list takes the group summary down. A transport failure or a lapsed
+     * session goes up to the run's ladder as for any call. A fault of no other meaning, or an answer
+     * that cannot prove which are read, cancels nothing and says so at error level: the watch itself
+     * goes on, and the next wake-up asks again.
+     */
+    private fun recheckShown() {
+        val shown = ports.shownNotices()
+        if (shown.isEmpty()) {
+            ports.debug("recheck: no notice shown - nothing asked")
+            return
+        }
+        val check = try {
+            mailShownCheckOf(shown, inboxPageOf(call(mailShownCheckRequest(shown))))
+        } catch (f: NativeFault) {
+            if (f.kind != NativeMailFault.OTHER) throw f
+            ports.log("ERROR: recheck of ${shown.size} shown notice(s) refused (${f.code}) - nothing cancelled")
+            return
+        } catch (e: NativeMailUnreadable) {
+            ports.log("ERROR: recheck of ${shown.size} shown notice(s) unreadable (${e.message}) - nothing cancelled")
+            return
+        }
+        if (check == null) {
+            ports.log("ERROR: recheck of ${shown.size} shown notice(s) answered a partial page - nothing cancelled")
+            return
+        }
+        if (check.cancel.isEmpty()) {
+            ports.debug("recheck: checked ${shown.size}, all still unread in the inbox - nothing cancelled")
+            return
+        }
+        val summary = ports.clearNotices(check.cancel)
+        ports.log(
+            "recheck: checked ${shown.size}, cancelled ${check.cancel.size} (${check.cancel.joinToString(",")}) " +
+                "read, deleted or moved - summary ${if (summary == MailGroupSummary.CANCEL) "cancelled" else "kept"}",
+        )
     }
 
     /** Releases the wait set best effort after a stop (short timeouts), never after a forget. */

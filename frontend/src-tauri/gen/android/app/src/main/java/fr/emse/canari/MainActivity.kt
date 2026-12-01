@@ -183,6 +183,9 @@ class MainActivity : TauriActivity() {
         // An Answer on the native ring: written for the page to drain at mount, BEFORE onResume
         // ends the rings (and their records) - see CallRingAnswer.
         if (savedInstanceState == null && !fromHistory) CallRingAnswer.takeAnswer(this, intent)
+        // A mail notice tapped on a cold start leaves the mail watch's shown list (a tap sends no
+        // delete intent) - once: a re-delivered summary tap would empty the list of newer notices.
+        if (savedInstanceState == null && !fromHistory) MailShownNotices.onTapped(this, intent)
 
         // Request the notification permission natively on Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -927,6 +930,8 @@ class MainActivity : TauriActivity() {
         // the foreground edge `onResume` sends next - onNewIntent always precedes onResume, so the
         // page learns it before it can read the conversation left on screen (owner, 2026-11-02).
         resumeOpening = if (intent.action == Intent.ACTION_VIEW) intent.dataString else null
+        // A mail notice tapped into a running app: it leaves the mail watch's shown list.
+        MailShownNotices.onTapped(this, intent)
         if (IncomingShare.isShare(intent)) {
             IncomingShare.capture(this, intent) { runOnUiThread { pushIncomingShare() } }
         }
