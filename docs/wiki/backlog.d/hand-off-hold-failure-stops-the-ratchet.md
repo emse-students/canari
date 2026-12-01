@@ -1,6 +1,6 @@
 ## P2 - a leave whose MLS hand-off hold fails only postpones the background race by about 30 s
 
-target: 1.8.5
+target: 1.8.7
 
 **What is wrong.** When `holdForHandOff` (or the outbox before it) rejects at a leave, `runLeave`
 releases nothing and does not stop the heartbeat, and says so at ERROR (review of #4254). That only

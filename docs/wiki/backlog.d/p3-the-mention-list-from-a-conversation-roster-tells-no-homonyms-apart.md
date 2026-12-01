@@ -1,6 +1,6 @@
 ## P3 - the mention list fed from a conversation's roster tells no homonyms apart and shows a merging duplicate
 
-target: 1.8.5
+target: 1.8.7
 
 Found after #4170 (2026-11-26). The pickers that search (`UserAutocomplete`, `MultiUserSelector`, the
 directory) carry each row's earliest promo and formation, and `distinguishHomonyms` adds them where two
