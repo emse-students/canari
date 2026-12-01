@@ -190,6 +190,8 @@ large part of *"pas assez ergonomique"*.
 Line-heights therefore come from whatever Tailwind or the browser supplies, which is where `13.75px`
 comes from.
 
+> **Exception, 2026-12-01:** a Minesweeper CELL's corner is proportional, `calc(var(--ms-cell) * 0.2)`, outside the `--radius-*` scale on purpose: one tile has to look the same at a 28 px game size, a 60 px lesson size and any zoom ([minesweeper](modules/minesweeper.md#one-tile-one-viewport-and-a-lesson-that-leads-on-owner-2026-12-01)).
+
 ### 6.2 There is no type token, and there is no radius token
 
 `app.css` defines colour tokens (`--text-main`, `--text-muted`, `--cn-*`) and nothing else about

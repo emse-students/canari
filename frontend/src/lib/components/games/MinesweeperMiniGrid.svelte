@@ -124,6 +124,9 @@
     safe: 'border-green-ok bg-green-ok/15',
   };
 
+  /** A frame's corner is concentric with the cells it wraps: the cell's own proportion (`MinesweeperCell`) plus the 2 px it sits outside. */
+  const FRAME_RADIUS = 'border-radius: calc(var(--ms-cell) * 0.2 + 2px);';
+
   /** The box of an outline, in cells: placed with `calc` on the cell size, 2 px outside the cells it frames. */
   function boxOf(o: { x: number; y: number; w: number; h: number }): string {
     return `left: calc(${o.x} * (var(--ms-cell) + 1px) - 2px); top: calc(${o.y} * (var(--ms-cell) + 1px) - 2px); width: calc(${o.w} * var(--ms-cell) + ${o.w - 1} * 1px + 4px); height: calc(${o.h} * var(--ms-cell) + ${o.h - 1} * 1px + 4px);`;
@@ -273,10 +276,10 @@
       {#each outlines as o, i (i)}
         <div
           data-mark={o.kind}
-          class="ms-frame ms-frame-{o.kind} absolute rounded-lg border-(length:--ms-border-w) {OUTLINE[
+          class="ms-frame ms-frame-{o.kind} absolute border-(length:--ms-border-w) {OUTLINE[
             o.kind
           ]}"
-          style={boxOf(o)}
+          style="{boxOf(o)} {FRAME_RADIUS}"
         ></div>
       {/each}
     </div>
@@ -287,7 +290,8 @@
           <div class="absolute" style={boxOf(o)}>
             <span
               data-mark-count={o.badge}
-              class="bg-accent text-on-accent absolute -top-3 -right-2 flex items-center gap-0.5 rounded-full px-1.5 text-xs font-bold"
+              class="bg-accent text-on-accent absolute flex items-center gap-0.5 rounded-full px-1.5 text-xs font-bold"
+              style="top: calc(var(--ms-border-w) - 0.75rem); right: calc(var(--ms-border-w) - 0.5rem);"
             >
               <Bomb size={10} />
               {o.badge}

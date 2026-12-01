@@ -10,7 +10,6 @@
   import {
     continueAfter,
     countDone,
-    locateLesson,
     shortName,
     tutorialPathHref,
     type LessonPlace,
@@ -138,7 +137,7 @@
 
   /** Where the solved panel leads: the next lesson, or the first motif after the basics; null at the path's end. */
   const target = $derived(continueAfter(place, done));
-  const targetIsPattern = $derived(target ? locateLesson(target.id)?.tab === 'patterns' : false);
+  const targetIsPattern = $derived(target?.tab === 'patterns');
   /** "Skip" only walks the tab's own order: at its end it leaves for the path. */
   const skipHref = $derived(
     place.next
@@ -146,7 +145,7 @@
       : tutorialPathHref(place.tab)
   );
   const nextHref = $derived(
-    target ? resolve('/games/tutorial/[id]', { id: target.id }) : tutorialPathHref(place.tab)
+    target ? resolve('/games/tutorial/[id]', { id: target.lesson.id }) : tutorialPathHref(place.tab)
   );
 </script>
 
@@ -324,9 +323,9 @@
           >
             {targetIsPattern
               ? isPattern
-                ? m.minesweeper_done_next_pattern({ name: shortName(target.title()) })
-                : m.minesweeper_done_first_pattern({ name: shortName(target.title()) })
-              : m.minesweeper_done_next_lesson({ name: shortName(target.title()) })}
+                ? m.minesweeper_done_next_pattern({ name: shortName(target.lesson.title()) })
+                : m.minesweeper_done_first_pattern({ name: shortName(target.lesson.title()) })
+              : m.minesweeper_done_next_lesson({ name: shortName(target.lesson.title()) })}
           </Button>
         {:else}
           <Button

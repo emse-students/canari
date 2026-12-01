@@ -137,13 +137,14 @@
    * `--ms-cell`; nothing else decides a size.
    */
   .ms-cell {
-    --ms-glyph: calc(var(--ms-cell) * 0.5);
+    /* A grid that must stay readable when shrunk (the replay's fit) sets `--ms-glyph-ratio` on its layer. */
+    --ms-glyph: calc(var(--ms-cell) * var(--ms-glyph-ratio, 0.5));
     border-radius: calc(var(--ms-cell) * 0.2);
   }
 
   .ms-cell :global(.ms-icon) {
-    width: calc(var(--ms-cell) * 0.5);
-    height: calc(var(--ms-cell) * 0.5);
+    width: var(--ms-glyph);
+    height: var(--ms-glyph);
   }
 
   /*

@@ -67,16 +67,18 @@ describe('where the end of a lesson leads (owner, 2026-12-01)', () => {
   const place = (id: string) => locateLesson(id)!;
 
   it('walks the tab order, and crosses from the last basics lesson to the first pattern not done', () => {
-    expect(continueAfter(place(LESSONS[0].id), new Set())?.id).toBe(LESSONS[1].id);
+    expect(continueAfter(place(LESSONS[0].id), new Set())?.lesson.id).toBe(LESSONS[1].id);
     const last = place(LESSONS.at(-1)!.id);
-    expect(continueAfter(last, new Set())?.id).toBe(tabLessons('patterns')[0].id);
+    expect(continueAfter(last, new Set())?.lesson.id).toBe(tabLessons('patterns')[0].id);
     const first = tabLessons('patterns')[0].id;
-    expect(continueAfter(last, new Set([first]))?.id).toBe(tabLessons('patterns')[1].id);
+    expect(continueAfter(last, new Set([first]))?.lesson.id).toBe(tabLessons('patterns')[1].id);
   });
 
   it('falls back to the first pattern when all are done, and ends the path after the last pattern', () => {
     const all = new Set(tabLessons('patterns').map((l) => l.id));
-    expect(continueAfter(place(LESSONS.at(-1)!.id), all)?.id).toBe(tabLessons('patterns')[0].id);
+    expect(continueAfter(place(LESSONS.at(-1)!.id), all)?.lesson.id).toBe(
+      tabLessons('patterns')[0].id
+    );
     expect(continueAfter(place(tabLessons('patterns').at(-1)!.id), new Set())).toBeNull();
   });
 });

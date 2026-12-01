@@ -15,6 +15,12 @@ import {
 /** Pointer movement (px) past which a pending tap or long press is treated as a pan. */
 export const PAN_THRESHOLD_PX = 10;
 
+/** Two taps on the same target within this window zoom instead of acting twice. */
+export const DOUBLE_TAP_MS = 280;
+
+/** Base duration of the animated zoom a double-tap or a reset triggers; the owner scales it by the animation setting. */
+export const VIEW_TRANSITION_BASE_MS = 220;
+
 /** What a viewport needs from its owner. */
 export interface ViewportOptions {
   /** Room kept free around the board for floating controls. */
@@ -70,12 +76,43 @@ export class MinesweeperViewport {
   readonly #pointers = new Map<number, { x: number; y: number }>();
   #dragPointerId: number | null = null;
   #dragOrigin = { x: 0, y: 0, panX: 0, panY: 0 };
+  #lastTap: { key: unknown; at: number } | null = null;
 
   constructor(options: ViewportOptions) {
     this.#options = options;
     const i = options.insets;
     // A board larger than the screen may be dragged past its edge by the largest reserved space, plus a little.
     this.#panMargin = Math.max(i.top, i.right, i.bottom, i.left) + 8;
+  }
+
+  /** The layer's inline style: the view as a transform, animated only while a zoom animation plays. */
+  get layerStyle(): string {
+    const transition = this.viewTransition
+      ? `transform ${this.#options.transitionMs()}ms ease-out`
+      : 'none';
+    return `transform: translate3d(${this.panX}px, ${this.panY}px, 0) scale(${this.scale}); transform-origin: 0 0; transition: ${transition};`;
+  }
+
+  /** Forgets the last tap: the next one starts a new pair. */
+  resetTap() {
+    this.#lastTap = null;
+  }
+
+  /**
+   * THE ONE DOUBLE-TAP DETECTOR: records a tap on `key` (a cell, or any constant for a whole stage) and, when it follows
+   * a tap on the same key within {@link DOUBLE_TAP_MS}, zooms at the point and returns true. The caller decides WHICH
+   * taps count (touch only, a setting, the first tap having dug) and calls {@link resetTap} for the ones that do not.
+   */
+  doubleTap(key: unknown, clientX: number, clientY: number): boolean {
+    const now = performance.now();
+    const last = this.#lastTap;
+    if (last && last.key === key && now - last.at < DOUBLE_TAP_MS) {
+      this.#lastTap = null;
+      this.toggleZoomAt(clientX, clientY);
+      return true;
+    }
+    this.#lastTap = { key, at: now };
+    return false;
   }
 
   /** How many pointers are down on the viewport right now. */
@@ -325,6 +362,7 @@ export class MinesweeperViewport {
       const dy = e.clientY - this.#dragOrigin.y;
       if (Math.hypot(dx, dy) > PAN_THRESHOLD_PX) {
         this.#options.onViewGesture?.('pan');
+        this.#lastTap = null;
         this.#dragPointerId = null;
         this.#isPanning = true;
         this.#isPinching = false;

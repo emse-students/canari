@@ -205,6 +205,23 @@ describe('MinesweeperReplay', () => {
       expect(scaleOf()).toBeCloseTo(384 / 231, 2);
     });
 
+    it('refits when the stage changes (a rotation) while the view is still the automatic fit', async () => {
+      api.fetchReplay.mockResolvedValue(GAME);
+      await open();
+      observed?.();
+      flushSync();
+      const portrait = scaleOf();
+      sizes.width = 800;
+      sizes.height = 300;
+      observed?.();
+      flushSync();
+      // Landscape: the height (300 - 16) now limits the 231 px board.
+      expect(scaleOf()).toBeCloseTo(284 / 231, 2);
+      expect(scaleOf()).not.toBeCloseTo(portrait, 2);
+      sizes.width = 400;
+      sizes.height = 600;
+    });
+
     it('zooms with the wheel around the pointer, and never past the game bounds', async () => {
       api.fetchReplay.mockResolvedValue(GAME);
       await open();

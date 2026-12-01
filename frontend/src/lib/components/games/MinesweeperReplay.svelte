@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { ArrowLeft, Pause, Play, RotateCcw } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import Button from '$lib/components/ui/Button.svelte';
@@ -9,7 +9,7 @@
   import { EMPTY_CELL_VIEWS, syncCellViews } from '$lib/minesweeper/cellViews';
   import { createReplay, type Replay } from '$lib/minesweeper/replay';
   import { animationFactor, animationMs, loadMinesweeperSettings } from '$lib/minesweeper/settings';
-  import { MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
+  import { MinesweeperViewport, VIEW_TRANSITION_BASE_MS } from '$lib/minesweeper/viewport.svelte';
   import { m } from '$lib/paraglide/messages';
   import { refusalStatus } from '$lib/utils/apiRefusal';
   import { sideSafePadding } from '$lib/utils/sideSafeArea';
@@ -36,10 +36,6 @@
 
   /** Room kept around the board in the stage: a little breathing space, no floating controls here. */
   const VIEW_INSETS = { top: 8, right: 8, bottom: 8, left: 8 };
-  /** Base duration of the animated double-tap zoom, scaled by the animation setting (the game's value). */
-  const VIEW_TRANSITION_BASE_MS = 220;
-  /** Two taps within this window zoom. */
-  const DOUBLE_TAP_MS = 280;
 
   /** Playback speeds offered: a real game is often a minute or more. */
   const SPEEDS = [1, 2, 4, 8] as const;
@@ -57,15 +53,16 @@
   let positionMs = $state(0);
   let playing = $state(false);
   let speed = $state<Speed>(1);
-  /** The game's own zoom and pan, over the same grid geometry (28 px cells, 1 px gap) the game draws. */
+  /** The device's settings, read ONCE: the animation speed and the double-tap zoom are the game's own. */
+  const deviceSettings = loadMinesweeperSettings();
+  const animFactor = animationFactor(deviceSettings.animations);
+  const transitionMs = animationMs(VIEW_TRANSITION_BASE_MS, deviceSettings.animations);
+  /** The game's own zoom and pan, over the same grid geometry (28/32 px cells, 1 px gap) the game draws. */
   const vp = new MinesweeperViewport({
     insets: VIEW_INSETS,
-    transitionMs: () => animationMs(VIEW_TRANSITION_BASE_MS, loadMinesweeperSettings().animations),
+    transitionMs: () => transitionMs,
+    onViewGesture: (kind) => Log.d('games', `replay view gesture ${kind} score=${scoreId}`),
   });
-  /** The device's animation setting: the cells' colour crossfade follows it, as in the game itself. */
-  const animFactor = animationFactor(loadMinesweeperSettings().animations);
-  /** Time of the last tap, to recognise a double-tap (zoom in on the point, or back to the fit). */
-  let lastTapAt = 0;
 
   const lastMove = $derived(data && shown > 0 ? data.moves[shown - 1] : null);
   /** Where the game ends: its last move. */
@@ -88,16 +85,17 @@
   function handleStageClick(e: MouseEvent) {
     if (vp.justPanned) {
       vp.justPanned = false;
-      lastTapAt = 0;
+      vp.resetTap();
       return;
     }
-    const now = performance.now();
-    if (lastTapAt && now - lastTapAt < DOUBLE_TAP_MS) {
-      lastTapAt = 0;
-      vp.toggleZoomAt(e.clientX, e.clientY);
+    // As in the game: a double-tap zooms on touch only, and only when the setting is on.
+    if (!deviceSettings.doubleTapZoom || vp.lastPointerType !== 'touch') {
+      vp.resetTap();
       return;
     }
-    lastTapAt = now;
+    if (vp.doubleTap('stage', e.clientX, e.clientY)) {
+      Log.d('games', `replay double-tap zoom score=${scoreId} scale=${vp.scale.toFixed(2)}`);
+    }
   }
 
   onMount(() => {
@@ -113,6 +111,9 @@
         data = loaded;
         showMoves(0);
         phase = 'ready';
+        // Fit once the stage is drawn, as the game does after a board change.
+        await tick();
+        vp.centerView();
         Log.d('games', `replay loaded score=${scoreId} moves=${loaded.moves.length}`);
       } catch (e) {
         if (cancelled) return;
@@ -239,9 +240,7 @@
         <div
           bind:this={vp.layerEl}
           class="absolute top-0 left-0 w-fit will-change-transform"
-          style="transform: translate3d({vp.panX}px, {vp.panY}px, 0) scale({vp.scale}); transform-origin: 0 0; transition: {vp.viewTransition
-            ? `transform ${animationMs(VIEW_TRANSITION_BASE_MS, loadMinesweeperSettings().animations)}ms ease-out`
-            : 'none'};"
+          style="{vp.layerStyle} --ms-glyph-ratio: 0.7;"
         >
           <div
             role="presentation"

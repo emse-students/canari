@@ -64,7 +64,7 @@
     haptic,
   } from '$lib/minesweeper/haptics';
   import type { Insets } from '$lib/minesweeper/view';
-  import { MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
+  import { VIEW_TRANSITION_BASE_MS, MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
   import {
     ArrowLeft,
     Bomb,
@@ -106,10 +106,6 @@
     if (settings.haptics) haptic(pattern);
   }
 
-  /** Two taps on the same cell within this window zoom instead of acting twice. */
-  const DOUBLE_TAP_MS = 280;
-  /** Base duration of the animated zoom a double-tap or a reset triggers; scaled by the animation setting. */
-  const VIEW_TRANSITION_BASE_MS = 220;
   const viewTransitionMs = $derived(animationMs(VIEW_TRANSITION_BASE_MS, settings.animations));
   /** Room kept free around the board for the floating controls (top bar, mode button). */
   const FIT_INSETS: Insets = { top: 64, right: 8, bottom: 88, left: 8 };
@@ -274,10 +270,7 @@
     transitionMs: () => viewTransitionMs,
     onViewGesture: (kind) => {
       clearLongPressTimer();
-      if (kind === 'pan') {
-        longPressed = false;
-        lastTap = null;
-      }
+      if (kind === 'pan') longPressed = false;
     },
     onRelease: () => {
       // A finger lifted before the long press fired is a tap, not a hold.
@@ -285,8 +278,6 @@
     },
   });
 
-  /** Cell and time of the last tap that dug, to recognise a double-tap. */
-  let lastTap: { cell: number; at: number } | null = null;
   /** Cell under the pointer that is being held for a long press. */
   let pressedCell: number | null = null;
 
@@ -339,7 +330,7 @@
     rankedMode = false;
     firstClickBusy = false;
     pendingCell = null;
-    lastTap = null;
+    vp.resetTap();
     elapsedMs = 0;
     installBoard(createBoard(DEFAULT_CONFIG));
   }
@@ -686,15 +677,9 @@
       return;
     }
     if (settings.doubleTapZoom && vp.lastPointerType === 'touch' && !shortPressFlags(i)) {
-      const now = performance.now();
-      if (lastTap && lastTap.cell === i && now - lastTap.at < DOUBLE_TAP_MS) {
-        lastTap = null;
-        vp.toggleZoomAt(e.clientX, e.clientY);
-        return;
-      }
-      lastTap = { cell: i, at: now };
+      if (vp.doubleTap(i, e.clientX, e.clientY)) return;
     } else {
-      lastTap = null;
+      vp.resetTap();
     }
     primaryAction(i % board.width, Math.floor(i / board.width));
   }
@@ -784,9 +769,7 @@
       <div
         bind:this={vp.layerEl}
         class="absolute top-0 left-0 w-fit will-change-transform"
-        style="transform: translate3d({vp.panX}px, {vp.panY}px, 0) scale({vp.scale}); transform-origin: 0 0; transition: {vp.viewTransition
-          ? `transform ${viewTransitionMs}ms ease-out`
-          : 'none'};"
+        style={vp.layerStyle}
       >
         <!-- One set of handlers for all cells (delegated), instead of five per cell. -->
         <div
