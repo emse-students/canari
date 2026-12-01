@@ -34,7 +34,7 @@ describe('the system actor', () => {
       // same object literal), and it is never an empty or literal id.
       return [...src.matchAll(/actorName: SYSTEM_ACTOR_NAME/g)].some((m) => {
         const around = src.slice(Math.max(0, m.index - 120), m.index + 80);
-        return !around.includes('SYSTEM_ACTOR_ID') || /actorId:s*(''|"")/.test(around);
+        return !around.includes('SYSTEM_ACTOR_ID') || /actorId:\s*(''|"")/.test(around);
       });
     });
     expect(offenders).toEqual([]);
