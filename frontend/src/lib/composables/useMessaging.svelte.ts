@@ -3747,7 +3747,11 @@ export function useMessaging() {
           lastInbound.serverTimestamp,
           // THE FLUSH RAISES ONE BANNER FOR N MESSAGES, and the server may have pushed each of them.
           inbound.length,
-          inbound.map((msg) => ({ senderId: msg.senderId, at: msg.timestamp.getTime() })),
+          inbound.map((msg) => ({
+            senderId: msg.senderId,
+            at: msg.timestamp.getTime(),
+            serverAt: msg.serverTimestamp ?? 0,
+          })),
           // The banner's message is the LAST one, so its proof is the one that names the speaker.
           authorProvenIds.has(lastInbound.id),
           arrival.seen

@@ -278,3 +278,4 @@ skip apps/social-service/src/migrations/185_form_fingerprint_stale_stamps.sql UP
 replay apps/social-service/src/migrations/186_form_seat_holds.sql SET timeout, transaction wrapper, CREATE TABLE
 skip apps/social-service/src/migrations/187_formation_fsss_is_fisa.sql ALTER TABLE spaces is not schema-only
 replay apps/social-service/src/migrations/188_alumni_duplicate_announcements.sql SET timeout, transaction wrapper, CREATE TABLE
+skip apps/social-service/src/migrations/189_profile_correction_rows_system_actor.sql UPDATE post_notifications SET is not schema-only

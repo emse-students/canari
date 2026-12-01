@@ -3,6 +3,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, type EntityManager } from 'typeorm';
 import { PostNotification } from './entities/post-notification.entity';
 import { Post } from './entities/post.entity';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from './system-actor';
+
+// Re-exported so existing importers keep one door; the definition is `system-actor.ts`.
+export { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME };
 import { PushService } from '../push/push.service';
 import { AccountBellsService, bellTargetOf } from '../follows/account-bells.service';
 import {
@@ -273,8 +277,8 @@ export function bellRowActorAccountSql(n: string): string {
  * THE PICTURE OF A PUSH: an association's logo when the notice speaks for one, the actor's face
  * otherwise - and NO FACE AT ALL for an association whose logo is absent or refused, because the
  * actor of such a notice is the member who acted in its name, whom the notice must never show
- * (decision 11 of moderation-authority). Nor for a notice with no person as its actor (the anonymous
- * or system actor). Callers log the association case: it is a data gap, not a path.
+ * (decision 11 of moderation-authority). Nor for an anonymous actor. The SYSTEM actor has no face but
+ * has the Canari mark: `{ kind: 'system' }`, which the devices draw as the mark. Callers log the association case: it is a data gap, not a path.
  */
 export function pushIconOf(data: {
   actorId: string;
@@ -284,7 +288,10 @@ export function pushIconOf(data: {
   const logoId = publicMediaIconId(data.associationLogoMediaId);
   if (logoId) return { kind: 'publicMedia', mediaId: logoId };
   if (data.associationId) return undefined;
-  if (!data.actorId || data.actorId === SYSTEM_ACTOR_ID) return undefined;
+  // The platform's own notice wears the Canari mark: the ONE case where "no person" is a picture
+  // (an anonymous actor and an association with no logo stay pictureless, never Canari's face).
+  if (data.actorId === SYSTEM_ACTOR_ID) return { kind: 'system' };
+  if (!data.actorId) return undefined;
   return { kind: 'user', userId: data.actorId };
 }
 
@@ -426,16 +433,6 @@ export function hiddenCommentTextWithheldSql(n: string): string {
  */
 export const ANONYMOUS_NOTIFICATION_ACTOR_ID = '';
 export const ANONYMOUS_NOTIFICATION_ACTOR_NAME = 'Anonyme';
-
-/**
- * The name a notification gives as its actor when no PERSON acted on the reader - the platform
- * itself: an admin answering a profile correction for it, a form reminder, a payment provider's
- * answer. One constant, so every such row names the platform the same way.
- */
-export const SYSTEM_ACTOR_NAME = 'Canari';
-
-/** The `actorId` of a notice no person acted on - the platform, which has no face to show. */
-export const SYSTEM_ACTOR_ID = 'system';
 
 /**
  * `content` with `icon`, when there is one: the bookings' builders take no picture of their own.

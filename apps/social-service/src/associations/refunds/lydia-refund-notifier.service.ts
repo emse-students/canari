@@ -1,8 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import {
-  PostNotificationsService,
-  SYSTEM_ACTOR_NAME,
-} from '../../posts/post-notifications.service';
+import { PostNotificationsService } from '../../posts/post-notifications.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../../posts/system-actor';
 import { PushService } from '../../push/push.service';
 import { lydiaRefundIssuedContent } from '../../push/push-content';
 import { NOTIFICATIONS_TARGET } from '../../push/push-target';
@@ -24,9 +22,6 @@ import { LYDIA_REFUND_ISSUED_TYPE } from './refund-codes';
  * default) still tells them, and the refund's audit row is the record.
  */
 export const LYDIA_REFUND_NOTIFICATIONS_ENABLED = false;
-
-/** Who the row names as its actor: the association refunded, not a person the payer knows. */
-const SYSTEM_ACTOR_ID = 'system';
 
 /**
  * TELLS A PAYER THAT AN ASSOCIATION REFUNDED THEM. One bell row (`lydia_refund_issued`, the
