@@ -89,7 +89,15 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
     ALTER TABLE submissions
       ADD COLUMN IF NOT EXISTS "formId" uuid,
       ADD COLUMN IF NOT EXISTS "paymentStatus" varchar NOT NULL DEFAULT 'free',
-      ADD COLUMN IF NOT EXISTS "lydiaVendorToken" varchar(256);
+      ADD COLUMN IF NOT EXISTS "lydiaVendorToken" varchar(256),
+      -- What the account erasure writes on an answer (account-erasure.ts): a suite that runs the
+      -- erasure on this schema executes its statements on every table present, so a table here
+      -- carries every column they name, typed as the entity declares it.
+      ADD COLUMN IF NOT EXISTS "userId" varchar(255),
+      ADD COLUMN IF NOT EXISTS email varchar,
+      ADD COLUMN IF NOT EXISTS answers jsonb NOT NULL DEFAULT '{}',
+      ADD COLUMN IF NOT EXISTS "respondentIdentity" jsonb,
+      ADD COLUMN IF NOT EXISTS "paymentSettledBy" varchar(64);
     -- A payment delegation request (delegation_requested's gate).
     CREATE TABLE IF NOT EXISTS associations (id uuid PRIMARY KEY);
     ALTER TABLE associations
