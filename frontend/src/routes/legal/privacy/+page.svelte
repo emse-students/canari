@@ -129,13 +129,18 @@
           lire (principe 1 de « Nos principes », vos messages sont à vous). Il n'en connaît que
           l'heure, la durée et le volume de chaque connexion, rattachés à votre compte. Vos mails
           restent dans la mémoire de l'application le temps de les lire et ne sont jamais copiés
-          ailleurs. Vous pouvez y ouvrir n'importe quelle boîte de l'École dont vous avez le mot de
-          passe (la vôtre, ou une boîte partagée ou d'association) en tapant son adresse. Votre mot
-          de passe n'est conservé que si vous cochez « Se souvenir », et seulement sur votre
-          appareil, chiffré avec la clé de cet appareil, avec l'adresse de la boîte qu'il ouvre ; il
-          est effacé à la déconnexion. Les images distantes d'un mail ne sont chargées que si vous
-          le demandez pour ce mail, pour qu'aucun expéditeur ne sache quand et où vous l'avez lu
-          (principe 3, votre attention n'est pas à vendre).
+          ailleurs. Seul le mail que vous êtes en train d'écrire est gardé sur votre appareil,
+          chiffré avec la clé de cet appareil et rattaché à la boîte d'où vous l'écrivez, pour qu'un
+          réseau perdu ou une fermeture de l'application ne vous le fasse pas perdre : il est effacé
+          dès que le serveur de l'École le détient, et à la déconnexion de la boîte (il reste sur
+          l'appareil, rattaché à sa boîte, si le service Mail est coupé côté serveur). Vous pouvez y
+          ouvrir n'importe quelle boîte de l'École dont vous avez le mot de passe (la vôtre, ou une
+          boîte partagée ou d'association) en tapant son adresse. Votre mot de passe n'est conservé
+          que si vous cochez « Se souvenir », et seulement sur votre appareil, chiffré avec la clé
+          de cet appareil, avec l'adresse de la boîte qu'il ouvre ; il est effacé à la déconnexion.
+          Les images distantes d'un mail ne sont chargées que si vous le demandez pour ce mail, pour
+          qu'aucun expéditeur ne sache quand et où vous l'avez lu (principe 3, votre attention n'est
+          pas à vendre).
         </dd>
       </div>
       <div>
@@ -1311,10 +1316,16 @@
           <tr>
             <td>Préférences et brouillons (stockage local)</td>
             <td>
-              Thème, émojis récents, brouillon de publication, identifiant de l'appareil, visite
-              guidée déjà vue
+              Thème, émojis récents, identifiant de l'appareil, visite guidée déjà vue. Ce que vous
+              êtes en train de saisir (réponses à un formulaire, publication, commentaire, bio,
+              textes d'une association) est gardé sur l'appareil jusqu'à son envoi ; les réponses à
+              un formulaire et le mail en cours d'écriture y sont chiffrés avec la clé de l'appareil
+              (le mail est rattaché à sa boîte et survit à une coupure du service Mail côté serveur)
             </td>
-            <td>Jusqu'à leur effacement</td>
+            <td>
+              Jusqu'à l'envoi, puis effacés ; tout est effacé à la déconnexion et à la suppression
+              du compte
+            </td>
           </tr>
           <tr>
             <td>Raccourcis de conversation (application Android)</td>

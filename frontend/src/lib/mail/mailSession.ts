@@ -2,6 +2,7 @@ import { Log } from '$lib/utils/Log';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 import { classifyMailFailure, MailError } from './mailErrors';
 import { eraseMailLocalData } from './mailLocalData';
+import { eraseMailLocalDrafts } from './mailLocalDraft';
 import type { MailAccount } from './mailTypes';
 import {
   forgetMailPassword,
@@ -314,7 +315,12 @@ export class MailSession {
     const token = this.token;
     this.token = null;
     this.authName = null;
-    if (!options.keepRemembered) forgetMailPassword(this.context.userId, this.store);
+    if (!options.keepRemembered) {
+      forgetMailPassword(this.context.userId, this.store);
+      // What was being written belongs to the mailbox just left: a later sign-in, possibly to another
+      // mailbox, never finds it (and a seal in flight never lands after this).
+      eraseMailLocalDrafts(this.context.userId, this.store);
+    }
     this.setState({ kind: 'signed_out' });
     if (token) await this.endQuietly(token);
     this.soap.close();
