@@ -1,3 +1,0 @@
-### Fixed - work the Android suspension cut was logged as the server being unreachable
-
-A request exposed to the app's suspension (in flight across the edge, or started off screen) whose transport failure arrives before any answer since the edge is now marked on its own error (its class and retries are unchanged), never fed to the connectivity store, and said as such at the raw delivery routes, the pending pull, the sweep, the roster, key packages and sends, with one summary line ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#a-request-the-suspension-cut-is-not-a-server-failure)).
