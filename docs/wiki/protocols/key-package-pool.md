@@ -885,3 +885,21 @@ start's purge (`freshStart`, `republishKeyMaterial`) the fallback must be republ
 served a stale one and the `NoMatchingKeyPackage` loop is back. If the publication then fails too,
 that is its own `[KP] Publication failed` line, never a second line for the same count. Tests:
 `mlsDeliveryApi.roundDeadline.test.ts`, `WebMlsService.keyPackageRound.test.ts`.
+
+## A POOL NEVER SENT IS FORGOTTEN (2026-12-01)
+
+**A third source of orphans, and the only one with a proof the device holds itself.** A round
+persists its private bundles BEFORE it publishes, and publishes the fallback before the pool. When the
+fallback's publication throws, the pool's request is never made - yet its fifty bundles stayed on
+disk, and the next round counted an empty server pool and minted fifty more. Measured on the bench
+iPhone 12 (`1.8.4-alpha.8`), an account at its device limit whose every round was refused
+`DeviceLimitReachedError`: **11 601 bundles (11 600 one-time) from 232 mint instants, a 32 351 336-byte
+`mls.bin`**, and an iOS notification extension killed at its 65 MB limit on every push
+([mobile](../frontend/mobile.md#the-extensions-memory-budget-2026-12-01)).
+
+`BaseMlsService.publishMintedRound` is now the one publish step of the web and the native round: a
+fallback publication that throws, for any cause, forgets the pool through `forgetKeyPackages` (the
+same native reclaim the purge uses) and rethrows. A pool whose OWN request failed is kept - that
+request may have landed with only its answer lost. Bundles already orphaned this way are not
+reclaimed: nothing durable says they were never sent, so the 84-day prune remains their bound.
+Tests: `WebMlsService.keyPackageRound.test.ts`.

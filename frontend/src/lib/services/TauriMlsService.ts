@@ -1568,13 +1568,8 @@ export class TauriMlsService extends BaseMlsService {
     const fallback = dated(nativeBatch.fallback);
     const poolPackages = nativeBatch.pool_packages.map(dated);
 
-    // Publish the static fallback KP (always refreshed on connection).
-    await this.publishKeyPackage(fallback);
-
-    // Bulk-publish new pool prekeys if any.
-    if (poolPackages.length > 0) {
-      await this.publishKeyPackages(poolPackages);
-    }
+    // The fallback (always refreshed on connection), then the pool; a pool never sent is forgotten.
+    await this.publishMintedRound(fallback, poolPackages);
 
     return fallback;
   }

@@ -17,3 +17,6 @@ request with no auth token (a `GetInfoRequest`, say), sent through the app's own
 working write can produce. Any `[MAIL-SOCKET] <id>: a write refused` line, or a mail log line ending
 `(transport, closed)`, means it is not fixed. If the installed build exposes no WebView to CDP, the
 reading is taken on a build that does - never with a real account's credentials.
+
+
+**2026-11-30 night, `1.8.4-alpha.8` ([sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)) - supported, not closed as worded.** The remembered mailbox's own session (no credential typed by the lane) opened a thread on the Mi 9T through the native socket: logcat `[MAIL-SOCKET] open <host>:443` then `2 open`, a SOAP answer drew the thread, no `a write refused`, no warning in the page. The `[MAIL-TLS] handshake complete` and `[MAIL-HTTP] ... answered` lines are page-side debug lines that logcat does not carry, and no `AUTH_REQUIRED` probe was sent; the lead may close the entry on the thread opened.

@@ -1282,6 +1282,31 @@ export function restoredConversationRow(
 }
 
 /**
+ * The list presentation of a STORED row (no live map yet), through the SAME derivation the live
+ * rows take: {@link restoredConversationRow} reads `kind` before any name parsing, then
+ * {@link resolveConversationListPresentation} draws it. A surface that parsed `meta.name` itself
+ * typed "Mes notes" as a group and drew it with a group id and group initials, never the account's
+ * own photo (owner, 2026-12-01, home "Discussions" widget).
+ */
+export function resolveStoredConversationPresentation(
+  meta: ConversationMeta,
+  userId: string
+): ConversationListPresentation {
+  const row = restoredConversationRow(meta, userId);
+  return resolveConversationListPresentation(
+    {
+      id: row.id,
+      name: row.name,
+      contactName: row.contactName,
+      conversationType: row.conversationType,
+      directPeerId: row.directPeerId,
+      metaName: meta.name,
+    },
+    userId
+  );
+}
+
+/**
  * THE UNREAD COUNT A LOAD ASSIGNS to a DM or group row: derived from the saved read point over the
  * messages the row holds ({@link derivedUnreadCount}), never from what arrived in this session.
  *
