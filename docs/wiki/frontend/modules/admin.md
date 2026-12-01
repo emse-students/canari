@@ -118,7 +118,8 @@ Proved against PostgreSQL in `bde-moderation.integration.spec.ts` (a BDE moderat
 spaces' reports, a validator its governed events, a member nothing).
 
 **The notices** (`AdminQueuesService.announce*`): to every global admin (`users.admin`) but the
-person who filed the item, actor = the platform, no text, one bell row each and one push each.
+person who filed the item, actor = the platform, no text, one bell row each and one push each - and,
+for a report only, to the moderators whose scope covers it (below).
 
 - `admin_profile_correction`: when core-service files a request (`ProfileCorrectionService.create` ->
   `POST /internal/notifications/profile-correction-filed`). Opens `/admin/profile-corrections`.
@@ -128,7 +129,30 @@ person who filed the item, actor = the platform, no text, one bell row each and 
   waits": a subject that already waited when this shipped, or whose announcement failed, is
   announced by its next report (review of 2026-11-18). The read and the write run under the subject's
   transaction-scoped advisory lock (`LOCK_REPORT_SUBJECT_SQL`), so two reports filed at once write
-  one notice. Opens `/admin/moderation`.
+  one notice. Opens `/admin/moderation`. **Who is told** (owner, 2026-12-01,
+  [decisions](../../decisions/owner-decisions-of-2026-12-01.md)), read from ONE statement,
+  `REPORT_REGULATORS_SQL` (`admin-queue-signal.service.ts`), which answers each regulator with its
+  role, never the reporter:
+  - any report but a nickname: every global admin (`admin`, *"Oui, toujours"*) AND every staff member
+    the queue's `reportInBdeScopeSql` admits (`scope`: a BDE's or an institution's `MODERATE` holders,
+    *"Oui, ceux du périmètre"*);
+  - a reported community NICKNAME: that community's moderators who may judge it (`community`,
+    `communityModeratesNicknameReportSql`: their roles grant moderation - `memberCanModerateSql`, the
+    SQL twin of `memberCanModerate`, legacy role keys included - and it is neither their own nickname
+    nor one they set); the global admins ONLY when there is none (*"Modérateurs, admins en recours"*).
+    Their row carries `meta.nickname`, its push opens the notifications list (`NOTIFICATIONS_TARGET`)
+    and the row reads "judge it from Modifier les pseudos": no route opens a community's panel. A
+    build before this change opens `/admin/moderation` from the row, which turns a non-moderator away.
+    A reporter who is the community's only able moderator tells nobody (they can act).
+
+  The bell gate serves the row while the notice is owed AND its reader is a global admin or is still
+  admitted by the predicate that chose them, re-asked over the announced report - so a moderator who
+  loses the grant loses it, and one regulator's review or dismissal clears it from every bell. The
+  badge's frame (`AdminQueueSignal`) reads the same statement minus the `community` role: a community
+  moderator does not open `/admin/moderation`, so they are never pinged to recount it, and the count
+  route answers them no `moderation` key. Proved against PostgreSQL in
+  `bde-moderation.integration.spec.ts`. Until 2026-12-01 a BDE moderator saw a new report only as a
+  badge, and a community moderator not at all.
 - `admin_alumni_duplicate` (owner, 2026-11-26: "quand il y a une fusion d'alumni, je devrais recevoir
   une notif, comme toutes les autres fonctionnalités de la console admin"; what a duplicate IS: the
   lead's reading of D55, [decisions of 2026-11-27](../../decisions/owner-decisions-of-2026-11-27.md)):
@@ -186,7 +210,7 @@ person who filed the item, actor = the platform, no text, one bell row each and 
 
 **They clear for every admin at once, from state**: the bell gate (`BELL_ROW_GATE`,
 [posts](posts.md#the-bell-re-checks-what-a-row-points-at-audit-of-2026-11-14)) serves a row only
-while its reader is a global admin AND the item still waits; nothing deletes it, the 90-day sweep
+while its reader is a global admin (for a report, or a regulator of it: its scope's moderator, its community's) AND the item still waits; nothing deletes it, the 90-day sweep
 does. A notice that reached somebody who is not (or no longer) an admin is served to nobody. A
 report notice is owed while a report of its subject waits that is the announced one, older, or newer
 but filed before the subject's NEXT notice (`reportNoticeOwedSql`): each notice answers for its own

@@ -1,5 +1,7 @@
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import { reportInBdeScopeSql } from '../spaces/bde-moderation';
+import { communityModeratesNicknameReportSql } from '../channels/community-nicknames';
 import { associationVisibleToViewerSql, eventVisibleToViewerSql } from '../spaces/reader-spaces';
 import { staleOpenAskedSql } from '../forms/stale-open-forms';
 import type { NotificationType } from '../push/notification-client-floor';
@@ -227,8 +229,18 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   admin_profile_correction: ({ reader, target }) => `(${isGlobalAdminSql(reader)}
     AND EXISTS (SELECT 1 FROM profile_correction_requests bell_pcr
       WHERE bell_pcr.id = ${target} AND ${profileCorrectionPendingSql('bell_pcr')}))`,
-  admin_report: ({ reader, target }) =>
-    `(${isGlobalAdminSql(reader)} AND ${reportNoticeOwedSql(target)})`,
+  // A report's notice reaches its REGULATORS (owner, 2026-12-01): shown while it is owed AND the
+  // reader is a global admin, or - re-asked over the announced report with the predicates that chose
+  // them (`REPORT_REGULATORS_SQL`) - a moderator the queue's scope admits (`reportInBdeScopeSql`: a
+  // BDE's, an institution's), or for a reported nickname a moderator of its community who may judge
+  // it (`communityModeratesNicknameReportSql`). So one regulator's answer clears it from every bell,
+  // and a moderator who loses the grant loses it. The CASE asks the scopes only of a reader who is
+  // not a global admin.
+  admin_report: ({ reader, target }) => `(${reportNoticeOwedSql(target)}
+    AND (CASE WHEN ${isGlobalAdminSql(reader)} THEN true
+      ELSE EXISTS (SELECT 1 FROM content_reports bell_rep WHERE bell_rep.id = ${target}
+        AND (${reportInBdeScopeSql('bell_rep', reader)}
+          OR ${communityModeratesNicknameReportSql('bell_rep', reader)})) END))`,
   // An Alumni duplicates notice is ONE row for a batch: keyed on the batch's first duplicate, naming
   // every one in `meta.duplicateUuids`. It stays while ANY of them still waits for an attachment
   // and is gone from every admin bell once none does. A row with no batch in its meta names the one

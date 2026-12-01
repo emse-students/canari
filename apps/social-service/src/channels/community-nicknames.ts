@@ -9,6 +9,8 @@
  * The rule itself is `visible-text.ts`, kept byte-identical on both sides (a declared duplicate).
  */
 
+import { memberCanModerateSql } from './moderation-grant';
+
 export {
   NICKNAME_MAX_LENGTH,
   NICKNAME_TOO_LONG,
@@ -83,6 +85,22 @@ export function parseNicknameReportSubject(
  */
 export function nicknameReportMemberSql(r: string, m: string): string {
   return `${m}.id = (CASE WHEN ${r}."contentType" = 'nickname' THEN split_part(${r}."contentId", '@', 1)::uuid END)`;
+}
+
+/**
+ * SQL: user `reader` (an expression) MODERATES nickname report row `r` in its community: they hold the
+ * moderation grant there (`memberCanModerateSql`, the twin of `memberCanModerate`, the community's own
+ * door) and it is not their own case - neither the reported person nor who set the reported nickname,
+ * the rule `CommunityNicknamesService` lists and dismisses by. A report of another type answers false.
+ * One definition for who is TOLD of a reported nickname (`REPORT_REGULATORS_SQL`) and for the bell
+ * gate that keeps the notice (`BELL_ROW_GATE.admin_report`), owner, 2026-12-01.
+ */
+export function communityModeratesNicknameReportSql(r: string, reader: string): string {
+  return `EXISTS (SELECT 1 FROM channel_members cn_named
+      JOIN channel_members cn_mod ON cn_mod."workspaceId" = cn_named."workspaceId" AND cn_mod."userId" = ${reader}
+      WHERE ${nicknameReportMemberSql(r, 'cn_named')}
+        AND cn_named."userId" <> ${reader} AND cn_named."nicknameSetBy" IS DISTINCT FROM ${reader}
+        AND ${memberCanModerateSql('cn_mod')})`;
 }
 
 /**

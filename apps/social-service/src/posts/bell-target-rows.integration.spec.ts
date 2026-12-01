@@ -113,7 +113,7 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
         campus varchar(32), cursus jsonb NOT NULL DEFAULT '[]', posts text[] NOT NULL DEFAULT '{}');
       CREATE TABLE associations (id uuid PRIMARY KEY, name varchar NOT NULL, slug varchar NOT NULL,
         type varchar NOT NULL DEFAULT 'association', archived boolean NOT NULL DEFAULT false,
-        "isBDE" boolean NOT NULL DEFAULT false);
+        "isBDE" boolean NOT NULL DEFAULT false, "parentAssociationId" uuid);
       CREATE TABLE posts (id uuid PRIMARY KEY, "authorId" varchar(255) NOT NULL,
         "associationId" uuid, "studentsOnly" boolean NOT NULL DEFAULT false, "reachPublic" varchar(16),
         "reachSpaces" jsonb, anonymous boolean NOT NULL DEFAULT false,
@@ -584,7 +584,8 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     const both = ['admin_profile_correction', 'admin_report'];
     expect(await servedTo171('adm')).toEqual(both);
     expect(await servedTo171('adm2')).toEqual(both);
-    // A row that reached somebody who is not a global admin is served to nobody.
+    // A row that reached somebody who is neither a global admin nor a moderator of its scope is
+    // served to nobody (the scope's own case: bde-moderation.integration.spec).
     expect(await servedTo171('f1')).toEqual([]);
     // A build before the floor is not served a type it cannot draw.
     expect(await served('adm')).toEqual([]);

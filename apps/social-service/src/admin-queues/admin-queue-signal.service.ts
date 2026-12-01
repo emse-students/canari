@@ -4,6 +4,10 @@ import { DataSource } from 'typeorm';
 import { RedisService } from '../common/redis/redis.service';
 import { bdeModeratesCommentSql, reportInBdeScopeSql } from '../spaces/bde-moderation';
 import { holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import {
+  communityModeratesNicknameReportSql,
+  nicknameReportMemberSql,
+} from '../channels/community-nicknames';
 
 /**
  * The frame every admin badge refetches on (`frontend/src/lib/admin/adminQueueCounts.svelte.ts`).
@@ -40,6 +44,33 @@ const REPORTED_COMMENTS_SQL = `aqs_cm AS MATERIALIZED (SELECT aqs_r0.id AS "repo
 const COMMENT_IN_SCOPE_SQL = `EXISTS (SELECT 1 FROM aqs_cm JOIN posts rp ON rp.id = aqs_cm."postId"
   WHERE aqs_cm."reportId" = aqs_r.id AND ${bdeModeratesCommentSql('aqs_c.uid', 'rp', 'aqs_cm.comment')})`;
 
+/** Why an account regulates a report: the platform, a BDE's (or an institution's) scope, a community. */
+export type ReportRegulatorRole = 'admin' | 'scope' | 'community';
+
+/**
+ * WHO REGULATES REPORTS `$1` (uuid[]), and as what - ONE statement, read by the badge's frame (below)
+ * and by the report's notice (`AdminQueuesService.announceReport`), so who recounts and who is told
+ * cannot disagree (owner, 2026-12-01):
+ * - `admin`: every global admin, for every report;
+ * - `scope`: every staff member the queue's own scope primitive (`reportInBdeScopeSql`) admits for
+ *   one of them - the moderators of the BDE, or of the institution, whose scope covers the content;
+ * - `community`: for a reported community NICKNAME, the moderators of that community who may judge it
+ *   (`communityModeratesNicknameReportSql`: never their own case).
+ * Answers `uid`, `role`; an account may come once per role.
+ */
+export const REPORT_REGULATORS_SQL = `WITH ${REPORTED_COMMENTS_SQL}
+    SELECT id AS uid, 'admin' AS role FROM users WHERE admin = true
+    UNION SELECT aqs_c.uid, 'scope' AS role FROM ${STAFF_SQL}
+    WHERE EXISTS (SELECT 1 FROM content_reports aqs_r
+      WHERE aqs_r.id = ANY($1::uuid[])
+        AND ${reportInBdeScopeSql('aqs_r', 'aqs_c.uid', COMMENT_IN_SCOPE_SQL)})
+    UNION SELECT aqs_cm_mod."userId" AS uid, 'community' AS role
+      FROM content_reports aqs_r
+      JOIN channel_members aqs_named ON ${nicknameReportMemberSql('aqs_r', 'aqs_named')}
+      JOIN channel_members aqs_cm_mod ON aqs_cm_mod."workspaceId" = aqs_named."workspaceId"
+      WHERE aqs_r.id = ANY($1::uuid[])
+        AND ${communityModeratesNicknameReportSql('aqs_r', 'aqs_cm_mod."userId"')}`;
+
 /**
  * Who may act on the change - the global admins and, for a scoped queue, every account the queue's
  * own scope primitive admits for it (the predicate the counts and the queue page apply), so a BDE
@@ -49,12 +80,9 @@ const COMMENT_IN_SCOPE_SQL = `EXISTS (SELECT 1 FROM aqs_cm JOIN posts rp ON rp.i
 const RECIPIENTS_SQL: Record<AdminQueueChange['queue'], string> = {
   'profile-corrections': `SELECT id AS uid FROM users WHERE admin = true`,
   'alumni-duplicates': `SELECT id AS uid FROM users WHERE admin = true`,
-  moderation: `WITH ${REPORTED_COMMENTS_SQL}
-    SELECT id AS uid FROM users WHERE admin = true
-    UNION SELECT aqs_c.uid FROM ${STAFF_SQL}
-    WHERE EXISTS (SELECT 1 FROM content_reports aqs_r
-      WHERE aqs_r.id = ANY($1::uuid[])
-        AND ${reportInBdeScopeSql('aqs_r', 'aqs_c.uid', COMMENT_IN_SCOPE_SQL)})`,
+  // The badge counts what `/admin/moderation` lists, which a community's moderators do not open:
+  // they are told of a nickname by its notice, never pinged to recount a queue they have no count in.
+  moderation: `SELECT uid FROM (${REPORT_REGULATORS_SQL}) aqs_reg WHERE role <> 'community'`,
   agenda: `SELECT id AS uid FROM users WHERE admin = true
     UNION SELECT aqs_c.uid FROM ${STAFF_SQL}
     WHERE ${holdsBdeAgendaRightOverSql('aqs_c.uid', '$1::uuid')}`,

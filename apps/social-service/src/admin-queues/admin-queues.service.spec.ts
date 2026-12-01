@@ -6,6 +6,7 @@ import {
   REPORT_ALREADY_ANNOUNCED_SQL,
   alumniDuplicatePendingSql,
 } from './admin-queue-sql';
+import { REPORT_REGULATORS_SQL } from './admin-queue-signal.service';
 import { socialDeepLink } from '../push/push-target';
 import { NotificationPushFailedError } from '../posts/post-notifications.service';
 
@@ -30,6 +31,10 @@ describe('AdminQueuesService', () => {
     moderates?: boolean;
     validates?: boolean;
     admins?: string[];
+    /** The moderators whose scope covers the report (`REPORT_REGULATORS_SQL`'s `scope` role). */
+    inScope?: string[];
+    /** The moderators of a reported nickname's community (its `community` role). */
+    community?: string[];
     covered?: boolean;
     row?: Record<string, number>;
     /** The duplicates the ledger already holds (claimed by an earlier call). */
@@ -45,6 +50,13 @@ describe('AdminQueuesService', () => {
         fresh.forEach((u) => ledger.add(u));
         return fresh.map((uuid) => ({ uuid }));
       }
+      if (sql === REPORT_REGULATORS_SQL) {
+        return [
+          ...(opts.admins ?? []).map((uid) => ({ uid, role: 'admin' })),
+          ...(opts.inScope ?? []).map((uid) => ({ uid, role: 'scope' })),
+          ...(opts.community ?? []).map((uid) => ({ uid, role: 'community' })),
+        ];
+      }
       if (sql.includes('FROM users WHERE admin = true')) {
         return (opts.admins ?? []).filter((id) => id !== params?.[0]).map((id) => ({ id }));
       }
@@ -55,7 +67,10 @@ describe('AdminQueuesService', () => {
       isUserBdeAdmin: jest.fn().mockResolvedValue(opts.validates ?? false),
     };
     const notifications = {
-      createNotifications: jest.fn(async (d: { recipientIds: string[] }) => d.recipientIds.length),
+      createNotifications: jest.fn(
+        async (d: { recipientIds: string[]; meta?: unknown; pushData?: unknown }) =>
+          d.recipientIds.length
+      ),
       // The Alumni duplicates' rows are written ON the claim's transaction, the push follows its commit.
       createNotificationRows: jest.fn(
         async (d: { rows: unknown[]; postId?: string }) => d.rows.length
@@ -297,9 +312,8 @@ describe('AdminQueuesService', () => {
     });
 
     it('never tells the person who asked, even an admin', async () => {
-      const { service, notifications, query } = make({ admins: ['a1', 'a2'] });
+      const { service, notifications } = make({ admins: ['a1', 'a2'] });
       await service.announceProfileCorrection('req-1', 'a2');
-      expect(query.mock.calls[0][1]).toEqual(['a2']);
       expect(notifications.createNotifications.mock.calls[0][0].recipientIds).toEqual(['a1']);
     });
 
@@ -329,6 +343,49 @@ describe('AdminQueuesService', () => {
       const again = make({ admins: ['a1'], covered: true });
       await again.service.announceReport({ id: 'rep-2', reporterId: 'r' });
       expect(again.notifications.createNotifications).not.toHaveBeenCalled();
+    });
+
+    it('a report is told to every global admin AND the moderators whose scope covers it - BDE or institution alike (owner, 2026-12-01) - never its reporter', async () => {
+      const { service, notifications, query } = make({
+        admins: ['a1'],
+        inScope: ['bde-mod', 'institution-mod', 'reporter-mod'],
+      });
+      await service.announceReport({ id: 'rep-1', reporterId: 'reporter-mod' });
+      expect(query).toHaveBeenCalledWith(REPORT_REGULATORS_SQL, [['rep-1']]);
+      const told = notifications.createNotifications.mock.calls[0][0];
+      expect(told.recipientIds).toEqual(['a1', 'bde-mod', 'institution-mod']);
+      expect(told.pushData).toEqual({ target: 'admin-moderation' });
+      expect(told.meta).toBeUndefined();
+    });
+
+    it("a reported nickname is told to its community's moderators, not the admins, and opens the list (owner, 2026-12-01: admins as recourse)", async () => {
+      const { service, notifications } = make({ admins: ['a1'], community: ['cm1', 'cm2'] });
+      await service.announceReport({ id: 'rep-n', reporterId: 'cm2' });
+      const told = notifications.createNotifications.mock.calls[0][0];
+      expect(told.recipientIds).toEqual(['cm1']);
+      expect(told.meta).toEqual({ nickname: true });
+      expect(told.pushData).toEqual({ target: 'notifications' });
+    });
+
+    it('a reported nickname no community moderator can judge goes to the global admins, as any report', async () => {
+      const { service, notifications } = make({ admins: ['a1', 'a2'], community: [] });
+      await service.announceReport({ id: 'rep-n', reporterId: 'a2' });
+      const told = notifications.createNotifications.mock.calls[0][0];
+      expect(told.recipientIds).toEqual(['a1']);
+      expect(told.pushData).toEqual({ target: 'admin-moderation' });
+    });
+
+    it("a nickname reported by its community's only moderator tells nobody: they can act, so the admins' recourse does not apply", async () => {
+      const { service, notifications } = make({ admins: ['a1'], community: ['cm1'] });
+      await service.announceReport({ id: 'rep-n', reporterId: 'cm1' });
+      expect(notifications.createNotifications).not.toHaveBeenCalled();
+    });
+
+    it("a profile correction stays the global admins' alone: the rulings of 2026-12-01 name reports only", async () => {
+      const { service, notifications, query } = make({ admins: ['a1'], inScope: ['bde-mod'] });
+      await service.announceProfileCorrection('req-1', 'p');
+      expect(query).not.toHaveBeenCalledWith(REPORT_REGULATORS_SQL, expect.anything());
+      expect(notifications.createNotifications.mock.calls[0][0].recipientIds).toEqual(['a1']);
     });
 
     it('a report whose notice fails is still filed: the failure is logged at error, never thrown', async () => {

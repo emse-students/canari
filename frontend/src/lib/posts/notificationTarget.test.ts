@@ -138,6 +138,10 @@ describe('notificationHref', () => {
       '/admin/profile-corrections'
     );
     expect(notificationHref({ type: 'admin_report', postId: 'rep-1' })).toBe('/admin/moderation');
+    // A reported nickname told to its community's moderators: no page, the list (2026-12-01).
+    expect(
+      notificationHref({ type: 'admin_report', postId: 'rep-2', meta: { nickname: true } })
+    ).toBeNull();
     expect(notificationHref({ type: 'admin_alumni_duplicate', postId: 'dup-1' })).toBe(
       '/admin/alumni-duplicates'
     );

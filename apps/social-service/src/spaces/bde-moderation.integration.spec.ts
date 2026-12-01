@@ -24,6 +24,9 @@ import { ModerationService } from '../moderation/moderation.service';
 import { AdminQueueSignal } from '../admin-queues/admin-queue-signal.service';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
 import { PG_SESSION_OPTIONS } from '../common/pg-session-options';
+import { BELL_ROW_GATE, type BellRowRefs } from '../posts/bell-row-gates';
+import { memberCanModerateSql } from '../channels/moderation-grant';
+import { LEGACY_PERMISSION_MAPPING, roleGrantsModeration } from '../channels/permissions';
 import { commentRights, type CommentViewer, type StoredComment } from '../posts/comment-identity';
 import {
   BDE_MODERATED_POST_IDS_SQL,
@@ -241,6 +244,13 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       CREATE TABLE live_chat_reported_lines ("reportId" uuid PRIMARY KEY, "liveId" uuid NOT NULL);
       CREATE TABLE post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
         "commentId" varchar(255), text varchar NOT NULL);
+      -- A community's members and roles, as production stores them: two simple-array columns of
+      -- comma-separated text. The report regulators read them for a reported nickname (2026-12-01).
+      CREATE TABLE channel_roles (id uuid PRIMARY KEY, "workspaceId" uuid NOT NULL,
+        permissions text NOT NULL DEFAULT '');
+      CREATE TABLE channel_members (id uuid PRIMARY KEY, "workspaceId" uuid NOT NULL,
+        "userId" varchar(255) NOT NULL, "roleIds" text NOT NULL DEFAULT '',
+        nickname varchar(100), "nicknameSetBy" varchar(255), "nicknameSetAt" timestamptz);
     `);
     for (const [key, id] of Object.entries(A)) {
       const type = INSTITUTIONS.has(id) ? 'institution' : key === 'listSe' ? 'list' : 'association';
@@ -727,6 +737,276 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(await told({ queue: 'profile-corrections' })).toEqual(['platform']);
     } finally {
       await ds.destroy();
+      await client.query(`UPDATE users SET admin = false WHERE id = 'platform'`);
+    }
+  });
+
+  it('tells a report to its handlers, the moderators of its scope included, and clears it from every bell once handled (owner, 2026-12-01)', async () => {
+    // "Oui, ceux du perimetre": the notice reaches whoever the badge's frame reaches
+    // (`REPORT_REGULATORS_SQL`, proved report by report above), never the reporter, and the bell gate
+    // serves it to a BDE moderator while the queue's scope still admits them and the report waits.
+    await client.query(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS admin boolean NOT NULL DEFAULT false;
+       ALTER TABLE post_notifications ADD COLUMN IF NOT EXISTS type varchar NOT NULL DEFAULT '';
+       ALTER TABLE post_notifications ADD COLUMN IF NOT EXISTS "recipientId" varchar`
+    );
+    await client.query(
+      `INSERT INTO users (id, admin) VALUES ('platform', true) ON CONFLICT (id) DO UPDATE SET admin = true`
+    );
+    const ds = new DataSource({
+      type: 'postgres',
+      url: URL,
+      entities: [ContentReport],
+      synchronize: false,
+      extra: { options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public` },
+    });
+    await ds.initialize();
+    const toldTo: Record<string, string[]> = {};
+    const queues = new AdminQueuesService(
+      ds.getRepository(ContentReport),
+      {} as never,
+      {
+        // The real writer's rows, as `createNotifications` stores them: one per recipient.
+        createNotifications: async (d: {
+          recipientIds: string[];
+          type: string;
+          postId: string;
+        }) => {
+          toldTo[d.postId] = [...d.recipientIds].sort();
+          for (const r of d.recipientIds) {
+            await ds.query(
+              `INSERT INTO post_notifications ("postId", type, "recipientId", text) VALUES ($1, $2, $3, '')`,
+              [d.postId, d.type, r]
+            );
+          }
+          return d.recipientIds.length;
+        },
+      } as never,
+      { changed: async () => undefined } as never
+    );
+    const gate = BELL_ROW_GATE.admin_report as (refs: BellRowRefs) => string;
+    const shown = async (reader: string, reportId: string): Promise<boolean> =>
+      (
+        (await ds.query(
+          `SELECT ${gate({ reader: '$1::varchar', target: '$2::uuid', meta: 'NULL::jsonb' })} AS shown`,
+          [reader, reportId]
+        )) as { shown: boolean }[]
+      )[0].shown;
+    const seStudentPostReport = '30000000-0000-4000-8000-000000000001';
+    const gaCommentReport = '30000000-0000-4000-8000-000000000003';
+    const seUserReport = '30000000-0000-4000-8000-000000000005';
+    try {
+      await queues.announceReport({ id: seStudentPostReport, reporterId: 'r' });
+      expect(toldTo[seStudentPostReport]).toEqual(expect.arrayContaining(['platform', 'seMod']));
+      expect(toldTo[seStudentPostReport]).not.toContain('gaMod');
+      expect(toldTo[seStudentPostReport]).not.toContain('seStudent');
+      // A comment is judged by its post: gaStudent's post, so the other BDE's moderator.
+      await queues.announceReport({ id: gaCommentReport, reporterId: 'r' });
+      expect(toldTo[gaCommentReport]).toEqual(expect.arrayContaining(['platform', 'gaMod']));
+      expect(toldTo[gaCommentReport]).not.toContain('seMod');
+      // The reporter is never told of their own report, a moderator of its scope included.
+      await queues.announceReport({ id: seUserReport, reporterId: 'seMod' });
+      expect(toldTo[seUserReport]).toContain('platform');
+      expect(toldTo[seUserReport]).not.toContain('seMod');
+
+      // The bell: the scope's moderator and the platform admin see it, nobody else.
+      expect(await shown('seMod', seStudentPostReport)).toBe(true);
+      expect(await shown('platform', seStudentPostReport)).toBe(true);
+      expect(await shown('gaMod', seStudentPostReport)).toBe(false);
+      expect(await shown('seStudent', seStudentPostReport)).toBe(false);
+      expect(await shown('gaMod', gaCommentReport)).toBe(true);
+      expect(await shown('seMod', gaCommentReport)).toBe(false);
+
+      // Handled by ANYONE: gone from every bell at once, the BDE moderator's included.
+      await client.query(`UPDATE content_reports SET status = 'reviewed' WHERE id = $1`, [
+        seStudentPostReport,
+      ]);
+      expect(await shown('seMod', seStudentPostReport)).toBe(false);
+      expect(await shown('platform', seStudentPostReport)).toBe(false);
+
+      // A moderator who loses MODERATE loses the notice; the platform admin keeps it.
+      await client.query(`UPDATE content_reports SET status = 'pending' WHERE id = $1`, [
+        seStudentPostReport,
+      ]);
+      const before = await client.query(
+        `SELECT id, permissions FROM association_members WHERE "userId" = 'seMod'`
+      );
+      await client.query(
+        `UPDATE association_members SET permissions = permissions & ~$1::int WHERE "userId" = 'seMod'`,
+        [AssociationPermissionFlag.MODERATE]
+      );
+      expect(await shown('seMod', seStudentPostReport)).toBe(false);
+      expect(await shown('platform', seStudentPostReport)).toBe(true);
+      for (const row of before.rows) {
+        await client.query(`UPDATE association_members SET permissions = $2 WHERE id = $1`, [
+          row.id,
+          row.permissions,
+        ]);
+      }
+    } finally {
+      await ds.destroy();
+      await client.query(`DELETE FROM post_notifications WHERE type = 'admin_report'`);
+      await client.query(`UPDATE content_reports SET status = 'pending'`);
+      await client.query(`UPDATE users SET admin = false WHERE id = 'platform'`);
+    }
+  });
+
+  it("tells a reported community NICKNAME to that community's moderators, the admins only as recourse, and clears it for them (owner, 2026-12-01)", async () => {
+    // "Moderateurs, admins en recours".
+    await client.query(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS admin boolean NOT NULL DEFAULT false;
+       ALTER TABLE post_notifications ADD COLUMN IF NOT EXISTS type varchar NOT NULL DEFAULT '';
+       ALTER TABLE post_notifications ADD COLUMN IF NOT EXISTS "recipientId" varchar`
+    );
+    await client.query(
+      `INSERT INTO users (id, admin) VALUES ('platform', true) ON CONFLICT (id) DO UPDATE SET admin = true`
+    );
+    const W1 = '50000000-0000-4000-8000-000000000001';
+    const W2 = '50000000-0000-4000-8000-000000000002';
+    const role = (n: number) => `51000000-0000-4000-8000-00000000000${n}`;
+    const row = (n: number) => `52000000-0000-4000-8000-00000000000${n}`;
+    // The grant as roles carry it: the current key, a subsuming one, a LEGACY spelling the entity
+    // normalizes on load, and roles that grant nothing to moderate.
+    const roles: [string, string, string][] = [
+      [role(1), W1, 'channel.moderate,member.invite'],
+      [role(2), W1, 'workspace.manage'],
+      [role(3), W1, 'MODERATE_MESSAGES'],
+      [role(4), W1, 'member.invite,member.kick'],
+      [role(5), W2, ''],
+    ];
+    for (const r of roles) await client.query(`INSERT INTO channel_roles VALUES ($1, $2, $3)`, r);
+    // W1: cmod (channel.moderate), cadmin (workspace.manage), clegacy (the legacy key), named (holds
+    // the nickname cmod SET), plain (no grant). W2: its one member is the reported person.
+    const members: [string, string, string, string, string | null, string | null][] = [
+      [row(1), W1, 'cmod', role(1), null, null],
+      [row(2), W1, 'cadmin', role(2), null, null],
+      [row(3), W1, 'clegacy', role(3), null, null],
+      [row(4), W1, 'named', '', 'insult', 'cmod'],
+      [row(5), W1, 'plain', role(4), null, null],
+      [row(6), W2, 'alone', role(5), 'insult', 'alone'],
+    ];
+    for (const m of members) {
+      await client.query(
+        `INSERT INTO channel_members (id, "workspaceId", "userId", "roleIds", nickname, "nicknameSetBy", "nicknameSetAt")
+         VALUES ($1, $2, $3, $4, $5::varchar, $6, CASE WHEN $5::varchar IS NULL THEN NULL ELSE now() END)`,
+        m
+      );
+    }
+    // The SQL twin answers as `roleGrantsModeration` on the LOADED (normalized) role, legacy included.
+    for (const [id, , stored] of roles) {
+      const loaded = stored
+        .split(',')
+        .filter(Boolean)
+        .map((p) => LEGACY_PERMISSION_MAPPING[p] ?? p);
+      const sql = (
+        await client.query(
+          `SELECT ${memberCanModerateSql('x')} AS ok FROM (SELECT $1::text AS "roleIds") x`,
+          [id]
+        )
+      ).rows[0].ok as boolean;
+      expect({ id, sql }).toEqual({ id, sql: roleGrantsModeration(loaded) });
+    }
+
+    const W1_REPORT = '53000000-0000-4000-8000-000000000001';
+    const W2_REPORT = '53000000-0000-4000-8000-000000000002';
+    await client.query(
+      `INSERT INTO content_reports (id, "contentType", "contentId", "reporterId") VALUES
+         ($1, 'nickname', $2, 'plain'), ($3, 'nickname', $4, 'someone')`,
+      [W1_REPORT, `${row(4)}@1`, W2_REPORT, `${row(6)}@1`]
+    );
+    const ds = new DataSource({
+      type: 'postgres',
+      url: URL,
+      entities: [ContentReport],
+      synchronize: false,
+      extra: { options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public` },
+    });
+    await ds.initialize();
+    const toldTo: Record<string, { ids: string[]; meta: unknown; pushData: unknown }> = {};
+    const queues = new AdminQueuesService(
+      ds.getRepository(ContentReport),
+      {} as never,
+      {
+        createNotifications: async (d: {
+          recipientIds: string[];
+          type: string;
+          postId: string;
+          meta?: unknown;
+          pushData?: unknown;
+        }) => {
+          toldTo[d.postId] = {
+            ids: [...d.recipientIds].sort(),
+            meta: d.meta,
+            pushData: d.pushData,
+          };
+          for (const r of d.recipientIds) {
+            await ds.query(
+              `INSERT INTO post_notifications ("postId", type, "recipientId", text) VALUES ($1, $2, $3, '')`,
+              [d.postId, d.type, r]
+            );
+          }
+          return d.recipientIds.length;
+        },
+      } as never,
+      { changed: async () => undefined } as never
+    );
+    const gate = BELL_ROW_GATE.admin_report as (refs: BellRowRefs) => string;
+    const shown = async (reader: string, reportId: string): Promise<boolean> =>
+      (
+        (await ds.query(
+          `SELECT ${gate({ reader: '$1::varchar', target: '$2::uuid', meta: 'NULL::jsonb' })} AS shown`,
+          [reader, reportId]
+        )) as { shown: boolean }[]
+      )[0].shown;
+    try {
+      // W1: its moderators who may judge it - never cmod, who SET the reported nickname - and no admin.
+      await queues.announceReport({ id: W1_REPORT, reporterId: 'plain' });
+      expect(toldTo[W1_REPORT]).toEqual({
+        ids: ['cadmin', 'clegacy'],
+        meta: { nickname: true },
+        pushData: { target: 'notifications' },
+      });
+      // W2 has nobody to judge it: the admins' recourse, through the moderation queue.
+      await queues.announceReport({ id: W2_REPORT, reporterId: 'someone' });
+      expect(toldTo[W2_REPORT].ids).toEqual(['platform']);
+      expect(toldTo[W2_REPORT].pushData).toEqual({ target: 'admin-moderation' });
+
+      // The bell: the community's moderators who may judge it and the admin, nobody else.
+      expect(await shown('cadmin', W1_REPORT)).toBe(true);
+      expect(await shown('clegacy', W1_REPORT)).toBe(true);
+      expect(await shown('cmod', W1_REPORT)).toBe(false);
+      expect(await shown('plain', W1_REPORT)).toBe(false);
+      expect(await shown('named', W1_REPORT)).toBe(false);
+      expect(await shown('seMod', W1_REPORT)).toBe(false);
+      expect(await shown('platform', W2_REPORT)).toBe(true);
+      // A moderator who loses the grant loses the notice.
+      await client.query(`UPDATE channel_members SET "roleIds" = '' WHERE "userId" = 'clegacy'`);
+      expect(await shown('clegacy', W1_REPORT)).toBe(false);
+      // Dismissed by one of them: gone from every bell.
+      await client.query(`UPDATE content_reports SET status = 'dismissed' WHERE id = $1`, [
+        W1_REPORT,
+      ]);
+      expect(await shown('cadmin', W1_REPORT)).toBe(false);
+
+      // The badge's frame stays the queue's: a community moderator is never pinged to recount a
+      // queue they have no count in; the platform admin is.
+      await client.query(`UPDATE content_reports SET status = 'pending' WHERE id = $1`, [
+        W1_REPORT,
+      ]);
+      const frames: string[][] = [];
+      const signal = new AdminQueueSignal(ds, {
+        publishChannelEvent: async (_type: string, _data: unknown, userIds: string[]) => {
+          frames.push([...userIds].sort());
+        },
+      } as never);
+      await signal.changed({ queue: 'moderation', reportIds: [W1_REPORT] });
+      expect(frames).toEqual([['platform']]);
+    } finally {
+      await ds.destroy();
+      await client.query(`DELETE FROM post_notifications WHERE type = 'admin_report'`);
+      await client.query(`DELETE FROM content_reports WHERE id = ANY($1::uuid[])`, [
+        [W1_REPORT, W2_REPORT],
+      ]);
       await client.query(`UPDATE users SET admin = false WHERE id = 'platform'`);
     }
   });

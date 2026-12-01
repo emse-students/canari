@@ -11,11 +11,17 @@ import {
 } from '../posts/post-notifications.service';
 import { reportInBdeScopeSql } from '../spaces/bde-moderation';
 import { holdsBdeAgendaRightOverSql } from '../spaces/bde';
-import { AdminQueueSignal, type AdminQueueChange } from './admin-queue-signal.service';
+import {
+  AdminQueueSignal,
+  REPORT_REGULATORS_SQL,
+  type ReportRegulatorRole,
+  type AdminQueueChange,
+} from './admin-queue-signal.service';
 import {
   ADMIN_ALUMNI_DUPLICATES_TARGET,
   ADMIN_MODERATION_TARGET,
   ADMIN_PROFILE_CORRECTIONS_TARGET,
+  NOTIFICATIONS_TARGET,
 } from '../push/push-target';
 import {
   LOCK_REPORT_SUBJECT_SQL,
@@ -47,7 +53,10 @@ export type AdminQueueKey = (typeof ADMIN_QUEUE_KEYS)[number];
  */
 export type AdminQueueCounts = Partial<Record<AdminQueueKey, number>>;
 
-/** The queues whose new items are told to every global admin (owner, 2026-11-18; 2026-11-26). */
+/**
+ * The queues whose new items are told to every global admin (owner, 2026-11-18; 2026-11-26) - and,
+ * for a report, to its regulators - its scope's moderators, a nickname's community (owner, 2026-12-01).
+ */
 type AnnouncedQueue = 'profile-corrections' | 'moderation' | 'alumni-duplicates';
 
 const ANNOUNCED: Readonly<
@@ -75,8 +84,10 @@ const ANNOUNCED: Readonly<
  * platform administrator alone for the profile corrections and the Alumni duplicates - so a count never exceeds what the same
  * caller is shown and allowed to handle.
  *
- * THE NOTICE CLEARS BY ITSELF: its bell row is shown only while its reader is a global admin and the
- * item still waits (`BELL_ROW_GATE`), so one admin's answer takes it off every admin's bell. A push
+ * THE NOTICE CLEARS BY ITSELF: its bell row is shown only while its reader may still act on the item
+ * (a global admin; for a report, also its scope's moderator or, for a nickname, its community's) and
+ * the item still waits
+ * (`BELL_ROW_GATE`), so one handler's answer takes it off every handler's bell. A push
  * already delivered to a device cannot be recalled; it opens the queue, which no longer lists it.
  * docs/wiki/frontend/modules/admin.md, "Pending counts and the admin notices".
  */
@@ -154,7 +165,11 @@ export class AdminQueuesService {
    */
   async announceProfileCorrection(requestId: string, requesterId: string): Promise<number> {
     try {
-      return await this.announce('profile-corrections', requestId, requesterId);
+      return await this.announce(
+        'profile-corrections',
+        requestId,
+        await this.globalAdminsBut(requesterId)
+      );
     } finally {
       await this.signal.changed({ queue: 'profile-corrections' });
     }
@@ -259,12 +274,12 @@ export class AdminQueuesService {
   }
 
   /**
-   * A report was filed: every global admin but its reporter is told - UNLESS a notice about its
+   * A report was filed: its regulators but its reporter are told ({@link reportRecipients}) - UNLESS a notice about its
    * subject is still on their bells (`REPORT_ALREADY_ANNOUNCED_SQL`), so five reports on one post are
    * one notice, while a subject that waited before the notices existed, or whose announcement
    * failed, is announced by its next report. The read and the write run under the subject's advisory
    * lock, so two reports filed at once write one notice. Never throws: the report is saved and
-   * answered whatever this does; a failure is logged at ERROR, because an admin who is not told is
+   * answered whatever this does; a failure is logged at ERROR, because a moderator who is not told is
    * the very defect this notice exists to end.
    */
   async announceReport(report: Pick<ContentReport, 'id' | 'reporterId'>): Promise<void> {
@@ -280,11 +295,25 @@ export class AdminQueuesService {
           );
           return;
         }
-        await this.announce('moderation', report.id, report.reporterId);
+        const { recipients, nickname } = await this.reportRecipients(report.id, report.reporterId);
+        if (nickname && recipients.length === 0) {
+          // Its reporter is the one moderator of the community who may judge it: they can act, so
+          // nobody else is told - not the admins, whose recourse is for a community with no one.
+          this.logger.log(
+            `[ADMIN_QUEUES] report ${report.id.slice(0, 8)}: its reporter is its community's only moderator, nobody else to tell`
+          );
+          return;
+        }
+        // A community's moderator does not open the moderation queue: the notice is theirs to read in
+        // the list, its tap opens the list, and the row says where to act ("Modifier les pseudos").
+        await this.announce('moderation', report.id, recipients, {
+          meta: nickname ? { nickname: true } : undefined,
+          target: nickname ? NOTIFICATIONS_TARGET : undefined,
+        });
       });
     } catch (err) {
       this.logger.error(
-        `[ADMIN_QUEUES] report ${report.id.slice(0, 8)} was NOT announced to the admins: ${String(err)}`
+        `[ADMIN_QUEUES] report ${report.id.slice(0, 8)} was NOT announced to its moderators: ${String(err)}`
       );
     }
     // Announced or not, the moderation queue grew: whoever may act on it recounts. Not awaited: the
@@ -293,32 +322,33 @@ export class AdminQueuesService {
   }
 
   /**
-   * The notice of a new item in `queue`, to every global admin (`users.admin`) but `excludeId` - the
-   * person who filed it, never told of their own request (null: nobody asked, all are told). The PLATFORM is the actor and the row
+   * The notice of a new item in `queue`, to `recipients` - chosen by the caller, never the person who
+   * filed the item. The PLATFORM is the actor and the row
    * carries no text: who asked and what they wrote are the queue's to show (the content-free push,
-   * `adminProfileCorrectionContent`). Answers how many admins have the bell row; none is said at
+   * `adminProfileCorrectionContent`). Answers how many handlers have the bell row; none is said at
    * WARN, since an item nobody is told about waits unseen. Rows written and only the push failed is
-   * caught by its TYPE and said at ERROR as exactly that - the admins are told, on their bells.
+   * caught by its TYPE and said at ERROR as exactly that - the handlers are told, on their bells.
    */
   private async announce(
     queue: AnnouncedQueue,
     itemId: string,
-    excludeId: string | null,
-    meta?: Record<string, unknown>
+    recipients: readonly string[],
+    opts: { meta?: Record<string, unknown>; target?: string } = {}
   ): Promise<number> {
-    const { type, target } = ANNOUNCED[queue];
-    const admins: { id: string }[] = await this.reports.manager.query(
-      `SELECT id FROM users WHERE admin = true AND id IS DISTINCT FROM $1`,
-      [excludeId]
-    );
-    if (admins.length === 0) {
-      this.logger.warn(`[ADMIN_QUEUES] ${type} ${itemId.slice(0, 8)}: no global admin to tell`);
+    const { type } = ANNOUNCED[queue];
+    const target = opts.target ?? ANNOUNCED[queue].target;
+    const meta = opts.meta;
+    const handlers = [...recipients];
+    if (handlers.length === 0) {
+      this.logger.warn(
+        `[ADMIN_QUEUES] ${type} ${itemId.slice(0, 8)}: nobody who handles it to tell`
+      );
       return 0;
     }
     let told: number;
     try {
       told = await this.notifications.createNotifications({
-        recipientIds: admins.map((a) => a.id),
+        recipientIds: handlers,
         type,
         postId: itemId,
         actorId: SYSTEM_ACTOR_ID,
@@ -330,13 +360,52 @@ export class AdminQueuesService {
     } catch (err) {
       if (!(err instanceof NotificationPushFailedError)) throw err;
       this.logger.error(
-        `[ADMIN_QUEUES] ${type} ${itemId.slice(0, 8)}: bell rows written for ${err.recipientIds.length} admin(s), their PUSH failed: ${String(err.cause)}`
+        `[ADMIN_QUEUES] ${type} ${itemId.slice(0, 8)}: bell rows written for ${err.recipientIds.length} handler(s), their PUSH failed: ${String(err.cause)}`
       );
       return err.recipientIds.length;
     }
     this.logger.log(
-      `[ADMIN_QUEUES] ${type} ${itemId.slice(0, 8)} told to ${told} of ${admins.length} admin(s)`
+      `[ADMIN_QUEUES] ${type} ${itemId.slice(0, 8)} told to ${told} of ${handlers.length} handler(s)`
     );
     return told;
+  }
+
+  /** Every global admin but `excludeId` (the person who filed the item; null: all are told). */
+  private async globalAdminsBut(excludeId: string | null): Promise<string[]> {
+    const rows: { id: string }[] = await this.reports.manager.query(
+      `SELECT id FROM users WHERE admin = true AND id IS DISTINCT FROM $1`,
+      [excludeId]
+    );
+    return rows.map((r) => r.id);
+  }
+
+  /**
+   * WHO A REPORT IS TOLD TO (owner, 2026-12-01), read from {@link REPORT_REGULATORS_SQL}, never its
+   * reporter:
+   * - a reported community NICKNAME: that community's moderators who may judge it ("Moderateurs, admins
+   *   en recours"); the global admins only when no moderator of the community can act - a reporter who
+   *   moderates there still can, so they are not told and neither are the admins;
+   * - anything else: every global admin ("Oui, toujours") and the moderators whose scope covers it
+   *   ("Oui, ceux du perimetre").
+   */
+  private async reportRecipients(
+    reportId: string,
+    reporterId: string
+  ): Promise<{ recipients: string[]; nickname: boolean }> {
+    const rows: { uid: string; role: ReportRegulatorRole }[] = await this.reports.manager.query(
+      REPORT_REGULATORS_SQL,
+      [[reportId]]
+    );
+    const community = rows.filter((r) => r.role === 'community').map((r) => r.uid);
+    const chosen =
+      community.length > 0
+        ? community
+        : rows.filter((r) => r.role !== 'community').map((r) => r.uid);
+    const recipients = [...new Set(chosen)].filter((id) => id !== reporterId);
+    this.logger.debug(
+      `[ADMIN_QUEUES] report ${reportId.slice(0, 8)}: ${recipients.length} regulator(s) to tell` +
+        (community.length > 0 ? ' (its community moderators)' : '')
+    );
+    return { recipients, nickname: community.length > 0 };
   }
 }

@@ -202,8 +202,11 @@ export function notificationHref(
     // while the item waits, so a tap never lands on an item already handled by another admin.
     case 'admin_profile_correction':
       return ADMIN_PROFILE_CORRECTIONS_ROUTE;
+    // A reported community NICKNAME told to that community's moderators (owner, 2026-12-01,
+    // `meta.nickname`): they act in the community's "Modifier les pseudos", which no route opens, so
+    // the row is its own content - seen on the list, as its push opens it.
     case 'admin_report':
-      return ADMIN_MODERATION_ROUTE;
+      return notif.meta?.nickname === true ? null : ADMIN_MODERATION_ROUTE;
     case 'admin_alumni_duplicate':
       return ADMIN_ALUMNI_DUPLICATES_ROUTE;
     // A type this build does not know has an id of unknown meaning. The old default sent it to

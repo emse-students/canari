@@ -124,7 +124,12 @@
     admin_alumni_duplicate: m.notif_admin_alumni_duplicate_text,
   };
   const adminQueueText = $derived(
-    Object.hasOwn(ADMIN_QUEUE_TEXT, notif.type) ? ADMIN_QUEUE_TEXT[notif.type]() : null
+    notif.type === 'admin_report' && notif.meta?.nickname === true
+      ? // A reported community nickname, told to that community's moderators (2026-12-01).
+        m.notif_admin_report_nickname_text()
+      : Object.hasOwn(ADMIN_QUEUE_TEXT, notif.type)
+        ? ADMIN_QUEUE_TEXT[notif.type]()
+        : null
   );
   const isAdminQueueNotif = $derived(adminQueueText !== null);
 
