@@ -1,6 +1,6 @@
 ## P3 - the gated `video-switch` and `video-off-on` call rows read 19.6-25 fps against a threshold of 27
 
-target: 1.8.5
+target: 1.8.7
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

@@ -1,6 +1,6 @@
 ## `LIVE_HOST_EGRESS_BPS` (90 Mb/s) rests on the workstation's path, not on the host: re-derive it and the 24-seat cap
 
-target: 1.8.5
+target: 1.8.6
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

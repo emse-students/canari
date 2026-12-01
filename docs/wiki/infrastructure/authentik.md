@@ -1042,7 +1042,7 @@ read from the host a client asks: the old name `auth.canari-emse.fr` still answe
 | Cercle (`cercle`) | `miconnect-cercle` | `7s6QrKeD...` | the cotisant gate OR `acces-cercle` (D43) | no |
 | MiGallery (`migallery`) | `miconnect-migallery` | `GMU5F3Dn...` | the cotisant gate OR `acces-migallery` (D43) | no |
 | MinoWiki (`mino-wiki`) | `miconnect-mino-wiki` | `nep2XHic...` | the cotisant gate OR `acces-mino-wiki` OR a `mino-*` group (D43, since 2026-11-27) | no |
-| Réseau MDE (`reseau`) | `miconnect-reseau` | `muAU7MIl...` | the group `acces-reseau` ONLY | no |
+| Réseau MDE (`reseau`) | `miconnect-reseau` | `muAU7MIl...` | the groups `acces-reseau` (admin) and `acces-reseau-lecture` (read-only) ONLY | no |
 | Sky (`sky`) | `miconnect-sky` | `JJqZZbhI...` | anybody signed in | yes |
 
 Archives MINO (`archives`, `miconnect-archives`) is RETIRED (owner, 2026-11-27): `state: absent` entries
@@ -1066,16 +1066,20 @@ The Rootz association's supervision console of the MDE network, a Python server 
   `name`, giving `firstName`/`lastName`). **`profile` is the console's OWN mapping,
   `miconnect-claim-reseau-profile`, not authentik's managed one**, which would send the name of EVERY
   group the person belongs to: it gives `name`, `given_name`, `preferred_username` and `groups`, the
-  last filtered to `["acces-reseau"]`. Nothing of the profile, the cursus, the school status, the
+  last filtered to the console's two groups, `acces-reseau` and `acces-reseau-lecture`: the claim is how
+  the console tells its admin role from its read-only one. Nothing of the profile, the cursus, the school status, the
   e-mail or any other membership (the id_token read in CI, for a member who holds another group too).
   `sub` is pinned to `hashed_user_id`, as on the three site providers. **`hashed_user_id` is not
   pairwise**: the same person has the same `sub` at every provider of this instance, so two services
   could join their records on it. Accepted (lead, 2026-11-25, on the security review): authentik
   2026.8 offers no pairwise subject mode, and every other mode it offers (uuid, username, e-mail) is
   as stable across services and more readable.
-- **The group `acces-reseau` alone admits**: one policy binding, order 0, no expression policy,
-  engine mode `all` (with one binding `any` and `all` agree; under `all` a binding added later can only
-  narrow who enters). The binding names `enabled: true` and `negate: false`, authentik's defaults,
+- **The groups `acces-reseau` and `acces-reseau-lecture` alone admit** (two roles since 2026-12-01,
+  owner: admin and read-only): one group binding each, orders 0 and 1, no expression policy, engine
+  mode `any`. It was `all` while there was one binding (with one binding they agree, and under `all` a
+  binding added later could only narrow who enters); with two group bindings `all` would demand BOTH
+  groups, so `any`, which admits exactly their union since every binding of the application is a group
+  binding. Each binding names `enabled: true` and `negate: false`, authentik's defaults,
   because an application with no enabled binding admits every account: a binding deleted, disabled or
   negated by hand is then a change the daily drift dry run reports and the next stable writes back
   (`test-blueprints.sh` plants the deletion and the disabling and reads each in the dry run).
@@ -1083,20 +1087,20 @@ The Rootz association's supervision console of the MDE network, a Python server 
   services (MiGallery, Le Cercle) and WP5 extends the SHAPE (a group `acces-<app>` per application),
   not the cotisant rule, to the others; an association's operator console is admitted by its operators'
   names alone. A person outside the group is refused at the authorization and is not shown the tile.
-- **The group is in the blueprint, its members are not.** An authentik administrator adds each Rootz
-  operator to `acces-reseau` by hand (Directory > Groups > `acces-reseau` > Users); no apply touches the
-  membership, and removing someone takes effect at their next sign-in.
+- **The groups are in the blueprint, their members are not.** An authentik administrator adds each Rootz
+  operator to `acces-reseau` or `acces-reseau-lecture` by hand (Directory > Groups > the group > Users);
+  no apply touches the membership, and removing someone takes effect at their next sign-in.
 - **The terms flow, like every provider.** The notice of `45-consent.yaml` does not name the console,
   by the owner's decision (2026-11-25, [item 12](../decisions/owner-decisions-of-2026-11-25.md)): an
   internal tool for a few hand-picked operators. The full text of `/legal/miconnect` names it since its
   minor revision of 2026-11-27, which asked nobody again
   ([decisions](../decisions/owner-decisions-of-2026-11-27.md)).
 - **The `groups` claim sees DIRECT membership only.** The mapping asks
-  `request.user.groups.filter(name="acces-reseau")`, the user's own groups: a member admitted through
-  a CHILD group of `acces-reseau` passes the binding (authentik's group binding follows the
-  hierarchy) but receives `groups: []`. Harmless while every operator is added to `acces-reseau`
-  itself, as the step below says; if the console ever gates on the claim, or operators are added
-  through a sub-group, the mapping must walk the parents (`all_groups()`).
+  `request.user.groups.filter(name=...)` for each of the two groups, the user's own groups: a member
+  admitted through a CHILD group of one of them passes the binding (authentik's group binding follows
+  the hierarchy) but receives `groups: []`. Harmless while every operator is added to one of the two
+  groups itself, as the step above says; since the console reads its role from the claim, operators
+  added through a sub-group would need the mapping to walk the parents (`all_groups()`).
 - **Its client secret** is generated by authentik when the first stable that carries the provider
   applies the blueprints, lives in MiConnect's database only, and reaches the console's host by a
   pipe, never a message ([MIGRATION](../../../infrastructure/MIGRATION.md#3-github-secrets), the row "MiConnect client of the Reseau console").
@@ -1108,10 +1112,11 @@ another application - to a person the console's group never admitted - verifies 
 alone; only `aud` and `iss` say it was issued for the console.
 
 `test-blueprints.sh` asserts all of it on a built instance (`RESEAU-APP-OK`): the fields, the mappings,
-the one binding, and, driven, a person outside the group refused by authentik's access-denied answer and
+the two bindings, and, driven, a person in neither group refused by authentik's access-denied answer and
 not listed, a member listed and given a code redeemed with the secret and the verifier only, into an
 id_token whose issuer ends in `/application/o/reseau/`, whose `sub` is the hashed user id and whose
-`groups` is `acces-reseau` alone. `test-refresh-gate.py` probes its
+`groups` is `acces-reseau` alone, and a read-only member given a code whose `groups` is
+`acces-reseau-lecture` alone. `test-refresh-gate.py` probes its
 closed refresh grant like the other gated providers'.
 
 #### Jeu BDE: made by hand, kept, written down as it runs (owner, 2026-11-30)

@@ -1,6 +1,6 @@
 ## P2 - the other native entry points of a push still answer a bare boolean, so Kotlin cannot say why one failed
 
-target: 1.8.5
+target: 1.8.7
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
