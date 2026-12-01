@@ -922,7 +922,9 @@ below it is never served the rows nor the pushes ([forms](frontend/modules/forms
 **`form_paid_over_capacity_refund`, `delegation_requested` and `form_cash_pending` (owner, 2026-12-01)**: the
 payment-queue notices, bell rows only (no new push key: the refund notice reuses `form_paid_over_capacity`'s),
 floor `1.8.5` (`PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION`) for all three. A refunder on an older build is
-served neither the refund row nor the managers' one until they update; accepted ([decisions](decisions/owner-decisions-of-2026-12-01.md)).
+still served the managers' row when they manage the form (written to every manager; a `1.8.5` build
+hides it behind the refund row of the same payment), so no push opens an empty bell
+([decisions](decisions/owner-decisions-of-2026-12-01.md)).
 
 ### The client floor of every notification type (owner, 2026-11-10)
 

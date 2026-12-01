@@ -90,8 +90,9 @@ maybe('the payment-queue notices against PostgreSQL (migration 191)', () => {
     await ds.initialize();
     await ds.synchronize();
     // The tables as production has them before this pull request, then the migration itself.
-    await q(`ALTER TABLE forms DROP COLUMN "cashPendingToldAt"`);
+    await q(`ALTER TABLE forms DROP COLUMN "cashPendingToldAt", DROP COLUMN "cashPendingToldIds"`);
     await q(`CREATE TABLE associations (id uuid PRIMARY KEY, name varchar NOT NULL,
+      archived boolean NOT NULL DEFAULT false,
       "lydiaAccountId" varchar, "lydiaBusinessKeyCiphertext" text,
       "lydiaOnboardingComplete" boolean NOT NULL DEFAULT false,
       "paymentParentAssociationId" uuid, "paymentDelegationStatus" varchar(20))`);
@@ -155,16 +156,33 @@ maybe('the payment-queue notices against PostgreSQL (migration 191)', () => {
     )[0].ok;
   };
 
-  it('migration 191 adds two nullable timestamptz columns', async () => {
+  it('migration 191 adds three nullable columns', async () => {
     const cols = await q(
-      `SELECT table_name, data_type, is_nullable FROM information_schema.columns
-        WHERE table_schema = $1 AND column_name IN ('paymentDelegationRequestedAt', 'cashPendingToldAt')
-        ORDER BY table_name`,
+      `SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns
+        WHERE table_schema = $1
+          AND column_name IN ('paymentDelegationRequestedAt', 'cashPendingToldAt', 'cashPendingToldIds')
+        ORDER BY table_name, column_name`,
       [schema]
     );
     expect(cols).toEqual([
-      { table_name: 'associations', data_type: 'timestamp with time zone', is_nullable: 'YES' },
-      { table_name: 'forms', data_type: 'timestamp with time zone', is_nullable: 'YES' },
+      {
+        table_name: 'associations',
+        column_name: 'paymentDelegationRequestedAt',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+      },
+      {
+        table_name: 'forms',
+        column_name: 'cashPendingToldAt',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+      },
+      {
+        table_name: 'forms',
+        column_name: 'cashPendingToldIds',
+        data_type: 'ARRAY',
+        is_nullable: 'YES',
+      },
     ]);
   });
 
@@ -194,6 +212,7 @@ maybe('the payment-queue notices against PostgreSQL (migration 191)', () => {
     });
 
     it('the refund row is shown to who holds both rights while the answer is still owed a refund', async () => {
+      await q(`UPDATE associations SET "lydiaAccountId" = 'vendor-a' WHERE id = $1`, [ASSO]);
       await member(ASSO, 'treasurer', REFUNDER_FLAGS);
       await member(ASSO, 'payout-only', MANAGE_PAYOUT_ACCOUNT);
       await q(
@@ -202,8 +221,8 @@ maybe('the payment-queue notices against PostgreSQL (migration 191)', () => {
       );
       const sub = id(50);
       await q(
-        `INSERT INTO submissions (id, "formId", "userId", answers, "paymentStatus")
-         VALUES ($1, $2, 'payer', '{}', 'paid_over_capacity')`,
+        `INSERT INTO submissions (id, "formId", "userId", answers, "paymentStatus", "lydiaVendorToken")
+         VALUES ($1, $2, 'payer', '{}', 'paid_over_capacity', ' vendor-a')`,
         [sub, FORM]
       );
       const meta = { formId: FORM, submissionId: sub, delegated: false };
@@ -212,6 +231,11 @@ maybe('the payment-queue notices against PostgreSQL (migration 191)', () => {
       expect(await shown('form_paid_over_capacity_refund', RECEIVER, 'treasurer', meta)).toBe(
         false
       );
+      // The Business handed to another association: its refunds went with it, the row leaves.
+      await q(`UPDATE associations SET "lydiaAccountId" = 'vendor-other' WHERE id = $1`, [ASSO]);
+      expect(await shown('form_paid_over_capacity_refund', ASSO, 'treasurer', meta)).toBe(false);
+      await q(`UPDATE associations SET "lydiaAccountId" = 'vendor-a' WHERE id = $1`, [ASSO]);
+      expect(await shown('form_paid_over_capacity_refund', ASSO, 'treasurer', meta)).toBe(true);
       await q(`UPDATE submissions SET "paymentStatus" = 'refunded' WHERE id = $1`, [sub]);
       expect(await shown('form_paid_over_capacity_refund', ASSO, 'treasurer', meta)).toBe(false);
     });
@@ -340,7 +364,7 @@ maybe('the payment-queue notices against PostgreSQL (migration 191)', () => {
         [formId, status, at]
       );
 
-    it("tells an association form's MANAGE_FORMS holders, a personal form's owner, with the count", async () => {
+    it("tells an association form's MANAGE_FORMS holders and a personal form's owner, with no count", async () => {
       await answer(FORM, new Date(MORNING.getTime() - 2 * DAY));
       await answer(FORM, new Date(MORNING.getTime() - DAY));
       await answer(FORM, new Date(MORNING.getTime() - DAY), 'paid');
@@ -348,8 +372,8 @@ maybe('the payment-queue notices against PostgreSQL (migration 191)', () => {
       expect(await scheduler.sweep(MORNING)).toMatchObject({ cashForms: 2, told: 2 });
       const toldAt = MORNING.toISOString();
       expect(await rowsFor('form_cash_pending')).toEqual([
-        [FORM, 'manager', { toldAt, count: 2 }],
-        [PERSONAL_FORM, 'owner', { toldAt, count: 1 }],
+        [FORM, 'manager', { toldAt }],
+        [PERSONAL_FORM, 'owner', { toldAt }],
       ]);
     });
 
@@ -370,12 +394,80 @@ maybe('the payment-queue notices against PostgreSQL (migration 191)', () => {
       });
       const rows = await rowsFor('form_cash_pending');
       expect(rows.map(([, , meta]) => meta)).toEqual([
-        { toldAt: MORNING.toISOString(), count: 1 },
-        { toldAt: tomorrow.toISOString(), count: 2 },
+        { toldAt: MORNING.toISOString() },
+        { toldAt: tomorrow.toISOString() },
       ]);
       // One row at a time: only the current notice is shown.
       expect(await shown('form_cash_pending', FORM, 'manager', rows[0][2])).toBe(false);
       expect(await shown('form_cash_pending', FORM, 'manager', rows[1][2])).toBe(true);
+    });
+
+    it('an answer written again without arriving is not news: the reminder stamp, a release, a new updatedAt', async () => {
+      await answer(FORM, new Date(MORNING.getTime() - DAY));
+      await scheduler.sweep(MORNING);
+      // What the member's cash reminder and its release write on the answer, the next afternoon:
+      // `@UpdateDateColumn` moves, the status does not.
+      const later = new Date(MORNING.getTime() + DAY + 5 * HOUR);
+      await q(
+        `UPDATE submissions SET "cashReminderNotifiedAt" = $2::timestamptz, "updatedAt" = $2::timestamp
+          WHERE "formId" = $1`,
+        [FORM, later]
+      );
+      await q(
+        `UPDATE submissions SET "cashReminderNotifiedAt" = NULL, "updatedAt" = $2::timestamp
+          WHERE "formId" = $1`,
+        [FORM, later]
+      );
+      expect(await scheduler.sweep(new Date(MORNING.getTime() + 2 * DAY))).toMatchObject({
+        cashForms: 0,
+      });
+      // An answer promoted from the waiting list INTO the cash queue is news, whatever its age.
+      await answer(FORM, new Date(MORNING.getTime() - 9 * DAY), 'waiting');
+      await q(
+        `UPDATE submissions SET "paymentStatus" = 'pending_cash'
+          WHERE "formId" = $1 AND "paymentStatus" = 'waiting'`,
+        [FORM]
+      );
+      expect(await scheduler.sweep(new Date(MORNING.getTime() + 2 * DAY))).toMatchObject({
+        cashForms: 1,
+      });
+      expect(await rowsFor('form_cash_pending')).toHaveLength(2);
+    });
+
+    it("an archived association's form is not told, and its row leaves", async () => {
+      await answer(FORM, new Date(MORNING.getTime() - DAY));
+      await scheduler.sweep(MORNING);
+      const [[, , meta]] = await rowsFor('form_cash_pending');
+      expect(await shown('form_cash_pending', FORM, 'manager', meta)).toBe(true);
+      await q(`UPDATE associations SET archived = true WHERE id = $1`, [ASSO]);
+      expect(await shown('form_cash_pending', FORM, 'manager', meta)).toBe(false);
+      await answer(FORM, new Date(MORNING.getTime() + 2 * HOUR));
+      expect(await scheduler.sweep(new Date(MORNING.getTime() + DAY))).toMatchObject({
+        cashForms: 0,
+      });
+    });
+
+    it('a queue that cannot be read costs the other queue nothing, and says so', async () => {
+      await answer(FORM, new Date(MORNING.getTime() - DAY));
+      await q(
+        `UPDATE associations SET "paymentParentAssociationId" = $2, "paymentDelegationStatus" = 'pending'
+          WHERE id = $1`,
+        [LIST, RECEIVER]
+      );
+      await member(RECEIVER, 'shop', MANAGE_PRODUCTS);
+      const query = jest.spyOn(ds.manager, 'query');
+      query.mockImplementationOnce(async () => {
+        throw new Error('cash read down');
+      });
+      const report = await scheduler.sweep(MORNING);
+      query.mockRestore();
+      expect(report).toMatchObject({ cashForms: 0, backfilledRequests: 1, unread: 1 });
+      takeLogged(
+        'error',
+        /^\[PAYMENT-QUEUES\] the cash queue could not be read - none of it claimed this sweep, the other queue still runs: Error: cash read down$/
+      );
+      // The next sweep reads it.
+      expect(await scheduler.sweep(MORNING)).toMatchObject({ cashForms: 1, unread: 0 });
     });
 
     it('two sweeps at once tell a form once', async () => {

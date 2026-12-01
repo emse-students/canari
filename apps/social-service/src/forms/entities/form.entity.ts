@@ -246,6 +246,13 @@ export class Form {
   @Column({ type: 'timestamptz', nullable: true, select: false })
   cashPendingToldAt: Date | null;
 
+  /**
+   * The answers waiting for cash when the managers were last told (migration 191): a form is told
+   * again only when an answer waits that is not among them - one that arrived since.
+   */
+  @Column({ type: 'uuid', array: true, nullable: true, select: false })
+  cashPendingToldIds: string[] | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

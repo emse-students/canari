@@ -13,10 +13,12 @@ once a day (`form_cash_pending`).
   ONE row naming the list, a tap opens the delegation section; accepting (then, on a second request,
   refusing) takes the row away. The requests pending at the deploy are told at the first 09:30 sweep,
   and a second sweep tells nothing.
-- a form with two cash answers waiting: at 09:30 its managers see ONE row "2 réponses en espèces";
-  validating both takes it away; the next morning with no new answer writes nothing.
+- a form with two cash answers waiting: at 09:30 its managers see ONE row "des réponses en espèces
+  attendent votre validation"; validating both takes it away; the next morning with no new answer
+  writes nothing, even after the member's own cash reminder went out.
 - a paid answer over capacity: who holds both refund rights sees "remboursez ce paiement" and lands on
   the purchases; a `MANAGE_FORMS` holder without them sees "voyez avec la trésorerie" and lands on the
-  responses; someone in both sees the refund row only. Refunding takes the refund row away.
+  responses; someone in both sees the refund row only, and ONE push - and on a `1.8.4` build the same
+  person sees the managers' row instead. Refunding takes the refund row away.
 
 A fail is a push, a second row, or a row surviving its queue.

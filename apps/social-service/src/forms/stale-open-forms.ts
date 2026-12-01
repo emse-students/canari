@@ -144,7 +144,9 @@ export async function formManagerRecipients(
   const rows = rowsOf<{ userId: string }>(
     await db.query(
       `SELECT m."userId" FROM association_members m
-        WHERE m."associationId" = $1 AND (m.permissions & $2::int) <> 0
+        WHERE m."associationId" = $1
+        GROUP BY m."userId"
+        HAVING (bit_or(m.permissions) & $2::int) <> 0
         ORDER BY m."userId"`,
       [form.associationId, AssociationPermissionFlag.MANAGE_FORMS]
     )

@@ -29,6 +29,8 @@ export interface PaymentQueueSweepReport {
   told: number;
   /** Items whose transaction failed: nothing was claimed or written, the next sweep finds them. */
   failed: number;
+  /** Queues whose list of due items could not be read: none of them was looked at this sweep. */
+  unread: number;
 }
 
 const TAG = '[PAYMENT-QUEUES]';
@@ -66,7 +68,8 @@ export class PaymentQueueNoticeScheduler {
     try {
       await this.sweep();
     } catch (e) {
-      this.logger.error(`${TAG} sweep failed before it could claim anything`, e);
+      // Only the database clock is read outside the two queues' own `try`: nothing was claimed.
+      this.logger.error(`${TAG} sweep failed before either queue was read - nothing claimed`, e);
     } finally {
       this.running = false;
     }
@@ -85,9 +88,14 @@ export class PaymentQueueNoticeScheduler {
       backfilledRequests: 0,
       told: 0,
       failed: 0,
+      unread: 0,
     };
-    const forms = await dueCashPendingFormIds(this.formRepo.manager, now);
-    for (const formId of forms) {
+    // Each queue in its own `try`: one that cannot be read never costs the other its notices.
+    const forms = await this.dueOrNone('cash', () =>
+      dueCashPendingFormIds(this.formRepo.manager, now)
+    );
+    if (forms === null) report.unread += 1;
+    for (const formId of forms ?? []) {
       // Its own `try`: one form's failure never costs another its notice.
       try {
         const told = await this.tellCash(formId, now);
@@ -97,12 +105,16 @@ export class PaymentQueueNoticeScheduler {
       } catch (e) {
         report.failed += 1;
         this.logger.error(
-          `${TAG} form ${formId.slice(0, 8)} not told (nothing claimed, retried at the next sweep): ${String(e)}`
+          `${TAG} form ${formId.slice(0, 8)} not told - its transaction rolled back, so its claim ` +
+            `was not kept and the next sweep finds it again: ${String(e)}`
         );
       }
     }
-    const requests = await untoldDelegationRequestIds(this.formRepo.manager);
-    for (const childId of requests) {
+    const requests = await this.dueOrNone('delegation', () =>
+      untoldDelegationRequestIds(this.formRepo.manager)
+    );
+    if (requests === null) report.unread += 1;
+    for (const childId of requests ?? []) {
       try {
         const told = await this.backfillRequest(childId);
         if (told === null) continue;
@@ -111,17 +123,35 @@ export class PaymentQueueNoticeScheduler {
       } catch (e) {
         report.failed += 1;
         this.logger.error(
-          `${TAG} delegation request ${childId.slice(0, 8)} not told (nothing claimed, retried at the next sweep): ${String(e)}`
+          `${TAG} delegation request ${childId.slice(0, 8)} not told - its transaction rolled back, ` +
+            `so its stamp was not kept and the next sweep finds it again: ${String(e)}`
         );
       }
     }
-    if (forms.length > 0 || requests.length > 0) {
+    if ((forms?.length ?? 0) > 0 || (requests?.length ?? 0) > 0 || report.unread > 0) {
       this.logger.log(
-        `${TAG} cash forms due=${forms.length} told=${report.cashForms}; untold requests=${requests.length} ` +
-          `told=${report.backfilledRequests}; notices=${report.told} failed=${report.failed}`
+        `${TAG} cash forms due=${forms?.length ?? 'unread'} told=${report.cashForms}; ` +
+          `untold requests=${requests?.length ?? 'unread'} told=${report.backfilledRequests}; ` +
+          `notices=${report.told} failed=${report.failed}`
       );
     }
     return report;
+  }
+
+  /**
+   * Reads one queue's due items, or answers `null` - said at ERROR - when the read fails: nothing of
+   * that queue is claimed this sweep, and the next one reads it again.
+   */
+  private async dueOrNone(queue: string, read: () => Promise<string[]>): Promise<string[] | null> {
+    try {
+      return await read();
+    } catch (e) {
+      this.logger.error(
+        `${TAG} the ${queue} queue could not be read - none of it claimed this sweep, the other ` +
+          `queue still runs: ${String(e)}`
+      );
+      return null;
+    }
   }
 
   /**
@@ -138,7 +168,8 @@ export class PaymentQueueNoticeScheduler {
         type: FORM_CASH_PENDING_TYPE,
         postId: form.id,
         text: form.title ?? '',
-        meta: { toldAt: at.toISOString(), count: form.waiting },
+        // No count: one written here would be frozen while the queue moves (review of #4346).
+        meta: { toldAt: at.toISOString() },
         recipients: await formManagerRecipients(m, form),
       });
       if (told === 0) {

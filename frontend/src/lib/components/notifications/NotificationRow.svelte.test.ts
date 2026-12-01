@@ -649,12 +649,10 @@ describe('NotificationRow for the payment queues', () => {
     expect(target.textContent).not.toContain('Canari');
   });
 
-  it('counts the cash answers waiting, one or many', () => {
-    const many = renderRow({ ...base, type: 'form_cash_pending', meta: { count: 3 } });
-    expect(many.textContent).toContain(m.notif_form_cash_pending_many_text({ count: 3 }));
-    expect(many.textContent).toContain('Gala de printemps');
-    const one = renderRow({ ...base, type: 'form_cash_pending', meta: { count: 1 } });
-    expect(one.textContent).toContain(m.notif_form_cash_pending_one_text());
+  it('says cash answers wait on the form, with no number that would be frozen in the row', () => {
+    const row = renderRow({ ...base, type: 'form_cash_pending', meta: { toldAt: 'x' } });
+    expect(row.textContent).toContain(m.notif_form_cash_pending_text());
+    expect(row.textContent).toContain('Gala de printemps');
   });
 });
 

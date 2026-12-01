@@ -388,17 +388,6 @@
                   ? m.notif_lydia_responsable_handed_over_text({ name: notif.text })
                   : m.notif_lydia_cashier_added_text({ name: notif.text })
   );
-  /**
-   * How many cash answers waited when the managers were told (`meta.count`, owner, 2026-12-01). A
-   * row whose meta carries no count is a data defect of its writer: said once, drawn as one.
-   */
-  const cashPendingCount = $derived.by(() => {
-    if (notif.type !== 'form_cash_pending') return 0;
-    const count = notif.meta?.count;
-    if (typeof count === 'number' && Number.isInteger(count) && count > 0) return count;
-    Log.w('NOTIF', 'form_cash_pending row without a count: drawn as one', { id: notif.id });
-    return 1;
-  });
   /** An association refunded the reader (system actor): a whole sentence naming the association. */
   const isLydiaRefundNotif = $derived(notif.type === 'lydia_refund_issued');
   const isBookingReminder = $derived(notif.type === 'booking_reminder');
@@ -702,11 +691,10 @@
           : m.notif_form_paid_over_capacity_refund_text()}
         <span class="italic"><EmojiText text={bodyText} /></span>
       {:else if notif.type === 'form_cash_pending'}
-        <!-- The cash answers waiting for the managers' validation: the count is the one the
-             notice was written with (`meta.count`), the form's title the row's text. -->
-        {cashPendingCount === 1
-          ? m.notif_form_cash_pending_one_text()
-          : m.notif_form_cash_pending_many_text({ count: cashPendingCount })}
+        <!-- The cash answers waiting for the managers' validation, with no number: a count
+             written in the row would be frozen while the queue moves. The form's title is the
+             row's text. -->
+        {m.notif_form_cash_pending_text()}
         <span class="italic"><EmojiText text={bodyText} /></span>
       {:else if notif.type === 'form_cash_expiring'}
         <!-- The member's cash answer is about to expire: the sentence is this build's, the form's

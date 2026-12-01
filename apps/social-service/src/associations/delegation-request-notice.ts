@@ -57,7 +57,10 @@ export async function stampDelegationRequest(
   return new Date(row.at);
 }
 
-/** The receiver's members who may answer a request: their OWN bitmask holds `MANAGE_PRODUCTS`. */
+/**
+ * The receiver's members who may answer a request: their OWN rights there hold `MANAGE_PRODUCTS`,
+ * aggregated with `bit_or` exactly as the bell gate re-reads them (`holdsFlagSql`).
+ */
 async function requestAnswerers(
   m: Pick<EntityManager, 'query'>,
   receiverId: string
@@ -65,7 +68,9 @@ async function requestAnswerers(
   const rows = rowsOf<{ userId: string }>(
     await m.query(
       `SELECT m."userId" FROM association_members m
-        WHERE m."associationId" = $1 AND (m.permissions & $2::int) <> 0
+        WHERE m."associationId" = $1
+        GROUP BY m."userId"
+        HAVING (bit_or(m.permissions) & $2::int) <> 0
         ORDER BY m."userId"`,
       [receiverId, AssociationPermissionFlag.MANAGE_PRODUCTS]
     )

@@ -82,18 +82,30 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS "staleAskedAt" timestamptz,
       ADD COLUMN IF NOT EXISTS "staleKeptAt" timestamptz,
       -- The cash answers waiting (form_cash_pending's gate, cash-pending-notice.ts).
-      ADD COLUMN IF NOT EXISTS "cashPendingToldAt" timestamptz;
+      ADD COLUMN IF NOT EXISTS "cashPendingToldAt" timestamptz,
+      ADD COLUMN IF NOT EXISTS "cashPendingToldIds" uuid[];
     -- The answers the refund and cash notices' gates read (bell-row-gates.ts).
     CREATE TABLE IF NOT EXISTS submissions (id uuid PRIMARY KEY);
     ALTER TABLE submissions
       ADD COLUMN IF NOT EXISTS "formId" uuid,
-      ADD COLUMN IF NOT EXISTS "paymentStatus" varchar NOT NULL DEFAULT 'free';
+      ADD COLUMN IF NOT EXISTS "paymentStatus" varchar NOT NULL DEFAULT 'free',
+      ADD COLUMN IF NOT EXISTS "lydiaVendorToken" varchar(256);
     -- A payment delegation request (delegation_requested's gate).
     CREATE TABLE IF NOT EXISTS associations (id uuid PRIMARY KEY);
     ALTER TABLE associations
       ADD COLUMN IF NOT EXISTS "paymentParentAssociationId" uuid,
       ADD COLUMN IF NOT EXISTS "paymentDelegationStatus" varchar(20),
-      ADD COLUMN IF NOT EXISTS "paymentDelegationRequestedAt" timestamptz;
+      ADD COLUMN IF NOT EXISTS "paymentDelegationRequestedAt" timestamptz,
+      -- The cash gate drops an archived association's form; the refund gate reads who holds the
+      -- Business (HELD_BUSINESSES_SQL, lydia-account-bridge.ts).
+      ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS "lydiaAccountId" varchar(256),
+      ADD COLUMN IF NOT EXISTS "lydiaBusinessKeyCiphertext" text,
+      ADD COLUMN IF NOT EXISTS "lydiaOnboardingComplete" boolean NOT NULL DEFAULT false;
+    CREATE TABLE IF NOT EXISTS lydia_account_bridges ("associationId" uuid PRIMARY KEY,
+      "historicalVendorToken" varchar(256) NOT NULL, "enrolledVendorToken" varchar(256),
+      state varchar(16) NOT NULL DEFAULT 'historical', "standbyKeyCiphertext" text,
+      "standbyReady" boolean NOT NULL DEFAULT false);
     -- The two admin queue notices' gates (admin-queue-sql.ts). The estates' reports table was
     -- created by TypeORM (ContentReport): EVERY column of the entity is here, not only those the
     -- gates read - a suite that runs the account erasure on this schema executes its statements on

@@ -15,11 +15,13 @@ import {
 describe('FormOrganiserAlertService', () => {
   /**
    * `refunders` are the rows `refundersOfBusiness` reads: each association holding the Business that
-   * took the payment, with a member holding both refund rights (or none).
+   * took the payment, with a member holding both refund rights (or none). `receiverId` is the form's
+   * association's payment delegation receiver.
    */
   function make(
     holders: string[] = [],
-    refunders: { associationId: string; userId: string | null }[] = []
+    refunders: { associationId: string; userId: string | null }[] = [],
+    receiverId: string | null = null
   ) {
     const associationsService = { listFlagHolders: jest.fn(async () => holders) };
     const notifications = {
@@ -30,7 +32,9 @@ describe('FormOrganiserAlertService', () => {
     const push = { notifyContent: jest.fn(async () => undefined) };
     const manager = { transaction: 'the alert transaction' };
     const dataSource = {
-      query: jest.fn(async () => refunders),
+      query: jest.fn(async (sql: string) =>
+        sql.includes('paymentParentAssociationId') ? [{ receiverId }] : refunders
+      ),
       transaction: jest.fn(async (fn: (m: unknown) => Promise<unknown>) => fn(manager)),
     };
     const service = new FormOrganiserAlertService(
@@ -163,7 +167,7 @@ describe('FormOrganiserAlertService', () => {
       );
     });
 
-    it('tells the refunders a refund notice on the taker, and the managers the other one', async () => {
+    it('tells the refunders a refund notice on the taker, and EVERY manager the other one', async () => {
       const { service, notifications } = make(
         ['m1'],
         [
@@ -177,14 +181,55 @@ describe('FormOrganiserAlertService', () => {
         ['a1', 'treasurer', refundMeta],
         ['a1', 'm1', refundMeta],
       ]);
-      // `m1` manages the form AND can refund: the one notice they can act on, not both.
-      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE)).toEqual([['f1', 'owner', null]]);
+      // `m1` manages the form AND can refund: both rows, naming the payment - a 1.8.5 build draws
+      // only the refund row (`supersededManagerRows`), an older one still has the managers' row.
+      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE)).toEqual([
+        ['f1', 'owner', { submissionId: 's1' }],
+        ['f1', 'm1', { submissionId: 's1' }],
+      ]);
+    });
+
+    it('pushes a person in both sets ONCE, to the notifications list', async () => {
+      const { service, push } = make(['m1'], [{ associationId: 'a1', userId: 'm1' }]);
+      await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'a1' }, PAID);
+      await flush();
+      const to = (push.notifyContent.mock.calls as unknown as [string, unknown, unknown][]).map(
+        ([recipient, , data]) => [recipient, data]
+      );
+      expect(to).toEqual([
+        ['m1', { type: 'social', target: 'notifications' }],
+        ['owner', { type: 'social', target: 'form-responses', formId: 'f1' }],
+      ]);
+    });
+
+    it('one refund row per person and payment when two associations answer for the Business', async () => {
+      const { service, notifications } = make(
+        [],
+        [
+          { associationId: 'a1', userId: 'treasurer' },
+          { associationId: 'a2', userId: 'treasurer' },
+          { associationId: 'a2', userId: 'other' },
+        ]
+      );
+      const warn = jest.spyOn((service as any).logger, 'warn');
+      await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'a1' }, PAID);
+      expect(
+        rowsFor(notifications, FORM_PAID_OVER_CAPACITY_REFUND_TYPE).map(([post, who]) => [
+          post,
+          who,
+        ])
+      ).toEqual([
+        ['a1', 'treasurer'],
+        ['a2', 'other'],
+      ]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('2 associations hold'));
     });
 
     it("under a delegation the taker is the RECEIVER, and the row says it is a delegate's payment", async () => {
       const { service, notifications } = make(
         ['m1'],
-        [{ associationId: 'receiver', userId: 'treasurer' }]
+        [{ associationId: 'receiver', userId: 'treasurer' }],
+        'receiver'
       );
       await service.tell(
         { id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'list' },
@@ -196,6 +241,18 @@ describe('FormOrganiserAlertService', () => {
       expect(
         rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE).map(([, recipient]) => recipient)
       ).toEqual(['owner', 'm1']);
+    });
+
+    it('another holder of the Business that is not the delegation receiver is not a delegation', async () => {
+      const { service, notifications } = make(
+        [],
+        [{ associationId: 'elsewhere', userId: 't' }],
+        null
+      );
+      await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'a1' }, PAID);
+      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_REFUND_TYPE)).toEqual([
+        ['elsewhere', 't', { formId: 'f1', submissionId: 's1', delegated: false }],
+      ]);
     });
 
     it('a payer in line: the refund row says so too', async () => {
@@ -244,7 +301,9 @@ describe('FormOrganiserAlertService', () => {
       const warn = jest.spyOn((service as any).logger, 'warn');
       await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'a1' }, PAID);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('nobody there can refund it'));
-      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE)).toEqual([['f1', 'owner', null]]);
+      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE)).toEqual([
+        ['f1', 'owner', { submissionId: 's1' }],
+      ]);
     });
 
     it('a Business nobody holds is said at WARN', async () => {
