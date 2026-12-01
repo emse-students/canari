@@ -11,6 +11,7 @@ import { classifyMailFailure } from './mailErrors';
 import { canariMailContext } from './mailContext';
 import { MailSession, type MailContext, type MailSoap } from './mailSession';
 import { registerMailSignOut } from './mailSignOut';
+import { mailDraftStoreFor, type MailDraftStore } from './mailLocalDraft';
 import { forgetMailNoticeTaps } from './mailNotify';
 import { MailStore } from './mailStore.svelte';
 import { ZimbraSoapClient } from './soapClient';
@@ -61,6 +62,14 @@ export class MailClient {
   async readEligibility(): Promise<void> {
     await this.store.loadEligibility();
     this.eligibilityRead = true;
+  }
+
+  /**
+   * The kept mails being written in `mailbox` (`mailLocalDraft.ts`), sealed under the device key
+   * - which stays inside this folder: the composer gets save, load and clear, never the key.
+   */
+  draftStore(mailbox: string): MailDraftStore {
+    return mailDraftStoreFor(this.userId, () => this.context.deviceKey(), mailbox);
   }
 
   /** The account's own school address, as the sign-in screen prefills it (`null`: not handed yet). */

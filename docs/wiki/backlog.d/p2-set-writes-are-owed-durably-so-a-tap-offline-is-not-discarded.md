@@ -1,0 +1,23 @@
+## P2 - a reaction, a vote, a follow, a block, a preference or a join tapped offline is discarded; it must be an owed write that survives a kill (2026-11-30)
+
+target: 1.8.6
+
+**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 18, 19, 21 (like), 22, 25, 41,
+44, 55 and the join of 36). Today each is attempted at once; on a transport failure the optimistic row
+is ROLLED BACK ("could not reach the server") and the tap is thrown away. The owner's rule says these
+are queued, not refused.
+
+**One mechanism fixes them all**: they are SET writes (state per account and target: a post like or
+reaction, a poll vote, a follow or follow request, a comment like, a block or mute, the notification
+preferences, joining an association, marking a bell row read). Make `salonOwed.ts` (latest-wins per
+`<kind>:<target>`, fired by `connectivity.onReconnect`) DURABLE and generic - an IndexedDB table
+beside the outbox, per account, wiped by `accountLocalWipe` - instead of a queue per feature. The
+sibling pull request of the same date builds that base for the salon's edit, reaction and
+attachment, the moderation report and the agenda delete; this entry moves the SET writes of the
+other screens onto it.
+
+**What a fix has to say**: the screen keeps the optimistic state and shows it as pending; a replay the
+server refuses (the poll closed meanwhile, the post is gone) says so ("your vote was not applied"),
+the server's answer winning. A block that cannot reach the server is told, never silent: it is a safety
+act. This reverses "no offline queue is added" of 2026-10-15 in [posts](../frontend/modules/posts.md),
+superseded by decision 12 of [owner-decisions-of-2026-11-30](../decisions/owner-decisions-of-2026-11-30.md).

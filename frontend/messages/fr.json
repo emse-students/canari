@@ -7676,5 +7676,7 @@
     }
   ],
   "mail_sent": "Mail envoyé",
-  "mail_draft_saved": "Brouillon enregistré"
+  "mail_draft_saved": "Brouillon enregistré",
+  "local_draft_restored": "Brouillon retrouvé sur cet appareil",
+  "mail_local_draft_restored": "Mail retrouvé : votre brouillon n'a pas été perdu"
 }

@@ -41,4 +41,6 @@ export type MailUiAction =
 export interface MailComposeState {
   initial: OutgoingMessage;
   title: string;
+  /** How it opened (`new`, `reply`, `reply_all`, `forward`): part of its kept draft's slot. */
+  kind?: string;
 }

@@ -110,6 +110,8 @@
   });
 
   const account = $derived(session.kind === 'ready' ? session.account : null);
+  /** The mailbox the composer writes from: its kept drafts are this mailbox's alone. */
+  const composeMailbox = $derived(account?.address ?? address ?? '');
   const self = $derived(account ? [account.address, ...account.aliases] : []);
   const folders = $derived(store.folders);
   const currentFolder = $derived(store.currentFolder);
@@ -256,7 +258,7 @@
           : kind === 'reply_all'
             ? m.mail_reply_all()
             : m.mail_reply();
-    compose = { initial, title };
+    compose = { initial, title, kind };
   }
 
   /** A new message prefilled from a `mailto:` link of a mail (`mailtoMessage`). */
@@ -511,8 +513,10 @@
     <MailCompose
       bind:this={composer}
       api={client.api}
+      drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
+      kind={compose.kind}
       initial={compose.initial}
-      from={account?.address ?? address ?? ''}
+      from={composeMailbox}
       title={compose.title}
       onClose={() => (compose = null)}
       onSent={() => {
