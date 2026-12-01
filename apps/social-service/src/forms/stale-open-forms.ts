@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { associationArchivedSql } from '../associations/association-archived';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
+import { rowsOf } from '../common/query-rows';
 
 /**
  * THE QUESTION PUT TO A FORM LEFT OPEN (owner, 2026-11-21; docs/wiki/frontend/modules/forms.md, "The
@@ -99,18 +100,6 @@ export interface ClaimedStaleForm {
   associationId: string | null;
 }
 
-/**
- * The TypeORM answer of an `UPDATE ... RETURNING`: `[rows, affectedCount]`, where a `SELECT` answers
- * the rows alone - read by shape, as `openings/opening-reminders.ts` does.
- */
-function rowsOf<T>(result: unknown): T[] {
-  if (!Array.isArray(result)) return [];
-  if (result.length === 2 && Array.isArray(result[0]) && typeof result[1] === 'number') {
-    return result[0] as T[];
-  }
-  return result as T[];
-}
-
 /** The ids of the forms the question is due for at `at`, oldest first - read only, nothing claimed. */
 export async function dueStaleOpenFormIds(
   db: Pick<EntityManager, 'query'>,
@@ -139,12 +128,15 @@ export async function claimStaleOpenForm(
 }
 
 /**
- * Who hears the question: for an ASSOCIATION's form, the members holding `MANAGE_FORMS` and nobody
- * else - its creator who does not hold it is not a manager (owner, 2026-11-14, `managesForm`) and
- * could not answer the question; for a PERSONAL form, its owner. The bell row's gate re-asks the
- * same predicate (`BELL_ROW_GATE.form_stale_open`).
+ * A FORM'S MANAGERS, AS A NOTICE ADDRESSES THEM: for an ASSOCIATION's form, the members whose OWN
+ * bitmask holds `MANAGE_FORMS` and nobody else - its creator who does not hold it is not a manager
+ * (owner, 2026-11-14, `managesForm`); for a PERSONAL form, its owner. `managesForm`'s set minus the
+ * global administrator and the BDE super-admin of the association's space (#2228, 2026-10-22: a
+ * notice must lead to a page its recipient can open). Who hears the question put to a form left
+ * open and the cash answers waiting (`cash-pending-notice.ts`); the bell rows' gate re-asks the same
+ * predicate (`formManagerAsMemberSql`, `bell-row-gates.ts`).
  */
-export async function staleOpenRecipients(
+export async function formManagerRecipients(
   db: Pick<EntityManager, 'query'>,
   form: Pick<ClaimedStaleForm, 'ownerId' | 'associationId'>
 ): Promise<string[]> {

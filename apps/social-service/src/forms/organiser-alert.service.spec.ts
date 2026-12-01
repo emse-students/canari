@@ -1,8 +1,10 @@
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import {
   FORM_ORGANISER_ALERT_ENABLED,
+  FORM_PAID_OVER_CAPACITY_REFUND_TYPE,
   FORM_PAID_OVER_CAPACITY_TYPE,
   FormOrganiserAlertService,
+  REFUNDER_FLAGS,
 } from './organiser-alert.service';
 
 /**
@@ -11,20 +13,45 @@ import {
  * `organiser-alert.integration.spec.ts`.
  */
 describe('FormOrganiserAlertService', () => {
-  function make(holders: string[] = []) {
+  /**
+   * `refunders` are the rows `refundersOfBusiness` reads: each association holding the Business that
+   * took the payment, with a member holding both refund rights (or none).
+   */
+  function make(
+    holders: string[] = [],
+    refunders: { associationId: string; userId: string | null }[] = []
+  ) {
     const associationsService = { listFlagHolders: jest.fn(async () => holders) };
     const notifications = {
-      createNotifications: jest.fn(async (d: { recipientIds: string[] }) => d.recipientIds.length),
+      createNotificationRows: jest.fn(
+        async (d: { rows: { recipientId: string }[] }) => d.rows.length
+      ),
     };
     const push = { notifyContent: jest.fn(async () => undefined) };
+    const manager = { transaction: 'the alert transaction' };
+    const dataSource = {
+      query: jest.fn(async () => refunders),
+      transaction: jest.fn(async (fn: (m: unknown) => Promise<unknown>) => fn(manager)),
+    };
     const service = new FormOrganiserAlertService(
       associationsService as any,
       notifications as any,
-      push as any
+      push as any,
+      dataSource as any
     );
-    return { service, associationsService, notifications, push };
+    return { service, associationsService, notifications, push, dataSource, manager };
   }
   const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  /** The rows written for `type`, as `[postId, recipientId, meta]`, over every insert of it. */
+  const rowsFor = (notifications: ReturnType<typeof make>['notifications'], type: string) =>
+    (
+      notifications.createNotificationRows.mock.calls as unknown as [
+        { type: string; postId: string; rows: { recipientId: string; meta: unknown }[] },
+      ][]
+    )
+      .filter(([d]) => d.type === type)
+      .flatMap(([d]) => d.rows.map((r) => [d.postId, r.recipientId, r.meta]));
 
   // The kill switch is a deliberate pull request, not a forgotten constant: it flipped on with the
   // 1.7.0 floor (#2228 shipped in v1.4.0), and turning it off again must change this too.
@@ -37,9 +64,7 @@ describe('FormOrganiserAlertService', () => {
     const { service, associationsService, notifications } = make();
     await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: null as any });
     expect(associationsService.listFlagHolders).not.toHaveBeenCalled();
-    expect(notifications.createNotifications).toHaveBeenCalledWith(
-      expect.objectContaining({ recipientIds: ['owner'] })
-    );
+    expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE)).toEqual([['f1', 'owner', null]]);
   });
 
   it("tells the owner and the association's MANAGE_FORMS holders, each once", async () => {
@@ -49,9 +74,9 @@ describe('FormOrganiserAlertService', () => {
       'a1',
       AssociationPermissionFlag.MANAGE_FORMS
     );
-    expect(notifications.createNotifications).toHaveBeenCalledWith(
-      expect.objectContaining({ recipientIds: ['owner', 'm1', 'm2'] })
-    );
+    expect(
+      rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE).map(([, recipient]) => recipient)
+    ).toEqual(['owner', 'm1', 'm2']);
   });
 
   it('a payer on the waiting list: the row says so in its meta, and the push carries its own key', async () => {
@@ -61,9 +86,9 @@ describe('FormOrganiserAlertService', () => {
       { payerInLine: true }
     );
     await flush();
-    expect(notifications.createNotifications).toHaveBeenCalledWith(
-      expect.objectContaining({ type: FORM_PAID_OVER_CAPACITY_TYPE, meta: { payerInLine: true } })
-    );
+    expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE)).toEqual([
+      ['f1', 'owner', { payerInLine: true }],
+    ]);
     expect(push.notifyContent).toHaveBeenCalledWith(
       'owner',
       expect.objectContaining({ key: 'form_paid_over_capacity_waitlisted', arg: 'Gala' }),
@@ -72,16 +97,17 @@ describe('FormOrganiserAlertService', () => {
   });
 
   it('writes a row naming the form by its title only, with no person as its actor', async () => {
-    const { service, notifications } = make();
+    const { service, notifications, manager } = make();
     await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: null as any });
-    expect(notifications.createNotifications).toHaveBeenCalledWith({
-      recipientIds: ['owner'],
+    expect(notifications.createNotificationRows).toHaveBeenCalledWith({
+      rows: [{ recipientId: 'owner', meta: null }],
       type: FORM_PAID_OVER_CAPACITY_TYPE,
       postId: 'f1',
       actorId: 'system',
       actorName: 'Canari',
       text: 'Gala',
-      skipPush: true,
+      // Written in the alert's own transaction: a throw leaves no row of either notice.
+      manager,
     });
   });
 
@@ -104,7 +130,7 @@ describe('FormOrganiserAlertService', () => {
   // The caller releases its claim on a throw: a lost row must not be marked as told.
   it('throws when the rows could not be written, and pushes nothing', async () => {
     const { service, notifications, push } = make();
-    notifications.createNotifications.mockRejectedValueOnce(new Error('insert failed'));
+    notifications.createNotificationRows.mockRejectedValueOnce(new Error('insert failed'));
     await expect(
       service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: null as any })
     ).rejects.toThrow('insert failed');
@@ -120,5 +146,112 @@ describe('FormOrganiserAlertService', () => {
     await flush();
     await flush();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('delivery down'));
+  });
+
+  describe('who can refund (owner, 2026-12-01)', () => {
+    const PAID = { submissionId: 's1', vendorToken: ' vendor-a ' };
+
+    it('reads who holds the Business that took the payment, with both refund rights', async () => {
+      const { service, dataSource } = make();
+      await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'a1' }, PAID);
+      expect(dataSource.query).toHaveBeenCalledWith(expect.stringContaining('vendorToken'), [
+        'vendor-a',
+        REFUNDER_FLAGS,
+      ]);
+      expect(REFUNDER_FLAGS).toBe(
+        AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT | AssociationPermissionFlag.MANAGE_PRODUCTS
+      );
+    });
+
+    it('tells the refunders a refund notice on the taker, and the managers the other one', async () => {
+      const { service, notifications } = make(
+        ['m1'],
+        [
+          { associationId: 'a1', userId: 'treasurer' },
+          { associationId: 'a1', userId: 'm1' },
+        ]
+      );
+      await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'a1' }, PAID);
+      const refundMeta = { formId: 'f1', submissionId: 's1', delegated: false };
+      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_REFUND_TYPE)).toEqual([
+        ['a1', 'treasurer', refundMeta],
+        ['a1', 'm1', refundMeta],
+      ]);
+      // `m1` manages the form AND can refund: the one notice they can act on, not both.
+      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE)).toEqual([['f1', 'owner', null]]);
+    });
+
+    it("under a delegation the taker is the RECEIVER, and the row says it is a delegate's payment", async () => {
+      const { service, notifications } = make(
+        ['m1'],
+        [{ associationId: 'receiver', userId: 'treasurer' }]
+      );
+      await service.tell(
+        { id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'list' },
+        PAID
+      );
+      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_REFUND_TYPE)).toEqual([
+        ['receiver', 'treasurer', { formId: 'f1', submissionId: 's1', delegated: true }],
+      ]);
+      expect(
+        rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE).map(([, recipient]) => recipient)
+      ).toEqual(['owner', 'm1']);
+    });
+
+    it('a payer in line: the refund row says so too', async () => {
+      const { service, notifications } = make([], [{ associationId: 'a1', userId: 'treasurer' }]);
+      await service.tell(
+        { id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'a1' },
+        { ...PAID, payerInLine: true }
+      );
+      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_REFUND_TYPE)).toEqual([
+        [
+          'a1',
+          'treasurer',
+          { payerInLine: true, formId: 'f1', submissionId: 's1', delegated: false },
+        ],
+      ]);
+    });
+
+    it("pushes a refunder to the notifications list, never to the form's responses", async () => {
+      const { service, push } = make([], [{ associationId: 'a1', userId: 'treasurer' }]);
+      await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'a1' }, PAID);
+      await flush();
+      expect(push.notifyContent).toHaveBeenCalledWith(
+        'treasurer',
+        expect.objectContaining({ key: 'form_paid_over_capacity', arg: 'Gala' }),
+        { type: 'social', target: 'notifications' }
+      );
+      expect(push.notifyContent).toHaveBeenCalledWith('owner', expect.anything(), {
+        type: 'social',
+        target: 'form-responses',
+        formId: 'f1',
+      });
+    });
+
+    it('an answer with no Business tells no refunder and reads nothing', async () => {
+      const { service, notifications, dataSource } = make();
+      await service.tell(
+        { id: 'f1', title: 'Gala', ownerId: 'owner', associationId: null as any },
+        { submissionId: 's1', vendorToken: null }
+      );
+      expect(dataSource.query).not.toHaveBeenCalled();
+      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_REFUND_TYPE)).toEqual([]);
+    });
+
+    it('a taker with nobody holding both rights is said at WARN, and the managers are still told', async () => {
+      const { service, notifications } = make([], [{ associationId: 'a1', userId: null }]);
+      const warn = jest.spyOn((service as any).logger, 'warn');
+      await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'a1' }, PAID);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('nobody there can refund it'));
+      expect(rowsFor(notifications, FORM_PAID_OVER_CAPACITY_TYPE)).toEqual([['f1', 'owner', null]]);
+    });
+
+    it('a Business nobody holds is said at WARN', async () => {
+      const { service } = make();
+      const warn = jest.spyOn((service as any).logger, 'warn');
+      await service.tell({ id: 'f1', title: 'Gala', ownerId: 'owner', associationId: 'a1' }, PAID);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('no association holds'));
+    });
   });
 });

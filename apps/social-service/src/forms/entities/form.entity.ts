@@ -239,6 +239,13 @@ export class Form {
   @Column({ type: 'timestamptz', nullable: true, select: false })
   staleKeptAt: Date | null;
 
+  /**
+   * When the managers were last told that cash answers wait for their validation (migration 191,
+   * `cash-pending-notice.ts`): the daily sweep's claim, at most once per form per Paris day.
+   */
+  @Column({ type: 'timestamptz', nullable: true, select: false })
+  cashPendingToldAt: Date | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

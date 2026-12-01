@@ -149,6 +149,12 @@ export const NOTIFICATION_TYPE_CATEGORY: Readonly<Record<NotificationType, strin
   admin_report: null,
   admin_alumni_duplicate: null,
   form_stale_open: null,
+  // The payment queues (owner, 2026-12-01). The refund notice's push is the organiser alert's own
+  // key (`form_paid_over_capacity`, filed under `forms` by chat-delivery); the two others are never
+  // pushed - no switch governs a bell row that asks its reader to act.
+  form_paid_over_capacity_refund: null,
+  delegation_requested: null,
+  form_cash_pending: null,
 };
 
 /**
@@ -223,6 +229,9 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, string | null>> = 
   admin_report: null,
   admin_alumni_duplicate: null,
   form_stale_open: null,
+  form_paid_over_capacity_refund: null,
+  delegation_requested: null,
+  form_cash_pending: null,
 };
 
 /**

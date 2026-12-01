@@ -103,10 +103,21 @@ describe('notificationTypesRenderableBy', () => {
 
   it('serves the trend to 1.6.10, a pre-release of it included', () => {
     expect(notificationTypesRenderableBy('1.6.10-alpha.1')).toContain('campus_trend');
-    // The build carrying the highest floor (the Alumni duplicate notice, 1.8.3) renders every type.
-    expect(notificationTypesRenderableBy('1.8.3')).toHaveLength(
+    // The build carrying the highest floor (the payment-queue notices, 1.8.5) renders every type.
+    expect(notificationTypesRenderableBy('1.8.5')).toHaveLength(
       Object.keys(NOTIFICATION_TYPE_MIN_CLIENT).length
     );
+  });
+
+  it('serves the three payment-queue notices from 1.8.5 only (owner, 2026-12-01)', () => {
+    for (const type of [
+      'form_paid_over_capacity_refund',
+      'delegation_requested',
+      'form_cash_pending',
+    ] as const) {
+      expect(notificationTypesRenderableBy('1.8.4')).not.toContain(type);
+      expect(notificationTypesRenderableBy('1.8.5')).toContain(type);
+    }
   });
 
   it('serves the accepted co-organisation of a pending event from 1.8.2 only', () => {

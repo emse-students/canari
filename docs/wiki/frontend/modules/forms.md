@@ -3314,6 +3314,35 @@ answers, 8 still waiting, 3 expired.
   (migration 179 twice and its backfill, the due query's every exclusion, the claim won once and
   refused on a validated answer, again after a release).
 
+### The managers are told cash waits (owner, 2026-12-01, migration 191)
+
+Cash answers (`pending_cash`) wait for a manager to validate them, and nothing said so but the
+responses' pill. The owner's answer, "Oui, sobrement" ([decisions](../../decisions/owner-decisions-of-2026-12-01.md)):
+
+- **Who**: the form's managers as `managesForm` admits them - the owner of a personal form, the
+  association's members whose OWN rights carry `MANAGE_FORMS` - minus the super-admins and global
+  administrators (`formManagerRecipients`, `stale-open-forms.ts`, the set the question put to a form
+  left open uses).
+- **What**: ONE bell row of type `form_cash_pending` per form, actor `system` / `Canari`, the form's
+  title as text, `meta.count` the number waiting when it was written ("3 réponses en espèces attendent
+  votre validation sur ..."); a tap opens the form's responses. **No push**: the bell's unread count is
+  the badge. Push category `null`, bell gate below.
+- **At most once per Paris day, from durable state**: `forms."cashPendingToldAt"` (migration 191). The
+  existing daily sweep at 09:30 Paris (`PaymentQueueNoticeScheduler`, `payment-queue-notice.scheduler.ts`)
+  reads the forms due (`CASH_PENDING_DUE_SQL`, `cash-pending-notice.ts`: not deleted, cash waiting, and
+  either never told, or told on an EARLIER Paris day AND an answer waiting arrived or changed since),
+  then claims each with a conditional `UPDATE ... RETURNING` (`FOR UPDATE SKIP LOCKED`) in the same
+  transaction as its rows: two sweeps at once tell it once, a failed write rolls the claim back. A try
+  and a transaction per form. A queue nobody moved is not announced every morning.
+- **It leaves when the queue does**: the bell gate (`BELL_ROW_GATE.form_cash_pending`,
+  `bell-row-gates.ts`) draws a row only while the form is not deleted, still has cash waiting, the row
+  is the LATEST written (`cashPendingToldAt = meta.toldAt`), and the reader still manages the form.
+- **Floor** `1.8.5` (`PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION`).
+- **Tests**: `payment-queue-notices.integration.spec.ts` on PostgreSQL (the recipients and the count, once
+  a day and only when something is new, one row drawn at a time, two concurrent sweeps, cleared when the
+  queue empties, a deleted form ignored); `NotificationRow.svelte.test.ts` (one and many),
+  `notificationTarget.test.ts` (the responses link).
+
 ### The native payer's return: read on resume, and an https return on Android (2026-11-13)
 
 **What broke (owner, production, Android store app 1.6.10).** "Payer" opened Lydia's payer page in the phone's DEFAULT BROWSER (`navigateExternal`, the opener plugin); the owner paid THERE, and the browser never brought him back to Canari. He switched back by hand to a form page exactly as he had left it: nothing said the payment was in progress or done. The payment was recorded by the confirm callback 43 s later - only the payer's view was wrong.
@@ -3349,6 +3378,7 @@ A row that `markPaid` settles `paid_over_capacity` owes a refund nobody was told
 
 - **At most once, from the row.** `fulfilPayment` runs on every settle AND every replay; for a `paid_over_capacity` row it claims `organiserNotifiedAt` (migration 102, schema only) through the same `claimFulfilment` / `releaseFulfilment` pair as the two flags of 084 - a conditional `UPDATE ... WHERE "organiserNotifiedAt" IS NULL` exactly one caller wins - then writes the notice, and RELEASES the flag if writing it threw, so the next replay of the same payment retries it. A replayed callback, the payer's return racing the callback, or two settles at once write it once. No clock anywhere. The money path itself is unchanged: the status decision and the two older effects are as they were, the alert is a third effect after them.
 - **P3, residual and accepted: a released flag is retried ONLY when the SAME payment confirmation is replayed.** Nothing sweeps `paid_over_capacity` rows with a NULL `organiserNotifiedAt`, so when the write fails and no replay of that confirmation ever comes, the alert is lost and the one trace is the ERROR line `alertOrganisersOnce` writes ("not written - released for the next replay"). The WARN of `markPaid` and the pill on the responses are still there.
+- **Who can refund is told to refund it (owner, 2026-12-01, "Les deux, texte adapté", [decisions](../../decisions/owner-decisions-of-2026-12-01.md)).** The members of the association whose Business TOOK the payment (the answer's `lydiaVendorToken` against `HELD_BUSINESSES_SQL`, so a delegate's payment names the receiver) whose own rights carry BOTH `MANAGE_PAYOUT_ACCOUNT` and `MANAGE_PRODUCTS` (`REFUNDER_FLAGS`, `refundersOfBusiness`) get `form_paid_over_capacity_refund` ("remboursez ce paiement"), `postId` = the taker, `meta {formId, submissionId, delegated}`; a tap opens the taker's purchases, or its delegation section for a delegate's payment ([the gap there](../../backlog.d/the-receiver-cannot-refund-a-delegates-payment-from-the-screen.md)). The row leaves once the answer is no longer `paid_over_capacity` (the bell gate). Same push key as the managers', opening the notifications list. The managers below keep their notice, reworded "un remboursement est dû, voyez avec la trésorerie"; **a person in both sets gets the refund notice only**. Both sets are written in ONE transaction, so a throw leaves neither and the claim is released. A Business no association holds, or a taker with nobody holding both rights, is said at WARN and the managers are still told. Floor `1.8.5` for the refund type.
 - **Who: the owner, plus the association's members whose OWN rights carry `MANAGE_FORMS`** (`AssociationsService.listFlagHolders`). **Decided by the user (2026-10-22, #2228): the BDE super-admins are NOT included, and neither is a global administrator as such** - minimisation: a notification must lead to a page its recipient can open, and the tap opens `/forms`, which lists the reader's own forms and those of associations where they hold `MANAGE_FORMS` themselves (`FormsService.list`). If a BDE supervision is wanted later, it is a separate summary, not this notice. Not the payer.
 - **What: the form's title, nothing else** - no payer, no amount (a lock screen is read by whoever holds the phone). One bell row per recipient, type `form_paid_over_capacity`, `postId` = the form, actor `system` / `Canari`; one push per recipient, `contentKey` `form_paid_over_capacity` with the title as its only argument, filed under the EXISTING `forms` category (`push-category.ts`: a new category id is a switch older clients cannot draw), no icon. `FormOrganiserAlertService` (`apps/social-service/src/forms/organiser-alert.service.ts`) owns the who and the what; the claim is `FormsService.alertOrganisersOnce`.
 - **Where a tap lands: that form's responses.** They are an accordion on `/forms`, not a page, so the server writes the explicit deep link `fr.emse.canari://form-responses/<formId>` (`FORM_RESPONSES_TARGET` in `push-target.ts`, checked BEFORE the plain `form/<id>` that opens the page answering the form), `appRouteForDeepLink` and `notificationHref` both answer `/forms?responses=<formId>` (`frontend/src/lib/forms/responsesLink.ts`), and the list opens that accordion once it has loaded and scrolls to it. A form the list does not hold is said by `Log.i('forms.responsesLink', ...)` (so it reaches the in-app log a device reading sees) and nothing opens.

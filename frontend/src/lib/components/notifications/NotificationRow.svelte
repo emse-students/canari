@@ -27,6 +27,7 @@
     Hourglass,
     CircleCheck,
     Undo2,
+    HandCoins,
     CirclePause,
     Store,
     TrendingUp,
@@ -344,11 +345,15 @@
     booking_changed: m.notif_booking_changed_text,
     booking_removed: m.notif_booking_removed_text,
   };
-  /** A delegate (a list) paused or resumed by its receiver: the same whole-sentence row. */
+  /**
+   * A delegate (a list) paused or resumed by its receiver, or a delegation request told to the
+   * receiver (owner, 2026-12-01): the same whole-sentence row, naming the entity.
+   */
   const isDelegationNotif = $derived(
     notif.type === 'delegation_revoked' ||
       notif.type === 'delegation_receiver_not_ready' ||
-      notif.type === 'delegation_resumed'
+      notif.type === 'delegation_resumed' ||
+      notif.type === 'delegation_requested'
   );
   /**
    * An association's Lydia payments became active or were paused (system actor): a whole sentence
@@ -377,10 +382,23 @@
             ? m.notif_delegation_receiver_not_ready_text({ name: notif.text })
             : notif.type === 'delegation_resumed'
               ? m.notif_delegation_resumed_text({ name: notif.text })
-              : notif.type === 'lydia_responsable_handed_over'
-                ? m.notif_lydia_responsable_handed_over_text({ name: notif.text })
-                : m.notif_lydia_cashier_added_text({ name: notif.text })
+              : notif.type === 'delegation_requested'
+                ? m.notif_delegation_requested_text({ name: notif.text })
+                : notif.type === 'lydia_responsable_handed_over'
+                  ? m.notif_lydia_responsable_handed_over_text({ name: notif.text })
+                  : m.notif_lydia_cashier_added_text({ name: notif.text })
   );
+  /**
+   * How many cash answers waited when the managers were told (`meta.count`, owner, 2026-12-01). A
+   * row whose meta carries no count is a data defect of its writer: said once, drawn as one.
+   */
+  const cashPendingCount = $derived.by(() => {
+    if (notif.type !== 'form_cash_pending') return 0;
+    const count = notif.meta?.count;
+    if (typeof count === 'number' && Number.isInteger(count) && count > 0) return count;
+    Log.w('NOTIF', 'form_cash_pending row without a count: drawn as one', { id: notif.id });
+    return 1;
+  });
   /** An association refunded the reader (system actor): a whole sentence naming the association. */
   const isLydiaRefundNotif = $derived(notif.type === 'lydia_refund_issued');
   const isBookingReminder = $derived(notif.type === 'booking_reminder');
@@ -442,6 +460,9 @@
               notif.type === 'form_waitlist_promoted_payment_due'
             ? 'bg-purple-500 text-white'
             : notif.type === 'form_paid_over_capacity' ||
+                notif.type === 'form_paid_over_capacity_refund' ||
+                notif.type === 'form_cash_pending' ||
+                notif.type === 'delegation_requested' ||
                 notif.type === 'form_cash_expiring' ||
                 notif.type === 'form_stale_open' ||
                 notif.type === 'lydia_payments_paused' ||
@@ -538,7 +559,9 @@
         <Banknote size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'form_paid_over_capacity'}
         <TriangleAlert size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'form_cash_expiring'}
+      {:else if notif.type === 'form_paid_over_capacity_refund'}
+        <Undo2 size={glyph} strokeWidth={2.75} />
+      {:else if notif.type === 'form_cash_expiring' || notif.type === 'form_cash_pending'}
         <Banknote size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'form_stale_open'}
         <Hourglass size={glyph} strokeWidth={2.75} />
@@ -546,6 +569,8 @@
         <CircleCheck size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'lydia_payments_paused' || notif.type === 'delegation_revoked' || notif.type === 'delegation_receiver_not_ready'}
         <CirclePause size={glyph} strokeWidth={2.75} />
+      {:else if notif.type === 'delegation_requested'}
+        <HandCoins size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'lydia_cashier_added' || notif.type === 'lydia_responsable_handed_over'}
         <Store size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'lydia_refund_issued'}
@@ -668,6 +693,20 @@
         {notif.meta?.payerInLine === true
           ? m.notif_form_paid_over_capacity_waitlisted_text()
           : m.notif_form_paid_over_capacity_text()}
+        <span class="italic"><EmojiText text={bodyText} /></span>
+      {:else if notif.type === 'form_paid_over_capacity_refund'}
+        <!-- The same payment over capacity, told to who can REFUND it (owner, 2026-12-01): the
+             row opens the purchases of the association that took it. -->
+        {notif.meta?.payerInLine === true
+          ? m.notif_form_paid_over_capacity_refund_waitlisted_text()
+          : m.notif_form_paid_over_capacity_refund_text()}
+        <span class="italic"><EmojiText text={bodyText} /></span>
+      {:else if notif.type === 'form_cash_pending'}
+        <!-- The cash answers waiting for the managers' validation: the count is the one the
+             notice was written with (`meta.count`), the form's title the row's text. -->
+        {cashPendingCount === 1
+          ? m.notif_form_cash_pending_one_text()
+          : m.notif_form_cash_pending_many_text({ count: cashPendingCount })}
         <span class="italic"><EmojiText text={bodyText} /></span>
       {:else if notif.type === 'form_cash_expiring'}
         <!-- The member's cash answer is about to expire: the sentence is this build's, the form's

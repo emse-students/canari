@@ -43,6 +43,7 @@ import {
 } from '../common/secret-box';
 import { HttpService } from '@nestjs/axios';
 import { InjectRepository } from '@nestjs/typeorm';
+import { stampDelegationRequest, tellDelegationRequest } from './delegation-request-notice';
 import { assertCotisationModeClearable } from './members-only-gate';
 import { lockAssociationsReachedByCoorganisation } from './association-delete-lock';
 import { isUUID } from 'class-validator';
@@ -7754,10 +7755,24 @@ ${rejectionReason}`
     const withheld = await this.assoRepo.manager.transaction(async (manager) => {
       const child = await this.lockAssociation(manager, associationId);
       const wasApproved = isDelegating(child);
+      // The same request asked again (a second tap) is not a new one: its receiver was told once.
+      const samePending =
+        child.paymentDelegationStatus === 'pending' &&
+        child.paymentParentAssociationId === parentAssociationId;
       await manager.update(Association, associationId, {
         paymentParentAssociationId: parentAssociationId,
         paymentDelegationStatus: 'pending',
       });
+      if (!samePending) {
+        // A NEW request: stamped and told to the receiver in this transaction, so it is told if and
+        // only if it exists (owner, 2026-12-01, `delegation-request-notice.ts`).
+        await tellDelegationRequest(manager, {
+          childId: associationId,
+          childName: child.name,
+          receiverId: parentAssociationId,
+          requestedAt: await stampDelegationRequest(manager, associationId),
+        });
+      }
       return wasApproved ? this.withholdIfStranded(manager, child, 'delegation re-requested') : 0;
     });
     if (withheld > 0) await this.invalidatePostListCaches();
@@ -7776,6 +7791,8 @@ ${rejectionReason}`
       await manager.update(Association, associationId, {
         paymentParentAssociationId: null,
         paymentDelegationStatus: null,
+        // The request is gone, and its receiver's notice with it (`delegationRequestPendingSql`).
+        paymentDelegationRequestedAt: null,
       });
       return wasApproved ? this.withholdIfStranded(manager, child, 'delegation cancelled') : 0;
     });
@@ -7988,6 +8005,7 @@ ${rejectionReason}`
         await manager.update(Association, childId, {
           paymentParentAssociationId: null,
           paymentDelegationStatus: null,
+          paymentDelegationRequestedAt: null,
         });
         return {
           wasApproved: approved,

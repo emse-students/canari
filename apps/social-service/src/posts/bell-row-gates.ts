@@ -2,6 +2,7 @@ import { AssociationPermissionFlag } from '../associations/entities/association-
 import { holdsBdeAgendaRightOverSql } from '../spaces/bde';
 import { associationVisibleToViewerSql, eventVisibleToViewerSql } from '../spaces/reader-spaces';
 import { staleOpenAskedSql } from '../forms/stale-open-forms';
+import { cashWaitingSql } from '../forms/cash-pending-notice';
 import type { NotificationType } from '../push/notification-client-floor';
 import {
   isGlobalAdminSql,
@@ -64,6 +65,16 @@ function holdsFlagSql(
   return `((COALESCE((SELECT bit_or(bell_role.permissions) FROM association_members bell_role
       WHERE bell_role."associationId" = ${association} AND bell_role."userId" = ${reader}), 0)
       & ${flag}) <> 0)`;
+}
+
+/**
+ * Bell reader `reader` is a manager of form alias `f` as a notice addresses them
+ * (`formManagerRecipients`): a `MANAGE_FORMS` holder of an association's form, the owner of a
+ * personal one.
+ */
+function formManagerAsMemberSql(f: string, reader: string): string {
+  return `(CASE WHEN ${f}."associationId" IS NULL THEN ${f}."ownerId" = ${reader}
+      ELSE ${holdsFlagSql(`${f}."associationId"`, reader, AssociationPermissionFlag.MANAGE_FORMS)} END)`;
 }
 
 /** A row addressed to the holders of `flag` in the association its `postId` names. */
@@ -241,7 +252,7 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
           || ARRAY[(${target})::uuid])
         AND ${alumniDuplicatePendingSql('bell_adf')}))`,
   // The question put to a form left open (owner, 2026-11-21): shown to the recipients the sweep
-  // chose (`staleOpenRecipients`: the MANAGE_FORMS holders of an association's form, the owner of a
+  // chose (`formManagerRecipients`: the MANAGE_FORMS holders of an association's form, the owner of a
   // personal one) while the question is STILL put - the form open, asked, not answered by a close,
   // a date or "Garder ouvert" (`staleOpenAskedSql`) - and only the row of the CURRENT question: it
   // names the `staleAskedAt` it was written for (`meta.askedAt`), so a form closed, reopened and
@@ -249,8 +260,41 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   form_stale_open: ({ reader, target, meta }) => `EXISTS (SELECT 1 FROM forms bell_form
       WHERE bell_form.id = ${target} AND ${staleOpenAskedSql('bell_form')}
         AND bell_form."staleAskedAt" = (${meta}->>'askedAt')::timestamptz
-        AND (CASE WHEN bell_form."associationId" IS NULL THEN bell_form."ownerId" = ${reader}
-          ELSE ${holdsFlagSql('bell_form."associationId"', reader, AssociationPermissionFlag.MANAGE_FORMS)} END))`,
+        AND ${formManagerAsMemberSql('bell_form', reader)})`,
+  // The refund owed on a payment over capacity, told to who can make it (owner, 2026-12-01): `postId`
+  // is the association whose Business TOOK the payment, and the row is shown while its reader holds
+  // there both rights a refund asks (`REFUNDER_FLAGS`) and the answer is still owed one - refunded,
+  // or promoted from the waiting list, it leaves every refunder's bell.
+  form_paid_over_capacity_refund: ({ reader, target, meta }) => `(${holdsFlagSql(
+    target,
+    reader,
+    AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT
+  )}
+    AND ${holdsFlagSql(target, reader, AssociationPermissionFlag.MANAGE_PRODUCTS)}
+    AND EXISTS (SELECT 1 FROM submissions bell_sub
+      WHERE bell_sub.id = ${asUuidSql(`(${meta}->>'submissionId')`)}
+        AND bell_sub."paymentStatus" = 'paid_over_capacity'))`,
+  // A payment delegation request (owner, 2026-12-01), told to the RECEIVER's `MANAGE_PRODUCTS`
+  // holders (`postId`): shown while the request its row names (`meta.childId`, `meta.requestedAt`)
+  // is still pending - accepted, refused, cancelled or replaced, it is gone from every bell.
+  delegation_requested: ({ reader, target, meta }) => `(${holdsFlagSql(
+    target,
+    reader,
+    AssociationPermissionFlag.MANAGE_PRODUCTS
+  )}
+    AND EXISTS (SELECT 1 FROM associations bell_child
+      WHERE bell_child.id = ${asUuidSql(`(${meta}->>'childId')`)}
+        AND bell_child."paymentParentAssociationId" = ${target}
+        AND bell_child."paymentDelegationStatus" = 'pending'
+        AND bell_child."paymentDelegationRequestedAt" = (${meta}->>'requestedAt')::timestamptz))`,
+  // The cash answers waiting for a form's managers (owner, 2026-12-01): shown to the managers the
+  // sweep chose (`formManagerRecipients`) while the row names the form's CURRENT notice
+  // (`meta.toldAt`) and cash still waits (`cashWaitingSql`) - the queue emptied, it clears.
+  form_cash_pending: ({ reader, target, meta }) => `EXISTS (SELECT 1 FROM forms bell_form
+      WHERE bell_form.id = ${target} AND bell_form."deletedAt" IS NULL
+        AND bell_form."cashPendingToldAt" = (${meta}->>'toldAt')::timestamptz
+        AND ${cashWaitingSql('bell_form')}
+        AND ${formManagerAsMemberSql('bell_form', reader)})`,
 };
 
 /** The kinds whose row names something other than a post, re-asked by `targetBoundRowShownSql`. */
