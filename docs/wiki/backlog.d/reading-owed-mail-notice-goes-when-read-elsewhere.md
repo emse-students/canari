@@ -16,3 +16,5 @@ target: 1.8.5
 8. **Optional - a soft reboot**: with two unread mails listed, `adb shell stop && adb shell start` (a `system_server` restart, root only), then a third mail read in the webmail. Whether `the shown list is of an earlier boot` shows (`BOOT_COUNT` moved) is unverified; a lone summary here names it.
 
 **What closes it**: items 1 to 7 pass on the Mi 9T. A failure names the item.
+
+**2026-12-01, `1.8.5-alpha.3`, Mi 9T (the lead, about 21:52 UTC): items 1, 2 and 6 PASS.** Item 1: logcat `recheck: checked 1, cancelled 1 ... summary cancelled`. Item 2: `checked 2, cancelled 1 ... summary kept`. Item 6 (a deleted mail): `checked 1, cancelled 1 ... summary cancelled`, no `ERROR: recheck`. **Still owed:** items 3, 4, 5 and 7 (they need mail sent to, and read or deleted in the webmail of, the owner's account, or a reboot, or the app's notifications toggled in Android's settings) and the optional item 8. The phones lane could not send mail to the account and read none; at its start the watch ran clean (`recheck: no notice shown - nothing asked`, `delta: 0 above the cursor`).

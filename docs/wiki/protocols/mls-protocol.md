@@ -1619,6 +1619,12 @@ build wrote deafens nothing) and its announcement are deleted. Pinned by
 3. **An unfreeze path** - whatever a refusal leaves, a person or a fact lifts it; nothing is permanent.
 4. **Never drop frames.** A refusal may stop a recovery; it may not ACK a conversation's messages away.
 
+   **Both answered by moving the refusal (slice 4, designed 2026-12-01,
+   [admission-fix-forward](admission-fix-forward.md#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01)):**
+   a member's refusal of a commit the server accepted freezes that member by construction, so the
+   refusal belongs to the commit gate, before the epoch moves, where it leaves nothing. The gate's
+   reading of it is built DISARMED and counted as `gate-no-leaf` / `gate-unread`.
+
 **What stays of the mechanism, and what is pruned** (review of #2817). The setter stays - the app
 still opens every key group it registers, and that classification is what the fix-forward re-arms on
 (the owner's "the mechanism stays"). `forget_group` now forgets a group's classification, so the map
@@ -1792,7 +1798,10 @@ every existing row to `false`, so a person who accepted a link before the deploy
 yet holds an ORDINARY seat, not an ask. Since 2026-11-19 a member is asked about them like any seat
 with no leaf (above), and a Decline removes the seat. Neither the base nor the commit gate refuses them, so they may still enter by their
 own external commit exactly as before the rule, and the members then report it:
-`[UNINVITED_ENTRY] kind=new-person` in the delivery log, the count the rollout is read on. The
+`[UNINVITED_ENTRY] kind=new-person` in the delivery log, the count the rollout is read on. (Since
+slice 4 of the fix-forward, the commit gate counts such an entry too, as `gate-no-leaf` - with no
+subtraction: once the refusal moves to the gate it is refused like any entry no member made, so it
+must have stopped before the re-arm - [admission-fix-forward](admission-fix-forward.md#the-gate-that-lifts-the-refusal).) The
 population cannot grow (only `acceptGroupInvite` writes the flag from then on). It is LISTED
 read-only on production, once, right after the deploy - each seat with no trace of an admission:
 

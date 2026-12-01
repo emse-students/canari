@@ -34,7 +34,7 @@ import { VIDEO_MIN_BITRATE } from '$lib/video/videoEncodingPlan';
 export const MIN_VIDEO_BYTES_PER_SECOND = VIDEO_MIN_BITRATE / 8 / 20;
 
 /** One box: where its payload starts and ends, and where its header started. */
-interface Box {
+export interface Box {
   type: string;
   /** Offset of the box's first byte (its size field). */
   start: number;
@@ -44,8 +44,11 @@ interface Box {
   end: number;
 }
 
-/** The boxes directly inside `[from, to)`. A malformed size stops the walk there. */
-function childBoxes(view: DataView, from: number, to: number): Box[] {
+/**
+ * The boxes directly inside `[from, to)`. A malformed size stops the walk there. Shared with
+ * `mp4Metadata.ts`, which walks the same container for what it must not carry.
+ */
+export function childBoxes(view: DataView, from: number, to: number): Box[] {
   const out: Box[] = [];
   let at = from;
   while (at + 8 <= to) {
