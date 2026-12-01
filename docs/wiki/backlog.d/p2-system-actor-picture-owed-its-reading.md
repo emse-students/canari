@@ -16,3 +16,5 @@ flag; migration 189 repairs the profile-correction rows stored with an empty act
   association with no logo and of an anonymous post shows NO Canari mark;
 - migration 189 applied on dev (`SELECT count(*) FROM post_notifications WHERE type LIKE
   'profile_correction_%' AND "actorId" = ''` is 0).
+
+**2026-12-01, `1.8.5-alpha.1`: the bell rows PASS on the web and the iPhone 12** (an admin-queue row and an old profile-correction answer draw the Canari mark, [sitting](../device-verification.md)). **Still owed:** a `form_stale_open` or Lydia row, the Android shade push (the Mi 9T was not offered the build by Play), and migration 189 read on dev.

@@ -42,3 +42,5 @@ surviving process is what keeps the banner records (and so the tap case) alive:
 7. Whenever a catch-up banner shows up in the log during these steps, its line `the banner stands
    for N message(s), K earlier one(s) not announced yet` must match what alerted: an alert when K is
    above 0, none otherwise. The decision itself is the JVM suite's (`AlertedMessageTest`).
+
+**2026-12-01, `1.8.5-alpha.1`, Mi 9T: steps 1 and 2 PASS** (a push to the killed app, then a page cold start: `[FCM_CACHE]` injected before the boot pull, nothing re-posted, [sitting](../device-verification.md)). **Still owed:** steps 3 to 7 (a tapped banner, the undecryptable push, the catch-up banner).

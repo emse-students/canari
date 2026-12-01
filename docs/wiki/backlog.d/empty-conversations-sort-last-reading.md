@@ -13,3 +13,5 @@ Built 2026-12-01 ([chat](../frontend/modules/chat.md), `conversationHasActivity`
 3. A conversation you create stays below the active ones until its first message, then rises.
 
 **What closes it**: items 1 to 3 pass on a phone and on the web. A failure names the item.
+
+**2026-12-01, `1.8.5-alpha.1`, a fresh web device (W3): item 1 PASS on the sidebar** (every row with a real last message above the 12 membership-notice-only rows, [sitting](../device-verification.md)). **Still owed:** the home panel, items 2 and 3, and a phone.
