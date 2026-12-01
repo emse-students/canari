@@ -5562,9 +5562,11 @@ export abstract class BaseMlsService implements IMlsService {
   protected abstract keyPackageHasPrivate(keyPackageBytes: Uint8Array): Promise<boolean>;
 
   /**
-   * Drops the local private bundles for key packages the SERVER HAS CONFIRMED IT DELETED.
+   * Drops the local private bundles for key packages NO PEER CAN HOLD: those the SERVER HAS
+   * CONFIRMED IT DELETED ({@link forgetPurgedPrekeys}), and a pool whose publication request was
+   * never made ({@link publishMintedRound}).
    *
-   * Never called with a set this client worked out for itself - see
+   * Never called with a set this client worked out for itself from what the server lacks - see
    * {@link forgetPurgedPrekeys} for why that distinction is the whole safety argument.
    */
   protected abstract forgetKeyPackages(publicKeyPackages: Uint8Array[]): Promise<number>;
@@ -5612,6 +5614,59 @@ export abstract class BaseMlsService implements IMlsService {
 
   async registerMember(groupId: string, userId: string): Promise<void> {
     return this.delivery.registerMember(groupId, userId);
+  }
+
+  /**
+   * Publishes what a key package round minted - the fallback, then the pool - the ONE copy of that
+   * order for the web and the native round.
+   *
+   * A POOL THAT WAS NEVER SENT IS FORGOTTEN. The round persists the private bundles BEFORE it
+   * publishes (a published package whose private half is not on disk is a `NoMatchingKeyPackage`),
+   * and the pool's request is only issued once the fallback's succeeded. So when the fallback's
+   * publication throws - whatever the cause, a refusal or a lost connection - the pool's request
+   * was never made, no peer can hold one of those packages, and keeping their private halves is
+   * pure weight: the next round counts the server, finds the pool still empty and mints fifty
+   * more. Measured on the bench iPhone 12 on 2026-12-01, an account at its device limit
+   * (`DeviceLimitReachedError` at every round): 11 600 one-time bundles from 232 rounds, a
+   * 31 593 KiB `mls.bin`, and a notification extension killed at its memory limit on every push.
+   *
+   * The proof is the order of two requests, not a guess about the server: a pool whose own request
+   * failed is NOT forgotten here, because that request may have landed (only its answer lost).
+   */
+  protected async publishMintedRound(
+    fallback: DatedKeyPackage,
+    pool: DatedKeyPackage[]
+  ): Promise<void> {
+    try {
+      await this.publishKeyPackage(fallback);
+    } catch (e) {
+      await this.forgetUnsentPool(pool, e);
+      throw e;
+    }
+    if (pool.length > 0) {
+      await this.publishKeyPackages(pool);
+    }
+  }
+
+  /**
+   * Drops the private bundles of a pool whose publication was never requested - see
+   * {@link publishMintedRound}. Best-effort: the round already failed and says so to its caller; a
+   * forget that fails leaves the bundles to the 84-day prune, and is said at error because that is
+   * the leak coming back.
+   */
+  private async forgetUnsentPool(pool: DatedKeyPackage[], cause: unknown): Promise<void> {
+    if (pool.length === 0) return;
+    const why = cause instanceof Error ? cause.name : typeof cause;
+    try {
+      const forgotten = await this.forgetKeyPackages(pool.map((kp) => kp.bytes));
+      console.warn(
+        `[MLS] key package round: the fallback was not published (${why}), so its pool of ${pool.length} was never sent - ${forgotten} private bundle(s) forgotten`
+      );
+    } catch (e) {
+      console.error(
+        `[MLS] key package round: the unsent pool of ${pool.length} could NOT be forgotten - its private bundles stay on disk until they expire: ${String(e).slice(0, 200)}`
+      );
+    }
   }
 
   async publishKeyPackages(packages: DatedKeyPackage[]): Promise<void> {

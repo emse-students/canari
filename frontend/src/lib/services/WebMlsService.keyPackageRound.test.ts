@@ -55,10 +55,26 @@ const dated = (bytes: Uint8Array) => ({
   [Symbol.dispose]: vi.fn(),
 });
 
-function makeCtx(opts: { poolOnServer: number | Error; held?: Uint8Array }) {
+/** The shared publish step and its forget, run as the real `BaseMlsService` methods. */
+const basePublish = BaseMlsService.prototype as unknown as {
+  publishMintedRound: unknown;
+  forgetUnsentPool: unknown;
+};
+
+function makeCtx(opts: {
+  poolOnServer: number | Error;
+  held?: Uint8Array;
+  fallbackPublish?: Error;
+  poolPublish?: Error;
+}) {
   const saveState = vi.fn(() => new Uint8Array(16));
-  const publishKeyPackage = vi.fn().mockResolvedValue(undefined);
-  const publishKeyPackages = vi.fn().mockResolvedValue(undefined);
+  const publishKeyPackage = opts.fallbackPublish
+    ? vi.fn().mockRejectedValue(opts.fallbackPublish)
+    : vi.fn().mockResolvedValue(undefined);
+  const publishKeyPackages = opts.poolPublish
+    ? vi.fn().mockRejectedValue(opts.poolPublish)
+    : vi.fn().mockResolvedValue(undefined);
+  const forgetKeyPackages = vi.fn((kps: Uint8Array[]) => Promise.resolve(kps.length));
   const client = {
     save_state: saveState,
     existing_last_resort_key_package: vi.fn((_now: bigint) =>
@@ -90,11 +106,15 @@ function makeCtx(opts: { poolOnServer: number | Error; held?: Uint8Array }) {
       ).oneTimePackagesNeeded,
       publishKeyPackage,
       publishKeyPackages,
+      forgetKeyPackages,
+      publishMintedRound: basePublish.publishMintedRound,
+      forgetUnsentPool: basePublish.forgetUnsentPool,
     },
     client,
     saveState,
     publishKeyPackage,
     publishKeyPackages,
+    forgetKeyPackages,
   };
 }
 
@@ -236,5 +256,80 @@ describe('a round that does mint still pays for the write it owes', () => {
     expect(persistMlsStructuralCheckpoint).toHaveBeenCalledTimes(1);
     expect(publishKeyPackage).toHaveBeenCalledWith({ bytes: MINTED, notAfterSecs: NOT_AFTER });
     expect(fallback).toEqual({ bytes: MINTED, notAfterSecs: NOT_AFTER });
+  });
+});
+
+/**
+ * A POOL WHOSE REQUEST WAS NEVER MADE IS FORGOTTEN, AND ONLY THAT ONE.
+ *
+ * Measured on the bench iPhone 12 on 2026-12-01: an account at its device limit refused every
+ * round's fallback (`DeviceLimitReachedError`), each round had already persisted fifty private
+ * bundles, and nothing dropped them - 11 600 one-time bundles, a 31 593 KiB `mls.bin`, and an iOS
+ * notification extension killed at its memory limit on every push. The pool's request is only made
+ * after the fallback's succeeded, so a failed fallback PROVES no peer can hold one of them.
+ */
+describe('a round whose fallback is not published forgets the pool it never sent', () => {
+  beforeEach(() => persistMlsStructuralCheckpoint.mockClear());
+
+  it('forgets the fifty it minted and still fails the round with the refusal', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { DeviceLimitReachedError } = await import('$lib/mls-client/mlsDeliveryApi');
+    const refusal = new DeviceLimitReachedError(15);
+    const { ctx, publishKeyPackages, forgetKeyPackages } = makeCtx({
+      poolOnServer: 0,
+      held: HELD,
+      fallbackPublish: refusal,
+    });
+
+    await expect(round(ctx)).rejects.toBe(refusal);
+
+    expect(publishKeyPackages).not.toHaveBeenCalled();
+    expect(forgetKeyPackages).toHaveBeenCalledTimes(1);
+    const forgotten = forgetKeyPackages.mock.calls[0][0];
+    expect(forgotten).toHaveLength(50);
+    expect(forgotten[7]).toEqual(new Uint8Array([7]));
+    expect(warn.mock.calls.flat().join(' ')).toContain('DeviceLimitReachedError');
+    warn.mockRestore();
+  });
+
+  it('forgets nothing when the fallback was published and the POOL request failed - it may have landed', async () => {
+    const { ctx, forgetKeyPackages } = makeCtx({
+      poolOnServer: 0,
+      held: HELD,
+      poolPublish: new Error('request got no answer'),
+    });
+
+    await expect(round(ctx)).rejects.toThrow('request got no answer');
+
+    expect(forgetKeyPackages).not.toHaveBeenCalled();
+  });
+
+  it('the web forget WRITES the smaller state when it removed something, and only then', async () => {
+    const forget = (
+      WebMlsService.prototype as unknown as {
+        forgetKeyPackages(kps: Uint8Array[]): Promise<number>;
+      }
+    ).forgetKeyPackages;
+    const removing = { client: { forget_key_packages: vi.fn(() => 3) } };
+    expect(await forget.call(removing, [new Uint8Array([1])])).toBe(3);
+    expect(persistMlsStructuralCheckpoint).toHaveBeenCalledTimes(1);
+    expect(persistMlsStructuralCheckpoint).toHaveBeenCalledWith({ mlsService: removing });
+
+    persistMlsStructuralCheckpoint.mockClear();
+    const nothing = { client: { forget_key_packages: vi.fn(() => 0) } };
+    expect(await forget.call(nothing, [new Uint8Array([1])])).toBe(0);
+    expect(persistMlsStructuralCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it('forgets nothing on a round that minted no pool', async () => {
+    const { ctx, forgetKeyPackages } = makeCtx({
+      poolOnServer: 50,
+      held: undefined,
+      fallbackPublish: new Error('down'),
+    });
+
+    await expect(round(ctx)).rejects.toThrow('down');
+
+    expect(forgetKeyPackages).not.toHaveBeenCalled();
   });
 });
