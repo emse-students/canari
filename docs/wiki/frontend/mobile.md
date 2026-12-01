@@ -1638,8 +1638,9 @@ phone was `1.8.0-alpha.4` (2026-11-23, [device-verification](../device-verificat
   (`byte_compat::skipping_storage_prefix`) - only a Welcome consumes a key package, and these paths
   process none. The view REFUSES to be written (`MlsError::PartialStateNotWritable`): its bytes would
   erase the pool this device published. `mls-core/tests/push_view_memory.rs` counts every allocation
-  and fails if the view's heap peak exceeds 1.25x the sealed blob (measured 1.00x, against 2.03x for
-  the writable load) - the CI gate this process has, since nothing in CI runs the extension.
+  and fails if the view's heap peak exceeds 1.25x the sealed blob (measured 1.00x; the writable load,
+  2.03x, is printed beside it and not asserted), and the view logs at debug how many key package
+  entries it skipped - the CI gate this process has, since nothing in CI runs the extension.
 - **The leak itself:** `BaseMlsService.publishMintedRound`, the one publish step of the web and the
   native round, forgets the pool when the FALLBACK's publication throws - the pool's request is only
   made after it, so no peer can hold one of them. A pool whose own request failed is kept: it may
@@ -1649,11 +1650,13 @@ phone was `1.8.0-alpha.4` (2026-11-23, [device-verification](../device-verificat
 prove they were never published); the 84-day prune takes them, or a sign-out. And an account at its
 device limit still runs a refused round at every external join - wasted work, now without growth.
 
-**Every stage says its footprint.** `didReceive` and every `trace.mark` log
-`[CanariNSE] stage=<s> footprintMB=<now> peakMB=<peak>`, the peak being the kernel's own ledger
-(`ledger_phys_footprint_peak`), so an allocation that came and went between two samples is still
-counted; `peakMB` in `[NSE_OUTCOME]` is the same ledger. A stage that starts costing memory is seen in
-a reading before jetsam is the one to say it.
+**Every stage says its footprint.** `didReceive` logs `footprintMB=<now> processPeakMB=<p>` and every
+`trace.mark` logs `[CanariNSE] stage=<s> footprintMB=<now> peakMB=<run peak> processPeakMB=<p>`.
+`peakMB` is the RUN's peak, the largest footprint sampled at its stages - the value `[NSE_OUTCOME]`
+records. `processPeakMB` is the kernel's ledger (`ledger_phys_footprint_peak`): it also counts an
+allocation that came and went between two samples, but it spans the PROCESS, which the system reuses
+across pushes, so it is a separate field and never a run's record. A stage that starts costing memory
+is seen in a reading before jetsam is the one to say it.
 
 ### Communication notifications (owner, 2026-11-21)
 

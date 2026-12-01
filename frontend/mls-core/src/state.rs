@@ -269,7 +269,8 @@ pub struct MlsManager {
 /// view ([`MlsManager::load_for_push`]): every group, secret and ratchet, and NONE of the stored key
 /// packages, which only a Welcome consumes and which were 80% of a 31 MB state that got the iOS
 /// notification extension killed at its 65 MB limit on every push (iPhone 12, 2026-12-01). Writing
-/// such a manager would erase every key package this device published, so it is refused, by type.
+/// such a manager would erase every key package this device published, so `serialize_state` refuses
+/// it at run time (`MlsError::PartialStateNotWritable`) - a checked refusal, not a type-level one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageView {
     /// Every stored entry: the only view that may be persisted.

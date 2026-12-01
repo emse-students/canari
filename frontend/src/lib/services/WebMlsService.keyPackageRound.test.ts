@@ -304,6 +304,23 @@ describe('a round whose fallback is not published forgets the pool it never sent
     expect(forgetKeyPackages).not.toHaveBeenCalled();
   });
 
+  it('the web forget WRITES the smaller state when it removed something, and only then', async () => {
+    const forget = (
+      WebMlsService.prototype as unknown as {
+        forgetKeyPackages(kps: Uint8Array[]): Promise<number>;
+      }
+    ).forgetKeyPackages;
+    const removing = { client: { forget_key_packages: vi.fn(() => 3) } };
+    expect(await forget.call(removing, [new Uint8Array([1])])).toBe(3);
+    expect(persistMlsStructuralCheckpoint).toHaveBeenCalledTimes(1);
+    expect(persistMlsStructuralCheckpoint).toHaveBeenCalledWith({ mlsService: removing });
+
+    persistMlsStructuralCheckpoint.mockClear();
+    const nothing = { client: { forget_key_packages: vi.fn(() => 0) } };
+    expect(await forget.call(nothing, [new Uint8Array([1])])).toBe(0);
+    expect(persistMlsStructuralCheckpoint).not.toHaveBeenCalled();
+  });
+
   it('forgets nothing on a round that minted no pool', async () => {
     const { ctx, forgetKeyPackages } = makeCtx({
       poolOnServer: 50,

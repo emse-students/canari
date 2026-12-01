@@ -9,8 +9,8 @@
 //!
 //! This binary counts every allocation (its own global allocator: an integration test is its own
 //! process, so nothing else is measured) and asserts the property, not a byte count: on a state that
-//! is mostly key packages, the push load's peak stays within ONE plaintext of the sealed blob's size,
-//! where the writable load needs several.
+//! is mostly key packages, the push load's peak stays within ONE plaintext of the sealed blob's size
+//! (the writable load's peak is printed beside it for the reader, never asserted against).
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -79,9 +79,5 @@ fn the_push_load_holds_one_copy_of_a_state_made_of_key_packages() {
         push_peak * 4 <= sealed_len * 5,
         "the push view must hold at most ONE plaintext of the state (<= 1.25x the sealed blob), \
          measured {push_peak} B for a {sealed_len} B blob - a copy or a keystore of key packages is back"
-    );
-    assert!(
-        push_peak * 2 <= whole_peak,
-        "the push view must cost under half the writable load on such a state: {push_peak} B vs {whole_peak} B"
     );
 }

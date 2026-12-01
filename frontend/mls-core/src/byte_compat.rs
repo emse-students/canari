@@ -199,11 +199,21 @@ pub(crate) mod storage_map {
             } else {
                 0
             });
+            let mut dropped = 0usize;
             while let Some((k, v)) = access.next_entry::<ByteBuf, ByteBuf>()? {
                 if !skipped.is_empty() && k.0.starts_with(skipped) {
+                    dropped += 1;
                     continue;
                 }
                 out.insert(k.0, v.0);
+            }
+            if !skipped.is_empty() {
+                log::debug!(
+                    // log-safe: a count of entries and a fixed storage label, never a key or a value
+                    "storage_map: the view skipped {dropped} {} entr(y/ies) while reading, kept {}",
+                    String::from_utf8_lossy(skipped),
+                    out.len()
+                );
             }
             Ok(out)
         }

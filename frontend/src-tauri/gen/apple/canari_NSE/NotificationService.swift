@@ -146,7 +146,7 @@ class NotificationService: UNNotificationServiceExtension {
     // `stage=` line below reads against it.
     let entry = NseOutcomeLog.footprintMB()
     NseLog.log.notice(
-      "[CanariNSE] didReceive type=\(type, privacy: .public) footprintMB=\(entry.now, privacy: .public) peakMB=\(entry.peak, privacy: .public)")  // log-safe: a push type label and two MiB counts
+      "[CanariNSE] didReceive type=\(type, privacy: .public) footprintMB=\(entry.now, privacy: .public) processPeakMB=\(entry.processPeak, privacy: .public)")  // log-safe: a push type label and two MiB counts
     // Every run first erases what this extension donated for an account no longer signed in -
     // the one process that can (`settleMessageDonations`).
     Self.settleMessageDonations {
@@ -826,10 +826,12 @@ class NotificationService: UNNotificationServiceExtension {
     private static var sequence = 0
 
     /// The process's physical footprint in MiB - what jetsam compares with the extension's limit -
-    /// now, and at its PEAK since the process started (the kernel's own ledger, so an allocation
-    /// that came and went between two samples is still counted: a stage that got the run killed
-    /// shows in the next line's `peak`, not nowhere). `(-1, -1)` when the task refuses the read.
-    static func footprintMB() -> (now: Int, peak: Int) {
+    /// now, and the PROCESS's peak since it started (the kernel's own ledger, so an allocation that
+    /// came and went between two samples is still counted). The process peak is NOT a run's: the
+    /// system reuses an extension process across pushes, so it can carry an earlier run's peak - it
+    /// is logged as its own field (`processPeakMB`) and never written into a run's record.
+    /// `(-1, -1)` when the task refuses the read.
+    static func footprintMB() -> (now: Int, processPeak: Int) {
       var info = task_vm_info_data_t()
       var count = mach_msg_type_number_t(
         MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -899,7 +901,7 @@ class NotificationService: UNNotificationServiceExtension {
       init(kind: String) {
         kindValue = kind
         startedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
-        peakValue = NseOutcomeLog.footprintMB().peak
+        peakValue = NseOutcomeLog.footprintMB().now
         NseOutcomeLog.sequenceLock.lock()
         NseOutcomeLog.sequence += 1
         let n = NseOutcomeLog.sequence
@@ -944,10 +946,10 @@ class NotificationService: UNNotificationServiceExtension {
           guard !written else { return }
           stageValue = stage
           let footprint = NseOutcomeLog.footprintMB()
-          peakValue = max(peakValue, footprint.peak)
-          let (now, peak) = (footprint.now, peakValue)
+          peakValue = max(peakValue, footprint.now)
+          let (now, peak, processPeak) = (footprint.now, peakValue, footprint.processPeak)
           NseLog.log.notice(
-            "[CanariNSE] stage=\(stage, privacy: .public) footprintMB=\(now, privacy: .public) peakMB=\(peak, privacy: .public)")  // log-safe: a fixed stage label and two MiB counts
+            "[CanariNSE] stage=\(stage, privacy: .public) footprintMB=\(now, privacy: .public) peakMB=\(peak, privacy: .public) processPeakMB=\(processPeak, privacy: .public)")  // log-safe: a fixed stage label and three MiB counts
           writeMarkerLocked()
         }
       }
@@ -961,7 +963,7 @@ class NotificationService: UNNotificationServiceExtension {
         locked {
           guard !written else { return }
           written = true
-          peakValue = max(peakValue, NseOutcomeLog.footprintMB().peak)
+          peakValue = max(peakValue, NseOutcomeLog.footprintMB().now)
           let why: String?
           switch result {
           case "expired": why = stageValue
