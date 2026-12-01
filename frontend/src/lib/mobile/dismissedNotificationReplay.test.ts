@@ -83,7 +83,7 @@ describe('the native builder remembers what it has already announced', () => {
 
   it('identifies a message by the sender instant, never by text two renderers disagree on', () => {
     expect(source).toContain(
-      'private fun alertedKey(notifKey: String, senderId: String, sentAt: Long): String'
+      'private fun alertedKey(notifKey: String, senderId: String, sentAt: Long, serverAt: Long): String'
     );
     expect(source).not.toContain('body.hashCode()');
   });
@@ -104,10 +104,24 @@ describe('the native builder remembers what it has already announced', () => {
     expect(source).toContain('senderId = actorId,');
   });
 
-  it('asks the record only where a sender stamp exists, never guessing for a reaction or a salon', () => {
-    // Both of those reach the builder with `sentAt = 0` - a reaction has no message instant of its
-    // own to offer, and the channel push payload carries no timestamp field at all.
-    expect(source).toContain('if (sentAt > 0) alertedKey(notifKey, senderId, sentAt) else null');
+  it('asks the record wherever an instant identifies the message, never guessing without one', () => {
+    // A reaction from an old reactor reaches the builder with neither instant and asks nothing. A
+    // line the push could NOT decrypt has no sender instant but has the server's - and since
+    // 2026-12-01 it is recorded by it, so the drain that reads that message the next morning finds it
+    // announced instead of posting the evening's notice again (the identity rule is
+    // `AlertedMessageTest`, a JVM test).
+    expect(source).toContain(
+      'if (sentAt > 0L || serverAt > 0L) alertedKey(notifKey, senderId, sentAt, serverAt) else null'
+    );
+  });
+
+  it('replaces the generic line of the same message silently, at its place, rather than adding a second', () => {
+    // `SupersededLinesTest` runs the match; this pins that the builder asks it and treats the answer
+    // as a replacement - which is what makes the post silent (`RepostAlert`) and skips the ledger.
+    expect(source).toContain('SupersededLines.standInFor(');
+    expect(source).toContain('val replaces = standIn ?: supersedes');
+    expect(source).toContain('val takesPlace = keepsPlace || standIn != null');
+    expect(source).toContain('redraw = alreadyPosted || replaces != 0L,');
   });
 
   it('records AFTER the post, so a builder that threw leaves nothing suppressing the retry', () => {

@@ -1443,7 +1443,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          */
         private const val ALERTED_PREFS = "canari_alerted_messages"
         private const val ALERTED_KEY = "keys"
-        private const val MAX_ALERTED_KEYS = 128
+        // 512, not the 128 it was: every line the push could not decrypt now takes a key too
+        // (2026-12-01), and a night of an active account's salons and groups is what this set must
+        // outlast - an evicted key is a message announced again. ~140 bytes a key.
+        private const val MAX_ALERTED_KEYS = 512
         private val ALERTED_LOCK = Any()
 
         /**
@@ -1463,9 +1466,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * matches any, so the two triggers of one message are still one.
          *
          * It also means no message text is written outside the encrypted database.
+         *
+         * AND THE SERVER'S INSTANT BESIDE IT, since 2026-12-01: a line the push could not decrypt
+         * knows no `sentAt`, and it used to record nothing - so the app's drain announced that
+         * message a second time the next morning. `serverAt` (the queued row's `createdAt`) is what
+         * the push and the drain both read off the same row; [AlertedMessage.same] falls back to it.
          */
-        private fun alertedKey(notifKey: String, senderId: String, sentAt: Long): String =
-            AlertedMessage.key(notifKey, senderId, sentAt)
+        private fun alertedKey(notifKey: String, senderId: String, sentAt: Long, serverAt: Long): String =
+            AlertedMessage.key(notifKey, senderId, sentAt, serverAt)
 
         /** Whether this exact message has already raised a notification on this device. */
         private fun Context.hasAlreadyAlerted(key: String): Boolean = synchronized(ALERTED_LOCK) {
@@ -4369,20 +4377,47 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     READ_ELSEWHERE.bannerOf(groupId) { shadeBannerOf(manager, notifId) }
                 }
 
+                // THE GENERIC LINE OF THIS VERY MESSAGE, still in the shade ([SupersededLines.standInFor]):
+                // the push could not decrypt it and said "nouveau message"; this post is the same
+                // message, spelt properly, so it REPLACES that line, silently and at its place, exactly
+                // as the replay of a held frame does. Never for a post that already names its line.
+                val standIn = if (supersedes != 0L || channel == CHANNEL_REACTIONS) null else SupersededLines.standInFor(
+                    held?.messages.orEmpty().map { line ->
+                        SupersededLines.ShadeLine(
+                            line.timestamp,
+                            AlertedMessage.Identity(
+                                line.extras.getString(LINE_SENDER_ID).orEmpty(),
+                                line.extras.getLong(LINE_SENT_AT, 0L),
+                                line.extras.getLong(LINE_SERVER_AT, 0L),
+                            ),
+                            line.extras.getBoolean(LINE_PLACEHOLDER, false),
+                        )
+                    },
+                    AlertedMessage.Identity(senderId, sentAt, serverAt),
+                    showsMessage,
+                )
+                if (standIn != null) {
+                    Log.d(TAG, "showMessageNotification: the generic line of this message is in the shade -> replaced silently at its place (groupId=${ConversationRef.of(groupId)} sentAt=$sentAt serverAt=$serverAt)")
+                }
+                // The line this post replaces, named by its caller or found above; 0 replaces nothing.
+                val replaces = standIn ?: supersedes
+                val takesPlace = keepsPlace || standIn != null
+
                 // Its title and group flag are set below, once the shortcut is known: [ConversationShape].
                 val style = NotificationCompat.MessagingStyle(selfPerson)
                 // Re-inject the previous (bounded) messages, then add the new one.
                 // THE FILTER COMES BEFORE THE BOUND, so superseding a line never costs a real one.
                 held
                     ?.messages
-                    ?.filter { SupersededLines.kept(it.timestamp, supersedes, alsoSupersedes) }
+                    ?.filter { SupersededLines.kept(it.timestamp, replaces, alsoSupersedes) }
                     ?.takeLast(MAX_NOTIF_MESSAGES - 1)
                     ?.forEach { style.addMessage(it) }
                 // A REPLACING LINE TAKES THE PLACE OF THE LINE IT REPLACES ([SupersededLines.insertionIndex]):
                 // appended, a replayed message read as newer than the lines that came after it.
-                // Asked by the replay only ([keepsPlace]); a live supersede appends like any post.
-                val supersededAt = if (!keepsPlace) null else held?.messages?.let { lines ->
-                    SupersededLines.insertionIndex(lines.map { it.timestamp }, supersedes, alsoSupersedes, MAX_NOTIF_MESSAGES - 1)
+                // Asked by the replay ([keepsPlace]) and by the post of a message whose generic line
+                // is still up ([standIn]); a live supersede appends like any post.
+                val supersededAt = if (!takesPlace) null else held?.messages?.let { lines ->
+                    SupersededLines.insertionIndex(lines.map { it.timestamp }, replaces, alsoSupersedes, MAX_NOTIF_MESSAGES - 1)
                 }
                 // Rich media (WP-XP-3): attach the decrypted image inline via setData so it renders as a
                 // thumbnail while keeping the conversation's MessagingStyle stacking. NotificationManager
@@ -4465,9 +4500,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // re-post of something already announced - the generic "nouveau message" banner whose
                 // seed has just landed - so this question is already answered `true` for it, and asking
                 // it would drop the decrypted redraw and leave the generic line standing for ever.
-                val alertedKey = if (sentAt > 0) alertedKey(notifKey, senderId, sentAt) else null
-                if (alertedKey != null && !alreadyPosted && supersedes == 0L && hasAlreadyAlerted(alertedKey)) {
-                    Log.d(TAG, "showMessageNotification: already announced and dismissed -> nothing posted (groupId=${ConversationRef.of(groupId)} sentAt=$sentAt)")
+                //
+                // AND A LINE THE PUSH COULD NOT DECRYPT IS AN ANNOUNCEMENT TOO (2026-12-01). It has no
+                // `sentAt`, so it used to leave no key, and the drain that read its message the next
+                // morning announced it again - the evening's notices posted a second time when the app
+                // was opened. It is identified by the server's instant, which the drain reads off the
+                // same queued row ([AlertedMessage.same]). Still never a guess: an identity with neither
+                // instant (a reaction from an old reactor) asks nothing and records nothing.
+                val alertedKey = if (sentAt > 0L || serverAt > 0L) alertedKey(notifKey, senderId, sentAt, serverAt) else null
+                if (alertedKey != null && !alreadyPosted && replaces == 0L && hasAlreadyAlerted(alertedKey)) {
+                    Log.d(TAG, "showMessageNotification: already announced -> nothing posted (groupId=${ConversationRef.of(groupId)} sentAt=$sentAt serverAt=$serverAt placeholder=${!showsMessage})")
                     ended = PushShowOutcome.Outcome.SUPPRESSED_ALREADY_ALERTED
                     return 0L
                 }
@@ -4490,7 +4532,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // The repost after that cancel is a NEW post, which `setOnlyAlertOnce` does not silence -
                 // see [RepostAlert].
                 val repostMode = RepostAlert.of(
-                    redraw = alreadyPosted || supersedes != 0L,
+                    redraw = alreadyPosted || replaces != 0L,
                     switchesChannel = switchesChannel,
                     hasExistingPost = held != null,
                 )
@@ -4645,7 +4687,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     return 0L
                 }
                 Log.d(TAG, "showNotification: notifId=$notifId messages=${style.messages.size} group=$isGroup namesEachSender=$namesEachSender")
-                ended = PushShowOutcome.posted(alreadyPosted, supersedes != 0L, callHolds)
+                ended = PushShowOutcome.posted(alreadyPosted, replaces != 0L, callHolds)
                 endedShortcut = conversationShortcutId
                 endedChannel = postChannel
                 // [holdsDirectReply]'s answer for this post: the platform holds the banner after an inline answer.

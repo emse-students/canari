@@ -3273,8 +3273,43 @@ dismissed came back every time they opened the app (`G2`, 2026-09-18).
 - **`commit()`, not `apply()`**, because the case it serves is the process dying between the
   notification and the next launch - exactly when an in-flight `apply()` is lost.
 - **Written AFTER the post**, so a builder that threw on the way leaves nothing suppressing the retry.
-- **Only where a sender stamp exists.** A reaction and a salon push both reach the builder with
-  `sentAt = 0` and identify no message of their own; the record never guesses.
+- **Only where an instant identifies the message.** A reaction from an old reactor reaches the
+  builder with neither instant and identifies no message of its own; the record never guesses.
+- **The sender's instant decides, the server's when either side lacks it** (`AlertedMessage.same`,
+  key `2|<conversation>|<sender>|<sentAt>|<serverAt>`; the 2026-11-25 three-part keys still read).
+
+**A line the push could not decrypt was announced twice (owner, 2026-12-01).** The owner's report:
+opening Canari in the morning posted again the message notices of the evening before, messages
+only. The generic "nouveau message" line of a push that could not be read (a refusal, a catch-up
+that could not reach the server, a held lock) carries no `sentAt` - the sender's instant is inside
+the ciphertext - so it recorded NO key, and its stamp is the wall clock. The app's drain reads that
+message the next morning: it is not in the FCM cache (nothing was decrypted, so nothing was cached),
+so the batch counts it as an arrival, `notifyInbound` asks the builder, and the builder found
+nothing in the record and no line of the same instant in the shade - a NEW line beside the generic
+one, with an alert. The pairing that should have caught it (`GenericBannerLedger`) lives in memory
+and covers only a refusal for good, so a night, a process death or an `Unreachable` frame all
+defeat it. Both sides know one instant of that message without decrypting it: the push carries its
+queued row's `createdAt` (`serverAt`), and the drain reads the SAME row (`queuedCreatedAt`). So:
+
+- the generic line is recorded by its server instant, and a later post of the same message that is
+  not in the shade any more posts NOTHING (`already announced -> nothing posted`);
+- a later post whose generic line IS still in the shade replaces it, silently and at its place
+  (`SupersededLines.standInFor`, then the replay's own replacement - `RepostAlert` keeps it silent);
+- the bound went from 128 to 512 keys, since every unreadable line now takes one.
+
+**What was measured, and what was not.** Mi 9T, `1.8.4-alpha.8`, the bench account's DM: two DMs
+pushed with the app in the background and the phone in forced deep idle, then the app opened - the
+two push lines stayed single and the drain logged `0 added, 2 upgraded`: a push it DECRYPTED is
+pre-injected from the FCM cache and never announced again. The undecryptable case was not produced
+on the bench (it needs the background fetch to fail while FCM still delivers); the defect above is
+read from the code, and the reading is owed:
+[the entry](../backlog.d/reading-owed-an-unreadable-push-is-not-announced-again-on-the-mi-9t.md).
+Tests: `AlertedMessageTest`, `SupersededLinesTest` (JVM), `dismissedNotificationReplay.test.ts`.
+
+**Still open on Android, and not this defect:** a catch-up banner standing for N messages asks the
+record for its LAST message only (the page sends all N as `announced`, which only iOS reads), so a
+flush whose last message was announced and whose earlier ones were not raises nothing -
+[the entry](../backlog.d/p2-android-a-catch-up-banner-asks-the-announced-set-for-its-last-message-only.md).
 
 **The web half of the same defect is elsewhere and is not this mechanism.** There, the replay is a
 peer's ARCHIVE being merged into an empty store, which `batchAddMessages` counted as arrivals; the

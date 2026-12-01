@@ -1,7 +1,9 @@
 package fr.emse.canari.push
 
 /**
- * WHICH MESSAGE A BANNER ANNOUNCED: the conversation, the sender and the sender's instant.
+ * WHICH MESSAGE A BANNER ANNOUNCED: the conversation, the sender, and the message's two instants -
+ * the sender's (`sentAt`) and the server's acceptance of it (`serverAt`, the queued row's
+ * `createdAt`).
  *
  * Two members of one conversation can write in the SAME millisecond - nothing synchronises their
  * clocks, so it is a coincidence and it does happen. An identity made of the instant alone made the
@@ -9,8 +11,8 @@ package fr.emse.canari.push
  * iOS ledger carries the sender since #3968 (`<conversation>:<sender>:<instant>`); this is the
  * Android half. See `ios-notification-ownership.md`.
  *
- * ONE PREDICATE FOR TWO STORES. The shade's own lines (`MessagingStyle` messages, the sender in an
- * extra) and the persisted set of announced keys both ask [sameSender], so they cannot disagree.
+ * ONE PREDICATE FOR TWO STORES. The shade's own lines (`MessagingStyle` messages, the identity in
+ * their extras) and the persisted set of announced keys both ask [same], so they cannot disagree.
  *
  * A SENDER THE TRIGGER DID NOT KNOW IS NOT A DIFFERENT SENDER. A blind salon push names nobody
  * while the socket frame of the same message may name them: "unknown" matches anyone, so the two
@@ -18,17 +20,38 @@ package fr.emse.canari.push
  * a blind line cannot be told from a same-millisecond line of another member, the case that was
  * always accepted.
  *
- * Keys of the older format (`<conversation>:<instant>`, no sender) read as unknown and never match
- * a new one: they age out of the bounded set, at worst one message announced again, never one lost.
+ * THE SERVER'S INSTANT IS THE IDENTITY OF A LINE THAT COULD NOT BE READ (2026-12-01). A push the
+ * phone could not decrypt posts the generic "nouveau message" line with no `sentAt` - the sender's
+ * instant is inside the ciphertext - so it used to leave NO key at all, and the app's drain, which
+ * reads that very message the next morning, found nothing saying it had been announced and alerted
+ * for it a second time. Both triggers know the server's instant without decrypting anything: the
+ * push carries its row's `createdAt`, and the drain reads the SAME row (`queuedCreatedAt`). So the
+ * sender's instant decides when both sides have it, and the server's when either side lacks it.
+ *
+ * Keys of the oldest format (`<conversation>:<instant>`, no sender) never match: they age out of the
+ * bounded set. Keys of the 2026-11-25 format (`<conversation>:<sender>:<instant>`) still read, as
+ * an identity with no server instant.
  *
  * Compiled by the JVM test project too, so nothing here may import Android - see
  * [PushRecoveryLadder] for why that is the guard.
  */
 object AlertedMessage {
 
-    /** The persisted identity of one announced message. [senderId] empty when the trigger had none. */
-    fun key(notifKey: String, senderId: String, sentAt: Long): String =
-        "$notifKey:${normalise(senderId)}:$sentAt"
+    /** The marker of the current key format, which cannot be mistaken for a conversation id. */
+    private const val V2 = "2|"
+
+    /**
+     * One message as a trigger knows it. [sender] empty when the trigger had none; an instant 0
+     * when the trigger did not know it.
+     */
+    data class Identity(val sender: String, val sentAt: Long, val serverAt: Long) {
+        /** Whether anything identifies this message at all - a reaction from an old reactor does not. */
+        val known: Boolean get() = sentAt > 0L || serverAt > 0L
+    }
+
+    /** The persisted identity of one announced message in [notifKey]'s notification. */
+    fun key(notifKey: String, senderId: String, sentAt: Long, serverAt: Long = 0L): String =
+        "$V2$notifKey|${normalise(senderId)}|$sentAt|$serverAt"
 
     /** Both senders are known and differ, which is the only case that tells two messages apart. */
     fun sameSender(a: String, b: String): Boolean {
@@ -38,24 +61,40 @@ object AlertedMessage {
     }
 
     /**
-     * Whether a [stored] key and a [probe] name the same message. A stored key of the older format
-     * (no sender segment) is never one: it is read as unknown at its own risk, which the bound ages out.
+     * Whether two identities of ONE conversation name the same message: the same sender (or one
+     * unknown), and the sender's instant when BOTH know it - two lines of one sender a server
+     * millisecond apart are still told apart by it - else the server's instant when both know it.
+     * An identity that knows neither instant matches nothing: the ledger never guesses.
      */
+    fun same(a: Identity, b: Identity): Boolean {
+        if (!sameSender(a.sender, b.sender)) return false
+        if (a.sentAt > 0L && b.sentAt > 0L) return a.sentAt == b.sentAt
+        return a.serverAt > 0L && b.serverAt > 0L && a.serverAt == b.serverAt
+    }
+
+    /** Whether a [stored] key and a [probe] key name the same message of the same notification. */
     fun matches(stored: String, probe: String): Boolean {
         val s = split(stored) ?: return false
         val p = split(probe) ?: return false
-        return s.conversation == p.conversation && s.sentAt == p.sentAt && sameSender(s.sender, p.sender)
+        return s.first == p.first && same(s.second, p.second)
     }
 
-    private class Parts(val conversation: String, val sender: String, val sentAt: String)
-
-    /** `<conversation>:<sender>:<instant>`, parsed from the right; null for the old two-part form. */
-    private fun split(key: String): Parts? {
+    /** The conversation and the identity a key carries; null for the oldest, two-part form. */
+    private fun split(key: String): Pair<String, Identity>? {
+        if (key.startsWith(V2)) {
+            val parts = key.removePrefix(V2).split('|')
+            if (parts.size != 4) return null
+            val sentAt = parts[2].toLongOrNull() ?: return null
+            val serverAt = parts[3].toLongOrNull() ?: return null
+            return parts[0] to Identity(parts[1], sentAt, serverAt)
+        }
+        // `<conversation>:<sender>:<instant>`, parsed from the right (2026-11-25 to 2026-12-01).
         val last = key.lastIndexOf(':')
         if (last < 0) return null
         val mid = key.lastIndexOf(':', last - 1)
         if (mid < 0) return null
-        return Parts(key.substring(0, mid), key.substring(mid + 1, last), key.substring(last + 1))
+        val sentAt = key.substring(last + 1).toLongOrNull() ?: return null
+        return key.substring(0, mid) to Identity(key.substring(mid + 1, last), sentAt, 0L)
     }
 
     private fun normalise(senderId: String): String = senderId.trim().lowercase()
