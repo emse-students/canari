@@ -1,6 +1,6 @@
 import { emojiHtml } from '$lib/utils/emojiSvg';
 import { associationAccentHex } from '$lib/associations/accent';
-import { exportSearchablePdf } from '$lib/pdf/searchableRaster';
+import { exportSearchablePdf, renderSearchablePdf } from '$lib/pdf/searchableRaster';
 import { canvasToPngBlob, rasterizeElementToCanvas } from '$lib/utils/pdfRaster';
 import { downloadDecryptedFile } from '$lib/utils/fileDownload';
 import { Log } from '$lib/utils/Log';
@@ -292,6 +292,8 @@ const SCRIM_RGB = '11,18,32';
 export const VIGNETTE_MAX = 100;
 /** Upper bound of the blur slider, in sheet pixels: past it a blur costs the GPU and shows nothing more. */
 export const BLUR_MAX_PX = 40;
+/** Upper bound of the scrim slider, in percent: past it the photograph is gone. */
+export const SCRIM_MAX = 80;
 
 /**
  * The vignette layer: a radial gradient from clear in the middle to the scrim colour at the corners.
@@ -440,6 +442,16 @@ export async function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+/**
+ * The photo of a saved month (a PUBLIC media id) as a data URL, the form every render of the sheet
+ * takes its background in: the preview, the downloads and the published files. Resolved through
+ * `associationLogoSrc` like every public asset, so a phone app reaches the media origin. Null when
+ * it cannot be read, logged by {@link fetchDataUrl}.
+ */
+export async function savedPhotoDataUrl(mediaId: string): Promise<string | null> {
+  return fetchDataUrl(associationLogoSrc(`/api/media/public/${encodeURIComponent(mediaId)}`));
+}
+
 /** Fetches a URL and returns a base64 data: string, or null on any failure. */
 async function fetchDataUrl(url: string | null): Promise<string | null> {
   if (!url) return null;
@@ -449,7 +461,7 @@ async function fetchDataUrl(url: string | null): Promise<string | null> {
     // the export "succeeds" and one association silently loses its watermark. Log every failure:
     // it is the only way to tell a logo that could not be fetched from one that was never set.
     if (!resp.ok) {
-      console.warn(`[CalendarExport] Logo fetch failed (HTTP ${resp.status}): ${url}`);
+      console.warn(`[CalendarExport] Image fetch failed (HTTP ${resp.status}): ${url}`);
       return null;
     }
     const blob = await resp.blob();
@@ -457,13 +469,13 @@ async function fetchDataUrl(url: string | null): Promise<string | null> {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result as string);
       reader.onerror = () => {
-        console.warn(`[CalendarExport] Logo could not be read as a data URL: ${url}`);
+        console.warn(`[CalendarExport] Image could not be read as a data URL: ${url}`);
         resolve(null);
       };
       reader.readAsDataURL(blob);
     });
   } catch (e) {
-    console.warn(`[CalendarExport] Logo fetch threw for ${url}: ${String(e)}`);
+    console.warn(`[CalendarExport] Image fetch threw for ${url}: ${String(e)}`);
     return null;
   }
 }
@@ -973,6 +985,45 @@ export async function withRenderedSheet<T>(
 }
 
 /**
+ * The scale the PUBLISHED month's PNG is rasterised at: 2, so 2160 x 1528 px whoever publishes. A
+ * stored file must not depend on the publisher's screen the way a download does
+ * ({@link pngRasterScale}), and at 2 a busy photograph measured 4.1 MB (2026-10-18) where 3 gave
+ * 7.6 MB - every reader of the agenda downloads it.
+ */
+export const PUBLISHED_PNG_RASTER_SCALE = 2;
+
+/** The PDF writer's options for the sheet, shared by the download and the published file. */
+function sheetPdfOptions(filename: string, opts: ResolvedOpts) {
+  return {
+    filename,
+    format: 'a4',
+    orientation: 'landscape' as const,
+    naturalWidth: CALENDAR_CONTAINER_WIDTH,
+    naturalHeight: CALENDAR_CONTAINER_HEIGHT,
+    rasterScale: 3,
+    backgroundColor: sheetBaseColor(opts),
+    fonts: SHEET_FONTS,
+  };
+}
+
+/** Rasterises the rendered sheet into a PNG Blob at `scale`, logging what it cost. */
+async function sheetPngBlob(sheet: HTMLElement, opts: ResolvedOpts, scale: number): Promise<Blob> {
+  const canvas = await rasterizeElementToCanvas(sheet, {
+    scale,
+    backgroundColor: sheetBaseColor(opts),
+    fonts: SHEET_FONTS,
+  });
+  const blob = await canvasToPngBlob(canvas);
+  Log.d('calendarExport:png', {
+    scale,
+    width: canvas.width,
+    height: canvas.height,
+    bytes: blob.size,
+  });
+  return blob;
+}
+
+/**
  * Renders the monthly sheet and saves it as a landscape A4 PDF or as a PNG picture.
  *
  * Both go through {@link withRenderedSheet}. The PDF keeps its searchable vector text over the
@@ -990,31 +1041,29 @@ export async function exportCalendarMonth(
 
   await withRenderedSheet(events, focusDate, options, async (sheet, opts) => {
     if (format === 'pdf') {
-      await exportSearchablePdf(sheet, {
-        filename,
-        format: 'a4',
-        orientation: 'landscape',
-        naturalWidth: CALENDAR_CONTAINER_WIDTH,
-        naturalHeight: CALENDAR_CONTAINER_HEIGHT,
-        rasterScale: 3,
-        backgroundColor: sheetBaseColor(opts),
-        fonts: SHEET_FONTS,
-      });
+      await exportSearchablePdf(sheet, sheetPdfOptions(filename, opts));
       return;
     }
-    const scale = pngRasterScale(window.devicePixelRatio);
-    const canvas = await rasterizeElementToCanvas(sheet, {
-      scale,
-      backgroundColor: sheetBaseColor(opts),
-      fonts: SHEET_FONTS,
-    });
-    const blob = await canvasToPngBlob(canvas);
-    Log.d('calendarExport:png', {
-      scale,
-      width: canvas.width,
-      height: canvas.height,
-      bytes: blob.size,
-    });
+    const blob = await sheetPngBlob(sheet, opts, pngRasterScale(window.devicePixelRatio));
     await downloadDecryptedFile(blob, `${filename}.png`);
+  });
+}
+
+/**
+ * Renders the monthly sheet ONCE into the two files a PUBLISHED month stores (the PDF and the PNG,
+ * docs/wiki/frontend/modules/calendar.md, "Publishing a month"), without saving either: the same
+ * render path as {@link exportCalendarMonth}, so what is published is what the editor downloads.
+ */
+export async function renderCalendarMonthFiles(
+  events: AssociationCalendarFeedEvent[],
+  focusDate: Date,
+  options: CalendarExportOptions
+): Promise<{ pdf: Blob; png: Blob }> {
+  const filename = calendarExportFilename(focusDate.getFullYear(), focusDate.getMonth());
+  Log.d('calendarExport:publish-render', { filename, events: events.length });
+  return withRenderedSheet(events, focusDate, options, async (sheet, opts) => {
+    const pdf = await renderSearchablePdf(sheet, sheetPdfOptions(filename, opts));
+    const png = await sheetPngBlob(sheet, opts, PUBLISHED_PNG_RASTER_SCALE);
+    return { pdf, png };
   });
 }

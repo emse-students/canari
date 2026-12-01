@@ -96,6 +96,11 @@ const RAW_TABLES = [
   // Migration 159 (engagement WP-9): the activity setting and the told-once ledger.
   'user_activity_settings',
   'post_engagement_notices',
+  // Migration 189's month calendars (docs/wiki/frontend/modules/calendar.md): a space, a month, its
+  // settings, a photo id and the rendered files - no account; they go with their space.
+  'calendar_month_projects',
+  'calendar_month_publications',
+  'calendar_month_publish_parts',
 ];
 
 const SRC = join(__dirname, '..');

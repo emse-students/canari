@@ -302,6 +302,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
     "a form's unpublished revision: the editor's payload, the same content as `forms`"
   ),
   'channel_members.notifLevels': NO_ACCOUNT('channel id -> notification level of one member'),
+  'calendar_month_projects.settings': NO_ACCOUNT(
+    "a month sheet's numbers and colours (migration 189), sanitised against calendar-sheet-settings.json"
+  ),
   // A map names people: a bubble's `selectedBureau` lists member ids in the layout, and the
   // published document carries one card per shown member (`userId`, name, role) and a directory
   // roster per association (`members`, and the printed `line` of names), served to the anonymous

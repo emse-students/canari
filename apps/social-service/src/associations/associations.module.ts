@@ -44,6 +44,8 @@ import { LydiaCashiersService } from './lydia-cashiers.service';
 import { AssociationsController } from './associations.controller';
 import { AssociationCategoriesController } from './association-categories.controller';
 import { PosterController } from './poster.controller';
+import { CalendarMonthsController } from './calendar-months.controller';
+import { CalendarMonthsService } from './calendar-months.service';
 import { GlobalAdminOrAssociationRoleGuard } from './guards/global-admin-or-association-role.guard';
 import { GlobalAdminOrBdeSuperAdminGuard } from './guards/global-admin-or-bde-super-admin.guard';
 import { ReviewerAccessGuard } from './guards/reviewer-access.guard';
@@ -103,6 +105,7 @@ import { RefundsController } from './refunds/refunds.controller';
     CercleDeliveryScheduler,
     PaidNotGrantedScheduler,
     PosterService,
+    CalendarMonthsService,
     GlobalAdminOrAssociationRoleGuard,
     GlobalAdminOrBdeSuperAdminGuard,
     ReviewerAccessGuard,
@@ -123,8 +126,9 @@ import { RefundsController } from './refunds/refunds.controller';
     // imports this one - the reverse edge would be a cycle).
     FormWaitlistNoticeService,
   ],
-  // The category shim and the poster controller are listed FIRST so their literal `associations/categories`
-  // and `associations/poster` routes register before the `associations/:id` matcher.
+  // The category shim, the poster and the month controllers are listed FIRST so their literal
+  // `associations/categories`, `associations/poster` and `associations/calendar-months` routes
+  // register before the `associations/:id` matcher.
   controllers: [
     AssociationCategoriesController,
     SpacesController,
@@ -132,6 +136,7 @@ import { RefundsController } from './refunds/refunds.controller';
     AssociationAudiencesController,
     AdminAssociationsController,
     PosterController,
+    CalendarMonthsController,
     AssociationsController,
     RefundsController,
   ],

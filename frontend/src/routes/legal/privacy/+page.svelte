@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="30/11/2026"
+  updated="01/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -461,7 +461,11 @@
           publie la carte de la vie associative, votre nom, votre photo de profil et votre rôle dans
           les associations qui y figurent peuvent y être affichés, visibles de tous sans compte sur
           le portail, jusqu'à la prochaine publication ou la suppression de votre compte, qui les en
-          retire.
+          retire. Quand le BDE de votre espace publie le calendrier d'un mois, Canari conserve la
+          photo de fond choisie (publique, comme une image de formulaire) tant qu'un mois enregistré
+          l'utilise, et le PDF et le PNG publiés (titres et organisateurs des événements, sans nom
+          de personne) jusqu'à leur retrait ou la publication suivante ; seuls les membres connectés
+          dont l'agenda couvre cet espace peuvent les télécharger.
         </dd>
       </div>
       <div>
