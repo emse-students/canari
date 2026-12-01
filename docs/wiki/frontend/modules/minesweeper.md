@@ -203,11 +203,11 @@ The catalogue's old route `/games/tutorial/patterns` is gone: it is the Motifs t
 the lamp (his mood: thinking at the start, pointing while he explains, glad on the last step, worried after a mine),
 the existing playable mini-grid and its marks (unchanged), the legend of the three colours (always shown), and a bottom
 bar - **Recommencer, the lamp, Passer** ("Passer" goes to the next lesson without recording). Solving it (the mini-grid
-says so once) records it and shows **the solved panel UNDER THE GRID** (owner, 2026-11-29, relayed from a player: the old
+says so once) records it and shows **the solved state** (the title and the count in the BUBBLE, the actions in a bar-high panel: see "The solved state replaces the bubble" below) (owner, 2026-11-29, relayed from a player: the old
 full-screen card appeared the instant the answer was found and hid the grid): the grid, its revealed cells and the
-last step's marks stay on screen (locked), Le Pic holds the flag, the bubble shows the last step, and the panel
+last step's marks stay on screen (locked), Le Pic holds the flag, and the panel
 (`data-testid="tutorial-solved"`) takes the place of the bottom bar: "Motif maîtrisé !" ("Leçon réussie !" for a
-basics lesson), the family count ("n / total"), **"Motif suivant · <name>"** and a back arrow (aria-label "Retour au parcours"). **The panel is COMPACT**
+basics lesson), the family count ("n / total"), **"Motif suivant · <name>"** and a back arrow (aria-label "Retour au parcours"). **The panel is COMPACT (since 2026-12-01 it holds only the actions)**
 (two rows: the name, the title and the count; then the green call to action beside the back arrow - no progress bar, no remaining line, which stacked to about 250 px in a review), and **the success is announced by focus**: the title takes focus (`tabindex="-1"`, `preventScroll`) when the panel appears, because the bubble's live region only reads the last hint. No timer: the player leaves
 by tapping. The lessons, their proofs and
 `lessons.test.ts` are untouched.
@@ -252,6 +252,12 @@ invalid values logged and ignored, unknown ids dropped, a refusing storage survi
 recorded, the solved panel with the grid locked, the marks kept and the focus announcement, Passer), `routes/games/tutorial/[id]/page.svelte.test.ts`, `LePic.svelte.test.ts` (poses,
 moods, no raw colour, the lamp's flame). **Owed:** the phone reading
 ([reading](../../backlog.d/reading-owed-the-minesweeper-tutorial-path.md)).
+
+### The solved state replaces the bubble and never the board (2026-12-01)
+
+Read on `1.8.5-alpha.3` ([readings](../../device-verification.md#the-readings-of-2026-12-01-185-alpha3-build-100800503-the-minesweeper-lessons-bar-legend-and-board-at-large-text)): the solved panel stacked two rows (title, count, then the call to action: about 110 px at text 130%) in place of the 80 px bar, so the board slot lost 30 px or more at the moment of success and fell to 0-12 px on 7 lessons at `360x640` / 130%. The fix is structural, not a smaller panel. **The bubble is already the lesson's one fixed-height box, so the success takes ITS place** (`solvedSummary` snippet: the lesson's short name, the title "Leçon réussie !" / "Motif maîtrisé !" which takes focus, the "n / total" count, in a `flex items-start` row where the title wraps and the other two never shrink); **the panel under the legend keeps only the actions and is exactly as tall as the playing bar (`min-h-20`)**. The board's slot therefore has the same height solved or not, by construction. A short screen (`@media (max-height: 44rem)`) takes `--ms-bubble-h: clamp(5rem, 13dvh, 12rem)` and a `0.375rem` column gap (a floor of 5 rem, and the text still scrolls inside under its fade): that is what lets the 8-row `chain` board (136 px at its 1 rem floor) fit at `360x640` / 130%, where it was cut by 19 px, so the slot no longer scrolls on any goal. The page never scrolls (unchanged).
+
+**Measured** (static build, Chrome emulating a phone, `cap-solved` probe: 34 lessons x `360x640` and `393x852` x text 100 / 115 / 130%, goal and solved states, 408 captures per build; "cut" = the grid's box leaves the slot's): before, solved at `360x640`: 1, 4 and **15** boards cut at 100 / 115 / 130%, the slot down to 106, 28 and **0** px, and the goal of `chain` cut by 19 px at 130%; at `393x852` none cut. After: **0 boards cut in all 12 cells, the solved slot equal to the goal slot** (174 / 142 / 103 px smallest at `360x640`, 288 / 274 / 240 at `393x852`), page overflow 0 everywhere, `chain` at 130% drawn whole (slot 137 px for a 136 px grid, 16 px cells). The only inner scroll left is 2 px on `gt_two_lt` solved at `393x852` (a count badge overhanging the grid, not a cut row, unchanged by the fix). The title-over-counter overlap reported on `chain` was not reproducible by an element-rectangle probe even before the fix; the new layout has no two elements sharing a row but the flex row above. The bubble's goal text scrolls inside itself 13 px more on a short screen (it already did): a reading of the real screens stays owed.
 
 ### The tutorial against its mockups (owner review, 2026-11-28)
 

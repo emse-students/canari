@@ -162,13 +162,14 @@ describe('a lesson screen', () => {
     open('flag');
     await flag(cell(8));
     expect(testId('tutorial-solved')).not.toBeNull();
-    // The grid stays on screen under the panel, locked, with the last step's marks and no bottom bar.
+    // The grid stays on screen, locked, with the last step's marks and no bottom bar; the bubble now says the success, not a hint.
     expect(cell(8)).not.toBeNull();
     expect(testId('tutorial-bottom-bar')).toBeNull();
-    expect(testId('tutorial-hint')).not.toBeNull();
+    expect(testId('tutorial-hint')).toBeNull();
+    expect(document.querySelector('[data-mark]')).not.toBeNull();
     expect(loadTutorialProgress().done).toEqual(['flag']);
     expect(pic().dataset.pose).toBe('flag');
-    expect(testId('tutorial-solved')?.textContent).toContain('Leçon réussie !');
+    expect(testId('tutorial-solved-summary')?.textContent).toContain('Leçon réussie !');
     expect(testId('tutorial-solved-progress')?.textContent?.trim()).toBe(`1 / ${LESSONS.length}`);
     expect(testId('tutorial-solved-next')?.getAttribute('href')).toContain(
       `/games/tutorial/${LESSONS[2].id}`
@@ -188,12 +189,11 @@ describe('a lesson screen', () => {
     expect(testId('tutorial-lost')).toBeNull();
     expect(testId('tutorial-solved')).not.toBeNull();
     // The last step's marks are drawn on the grid (the lit cell wears the hint's ring).
-    expect(testId('tutorial-hint')).not.toBeNull();
     expect(document.querySelector('[data-mark]')).not.toBeNull();
     // ANNOUNCED: focus moves to the panel's title, which a screen reader reads out.
     expect(document.activeElement?.tagName).toBe('H2');
     expect(document.activeElement?.textContent).toContain('Leçon réussie !');
-    expect(testId('tutorial-solved')?.contains(document.activeElement)).toBe(true);
+    expect(testId('tutorial-bubble')?.contains(document.activeElement)).toBe(true);
   });
 
   it('says "Motif maitrise" for a pattern, with the pattern name and the next one', async () => {
@@ -205,7 +205,7 @@ describe('a lesson screen', () => {
     const board = first.goal;
     for (const [x, y] of board.reveal) await press(cell(y * first.rows[0].length + x));
     for (const [x, y] of board.flag) await flag(cell(y * first.rows[0].length + x));
-    expect(testId('tutorial-solved')?.textContent).toContain('Motif maîtrisé !');
+    expect(testId('tutorial-solved-summary')?.textContent).toContain('Motif maîtrisé !');
     expect(testId('tutorial-solved-name')?.textContent?.trim()).toBe('B1');
     expect(testId('tutorial-solved-next')?.textContent).toContain('Motif suivant ·');
     expect(testId('tutorial-solved-next')?.getAttribute('href')).toContain(PATTERNS[1].id);
@@ -322,5 +322,34 @@ describe('the lesson fits the screen (owner, 2026-12-01: every lesson scrolled o
     expect(grid).toMatch(
       /<div\s+class="[^"]*items-center-safe[^"]*overflow-auto[^"]*"\s+style="container-type: size;"\s+data-testid="tutorial-board-slot"/
     );
+  });
+});
+
+describe('the solved state never takes the board its height (2026-12-01: the slot fell to 0-12 px at text 130% on 360x640)', () => {
+  it('says the success in the bubble and keeps only the actions in a bar-high panel', async () => {
+    open('flag');
+    await flag(cell(8));
+    const summary = testId('tutorial-solved-summary')!;
+    // The bubble is the ONE fixed-height box: the summary lives in it, so the panel under the grid adds nothing.
+    expect(testId('tutorial-bubble')!.contains(summary)).toBe(true);
+    expect(summary.querySelector('h2')).not.toBeNull();
+    expect(testId('tutorial-solved-name')).not.toBeNull();
+    const panel = testId('tutorial-solved')!;
+    expect(panel.querySelector('h2')).toBeNull();
+    expect(panel.contains(testId('tutorial-solved-progress'))).toBe(false);
+    expect(panel.contains(testId('tutorial-solved-actions'))).toBe(true);
+    // As tall as the bottom bar it replaces, never a stack of rows with their own padding.
+    expect(panel.className).toContain('min-h-20');
+    expect(panel.className).toContain('shrink-0');
+    expect(panel.className).not.toMatch(/(^|\s)py-3(\s|$)/);
+  });
+
+  it('gives a short screen its rows back: a smaller bubble floor and a tighter column under 44rem of height', () => {
+    expect(source).toMatch(
+      /@media \(max-height: 44rem\) \{[^}]*--ms-bubble-h: clamp\(5rem, 13dvh, 12rem\)/s
+    );
+    expect(source).toMatch(/\.ms-lesson \{\s*gap: 0\.375rem;/);
+    open('flag');
+    expect(document.querySelector('section')!.className).toContain('ms-lesson');
   });
 });
