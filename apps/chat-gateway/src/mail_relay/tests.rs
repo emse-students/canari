@@ -613,6 +613,7 @@ fn the_close_codes_are_distinct_and_in_the_private_range() {
         close_code::NOT_ELIGIBLE,
         close_code::CAP,
         close_code::UNAVAILABLE,
+        close_code::WATCH_SHARE,
     ];
     let mut sorted = codes.to_vec();
     sorted.sort_unstable();
@@ -633,6 +634,7 @@ fn the_close_codes_are_distinct_and_in_the_private_range() {
         ("NOT_ELIGIBLE", close_code::NOT_ELIGIBLE),
         ("CAP", close_code::CAP),
         ("UNAVAILABLE", close_code::UNAVAILABLE),
+        ("WATCH_SHARE", close_code::WATCH_SHARE),
     ] {
         assert!(
             client.contains(&format!("  {name}: {code},")),
@@ -701,7 +703,7 @@ async fn an_account_past_its_cap_is_closed_with_its_code_and_a_closed_socket_fre
 }
 
 #[tokio::test]
-async fn once_the_watchers_fill_their_share_a_screen_is_admitted_and_a_watcher_closed_4006() {
+async fn once_the_watchers_fill_their_share_a_screen_is_admitted_and_a_watcher_closed_4008() {
     let core = fake_core(&[
         ("w1", Some("student")),
         ("w2", Some("student")),
@@ -725,8 +727,8 @@ async fn once_the_watchers_fill_their_share_a_screen_is_admitted_and_a_watcher_c
     }
     assert_eq!(
         refused_with(&watch("w3")).await,
-        Some(close_code::CAP),
-        "a further watcher is refused"
+        Some(close_code::WATCH_SHARE),
+        "a further watcher is refused, with the share's own code"
     );
     assert!(
         admitted(&url("reader")).await,
@@ -735,12 +737,17 @@ async fn once_the_watchers_fill_their_share_a_screen_is_admitted_and_a_watcher_c
 }
 
 #[tokio::test]
-async fn a_use_that_names_no_purpose_is_a_400_before_the_upgrade() {
-    let url = serve(Some(relay_to("127.0.0.1:9", String::new()))).await;
-    assert_eq!(
-        open(&format!("{}&use=screen", url("anyone"))).await.err(),
-        Some(StatusCode::BAD_REQUEST)
-    );
+async fn a_use_that_names_no_purpose_is_a_400_before_the_upgrade_said_once_per_episode() {
+    let relay = Arc::new(relay_to("127.0.0.1:9", String::new()));
+    let url = serve_shared(Some(relay.clone())).await;
+    for _ in 0..2 {
+        assert_eq!(
+            open(&format!("{}&use=screen", url("anyone"))).await.err(),
+            Some(StatusCode::BAD_REQUEST)
+        );
+    }
+    // Two refusals counted: the third is not said.
+    assert_eq!(relay.refusals.hit(UNKNOWN_USE), None);
 }
 
 #[tokio::test]

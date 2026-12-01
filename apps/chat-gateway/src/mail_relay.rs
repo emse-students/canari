@@ -68,6 +68,10 @@ const PROCESS_FULL: &str = "process-full";
 /// The subject of the watchers' share ([`MAX_MAIL_WATCHERS`]): one line per episode, ended by a
 /// watcher admitted with room to spare in the share.
 const WATCH_SHARE_FULL: &str = "watch-share-full";
+/// The subject of an upgrade whose `use` names no purpose: a 400 answered BEFORE the token is
+/// read, so anyone can repeat it - counted (1, 10, 100...), never a line per request. The episode
+/// ends when a request declares a purpose this relay reads.
+const UNKNOWN_USE: &str = "unknown-use";
 /// Bytes one connection may carry, both directions together. Past it the relay ends the
 /// connection ([`RelayEnd::ByteCap`]) and the client opens a new one: the cap bounds what one
 /// socket can cost, not what an account can read. Partage refuses a message above 30 MB, so a
@@ -140,6 +144,10 @@ pub mod close_code {
     /// The account's eligibility could not be established (core-service down, slow or refusing
     /// the secret): a fault on our side, never an answer about the account.
     pub const UNAVAILABLE: u16 = 4007;
+    /// A new-mail WATCHER was refused because the watchers hold their share
+    /// ([`super::MAX_MAIL_WATCHERS`]): a cap like [`CAP`] for the client, told apart so its log
+    /// names the share. Only a client that declares `use=watch` can meet it.
+    pub const WATCH_SHARE: u16 = 4008;
 }
 
 /// Whether `class` is one of [`MAIL_CLASSES`]: exact, as core-service stores it.
@@ -554,11 +562,22 @@ impl MailRelay {
         }
         if total >= self.max_total {
             if let Some(n) = self.refusals.hit(PROCESS_FULL) {
-                tracing::warn!(
-                    "[mail-relay] the relay holds its {} connections in all ({watching} of them watchers, share {}) - the screens' reserve is spent too, refusal #{n} of this episode",
-                    self.max_total,
-                    self.max_watchers
-                );
+                // What filled it, as counted: the screens' reserve is spent only when the watchers
+                // also hold their whole share - screens alone may fill the relay.
+                let screens = total - watching;
+                if watching >= self.max_watchers {
+                    tracing::warn!(
+                        "[mail-relay] the relay holds its {} connections in all: {screens} screens and {watching} watchers (their whole share of {}) - refusal #{n} of this episode",
+                        self.max_total,
+                        self.max_watchers
+                    );
+                } else {
+                    tracing::warn!(
+                        "[mail-relay] the relay holds its {} connections in all: {screens} screens and {watching} watchers (share {}) - refusal #{n} of this episode",
+                        self.max_total,
+                        self.max_watchers
+                    );
+                }
             }
             return Err(PlaceRefusal::Process);
         }
@@ -690,10 +709,17 @@ pub async fn mail_relay_handler(
     let purpose = match RelayPurpose::parse(params.purpose.as_deref()) {
         Ok(purpose) => purpose,
         Err(value) => {
-            tracing::warn!("[mail-relay] refused: use={value:?} names no purpose - 400");
+            if let Some(n) = relay.refusals.hit(UNKNOWN_USE) {
+                tracing::warn!(
+                    "[mail-relay] refused: use={value:?} names no purpose - 400, refusal #{n} of this episode"
+                );
+            }
             return (StatusCode::BAD_REQUEST, "Unknown use").into_response();
         }
     };
+    if params.purpose.is_some() {
+        relay.refusals.forget(UNKNOWN_USE);
+    }
     let Some(token) = socket_token(&headers, params.token.as_deref()) else {
         return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
     };
@@ -727,10 +753,19 @@ pub async fn mail_relay_handler(
                     relay.new_connection_window.as_secs(),
                     relay.byte_budget,
                     relay.byte_budget_window.as_secs(),
-                    close_code::CAP
+                    if refusal == PlaceRefusal::WatchShare {
+                        close_code::WATCH_SHARE
+                    } else {
+                        close_code::CAP
+                    }
                 );
             }
-            return refuse_after_upgrade(ws, close_code::CAP);
+            let code = if refusal == PlaceRefusal::WatchShare {
+                close_code::WATCH_SHARE
+            } else {
+                close_code::CAP
+            };
+            return refuse_after_upgrade(ws, code);
         }
     };
 

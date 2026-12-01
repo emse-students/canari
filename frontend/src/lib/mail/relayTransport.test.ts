@@ -72,6 +72,14 @@ describe('mailRelayUrl', () => {
 });
 
 describe('relayEnd', () => {
+  it("reads the watchers' share as a cap, named for the log", () => {
+    expect(relayEnd(RELAY_CLOSE.WATCH_SHARE, false)).toEqual({
+      kind: 'refused',
+      reason: 'cap',
+      cap: 'watch_share',
+    });
+  });
+
   it("reads the end from the relay's close code", () => {
     expect(relayEnd(RELAY_CLOSE.UPSTREAM_CLOSED, false)).toEqual({ kind: 'peer_closed' });
     expect(relayEnd(RELAY_CLOSE.IDLE, false)).toEqual({ kind: 'peer_closed' });

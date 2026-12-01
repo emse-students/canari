@@ -20,6 +20,7 @@ export const RELAY_CLOSE = {
   NOT_ELIGIBLE: 4005,
   CAP: 4006,
   UNAVAILABLE: 4007,
+  WATCH_SHARE: 4008,
 } as const;
 
 /**
@@ -73,6 +74,10 @@ export function relayEnd(code: number, ours: boolean): TransportEnd {
       return { kind: 'refused', reason: 'not_eligible' };
     case RELAY_CLOSE.CAP:
       return { kind: 'refused', reason: 'cap' };
+    // A watcher refused because the watchers hold their share of the relay: a cap to every caller
+    // (later, never at once), told apart for the log only.
+    case RELAY_CLOSE.WATCH_SHARE:
+      return { kind: 'refused', reason: 'cap', cap: 'watch_share' };
     case RELAY_CLOSE.UNAVAILABLE:
       return { kind: 'refused', reason: 'unavailable' };
     default:
