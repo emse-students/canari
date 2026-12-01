@@ -13,3 +13,23 @@ target: 1.8.4
 5. **A lowered channel stays lowered** (REQUIRED): install a build WITHOUT this change, lower `canari_mail` by hand in Android's settings (to "silent" or no pop-up), then install the build carrying it over it. `canari_mail_v2` is created at that importance (the logcat line says `set by the reader: true`), and no banner shows for a new mail.
 
 **What closes it**: items 1 to 5 pass on the Mi 9T. A failure names the item.
+
+
+**Prepared for the owner's Play video session (2026-11-30 night; none taken, they need a new school mail).** Build `1.8.4-alpha.8` is on the Mi 9T (`versionCode` 100800408), the mail switch is ON with "remember" ticked and the native watcher runs (`NativeMailWatcher: baseline taken`). Nothing to install first.
+
+Before the first mail, in a terminal on the workstation (never print a subject or a body, keep the output outside the repository):
+1. `adb -s <serial> logcat -c`, then `adb -s <serial> logcat | grep -E "canari_mail|NativeMailWatcher|MAIL-WATCH"` in a second window (the channel line and each alert are logged).
+2. `adb -s <serial> shell dumpsys notification --noredact | grep -E "NotificationChannel|canari_mail"` for the package `fr.emse.canari` (look for the channel ids and their `mImportance`).
+3. Put the app in the background with Home. Keep the screen on and unlocked so a heads-up banner can show.
+
+What to do and read, in order:
+- **Item 1, the move.** If the watch was started before this build, the logcat line `created channel canari_mail_v2 at importance 4 (superseded: canari_mail, ...)` came at its start; otherwise switch "Notifications de nouveaux mails" OFF then ON once (Settings > Notifications) and read it. `dumpsys` must list `canari_mail_v2` at importance 4 and NO `canari_mail`.
+- **Item 2, it pops up.** The owner sends ONE mail to the account from anywhere. Read on the phone: a heads-up banner over the other app. Read in logcat: `channel=canari_mail_v2` and `importance=4` on the post record line (the one carrying `channel=` and `importance=`). Note whether the banner appears over the video the owner is recording (the heads-up over a full-screen app is the realistic case).
+- **Item 3, no flicker.** Send two mails about 20 s apart. Read: both alert once, the bundle forms once and does not re-sort in the shade. `dumpsys notification` for the summary (`tag=canari_mail_group`) must show the same `when=0` before and after the second mail.
+- **Item 4, the watch notice.** Pull the shade: "Reception des mails" shows a title and NO line under it.
+- **Item 5, a lowered channel stays lowered (REQUIRED, needs a build that does NOT carry the change first).** Install `1.8.4-alpha.7` over the phone (`adb install -r -d` of the `alpha.7` release APK: the asset of the GitHub release `v1.8.4-alpha.7`, or the harness build directory), start the watch, lower `canari_mail` by hand in Android's app settings to "Silent" (or no pop-up), then install `alpha.8` over it. Read: the logcat line says `set by the reader: true` and `canari_mail_v2` takes THAT importance; a new mail then shows NO banner.
+- **The title's long dash (the open question of the session).** In the heads-up and in the shade, read whether the notification TITLE shows a long dash drawn by the OS; the build puts only ` - ` (hyphen with spaces) in it, so a long dash would come from Android itself. Photograph the banner, Canari only.
+
+Evidence to keep, outside the repository: the logcat file, one screenshot of the banner and one of the shade, and the `dumpsys` channel block. Verdict per item by number; a failure names the item.
+
+**2026-12-01, `1.8.4-alpha.8` (Mi 9T), read by the coordinator: items 1, 2, 3, 4 and 7 PASS; item 5 BLOCKED ([sitting](../device-verification.md)).** Channel `canari_mail_v2` at importance 4 with `canari_mail` deleted, the pop-up pinned once per mail (no flicker over two mails 10 s apart, the summary and both records continuous across 75 samples), the watch notice a title only, no long dash drawn. **Item 5 stays owed:** `alpha.7` over `alpha.8` is refused as a downgrade (`INSTALL_FAILED_VERSION_DOWNGRADE`) and an uninstall would destroy the MLS state; read it on the next device that upgrades from `1.8.3` or older to `1.8.4+` with the mail watch on.

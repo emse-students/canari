@@ -1295,13 +1295,8 @@ export class WebMlsService extends BaseMlsService {
       console.warn('[MLS] key package checkpoint failed:', e);
     }
 
-    // Publish the static fallback KP (always refreshed on connection).
-    await this.publishKeyPackage(fallback);
-
-    // Bulk-publish new pool prekeys if any.
-    if (poolPackages.length > 0) {
-      await this.publishKeyPackages(poolPackages);
-    }
+    // The fallback (always refreshed on connection), then the pool; a pool never sent is forgotten.
+    await this.publishMintedRound(fallback, poolPackages);
 
     return fallback;
   }
@@ -1858,13 +1853,19 @@ export class WebMlsService extends BaseMlsService {
   }
 
   /**
-   * WASM client wrapper - drops the private bundles the server reported purging.
+   * WASM client wrapper - drops private bundles no peer can hold (a confirmed purge, a pool never
+   * sent), and WRITES the smaller state when it removed anything.
    *
-   * The web state is saved by the caller's ordinary checkpoint rather than here: unlike the
-   * native path there is no separate blob to write, and `forget_key_packages` has already marked
-   * the snapshot dirty so the next save carries the smaller store.
+   * `forget_key_packages` only marks the snapshot dirty, and nothing guaranteed a save followed:
+   * the unsent-pool forget runs on a round that FAILED, after which no checkpoint is owed, so the
+   * reload would bring the forgotten bundles back - the native twin persists for the same reason.
+   * A forget that removed nothing writes nothing.
    */
   protected async forgetKeyPackages(publicKeyPackages: Uint8Array[]): Promise<number> {
-    return this.client.forget_key_packages(publicKeyPackages) as number;
+    const forgotten = this.client.forget_key_packages(publicKeyPackages) as number;
+    if (forgotten > 0) {
+      await persistMlsStructuralCheckpoint({ mlsService: this });
+    }
+    return forgotten;
   }
 }

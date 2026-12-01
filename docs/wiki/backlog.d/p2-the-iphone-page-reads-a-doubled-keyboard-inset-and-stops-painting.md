@@ -96,3 +96,6 @@ reading; it re-runs the inset half and adds log checks):
 
 The row a field focused in a sheet still sliding in stays owed (above) and is read in the same
 sitting. Then this entry is deleted.
+
+
+**2026-11-30 night, `1.8.4-alpha.8` (iPhone 12, [sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** Items 1, 2 and 3 PASS: 16 rises, every `[CHAT_VIEW]` line `keyboard open 301px`, every `keyboard settled` at `native offset=0.0` and `inset bottom=0.0`, no `a second keyboard inset` / `left the shell's frame` / `outlived its frame` / `survives the settle`; the emoji keyboard read `overlap=388 -> webview height 456` and settled clean, the composer on it with no gap. **Item 4 (rotation) BLOCKED:** WDA answers `Unable To Rotate Device`. **Item 5 (fast focus then blur) PARTIAL:** five touch sequences (tap, 120 ms, tap the thread) left the page at full height each time, but no keyboard event was raised at all, so the hand-off was not exercised; it needs a real finger. The sheet row is still owed. Keep the entry for items 4 and 5 and the sheet.
