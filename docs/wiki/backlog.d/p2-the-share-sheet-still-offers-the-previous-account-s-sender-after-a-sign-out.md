@@ -90,3 +90,8 @@ be made - only the next account's first push runs the extension.
 
 PASS closes the entry, with the window of step 2 recorded as "until the next account's first push".
 If the erase line is in step 4 and `beta` stays, (2b) holds: the entry stays open with that evidence.
+
+
+**2026-11-30 night, `1.8.4-alpha.8` (iPhone 12): BLOCKED by the same bench state ([sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** Step 1 needs a push to the device and step 2 a sign-out after a day of DMs; the bench account holds 15 devices and receives no push, and a sign-out could not be re-admitted. Unblock the account first (see the quick-reply entry).
+
+**2026-12-01, `1.8.4-alpha.8` (iPhone 12): PARTIAL ([sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** After the re-admission a first push logged `[CanariNSE] the donations of an account no longer signed in are erased` (not the once-only `before the ledger` line) and the extension was then killed by jetsam at 65 MB (see the quick-reply entry). The sign-out and the share extension's `no account is signed in` line were not taken: the push path dies before the extension finishes and a sign-out would re-open the re-admission cycle.
