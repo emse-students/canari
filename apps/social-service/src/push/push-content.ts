@@ -104,7 +104,13 @@ export type PushIcon =
   /** A person: fetched through the PushSecret-authenticated avatar proxy. */
   | { kind: 'user'; userId: string }
   /** A public media object - an association logo: fetched unauthenticated, as a browser would. */
-  | { kind: 'publicMedia'; mediaId: string };
+  | { kind: 'publicMedia'; mediaId: string }
+  /**
+   * The PLATFORM (the system actor): the devices draw the Canari mark. It carries no id and no
+   * location. It is a kind of its own because "no picture" is ambiguous on the wire: an association
+   * without a logo and an anonymous actor also send none, and those must NOT look written by Canari.
+   */
+  | { kind: 'system' };
 
 /**
  * An association's logo media id, or `null` when it is not an id this may concatenate.
@@ -634,6 +640,8 @@ export function pushContentData(content: PushContent): Record<string, string> {
     // remember to test for. Absent means absent.
     ...(content.icon?.kind === 'user' ? { iconUserId: content.icon.userId } : {}),
     ...(content.icon?.kind === 'publicMedia' ? { iconMediaId: content.icon.mediaId } : {}),
+    // The Canari mark, for the system actor only (`pushIconOf`). Absent for every other push.
+    ...(content.icon?.kind === 'system' ? { iconSystem: '1' } : {}),
   };
 }
 

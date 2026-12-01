@@ -52,6 +52,12 @@ export interface ConversationMeta {
    */
   serverLastMessageAt?: number;
   /**
+   * Whether a real message (not a notice) was ever held, `Conversation.hasRealMessage` persisted so a
+   * cold-start stub keeps its tier before its page loads (`conversationHasActivity`). Absent: a row
+   * written before the field, which keeps its stored position until its page settles it.
+   */
+  hasRealMessage?: boolean;
+  /**
    * The server time of the MLS statement that set `name` (`Conversation.nameAt`, `groupName.ts`).
    * Persisted beside the name so both are written by one save; absent reads as "never stated".
    */

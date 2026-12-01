@@ -22,7 +22,7 @@ import type {
   PostNotificationsService,
   SharedNoticeFields,
 } from './post-notifications.service';
-import { SYSTEM_ACTOR_ID } from './post-notifications.service';
+import { SYSTEM_ACTOR_ID } from './system-actor';
 import { trendThreshold } from './trend-threshold';
 
 const logger = new Logger('CampusTrend');

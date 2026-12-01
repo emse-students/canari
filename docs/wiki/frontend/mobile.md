@@ -1179,7 +1179,7 @@ Notification Center over an open app was lost. The fix:
   answers `pending`, and the line leaves with the next native drain once the release has run.
   **Why the fact changed.** The route was "a manager is loaded" (`canari_ios_page_holds_mls`,
   `live_manager_in_process`), which stays true for an app in the background. Read on the iPhone 12
-  (`1.6.12-alpha.2`, [entry](../backlog.d/p2-ios-quick-reply-from-a-suspended-app-waits-for-the-next-open.md)):
+  (`1.6.12-alpha.2`):
   the app on the home screen, a reply handed to the page, 25.9 s of background time, the expiry, the
   pending-sync notice, and the reply left only when the app was opened by hand. Whichever of the two
   causes the entry named held - WebKit suspends the page's content process with the app, whatever
@@ -1197,6 +1197,9 @@ Notification Center over an open app was lost. The fix:
   **Left, and named:** a reply routed to the page while the guard held whose app then leaves before
   the page settled it - the hand-off parks the send, the page answers `pending`, and the page's own
   mirror line leaves with the next native drain.
+  **Read on the iPhone 12 on `1.8.4-alpha.9` (2026-12-01):** a reply from a card over the app on the
+  Home screen went `route NATIVE`, `drainOutboxBackground: 1 sent, 0 remaining`, and reached the peer
+  once without the app being opened ([readings](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)).
 - When the guard holds, `CanariHandQuickReplyToPage` APPENDS the reply to
   `pending_quick_replies.ndjson` (one `O_APPEND` line) and dispatches `canari:quick-reply`.
 - **The line is SEALED and names the ACCOUNT THE NOTIFICATION WAS ADDRESSED TO (reviews A2, M3).**

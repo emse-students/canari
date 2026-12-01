@@ -70,8 +70,9 @@ interface FormReminderFacts {
  * The form reminder's push subject: the association (actor and, when its logo id is usable, the
  * picture) and the form's title - the SAME facts `formReminderActor` writes on the bell row, so the
  * lock screen can never say less than the bell (reading of 2026-11-23: the push read "Formulaire
- * ouvert !" with no picture while the row was right). A personal form has no association and no
- * picture, never a member's face (`pushIconOf`).
+ * ouvert !" with no picture while the row was right). The actor is the platform, so the picture is the
+ * Canari mark (`{ kind: 'system' }`) unless an association owns the notice (its logo, or none),
+ * never a member's face (`pushIconOf`).
  */
 function formReminderSubject(r: FormReminderFacts): FormReminderSubject {
   return {

@@ -8,6 +8,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   Inject,
@@ -202,8 +203,8 @@ import { RedisService } from '../common/redis/redis.service';
 import {
   NotificationPushFailedError,
   PostNotificationsService,
-  SYSTEM_ACTOR_NAME,
 } from '../posts/post-notifications.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import { invalidatePostListCache } from '../posts/post-list-cache';
 import {
   ASSOCIATIONS_UNDER_BDE_AGENDA_RIGHT_SQL,
@@ -3037,9 +3038,13 @@ export class AssociationsService {
    */
   private restrictAnonymousToPublicReach(
     qb: SelectQueryBuilder<AssociationCalendarEvent>,
-    opts: { viewer?: CalendarViewer; signedEvent?: boolean } | undefined
+    opts: { viewer?: CalendarViewer; signedEvent?: boolean; spaceReader?: boolean } | undefined
   ): void {
     if (opts?.viewer?.userId?.trim() || opts?.viewer?.isGlobalAdmin || opts?.signedEvent) return;
+    if (opts?.spaceReader) {
+      this.logger.debug("[AGENDA] a space's own sheet: its students' events kept, no viewer");
+      return;
+    }
     this.logger.debug('[AGENDA] anonymous read: events for students or staff withheld');
     qb.andWhere(`(e."reachPublic" IS NULL OR e."reachPublic" = 'all')`);
   }
@@ -4207,8 +4212,21 @@ export class AssociationsService {
       selection?: SpaceSelection;
       /** The one-event `.ics` link, signed for that event: no public is withheld from it. */
       signedEvent?: boolean;
+      /**
+       * THE SPACE'S OWN SHEET (a month calendar, `CalendarMonthsService.spaceEvents`): what a
+       * STUDENT reader of the selected space is shown, whoever asks - no viewer, so no membership,
+       * read grant or staff reach of the editor widens it; the selection's predicate already
+       * withholds a "staff" event, and a "students" one is kept. Needs a full selection.
+       */
+      spaceReader?: boolean;
     }
   ) {
+    // FAIL CLOSED (review of #4342): `spaceReader` lifts the anonymous restriction, so without BOTH
+    // halves of a selection to narrow it, it would hand every space's students' events to its caller.
+    if (opts?.spaceReader && !(opts.selection?.campus && opts.selection?.formation)) {
+      this.logger.error('[AGENDA] a space-reader feed asked without a full selection - refused');
+      throw new InternalServerErrorException('A space-reader feed needs a campus and a formation');
+    }
     const defaultRange = AssociationsService.defaultCalendarFeedRange();
     const from = fromIso?.trim() ? new Date(fromIso.trim()) : defaultRange.from;
     const to = toIso?.trim() ? new Date(toIso.trim()) : defaultRange.to;
@@ -6590,7 +6608,7 @@ ${rejectionReason}`
           recipientId: id,
           type: LYDIA_PAYMENTS_PAUSED_TYPE,
           postId: holder.id,
-          actorId: 'system',
+          actorId: SYSTEM_ACTOR_ID,
           actorName: SYSTEM_ACTOR_NAME,
           associationId: null,
           associationLogoUrl: null,

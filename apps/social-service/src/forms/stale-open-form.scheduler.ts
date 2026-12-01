@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { SYSTEM_ACTOR_NAME } from '../posts/post-notifications.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import { PostNotification } from '../posts/entities/post-notification.entity';
 import { recipientsWithCategoryOn } from '../push/notification-category';
 import { Form } from './entities/form.entity';
@@ -10,9 +10,6 @@ import { claimStaleOpenForm, dueStaleOpenFormIds, staleOpenRecipients } from './
 
 /** The bell row's type (floor `1.8.0`, `notification-client-floor.ts`). */
 export const FORM_STALE_OPEN_TYPE = 'form_stale_open';
-
-/** Who the row names as its actor: nobody acted on the manager, the platform asks. */
-const SYSTEM_ACTOR_ID = 'system';
 
 /** The sweep's zone: the managers' morning, whatever the process's own clock reads. */
 export const STALE_OPEN_SWEEP_TIME_ZONE = 'Europe/Paris';
