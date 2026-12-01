@@ -151,7 +151,7 @@ elsewhere, which is exactly why the audit had to read call sites rather than cou
 | `MANAGE_PRODUCTS` | 8 | 21 | the boutique, purchases and their exports, webhook failures, the whole payment-delegation tree, and the cotisation settings on `PATCH :id`. Never held on an institution (`TYPE_EXCLUDED_FLAGS`); ACCEPTING a delegation reads it on the receiver without the BDE tier, while requesting, re-pointing or cancelling a list's own delegation keeps the BDE tier (intended, owner 2026-11-03). A list with no holder (32 of 44 on production, 2026-11-03, empty lists per the owner) gets it from its governing BDE super-admin or the platform admin, never a backfill - its own managers cannot grant a flag they lack ([grant ceiling](#the-grant-ceiling-who-may-write-which-bits-2026-11-02), [payments](frontend/modules/payments.md#payment-delegation-parent-association-routing)) |
 | `MANAGE_PAYOUT_ACCOUNT` | 9 | 0 | `GET :id/manage-permission`, which core-service asks before opening Connect onboarding; `GET :id/payout-account`, the Lydia panel's read of the vendor token and dashboard URL. Never held on a list or an institution (`TYPE_EXCLUDED_FLAGS`) |
 | `MANAGE_PARTNERSHIPS` | 10 | 8 | partnership cards, their icons, their codes and their claims |
-| `MANAGE_BOOKINGS` | 11 | 0 | nothing yet: the right of the planned bookings module (the bookings chantier, WP-B0). In the admin preset, inherited by a BDE super-admin, backfilled to every `MANAGE_FORMS` holder by migration 083 |
+| `MANAGE_BOOKINGS` | 11 | 0 | the bookable spaces of the entity: creating one (`BookingSpacesService`) and managing its bookings (`BookingsService.mayManage`), the organiser contact shown to bookers (`booking-contact.ts`), and the editor's bookings section (`editRights().bookings`) - [bookings](bookings-chantier.md). In the admin preset, inherited by a BDE super-admin, backfilled to every `MANAGE_FORMS` holder by migration 083 |
 | `EDIT_PROFILE` | 12 | 2 | the public profile: its fields of `PATCH :id` (below) and the two logo routes (`POST`/`DELETE :id/logo`, both slots). In the admin preset, offered to every kind (a list and an institution have a profile; `writablePermissions` keeps it), inherited by a BDE super-admin, and backfilled to every `MANAGE_MEMBERS` holder by migration 124 |
 
 **Deploy order and old clients for `MANAGE_BOOKINGS` (bit 11).** The admin preset is now 3871. An OLD server
@@ -433,7 +433,7 @@ transfer or bulk-import path (the unused `AddMembersBatchDto` was deleted).
   and the flag names, never a user (the editor never offers such a bit; an older installed client
   still can).
 - **The client mirrors it** with `grantableFlags(ctx)` in `frontend/src/lib/associations/api.ts`:
-  the row editor disables a box outside it, the add presets are cut to it, and the members section
+  the row editor does not draw a box outside it (hidden, not greyed, owner 2026-12-01; the summary button still counts every flag the member holds, and with no box drawn it is plain text, not an expand button), the add presets are cut to it, and the members section
   of an institution is drawn for the platform admin only (`editRights(...).memberRoster`).
 - **Known bound**: the ceiling reads the granter's row in the same request as the write, exactly as
   the route guard reads `MANAGE_MEMBERS`; a concurrent demotion of the granter is not serialised

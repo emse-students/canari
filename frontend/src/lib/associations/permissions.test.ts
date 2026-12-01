@@ -235,7 +235,7 @@ describe('the role editor', () => {
     expect(source).toMatch(/permissions & ~flag : permissions \| flag/);
   });
 
-  it('disables a box the viewer may not change, and never toggles one', () => {
+  it('draws only the boxes the viewer may change, counts every held flag, and never toggles another', () => {
     const source = readFileSync(
       join(
         dirname(fileURLToPath(import.meta.url)),
@@ -243,7 +243,14 @@ describe('the role editor', () => {
       ),
       'utf8'
     );
-    expect(source).toMatch(/disabled=\{!mayToggle\}/);
+    // Drawn from the toggleable list only, never greyed; the summary still counts FLAG_LABELS.
+    expect(source).toMatch(/each toggleableFlags as/);
+    expect(source).not.toMatch(/disabled=\{!mayToggle\}/);
+    expect(source).toMatch(/FLAG_LABELS\.reduce\(/);
+    // No box to tick: no expand button either.
+    expect(source).toMatch(
+      /canOpenPanel = \$derived\(canEditPermissions && toggleableFlags\.length > 0\)/
+    );
     expect(source).toMatch(/!hasPermissionFlag\(grantable, flag\)\) return;/);
   });
 });

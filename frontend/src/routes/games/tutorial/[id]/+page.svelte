@@ -7,6 +7,7 @@
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
+  import { PAGE_WIDTHS } from '$lib/components/layout/pageWidth';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import MinesweeperLessonRunner from '$lib/components/games/MinesweeperLessonRunner.svelte';
@@ -21,14 +22,18 @@
   });
 </script>
 
-<PageContainer width="reading" fill>
-  <!-- A lesson draws its OWN header (family label, title, position, back arrow: owner mockup, 2026-11-28); only the
-       "no such lesson" page keeps the shared one. -->
-  {#if place}
+<!-- A LESSON IS A FIXED-HEIGHT SCREEN (owner, 2026-12-01): its own column, `h-full` of the shell's scroller (which has a
+     definite height), not the shared `min-h-full` one, so the lesson can size its board from what is left and nothing scrolls. -->
+{#if place}
+  <div
+    class="animate-rise-in mx-auto flex h-full min-h-0 w-full flex-col px-4 pt-2 md:px-8 {PAGE_WIDTHS.reading}"
+  >
     {#key place.lesson.id}
       <MinesweeperLessonRunner {place} />
     {/key}
-  {:else}
+  </div>
+{:else}
+  <PageContainer width="reading" fill>
     <PageHeader
       title={m.minesweeper_tutorial_title()}
       backHref={resolve('/games/tutorial')}
@@ -38,5 +43,5 @@
       <p class="text-text-main text-sm">{m.minesweeper_lesson_missing()}</p>
       <Button href={resolve('/games/tutorial')}>{m.minesweeper_lesson_back()}</Button>
     </section>
-  {/if}
-</PageContainer>
+  </PageContainer>
+{/if}

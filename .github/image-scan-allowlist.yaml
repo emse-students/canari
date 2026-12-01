@@ -526,3 +526,14 @@ vulnerabilities:
     purls:
       - "pkg:deb/debian/libzstd1@1.5.7+dfsg-1"
     statement: "libzstd1 1.5.7+dfsg-1 in authentik 2026.8.6's Debian base: the flaw leaks decoder memory into the decompressed OUTPUT, so it needs an attacker who supplies zstd data and reads the result. Here only libcrypto (OpenSSL) links libzstd, to decompress a TLS certificate a server sends (RFC 8879); authentik's TLS client offers it, but the expanded certificate is parsed locally and never returned to the peer. Python 3.14 has no _zstd, urllib3 and aiohttp accept gzip,deflate only, and the Go binary links no libzstd. Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships 1.5.7+dfsg-1+deb13u1."
+
+  # --- OpenSSL 3.5.9-r0 in the upstream Alpine images (CVE-2026-124709, 2026-12-01) -------------------
+  # Alpine fixed it in `openssl 3.5.9-r2` the same day it was published. Read on 2026-12-01: the newest
+  # `postgres:18-alpine`, `nginx:1.31.9-alpine`, `node:24-alpine` and `oven/bun:1.4.5-alpine` all still
+  # carry 3.5.9-r0 (`nginx:stable-alpine` and adminer carry r1), so there is no digest to bump to. The two
+  # images WE build (`Dockerfile.frontend`, `Dockerfile.adminer`) upgrade the packages and assert r2.
+  - id: CVE-2026-124709
+    purls:
+      - "pkg:apk/alpine/libcrypto3@3.5.9-r0"
+      - "pkg:apk/alpine/libssl3@3.5.9-r0"
+    statement: "OpenSSL 3.5.9-r0 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine, node:24-alpine and oven/bun:1.4.5-alpine: a denial of service through a memory leak in QUIC stream handling. None of them serves QUIC (postgres and nginx speak TCP TLS only, the nginx build is not asked for `listen ... quic`, node and bun services sit behind nginx and open no QUIC listener). Fixed in Alpine's 3.5.9-r2, not yet in any upstream image of these tags (read 2026-12-01); remove when the pins and bases are rebuilt - the rescan retires the entry itself."

@@ -10,6 +10,7 @@ it can be cleared without guessing, with a ranked leaderboard checked by server-
 | Screen (a full-screen PAGE at `/games/play`; the file keeps its historical `Modal` name and path, see below) | `frontend/src/lib/components/settings/MinesweeperModal.svelte`, `frontend/src/routes/games/play/+page.svelte` |
 | THE leaderboard (ranking, promo, Stats, moderation) | `frontend/src/routes/games/+page.svelte`, `frontend/src/lib/components/games/MinesweeperStats.svelte` |
 | View geometry (fit, bounds, zoom, flick) | `frontend/src/lib/minesweeper/view.ts` |
+| The zoom and pan itself (pinch, wheel, drag, flick, double-tap), shared by the game and the replay | `frontend/src/lib/minesweeper/viewport.svelte.ts` |
 | Vibration patterns | `frontend/src/lib/minesweeper/haptics.ts` |
 | Player settings (per device) | `frontend/src/lib/minesweeper/settings.ts` |
 | Per-cell diff behind the render | `frontend/src/lib/minesweeper/cellViews.ts`, `MinesweeperCell.svelte` |
@@ -755,6 +756,23 @@ stops short is unexplained beyond "the budget ended". The boards were rated on O
 Challenge-sized game of a player who has only met generator 1 is the real reading
 (written as a reading once generator 2 ships in a stable; [the worker](../../backlog.d/p3-minesweeper-generation-off-the-main-thread.md)).
 
+## One tile, one viewport, and a lesson that leads on (owner, 2026-12-01)
+
+Four changes in the tutorial, game and replay area.
+
+- **A lesson leads to the next one, not to a game.** `continueAfter` (`tutorial/path.ts`) answers where the solved panel goes: the next lesson of the tab, and after the last "basics" lesson the first "patterns" one not done (the first of the catalogue when all are), through the ONE order `tabLessons` already gives. "Jouer une partie" is the primary action only when `continueAfter` is null, after the last pattern. "Skip" keeps the tab's own order (at the end of the basics it leaves for the path).
+- **One cell, at every size.** `MinesweeperCell` draws the tutorial's, the game's and the replay's cells. Its corner (0.2), the bottom edge of a hidden tile (0.1), the lit top edge (0.06) and its digit and icon (0.5 by default, `--ms-glyph-ratio` overrides it per grid) are all proportions of `--ms-cell`, which each grid sets; the mini-grid's own font and icon overrides are gone. So a 28 px game cell, a 60 px lesson cell and a zoomed one are the same tile at different scales (the middle ground the owner asked for). The revealed, flag, number-colour and dashed "outside" states are untouched.
+- **The replay moves like the game, as a spectator.** The pinch, wheel, drag, flick and double-tap live in ONE class, `MinesweeperViewport` (`viewport.svelte.ts`), over `view.ts`; the game (`MinesweeperModal.svelte`) and the replay both drive it, the game adding its long-press hooks (`onViewGesture`, `onRelease`). The replay draws the game's own grid (28/32 px cells, 1 px gap) in a transformed layer fitted to the stage, then zoomable up to the game's bounds. Nothing on the replay's stage is bound to a cell: no input plays a move. The old `fitCellSize` / `replayGlyphSizes` fitting is deleted. **A fitted 18 x 32 board is small on a phone (cells of about 20 px, digits of about 7 px at the cell's 0.5 ratio), so the replay's layer sets `--ms-glyph-ratio: 0.7`** (the old `replayGlyphSizes` ratio), the SIMPLER of the two options considered (the other opened at a larger scale, centred on the first move): the whole board stays in view and the digits and icons grow by 40 %. **The double-tap mirrors the game**: it zooms on touch only and only when `settings.doubleTapZoom` is on, through the ONE detector `MinesweeperViewport.doubleTap` (`DOUBLE_TAP_MS`, `VIEW_TRANSITION_BASE_MS` and `layerStyle` are exported from the same file, so the two screens share them). The animation speed is read once (`loadMinesweeperSettings`) for both the callback and the layer. A view gesture and a double-tap zoom are logged (`Log.d('games', ...)`). Pinned in `viewport.svelte.test.ts` (the hook order, the swallowed click clearing itself, the pinch bounds, the detector) and `MinesweeperReplay.svelte.test.ts` (the fit, the refit on rotation, the wheel, the drag, no move played). **Owed:** how it feels on the phones, as for the game's own gestures.
+- **Stacking in a lesson's marks: cells, then frames, then badges.** The frames layer (`ms-layer-frames`, a group's frame above the mine and safe ones) and the badges layer (`ms-layer-badges`: every count and every reduction pill) are siblings, each its own stacking context, so a group's mine-count badge can no longer hide behind the safe frame of the cell above it. The frames' corner is concentric with the cells (`0.2 * cell + 2px`), and a badge sits where it did before the split (offset by `--ms-border-w`). Pinned in `MinesweeperMiniGrid.svelte.test.ts`; the cell's proportions in `MinesweeperCell.svelte.test.ts`.
+
+## A lesson fits the screen (owner, 2026-12-01)
+
+Measured on dev (1.8.4-alpha.9): the shell scroller overflowed on 203 of 204 goal captures (360x640: median 280 px, 444 px at text 130%, worst `chain` 614-805 px). At 360x640 the `counter` lesson needed 790 px for about 463: the hint row 279 px (Le Pic 96 px left the bubble 215 px, 7 lines, and the ghost texts reserved the tallest step), the board 242 px (no height term in `--ms-cell`), the bar 151 px, the header 62 px, four `gap-4`.
+
+**The lesson is a fixed-height flex column, deterministic CSS only (no timer, no measuring loop).** The route gives it its own column (`h-full`, `pt-2`, not the shared `min-h-full` `PageContainer`, which cannot give a child a definite height); the runner's section is `h-full min-h-0 flex-col gap-2`. `shrink-0`: the one-row header (the title, which WRAPS and is never clipped, at `text-sm` with the family as muted text after it, n / N, a 4 px progress strip: a page never clips its own name, `pageTitleNotClipped.test.ts`), the legend (one nowrap line) and the bottom bar (a fixed `h-20` row: restart, the lamp disc of 56 px with its label and dots BESIDE it, skip). Le Pic is 48 px at the left of a full-width bubble whose height is ONE value, `clamp(5.5rem, 15dvh, 12rem)`: a longer text scrolls INSIDE it (`overscroll-behavior: contain`, a fade at the foot). **The ghost texts of the D4 fix are gone**: one fixed height is the same guarantee (the panel never jumps when a hint replaces the goal) without a hidden copy of the longest text. The board region is `flex-1 min-h-0` and a SIZE container; the mini-grid sizes its cell as `max(1.5rem, min(3.75rem, width share, (100cqh - 5rem chrome - rows) / rows))`, the chrome being the counter and the gestures line. The solved panel is untouched except that it now rests in the column instead of sticking (no `sticky`, no `-mb`): the scroller's own bottom padding still reserves the tab bar.
+
+**Budget at 360x640 (24/24 insets, tab bar 49 px), computed, NOT measured in a browser** (the local dev server would not come up in this session): the column is about 503 px; header 52 (68 when a long title wraps to a second line) + bubble 96 + legend 16 + bar 80 + four gaps 32 = 276, so 227 px for the board region. `counter` (5 rows) needs 5 x 28 + 80 = 220: fits. **`chain` (8 rows, the tallest lesson) cannot: at the 24 px floor it needs 272 px, 45 px more.** The region then scrolls INSIDE itself (`overflow-y-auto`, `justify-center-safe` so the top is never cut) and nothing else moves; a lesson with fewer rows than 8 fits at 360x640. **Owed:** the real measure with `tutorial-captures/capture.mjs` against dev, at 360x640 and 393x852, text 100 % and 130 %; and whether 24 px cells are acceptable for `chain` or the bar / bubble should give it more room.
+
 ## The replay: timed moves, and a moderator who can watch a win (owner, 2026-11-17)
 
 *"register the timings of each action (place flags, mine) during each game, and send them to the server
@@ -793,6 +811,8 @@ controller of this service does) sees every score, because judging a cheat means
 game or an earlier win. A member's read is logged at `debug` (routine traffic); **an admin's at `log`**, since
 it can reach what the ranking hides and the trace must survive in production. On the Games page every ranking row has a
 "Revoir cette partie" button (admins also keep remove and ban); it is a link to `/games/replay/<scoreId>`, a full-screen page like the game (`MinesweeperReplay.svelte`).
+
+> **SUPERSEDED 2026-12-01 for the fitting and the cell size** (`fitCellSize`, `replayGlyphSizes`, `--ms-digit` / `--ms-icon`, the stage padding and `m-auto`): the replay now draws the game's own cells in a zoomable layer, see [one tile, one viewport](#one-tile-one-viewport-and-a-lesson-that-leads-on-owner-2026-12-01). What follows in this paragraph is the history (the 13 px floor lesson included); the full-screen page, the bar and the animation setting still hold.
 
 THE SCREEN IS THE BOARD (owner, 2026-11-18: the first window was too small for the grid on a phone): the
 viewer is a full-screen PAGE (`/games/replay/[id]`, since 2026-11-25; it was a modal), with a header
@@ -833,7 +853,7 @@ applied (the replay row stored with the score), and the first viewer as a real g
 
 **Added 2026-11-18, after that reading (owner's three follow-ups):** specs for the button shown to a non-admin
 too, who may read a replay (a member: any visible player's, their own; not a banned player's; an admin: all),
-`fitCellSize`, and the cell's transition declaration. The full-screen viewer and the fitted grid were read on a
+`fitCellSize` (since deleted), and the cell's transition declaration. The full-screen viewer and the fitted grid were read on a
 phone (2026-11-22, `1.7.3-alpha.6`); the computed transition is asserted with the component's own CSS injected (below).
 
 **Pinned without a phone (2026-11-22, `1.7.3-alpha.6`).** The dig's crossfade follows the animation setting: the

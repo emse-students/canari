@@ -63,19 +63,8 @@
     HAPTIC_WIN,
     haptic,
   } from '$lib/minesweeper/haptics';
-  import {
-    DOUBLE_TAP_SCALE,
-    MAX_SCALE,
-    clampView,
-    fitView,
-    glideStep,
-    minScaleFor,
-    releaseVelocity,
-    zoomAt,
-    type Insets,
-    type Sample,
-    type View,
-  } from '$lib/minesweeper/view';
+  import type { Insets } from '$lib/minesweeper/view';
+  import { VIEW_TRANSITION_BASE_MS, MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
   import {
     ArrowLeft,
     Bomb,
@@ -117,22 +106,9 @@
     if (settings.haptics) haptic(pattern);
   }
 
-  /** Pointer movement (px) past which a pending tap/long-press is treated as a pan gesture instead. */
-  const PAN_THRESHOLD_PX = 10;
-  /** Two taps on the same cell within this window zoom instead of acting twice. */
-  const DOUBLE_TAP_MS = 280;
-  /** Base duration of the animated zoom a double-tap or a reset triggers; scaled by the animation setting. */
-  const VIEW_TRANSITION_BASE_MS = 220;
   const viewTransitionMs = $derived(animationMs(VIEW_TRANSITION_BASE_MS, settings.animations));
   /** Room kept free around the board for the floating controls (top bar, mode button). */
   const FIT_INSETS: Insets = { top: 64, right: 8, bottom: 88, left: 8 };
-  /**
-   * How far (px) a board larger than the screen may be dragged past its edge: the largest space the
-   * floating controls reserve, plus a little. It was a fixed 48, smaller than the 88 the bottom
-   * controls take, so the board could not be dragged clear of them (owner, 2026-11-14).
-   */
-  const PAN_MARGIN_PX =
-    Math.max(FIT_INSETS.top, FIT_INSETS.right, FIT_INSETS.bottom, FIT_INSETS.left) + 8;
 
   /**
    * The engine's board. The engine mutates it in place, so it is `$state.raw` (never proxied, never
@@ -288,47 +264,20 @@
   /** Server-scored duration when submit succeeds; falls back to local elapsed. */
   let winDurationMs = $state<number | null>(null);
 
-  // --- Pan / zoom state for the game viewport -----------------------------
-  let viewportEl = $state<HTMLDivElement | null>(null);
-  let layerEl = $state<HTMLDivElement | null>(null);
-  let scale = $state(1);
-  let panX = $state(0);
-  let panY = $state(0);
-  /** Scale at which the whole board fits the screen; the floor of the zoom range on a small screen. */
-  let fitScale = $state(1);
-  /** False while the view is still the automatic fit, so a resize or rotation refits it; true once the player moved it. */
-  let viewAdjusted = false;
-  /** True for the short moment an animated zoom (double-tap, reset) is playing; every gesture cancels it. */
-  let viewTransition = $state(false);
-  let viewTransitionTimer: ReturnType<typeof setTimeout> | null = null;
+  // --- Pan / zoom: the shared viewport (`viewport.svelte.ts`, also the replay's) -----------------
+  const vp = new MinesweeperViewport({
+    insets: FIT_INSETS,
+    transitionMs: () => viewTransitionMs,
+    onViewGesture: (kind) => {
+      clearLongPressTimer();
+      if (kind === 'pan') longPressed = false;
+    },
+    onRelease: () => {
+      // A finger lifted before the long press fired is a tap, not a hold.
+      if (!longPressed) clearLongPressTimer();
+    },
+  });
 
-  /** True once a drag/pinch gesture has moved the view, so the trailing click/tap is swallowed. */
-  let justPanned = false;
-
-  let isPanning = false;
-  let panPointerId: number | null = null;
-  let panOrigin = { x: 0, y: 0, panX: 0, panY: 0 };
-  /** Recent positions of the dragging pointer, for the speed a flick leaves with. */
-  let panSamples: Sample[] = [];
-  let glideFrame: number | null = null;
-
-  let isPinching = false;
-  let pinchStartDist = 0;
-  let pinchStartScale = 1;
-  let pinchStartPanX = 0;
-  let pinchStartPanY = 0;
-  let pinchStartMid = { x: 0, y: 0 };
-
-  /** Pointers currently down on the viewport, keyed by pointerId (for pinch tracking). */
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- imperative gesture state, read only in pointer handlers, never in the template
-  const activePointers = new Map<number, { x: number; y: number }>();
-
-  /** Single pointer that may turn into a pan if it moves past the threshold. */
-  let dragPointerId: number | null = null;
-  let dragOrigin = { x: 0, y: 0, panX: 0, panY: 0 };
-  let lastPointerType = '';
-  /** Cell and time of the last tap that dug, to recognise a double-tap. */
-  let lastTap: { cell: number; at: number } | null = null;
   /** Cell under the pointer that is being held for a long press. */
   let pressedCell: number | null = null;
 
@@ -362,74 +311,13 @@
         : m.minesweeper_anim_off();
   }
 
-  // --- View: fit, bounds, animation ----------------------------------------
-
-  /** Viewport and board sizes in CSS px; the board's is its natural (untransformed) size. */
-  function geometry() {
-    if (!viewportEl || !layerEl) return null;
-    return {
-      viewport: { width: viewportEl.clientWidth, height: viewportEl.clientHeight },
-      board: { width: layerEl.offsetWidth, height: layerEl.offsetHeight },
-    };
-  }
-
-  /** Puts a view on screen, kept inside the bounds so the board can never be lost off-screen. Returns what was applied. */
-  function applyView(next: View): View {
-    const g = geometry();
-    const v = g ? clampView(next, g.viewport, g.board, PAN_MARGIN_PX) : next;
-    scale = v.scale;
-    panX = v.panX;
-    panY = v.panY;
-    viewAdjusted = true;
-    return v;
-  }
-
-  /** Runs a view change as a short animation; the next gesture cancels it. */
-  function animateView(change: () => void) {
-    if (viewTransitionMs === 0) {
-      // Animations off: the view just lands.
-      cancelViewTransition();
-      change();
-      return;
-    }
-    viewTransition = true;
-    change();
-    if (viewTransitionTimer) clearTimeout(viewTransitionTimer);
-    viewTransitionTimer = setTimeout(() => {
-      viewTransition = false;
-      viewTransitionTimer = null;
-    }, viewTransitionMs + 20);
-  }
-
-  function cancelViewTransition() {
-    if (viewTransitionTimer) clearTimeout(viewTransitionTimer);
-    viewTransitionTimer = null;
-    viewTransition = false;
-  }
-
-  /**
-   * Fits the whole board to the screen, as large as it goes, clear of the floating controls, and
-   * centres it. Reads the transform layer's natural size, so it must run after the DOM has settled
-   * following a board change.
-   */
-  function centerView() {
-    const g = geometry();
-    if (!g) return;
-    const fit = fitView(g.viewport, g.board, FIT_INSETS);
-    fitScale = fit.scale;
-    scale = fit.scale;
-    panX = fit.panX;
-    panY = fit.panY;
-    viewAdjusted = false;
-  }
-
   /**
    * Resets to a fresh, blank board. Mines aren't placed and no server challenge is
    * requested yet - both happen lazily on the first dig, via `digWithSeedIfNeeded`.
    */
   function startGame() {
     stopTimer();
-    stopGlide();
+    vp.stopGlide();
     clearLongPressTimer();
     moves = [];
     submitMessage = null;
@@ -442,7 +330,7 @@
     rankedMode = false;
     firstClickBusy = false;
     pendingCell = null;
-    lastTap = null;
+    vp.resetTap();
     elapsedMs = 0;
     installBoard(createBoard(DEFAULT_CONFIG));
   }
@@ -450,7 +338,7 @@
   /** Waits for the DOM to settle after a board change, then fits/centers the viewport. */
   async function afterBoardChange() {
     await tick();
-    centerView();
+    vp.centerView();
   }
 
   function newGame() {
@@ -673,26 +561,17 @@
     return () => {
       stopSettled();
       stopTimer();
-      stopGlide();
       clearLongPressTimer();
-      cancelViewTransition();
+      vp.dispose();
     };
   });
 
   /** Keeps the fit current when the screen changes (rotation, window resize, keyboard); refits only a view the player has not moved. */
   $effect(() => {
-    if (!viewportEl || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (!viewAdjusted) {
-        centerView();
-        return;
-      }
-      const g = geometry();
-      if (!g) return;
-      fitScale = fitView(g.viewport, g.board, FIT_INSETS).scale;
-      applyView({ scale, panX, panY });
-    });
-    observer.observe(viewportEl);
+    const el = vp.viewportEl;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => vp.refit());
+    observer.observe(el);
     return () => observer.disconnect();
   });
 
@@ -787,9 +666,9 @@
   function handleGridClick(e: MouseEvent) {
     const i = cellIndexOf(e);
     if (i === null) return;
-    if (justPanned) {
+    if (vp.justPanned) {
       // The gesture that just ended panned the view; swallow the trailing click.
-      justPanned = false;
+      vp.justPanned = false;
       return;
     }
     if (longPressed) {
@@ -797,16 +676,10 @@
       longPressed = false;
       return;
     }
-    if (settings.doubleTapZoom && lastPointerType === 'touch' && !shortPressFlags(i)) {
-      const now = performance.now();
-      if (lastTap && lastTap.cell === i && now - lastTap.at < DOUBLE_TAP_MS) {
-        lastTap = null;
-        toggleZoomAt(e.clientX, e.clientY);
-        return;
-      }
-      lastTap = { cell: i, at: now };
+    if (settings.doubleTapZoom && vp.lastPointerType === 'touch' && !shortPressFlags(i)) {
+      if (vp.doubleTap(i, e.clientX, e.clientY)) return;
     } else {
-      lastTap = null;
+      vp.resetTap();
     }
     primaryAction(i % board.width, Math.floor(i / board.width));
   }
@@ -815,7 +688,7 @@
     e.preventDefault();
     // A touch long press already ran the secondary action (its flag is cleared by the next
     // pointerdown or the swallowed click), and the synthetic contextmenu it raises must not run it twice.
-    if (longPressed || lastPointerType === 'touch') return;
+    if (longPressed || vp.lastPointerType === 'touch') return;
     const i = cellIndexOf(e);
     if (i === null) return;
     clearLongPressTimer();
@@ -824,13 +697,13 @@
 
   /** Touch only: arms the long press on the cell under the finger and shows its progress ring. */
   function handleGridPointerDown(e: PointerEvent) {
-    if (e.pointerType !== 'touch' || activePointers.size > 0) return;
+    if (e.pointerType !== 'touch' || vp.pointerCount > 0) return;
     const i = cellIndexOf(e);
     if (i === null) return;
     longPressed = false;
     clearLongPressTimer();
     pressedCell = i;
-    const rect = viewportEl?.getBoundingClientRect();
+    const rect = vp.viewportEl?.getBoundingClientRect();
     if (rect) pressRing = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     longPressTimer = setTimeout(() => {
       longPressTimer = null;
@@ -842,209 +715,6 @@
       buzz(HAPTIC_LONG_PRESS);
       secondaryAction(cell % board.width, Math.floor(cell / board.width));
     }, settings.longPressMs);
-  }
-
-  // --- Viewport pan / zoom --------------------------------------------------
-
-  function stopGlide() {
-    if (glideFrame !== null) {
-      cancelAnimationFrame(glideFrame);
-      glideFrame = null;
-    }
-  }
-
-  /** Keeps the board travelling after a flick, slowing down, and stopping dead against an edge. */
-  function startGlide(vx: number, vy: number) {
-    stopGlide();
-    if (vx === 0 && vy === 0) return;
-    let last = performance.now();
-    const step = (now: number) => {
-      const dt = Math.min(now - last, 50);
-      last = now;
-      const g = glideStep(vx, vy, dt);
-      const want = { scale, panX: panX + g.dx, panY: panY + g.dy };
-      const got = applyView(want);
-      vx = got.panX !== want.panX ? 0 : g.vx;
-      vy = got.panY !== want.panY ? 0 : g.vy;
-      glideFrame = vx !== 0 || vy !== 0 ? requestAnimationFrame(step) : null;
-    };
-    glideFrame = requestAnimationFrame(step);
-  }
-
-  /** Rescales around a point (relative to the viewport's top-left) so that point stays fixed on screen. */
-  function zoomViewAt(sx: number, sy: number, newScale: number) {
-    applyView(zoomAt({ scale, panX, panY }, sx, sy, newScale, minScaleFor(fitScale)));
-  }
-
-  /** Double-tap: zoom in on the tapped point, or back out to the fit when already zoomed in. */
-  function toggleZoomAt(clientX: number, clientY: number) {
-    if (!viewportEl) return;
-    const rect = viewportEl.getBoundingClientRect();
-    stopGlide();
-    animateView(() => {
-      if (scale > fitScale * 1.3) {
-        centerView();
-      } else {
-        zoomViewAt(
-          clientX - rect.left,
-          clientY - rect.top,
-          Math.min(MAX_SCALE, fitScale * DOUBLE_TAP_SCALE)
-        );
-      }
-    });
-  }
-
-  function handleWheel(e: WheelEvent) {
-    if (!viewportEl) return;
-    e.preventDefault();
-    cancelViewTransition();
-    stopGlide();
-    const rect = viewportEl.getBoundingClientRect();
-    // Proportional to the delta, so a trackpad pinch (ctrl+wheel, small deltas) is as smooth as a mouse notch.
-    const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
-    zoomViewAt(e.clientX - rect.left, e.clientY - rect.top, scale * factor);
-  }
-
-  function beginPan(e: PointerEvent) {
-    isPanning = true;
-    isPinching = false;
-    panPointerId = e.pointerId;
-    panOrigin = { x: e.clientX, y: e.clientY, panX, panY };
-    panSamples = [{ t: performance.now(), x: e.clientX, y: e.clientY }];
-    justPanned = true;
-    viewportEl?.setPointerCapture(e.pointerId);
-  }
-
-  function beginPinch() {
-    if (!viewportEl) return;
-    const pts = [...activePointers.values()].slice(0, 2);
-    if (pts.length < 2) return;
-    isPanning = false;
-    panPointerId = null;
-    isPinching = true;
-    justPanned = true;
-    pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-    pinchStartScale = scale;
-    pinchStartPanX = panX;
-    pinchStartPanY = panY;
-    const rect = viewportEl.getBoundingClientRect();
-    pinchStartMid = {
-      x: (pts[0].x + pts[1].x) / 2 - rect.left,
-      y: (pts[0].y + pts[1].y) / 2 - rect.top,
-    };
-  }
-
-  function handleViewportPointerDown(e: PointerEvent) {
-    cancelViewTransition();
-    stopGlide();
-    lastPointerType = e.pointerType;
-    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (activePointers.size >= 2) {
-      clearLongPressTimer();
-      dragPointerId = null;
-      beginPinch();
-      return;
-    }
-
-    const isMiddleButton = e.button === 1;
-    const isAltDrag = e.button === 0 && e.altKey;
-    if (isMiddleButton || isAltDrag) {
-      e.preventDefault();
-      beginPan(e);
-      return;
-    }
-
-    // Any primary pointer may become a pan once it moves past the threshold - mouse included,
-    // so a board can be dragged with a plain click-and-drag, not only with alt or the middle button.
-    if (e.button === 0) {
-      dragPointerId = e.pointerId;
-      dragOrigin = { x: e.clientX, y: e.clientY, panX, panY };
-    }
-  }
-
-  function handleViewportPointerMove(e: PointerEvent) {
-    if (activePointers.has(e.pointerId)) {
-      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    }
-
-    if (isPinching && activePointers.size >= 2 && viewportEl) {
-      const pts = [...activePointers.values()].slice(0, 2);
-      if (pinchStartDist === 0) return;
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const rect = viewportEl.getBoundingClientRect();
-      const mid = {
-        x: (pts[0].x + pts[1].x) / 2 - rect.left,
-        y: (pts[0].y + pts[1].y) / 2 - rect.top,
-      };
-      const newScale = Math.min(
-        MAX_SCALE,
-        Math.max(minScaleFor(fitScale), (pinchStartScale * dist) / pinchStartDist)
-      );
-      const contentX = (pinchStartMid.x - pinchStartPanX) / pinchStartScale;
-      const contentY = (pinchStartMid.y - pinchStartPanY) / pinchStartScale;
-      applyView({
-        scale: newScale,
-        panX: mid.x - contentX * newScale,
-        panY: mid.y - contentY * newScale,
-      });
-      return;
-    }
-
-    if (isPanning && e.pointerId === panPointerId) {
-      panSamples.push({ t: performance.now(), x: e.clientX, y: e.clientY });
-      if (panSamples.length > 8) panSamples.shift();
-      applyView({
-        scale,
-        panX: panOrigin.panX + (e.clientX - panOrigin.x),
-        panY: panOrigin.panY + (e.clientY - panOrigin.y),
-      });
-      return;
-    }
-
-    if (dragPointerId === e.pointerId) {
-      const dx = e.clientX - dragOrigin.x;
-      const dy = e.clientY - dragOrigin.y;
-      if (Math.hypot(dx, dy) > PAN_THRESHOLD_PX) {
-        clearLongPressTimer();
-        longPressed = false;
-        dragPointerId = null;
-        lastTap = null;
-        isPanning = true;
-        isPinching = false;
-        justPanned = true;
-        panPointerId = e.pointerId;
-        panOrigin = { ...dragOrigin };
-        panSamples = [{ t: performance.now(), x: e.clientX, y: e.clientY }];
-        viewportEl?.setPointerCapture(e.pointerId);
-        applyView({ scale, panX: panOrigin.panX + dx, panY: panOrigin.panY + dy });
-      }
-    }
-  }
-
-  function handleViewportPointerUp(e: PointerEvent) {
-    activePointers.delete(e.pointerId);
-    if (e.pointerId === dragPointerId) dragPointerId = null;
-    // A finger lifted before the long press fired is a tap, not a hold.
-    if (!longPressed) clearLongPressTimer();
-    if (e.pointerId === panPointerId) {
-      isPanning = false;
-      panPointerId = null;
-      // Inertia is a touch affordance: a mouse drag stops where the cursor does.
-      if (e.type === 'pointerup' && e.pointerType === 'touch') {
-        const { vx, vy } = releaseVelocity(panSamples, performance.now());
-        startGlide(vx, vy);
-      }
-      panSamples = [];
-    }
-    if (isPinching && activePointers.size < 2) isPinching = false;
-    if (activePointers.size === 0) {
-      // Deferred so a trailing click on the same tick is still swallowed; clearing it here (and not
-      // only when a single-finger pan ends) is what stops a pinch leaving the NEXT tap swallowed.
-      setTimeout(() => {
-        justPanned = false;
-      }, 0);
-    }
   }
 </script>
 
@@ -1086,22 +756,20 @@
   >
     <!-- The board takes the whole screen; every control floats over it. -->
     <div
-      bind:this={viewportEl}
+      bind:this={vp.viewportEl}
       role="presentation"
       class="bg-cn-bg absolute inset-0 overflow-hidden"
       style="touch-action: none;"
-      onwheel={handleWheel}
-      onpointerdown={handleViewportPointerDown}
-      onpointermove={handleViewportPointerMove}
-      onpointerup={handleViewportPointerUp}
-      onpointercancel={handleViewportPointerUp}
+      onwheel={vp.handleWheel}
+      onpointerdown={vp.handlePointerDown}
+      onpointermove={vp.handlePointerMove}
+      onpointerup={vp.handlePointerUp}
+      onpointercancel={vp.handlePointerUp}
     >
       <div
-        bind:this={layerEl}
+        bind:this={vp.layerEl}
         class="absolute top-0 left-0 w-fit will-change-transform"
-        style="transform: translate3d({panX}px, {panY}px, 0) scale({scale}); transform-origin: 0 0; transition: {viewTransition
-          ? `transform ${viewTransitionMs}ms ease-out`
-          : 'none'};"
+        style={vp.layerStyle}
       >
         <!-- One set of handlers for all cells (delegated), instead of five per cell. -->
         <div

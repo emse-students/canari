@@ -48,7 +48,7 @@ Le champ texte a cote sert a changer le libelle du role ("Tresoriere"). Il ne ch
 Trois garde-fous :
 
 - Vous ne pouvez **accorder ni retirer** que les droits que vous possedez vous-meme : une case que
-  vous n'avez pas est grisee. Pour la meme raison, vous ne pouvez pas retirer de l'association un
+  vous n'avez pas n'est pas affichee (elle est masquee, pas grisee). Pour la meme raison, vous ne pouvez pas retirer de l'association un
   membre qui a un droit que vous n'avez pas. Seuls l'administrateur de la plateforme et le BDE
   (section 3) echappent a cette limite.
 - **Tout membre peut quitter l'association lui-meme**, sans rien demander a personne : bouton
