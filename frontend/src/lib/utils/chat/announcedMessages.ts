@@ -16,7 +16,17 @@ import { isIosTauriRuntime } from '$lib/utils/appVersion';
  * the server's `createdAt` for a salon, the instant the push carries too. With the conversation they
  * are its key in the ledger, so two members writing in the same millisecond are two messages.
  */
-export type AnnouncedMessage = { senderId: string; at: number };
+export type AnnouncedMessage = {
+  senderId: string;
+  at: number;
+  /**
+   * The SERVER's acceptance of the message in ms (the queued row's `createdAt`), absent or 0 when
+   * the frame carried none. Not part of the iOS key; the Android builder needs it to recognise a
+   * message whose push it could not read - that line is recorded by this instant alone (review of
+   * #4340, 2026-12-01).
+   */
+  serverAt?: number;
+};
 
 /** What the ledger answered for one banner (`claim_message_announcement`). */
 export type AnnouncementClaim = {
