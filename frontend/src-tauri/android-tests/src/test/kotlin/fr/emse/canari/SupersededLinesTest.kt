@@ -1,7 +1,9 @@
 package fr.emse.canari
 
+import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.SupersededLines
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -87,5 +89,41 @@ class SupersededLinesTest {
             100L to 150L,
             SupersededLines.actionInstants(posted = 100L to 150L, newest = null, insertedInPlace = true),
         )
+    }
+
+    // THE STAND-IN THE MORNING POST REPLACES (2026-12-01): the evening's generic line of the same message.
+
+    private fun line(at: Long, sender: String, sentAt: Long, serverAt: Long, placeholder: Boolean) =
+        SupersededLines.ShadeLine(at, AlertedMessage.Identity(sender, sentAt, serverAt), placeholder)
+
+    private val evening = listOf(
+        line(1_000L, "alice", 0L, 900L, placeholder = true),
+        line(2_000L, "alice", 1_950L, 1_960L, placeholder = false),
+    )
+
+    @Test
+    fun `the drained message replaces its own generic line, found by the server instant`() {
+        assertEquals(1_000L, SupersededLines.standInFor(evening, AlertedMessage.Identity("alice", 850L, 900L), showsMessage = true))
+    }
+
+    @Test
+    fun `a real line is never a stand-in, and another message replaces nothing`() {
+        assertNull(SupersededLines.standInFor(evening, AlertedMessage.Identity("alice", 1_950L, 1_960L), showsMessage = true))
+        assertNull(SupersededLines.standInFor(evening, AlertedMessage.Identity("alice", 3_000L, 3_010L), showsMessage = true))
+        assertNull(SupersededLines.standInFor(evening, AlertedMessage.Identity("bob", 850L, 900L), showsMessage = true))
+    }
+
+    @Test
+    fun `a second generic line replaces nothing with nothing`() {
+        assertNull(SupersededLines.standInFor(evening, AlertedMessage.Identity("alice", 0L, 900L), showsMessage = false))
+    }
+
+    // A SALON'S BLIND LINE ("Quelqu'un", no sender) is upgraded in place by the frame that names the
+    // speaker: both carry the row's `createdAt`, and an unknown sender matches any (review of #4340).
+    @Test
+    fun `a salon's blind line is replaced by the named line of the same message`() {
+        val salon = listOf(line(5_000L, "", 5_000L, 5_000L, placeholder = true))
+        assertEquals(5_000L, SupersededLines.standInFor(salon, AlertedMessage.Identity("carol", 5_000L, 0L), showsMessage = true))
+        assertNull(SupersededLines.standInFor(salon, AlertedMessage.Identity("carol", 5_001L, 0L), showsMessage = true))
     }
 }
