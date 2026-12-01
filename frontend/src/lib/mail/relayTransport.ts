@@ -23,15 +23,33 @@ export const RELAY_CLOSE = {
 } as const;
 
 /**
+ * What a relay connection is FOR (`RelayPurpose` in apps/chat-gateway/src/mail_relay.rs). The relay
+ * keeps places for screens that new-mail watchers cannot take, and it is blind, so a watcher's
+ * connection says so on its upgrade (`?use=watch`); a screen says nothing, as every client did
+ * before the tag.
+ */
+export type RelayPurpose = 'screen' | 'watch';
+
+/**
  * The relay's URL for an API base (`https://host` -> `wss://host/api/mail/relay`). `token` rides in
  * the query for a client whose socket cannot carry the `canari_ws_token` cookie, as on `/api/ws`;
- * `redacted` is the only form a log line may hold.
+ * `purpose` adds `use=watch` for the new-mail watcher; `redacted` is the only form a log line may
+ * hold.
  */
-export function mailRelayUrl(apiBase: string, token?: string): { url: string; redacted: string } {
+export function mailRelayUrl(
+  apiBase: string,
+  token?: string,
+  purpose: RelayPurpose = 'screen'
+): { url: string; redacted: string } {
   const base = `${apiBase.replace(/\/+$/, '').replace(/^http/, 'ws')}/api/mail/relay`;
+  const use = purpose === 'watch' ? ['use=watch'] : [];
+  const query = (tokenPart: string[]) => {
+    const parts = [...tokenPart, ...use];
+    return parts.length > 0 ? `${base}?${parts.join('&')}` : base;
+  };
   return {
-    url: token ? `${base}?token=${encodeURIComponent(token)}` : base,
-    redacted: token ? `${base}?token=***` : base,
+    url: query(token ? [`token=${encodeURIComponent(token)}`] : []),
+    redacted: query(token ? ['token=***'] : []),
   };
 }
 

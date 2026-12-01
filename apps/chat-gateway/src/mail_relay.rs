@@ -13,7 +13,8 @@
 // The ACCOUNT is refused AFTER the upgrade, with a close code (`close_code`), because a browser
 // cannot read the status of a refused upgrade - every refusal would reach the page as one 1006:
 //   - a place under the caps below (connections held, new connections per minute, bytes over the
-//     rolling window - per account - and connections in all), or 4006;
+//     rolling window - per account - connections in all, and the new-mail watchers' share of
+//     them, which keeps places for the screens), or 4006;
 //   - an ELIGIBLE account: its stored mail class is one of `MAIL_CLASSES` (D1), asked of
 //     core-service, or 4005 - and 4007 when core-service could not say.
 // Then the upstream must answer the TCP connect within its deadline, or 502 before the upgrade.
@@ -36,7 +37,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::handlers::{SocketEnd, admit_origin, classify_socket_error, socket_token};
-use crate::models::{AuthParams, TokenRejection, decode_access_claims};
+use crate::models::{TokenRejection, decode_access_claims};
 use crate::state::AppState;
 
 // ── The caps, in one place ───────────────────────────────────────────────────────────────────────
@@ -49,15 +50,24 @@ use crate::state::AppState;
 /// bounds what one account can cost the relay; it is not a rate limit.
 pub const MAX_MAIL_CONNECTIONS_PER_ACCOUNT: usize = 8;
 /// Concurrent relay connections on this process, all accounts together. Since lot 4 a web client
-/// with new-mail notices on holds two (its screens' and its watcher's), and the relay cannot tell
-/// them apart: 400 is about 200 such clients at once, and past it an opening screen is refused like
-/// a watcher (no place is reserved for interactive use). Reaching it is said once per episode
-/// ([`PROCESS_FULL`]), so the day it matters is a log line, not a guess
-/// (docs/wiki/mail-client-transport.md#the-relay).
+/// with new-mail notices on holds two (its screens' and its watcher's): 400 is about 200 such
+/// clients at once. Reaching it is said once per episode ([`PROCESS_FULL`]), so the day it matters
+/// is a log line, not a guess (docs/wiki/mail-client-transport.md#the-relay).
 pub const MAX_MAIL_CONNECTIONS: usize = 400;
+/// How many of [`MAX_MAIL_CONNECTIONS`] new-mail WATCHERS may hold together, so that the rest -
+/// 100 places - can only ever be taken by a SCREEN. A watcher is patient (it waits for mail and
+/// opens again later), a screen is a person waiting: a full relay must refuse the watcher first. A
+/// connection declares itself a watcher on its upgrade ([`RelayPurpose`]); a client that lies
+/// only moves its own watcher into the screens' share, where its account's cap still holds it.
+pub const MAX_MAIL_WATCHERS: usize = 300;
+// A share, never the whole: the screens' reserve is what is left, and it is not empty.
+const _: () = assert!(MAX_MAIL_WATCHERS < MAX_MAIL_CONNECTIONS);
 /// The [`crate::log_repeat::RepeatCounter`] subject of the process-wide cap: one line per episode,
 /// ended by a place admitted with room to spare.
 const PROCESS_FULL: &str = "process-full";
+/// The subject of the watchers' share ([`MAX_MAIL_WATCHERS`]): one line per episode, ended by a
+/// watcher admitted with room to spare in the share.
+const WATCH_SHARE_FULL: &str = "watch-share-full";
 /// Bytes one connection may carry, both directions together. Past it the relay ends the
 /// connection ([`RelayEnd::ByteCap`]) and the client opens a new one: the cap bounds what one
 /// socket can cost, not what an account can read. Partage refuses a message above 30 MB, so a
@@ -361,6 +371,40 @@ fn urlencode_segment(s: &str) -> String {
 
 // ── Places, rates and budgets ────────────────────────────────────────────────────────────────────
 
+/// What a connection is FOR, as the client declares it on the upgrade (`?use=watch`). The relay is
+/// blind - a wait for new mail and a screen's read are the same ciphertext - so the declaration is
+/// the only signal there is, and the reserve is built on it ([`MAX_MAIL_WATCHERS`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayPurpose {
+    /// A person's screen (the Mail tab, a sign-in): the default, so a client that declares nothing
+    /// - every client before the tag - is served as one.
+    Screen,
+    /// The new-mail watcher (`mailWatcher.ts`): its blocking wait, its delta reads and the release
+    /// of its wait set.
+    Watch,
+}
+
+impl RelayPurpose {
+    /// Reads the `use` query value: absent is [`RelayPurpose::Screen`], `watch` is
+    /// [`RelayPurpose::Watch`]. Anything else is refused, never guessed: a value no client of this
+    /// repository sends is a client to fix. The error carries the value, cut to 32 characters.
+    pub fn parse(raw: Option<&str>) -> Result<RelayPurpose, String> {
+        match raw {
+            None => Ok(RelayPurpose::Screen),
+            Some("watch") => Ok(RelayPurpose::Watch),
+            Some(other) => Err(other.chars().take(32).collect()),
+        }
+    }
+}
+
+/// The query of `GET /api/mail/relay`: the access token (as on `/api/ws`) and the purpose.
+#[derive(Debug, serde::Deserialize)]
+pub struct RelayParams {
+    pub token: Option<String>,
+    #[serde(rename = "use")]
+    pub purpose: Option<String>,
+}
+
 /// Why a place was refused - every one closes with [`close_code::CAP`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceRefusal {
@@ -368,17 +412,22 @@ pub enum PlaceRefusal {
     Account,
     /// The process holds its [`MAX_MAIL_CONNECTIONS`].
     Process,
+    /// A watcher, and the watchers hold their share ([`MAX_MAIL_WATCHERS`]): the places left are
+    /// the screens'.
+    WatchShare,
     /// The account opened [`MAX_NEW_CONNECTIONS_PER_WINDOW`] in the last [`NEW_CONNECTION_WINDOW`].
     Rate,
     /// The account moved its [`ACCOUNT_BYTE_BUDGET`] in the last [`BYTE_BUDGET_WINDOW`].
     Budget,
 }
 
-/// What one account is using: its connections held, when it opened its recent ones, and what it
-/// moved in the byte window (one entry per [`BYTE_SLOT`]).
+/// What one account is using: its connections held (and how many of them are watchers), when it
+/// opened its recent ones, and what it moved in the byte window (one entry per [`BYTE_SLOT`]).
 #[derive(Debug, Default)]
 struct AccountUse {
     held: usize,
+    /// How many of `held` are [`RelayPurpose::Watch`]; never more than `held`.
+    watching: usize,
     opens: VecDeque<Instant>,
     bytes: VecDeque<(Instant, u64)>,
     bytes_total: u64,
@@ -416,6 +465,7 @@ pub struct MailRelay {
     /// The caps, from the constants above; a field so a test can lower one.
     pub max_per_account: usize,
     pub max_total: usize,
+    pub max_watchers: usize,
     pub max_bytes: u64,
     pub idle: Duration,
     pub max_new_per_window: usize,
@@ -434,6 +484,7 @@ pub struct MailRelay {
 pub struct Place {
     relay: Arc<MailRelay>,
     account: String,
+    purpose: RelayPurpose,
 }
 
 impl Drop for Place {
@@ -445,6 +496,9 @@ impl Drop for Place {
             .unwrap_or_else(|p| p.into_inner());
         if let Some(usage) = accounts.get_mut(&self.account) {
             usage.held = usage.held.saturating_sub(1);
+            if self.purpose == RelayPurpose::Watch {
+                usage.watching = usage.watching.saturating_sub(1);
+            }
         }
         drop(accounts);
         self.relay.freed.notify_one();
@@ -459,6 +513,7 @@ impl MailRelay {
             eligibility: Eligibility::new(config.core_url, config.internal_secret),
             max_per_account: MAX_MAIL_CONNECTIONS_PER_ACCOUNT,
             max_total: MAX_MAIL_CONNECTIONS,
+            max_watchers: MAX_MAIL_WATCHERS,
             max_bytes: MAX_BYTES_PER_CONNECTION,
             idle: IDLE_DEADLINE,
             max_new_per_window: MAX_NEW_CONNECTIONS_PER_WINDOW,
@@ -471,11 +526,18 @@ impl MailRelay {
         }
     }
 
-    /// Takes a place for `account` at `now`, counted and registered in one step under the lock.
-    /// The account's own caps come before the process's (the narrower reason is named): the
-    /// connections it holds, then the process's, then its new connections in the window, then its
-    /// bytes in the window. An admitted open counts towards the rate; a refused one does not.
-    pub fn admit(self: &Arc<Self>, account: &str, now: Instant) -> Result<Place, PlaceRefusal> {
+    /// Takes a place for `account` at `now`, for `purpose`, counted and registered in one step
+    /// under the lock - the reserve is the ledger's own counts, never a clock. The account's own
+    /// caps come before the process's (the narrower reason is named): the connections it holds,
+    /// then the process's, then - for a watcher - the watchers' share, then its new connections in
+    /// the window, then its bytes in the window. An admitted open counts towards the rate; a
+    /// refused one does not.
+    pub fn admit(
+        self: &Arc<Self>,
+        account: &str,
+        purpose: RelayPurpose,
+        now: Instant,
+    ) -> Result<Place, PlaceRefusal> {
         let mut accounts = self.accounts.lock().unwrap_or_else(|p| p.into_inner());
         if accounts.len() > LEDGER_SWEEP_ABOVE {
             for usage in accounts.values_mut() {
@@ -484,6 +546,7 @@ impl MailRelay {
             accounts.retain(|_, usage| !usage.is_idle());
         }
         let total: usize = accounts.values().map(|u| u.held).sum();
+        let watching: usize = accounts.values().map(|u| u.watching).sum();
         let usage = accounts.entry(account.to_string()).or_default();
         usage.prune(now, self.new_connection_window, self.byte_budget_window);
         if usage.held >= self.max_per_account {
@@ -492,11 +555,22 @@ impl MailRelay {
         if total >= self.max_total {
             if let Some(n) = self.refusals.hit(PROCESS_FULL) {
                 tracing::warn!(
-                    "[mail-relay] the relay holds its {} connections in all - screens and new-mail watchers are refused alike, refusal #{n} of this episode",
-                    self.max_total
+                    "[mail-relay] the relay holds its {} connections in all ({watching} of them watchers, share {}) - the screens' reserve is spent too, refusal #{n} of this episode",
+                    self.max_total,
+                    self.max_watchers
                 );
             }
             return Err(PlaceRefusal::Process);
+        }
+        if purpose == RelayPurpose::Watch && watching >= self.max_watchers {
+            if let Some(n) = self.refusals.hit(WATCH_SHARE_FULL) {
+                tracing::warn!(
+                    "[mail-relay] the new-mail watchers hold their {} places of {} - a further watcher is refused, the rest is kept for screens, refusal #{n} of this episode",
+                    self.max_watchers,
+                    self.max_total
+                );
+            }
+            return Err(PlaceRefusal::WatchShare);
         }
         if usage.opens.len() >= self.max_new_per_window {
             return Err(PlaceRefusal::Rate);
@@ -505,6 +579,9 @@ impl MailRelay {
             return Err(PlaceRefusal::Budget);
         }
         usage.held += 1;
+        if purpose == RelayPurpose::Watch {
+            usage.watching += 1;
+        }
         usage.opens.push_back(now);
         // Admitted with room to spare ends the episode of refusals (crate::log_repeat).
         if usage.held < self.max_per_account {
@@ -513,9 +590,13 @@ impl MailRelay {
         if total + 1 < self.max_total {
             self.refusals.forget(PROCESS_FULL);
         }
+        if purpose == RelayPurpose::Watch && watching + 1 < self.max_watchers {
+            self.refusals.forget(WATCH_SHARE_FULL);
+        }
         Ok(Place {
             relay: self.clone(),
             account: account.to_string(),
+            purpose,
         })
     }
 
@@ -595,7 +676,7 @@ impl std::fmt::Display for RecordCounter {
 /// Axum handler for `GET /api/mail/relay` (see the head of this file for what it admits).
 pub async fn mail_relay_handler(
     ws: WebSocketUpgrade,
-    Query(params): Query<AuthParams>,
+    Query(params): Query<RelayParams>,
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
 ) -> Response {
@@ -606,6 +687,13 @@ pub async fn mail_relay_handler(
     if let Err(refusal) = admit_origin(&state, &headers) {
         return *refusal;
     }
+    let purpose = match RelayPurpose::parse(params.purpose.as_deref()) {
+        Ok(purpose) => purpose,
+        Err(value) => {
+            tracing::warn!("[mail-relay] refused: use={value:?} names no purpose - 400");
+            return (StatusCode::BAD_REQUEST, "Unknown use").into_response();
+        }
+    };
     let Some(token) = socket_token(&headers, params.token.as_deref()) else {
         return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
     };
@@ -626,14 +714,15 @@ pub async fn mail_relay_handler(
     // without a question to core-service or a connect to the upstream. Every line about an account
     // names it by `short` (the first 8 characters of its Canari id), so an abuse window seen from
     // the egress address can be put on the account that made it.
-    let place = match relay.admit(&account, Instant::now()) {
+    let place = match relay.admit(&account, purpose, Instant::now()) {
         Ok(place) => place,
         Err(refusal) => {
             if let Some(n) = relay.refusals.hit(&account) {
                 tracing::warn!(
-                    "[mail-relay] REFUSED for {short} ({refusal:?}; limits {} held per account, {} in all, {} new per {} s, {} bytes per {} s) - closed {}, refusal #{n} of this episode",
+                    "[mail-relay] REFUSED for {short}'s {purpose:?} ({refusal:?}; limits {} held per account, {} in all, {} of them watchers, {} new per {} s, {} bytes per {} s) - closed {}, refusal #{n} of this episode",
                     relay.max_per_account,
                     relay.max_total,
+                    relay.max_watchers,
                     relay.max_new_per_window,
                     relay.new_connection_window.as_secs(),
                     relay.byte_budget,
@@ -694,11 +783,11 @@ pub async fn mail_relay_handler(
         }
     };
     let _ = stream.set_nodelay(true);
-    tracing::debug!("[mail-relay] {short}: connected to {upstream}, upgrading");
+    tracing::debug!("[mail-relay] {short}: connected to {upstream} for its {purpose:?}, upgrading");
     ws.max_frame_size(MAX_CLIENT_MESSAGE_BYTES)
         .max_message_size(MAX_CLIENT_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
-            pipe(socket, stream, &relay, &account, short).await;
+            pipe(socket, stream, &relay, &account, purpose, short).await;
             drop(place);
         })
 }
@@ -761,6 +850,7 @@ async fn pipe(
     stream: TcpStream,
     relay: &MailRelay,
     account: &str,
+    purpose: RelayPurpose,
     short: String,
 ) {
     let max_bytes = relay.max_bytes;
@@ -858,7 +948,7 @@ async fn pipe(
     let _ = tcp_tx.shutdown().await;
 
     let line = format!(
-        "[mail-relay] {short} ended: {end:?} after {} ms - up {} bytes ({}), down {} bytes ({}); the account's window holds {} of {} bytes per {} s",
+        "[mail-relay] {short}'s {purpose:?} ended: {end:?} after {} ms - up {} bytes ({}), down {} bytes ({}); the account's window holds {} of {} bytes per {} s",
         started.elapsed().as_millis(),
         tally.up_bytes,
         tally.up_records,

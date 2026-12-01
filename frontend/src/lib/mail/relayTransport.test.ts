@@ -57,6 +57,18 @@ describe('mailRelayUrl', () => {
     expect(withToken.url).toBe('ws://localhost:3000/api/mail/relay?token=a%20b');
     expect(withToken.redacted).toBe('ws://localhost:3000/api/mail/relay?token=***');
   });
+
+  it("declares a watcher's connection on the upgrade, and a screen's not at all", () => {
+    expect(mailRelayUrl('https://dev.example.test', undefined, 'watch').url).toBe(
+      'wss://dev.example.test/api/mail/relay?use=watch'
+    );
+    const watch = mailRelayUrl('https://dev.example.test', 't', 'watch');
+    expect(watch.url).toBe('wss://dev.example.test/api/mail/relay?token=t&use=watch');
+    expect(watch.redacted).toBe('wss://dev.example.test/api/mail/relay?token=***&use=watch');
+    expect(mailRelayUrl('https://dev.example.test', 't', 'screen').url).toBe(
+      'wss://dev.example.test/api/mail/relay?token=t'
+    );
+  });
 });
 
 describe('relayEnd', () => {
