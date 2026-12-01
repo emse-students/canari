@@ -1,6 +1,6 @@
 ## P2 - GDPR compliance: the open items of the register (2026-10-16)
 
-target: 1.8.5
+target: 1.8.6
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
