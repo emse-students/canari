@@ -42,3 +42,5 @@ surviving process is what keeps the banner records (and so the tap case) alive:
 7. Whenever a catch-up banner shows up in the log during these steps, its line `the banner stands
    for N message(s), K earlier one(s) not announced yet` must match what alerted: an alert when K is
    above 0, none otherwise. The decision itself is the JVM suite's (`AlertedMessageTest`).
+
+**2026-12-01, `1.8.5-alpha.1`: NOT TAKEN.** Play did not offer the update to the Mi 9T, so no step ran ([sitting](../device-verification.md)).
