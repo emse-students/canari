@@ -260,7 +260,7 @@
 
   <!-- What the three outlines mean: the colour is the whole message, so it is said once, under the grid. -->
   <ul
-    class="text-text-muted flex shrink-0 items-center justify-center gap-x-3 overflow-hidden text-xs font-bold whitespace-nowrap"
+    class="text-text-muted flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-xs font-bold"
     data-testid="tutorial-legend"
   >
     <li class="flex items-center gap-1.5">
@@ -351,13 +351,13 @@
     </div>
   {:else}
     <div
-      class="z-10 -mx-4 flex h-20 shrink-0 items-center justify-around gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 md:-mx-8"
+      class="z-10 -mx-4 grid min-h-20 shrink-0 grid-cols-[minmax(min-content,1fr)_auto_minmax(min-content,1fr)] items-center gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 md:-mx-8"
       data-testid="tutorial-bottom-bar"
     >
       <Button
         variant="bare"
         onclick={restart}
-        class="text-text-muted flex w-16 flex-col items-center gap-1 text-xs font-bold"
+        class="text-text-muted flex flex-col items-center gap-1 py-1 text-center text-xs leading-tight font-bold"
       >
         <RotateCcw size={22} strokeWidth={2.4} />
         {m.minesweeper_tutorial_restart()}
@@ -394,7 +394,7 @@
       <Button
         href={skipHref}
         variant="bare"
-        class="text-text-muted flex w-16 flex-col items-center gap-1 text-xs font-bold"
+        class="text-text-muted flex flex-col items-center gap-1 py-1 text-center text-xs leading-tight font-bold"
         data-testid="tutorial-skip"
       >
         <ChevronRight size={22} strokeWidth={2.4} />

@@ -133,8 +133,8 @@ describe('a lesson screen', () => {
     expect(testId('tutorial-legend')?.textContent).toContain('Mine sûre');
     expect(testId('tutorial-legend')?.textContent).toContain('Groupe de cases');
     expect(testId('tutorial-legend')?.textContent).toContain('Case sûre');
-    // One row: it never wraps (short labels, no `flex-wrap`).
-    expect(testId('tutorial-legend')!.className).not.toContain('flex-wrap');
+    // One row while it fits, and it wraps rather than clip when a larger text size outgrows the width.
+    expect(testId('tutorial-legend')!.className).toContain('flex-wrap');
   });
 
   it('has the lesson header: a back arrow, the family over the lesson title, the position, one segment per lesson', () => {
@@ -265,8 +265,9 @@ describe('the lesson fits the screen (owner, 2026-12-01: every lesson scrolled o
     expect(section.className).toContain('flex-col');
     expect(section.querySelector('header')!.className).toContain('shrink-0');
     expect(testId('tutorial-legend')!.className).toContain('shrink-0');
-    expect(testId('tutorial-legend')!.className).toContain('whitespace-nowrap');
-    expect(testId('tutorial-legend')!.className).not.toContain('flex-wrap');
+    // THE LEGEND WRAPS, never clips (a label cut to "Case sure" at text 130% on 360 px).
+    expect(testId('tutorial-legend')!.className).toContain('flex-wrap');
+    expect(testId('tutorial-legend')!.className).not.toMatch(/whitespace-nowrap|overflow-hidden/);
     const region = testId('tutorial-board-region')!;
     expect(region.className).toContain('flex-1');
     expect(region.className).toContain('min-h-0');
@@ -290,7 +291,12 @@ describe('the lesson fits the screen (owner, 2026-12-01: every lesson scrolled o
     const cls = bar.className;
     // The column ends at the scroller's content box (which the shell pads by the tab bar), so the bar rests on it.
     expect(cls).toContain('shrink-0');
-    expect(cls).toContain('h-20');
+    // A MINIMUM height, never a fixed one: a label that wraps at a larger text size grows the bar. Three columns, the
+    // outer two sized on their longest word (`minmax(min-content, 1fr)`: equal while they fit, never narrower than their longest word), so "Recommencer" is never cut by a fixed 4rem cell.
+    expect(cls).toContain('min-h-20');
+    expect(cls).not.toMatch(/(^|\s)h-20(\s|$)/);
+    expect(cls).toContain('grid-cols-[minmax(min-content,1fr)_auto_minmax(min-content,1fr)]');
+    expect(testId('tutorial-skip')!.className).not.toMatch(/(^|\s)w-16(\s|$)/);
     expect(cls).not.toMatch(/(^|\s)(fixed|sticky)(\s|$)/);
     expect(cls).not.toContain('bottom-[');
     expect(cls).not.toContain('min-h-36');
@@ -304,10 +310,17 @@ describe('the lesson fits the screen (owner, 2026-12-01: every lesson scrolled o
     expect(testId('tutorial-lamp')!.className).toContain('items-center');
   });
 
-  it('sizes the board cells from the region height too, with a floor', () => {
+  it('sizes the board cells from the board slot, which is what the counter and the gestures leave', () => {
     const grid = miniGridSource;
     expect(grid).toContain('100cqh');
     expect(grid).toContain('--ms-rows');
-    expect(grid).toMatch(/\[--ms-cell:max\(1\.5rem,/);
+    expect(grid).toMatch(/\[--ms-cell:max\(1rem,/);
+    // No guessed allowance for the counter and the gestures: it was outgrown by a larger text size.
+    expect(grid).not.toContain('--ms-chrome');
+    expect(grid).toMatch(/data-testid="tutorial-board-slot"/);
+    // Size containment is asserted on the slot's own element, not anywhere in the source.
+    expect(grid).toMatch(
+      /<div\s+class="[^"]*items-center-safe[^"]*overflow-auto[^"]*"\s+style="container-type: size;"\s+data-testid="tutorial-board-slot"/
+    );
   });
 });
