@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
-import { PostNotificationsService, SYSTEM_ACTOR_NAME } from '../posts/post-notifications.service';
+import { PostNotificationsService } from '../posts/post-notifications.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import { PushService } from '../push/push.service';
 import {
   formPaidOverCapacityContent,
@@ -32,9 +33,6 @@ export const FORM_ORGANISER_ALERT_ENABLED = true;
 
 /** The bell row's type; the push's `contentKey` is `form_paid_over_capacity` too. */
 export const FORM_PAID_OVER_CAPACITY_TYPE = 'form_paid_over_capacity';
-
-/** Who the row names as its actor: nobody acted on the organiser, a payment provider answered. */
-const SYSTEM_ACTOR_ID = 'system';
 
 /**
  * TELLS A FORM'S MANAGERS THAT A PAYMENT LANDED ON IT WHILE IT WAS FULL - a refund they owe.
