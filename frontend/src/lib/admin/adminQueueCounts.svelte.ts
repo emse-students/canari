@@ -21,6 +21,17 @@ type AdminQueueKey = 'agenda' | 'moderation' | 'profile-corrections' | 'alumni-d
  */
 export type AdminQueueCounts = Partial<Record<AdminQueueKey, number>>;
 
+/**
+ * The queues whose items the reader READS on a page, so the navigation bar's dot can mean "new"
+ * rather than "pending" (owner, 2026-12-01): the agenda to validate and the reported posts.
+ */
+export type SeenQueueKey = 'agenda' | 'moderation';
+
+/** The pending items of each seen queue the reader has never had listed, as the server answers. */
+export type AdminQueueUnseen = Partial<Record<SeenQueueKey, number>>;
+
+const SEEN_KEYS: readonly SeenQueueKey[] = ['agenda', 'moderation'];
+
 const KEYS: readonly AdminQueueKey[] = [
   'agenda',
   'moderation',
@@ -35,6 +46,7 @@ const KEYS: readonly AdminQueueKey[] = [
 export const ADMIN_QUEUES_CHANGED_FRAME = 'admin.queues.changed';
 
 let counts = $state<AdminQueueCounts>({});
+let unseen = $state<AdminQueueUnseen>({});
 /** The request on the wire, and the account it was sent for. */
 let inFlight: { owner: string | null; sentIn: number; done: Promise<void> } | null = null;
 /** A load was asked while one was on the wire: one more is sent when it lands (trailing). */
@@ -49,6 +61,7 @@ let epoch = 0;
 onPeerNamesEnded(() => {
   epoch++;
   counts = {};
+  unseen = {};
 });
 
 /**
@@ -59,6 +72,21 @@ export function readAdminQueueCounts(body: unknown): AdminQueueCounts {
   const raw = (body as { counts?: Record<string, unknown> } | null)?.counts ?? {};
   const out: AdminQueueCounts = {};
   for (const key of KEYS) {
+    const value = raw[key];
+    if (typeof value === 'number' && Number.isInteger(value) && value >= 0) out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Keeps the seen queues' unseen counts that are whole non-negative numbers. An answer without any
+ * (an older server) yields none, and {@link adminQueueCounts.news} then falls back to the whole
+ * queue, which is the behaviour before the markers existed.
+ */
+export function readAdminQueueUnseen(body: unknown): AdminQueueUnseen {
+  const raw = (body as { unseen?: Record<string, unknown> } | null)?.unseen ?? {};
+  const out: AdminQueueUnseen = {};
+  for (const key of SEEN_KEYS) {
     const value = raw[key];
     if (typeof value === 'number' && Number.isInteger(value) && value >= 0) out[key] = value;
   }
@@ -81,7 +109,70 @@ export const adminQueueCounts = {
   get total(): number {
     return KEYS.reduce((sum, key) => sum + (counts[key] ?? 0), 0);
   },
+  /** The seen queues' items this reader has never had listed (absent: the server sent none). */
+  get unseen(): AdminQueueUnseen {
+    return unseen;
+  },
+  /**
+   * WHAT THE NAVIGATION BAR'S DOT CARRIES (owner, 2026-12-01: "pas besoin de laisser le petit rond
+   * rouge ... une fois que c'est vu, rien n'est neuf"): the dot means NEW, not pending. The agenda
+   * and the reported posts count only the items never listed to this reader (`unseen`, kept on the
+   * server per account, so every device agrees); the other queues - corrections, Alumni duplicates -
+   * keep counting everything that waits. A queue the server sent no `unseen` for counts whole.
+   */
+  get news(): number {
+    return KEYS.reduce(
+      (sum, key) =>
+        sum +
+        ((SEEN_KEYS as readonly string[]).includes(key)
+          ? (unseen[key as SeenQueueKey] ?? counts[key] ?? 0)
+          : (counts[key] ?? 0)),
+      0
+    );
+  },
 };
+
+/**
+ * THE PAGE OF A QUEUE DREW THESE ITEMS: they are no longer news for this reader (the dot goes out
+ * once the server has them as seen, on every device). Called by the agenda page and the reported
+ * posts page with the ids they LISTED - never "everything pending", so an item that arrived after
+ * the page's read stays news. Nothing is sent when the server already counts none unseen in that
+ * queue, so a page reloading after each action asks nothing; an item that waits again is unseen
+ * again on the server and the next listing sends it. A failure keeps the dot lit (a wrong "seen"
+ * would hide news) and is said; the next listing tries again.
+ */
+export async function markQueueSeen(queue: SeenQueueKey, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0 || unseen[queue] === 0) return;
+  const owner = currentUserId();
+  const sentIn = epoch;
+  try {
+    const res = await apiFetch(`${socialUrl()}/api/moderation/admin-queues/${queue}/seen`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) {
+      Log.w('adminQueueCounts', `${queue} not marked seen: HTTP ${res.status}, the dot stays lit`);
+      return;
+    }
+    if (sentIn !== epoch || currentUserId() !== owner) {
+      Log.d('adminQueueCounts', `${queue} seen for an account that has ended: not recounted`);
+      return;
+    }
+    Log.d('adminQueueCounts', `${queue} marked seen (${ids.length} listed)`);
+    await loadAdminQueueCounts();
+  } catch (err) {
+    if (isTransportFailure(err)) {
+      Log.d('adminQueueCounts', `${queue} not marked seen, no answer: the next listing retries`);
+      return;
+    }
+    if (err instanceof SessionExpiredError || err instanceof IdentitySplitError) {
+      Log.d('adminQueueCounts', `the session ended, ${queue} not marked seen`);
+      return;
+    }
+    console.error(`[adminQueueCounts] ${queue} not marked seen, the dot stays lit`, err);
+  }
+}
 
 /**
  * Asks the server for the counts. A call made while one is on the wire for the SAME account is not
@@ -111,7 +202,8 @@ export function loadAdminQueueCounts(): Promise<void> {
         return;
       }
       counts = readAdminQueueCounts(body);
-      Log.d('adminQueueCounts', 'loaded', counts);
+      unseen = readAdminQueueUnseen(body);
+      Log.d('adminQueueCounts', 'loaded', { counts, unseen });
     } catch (err) {
       if (isTransportFailure(err)) {
         Log.d('adminQueueCounts', 'no answer, the badges keep their last counts');

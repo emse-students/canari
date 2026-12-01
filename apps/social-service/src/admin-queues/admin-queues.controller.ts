@@ -1,16 +1,36 @@
-import { Controller, Get, Headers, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
-import { AdminQueuesService, type AdminQueueCounts } from './admin-queues.service';
+import {
+  AdminQueuesService,
+  MAX_SEEN_IDS,
+  SEEN_QUEUE_KEYS,
+  type AdminQueueCounts,
+  type AdminQueueUnseen,
+  type SeenQueueKey,
+} from './admin-queues.service';
 
 /**
  * `GET /api/moderation/admin-queues`: the pending counts behind every admin badge (owner,
  * 2026-11-18). Under `/api/moderation` because that prefix already reaches this service.
  *
  * Open to every signed-in caller and answering only what the caller may act on
- * (`AdminQueuesService.pendingCounts`): a member with no tier gets `{ counts: {} }` rather than a
+ * (`AdminQueuesService.queueStatus`): a member with no tier gets `{ counts: {} }` rather than a
  * 403, so the client asks one question whatever the reader holds and never learns the size of a
  * queue it cannot open. `X-Global-Admin` is the header nginx sets from the token, as on every admin
  * route of this service.
+ *
+ * `unseen` (owner, 2026-12-01) is the part of the agenda's and the reports' counts the caller has
+ * never had listed: what the navigation bar's dot draws, while `counts` stays the whole queue.
  */
 @Controller('moderation/admin-queues')
 export class AdminQueuesController {
@@ -21,7 +41,37 @@ export class AdminQueuesController {
   async counts(
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
-  ): Promise<{ counts: AdminQueueCounts }> {
-    return { counts: await this.queues.pendingCounts(userId, ga === 'true') };
+  ): Promise<{ counts: AdminQueueCounts; unseen: AdminQueueUnseen }> {
+    return this.queues.queueStatus(userId, ga === 'true');
+  }
+
+  /**
+   * `POST /api/moderation/admin-queues/:queue/seen` `{ ids }`: the page of the agenda or of the
+   * reports drew these items, so they are no longer news for the caller. 403 for a queue the caller
+   * cannot act on, 400 for any other queue name or a body without an id list.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Post(':queue/seen')
+  @HttpCode(200)
+  async seen(
+    @Param('queue') queue: string,
+    @Body() body: { ids?: unknown },
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga?: string
+  ): Promise<{ marked: number }> {
+    if (!(SEEN_QUEUE_KEYS as readonly string[]).includes(queue)) {
+      throw new BadRequestException(`No seen marker for the queue "${queue}"`);
+    }
+    const ids = body?.ids;
+    if (
+      !Array.isArray(ids) ||
+      ids.length > MAX_SEEN_IDS ||
+      ids.some((i) => typeof i !== 'string')
+    ) {
+      throw new BadRequestException(`"ids" must be a list of at most ${MAX_SEEN_IDS} ids`);
+    }
+    return {
+      marked: await this.queues.markSeen(userId, ga === 'true', queue as SeenQueueKey, ids),
+    };
   }
 }

@@ -276,9 +276,9 @@ silences them (category `null`, never counted by the daily cap). Floor `1.7.1`
 
 **The badges** (`frontend/src/lib/admin/adminQueueCounts.svelte.ts`, ONE store): the server's counts,
 never a count the client makes. Each queue's row on the hub carries its own count (`adminHubGroups`'s
-`pending`); the dashboard's Administration row (`DashboardFacts.adminPending`) and the dashboard
-place of the bottom bar, the iOS tab bar and the sidebar (`placeBadge`) carry the SUM of the queues
-the reader can act on. The hub's old agenda count is gone: it counted every pending event of the
+`pending`); the dashboard's Administration row (`DashboardFacts.adminPending`) carries the SUM of
+the queues the reader can act on, and the dashboard place of the bottom bar, the iOS tab bar and the
+sidebar (`placeBadge`) carries only what is NEW in it (`adminQueueCounts.news`, [below](#a-seen-item-the-dot-means-new-not-pending-owner-2026-12-01)). The hub's old agenda count is gone: it counted every pending event of the
 reader's associations, including those they cannot validate. Asked:
 
 - **on the server's word, never on a timer** (lead, 2026-11-18): for the session's account, from the
@@ -308,6 +308,44 @@ waiting items); a sign-out empties them. The bottom bar's dot is spoken per plac
 "N en attente"). Pinned by `adminQueueCounts.svelte.test.ts`, `adminSections.test.ts`,
 `dashboardSections.test.ts`, `placeBadge.svelte.test.ts`, `channelEventTypes.test.ts` and
 `channelEventHandler.adminQueues.test.ts`.
+
+### A seen item: the dot means NEW, not pending (owner, 2026-12-01)
+
+The owner, on the agenda queue and the reported posts: *"pas besoin de laisser le petit rond rouge
+dans la barre du tableau de bord une fois que c'est vu, rien n'est neuf"*. The dot of the dashboard
+place (`placeBadge`, the sidebar) therefore carries `adminQueueCounts.news`, not `total`: for the
+agenda and the reports, only the pending items the reader has **never had listed**; the corrections
+and the Alumni duplicates still count everything that waits (nothing there is read as a list of items
+one can "see" and leave waiting, and the owner named only these two). The queue itself is untouched:
+the count on each row of the hub and the dashboard's Administration row stay the whole queue.
+
+- **Seen = the page that lists the items was opened** (`/admin/agenda`, the reports tab of
+  `/admin/moderation`), not the hub. The hub row shows a number, never the items, so showing it
+  proves nothing was looked at; the page draws each pending item, which is what "vu" means. The
+  pages call `markQueueSeen(queue, ids)` with the ids they DREW - never "everything pending now", so
+  an item filed between the page's read and the call stays new.
+- **Durable, per account, on the server** (migration `192_admin_queue_seen.sql`, table
+  `admin_queue_seen(userId, queue, itemId)`): no clock, and the same answer after a reload and on
+  every device of the account. `GET /api/moderation/admin-queues` answers `unseen` next to `counts`
+  from the SAME statement and the same predicates (`AdminQueuesService.queueStatus`);
+  `POST /api/moderation/admin-queues/:queue/seen` `{ ids }` records the ids that are pending AND in
+  the caller's scope (a forged id records nothing; 403 for a queue the caller cannot act on), prunes
+  the caller's rows whose item left the queue, and sends the caller's own sessions the
+  `admin.queues.changed` frame (`AdminQueueSignal.changedFor`: nobody else is told), so a second
+  phone drops its dot without being opened.
+- **New again**: a NEW item has no row, so it lights the dot (the frame sent when it is filed already
+  makes every handler recount). An event that waits AGAIN - a validated one reopened by a date move or
+  a co-organiser (`announceEventReopened`) - loses every account's marker for it, so it is news again.
+  A report only ever enters the queue once.
+- **A wrong "seen" would hide news, so every failure keeps the dot lit**: a refusal, a lost answer or
+  an ended session sends nothing more and the next listing tries again. The store sends nothing when
+  the server already counts none unseen in that queue, so a page reloading after each action asks
+  nothing. An answer without `unseen` (an older server) counts the whole queue, as before.
+- Pinned by `adminQueueCounts.svelte.test.ts`, `placeBadge.svelte.test.ts`,
+  `page.muteGating.svelte.test.ts` (the pending reports drawn are marked), `admin-queues.service.spec.ts`
+  and, against PostgreSQL, `bde-moderation.integration.spec.ts` (new, seen, pruned, per account, out
+  of scope, reopened). Erased with the account (`account-erasure.ts`); register
+  [C36](../../compliance/register-of-processing.md).
 
 ## Read access (`/admin/read-access`)
 

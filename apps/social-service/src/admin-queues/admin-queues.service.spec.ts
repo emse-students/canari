@@ -85,7 +85,10 @@ describe('AdminQueuesService', () => {
       ),
       pushNotice: jest.fn(async () => 1),
     };
-    const signal = { changed: jest.fn(async () => undefined) };
+    const signal = {
+      changed: jest.fn(async () => undefined),
+      changedFor: jest.fn(async () => undefined),
+    };
     const service = new AdminQueuesService(
       {
         manager: {
@@ -152,12 +155,80 @@ describe('AdminQueuesService', () => {
 
     it('the route reads the global-admin header nginx sets, and nothing else', async () => {
       const { service } = make({ row: { moderation: 0 } });
-      const spy = jest.spyOn(service, 'pendingCounts');
+      const spy = jest.spyOn(service, 'queueStatus');
       const route = new AdminQueuesController(service);
       await route.counts('u', 'true');
       await route.counts('u', 'TRUE');
       await route.counts('u', undefined);
       expect(spy.mock.calls.map((c) => c[1])).toEqual([true, false, false]);
+    });
+  });
+
+  describe('what the navigation bar counts as new (owner, 2026-12-01)', () => {
+    it('answers the unseen part of the agenda and of the reports next to the whole queue', async () => {
+      const { service, query } = make({
+        moderates: true,
+        validates: true,
+        row: { moderation: 3, moderation_unseen: 1, agenda: 2, agenda_unseen: 0 },
+      });
+      expect(await service.queueStatus('mod', false)).toEqual({
+        counts: { moderation: 3, agenda: 2 },
+        unseen: { moderation: 1, agenda: 0 },
+      });
+      const sql = query.mock.calls[0][0] as string;
+      // The unseen count reads the durable marker of THE CALLER, never a clock.
+      expect(sql).toContain('admin_queue_seen');
+      expect(sql).toContain('"moderation_unseen"');
+      expect(sql).toContain('"agenda_unseen"');
+    });
+
+    it('has no unseen for the queues that are not read on a page, and none for a member', async () => {
+      const { service } = make({ row: { 'profile-corrections': 2, 'alumni-duplicates': 1 } });
+      const admin = await service.queueStatus('adm', true);
+      expect(admin.unseen).toEqual({});
+      expect(admin.counts['profile-corrections']).toBe(2);
+      const none = make({});
+      expect(await none.service.queueStatus('member', false)).toEqual({ counts: {}, unseen: {} });
+    });
+
+    it('marks only the ids the page drew, pending and in scope, then prunes and tells the account', async () => {
+      const { service, query, signal } = make({ moderates: true });
+      const id = '11111111-1111-4111-8111-111111111111';
+      query.mockResolvedValueOnce([{ itemId: id }] as never).mockResolvedValueOnce([] as never);
+      expect(await service.markSeen('mod', false, 'moderation', [id, 'not-a-uuid', id])).toBe(1);
+      const [insert, params] = query.mock.calls[0];
+      expect(insert).toContain('INSERT INTO admin_queue_seen');
+      expect(insert).toContain('ON CONFLICT DO NOTHING');
+      expect(insert).toContain("status = 'pending'");
+      expect(params).toEqual(['mod', false, [id]]);
+      expect(query.mock.calls[1][0]).toContain('DELETE FROM admin_queue_seen');
+      expect(signal.changedFor).toHaveBeenCalledWith('mod');
+    });
+
+    it('writes no marker for an empty page but still prunes', async () => {
+      const { service, query } = make({ validates: true });
+      query.mockResolvedValue([] as never);
+      expect(await service.markSeen('val', false, 'agenda', [])).toBe(0);
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(query.mock.calls[0][0]).toContain('DELETE FROM admin_queue_seen');
+    });
+
+    it('refuses a queue the caller cannot act on', async () => {
+      const { service, query } = make({ validates: true });
+      await expect(service.markSeen('val', false, 'moderation', [])).rejects.toThrow(
+        'not open to this account'
+      );
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it('the route refuses a queue with no marker and a malformed list', async () => {
+      const { service } = make({ moderates: true });
+      const route = new AdminQueuesController(service);
+      await expect(route.seen('profile-corrections', { ids: [] }, 'u')).rejects.toThrow(
+        'No seen marker'
+      );
+      await expect(route.seen('moderation', { ids: 'x' }, 'u')).rejects.toThrow('"ids"');
+      await expect(route.seen('moderation', { ids: [1] }, 'u')).rejects.toThrow('"ids"');
     });
   });
 

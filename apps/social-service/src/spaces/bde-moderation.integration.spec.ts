@@ -228,7 +228,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         "parentAssociationId" uuid);
       CREATE TABLE association_members (id serial PRIMARY KEY, "associationId" uuid NOT NULL,
         "userId" varchar(255) NOT NULL, permissions integer NOT NULL DEFAULT 0);
-      CREATE TABLE association_calendar_events (id serial PRIMARY KEY, "associationId" uuid NOT NULL);
+      CREATE TABLE association_calendar_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "associationId" uuid NOT NULL);
       CREATE TABLE users (id varchar(255) PRIMARY KEY, campus varchar, cursus jsonb, posts text[] NOT NULL DEFAULT '{}');
       CREATE TABLE posts (id uuid PRIMARY KEY, "authorId" varchar(255), "associationId" uuid, "studentsOnly" boolean NOT NULL DEFAULT false, "reachPublic" varchar(16), "reachSpaces" jsonb,
         comments jsonb, "scheduledAt" timestamptz);
@@ -620,6 +620,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       `INSERT INTO alumni_merges ("duplicateUuid", "markedAt", "cancelledAt") VALUES
          ('00000000-0000-4000-8000-000000000a02', now(), NULL), ('00000000-0000-4000-8000-000000000a03', now(), now())`
     );
+    // Migration 192: which items each staff member has already seen (the navigation bar's dot).
+    await client.query(migration('192_admin_queue_seen.sql'));
     const ds = new DataSource({
       type: 'postgres',
       url: URL,
@@ -643,7 +645,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
           isUserBdeAdmin: async (u: string) => tiers[u]?.validates ?? false,
         } as never,
         {} as never,
-        {} as never
+        { changedFor: async () => undefined } as never
       );
       // seMod's reach is 1, 4, 5, 7 (above); 4 was dismissed. No agenda, no corrections: not its queues.
       expect(await queues.pendingCounts('seMod', false)).toEqual({ moderation: 3 });
@@ -660,6 +662,69 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         agenda: 3,
         'alumni-duplicates': 2,
       });
+
+      // WHAT THE NAVIGATION BAR'S DOT COUNTS (owner, 2026-12-01, migration 192): the pending items the
+      // caller never had listed. Nothing is seen at first, so the dot counts the whole queue.
+      expect((await queues.queueStatus('seMod', false)).unseen).toEqual({ moderation: 3 });
+      expect((await queues.queueStatus('seVal', false)).unseen).toEqual({ agenda: 1 });
+      const mine = (
+        await client.query(
+          `SELECT r.id FROM content_reports r WHERE r.status = 'pending' AND ${reportInBdeScopeSql('r', '$1')} ORDER BY r.id`,
+          ['seMod']
+        )
+      ).rows.map((r: { id: string }) => r.id);
+      expect(mine).toHaveLength(3);
+      // A page that drew two of the three: those two stop counting, the third stays news. An id
+      // outside the caller's reach (gaMod's, never listed to seMod) records nothing.
+      const foreign = '30000000-0000-4000-8000-000000000099';
+      expect(await queues.markSeen('seMod', false, 'moderation', [mine[0], mine[1], foreign])).toBe(
+        2
+      );
+      expect(await queues.markSeen('seMod', false, 'moderation', [mine[0]])).toBe(0);
+      const after = await queues.queueStatus('seMod', false);
+      expect(after.unseen).toEqual({ moderation: 1 });
+      // The queue itself is untouched: the row on the dashboard still counts all of it.
+      expect(after.counts).toEqual({ moderation: 3 });
+      // Another account's markers are its own: gaMod has seen nothing.
+      expect((await queues.queueStatus('gaMod', false)).unseen).toEqual({ moderation: 3 });
+      // A NEW report after the last viewing lights the dot again.
+      await client.query(
+        `INSERT INTO content_reports (id, "contentType", "contentId") VALUES ($1, 'post', $2)`,
+        ['30000000-0000-4000-8000-0000000000aa', P.clubSePost]
+      );
+      expect((await queues.queueStatus('seMod', false)).unseen).toEqual({ moderation: 2 });
+      // An item that left the queue is pruned at the next marking, so the table never outgrows it.
+      await client.query(`UPDATE content_reports SET status = 'dismissed' WHERE id = $1`, [
+        mine[0],
+      ]);
+      await queues.markSeen('seMod', false, 'moderation', []);
+      const left = await client.query(
+        `SELECT "itemId" FROM admin_queue_seen WHERE "userId" = 'seMod' AND queue = 'moderation'`
+      );
+      expect(left.rows.map((r: { itemId: string }) => r.itemId)).toEqual([mine[1]]);
+      await client.query(`DELETE FROM content_reports WHERE id = $1`, [
+        '30000000-0000-4000-8000-0000000000aa',
+      ]);
+
+      // The agenda: the same marker, per event; a validator never sees a queue it cannot act on.
+      const ev = (
+        await client.query(
+          `SELECT e.id FROM association_calendar_events e WHERE e.status = 'pending' AND e."associationId" = $1`,
+          [A.clubSe]
+        )
+      ).rows[0].id as string;
+      expect(await queues.markSeen('seVal', false, 'agenda', [ev])).toBe(1);
+      expect((await queues.queueStatus('seVal', false)).unseen).toEqual({ agenda: 0 });
+      expect((await queues.queueStatus('seVal', false)).counts).toEqual({ agenda: 1 });
+      await expect(queues.markSeen('seVal', false, 'moderation', [ev])).rejects.toBeInstanceOf(
+        ForbiddenException
+      );
+      // An event that waits AGAIN is news again: the reopening deletes its markers.
+      await client.query(
+        `DELETE FROM admin_queue_seen WHERE queue = 'agenda' AND "itemId" = $1::text`,
+        [ev]
+      );
+      expect((await queues.queueStatus('seVal', false)).unseen).toEqual({ agenda: 1 });
     } finally {
       await ds.destroy();
       await client.query(`UPDATE content_reports SET status = 'pending'`);

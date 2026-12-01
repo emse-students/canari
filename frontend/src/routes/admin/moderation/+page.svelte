@@ -4,6 +4,7 @@
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
+  import { markQueueSeen } from '$lib/admin/adminQueueCounts.svelte';
   import { onMount } from 'svelte';
   import {
     Flag,
@@ -556,6 +557,18 @@
   }
 
   const pendingReports = $derived(reports.filter((r) => r.status === 'pending'));
+
+  // THE REPORTS THE PAGE DRAWS ARE NO LONGER NEWS (owner, 2026-12-01): once the pending ones are on
+  // screen - the reports tab, loaded - the navigation bar's dot goes out for them, on every device.
+  // The ids are the ones drawn, so a report filed after this read stays new. Idempotent: the store
+  // sends nothing while the server counts none unseen.
+  $effect(() => {
+    if (tab !== 'reports' || loadingReports) return;
+    void markQueueSeen(
+      'moderation',
+      pendingReports.map((r) => r.id)
+    );
+  });
   const resolvedReports = $derived(reports.filter((r) => r.status !== 'pending'));
 </script>
 

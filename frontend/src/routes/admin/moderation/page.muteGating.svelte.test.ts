@@ -42,6 +42,13 @@ vi.mock('$lib/moderation/api', async (orig) => ({
   ...moderationApi,
 }));
 
+// The reports the page draws are marked seen (the navigation bar's dot, owner 2026-12-01).
+const seen = vi.hoisted(() => ({ markQueueSeen: vi.fn(async () => {}) }));
+vi.mock('$lib/admin/adminQueueCounts.svelte', async (orig) => ({
+  ...(await orig<typeof import('$lib/admin/adminQueueCounts.svelte')>()),
+  ...seen,
+}));
+
 // The page reads the withdrawn list at mount (the tab's badge); nothing here is about it.
 vi.mock('$lib/live/api', async (orig) => ({
   ...(await orig<typeof import('$lib/live/api')>()),
@@ -97,6 +104,19 @@ async function openWith(r: ContentReport) {
 
 const buttonLabelled = (label: string) =>
   [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
+
+describe('the reports the page draws are no longer news (owner, 2026-12-01)', () => {
+  it('marks the PENDING reports it drew as seen, by id, and nothing it did not draw', async () => {
+    seen.markQueueSeen.mockClear();
+    moderationApi.listReports.mockResolvedValueOnce([
+      report(true, true),
+      { ...report(true, true), id: 'r2', status: 'reviewed' },
+    ]);
+    const app = mount(Page, { target: document.body });
+    mounted.push(() => unmount(app));
+    await vi.waitFor(() => expect(seen.markQueueSeen).toHaveBeenCalledWith('moderation', ['r1']));
+  });
+});
 
 describe('the moderation queue mute buttons', () => {
   it('draws both when the server allows both', async () => {

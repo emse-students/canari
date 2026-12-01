@@ -4449,6 +4449,19 @@ ${rejectionReason}`
   ): Promise<void> {
     // NEVER REJECTS: every caller is fire-and-forget or runs after a commit that must stay a success
     // (a rejection would turn a committed acceptance into a 500, or be an unhandled rejection).
+    // AN EVENT THAT WAITS AGAIN IS NEWS AGAIN (owner, 2026-12-01): the validators who had seen it
+    // before it was decided lose that marker, so the navigation bar's dot lights for the reopening.
+    try {
+      await this.calendarRepo.manager.query(
+        `DELETE FROM admin_queue_seen WHERE queue = 'agenda' AND "itemId" = $1::text`,
+        [ev.id]
+      );
+    } catch (err) {
+      this.logger.warn(
+        `[EVENT_REOPENED] ${sanitizeLog(ev.id.slice(0, 8))}: the seen markers could not be cleared, the dot may stay off for it`,
+        err instanceof Error ? err.stack : String(err)
+      );
+    }
     let current: { status: AssociationCalendarEventStatus } | null;
     try {
       // RE-READ, never trusted from the write: between the commit and this notice a validator may

@@ -38,7 +38,9 @@ import {
   adminQueuesChanged,
   followAdminQueueCounts,
   loadAdminQueueCounts,
+  markQueueSeen,
   readAdminQueueCounts,
+  readAdminQueueUnseen,
 } from './adminQueueCounts.svelte';
 
 const answer = (status: number, body: unknown = {}) =>
@@ -240,5 +242,84 @@ describe('adminQueueCounts', () => {
       visibility.mockRestore();
       stop();
     }
+  });
+  describe('what the navigation bar counts as new (owner, 2026-12-01)', () => {
+    it('keeps only whole unseen counts of the two seen queues', () => {
+      expect(
+        readAdminQueueUnseen({ unseen: { agenda: 1, moderation: -1, 'profile-corrections': 4 } })
+      ).toEqual({ agenda: 1 });
+      expect(readAdminQueueUnseen({})).toEqual({});
+      expect(readAdminQueueUnseen(null)).toEqual({});
+    });
+
+    it('the dot counts the unseen agenda and reports, and every other queue whole', async () => {
+      apiFetch.mockResolvedValueOnce(
+        answer(200, {
+          counts: { agenda: 2, moderation: 3, 'profile-corrections': 1, 'alumni-duplicates': 2 },
+          unseen: { agenda: 0, moderation: 1 },
+        })
+      );
+      await loadAdminQueueCounts();
+      // The queue (the dashboard's rows) is untouched; only the dot's number changes.
+      expect(adminQueueCounts.total).toBe(8);
+      expect(adminQueueCounts.news).toBe(0 + 1 + 1 + 2);
+    });
+
+    it('everything seen lights nothing for a moderator, a new item lights it again', async () => {
+      apiFetch.mockResolvedValueOnce(
+        answer(200, { counts: { agenda: 1, moderation: 1 }, unseen: { agenda: 0, moderation: 0 } })
+      );
+      await loadAdminQueueCounts();
+      expect(adminQueueCounts.news).toBe(0);
+      apiFetch.mockResolvedValueOnce(
+        answer(200, { counts: { agenda: 2, moderation: 1 }, unseen: { agenda: 1, moderation: 0 } })
+      );
+      await loadAdminQueueCounts();
+      expect(adminQueueCounts.news).toBe(1);
+    });
+
+    it('an answer with no unseen (an older server) counts the whole queue, as before', async () => {
+      apiFetch.mockResolvedValueOnce(answer(200, { counts: { agenda: 2, moderation: 3 } }));
+      await loadAdminQueueCounts();
+      expect(adminQueueCounts.news).toBe(5);
+    });
+
+    it('marks the listed ids seen, then recounts', async () => {
+      apiFetch.mockResolvedValueOnce(
+        answer(200, { counts: { moderation: 2 }, unseen: { moderation: 2 } })
+      );
+      await loadAdminQueueCounts();
+      apiFetch
+        .mockResolvedValueOnce(answer(200, { marked: 2 }))
+        .mockResolvedValueOnce(
+          answer(200, { counts: { moderation: 2 }, unseen: { moderation: 0 } })
+        );
+      await markQueueSeen('moderation', ['r1', 'r2']);
+      expect(apiFetch).toHaveBeenNthCalledWith(
+        2,
+        'https://social.test/api/moderation/admin-queues/moderation/seen',
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ ids: ['r1', 'r2'] }) })
+      );
+      expect(adminQueueCounts.news).toBe(0);
+    });
+
+    it('sends nothing for an empty page, nor when the server already counts none unseen', async () => {
+      apiFetch.mockResolvedValueOnce(answer(200, { counts: { agenda: 1 }, unseen: { agenda: 0 } }));
+      await loadAdminQueueCounts();
+      apiFetch.mockClear();
+      await markQueueSeen('agenda', ['e1']);
+      await markQueueSeen('moderation', []);
+      expect(apiFetch).not.toHaveBeenCalled();
+    });
+
+    it('a refusal or a lost answer keeps the dot lit', async () => {
+      apiFetch.mockResolvedValueOnce(answer(200, { counts: { agenda: 1 }, unseen: { agenda: 1 } }));
+      await loadAdminQueueCounts();
+      apiFetch.mockResolvedValueOnce(answer(500));
+      await markQueueSeen('agenda', ['e1']);
+      apiFetch.mockRejectedValueOnce(new TransportFailureError('offline'));
+      await markQueueSeen('agenda', ['e1']);
+      expect(adminQueueCounts.news).toBe(1);
+    });
   });
 });

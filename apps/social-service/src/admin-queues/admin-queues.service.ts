@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager, Repository } from 'typeorm';
 import { ContentReport } from '../moderation/entities/content-report.entity';
@@ -53,6 +53,53 @@ export type AdminQueueKey = (typeof ADMIN_QUEUE_KEYS)[number];
  * a queue the caller has no right to know the size of.
  */
 export type AdminQueueCounts = Partial<Record<AdminQueueKey, number>>;
+
+/**
+ * The queues whose items a person READS on a page, so that "seen" means something for them: the
+ * agenda to validate and the reported posts. The navigation bar's dot counts only what was never
+ * seen in these two (owner, 2026-12-01); the other queues keep the dot on while anything waits.
+ */
+export const SEEN_QUEUE_KEYS = ['agenda', 'moderation'] as const;
+
+/** One of {@link SEEN_QUEUE_KEYS}. */
+export type SeenQueueKey = (typeof SEEN_QUEUE_KEYS)[number];
+
+/** The pending items of each seen queue that the caller has NOT seen; absent as the counts are. */
+export type AdminQueueUnseen = Partial<Record<SeenQueueKey, number>>;
+
+/** The most item ids one marking takes: the queue pages list far fewer. */
+export const MAX_SEEN_IDS = 500;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Per seen queue: the item table and alias, the item's pending predicate and the caller's scope over
+ * it (`$1` the caller, `$2` whether a global admin). The SAME fragments feed the counts, the unseen
+ * counts and the marking, so a seen item is exactly an item the caller could have been shown.
+ */
+const SEEN_QUEUES: Record<
+  SeenQueueKey,
+  { from: string; alias: string; pending: string; scope: string }
+> = {
+  moderation: {
+    from: 'content_reports',
+    alias: 'r',
+    pending: reportPendingSql('r'),
+    scope: `($2::boolean OR ${reportInBdeScopeSql('r', '$1::varchar')})`,
+  },
+  agenda: {
+    from: 'association_calendar_events',
+    alias: 'e',
+    pending: calendarEventPendingSql('e'),
+    scope: `($2::boolean OR ${holdsBdeAgendaRightOverSql('$1::varchar', 'e."associationId"')})`,
+  },
+};
+
+/** The caller `$1` has a seen row for item `item` (an SQL expression) of `queue`. */
+function seenRowSql(queue: SeenQueueKey, item: string): string {
+  return `EXISTS (SELECT 1 FROM admin_queue_seen aqs
+      WHERE aqs."userId" = $1::varchar AND aqs.queue = '${queue}' AND aqs."itemId" = ${item}::text)`;
+}
 
 /**
  * The notices of a new item in an admin queue (owner, 2026-11-18; 2026-11-26), and where each one's
@@ -111,15 +158,37 @@ export class AdminQueuesService {
    * The caller's pending counts, ONE statement over the queues their tiers open: a global admin all
    * four; otherwise the reports if they moderate somewhere (`isContentModerator`, the queue's own
    * door) and the agenda if they validate events somewhere (`isUserBdeAdmin`, the agenda queue's
-   * door) - each counted within the reach their page applies.
+   * door) - each counted within the reach their page applies. See {@link queueStatus} for the unseen.
    */
   async pendingCounts(userId: string, isGlobalAdmin: boolean): Promise<AdminQueueCounts> {
-    const [moderates, validates] = isGlobalAdmin
+    return (await this.queueStatus(userId, isGlobalAdmin)).counts;
+  }
+
+  /** Which of the two seen queues the caller may act on. */
+  private async seenQueueDoors(
+    userId: string,
+    isGlobalAdmin: boolean
+  ): Promise<Record<SeenQueueKey, boolean>> {
+    const [moderation, agenda] = isGlobalAdmin
       ? [true, true]
       : await Promise.all([
           this.associations.isContentModerator(userId, { isGlobalAdmin: false }),
           this.associations.isUserBdeAdmin(userId),
         ]);
+    return { moderation, agenda };
+  }
+
+  /**
+   * THE COUNTS AND THE NEWS (owner, 2026-12-01): `counts` is the queue - every pending item, what
+   * the row on the dashboard draws - and `unseen`, for the agenda and the reports only, is the part
+   * of it the caller has never had listed (`admin_queue_seen`, written by {@link markSeen}), what
+   * the navigation bar's dot draws. Both from the same statement, so they cannot disagree.
+   */
+  async queueStatus(
+    userId: string,
+    isGlobalAdmin: boolean
+  ): Promise<{ counts: AdminQueueCounts; unseen: AdminQueueUnseen }> {
+    const doors = await this.seenQueueDoors(userId, isGlobalAdmin);
     const columns: string[] = [];
     if (isGlobalAdmin) {
       columns.push(`(SELECT count(*)::int FROM profile_correction_requests pcr
@@ -127,18 +196,17 @@ export class AdminQueuesService {
       columns.push(`(SELECT count(*)::int FROM alumni_duplicate_flags adf
           WHERE ${alumniDuplicatePendingSql('adf')}) AS "alumni-duplicates"`);
     }
-    if (moderates) {
-      columns.push(`(SELECT count(*)::int FROM content_reports r WHERE ${reportPendingSql('r')}
-          AND ($2::boolean OR ${reportInBdeScopeSql('r', '$1::varchar')})) AS moderation`);
-    }
-    if (validates) {
-      columns.push(`(SELECT count(*)::int FROM association_calendar_events e
-          WHERE ${calendarEventPendingSql('e')}
-          AND ($2::boolean OR ${holdsBdeAgendaRightOverSql('$1::varchar', 'e."associationId"')})) AS agenda`);
+    for (const queue of SEEN_QUEUE_KEYS) {
+      if (!doors[queue]) continue;
+      const q = SEEN_QUEUES[queue];
+      const where = `${q.pending} AND ${q.scope}`;
+      columns.push(`(SELECT count(*)::int FROM ${q.from} ${q.alias} WHERE ${where}) AS "${queue}"`);
+      columns.push(`(SELECT count(*)::int FROM ${q.from} ${q.alias} WHERE ${where}
+          AND NOT ${seenRowSql(queue, `${q.alias}.id`)}) AS "${queue}_unseen"`);
     }
     if (columns.length === 0) {
       this.logger.debug(`[ADMIN_QUEUES] ${userId.slice(0, 8)} opens no admin queue: no counts`);
-      return {};
+      return { counts: {}, unseen: {} };
     }
     const rows: Record<string, unknown>[] = await this.reports.manager.query(
       `SELECT ${columns.join(',\n  ')}`,
@@ -149,10 +217,60 @@ export class AdminQueuesService {
       const value = rows[0]?.[key];
       if (typeof value === 'number') counts[key] = value;
     }
+    const unseen: AdminQueueUnseen = {};
+    for (const key of SEEN_QUEUE_KEYS) {
+      const value = rows[0]?.[`${key}_unseen`];
+      if (typeof value === 'number') unseen[key] = value;
+    }
     this.logger.debug(
-      `[ADMIN_QUEUES] counts for ${userId.slice(0, 8)} admin=${isGlobalAdmin}: ${JSON.stringify(counts)}`
+      `[ADMIN_QUEUES] counts for ${userId.slice(0, 8)} admin=${isGlobalAdmin}: ${JSON.stringify(counts)} unseen: ${JSON.stringify(unseen)}`
     );
-    return counts;
+    return { counts, unseen };
+  }
+
+  /**
+   * THE PAGE OF A QUEUE WAS OPENED (owner, 2026-12-01): the caller has now had these items listed,
+   * so they stop lighting the navigation bar's dot. `itemIds` are the ids the page DREW - never
+   * "everything pending now", which would swallow an item that arrived between the page's read and
+   * this call. Only ids that are pending AND within the caller's scope are recorded, so a forged id
+   * records nothing. The caller's rows for items that have since left the queue are deleted (the
+   * table never outgrows the queues). The caller's sessions are told to recount. Returns the number
+   * of items newly marked.
+   */
+  async markSeen(
+    userId: string,
+    isGlobalAdmin: boolean,
+    queue: SeenQueueKey,
+    itemIds: readonly string[]
+  ): Promise<number> {
+    const doors = await this.seenQueueDoors(userId, isGlobalAdmin);
+    if (!doors[queue]) {
+      throw new ForbiddenException(`The ${queue} queue is not open to this account`);
+    }
+    const ids = [...new Set(itemIds.filter((id) => UUID_RE.test(id)))].slice(0, MAX_SEEN_IDS);
+    const q = SEEN_QUEUES[queue];
+    let marked = 0;
+    if (ids.length > 0) {
+      const inserted: unknown[] = await this.reports.manager.query(
+        `INSERT INTO admin_queue_seen ("userId", queue, "itemId")
+         SELECT $1::varchar, '${queue}', ${q.alias}.id::text FROM ${q.from} ${q.alias}
+         WHERE ${q.alias}.id = ANY($3::uuid[]) AND ${q.pending} AND ${q.scope}
+         ON CONFLICT DO NOTHING RETURNING "itemId"`,
+        [userId, isGlobalAdmin, ids]
+      );
+      marked = inserted.length;
+    }
+    await this.reports.manager.query(
+      `DELETE FROM admin_queue_seen aqs WHERE aqs."userId" = $1::varchar AND aqs.queue = '${queue}'
+         AND NOT EXISTS (SELECT 1 FROM ${q.from} ${q.alias}
+           WHERE ${q.alias}.id::text = aqs."itemId" AND ${q.pending})`,
+      [userId]
+    );
+    this.logger.debug(
+      `[ADMIN_QUEUES] ${userId.slice(0, 8)} saw ${queue}: ${ids.length} listed, ${marked} newly seen`
+    );
+    await this.signal.changedFor(userId);
+    return marked;
   }
 
   /**
