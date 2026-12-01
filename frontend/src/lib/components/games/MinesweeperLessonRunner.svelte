@@ -56,6 +56,8 @@
   const lastStep = $derived(hintStep !== null && hintStep + 1 >= stepCount);
   /** The lamp pulses until it was pressed once on this device. */
   const pulse = $derived(hintStep === null && !progress.lampUsed);
+  /** The ONE height of the bottom bar, shared by the playing bar and the solved panel so the board never gains or loses a row at the solve. */
+  const barHeight = 'min-h-20';
   const isPattern = $derived(place.tab === 'patterns');
 
   /**
@@ -111,7 +113,7 @@
     hintStep = stepCount - 1;
   }
 
-  // The success is ANNOUNCED by moving focus to the panel's title (the bubble's live region only reads the last hint).
+  // The success is ANNOUNCED by moving focus to the summary title, and by nothing else: while solved the bubble is NOT a live region (it would read the same words a second time).
   $effect(() => {
     if (outcome === 'solved' && solvedTitle) solvedTitle.focus({ preventScroll: true });
   });
@@ -162,7 +164,7 @@
 
 <!-- THE SOLVED SUMMARY TAKES THE BUBBLE'S PLACE (2026-12-01: stacked in a panel under the grid it took the board's height, 0-12 px
      at text 130% on 360x640): the bubble already has one fixed height, so the success replaces the text in it and the board keeps
-     exactly the room it had while playing. The title is focused when it appears, so a screen reader announces the success. -->
+     exactly the room it had while playing. The last step's text stays under it (the "why" of the solve), scrolling inside the bubble. The title is focused when it appears and is the ONLY announcement: the bubble drops its live region while solved. -->
 {#snippet solvedSummary()}
   <div class="flex items-start gap-2" data-testid="tutorial-solved-summary">
     <span
@@ -193,7 +195,7 @@
      The header, the legend and the bar are `shrink-0`; the bubble has ONE fixed height (it scrolls inside itself when a text is
      longer); the board takes what is left (`flex-1 min-h-0`, a size container) and sizes its cells from it. Pure CSS: no timer, no
      measuring loop. Nothing scrolls but the bubble's own text. -->
-<section class="ms-lesson flex h-full min-h-0 flex-1 flex-col gap-2">
+<section class="flex h-full min-h-0 flex-1 flex-col gap-2 [@media(max-height:44rem)]:gap-1.5">
   <!-- THE LESSON'S HEADER (owner mockup, 2026-11-28; ONE ROW since 2026-12-01): a back arrow, the title (wrapping, never clipped) and the family after it, the position on the right, and one thin segment per lesson of the family under it (done green, this one yellow).
          Sentence case: the capitals of the mockup are refused by the typography audit. -->
   <header class="shrink-0 space-y-1.5">
@@ -253,12 +255,13 @@
       ></span>
       <div
         class="ms-bubble-text h-full overflow-y-auto px-3.5 pt-2.5 pb-5"
-        role="status"
-        aria-live="polite"
+        role={outcome === 'solved' ? undefined : 'status'}
+        aria-live={outcome === 'solved' ? undefined : 'polite'}
         data-testid="tutorial-bubble"
       >
         {#if outcome === 'solved'}
           {@render solvedSummary()}
+          <div class="mt-1.5">{@render bubbleText(shown, true)}</div>
         {:else}
           {@render bubbleText(shown, true)}
         {/if}
@@ -322,7 +325,7 @@
            It holds only the actions: the success itself is said in the bubble's place. The player leaves by tapping "next" -
            no timer decides when. -->
     <div
-      class="z-10 -mx-4 grid min-h-20 shrink-0 items-center border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-4 md:-mx-8"
+      class="z-10 -mx-4 grid {barHeight} shrink-0 items-center border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-4 md:-mx-8"
       data-testid="tutorial-solved"
     >
       <div data-testid="tutorial-solved-actions" class="flex items-center gap-2.5">
@@ -360,7 +363,7 @@
     </div>
   {:else}
     <div
-      class="z-10 -mx-4 grid min-h-20 shrink-0 grid-cols-[minmax(min-content,1fr)_auto_minmax(min-content,1fr)] items-center gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 md:-mx-8"
+      class="z-10 -mx-4 grid {barHeight} shrink-0 grid-cols-[minmax(min-content,1fr)_auto_minmax(min-content,1fr)] items-center gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 md:-mx-8"
       data-testid="tutorial-bottom-bar"
     >
       <Button
@@ -421,13 +424,10 @@
     height: var(--ms-bubble-h);
   }
   /* A SHORT SCREEN (a 640 px phone, a larger text size) cannot spare the board a pixel: the bubble gives up some of its height
-     (its text scrolls inside it) and the rows sit closer, which keeps the 8-row "chain" board at its floor. */
+     (its text scrolls inside it) and the rows sit closer (`gap-1.5` under the same media query on the section), which keeps the 8-row "chain" board at its floor. */
   @media (max-height: 44rem) {
     .ms-bubble {
       --ms-bubble-h: clamp(5rem, 13dvh, 12rem);
-    }
-    .ms-lesson {
-      gap: 0.375rem;
     }
   }
   .ms-bubble-text {

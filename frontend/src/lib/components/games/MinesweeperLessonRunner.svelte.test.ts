@@ -125,7 +125,9 @@ describe('a lesson screen', () => {
     await press(lamp());
     expect(testId('tutorial-hint')).not.toBeNull();
     expect(document.querySelectorAll('[data-testid="tutorial-hint"]')).toHaveLength(1);
-    expect(bubble().querySelector('[data-testid="tutorial-hint"]')).not.toBeNull();
+    expect(
+      testId('tutorial-bubble')!.querySelector('[data-testid="tutorial-hint"]')
+    ).not.toBeNull();
   });
 
   it('explains the three colours under the grid, always', () => {
@@ -162,10 +164,13 @@ describe('a lesson screen', () => {
     open('flag');
     await flag(cell(8));
     expect(testId('tutorial-solved')).not.toBeNull();
-    // The grid stays on screen, locked, with the last step's marks and no bottom bar; the bubble now says the success, not a hint.
+    // The grid stays on screen, locked, with the last step's marks and no bottom bar; the bubble now says the success above the last hint.
     expect(cell(8)).not.toBeNull();
     expect(testId('tutorial-bottom-bar')).toBeNull();
-    expect(testId('tutorial-hint')).toBeNull();
+    // The last step's explanation (the "why") stays reachable under the summary, in the bubble.
+    expect(
+      testId('tutorial-bubble')!.querySelector('[data-testid="tutorial-hint"]')
+    ).not.toBeNull();
     expect(document.querySelector('[data-mark]')).not.toBeNull();
     expect(loadTutorialProgress().done).toEqual(['flag']);
     expect(pic().dataset.pose).toBe('flag');
@@ -348,8 +353,32 @@ describe('the solved state never takes the board its height (2026-12-01: the slo
     expect(source).toMatch(
       /@media \(max-height: 44rem\) \{[^}]*--ms-bubble-h: clamp\(5rem, 13dvh, 12rem\)/s
     );
-    expect(source).toMatch(/\.ms-lesson \{\s*gap: 0\.375rem;/);
+    expect(source).toContain('[@media(max-height:44rem)]:gap-1.5');
     open('flag');
-    expect(document.querySelector('section')!.className).toContain('ms-lesson');
+    expect(document.querySelector('section')!.className).toContain(
+      '[@media(max-height:44rem)]:gap-1.5'
+    );
+  });
+});
+
+describe('the solve is announced once, and both bars share one height', () => {
+  it('drops the bubble live region while solved: the focused title is the only announcement', async () => {
+    open('flag');
+    expect(testId('tutorial-bubble')!.getAttribute('role')).toBe('status');
+    await flag(cell(8));
+    const bubbleEl = testId('tutorial-bubble')!;
+    expect(bubbleEl.getAttribute('role')).toBeNull();
+    expect(bubbleEl.getAttribute('aria-live')).toBeNull();
+    expect(bubbleEl.querySelector('[aria-live], [role="status"]')).toBeNull();
+    expect(document.activeElement?.tagName).toBe('H2');
+  });
+
+  it('gives the playing bar and the solved panel the same height token', async () => {
+    expect(source).toMatch(/const barHeight = 'min-h-20';/);
+    expect(source.match(/\{barHeight\}/g)).toHaveLength(2);
+    open('flag');
+    expect(testId('tutorial-bottom-bar')!.className).toContain('min-h-20');
+    await flag(cell(8));
+    expect(testId('tutorial-solved')!.className).toContain('min-h-20');
   });
 });
