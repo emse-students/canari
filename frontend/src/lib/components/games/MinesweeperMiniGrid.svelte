@@ -222,7 +222,7 @@
 
 <!-- THE ROOT IS A SIZE CONTAINER: the cell size below is measured on the column the grid lives in (`cqw`), not on the viewport
      minus a guessed gutter, so it stays right on a wide screen, in a narrow column and under any page padding. -->
-<div class="@container flex flex-col items-center gap-3">
+<div class="@container flex h-full w-full flex-col items-center justify-center-safe gap-2">
   <!-- THE MINE COUNTER, ONLY WHEN THE LESSON GIVES A COUNT (owner, 2026-11-28: "le nombre de bombes est parfois important").
        An open grid is a window on a larger board whose total is unknown, so it shows nothing instead of a "?";
        a closed one - the "Le compteur de mines" lesson, the counting patterns - shows what is left, since its
@@ -243,8 +243,8 @@
        BIG (owner mockup, 2026-11-28: 60 px on a phone, numbers in the display face): as wide as the screen allows
        for this board's columns, capped at 3.75rem, so a 7-column pattern still fits a 360 px phone. -->
   <div
-    class="relative w-max [--ms-cell:min(3.75rem,calc((100cqw-var(--ms-cols)*1px)/var(--ms-cols)))]"
-    style="--ms-cols: {board.width};"
+    class="relative w-max [--ms-cell:max(1.5rem,min(3.75rem,calc((100cqw-var(--ms-cols)*1px)/var(--ms-cols)),calc((100cqh-var(--ms-chrome)-var(--ms-rows)*1px)/var(--ms-rows))))]"
+    style="--ms-cols: {board.width}; --ms-rows: {board.height}; --ms-chrome: 5rem;"
   >
     <div
       role="presentation"

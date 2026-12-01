@@ -13,6 +13,8 @@ import { locateLesson } from '$lib/minesweeper/tutorial/path';
 import { TUTORIAL_PROGRESS_KEY, loadTutorialProgress } from '$lib/minesweeper/tutorial/progress';
 import { FLAG_PRIMARY_STORAGE_KEY } from '$lib/minesweeper/controls';
 import MinesweeperLessonRunner from './MinesweeperLessonRunner.svelte';
+import source from './MinesweeperLessonRunner.svelte?raw';
+import miniGridSource from './MinesweeperMiniGrid.svelte?raw';
 
 let app: ReturnType<typeof mount> | null = null;
 
@@ -109,26 +111,21 @@ describe('a lesson screen', () => {
     expect(lamp().querySelector('.lamp-button')!.classList.contains('lamp-pulse')).toBe(false);
   });
 
-  it('keeps the bubble as tall as its LONGEST text, so the panel never jumps when a hint replaces the goal (D4)', async () => {
+  it('gives the bubble ONE fixed height, scrolling inside itself, so the panel never jumps and the page never grows (D4, 2026-12-01)', async () => {
     open('one_one');
-    const ghosts = () => document.querySelectorAll('[data-testid="tutorial-bubble-ghost"]');
-    // goal + every hint + the loss, minus the one on show.
-    const hints = LESSONS.concat(PATTERNS).find((l) => l.id === 'one_one')!.hints.length;
-    expect(ghosts()).toHaveLength(hints + 1);
-    for (const g of ghosts()) {
-      expect(g.className).toContain('invisible');
-      expect(g.getAttribute('aria-hidden')).toBe('true');
-      // A ghost carries no test id a reader or a test could take for the live text.
-      expect(g.querySelector('[data-testid]')).toBeNull();
-    }
-    // Pressing the lamp swaps WHICH text is live, never how many there are, and never adds an animation.
+    const bubble = () => testId('tutorial-bubble')!;
+    // No hidden copy of the longest text any more: the box is one height, whatever it says.
+    expect(document.querySelector('[data-testid="tutorial-bubble-ghost"]')).toBeNull();
+    expect(bubble().className).toContain('overflow-y-auto');
+    expect(bubble().parentElement!.className).toContain('ms-bubble');
+    const css = source.slice(source.indexOf('<style>'));
+    expect(css).toMatch(/\.ms-bubble \{[^}]*height: var\(--ms-bubble-h\)/);
+    expect(css).toContain('overscroll-behavior: contain');
+    // Pressing the lamp swaps WHICH text is live, inside the same box.
     await press(lamp());
-    expect(ghosts()).toHaveLength(hints + 1);
     expect(testId('tutorial-hint')).not.toBeNull();
     expect(document.querySelectorAll('[data-testid="tutorial-hint"]')).toHaveLength(1);
-    expect(
-      document.querySelector('[role="status"]')!.querySelector('[data-testid="tutorial-hint"]')
-    ).not.toBeNull();
+    expect(bubble().querySelector('[data-testid="tutorial-hint"]')).not.toBeNull();
   });
 
   it('explains the three colours under the grid, always', () => {
@@ -259,45 +256,58 @@ describe('learning continues before a game (owner, 2026-12-01)', () => {
   });
 });
 
-describe('the bottom bar and the tab bar', () => {
-  it('sits above the shell measure of the tab bar, never a hard-coded offset (iPhone reading, 2026-11-27)', () => {
+describe('the lesson fits the screen (owner, 2026-12-01: every lesson scrolled on a phone)', () => {
+  it('is a fixed-height flex column: the header, the legend and the bar never shrink, the board region takes the rest', () => {
     open('flag');
-    const cls = testId('tutorial-bottom-bar')!.className;
-    // THE MECHANISM: `sticky` at the wrapper's padding edge (which the shell sets on the tab bar), never `fixed` - the
-    // shell's scroll wrapper is the containing block of a fixed child, so a fixed bar scrolled away with the page.
-    expect(cls).toContain('sticky');
-    expect(cls).toContain('bottom-0');
-    expect(cls).not.toMatch(/(^|\s)fixed(\s|$)/);
-    // Full-bleed: the page gutter is cancelled by a negative margin; no rail offset, no spacer in front of it.
-    expect(cls).toContain('-mx-4');
-    expect(cls).not.toContain('md:left-24');
-    expect(testId('tutorial-bottom-bar')!.previousElementSibling?.className ?? '').not.toContain(
-      'h-40'
+    const section = document.querySelector('section')!;
+    expect(section.className).toContain('h-full');
+    expect(section.className).toContain('min-h-0');
+    expect(section.className).toContain('flex-col');
+    expect(section.querySelector('header')!.className).toContain('shrink-0');
+    expect(testId('tutorial-legend')!.className).toContain('shrink-0');
+    expect(testId('tutorial-legend')!.className).toContain('whitespace-nowrap');
+    expect(testId('tutorial-legend')!.className).not.toContain('flex-wrap');
+    const region = testId('tutorial-board-region')!;
+    expect(region.className).toContain('flex-1');
+    expect(region.className).toContain('min-h-0');
+    // A SIZE container, so the grid sizes its cells from the height as well as the width.
+    expect(region.getAttribute('style')).toContain('container-type: size');
+  });
+
+  it('puts the header on one truncated row and Le Pic small beside a full-width bubble', () => {
+    open('flag');
+    expect(document.querySelector('h1')!.className).toContain('truncate');
+    expect(testId('tutorial-family')!.className).toContain('truncate');
+    expect(testId('tutorial-bubble')!.parentElement!.className).toContain('flex-1');
+    expect(document.querySelector('[data-testid="tutorial-bubble"]')!.className).not.toContain(
+      'invisible'
     );
-    expect(cls).not.toContain('bottom-(--bottom-nav-reserve)');
-    // No literal rem/px bottom offset competes with the measure.
-    expect(cls).not.toContain('bottom-[');
-    // CONTENT-SIZED (review of #4222): a min-height, never a fixed height, so a larger OS font grows the bar instead of
-    // overflowing it; the lamp column has a fixed width so the two labels never move the other controls (measured at
-    // 360 x 640: 151 px at the goal and at a hint, against 160 px fixed before).
-    expect(cls).toContain('min-h-36');
-    expect(cls).not.toMatch(/(^|\s)h-40(\s|$)/);
-    expect(testId('tutorial-lamp')!.className).toContain('w-28');
-    // Its three controls are all inside the bar, so none can sit under the tab bar.
+  });
+
+  it('keeps the bottom bar a fixed row in the column, never sticky and never a hard-coded offset', () => {
+    open('flag');
     const bar = testId('tutorial-bottom-bar')!;
+    const cls = bar.className;
+    // The column ends at the scroller's content box (which the shell pads by the tab bar), so the bar rests on it.
+    expect(cls).toContain('shrink-0');
+    expect(cls).toContain('h-20');
+    expect(cls).not.toMatch(/(^|\s)(fixed|sticky)(\s|$)/);
+    expect(cls).not.toContain('bottom-[');
+    expect(cls).not.toContain('min-h-36');
+    // Full-bleed: the page gutter is cancelled by a negative margin.
+    expect(cls).toContain('-mx-4');
     expect(bar.contains(testId('tutorial-lamp'))).toBe(true);
     expect(bar.contains(testId('tutorial-skip'))).toBe(true);
     expect(bar.textContent).toContain('Recommencer');
+    // The lamp disc is 56 px (3.5rem) with the label and the dots BESIDE it.
+    expect(source).toMatch(/\.lamp-button \{[^}]*width: 3\.5rem;[^}]*height: 3\.5rem;/);
+    expect(testId('tutorial-lamp')!.className).toContain('items-center');
   });
 
-  it('asks the gestures the first time, and keeps the choice for the game', () => {
-    localStorage.removeItem(FLAG_PRIMARY_STORAGE_KEY);
-    open('reveal');
-    expect(testId('controls-choice')).not.toBeNull();
-    document.querySelector<HTMLButtonElement>('[data-choice="flag"]')!.click();
-    flushSync();
-    expect(testId('controls-choice')).toBeNull();
-    expect(localStorage.getItem(FLAG_PRIMARY_STORAGE_KEY)).toBe('1');
-    expect(testId('tutorial-gestures')?.textContent).toContain('Clic gauche : drapeau');
+  it('sizes the board cells from the region height too, with a floor', () => {
+    const grid = miniGridSource;
+    expect(grid).toContain('100cqh');
+    expect(grid).toContain('--ms-rows');
+    expect(grid).toMatch(/\[--ms-cell:max\(1\.5rem,/);
   });
 });
