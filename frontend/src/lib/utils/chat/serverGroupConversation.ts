@@ -178,27 +178,34 @@ const reportedServerNames = new Set<string>();
 
 /**
  * Says, ONCE per group and server name for the life of the page, that the server's list names a
- * group differently from the name an MLS frame dated on this device. A line repeated by every sweep
+ * group differently from the name this device holds - dated by an MLS frame (`nameAt`), or an
+ * undated name a member chose (`null`). A line repeated by every sweep
  * is one its reader learns to skip; a new server name is a new fact and is said again.
  */
 function noteServerNameDisagreement(
   groupId: string,
   serverName: string,
-  nameAt: number,
+  nameAt: number | null,
   log: (msg: string) => void
 ): void {
   const key = `${groupId}|${serverName}`;
   if (reportedServerNames.has(key)) return;
   reportedServerNames.add(key);
+  const held =
+    nameAt === null
+      ? 'the undated name this device holds'
+      : `the name a frame dated ${new Date(nameAt).toISOString()}`;
   log(
-    `[DISCOVERY] ${groupIdShort(groupId)} - the server's list names it differently (${serverName.length} chars) from the name a frame dated ${new Date(nameAt).toISOString()}; the dated name stands until a later frame`
+    `[DISCOVERY] ${groupIdShort(groupId)} - the server's list names it differently (${serverName.length} chars) from ${held}; the device's name stands until a later frame`
   );
 }
 
 /**
- * Brings a KNOWN group row's label back in line with the server's, for as long as no MLS frame has
- * dated the row's name (`Conversation.nameAt`, `groupName.ts`) - once one has, the members' frames
- * are the authority and the server's undated list is not.
+ * Replaces a KNOWN group row's PLACEHOLDER label - nothing, or a raw id - with the name the
+ * server's list still holds for it. A name an MLS frame dated (`Conversation.nameAt`, `groupName.ts`)
+ * is the members' word and the list never overrides it; since sealed names step 3, neither does it
+ * override an undated name a member chose, because no build above the floor writes the list any more
+ * and it goes stale at the first rename. The list names only groups an older build named.
  *
  * **THIS SEAM WAS THE ONLY ONE THAT COULD, AND IT WAS THE ONE THAT RETURNED EARLY.** A group's name
  * reaches a device by exactly two routes: the `groupRenamed` system message, which a device offline
@@ -227,16 +234,6 @@ async function repairGroupLabel(
   if (!group.isGroup) return;
   const serverName = (group.name ?? '').trim();
   if (!serverName || serverName === convo.name) return;
-  if (convo.nameSync?.serverCopy?.name === convo.name) {
-    // THE MEMBERS HOLD THIS NAME AND THE SERVER'S COPY OF IT IS OWED (`settleNameSync`): the list
-    // is behind by exactly that write, so it is no correction - relabelling here put the old name
-    // back on the device that renamed (an undated rename, its answer carrying no server time).
-    Log.d(
-      'Discovery',
-      `${groupIdShort(group.groupId)} label kept - the server's copy of it is owed, not wrong`
-    );
-    return;
-  }
   if (convo.nameAt !== undefined) {
     // A NAME AN MLS FRAME DATED IS THE MEMBERS' WORD, AND THE SERVER'S LIST NO LONGER OVERRIDES IT
     // (`groupName.ts`): the list carries no date, so it cannot say it is newer. A disagreement is a
@@ -245,7 +242,18 @@ async function repairGroupLabel(
     noteServerNameDisagreement(group.groupId, serverName, convo.nameAt, log);
     return;
   }
-  if (isRawId(convo.name)) {
+  const shown = convo.name.trim();
+  if (shown !== '' && !isRawId(shown)) {
+    // AN UNDATED NAME A MEMBER CHOSE IS NOT CORRECTED BY THE LIST EITHER (sealed names, step 3).
+    // No build above the floor writes a group's name to the server any more, so the list is the
+    // name an OLDER build last wrote, and goes stale at the first rename made since; an undated
+    // row holding a real name is this device's own rename answered with no server time, or a
+    // statement the server took without one. Only a PLACEHOLDER - nothing, or a raw id - is
+    // replaced, below. Said once per name, never on every sweep.
+    noteServerNameDisagreement(group.groupId, serverName, null, log);
+    return;
+  }
+  if (isRawId(shown)) {
     // The row carried a RAW ID as its name while the server holds a real one: the list drew this
     // group by its members' first names (`resolveConversationListPresentation`). An EMPTY row name
     // is the ordinary state of a group unnamed at creation, so it says nothing here (the relabel
@@ -320,21 +328,20 @@ async function recordGroupStart(
 
 /**
  * Settles what this device still owes about a rename it made (`Conversation.nameSync`,
- * `groupName.ts`), first the frame then the server's copy. Run by the sweep every connection makes,
+ * `groupName.ts`): the frame whose send got no answer. Run by the sweep every connection makes,
  * which visits every active group - never on a clock.
  *
  * ONLY ONCE THIS LINK HAS DRAINED THE GROUP (`isGroupDrained`: a pull listed the whole mailbox since
- * the socket opened, and the group's frames are all processed). Both halves compare the row with
- * what the members said since the rename; a row read before this device has read what arrived while
- * it was out answers "nothing happened since" for a group where a member renamed it - and a re-send
- * then put the older rename over the newer one, for every member, and an owed copy went over a name
- * that had come back (A -> O). A connection whose pull failed still runs this sweep, so the group is
+ * the socket opened, and the group's frames are all processed). The settlement compares the row
+ * with what the members said since the rename; a row read before this device has read what arrived
+ * while it was out answers "nothing happened since" for a group where a member renamed it - and a
+ * re-send then put the older rename over the newer one, for every member. A connection whose pull failed still runs this sweep, so the group is
  * asked, never assumed: not drained, the settlement waits for the next sweep, and says so.
  *
  * THE PENDING FRAME (its first send got no answer). Read off the row (`pendingRenameVerdict`): a row
  * that no longer holds the statement it was made over - another name, or the same name under another
  * date - keeps the frame `unconfirmed`, since re-sending would put it over that statement; a row that
- * holds the name, dated, saw it land, so only the server's copy is owed. Otherwise the SAME frame is
+ * holds the name, dated, saw it land, so nothing is owed. Otherwise the SAME frame is
  * re-sent (`NameSyncSettler.resend`) - only within the receivers' bound, less a margin for the
  * send's own latency (`RENAME_RESEND_MARGIN_MS`), as the server's clock read in this sweep proves it:
  * past it every member would refuse the frame and still draw its notice, so it is kept `unconfirmed`,
@@ -344,14 +351,7 @@ async function recordGroupStart(
  * it keeps it `unconfirmed`. Every frame this device stops re-sending may still have reached the
  * members: a member's relayed copy of its notice settles it (`ownRenameFromRelay`).
  *
- * THE SERVER'S COPY, COMPARE-AND-SET, on the server's name READ AGAIN for this group right before the
- * write (`getGroupMeta`), never on the list the sweep read at its start, which every group before
- * this one in the sweep has aged. Written only while the row still holds the owed name AND the server
- * still holds the name the rename was made over (`OwedServerCopy.from`): a server naming anything
- * else was written by a later rename, and an owed copy never goes over it. The residual race is one
- * round trip wide: a member's write landing between that read and this write.
- *
- * @returns true when this pass wrote the server's copy (the list in hand is then stale for this group).
+ * There is no server copy to write any more (sealed names, step 3): the server never holds the name.
  */
 async function settleNameSync(
   key: string,
@@ -362,16 +362,17 @@ async function settleNameSync(
   conversations: Map<string, Conversation>,
   saveConversation: ((key: string) => Promise<void>) | undefined,
   log: (msg: string) => void
-): Promise<boolean> {
+): Promise<void> {
   const start = conversations.get(key);
-  if (!start?.nameSync) return false;
+  if (!start?.nameSync) return;
   const short = groupIdShort(group.groupId);
-  if (!start.nameSync.pending && !start.nameSync.serverCopy) return false;
+  const pending = start.nameSync.pending;
+  if (!pending) return;
   if (!mlsService.isGroupDrained(group.groupId)) {
     log(
-      `[GROUP_NAME] ${short} owes a rename's frame or server copy - left to the next sweep: this link has not drained the group yet, so the row may not hold what the members said since`
+      `[GROUP_NAME] ${short} owes a rename's frame - left to the next sweep: this link has not drained the group yet, so the row may not hold what the members said since`
     );
-    return false;
+    return;
   }
   const save = async () => {
     await saveConversation?.(key).catch((e) => {
@@ -386,67 +387,17 @@ async function settleNameSync(
     conversations.set(key, withNameSync(base, sync));
     await save();
   };
-  const pending = start.nameSync.pending;
-  if (pending) {
-    await settlePendingRename(
-      key,
-      group,
-      pending,
-      settler,
-      mlsService,
-      userId,
-      conversations,
-      replace,
-      log
-    );
-  }
-
-  const convo = conversations.get(key);
-  const owed = convo?.nameSync?.serverCopy;
-  if (!convo || !owed) return false;
-  const dropCopy = () => replace({ ...convo.nameSync, serverCopy: undefined });
-  if (convo.name !== owed.name) {
-    await dropCopy();
-    log(
-      `[GROUP_NAME] ${short} server copy owed dropped - the row moved on to a later name, whose own rename writes the copy`
-    );
-    return false;
-  }
-  let serverName: string;
-  try {
-    const meta = await mlsService.getGroupMeta(group.groupId);
-    if (!meta) throw new Error('no group row answered');
-    serverName = (meta.name ?? '').trim();
-  } catch (e) {
-    console.warn(
-      `[GROUP_NAME] ${short} server copy still owed - the server's name could not be read again before the write: ${String(e).slice(0, 120)}`
-    );
-    return false;
-  }
-  if (serverName === owed.name) {
-    await dropCopy();
-    log(`[GROUP_NAME] ${short} server copy owed already held by the server - nothing owed`);
-    return false;
-  }
-  if (serverName !== owed.from) {
-    await dropCopy();
-    console.warn(
-      `[GROUP_NAME] ${short} server copy owed DROPPED, not written - the server no longer holds the name the rename was made over, so a later rename wrote it and an owed copy never goes over that`
-    );
-    return false;
-  }
-  try {
-    await mlsService.renameGroup(convo.id, convo.name);
-  } catch (e) {
-    console.warn(
-      `[GROUP_NAME] ${short} server copy still owed - the write failed again: ${String(e).slice(0, 120)}`
-    );
-    return false;
-  }
-  const after = conversations.get(key) ?? convo;
-  await replace({ ...after.nameSync, serverCopy: undefined }, after);
-  log(`[GROUP_NAME] ${short} server copy owed written - nothing owed`);
-  return true;
+  await settlePendingRename(
+    key,
+    group,
+    pending,
+    settler,
+    mlsService,
+    userId,
+    conversations,
+    replace,
+    log
+  );
 }
 
 /** The pending half of {@link settleNameSync}: leaves the row's `nameSync` saying what is still owed. */
@@ -473,12 +424,8 @@ async function settlePendingRename(
     return;
   }
   if (verdict === 'landed') {
-    await replace({
-      ...current.nameSync,
-      pending: undefined,
-      serverCopy: { name: pending.name, from: pending.over.name },
-    });
-    log(`[GROUP_NAME] ${id} pending frame came back - only the server copy owed`);
+    await replace({ ...current.nameSync, pending: undefined });
+    log(`[GROUP_NAME] ${id} pending frame came back - nothing owed`);
     return;
   }
   // RE-SENT ONLY WITHIN A BOUND THE SERVER'S OWN CLOCK PROVES. Every receiver measures its bound on
@@ -540,10 +487,10 @@ async function settlePendingRename(
     return;
   }
   const sent = outcome.sent;
-  const own = ownRenameOutcome(after, pending.name, sent.receivedAt, true, pending.over, userId);
+  const own = ownRenameOutcome(after, pending.name, sent.receivedAt, userId);
   if ('row' in own) {
     await replace(own.row.nameSync ?? {}, own.row);
-    log(`[GROUP_NAME] ${id} re-sent and delivered - the server copy follows`);
+    log(`[GROUP_NAME] ${id} re-sent and delivered - nothing owed`);
   } else {
     await replace({ ...after.nameSync, pending: undefined });
     log(`[GROUP_NAME] ${id} re-sent and delivered, row kept: ${GROUP_NAME_SKIP_TEXT[own.skipped]}`);
@@ -922,19 +869,18 @@ export async function ensureConversationForServerGroup(
     return 'existed';
   }
   if (known) {
-    // What a rename still owes first: once the server's copy is written, the list in hand is the
-    // one stale fact, and the label repair would report a disagreement the write has just ended.
-    if (!deps.nameSync && (known[1].nameSync?.pending || known[1].nameSync?.serverCopy)) {
+    // What a rename still owes first: a pending frame is settled by the connection sweep only, and
+    // its row is not relabelled before it is.
+    if (!deps.nameSync && known[1].nameSync?.pending) {
       Log.d(
         'Discovery',
-        `${groupIdShort(groupId)} owes a rename's frame or server copy - left to the connection sweep, label not repaired here`
+        `${groupIdShort(groupId)} owes a rename's frame - left to the connection sweep, label not repaired here`
       );
       await recordGroupStart(known[0], group, conversations, saveConversation);
       return 'existed';
     }
-    if (
-      deps.nameSync &&
-      (await settleNameSync(
+    if (deps.nameSync) {
+      await settleNameSync(
         known[0],
         group,
         deps.nameSync,
@@ -943,10 +889,7 @@ export async function ensureConversationForServerGroup(
         conversations,
         saveConversation,
         log
-      ))
-    ) {
-      await recordGroupStart(known[0], group, conversations, saveConversation);
-      return 'existed';
+      );
     }
     const row = conversations.get(known[0]) ?? known[1];
     await repairGroupLabel(known[0], row, group, conversations, saveConversation, log);

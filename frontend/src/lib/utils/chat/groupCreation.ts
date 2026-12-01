@@ -435,13 +435,15 @@ async function createOwnedGroup(
   let releaseCreationMark: (() => void) | undefined;
 
   try {
-    // `null` for an unnamed group: the server is never told a name the members did not choose.
+    // `null`, ALWAYS: the server is never told a group's name (sealed names, step 3; principle 1 of
+    // docs/principes.md). The members learn it from the silent statement sent right after the row is
+    // written (`stateCreatedGroupName`), and a newcomer from the join push.
     groupId =
       spec.kind === 'self'
         ? await mlsService.createRemoteGroup(null, false, 'self', {
             replaceUnheld: spec.replaceUnheld,
           }) // one person: never a group chat
-        : await mlsService.createRemoteGroup(groupDisplayName || null, true); // true = multi-user group
+        : await mlsService.createRemoteGroup(null, true); // true = multi-user group
     conversationKey = groupId;
     // MARKED BEFORE THE SERVER CAN LIST IT, released in the `finally` once the row is written or the
     // group deleted: the connection sweeps read this mark rather than take the listed, rowless group

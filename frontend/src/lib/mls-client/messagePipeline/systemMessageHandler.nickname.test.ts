@@ -392,9 +392,7 @@ describe('handleSystemEvent - history_bundle restates the dated group name (grou
       ctx as any
     );
     expect(ctx.conversations.get('g1')).toMatchObject({ name: 'A', nameAt: 900_000 });
-    expect(ctx.conversations.get('g1').nameSync).toEqual({
-      serverCopy: { name: 'A', from: 'Groupe' },
-    });
+    expect(ctx.conversations.get('g1').nameSync).toBeUndefined();
   });
 
   it('a broadcast bundle names nothing - only the join push restates the name', async () => {

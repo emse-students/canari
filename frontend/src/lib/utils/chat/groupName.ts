@@ -545,14 +545,6 @@ export function withAnswerSettled(row: Conversation): Conversation {
 export type RenameBase = { name: string; at?: number };
 
 /**
- * The server's copy of a name the members already hold, not written at the rename. `from` is the
- * name the row held before the rename - the name this device believes the server held - and the copy
- * is written only while the server still holds it (a compare-and-set, `settleNameSync`): a server
- * that names something else was written by a later rename, and an owed copy never goes over it.
- */
-export type OwedServerCopy = { name: string; from: string };
-
-/**
  * A `groupRenamed` frame whose send got NO ANSWER: the server may or may not hold it, so its fate is
  * unknown and it is neither a rename nor a failure. Kept with the id and the `sentAt` it was minted
  * with, so the re-send is the SAME frame - the receivers draw one notice under one id, and a member
@@ -577,15 +569,17 @@ export type PendingRename = {
  * What this device still owes, or still does not know, about a rename it made - on the row
  * (`Conversation.nameSync`), settled by the next connection's sweep or by a relayed copy of its
  * notice, never on a clock:
- * - `serverCopy`: the server's copy of a name the members hold, not written yet;
  * - `pending`: a frame whose send got no answer, to be re-sent as the same frame;
  * - `unconfirmed`: a frame this device will NOT re-send (a later name superseded it, the receivers'
  *   bound has passed, a re-send was refused) and whose first copy may still have reached every
  *   member. It acts only when a member relays that copy's notice under its id
  *   ({@link ownRenameFromRelay}): this device then takes the name at the time the members hold it.
+ *
+ * There is no server copy to owe any more (sealed names, step 3): this build never writes a group's
+ * name to the server, so an older build's `serverCopy` half read back from the store is dropped
+ * ({@link parseNameSync}).
  */
 export type NameSync = {
-  serverCopy?: OwedServerCopy;
   pending?: PendingRename;
   unconfirmed?: PendingRename;
   statement?: OwnNameStatement;
@@ -639,14 +633,6 @@ function parseRenameBase(raw: unknown): RenameBase | null {
   if (typeof r.name !== 'string') return null;
   if (r.at !== undefined && !positiveNumber(r.at)) return null;
   return r.at === undefined ? { name: r.name } : { name: r.name, at: r.at };
-}
-
-function parseOwedServerCopy(raw: unknown): OwedServerCopy | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>;
-  return nonEmptyString(r.name) && typeof r.from === 'string'
-    ? { name: r.name, from: r.from }
-    : null;
 }
 
 function parsePendingRename(raw: unknown): PendingRename | null {
@@ -717,7 +703,6 @@ function parseOwnNameStatement(raw: unknown): OwnNameStatement | null {
 export function withNameSync<T extends { nameSync?: NameSync }>(row: T, sync: NameSync): T {
   const { nameSync: _previous, ...rest } = row;
   const kept: NameSync = {
-    ...(sync.serverCopy ? { serverCopy: sync.serverCopy } : {}),
     ...(sync.pending ? { pending: sync.pending } : {}),
     ...(sync.unconfirmed ? { unconfirmed: sync.unconfirmed } : {}),
     ...(sync.statement ? { statement: sync.statement } : {}),
@@ -731,10 +716,31 @@ export function nameSyncField(sync: NameSync | undefined): { nameSync?: NameSync
   return withNameSync({}, sync ?? {});
 }
 
+let legacyServerCopySaid = false;
+
+/**
+ * Says once per process that a stored `serverCopy` half was dropped: a legacy shape at rest, written
+ * by a build that still kept the server's copy of a group's name (sealed names, step 3). INFO, not a
+ * warning - it is the expected state of a store an older build wrote, and it leaves at the row's next
+ * save; its line is the drain measure (docs/wiki/legacy-compatibility.md).
+ */
+function noteLegacyServerCopyDropped(): void {
+  if (legacyServerCopySaid) return;
+  legacyServerCopySaid = true;
+  console.info(
+    '[LEGACY] stored nameSync owes a server copy of a group name (a build before sealed names step 3) - dropped: this build writes no group name to the server'
+  );
+}
+
 /**
  * Reads a stored {@link NameSync} - the JSON text of the SQLite column, or the object IndexedDB
  * keeps. `undefined` for nothing owed (NULL, absent, an empty record). A value that does not parse
  * is reported, never silent: it is a write this build did not make, and reads as nothing owed.
+ *
+ * A `serverCopy` half - the server's copy of a renamed group's name, which a build before sealed
+ * names step 3 still owed - is a legacy shape AT REST: this build writes no name to the server, so
+ * the half is dropped, said once per process ({@link noteLegacyServerCopyDropped}), and gone from the
+ * row at its next save.
  */
 export function parseNameSync(raw: unknown): NameSync | undefined {
   if (raw === null || raw === undefined) return undefined;
@@ -752,22 +758,15 @@ export function parseNameSync(raw: unknown): NameSync | undefined {
     return undefined;
   }
   const v = value as Record<string, unknown>;
-  const serverCopy = v.serverCopy === undefined ? undefined : parseOwedServerCopy(v.serverCopy);
+  if (v.serverCopy !== undefined) noteLegacyServerCopyDropped();
   const pending = v.pending === undefined ? undefined : parsePendingRename(v.pending);
   const unconfirmed = v.unconfirmed === undefined ? undefined : parsePendingRename(v.unconfirmed);
   const statement = v.statement === undefined ? undefined : parseOwnNameStatement(v.statement);
   const answer = v.answer === undefined ? undefined : parseOwedAnswer(v.answer);
-  if (
-    serverCopy === null ||
-    pending === null ||
-    unconfirmed === null ||
-    statement === null ||
-    answer === null
-  ) {
+  if (pending === null || unconfirmed === null || statement === null || answer === null) {
     console.error('[GROUP_NAME] stored nameSync holds an unreadable half - that half is dropped');
   }
   return nameSyncField({
-    serverCopy: serverCopy ?? undefined,
     pending: pending ?? undefined,
     unconfirmed: unconfirmed ?? undefined,
     statement: statement ?? undefined,
@@ -782,21 +781,16 @@ export function parseNameSync(raw: unknown): NameSync | undefined {
  * UNDATED, honestly: keeping the previous `nameAt` beside the new name would claim a date for it
  * that belongs to another statement.
  *
- * `serverCopyOwed` says the members have the name but the server's copy was not written: the row
- * then owes it ({@link OwedServerCopy}, keyed by the NAME and the server name it goes over, so an
- * undated row owes it too), and the sweep that would otherwise relabel an undated row from the
- * server's list writes the copy first (`settleNameSync`). The rename supersedes whatever an older
- * one owed - a frame still pending included: the members now hold a later statement.
+ * The rename supersedes whatever an older one owed - a frame still pending included: the members
+ * now hold a later statement. Nothing is owed to the server: it never holds the name (step 3).
  */
 export function ownRenameOutcome(
   current: Conversation,
   name: string,
   receivedAt: number | null,
-  serverCopyOwed: boolean,
-  over: RenameBase,
   userId: string
 ): { row: Conversation } | { skipped: GroupNameSkip } {
-  const sync: NameSync = serverCopyOwed ? { serverCopy: { name, from: over.name } } : {};
+  const sync: NameSync = {};
   if (receivedAt === null) {
     if ((current.conversationType ?? 'group') !== 'group') return { skipped: 'not-a-group' };
     const {
@@ -816,8 +810,7 @@ export function ownRenameOutcome(
 /**
  * What a rename whose frame got NO ANSWER does to the row: the name it shows stays (the members may
  * not have the new one, and claiming it would be a guess), and the frame is recorded as pending, to
- * be re-sent under its own id by the next connection's sweep. An older rename's owed server copy
- * stays beside it. A frame ALREADY pending is not re-sent any more - the newer rename replaces it -
+ * be re-sent under its own id by the next connection's sweep. A frame ALREADY pending is not re-sent any more - the newer rename replaces it -
  * but its first copy may have landed, so it moves to `unconfirmed`, where a member's relayed copy can
  * still settle it; overwriting it lost its id, and with it the only heal.
  */
@@ -922,10 +915,7 @@ export function ownRenameFromRelay(
     const applied = withDatedGroupName(withNameSync(convo, rest), { ...read.kept, by: userId });
     if (!('row' in applied)) return { row: withNameSync(convo, rest), outcome: 'older', frame };
     return {
-      row: withNameSync(applied.row, {
-        ...rest,
-        serverCopy: { name: frame.name, from: frame.over.name },
-      }),
+      row: withNameSync(applied.row, rest),
       outcome: 'applied',
       frame,
     };
@@ -944,7 +934,7 @@ export function ownRenameFromRelay(
  * - `unnamed`: the row's name is empty, or not the one the list holds - a raw id, a placeholder.
  *   Only a name the row and the server's list AGREE on is restated: a statement makes its name the
  *   members' word, and a guess must never become it;
- * - `rename-owed`: a rename of this device's own is pending or owes its server copy. Its settlement
+ * - `rename-owed`: a rename of this device's own is pending. Its settlement
  *   compares the row's date with the one it was made over (`pendingRenameVerdict`), and a statement
  *   dating the row would read as a later name and stop the re-send. An `unconfirmed` frame does not
  *   block: if it landed, its relayed copy is a rename and outranks the statement.
@@ -962,7 +952,7 @@ export function nameStatementDue(row: Conversation, listedName: string): NameSta
   const name = row.name.trim();
   if (name === '' || !sameShownName(name, listedName)) return { not: 'unnamed' };
   const sync = row.nameSync;
-  if (sync?.pending || sync?.serverCopy) return { not: 'rename-owed' };
+  if (sync?.pending) return { not: 'rename-owed' };
   const own = sync?.statement;
   if (own && own.name === name) {
     return own.answered ? { not: 'answered' } : { due: 'resend', statement: own };

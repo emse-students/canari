@@ -5901,10 +5901,6 @@ export abstract class BaseMlsService implements IMlsService {
     }
   }
 
-  async renameGroup(groupId: string, name: string): Promise<void> {
-    return this.delivery.renameGroup(groupId, name);
-  }
-
   async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
     return this.delivery.setGroupImage(groupId, mediaId);
   }

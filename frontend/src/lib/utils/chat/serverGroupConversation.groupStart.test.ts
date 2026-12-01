@@ -117,7 +117,7 @@ describe('the group start reaches a row that already exists', () => {
     // TWO REPAIRS OVER ONE ROW. The relabel replaces the row; a second repair spreading the copy it
     // held from the top of the pass would put the old name straight back, and the group would be
     // renamed and un-renamed on every connection for ever. Both must survive one pass.
-    const conversations = held({ name: 'Ancien nom', contactName: 'Ancien nom' });
+    const conversations = held({ name: GROUP_ID, contactName: GROUP_ID });
     await sweep(conversations, serverRow({ name: 'Nouveau nom' }));
 
     const row = conversations.get(GROUP_ID);

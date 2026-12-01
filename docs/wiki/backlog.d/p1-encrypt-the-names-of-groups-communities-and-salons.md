@@ -1,6 +1,8 @@
 ## P1 - encrypt the names of groups, communities and salons (raised 2026-10-21, tied to principle 1 of the charter on 2026-11-10)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-01: moved to 1.8.6 - the owner: build it now, ship it in 1.8.6. Slice A built the same day._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 
@@ -50,23 +52,30 @@ acceptance of its frame, and the inviter's join push hands it to a newcomer.
   of the pasted link names the group. The link tapped from adb as a VIEW intent opens the phone's
   browser, not the app (dev's app link is not claimed by Canari): the join page was not read on the
   phone.
-- **Left, in order:**
-  1. The server stops knowing group names: create and rename, the push fields, the join-ask push, the
-     native naming, and the invite preview API's `groupName`. It ships behind the minimum version
-     decided below (`1.7.2`, the stable carrying step 2). About 1 week.
-     **The native unnamed-group discriminator breaks with it** (review of #4188, 2026-11-27): a
-     dead app's push titles a group by its members' first names when the push names no group AND
-     declares one (`groupName` empty and `isGroup` true). Once the server knows NO group's name,
-     every group push is "empty", so a NAMED group would be titled by its members. The test must
-     then become a fact the DEVICE holds - whether this group has a name it sealed (e.g. the name
-     copy the native side reads, keyed by group) - at the three call sites that make it:
-     `presentFrame` (`titleName`, `CanariFirebaseMessagingService.kt`), `handleMlsMessage`
-     (`titleName`, `canari_NSE/NotificationService.swift`) and `CanariHandleMlsMessage` (`titleName`,
-     `Sources/canari/canari_push.mm`).
-  2. A HELD migration nulls `dm_groups.name`, with a before and after count. About 1 day plus the
+- **Step 3, part 2 (slice A) - BUILT (2026-12-01):** this build never tells the server a group's
+  name - creation sends none, a rename is the frame alone (the server copy and its debt are gone),
+  the server's stale list relabels only a placeholder, and a group push placeholder is labelled by
+  its id. No server change, no migration; no phone reading owed (nothing a person sees changes)
+  ([sealed-names](../protocols/sealed-names.md#step-3-part-2---built-2026-12-01-this-build-never-tells-the-server-a-groups-name)).
+- **Left, in order - the slicing, one draft pull request each, each safe alone** (the detail is on
+  [sealed-names](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01)):
+  1. **Slice B (`1.8.6`):** the dead-app push names a group from a native copy of the device's dated
+     names (`group_names.json`), through one Rust rule the three native call sites call for EVERY
+     group push. **This is the fix for the native unnamed-group discriminator** (review of #4188,
+     2026-11-27): a dead app's push titles a group by its members' first names when the push names
+     no group AND declares one (`groupName` empty and `isGroup` true); once the server knows NO
+     group's name every group push is "empty", so the test becomes a fact the DEVICE holds, at
+     `presentFrame` (`CanariFirebaseMessagingService.kt`), `handleMlsMessage`
+     (`canari_NSE/NotificationService.swift`) and `CanariHandleMlsMessage` (`canari_push.mm`).
+  2. **Slice C (behind the floor at the build carrying A and B):** the server stops knowing group
+     names - create refuses a group `name`, the rename route goes, the list, the group row, the
+     invite preview's `groupName`, the push `groupName` and the join-ask push's name go. About 1 week.
+  3. **Slice D:** a HELD migration nulls `dm_groups.name` for GROUPS only (`"isGroup" = true`; a DM's
+     row holds its `self::peer` key there), with a before and after count. About 1 day plus the
      owner's line.
-  3. The sealed community state: name, photo, salons, role labels and nicknames under a key-group key.
-     The slug goes, and the migration is held. 2 to 4 weeks.
+  4. **Slice E:** the sealed community state (E1 format and sealing beside the plaintext, E2 the
+     readers move to the device, E3 the server stops, E4 the held migration and the slug's index).
+     2 to 4 weeks.
 - **Owner decisions taken (2026-11-17)**, on the page:
   - A shared invite link carries the name in its `#fragment`, never sent to a server. The in-app card
     shows it, and a link unfurler shows a generic "Invitation Canari".

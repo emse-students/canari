@@ -1976,8 +1976,6 @@ export interface IMlsService {
   /** Notifies the server that this device is leaving a group unrecoverably.
    *  Deletes the DeviceGroupMembership and removes the device from Redis routing. */
   forceLeaveGroup(groupId: string): Promise<void>;
-  /** Updates the display name of a group on the delivery service. */
-  renameGroup(groupId: string, name: string): Promise<void>;
   /** Sets (or clears, with mediaId=null) the group's avatar on the delivery service. */
   setGroupImage(groupId: string, mediaId: string | null): Promise<void>;
   /**

@@ -156,59 +156,34 @@ describe('what is read off the wire, refused by its real cause', () => {
 });
 
 describe("the acting device's own rename, written over the row as it is AFTER the send", () => {
-  const OVER = { name: 'Old', at: T };
-
   it("a peer's later rename applied during the send stays", () => {
     const meanwhile = group({ name: 'B', nameAt: T + 5_000 });
-    expect(ownRenameOutcome(meanwhile, 'A', T, false, OVER, 'me')).toEqual({
+    expect(ownRenameOutcome(meanwhile, 'A', T, 'me')).toEqual({
       skipped: 'not-newer',
     });
   });
 
   it('dated by the answer when newer', () => {
-    expect(
-      rowOf(ownRenameOutcome(group({ nameAt: T }), 'A', T + 1, false, OVER, 'me'))
-    ).toMatchObject({
+    expect(rowOf(ownRenameOutcome(group({ nameAt: T }), 'A', T + 1, 'me'))).toMatchObject({
       name: 'A',
       nameAt: T + 1,
     });
   });
 
   it('with no server time in the answer the row is written undated, never under an older date', () => {
-    const row = rowOf(
-      ownRenameOutcome(group({ name: 'Old', nameAt: T }), 'A', null, false, OVER, 'me')
-    );
+    const row = rowOf(ownRenameOutcome(group({ name: 'Old', nameAt: T }), 'A', null, 'me'));
     expect(row.name).toBe('A');
     expect('nameAt' in row).toBe(false);
   });
 
-  it('an owed server copy is recorded by NAME and the server name it goes over', () => {
-    expect(
-      rowOf(ownRenameOutcome(group({ nameAt: T }), 'A', T + 1, true, OVER, 'me'))
-    ).toMatchObject({
-      name: 'A',
-      nameAt: T + 1,
-      nameSync: { serverCopy: { name: 'A', from: 'Old' } },
-    });
-  });
-
-  it('an UNDATED rename owes its copy too - the marker is not lost with the date', () => {
-    const row = rowOf(
-      ownRenameOutcome(group({ name: 'Old', nameAt: T }), 'A', null, true, OVER, 'me')
-    );
-    expect('nameAt' in row).toBe(false);
-    expect(row.nameSync).toEqual({ serverCopy: { name: 'A', from: 'Old' } });
-  });
-
-  it('a rename whose server copy was written clears what an older one owed, a pending frame too', () => {
+  it('a delivered rename clears what an older one owed, a pending frame too', () => {
     const owing = group({
       nameAt: T,
       nameSync: {
-        serverCopy: { name: 'Older', from: 'X' },
         pending: { name: 'P', messageId: 'm1', sentAt: T, over: { name: 'Older' } },
       },
     });
-    const row = rowOf(ownRenameOutcome(owing, 'A', T + 1, false, OVER, 'me'));
+    const row = rowOf(ownRenameOutcome(owing, 'A', T + 1, 'me'));
     expect('nameSync' in row).toBe(false);
   });
 });
@@ -216,16 +191,11 @@ describe("the acting device's own rename, written over the row as it is AFTER th
 describe('a rename whose frame got no answer', () => {
   const PENDING = { name: 'A', messageId: 'm1', sentAt: T, over: { name: 'Old', at: T - 1 } };
 
-  it('keeps the name shown and records the frame, beside an older owed copy', () => {
-    const row = rowOf(
-      pendingRenameOutcome(
-        group({ name: 'Old', nameAt: T - 1, nameSync: { serverCopy: { name: 'Old', from: 'Z' } } }),
-        PENDING
-      )
-    );
+  it('keeps the name shown and records the frame', () => {
+    const row = rowOf(pendingRenameOutcome(group({ name: 'Old', nameAt: T - 1 }), PENDING));
     expect(row.name).toBe('Old');
     expect(row.nameAt).toBe(T - 1);
-    expect(row.nameSync).toEqual({ serverCopy: { name: 'Old', from: 'Z' }, pending: PENDING });
+    expect(row.nameSync).toEqual({ pending: PENDING });
   });
 
   it('a second unanswered rename moves the first frame to unconfirmed - its id is the only heal', () => {
@@ -339,7 +309,7 @@ describe('the heal of an own rename whose fate was never learnt: a relayed copy 
   // history reconciliation's digest diff relays that row - and it is the proof the frame landed.
   const FRAME = { name: 'A', messageId: 'own-1', sentAt: T, over: { name: 'Old', at: T - 1 } };
 
-  it('a relayed row under its id applies (A, t1) at the time the members dated it, and owes the copy', () => {
+  it('a relayed row under its id applies (A, t1) at the time the members dated it, owing nothing', () => {
     const s = group({ name: 'Old', nameAt: T - 1, nameSync: { unconfirmed: FRAME } });
     const out = ownRenameFromRelay(
       s,
@@ -349,7 +319,7 @@ describe('the heal of an own rename whose fate was never learnt: a relayed copy 
     expect(out).toMatchObject({ outcome: 'applied' });
     const healed = (out as { row: Conversation }).row;
     expect(healed).toMatchObject({ name: 'A', nameAt: T + 5 });
-    expect(healed.nameSync).toEqual({ serverCopy: { name: 'A', from: 'Old' } });
+    expect(healed.nameSync).toBeUndefined();
   });
 
   it('A landed BEFORE the later B this device holds: B stands, as it does for every member', () => {
@@ -382,9 +352,7 @@ describe('the heal of an own rename whose fate was never learnt: a relayed copy 
       [{ id: 'own-1', serverTimestamp: T + 5, renamedTo: 'A' }],
       'me'
     );
-    expect((out as { row: Conversation }).row.nameSync).toEqual({
-      serverCopy: { name: 'A', from: 'Old' },
-    });
+    expect((out as { row: Conversation }).row.nameSync).toBeUndefined();
   });
 
   it("the relayer's server time is bounded by the sentAt THIS device minted", () => {
@@ -412,11 +380,8 @@ describe('the heal of an own rename whose fate was never learnt: a relayed copy 
   });
 
   it('a frame moved to unconfirmed leaves pending, and the record round-trips', () => {
-    const sync = unconfirmedFrom({ pending: FRAME, serverCopy: { name: 'P', from: 'Q' } }, FRAME);
-    expect(nameSyncField(sync).nameSync).toEqual({
-      serverCopy: { name: 'P', from: 'Q' },
-      unconfirmed: FRAME,
-    });
+    const sync = unconfirmedFrom({ pending: FRAME }, FRAME);
+    expect(nameSyncField(sync).nameSync).toEqual({ unconfirmed: FRAME });
     expect(parseNameSync(JSON.stringify({ unconfirmed: FRAME }))).toEqual({ unconfirmed: FRAME });
   });
 });
@@ -425,7 +390,7 @@ describe('the stored name sync', () => {
   const PENDING = { name: 'A', messageId: 'm1', sentAt: T, over: { name: 'Old' } };
 
   it('round-trips through JSON, and an empty record reads as nothing owed', () => {
-    const sync = { serverCopy: { name: 'A', from: 'Old' }, pending: PENDING };
+    const sync = { pending: PENDING };
     expect(parseNameSync(JSON.stringify(sync))).toEqual(sync);
     expect(parseNameSync(sync)).toEqual(sync);
     expect(parseNameSync(null)).toBeUndefined();
@@ -435,10 +400,25 @@ describe('the stored name sync', () => {
   it('says so when a stored value does not parse, and drops only the unreadable half', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(parseNameSync('not json')).toBeUndefined();
-    expect(
-      parseNameSync({ serverCopy: { name: 'A', from: 'Old' }, pending: { name: 'A' } })
-    ).toEqual({ serverCopy: { name: 'A', from: 'Old' } });
+    expect(parseNameSync({ unconfirmed: PENDING, pending: { name: 'A' } })).toEqual({
+      unconfirmed: PENDING,
+    });
     expect(error).toHaveBeenCalledTimes(2);
+    error.mockRestore();
+  });
+
+  // Sealed names, step 3: an older build's owed server copy is a legacy shape AT REST - dropped,
+  // said once per process at INFO (the drain measure), never written to the server.
+  it("drops an older build's owed server copy, said once, and keeps the other halves", () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stored = { serverCopy: { name: 'A', from: 'Old' }, pending: PENDING };
+    expect(parseNameSync(JSON.stringify(stored))).toEqual({ pending: PENDING });
+    expect(parseNameSync({ serverCopy: { name: 'A', from: 'Old' } })).toBeUndefined();
+    const legacy = info.mock.calls.filter((c) => String(c[0]).startsWith('[LEGACY]'));
+    expect(legacy.length).toBeLessThanOrEqual(1);
+    expect(error).not.toHaveBeenCalled();
+    info.mockRestore();
     error.mockRestore();
   });
 });
@@ -514,9 +494,7 @@ describe('a silent name statement is ranked below every rename', () => {
 
   it("an own rename answered with no server time drops the statement's rank with its date", () => {
     const stated = group({ name: 'Groupe', nameAt: T, nameFromStatement: true });
-    const out = rowOf(
-      ownRenameOutcome(stated, 'Nouveau', null, false, { name: 'Groupe', at: T }, 'me')
-    );
+    const out = rowOf(ownRenameOutcome(stated, 'Nouveau', null, 'me'));
     expect(out.nameAt).toBeUndefined();
     expect(out.nameFromStatement).toBeUndefined();
   });
@@ -574,9 +552,6 @@ describe('when the sweep states a name, read off the row (nameStatementDue)', ()
     expect(nameStatementDue(group({ nameSync: { pending } }), 'Groupe')).toEqual({
       not: 'rename-owed',
     });
-    expect(
-      nameStatementDue(group({ nameSync: { serverCopy: { name: 'Groupe', from: 'O' } } }), 'Groupe')
-    ).toEqual({ not: 'rename-owed' });
     expect(nameStatementDue(group({ nameSync: { unconfirmed: pending } }), 'Groupe')).toEqual({
       due: 'mint',
     });
