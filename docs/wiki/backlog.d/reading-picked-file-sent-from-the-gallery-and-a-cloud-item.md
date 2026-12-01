@@ -1,6 +1,8 @@
 ## Reading owed - a cloud item picked in the Android app is sent or refused at the pick (2026-11-26)
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 

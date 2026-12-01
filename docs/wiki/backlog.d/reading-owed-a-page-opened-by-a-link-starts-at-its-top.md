@@ -1,6 +1,8 @@
 ## Reading owed - a page opened by a link starts at its top, and a comment notification centres its comment
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built in #4225. On the first `1.8.4` alpha, on both phones: (1) tap a comment notification (a
 `?comment=` link): the post opens with THAT comment centred, not at the previous page's offset; (2)

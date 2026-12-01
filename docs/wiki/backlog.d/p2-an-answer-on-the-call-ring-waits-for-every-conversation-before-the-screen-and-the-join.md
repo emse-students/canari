@@ -1,6 +1,8 @@
 ## P2 - an answer on the call ring waited for every conversation's catch-up before the screen and the join (2026-11-28)
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 **Built for 1.8.4 and tested in vitest, never run on a device - the reading below closes it** ([calls](../frontend/modules/calls.md#the-answer-joins-on-its-own-group-184-2026-11-28); owner decision of 2026-11-28). On the owner's Android 1.8.2, an answer on the ring of a resumed phone waited 10.7 s for the catch-up of every conversation before the call screen and the join; the screen now shows at once and the keys and the "answered" notice wait only for the call's own group at the server's epoch, that group leading the drain.
 

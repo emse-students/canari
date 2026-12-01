@@ -1,6 +1,8 @@
 ## Reading owed - P2 - a message the push already showed is not announced again at a COLD start, on the Mi 9T
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 **Built (2026-12-01), verified by the JVM, Rust and vitest suites and by COMPILING only**
 ([mobile](../frontend/mobile.md#a-message-the-push-showed-is-not-announced-again-at-the-boot)). The

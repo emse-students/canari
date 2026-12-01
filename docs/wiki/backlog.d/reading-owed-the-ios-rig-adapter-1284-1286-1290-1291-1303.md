@@ -1,6 +1,8 @@
 ## The iOS rig adapter (#1284-#1286, #1290, #1291, #1303): no board row has a verdict on the iPhone yet
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 **What is built:** the iOS rig adapter (#1284-#1286, #1290, #1291, #1303)
 

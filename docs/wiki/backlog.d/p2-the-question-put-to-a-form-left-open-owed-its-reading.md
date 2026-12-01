@@ -1,6 +1,8 @@
 ## P2 - the question put to a form left open: built, owed its reading and its day-one count
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 

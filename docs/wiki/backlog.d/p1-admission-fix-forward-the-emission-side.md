@@ -1,6 +1,8 @@
 ## P1 - the admission fix-forward, slice 3: a user holding no leaf asks a member instead of entering a group conversation alone
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 **BUILT 2026-11-30** ([slice 3](../protocols/admission-fix-forward.md#slice-3---the-emission-side-built-2026-11-30)):
 `externalJoin`'s `asANewPerson: 'ask'` answers `no_leaf_of_user` before building anything, and

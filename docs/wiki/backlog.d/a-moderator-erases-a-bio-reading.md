@@ -1,6 +1,8 @@
 ## P2 - Reading owed - a moderator erases a bio, on dev
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built 2026-11-30 ([moderation-and-blocking](../moderation-and-blocking.md#a-moderator-erases-a-bio-decision-16-2026-11-30)):
 `POST /api/users/:id/bio/erase` in core-service, asking social-service for a BDE moderator's scope, the REQUIRED

@@ -1,6 +1,8 @@
 ## Reading owed - the Rust half of a push in a killed Android app logs
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built and unit-tested on the host (the logger's routing), never run on a device: the Android-only wiring (`JNI_OnLoad`, the split plugin in `setup`) compiles on CI only ([mobile](../frontend/mobile.md#the-rust-half-of-a-push-in-a-killed-android-app-logs-184)).
 
