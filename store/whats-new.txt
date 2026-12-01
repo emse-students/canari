@@ -1,2 +1,2 @@
-version: 1.8.3
-Un membre d'un groupe privé peut envoyer son historique à une personne qui vient d'être ajoutée. Le bloc-notes devient « Mes notes ». Un ancien élève qui se connecte par Alumni retrouve son compte existant. La formation FSSS s'appelle désormais FISA. Une photo envoyée en réponse n'a plus de cadre, et sa citation en montre une miniature. Un fichier choisi affiche sa progression. Les courbes reviennent sur la page d'usage, et l'affichage des posts est plus soigné.
+version: 1.8.4
+Les photos partent en 1600 px par défaut, avec un bouton HD pour l'envoyer en pleine qualité. Dans CanaReels, glisse vers le cadenas pour filmer sans tenir le bouton. Un formulaire se duplique en un geste, et l'auteur d'un post peut le republier au nom d'une association. L'auteur d'un post peut masquer un commentaire. Le démineur demande avant chaque partie si elle est classée. Décrocher affiche l'appel tout de suite, et un message part même après une nuit en arrière-plan.
