@@ -1,6 +1,6 @@
 ## An allowlist rewriter for animated WebP and APNG, which leave with their metadata (2026-11-29, principle 1)
 
-target: 1.8.5
+target: 1.8.7
 
 **What is open.** `compressImage` keeps an animated WebP and an APNG as they are, since a canvas would keep one frame, and logs
 the pass-through at warn level (`[media] animated ... kept as it is`). Their EXIF/XMP is not stripped: a known, accepted

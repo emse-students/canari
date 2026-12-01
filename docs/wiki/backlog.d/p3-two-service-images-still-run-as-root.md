@@ -1,6 +1,6 @@
 ## P3 - two service images still run as root: the nginx frontend and media-service (Trivy DS-0002, 2026-10-23, narrowed 2026-11-11)
 
-target: 1.8.5
+target: 1.8.7
 
 Six of the eight images run as a non-root user since 2026-11-11, asserted by
 `.github/scripts/tests/image-user.test.mjs` ([cicd](../cicd.md#container-images-are-scanned-2026-10-23)).
