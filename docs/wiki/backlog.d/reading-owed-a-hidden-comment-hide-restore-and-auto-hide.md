@@ -1,6 +1,8 @@
 ## P2 - Reading owed - a hidden comment: the post owner's hide, its restore, and the five-report auto-hide
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built ([moderation-and-blocking](../moderation-and-blocking.md#a-hidden-comment),
 decisions 5, 15 and 17 of [moderation-authority](../moderation-authority.md)): the author of a post, or a

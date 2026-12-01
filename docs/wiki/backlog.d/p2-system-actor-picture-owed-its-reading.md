@@ -1,6 +1,8 @@
 ## P2 - the system actor's picture (Canari mark, never "CA"): built, owed its reading
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 **What is built** ([system-actor-avatar](../frontend/system-actor-avatar.md)): one client derivation
 (`utils/systemActor.ts`) and one server module (`posts/system-actor.ts`); `Avatar` draws the Canari mark

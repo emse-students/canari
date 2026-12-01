@@ -1,6 +1,8 @@
 ## Reading owed - chat photos leave at 1600 px, the HD switch keeps the large format, and a picture is always re-encoded
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built in #4226 ([chat](../frontend/modules/chat.md#chat-photos-are-sent-at-1600-px-with-an-hd-switch-2026-11-29);
 owner decision of 2026-11-29). On the first `1.8.4` alpha: (1) iPhone: a camera photo sent with the

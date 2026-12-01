@@ -1,6 +1,8 @@
 ## Reading owed - the in-app log reports a line lost at a record seam
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built and unit-tested, never read on a device ([mobile](../frontend/mobile.md#a-line-lost-at-a-record-seam-is-counted-not-inferred-184)).
 

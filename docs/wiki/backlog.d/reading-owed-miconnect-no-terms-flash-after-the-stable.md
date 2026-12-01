@@ -1,6 +1,8 @@
 ## Reading owed - MiConnect shows no "Conditions d'utilisation" page when nothing is owed, and no mojibake in flow titles (#4280)
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 **Built in #4280, applied to MiConnect only by a stable** (its blueprints and the two cache timeouts are
 written by the stable's deploy, [cicd](../cicd.md)); dev and production SHARE `miconnect.emse.fr`, so no

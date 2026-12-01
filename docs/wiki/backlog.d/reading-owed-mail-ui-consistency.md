@@ -1,6 +1,8 @@
 ## Reading owed - on the Mi 9T, the Mail screens are consistent and a wrong mail password says so
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built (2026-11-30): the graphic-consistency pass of the Mail tab and the Settings pages, and the
 native socket's end event moved onto the data channel

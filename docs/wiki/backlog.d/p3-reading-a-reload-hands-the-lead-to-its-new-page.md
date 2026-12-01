@@ -1,6 +1,8 @@
 ## P3 - Reading owed - the tab leader and its socket stay through a cancelled unload, and a reload hands the lead to its new page
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Shipped 2026-11-29: the leader releases its Web Lock, and the socket says `disconnect`, at the
 departure `utils/pageUnload.ts` decides (the `pagehide` after a `beforeunload`), never at

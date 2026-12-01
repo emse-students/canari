@@ -1,6 +1,8 @@
 ## Reading owed - The month's calendar as a saved project: migration 190 on dev, then publish and download on both phones
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built (owner, 2026-12-01): a space's BDE saves one project per month (photo and every setting,
 pre-filled from the previous month) and publishes it; readers whose agenda reaches the space get a

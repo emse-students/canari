@@ -1,6 +1,8 @@
 ## Reading owed - a text and an image sent on the iPhone after a night in the background (2026-11-30)
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 **Built and tested, never run on a device** ([offline-and-weak-network](../frontend/offline-and-weak-network.md#1310-a-connection-the-system-closed-is-reopened-2026-11-30)). A 1.8.3 iPhone log showed iOS closing the WebView's IndexedDB connections after about 8 h in the background; every text then stayed "En attente" (the send ratchet's count could not commit) and every image was handed back to the composer, until a cold start. Every IndexedDB store now opens through `IdbConnection`, which drops a closed connection and reopens it once; vitest proves it on `fake-indexeddb`, which is not WebKit.
 
