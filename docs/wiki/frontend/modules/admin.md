@@ -327,24 +327,39 @@ the count on each row of the hub and the dashboard's Administration row stay the
 - **Durable, per account, on the server** (migration `192_admin_queue_seen.sql`, table
   `admin_queue_seen(userId, queue, itemId)`): no clock, and the same answer after a reload and on
   every device of the account. `GET /api/moderation/admin-queues` answers `unseen` next to `counts`
-  from the SAME statement and the same predicates (`AdminQueuesService.queueStatus`);
-  `POST /api/moderation/admin-queues/:queue/seen` `{ ids }` records the ids that are pending AND in
-  the caller's scope (a forged id records nothing; 403 for a queue the caller cannot act on), prunes
-  the caller's rows whose item left the queue, and sends the caller's own sessions the
-  `admin.queues.changed` frame (`AdminQueueSignal.changedFor`: nobody else is told), so a second
-  phone drops its dot without being opened.
-- **New again**: a NEW item has no row, so it lights the dot (the frame sent when it is filed already
-  makes every handler recount). An event that waits AGAIN - a validated one reopened by a date move or
-  a co-organiser (`announceEventReopened`) - loses every account's marker for it, so it is news again.
-  A report only ever enters the queue once.
+  from ONE scan per queue (`AdminQueuesService.queueStatus`: `count(*)` and `count(*) FILTER (WHERE NOT
+  seen)` over the same pending-in-scope rows); `POST /api/moderation/admin-queues/:queue/seen`
+  `{ ids }` records the ids that are pending AND in the caller's scope (a forged or out-of-scope id
+  records nothing; 403 for a queue the caller cannot act on) and answers `{ marked, counts, unseen }`
+  - the status AFTER the write, drawn directly by the client with no second request. Only when
+  something was NEWLY marked does it send the caller's own sessions the `admin.queues.changed` frame
+  (`AdminQueueSignal.changedFor`: nobody else is told), so a second phone drops its dot without being
+  opened, and a page re-marking what it already marked changes and tells nothing.
+- **A marker never outlives its item's wait, whichever code moved the item**: database triggers of
+  migration 192 delete it in the SAME transaction as any status change of the report or the event
+  (validation, rejection, review, dismissal - and a REOPENING, the date move of
+  `AssociationsService` or the co-organiser acceptance of `CoorganisationService`) and as its deletion.
+  There is no code to forget: a new path can only leave the dot lit, never dark. A report enters the
+  queue once; an event that waits AGAIN has lost every marker, so it is news again.
+- **What the page draws is what gets marked**: `listAllReports` now lists the PENDING reports first,
+  then the newest (it took the 50 newest of any status, so a pending report could be crowded off the
+  page and never marked). Past 50 pending reports the rest are not drawn and so stay unseen, which
+  keeps the dot lit - the honest answer for work nobody has looked at. The page runs the marking
+  UNTRACKED, once per drawn set (an effect that followed the store's unseen counts re-sent at every
+  answer, forever, for a report filed while the page was open: pinned by `page.seenMarker.svelte.test.ts`
+  with the real store). The agenda page and the store send nothing when the server sent no `unseen` for
+  the queue (an association admin who is no validator opens the page: no 403 at every load), nor when
+  it counts none unseen; before the first answer the store awaits the counts.
 - **A wrong "seen" would hide news, so every failure keeps the dot lit**: a refusal, a lost answer or
-  an ended session sends nothing more and the next listing tries again. The store sends nothing when
-  the server already counts none unseen in that queue, so a page reloading after each action asks
-  nothing. An answer without `unseen` (an older server) counts the whole queue, as before.
+  an ended session sends nothing more and the next listing tries again. An answer with a count and no
+  `unseen` (a server older than the markers) counts the whole queue, as before, and is accused at
+  error level once per account ([legacy-compatibility](../../legacy-compatibility.md), removal
+  2026-12-15 at the latest).
 - Pinned by `adminQueueCounts.svelte.test.ts`, `placeBadge.svelte.test.ts`,
-  `page.muteGating.svelte.test.ts` (the pending reports drawn are marked), `admin-queues.service.spec.ts`
-  and, against PostgreSQL, `bde-moderation.integration.spec.ts` (new, seen, pruned, per account, out
-  of scope, reopened). Erased with the account (`account-erasure.ts`); register
+  `page.muteGating.svelte.test.ts` and `page.seenMarker.svelte.test.ts` (the pending reports drawn are
+  marked, once), `admin-queues.service.spec.ts` and, against PostgreSQL,
+  `bde-moderation.integration.spec.ts` (new, seen, per account, a real out-of-scope report, the
+  triggers on handling, reopening and deletion). Erased with the account (`account-erasure.ts`); register
   [C36](../../compliance/register-of-processing.md).
 
 ## Read access (`/admin/read-access`)

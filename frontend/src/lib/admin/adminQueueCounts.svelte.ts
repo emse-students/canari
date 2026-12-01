@@ -47,6 +47,10 @@ export const ADMIN_QUEUES_CHANGED_FRAME = 'admin.queues.changed';
 
 let counts = $state<AdminQueueCounts>({});
 let unseen = $state<AdminQueueUnseen>({});
+/** An answer was applied for this account: before it, `unseen` being absent says nothing. */
+let answered = false;
+/** The older-server fallback was already accused for this account (once, not on every answer). */
+let accusedOlderServer = false;
 /** The request on the wire, and the account it was sent for. */
 let inFlight: { owner: string | null; sentIn: number; done: Promise<void> } | null = null;
 /** A load was asked while one was on the wire: one more is sent when it lands (trailing). */
@@ -62,6 +66,8 @@ onPeerNamesEnded(() => {
   epoch++;
   counts = {};
   unseen = {};
+  answered = false;
+  accusedOlderServer = false;
 });
 
 /**
@@ -133,16 +139,45 @@ export const adminQueueCounts = {
 };
 
 /**
+ * Draws an answer of the server (the counts' or a marking's: both carry `counts` and `unseen`). A
+ * seen queue that comes back with a count and NO `unseen` is a server older than the markers
+ * (docs/wiki/legacy-compatibility.md): the dot falls back to the whole queue, and that fallback is
+ * accused once per account at error level - a current server never answers one without the other,
+ * so reaching it means the primary path failed.
+ */
+function applyAnswer(body: unknown): void {
+  counts = readAdminQueueCounts(body);
+  unseen = readAdminQueueUnseen(body);
+  answered = true;
+  const fallback = SEEN_KEYS.filter((k) => counts[k] !== undefined && unseen[k] === undefined);
+  if (fallback.length > 0 && !accusedOlderServer) {
+    accusedOlderServer = true;
+    console.error(
+      `[adminQueueCounts] the server sent ${fallback.join(', ')} counts with no unseen: the dot counts the whole queue (older server)`
+    );
+  }
+  Log.d('adminQueueCounts', 'loaded', { counts, unseen });
+}
+
+/**
  * THE PAGE OF A QUEUE DREW THESE ITEMS: they are no longer news for this reader (the dot goes out
  * once the server has them as seen, on every device). Called by the agenda page and the reported
  * posts page with the ids they LISTED - never "everything pending", so an item that arrived after
- * the page's read stays news. Nothing is sent when the server already counts none unseen in that
- * queue, so a page reloading after each action asks nothing; an item that waits again is unseen
- * again on the server and the next listing sends it. A failure keeps the dot lit (a wrong "seen"
- * would hide news) and is said; the next listing tries again.
+ * the page's read stays news. CALLERS RUN IT UNTRACKED (`untrack`): it reads the unseen counts, and
+ * an effect that followed them would send again at every answer.
+ *
+ * Nothing is sent when the reader has nothing unseen in that queue, or when the queue is not theirs
+ * to act on (`unseen[queue]` absent: an association admin who is no validator opens the agenda page
+ * and would be refused with a 403 at every load). Before any answer was drawn, `unseen` says
+ * nothing, so the first counts are awaited. The server answers the status after the write, which is
+ * drawn directly - no second request. A failure keeps the dot lit (a wrong "seen" would hide news)
+ * and is said; the next listing tries again.
  */
 export async function markQueueSeen(queue: SeenQueueKey, ids: readonly string[]): Promise<void> {
-  if (ids.length === 0 || unseen[queue] === 0) return;
+  if (ids.length === 0) return;
+  if (!answered) await loadAdminQueueCounts();
+  const open = unseen[queue];
+  if (open === undefined || open === 0) return;
   const owner = currentUserId();
   const sentIn = epoch;
   try {
@@ -155,12 +190,13 @@ export async function markQueueSeen(queue: SeenQueueKey, ids: readonly string[])
       Log.w('adminQueueCounts', `${queue} not marked seen: HTTP ${res.status}, the dot stays lit`);
       return;
     }
+    const body: unknown = await res.json();
     if (sentIn !== epoch || currentUserId() !== owner) {
-      Log.d('adminQueueCounts', `${queue} seen for an account that has ended: not recounted`);
+      Log.d('adminQueueCounts', `${queue} seen for an account that has ended: not drawn`);
       return;
     }
+    applyAnswer(body);
     Log.d('adminQueueCounts', `${queue} marked seen (${ids.length} listed)`);
-    await loadAdminQueueCounts();
   } catch (err) {
     if (isTransportFailure(err)) {
       Log.d('adminQueueCounts', `${queue} not marked seen, no answer: the next listing retries`);
@@ -201,9 +237,7 @@ export function loadAdminQueueCounts(): Promise<void> {
         Log.d('adminQueueCounts', 'answer for an account that has ended: dropped');
         return;
       }
-      counts = readAdminQueueCounts(body);
-      unseen = readAdminQueueUnseen(body);
-      Log.d('adminQueueCounts', 'loaded', { counts, unseen });
+      applyAnswer(body);
     } catch (err) {
       if (isTransportFailure(err)) {
         Log.d('adminQueueCounts', 'no answer, the badges keep their last counts');

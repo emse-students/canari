@@ -191,26 +191,38 @@ describe('AdminQueuesService', () => {
       expect(await none.service.queueStatus('member', false)).toEqual({ counts: {}, unseen: {} });
     });
 
-    it('marks only the ids the page drew, pending and in scope, then prunes and tells the account', async () => {
-      const { service, query, signal } = make({ moderates: true });
+    it('reads each seen queue in ONE scan: the whole count and the unseen count together', async () => {
+      const { service, query } = make({ moderates: true, row: { moderation: 1 } });
+      await service.queueStatus('mod', false);
+      const sql = query.mock.calls[0][0] as string;
+      expect(sql.match(/FROM content_reports r/g)).toHaveLength(1);
+      expect(sql).toContain('FILTER (WHERE NOT');
+    });
+
+    it('marks only the ids the page drew, pending and in scope, and tells the account', async () => {
+      const { service, query, signal } = make({ moderates: true, row: { moderation: 2 } });
       const id = '11111111-1111-4111-8111-111111111111';
-      query.mockResolvedValueOnce([{ itemId: id }] as never).mockResolvedValueOnce([] as never);
-      expect(await service.markSeen('mod', false, 'moderation', [id, 'not-a-uuid', id])).toBe(1);
+      query.mockResolvedValueOnce([{ itemId: id }] as never);
+      const answer = await service.markSeen('mod', false, 'moderation', [id, 'not-a-uuid', id]);
+      expect(answer.marked).toBe(1);
+      // The answer carries the status after the write, so the caller asks nothing more.
+      expect(answer.counts).toEqual({ moderation: 2 });
       const [insert, params] = query.mock.calls[0];
       expect(insert).toContain('INSERT INTO admin_queue_seen');
       expect(insert).toContain('ON CONFLICT DO NOTHING');
       expect(insert).toContain("status = 'pending'");
       expect(params).toEqual(['mod', false, [id]]);
-      expect(query.mock.calls[1][0]).toContain('DELETE FROM admin_queue_seen');
       expect(signal.changedFor).toHaveBeenCalledWith('mod');
     });
 
-    it('writes no marker for an empty page but still prunes', async () => {
-      const { service, query } = make({ validates: true });
-      query.mockResolvedValue([] as never);
-      expect(await service.markSeen('val', false, 'agenda', [])).toBe(0);
-      expect(query).toHaveBeenCalledTimes(1);
-      expect(query.mock.calls[0][0]).toContain('DELETE FROM admin_queue_seen');
+    it('tells nobody when nothing was newly marked, and writes nothing for an empty page', async () => {
+      const { service, query, signal } = make({ validates: true, row: { agenda: 1 } });
+      query.mockResolvedValueOnce([] as never);
+      const id = '11111111-1111-4111-8111-111111111111';
+      expect((await service.markSeen('val', false, 'agenda', [id])).marked).toBe(0);
+      expect((await service.markSeen('val', false, 'agenda', [])).marked).toBe(0);
+      expect(query.mock.calls.filter((c) => String(c[0]).includes('INSERT INTO'))).toHaveLength(1);
+      expect(signal.changedFor).not.toHaveBeenCalled();
     });
 
     it('refuses a queue the caller cannot act on', async () => {

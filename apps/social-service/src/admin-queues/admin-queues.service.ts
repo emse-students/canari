@@ -98,7 +98,7 @@ const SEEN_QUEUES: Record<
 /** The caller `$1` has a seen row for item `item` (an SQL expression) of `queue`. */
 function seenRowSql(queue: SeenQueueKey, item: string): string {
   return `EXISTS (SELECT 1 FROM admin_queue_seen aqs
-      WHERE aqs."userId" = $1::varchar AND aqs.queue = '${queue}' AND aqs."itemId" = ${item}::text)`;
+      WHERE aqs."userId" = $1::varchar AND aqs.queue = '${queue}' AND aqs."itemId" = ${item})`;
 }
 
 /**
@@ -190,6 +190,7 @@ export class AdminQueuesService {
   ): Promise<{ counts: AdminQueueCounts; unseen: AdminQueueUnseen }> {
     const doors = await this.seenQueueDoors(userId, isGlobalAdmin);
     const columns: string[] = [];
+    const scans: string[] = [];
     if (isGlobalAdmin) {
       columns.push(`(SELECT count(*)::int FROM profile_correction_requests pcr
           WHERE ${profileCorrectionPendingSql('pcr')}) AS "profile-corrections"`);
@@ -199,17 +200,21 @@ export class AdminQueuesService {
     for (const queue of SEEN_QUEUE_KEYS) {
       if (!doors[queue]) continue;
       const q = SEEN_QUEUES[queue];
-      const where = `${q.pending} AND ${q.scope}`;
-      columns.push(`(SELECT count(*)::int FROM ${q.from} ${q.alias} WHERE ${where}) AS "${queue}"`);
-      columns.push(`(SELECT count(*)::int FROM ${q.from} ${q.alias} WHERE ${where}
-          AND NOT ${seenRowSql(queue, `${q.alias}.id`)}) AS "${queue}_unseen"`);
+      // ONE scan per queue: the pending items in scope, counted whole and counted unseen together.
+      scans.push(`(SELECT count(*)::int AS total,
+            (count(*) FILTER (WHERE NOT ${seenRowSql(queue, `${q.alias}.id`)}))::int AS unseen
+          FROM ${q.from} ${q.alias} WHERE ${q.pending} AND ${q.scope}) AS "scan_${queue}"`);
+      columns.push(
+        `"scan_${queue}".total AS "${queue}"`,
+        `"scan_${queue}".unseen AS "${queue}_unseen"`
+      );
     }
     if (columns.length === 0) {
       this.logger.debug(`[ADMIN_QUEUES] ${userId.slice(0, 8)} opens no admin queue: no counts`);
       return { counts: {}, unseen: {} };
     }
     const rows: Record<string, unknown>[] = await this.reports.manager.query(
-      `SELECT ${columns.join(',\n  ')}`,
+      `SELECT ${columns.join(',\n  ')}${scans.length > 0 ? `\n  FROM ${scans.join(', ')}` : ''}`,
       [userId, isGlobalAdmin]
     );
     const counts: AdminQueueCounts = {};
@@ -233,16 +238,18 @@ export class AdminQueuesService {
    * so they stop lighting the navigation bar's dot. `itemIds` are the ids the page DREW - never
    * "everything pending now", which would swallow an item that arrived between the page's read and
    * this call. Only ids that are pending AND within the caller's scope are recorded, so a forged id
-   * records nothing. The caller's rows for items that have since left the queue are deleted (the
-   * table never outgrows the queues). The caller's sessions are told to recount. Returns the number
-   * of items newly marked.
+   * records nothing. A marker never outlives its item's wait: the triggers of migration 192 delete it
+   * in the transaction of whatever handles, reopens or deletes the item. The caller's sessions are
+   * told to recount ONLY when something was newly marked (a page re-marking what it already marked
+   * changes nothing and tells nobody). Answers the number newly marked and the caller's status AFTER
+   * the write, so the asking session needs no second request.
    */
   async markSeen(
     userId: string,
     isGlobalAdmin: boolean,
     queue: SeenQueueKey,
     itemIds: readonly string[]
-  ): Promise<number> {
+  ): Promise<{ marked: number; counts: AdminQueueCounts; unseen: AdminQueueUnseen }> {
     const doors = await this.seenQueueDoors(userId, isGlobalAdmin);
     if (!doors[queue]) {
       throw new ForbiddenException(`The ${queue} queue is not open to this account`);
@@ -253,24 +260,18 @@ export class AdminQueuesService {
     if (ids.length > 0) {
       const inserted: unknown[] = await this.reports.manager.query(
         `INSERT INTO admin_queue_seen ("userId", queue, "itemId")
-         SELECT $1::varchar, '${queue}', ${q.alias}.id::text FROM ${q.from} ${q.alias}
+         SELECT $1::varchar, '${queue}', ${q.alias}.id FROM ${q.from} ${q.alias}
          WHERE ${q.alias}.id = ANY($3::uuid[]) AND ${q.pending} AND ${q.scope}
          ON CONFLICT DO NOTHING RETURNING "itemId"`,
         [userId, isGlobalAdmin, ids]
       );
       marked = inserted.length;
     }
-    await this.reports.manager.query(
-      `DELETE FROM admin_queue_seen aqs WHERE aqs."userId" = $1::varchar AND aqs.queue = '${queue}'
-         AND NOT EXISTS (SELECT 1 FROM ${q.from} ${q.alias}
-           WHERE ${q.alias}.id::text = aqs."itemId" AND ${q.pending})`,
-      [userId]
-    );
     this.logger.debug(
       `[ADMIN_QUEUES] ${userId.slice(0, 8)} saw ${queue}: ${ids.length} listed, ${marked} newly seen`
     );
-    await this.signal.changedFor(userId);
-    return marked;
+    if (marked > 0) await this.signal.changedFor(userId);
+    return { marked, ...(await this.queueStatus(userId, isGlobalAdmin)) };
   }
 
   /**

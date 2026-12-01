@@ -10,6 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
+import { RouteParams } from '../common/route-params';
 import {
   AdminQueuesService,
   MAX_SEEN_IDS,
@@ -32,6 +33,8 @@ import {
  * `unseen` (owner, 2026-12-01) is the part of the agenda's and the reports' counts the caller has
  * never had listed: what the navigation bar's dot draws, while `counts` stays the whole queue.
  */
+// `:queue` is a name checked against SEEN_QUEUE_KEYS by the handler, never an id.
+@RouteParams({ queue: 'opaque' })
 @Controller('moderation/admin-queues')
 export class AdminQueuesController {
   constructor(private readonly queues: AdminQueuesService) {}
@@ -58,7 +61,7 @@ export class AdminQueuesController {
     @Body() body: { ids?: unknown },
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
-  ): Promise<{ marked: number }> {
+  ): Promise<{ marked: number; counts: AdminQueueCounts; unseen: AdminQueueUnseen }> {
     if (!(SEEN_QUEUE_KEYS as readonly string[]).includes(queue)) {
       throw new BadRequestException(`No seen marker for the queue "${queue}"`);
     }
@@ -70,8 +73,6 @@ export class AdminQueuesController {
     ) {
       throw new BadRequestException(`"ids" must be a list of at most ${MAX_SEEN_IDS} ids`);
     }
-    return {
-      marked: await this.queues.markSeen(userId, ga === 'true', queue as SeenQueueKey, ids),
-    };
+    return this.queues.markSeen(userId, ga === 'true', queue as SeenQueueKey, ids);
   }
 }

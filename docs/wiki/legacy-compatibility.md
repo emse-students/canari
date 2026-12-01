@@ -660,6 +660,22 @@ absent from production for a week. Then make `announcedFields` required on the m
 `assertJoinAnnounced`, the branch above, `predatesAnonymousCursusJoin`, the constant, their tests and this
 entry.
 
+### Removal once both estates serve the release carrying migration 192, 2026-12-15 at the latest - the dashboard dot counting a whole queue when the server sends no `unseen` (owner, 2026-12-01)
+
+`adminQueueCounts.news` (`frontend/src/lib/admin/adminQueueCounts.svelte.ts`) counts the agenda and the
+reported posts by what the reader never had listed (`unseen`, answered by `GET /api/moderation/admin-queues`
+since migration 192). A server that answers a count with NO `unseen` for one of them predates the
+markers; the dot then falls back to the WHOLE queue, which is how it behaved before, and the
+fallback is accused at error level once per account (`[adminQueueCounts] ... older server`), because a
+current server never sends one without the other. A client and its server deploy from the same tag, so
+the only older server a new client meets is an estate that lags the other (the declared dev/prod
+version gap, [dev-environment](infrastructure/dev-environment.md)).
+
+**Removed when** both estates serve the release carrying the markers, and at the latest on 2026-12-15:
+delete the `?? counts[key]` fallback in `news`, the `accusedOlderServer` branch of `applyAnswer`, and
+their test (`accuses the whole-queue fallback of an older server, once`). Nothing to wait for on the
+users' side: no installed app sends anything to this server that an old server needed.
+
 ### Removal once both estates serve 1.8.4 - the client still declaring `admin-queues-1` (2026-11-29)
 
 **Site:** `ADMIN_QUEUES_CAPABILITY` and its place in `SOCKET_CAPABILITIES`

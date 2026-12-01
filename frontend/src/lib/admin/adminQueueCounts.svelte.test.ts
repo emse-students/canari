@@ -284,23 +284,65 @@ describe('adminQueueCounts', () => {
       expect(adminQueueCounts.news).toBe(5);
     });
 
-    it('marks the listed ids seen, then recounts', async () => {
+    it('marks the listed ids seen and draws the status the server answers, with no second request', async () => {
       apiFetch.mockResolvedValueOnce(
         answer(200, { counts: { moderation: 2 }, unseen: { moderation: 2 } })
       );
       await loadAdminQueueCounts();
-      apiFetch
-        .mockResolvedValueOnce(answer(200, { marked: 2 }))
-        .mockResolvedValueOnce(
-          answer(200, { counts: { moderation: 2 }, unseen: { moderation: 0 } })
-        );
+      apiFetch.mockResolvedValueOnce(
+        answer(200, {
+          marked: 2,
+          counts: { moderation: 2 },
+          unseen: { moderation: 0 },
+        })
+      );
       await markQueueSeen('moderation', ['r1', 'r2']);
+      expect(apiFetch).toHaveBeenCalledTimes(2);
       expect(apiFetch).toHaveBeenNthCalledWith(
         2,
         'https://social.test/api/moderation/admin-queues/moderation/seen',
         expect.objectContaining({ method: 'POST', body: JSON.stringify({ ids: ['r1', 'r2'] }) })
       );
       expect(adminQueueCounts.news).toBe(0);
+    });
+
+    it('asks nothing for a queue the reader cannot act on (no unseen, so no 403 at every load)', async () => {
+      apiFetch.mockResolvedValueOnce(
+        answer(200, { counts: { moderation: 1 }, unseen: { moderation: 1 } })
+      );
+      await loadAdminQueueCounts();
+      apiFetch.mockClear();
+      await markQueueSeen('agenda', ['e1']);
+      expect(apiFetch).not.toHaveBeenCalled();
+    });
+
+    it('before any answer was drawn, awaits the counts and then decides', async () => {
+      // A fresh account: nothing was answered yet.
+      ended.listeners.forEach((l) => l());
+      apiFetch.mockResolvedValueOnce(answer(200, { counts: { agenda: 1 }, unseen: { agenda: 1 } }));
+      apiFetch.mockResolvedValueOnce(
+        answer(200, { marked: 1, counts: { agenda: 1 }, unseen: { agenda: 0 } })
+      );
+      await markQueueSeen('agenda', ['e1']);
+      expect(apiFetch).toHaveBeenCalledTimes(2);
+      expect(adminQueueCounts.news).toBe(0);
+    });
+
+    it('accuses the whole-queue fallback of an older server, once', async () => {
+      ended.listeners.forEach((l) => l());
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        apiFetch.mockImplementation(async () =>
+          answer(200, { counts: { agenda: 2, moderation: 1 } })
+        );
+        await loadAdminQueueCounts();
+        await loadAdminQueueCounts();
+        expect(adminQueueCounts.news).toBe(3);
+        expect(error).toHaveBeenCalledTimes(1);
+        expect(String(error.mock.calls[0][0])).toContain('older server');
+      } finally {
+        error.mockRestore();
+      }
     });
 
     it('sends nothing for an empty page, nor when the server already counts none unseen', async () => {

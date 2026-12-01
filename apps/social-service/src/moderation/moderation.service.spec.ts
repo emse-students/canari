@@ -48,7 +48,8 @@ describe('ModerationService - reports', () => {
       createQueryBuilder: jest.fn(() => reportQb),
     };
     reportQb = {};
-    for (const m of ['orderBy', 'take', 'skip', 'where']) reportQb[m] = jest.fn(() => reportQb);
+    for (const m of ['orderBy', 'addOrderBy', 'take', 'skip', 'where'])
+      reportQb[m] = jest.fn(() => reportQb);
     reportQb.getMany = jest.fn(() => reportRepo.find());
     // The hide and the republications it drops are one transaction, run on the same query mock.
     reportRepo.manager.transaction.mockImplementation((fn: (m: unknown) => unknown) =>

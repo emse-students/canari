@@ -674,17 +674,33 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         )
       ).rows.map((r: { id: string }) => r.id);
       expect(mine).toHaveLength(3);
-      // A page that drew two of the three: those two stop counting, the third stays news. An id
-      // outside the caller's reach (gaMod's, never listed to seMod) records nothing.
-      const foreign = '30000000-0000-4000-8000-000000000099';
-      expect(await queues.markSeen('seMod', false, 'moderation', [mine[0], mine[1], foreign])).toBe(
-        2
+      // A page that drew two of the three: those two stop counting, the third stays news. A REAL
+      // pending report outside seMod's reach (gaStudent's post, 0002: the scope half of the INSERT)
+      // and an id that is no report records nothing.
+      const outOfScope = '30000000-0000-4000-8000-000000000002';
+      expect(mine).not.toContain(outOfScope);
+      const first = await queues.markSeen('seMod', false, 'moderation', [
+        mine[0],
+        mine[1],
+        outOfScope,
+        '30000000-0000-4000-8000-000000000099',
+      ]);
+      expect(first.marked).toBe(2);
+      // The answer carries the status AFTER the write: the asking session needs no second request.
+      expect(first.unseen).toEqual({ moderation: 1 });
+      expect(first.counts).toEqual({ moderation: 3 });
+      // Marking what is already marked writes and tells nothing.
+      expect((await queues.markSeen('seMod', false, 'moderation', [mine[0]])).marked).toBe(0);
+      const seenRows = async (user: string, queue: string) =>
+        (
+          await client.query(
+            `SELECT "itemId" FROM admin_queue_seen WHERE "userId" = $1 AND queue = $2 ORDER BY "itemId"`,
+            [user, queue]
+          )
+        ).rows.map((r: { itemId: string }) => r.itemId);
+      expect(await seenRows('seMod', 'moderation')).toEqual(
+        [mine[0], mine[1]].sort((a, b) => (a < b ? -1 : 1))
       );
-      expect(await queues.markSeen('seMod', false, 'moderation', [mine[0]])).toBe(0);
-      const after = await queues.queueStatus('seMod', false);
-      expect(after.unseen).toEqual({ moderation: 1 });
-      // The queue itself is untouched: the row on the dashboard still counts all of it.
-      expect(after.counts).toEqual({ moderation: 3 });
       // Another account's markers are its own: gaMod has seen nothing.
       expect((await queues.queueStatus('gaMod', false)).unseen).toEqual({ moderation: 3 });
       // A NEW report after the last viewing lights the dot again.
@@ -693,15 +709,14 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         ['30000000-0000-4000-8000-0000000000aa', P.clubSePost]
       );
       expect((await queues.queueStatus('seMod', false)).unseen).toEqual({ moderation: 2 });
-      // An item that left the queue is pruned at the next marking, so the table never outgrows it.
+      // A marker NEVER OUTLIVES ITS ITEM'S WAIT, whichever code path moved the item: the trigger
+      // deletes it in the statement that handles the report, with no marking in between.
       await client.query(`UPDATE content_reports SET status = 'dismissed' WHERE id = $1`, [
         mine[0],
       ]);
-      await queues.markSeen('seMod', false, 'moderation', []);
-      const left = await client.query(
-        `SELECT "itemId" FROM admin_queue_seen WHERE "userId" = 'seMod' AND queue = 'moderation'`
-      );
-      expect(left.rows.map((r: { itemId: string }) => r.itemId)).toEqual([mine[1]]);
+      expect(await seenRows('seMod', 'moderation')).toEqual([mine[1]]);
+      await client.query(`DELETE FROM content_reports WHERE id = $1`, [mine[1]]);
+      expect(await seenRows('seMod', 'moderation')).toEqual([]);
       await client.query(`DELETE FROM content_reports WHERE id = $1`, [
         '30000000-0000-4000-8000-0000000000aa',
       ]);
@@ -713,18 +728,38 @@ maybe('BDE moderation scope against PostgreSQL', () => {
           [A.clubSe]
         )
       ).rows[0].id as string;
-      expect(await queues.markSeen('seVal', false, 'agenda', [ev])).toBe(1);
+      expect((await queues.markSeen('seVal', false, 'agenda', [ev])).marked).toBe(1);
       expect((await queues.queueStatus('seVal', false)).unseen).toEqual({ agenda: 0 });
       expect((await queues.queueStatus('seVal', false)).counts).toEqual({ agenda: 1 });
       await expect(queues.markSeen('seVal', false, 'moderation', [ev])).rejects.toBeInstanceOf(
         ForbiddenException
       );
-      // An event that waits AGAIN is news again: the reopening deletes its markers.
+      // A validator is not a moderator: the agenda marker of an event outside its reach records nothing.
+      const clubGaEvent = (
+        await client.query(
+          `SELECT e.id FROM association_calendar_events e WHERE e.status = 'pending' AND e."associationId" = $1`,
+          [A.clubGa]
+        )
+      ).rows[0].id as string;
+      expect((await queues.markSeen('seVal', false, 'agenda', [clubGaEvent])).marked).toBe(0);
+      // A VALIDATED event that is reopened is news again. The marker leaves with the validation (the
+      // trigger, same transaction), and the reopening is the statement co-organiser acceptance runs
+      // (`CoorganisationService`), so the account sees it as new without any code of ours in between.
       await client.query(
-        `DELETE FROM admin_queue_seen WHERE queue = 'agenda' AND "itemId" = $1::text`,
+        `UPDATE association_calendar_events SET status = 'validated' WHERE id = $1`,
+        [ev]
+      );
+      expect(await seenRows('seVal', 'agenda')).toEqual([]);
+      await client.query(
+        `UPDATE association_calendar_events SET status = 'pending' WHERE id = $1 AND status = 'validated'`,
         [ev]
       );
       expect((await queues.queueStatus('seVal', false)).unseen).toEqual({ agenda: 1 });
+      // A seen event that is DELETED while pending leaves no marker behind.
+      await queues.markSeen('seVal', false, 'agenda', [ev]);
+      expect(await seenRows('seVal', 'agenda')).toEqual([ev]);
+      await client.query(`DELETE FROM association_calendar_events WHERE id = $1`, [ev]);
+      expect(await seenRows('seVal', 'agenda')).toEqual([]);
     } finally {
       await ds.destroy();
       await client.query(`UPDATE content_reports SET status = 'pending'`);
