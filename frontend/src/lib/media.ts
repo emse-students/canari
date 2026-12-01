@@ -59,6 +59,10 @@ export type MediaType = 'image' | 'video' | 'audio' | 'file';
  *   AGE unless the space's save claims it, which binds it to that one space. So a poster is never an
  *   object another surface shows, and removing it can never send a post's image to the sweep
  *   ([bookings-chantier](docs/wiki/bookings-chantier.md)).
+ * - `'calendar-sheet-pending'` - what the month calendar editor UPLOADS (a month's photo, a published
+ *   PDF or PNG), and nothing else does: the same rules as a poster - deleted by AGE unless the
+ *   month's save or publication claims it, which binds it to that one space
+ *   ([calendar](docs/wiki/frontend/modules/calendar.md)).
  * - `'chat-reel'` - a CanaReel sent in a conversation: deleted by AGE, 30 days after upload, and
  *   counted against the member's 500 MB a day. Naming it can only SHORTEN an object's life, which
  *   is why the client may set it ([media-service](docs/wiki/services/media-service.md)).
@@ -84,6 +88,7 @@ export type MediaRetentionClass =
   | 'reel'
   | 'reel-pending'
   | 'poster-pending'
+  | 'calendar-sheet-pending'
   | 'chat-reel';
 
 export interface MediaRef {

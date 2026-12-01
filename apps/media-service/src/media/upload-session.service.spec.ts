@@ -125,7 +125,6 @@ function rig(existingDir?: string, sharedMedia?: InstanceType<typeof MediaServic
     warn: recordWarn,
     error: () => {},
   };
-  const meta = (media as unknown as { meta: { items: Record<string, { size?: number }> } }).meta;
   const real = media.registerUpload.bind(media);
   media.registerUpload = (async (
     id: string,
@@ -138,7 +137,6 @@ function rig(existingDir?: string, sharedMedia?: InstanceType<typeof MediaServic
     registered.push({ id, size });
     // Every argument forwarded: the stamp, and the date the erased-owner record compares.
     await (real as (...a: unknown[]) => Promise<void>)(id, o, c, size, cb, ...rest);
-    void meta;
   }) as never;
   return { svc, media, dir, stored, failStore, failAfterWrite, registered, warned };
 }
