@@ -8,7 +8,7 @@
   import { isDeletedAccountHere } from '$lib/utils/deletedAccountMarker';
   import {
     conversationRecency,
-    deriveConversationIdentity,
+    resolveStoredConversationPresentation,
     resolveConversationListPresentation,
   } from '$lib/utils/chat/conversations';
   import ConversationTile from '$lib/components/chat/ConversationTile.svelte';
@@ -42,18 +42,7 @@
   let idbLoading = $state(true);
 
   function buildItemFromMeta(meta: ConversationMeta, uid: string): ConvItem {
-    const identity = deriveConversationIdentity(meta.name, uid, meta.id);
-    const pres = resolveConversationListPresentation(
-      {
-        id: meta.id,
-        name: meta.name,
-        contactName: identity.contactName,
-        conversationType: identity.conversationType,
-        directPeerId: identity.directPeerId,
-        metaName: meta.name,
-      },
-      uid
-    );
+    const pres = resolveStoredConversationPresentation(meta, uid);
     return {
       meta,
       contactId: pres.contactId,
