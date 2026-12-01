@@ -25,7 +25,7 @@
    * ONE LESSON OF THE TUTORIAL, as a screen (owner, 2026-11-27): Le Pic beside a speech bubble that says the
    * goal and then each step of the lamp, the playable mini-grid with its marks, the legend of the three
    * colours, and a bottom bar - restart, the miner's lamp, skip. Solving the lesson (the mini-grid says so,
-   * once) records it as done on this device and shows the solved panel UNDER the grid, which stays on screen. The lessons and their proofs are
+   * once) records it as done on this device and shows the solved state in the bubble's place (the title, the position) and in the bar's place (next lesson, back), the grid staying on screen. The lessons and their proofs are
    * `lessons.ts` / `patterns.ts`, untouched: this is only how one is read.
    * docs/wiki/frontend/modules/minesweeper.md, "The tutorial path"
    */
@@ -56,6 +56,8 @@
   const lastStep = $derived(hintStep !== null && hintStep + 1 >= stepCount);
   /** The lamp pulses until it was pressed once on this device. */
   const pulse = $derived(hintStep === null && !progress.lampUsed);
+  /** The ONE height of the bottom bar, shared by the playing bar and the solved panel so the board never gains or loses a row at the solve. */
+  const barHeight = 'min-h-20';
   const isPattern = $derived(place.tab === 'patterns');
 
   /**
@@ -111,7 +113,7 @@
     hintStep = stepCount - 1;
   }
 
-  // The success is ANNOUNCED by moving focus to the panel's title (the bubble's live region only reads the last hint).
+  // The success is ANNOUNCED by moving focus to the summary title, and by nothing else: while solved the bubble is NOT a live region (it would read the same words a second time).
   $effect(() => {
     if (outcome === 'solved' && solvedTitle) solvedTitle.focus({ preventScroll: true });
   });
@@ -160,6 +162,30 @@
   {/if}
 {/snippet}
 
+<!-- THE SOLVED SUMMARY TAKES THE BUBBLE'S PLACE (2026-12-01: stacked in a panel under the grid it took the board's height, 0-12 px
+     at text 130% on 360x640): the bubble already has one fixed height, so the success replaces the text in it and the board keeps
+     exactly the room it had while playing. The last step's text stays under it (the "why" of the solve), scrolling inside the bubble. The title is focused when it appears and is the ONLY announcement: the bubble drops its live region while solved. -->
+{#snippet solvedSummary()}
+  <div class="flex items-start gap-2" data-testid="tutorial-solved-summary">
+    <span
+      class="bg-accent text-on-accent font-display shrink-0 rounded-full px-2.5 py-0.5 text-sm font-bold"
+      data-testid="tutorial-solved-name"
+    >
+      {shortName(lesson.title())}
+    </span>
+    <h2
+      bind:this={solvedTitle}
+      tabindex="-1"
+      class="font-display text-text-main min-w-0 flex-1 text-base leading-tight font-bold outline-none"
+    >
+      {isPattern ? m.minesweeper_done_title_pattern() : m.minesweeper_done_title_lesson()}
+    </h2>
+    <span class="text-text-main shrink-0 text-sm font-bold" data-testid="tutorial-solved-progress">
+      {familyDone} / {familyTotal}
+    </span>
+  </div>
+{/snippet}
+
 {#if outcome !== 'solved' && !chosen}
   <MinesweeperControlsChoice {touch} onChoose={chooseGestures} />
 {/if}
@@ -169,7 +195,7 @@
      The header, the legend and the bar are `shrink-0`; the bubble has ONE fixed height (it scrolls inside itself when a text is
      longer); the board takes what is left (`flex-1 min-h-0`, a size container) and sizes its cells from it. Pure CSS: no timer, no
      measuring loop. Nothing scrolls but the bubble's own text. -->
-<section class="flex h-full min-h-0 flex-1 flex-col gap-2">
+<section class="flex h-full min-h-0 flex-1 flex-col gap-2 [@media(max-height:44rem)]:gap-1.5">
   <!-- THE LESSON'S HEADER (owner mockup, 2026-11-28; ONE ROW since 2026-12-01): a back arrow, the title (wrapping, never clipped) and the family after it, the position on the right, and one thin segment per lesson of the family under it (done green, this one yellow).
          Sentence case: the capitals of the mockup are refused by the typography audit. -->
   <header class="shrink-0 space-y-1.5">
@@ -229,11 +255,16 @@
       ></span>
       <div
         class="ms-bubble-text h-full overflow-y-auto px-3.5 pt-2.5 pb-5"
-        role="status"
-        aria-live="polite"
+        role={outcome === 'solved' ? undefined : 'status'}
+        aria-live={outcome === 'solved' ? undefined : 'polite'}
         data-testid="tutorial-bubble"
       >
-        {@render bubbleText(shown, true)}
+        {#if outcome === 'solved'}
+          {@render solvedSummary()}
+          <div class="mt-1.5">{@render bubbleText(shown, true)}</div>
+        {:else}
+          {@render bubbleText(shown, true)}
+        {/if}
       </div>
     </div>
   </div>
@@ -290,32 +321,13 @@
   {#if outcome === 'solved'}
     <!-- THE SOLVED PANEL (owner, 2026-11-29, a player: the old full-screen card hid the grid the instant the answer was found).
            The grid, its revealed cells and the last step's marks stay on screen; this panel takes the place of the bottom bar,
-           pinned the same way (sticky, on the tab bar), and the player leaves it by tapping "next" - no timer decides when. -->
+           pinned the same way (sticky, on the tab bar) and as tall (`min-h-20`), so the board's height is the same solved or not.
+           It holds only the actions: the success itself is said in the bubble's place. The player leaves by tapping "next" -
+           no timer decides when. -->
     <div
-      class="z-10 -mx-4 flex shrink-0 flex-col gap-2.5 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-4 py-3 md:-mx-8"
+      class="z-10 -mx-4 grid {barHeight} shrink-0 items-center border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-4 md:-mx-8"
       data-testid="tutorial-solved"
     >
-      <div class="flex items-center gap-2.5">
-        <span
-          class="bg-accent text-on-accent font-display shrink-0 rounded-full px-2.5 py-0.5 text-sm font-bold"
-          data-testid="tutorial-solved-name"
-        >
-          {shortName(lesson.title())}
-        </span>
-        <h2
-          bind:this={solvedTitle}
-          tabindex="-1"
-          class="font-display text-text-main min-w-0 flex-1 text-base leading-tight font-bold outline-none"
-        >
-          {isPattern ? m.minesweeper_done_title_pattern() : m.minesweeper_done_title_lesson()}
-        </h2>
-        <span
-          class="text-text-main shrink-0 text-sm font-bold"
-          data-testid="tutorial-solved-progress"
-        >
-          {familyDone} / {familyTotal}
-        </span>
-      </div>
       <div data-testid="tutorial-solved-actions" class="flex items-center gap-2.5">
         {#if target}
           <Button
@@ -351,7 +363,7 @@
     </div>
   {:else}
     <div
-      class="z-10 -mx-4 grid min-h-20 shrink-0 grid-cols-[minmax(min-content,1fr)_auto_minmax(min-content,1fr)] items-center gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 md:-mx-8"
+      class="z-10 -mx-4 grid {barHeight} shrink-0 grid-cols-[minmax(min-content,1fr)_auto_minmax(min-content,1fr)] items-center gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 md:-mx-8"
       data-testid="tutorial-bottom-bar"
     >
       <Button
@@ -410,6 +422,13 @@
   .ms-bubble {
     --ms-bubble-h: clamp(5.5rem, 15dvh, 12rem);
     height: var(--ms-bubble-h);
+  }
+  /* A SHORT SCREEN (a 640 px phone, a larger text size) cannot spare the board a pixel: the bubble gives up some of its height
+     (its text scrolls inside it) and the rows sit closer (`gap-1.5` under the same media query on the section), which keeps the 8-row "chain" board at its floor. */
+  @media (max-height: 44rem) {
+    .ms-bubble {
+      --ms-bubble-h: clamp(5rem, 13dvh, 12rem);
+    }
   }
   .ms-bubble-text {
     overscroll-behavior: contain;
