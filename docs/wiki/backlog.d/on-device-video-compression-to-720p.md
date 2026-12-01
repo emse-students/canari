@@ -11,13 +11,18 @@ one), and refuses rather than sending the original. So no native transcoder was 
 a second path the seam's rule refuses ([video-preparation](../frontend/video-preparation.md)).
 
 The metadata half shipped with the pull request that rewrote this entry: the muxer was copying the
-source's tags - an Android camera's `(c)xyz` GPS atom included - into the re-encoded file. The
-conversion is now told to write none, and the output is read back and refused if any `udta`, `meta`,
-`uuid` or header time is left, proven on real container bytes by `mp4Metadata.test.ts`
-([the rule](../frontend/video-preparation.md#the-video-leaves-without-its-metadata-2026-12-01-charter-principle-1)).
+source's tags - an Android camera's `(c)xyz` GPS atom included - and the tracks' names into the
+re-encoded file. The conversion is now told to write no tag, the track user data is blanked in place,
+and the output is read back and refused with its own `metadata` fault if any `udta`, `meta`, `uuid`
+or header time is left, proven on real Android- and iPhone-shaped container bytes by
+`mp4Metadata.test.ts`. A clip a picker labels `''` is routed to the seam by its bytes, and a
+re-encoded photo or video leaves with a neutral name (`photo.webp`, `video.mp4`), never its capture
+time ([the rule](../frontend/video-preparation.md#the-video-leaves-without-its-metadata-2026-12-01-charter-principle-1)).
 
 **The reading that closes it, on both bench phones:** film a clip with location ON in the system
 camera, send it as a chat attachment, as a chat camera take and as a post; download each from the
 reader's side and read it with `exiftool -a -G1 -ee`: no `GPSCoordinates`, `Make`, `Model` or
-`CreateDate` other than zero, and the size before and after (720p on the short side). A clip with
+`CreateDate` other than zero, no track `HandlerDescription`/name of the camera's, the file named
+`video.mp4`, and the size before and after (720p on the short side). Once more from the Android Files
+picker (it hands the clip over unlabelled): the same reading. A clip with
 sound and a rotated one play upright with their sound.

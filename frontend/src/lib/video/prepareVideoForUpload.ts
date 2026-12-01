@@ -44,7 +44,8 @@ import {
   type DecodedChunk,
 } from './audioTimeline';
 import { declareMp4Duration } from '$lib/utils/mp4Duration';
-import { metadataLeftIn, strippedOutputTags } from './mp4Metadata';
+import { metadataLeftIn, neutraliseTrackUserData, strippedOutputTags } from './mp4Metadata';
+import { neutralMediaName } from '$lib/utils/neutralMediaName';
 import { LoudnessMeter, type MediaLoudness } from './loudnessMeter';
 import { isAppActive, isAppInForeground, watchViewLoss } from '$lib/utils/appForeground';
 
@@ -78,7 +79,13 @@ export type VideoPrepareFault =
    */
   | 'interrupted'
   /** The output came out over the byte ceiling despite the plan. */
-  | 'too-large';
+  | 'too-large'
+  /**
+   * The output still describes where, on what or when the source was filmed after the muxer was
+   * told to write nothing and its track names were blanked (`mp4Metadata.ts`): a fact of this
+   * muxer and this source, so preparing it again is refused the same way - never a retry.
+   */
+  | 'metadata';
 
 /**
  * A video that could not be prepared, classified where it was found to be so.
@@ -158,12 +165,6 @@ export interface PreparedVideo {
    * run (said in the console; never a refusal of the video).
    */
   loudness?: MediaLoudness | null;
-}
-
-/** The output's name: the source's stem, `.mp4`. */
-function outputName(source: Blob): string {
-  const name = source instanceof File && source.name ? source.name : 'video';
-  return `${name.replace(/\.[^./\\]+$/, '') || 'video'}.mp4`;
 }
 
 /** One readable line per discarded track, for the refusal and the console. */
@@ -493,19 +494,24 @@ export async function prepareVideoForUpload(
         '[video-prep] the muxer output has no fragments to measure - duration left as is'
       );
     }
+    // A TRACK'S NAME IS WRITTEN WHATEVER THE TAGS SAY (mediabunny copies the source track's name
+    // into `trak/udta/name`): blanked in place, same size, before the read-back.
+    const blanked = neutraliseTrackUserData(new Uint8Array(buffer));
+    if (blanked > 0) console.debug(`[video-prep] ${blanked} track user-data box(es) blanked`);
     // READ BACK, NEVER ASSUMED: a container still describing where, on what or when it was filmed is
     // refused, so a muxer that ever writes a tag of its own cannot send one on quietly.
     const leftover = metadataLeftIn(new Uint8Array(buffer));
     if (leftover.length > 0) {
       console.error(`[video-prep] refused: the muxer left metadata in the output - ${leftover}`);
       throw new VideoPrepareError(
-        'encode',
+        'metadata',
         `video: the output still carries metadata (${leftover.join(', ')})`
       );
     }
     console.debug('[video-prep] output read back: no metadata box, no header time');
     const mimeType = await output.getMimeType();
-    const file = new File([buffer], outputName(source), { type: mimeType });
+    // Named by what it now is, never by the source's name - a gallery's is its capture time.
+    const file = new File([buffer], neutralMediaName(mimeType), { type: mimeType });
     console.debug(
       `[video-prep] done in ${Math.round(performance.now() - started)} ms: ${source.size} -> ` +
         `${buffer.byteLength} bytes, ${file.type}`

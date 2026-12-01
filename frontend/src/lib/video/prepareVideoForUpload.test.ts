@@ -12,6 +12,7 @@ import {
 } from './prepareVideoForUpload';
 import { AUDIO_BITRATE, VIDEO_BUDGET_SHARE } from './videoEncodingPlan';
 import { strippedOutputTags } from './mp4Metadata';
+import { box, utf8 } from './mp4Box.test-helper';
 
 interface Script {
   video: boolean;
@@ -268,7 +269,7 @@ describe('prepareVideoForUpload', () => {
       onProgress: (f) => seen.push(f),
     });
     expect(out.file.type).toBe('video/mp4; codecs="avc1.64001f, mp4a.40.2"');
-    expect(out.file.name).toBe('clip.mp4');
+    expect(out.file.name).toBe('video.mp4');
     expect([out.width, out.height, out.durationSeconds]).toEqual([720, 1280, 20]);
     expect(seen).toEqual([0, 0.5, 1]);
     const video = state.init!.video as Record<string, unknown>;
@@ -347,7 +348,7 @@ describe('prepareVideoForUpload', () => {
       state.script = { ...state.script, ...holed, decoderThrows: true };
       const warn = vi.spyOn(console, 'warn');
       const out = await prepareVideoForUpload(SOURCE, {});
-      expect(out.file.name).toBe('clip.mp4');
+      expect(out.file.name).toBe('video.mp4');
       expect(state.init!.audio).toEqual({ codec: 'aac' });
       expect(warn.mock.calls.flat().join('\n')).toContain(
         'audio holes NOT restored (the decoder failed: Error: no decoder for mp4a.40.2): copied with its' +
@@ -452,7 +453,7 @@ describe('prepareVideoForUpload', () => {
   it('drops the audio track from the OUTPUT when the sound is removed, and still refuses any other drop', async () => {
     state.script.discarded = [{ type: 'audio', reason: 'discarded_by_user' }];
     const out = await prepareVideoForUpload(SOURCE, { removeAudio: true });
-    expect(out.file.name).toBe('clip.mp4');
+    expect(out.file.name).toBe('video.mp4');
     expect(state.init!.audio).toEqual({ discard: true });
 
     // The member did not ask for this drop: it is the engine's refusal, whatever the flag says.
@@ -623,18 +624,26 @@ describe('prepareVideoForUpload', () => {
     expect(state.init!.tags).toBe(strippedOutputTags);
   });
 
-  it('refuses an output the muxer left a user-data box in, never sends it', async () => {
+  it('refuses an output the muxer left a movie user-data box in, with its own fault', async () => {
     // A moov holding a udta: what a muxer copying the source's tags writes.
-    const udta = [0, 0, 0, 8, ...'udta'.split('').map((c) => c.charCodeAt(0))];
-    state.script.outputContent = new Uint8Array([
-      0,
-      0,
-      0,
-      16,
-      ...'moov'.split('').map((c) => c.charCodeAt(0)),
-      ...udta,
-    ]);
-    expect(await faultOf(prepareVideoForUpload(SOURCE))).toBe('encode');
+    state.script.outputContent = box('moov', box('udta'));
+    expect(await faultOf(prepareVideoForUpload(SOURCE))).toBe('metadata');
+  });
+
+  it("blanks a track's name the muxer wrote whatever the tags said, and sends the video", async () => {
+    state.script.outputContent = box('moov', box('trak', box('udta', box('name', utf8('Cam')))));
+    const out = await prepareVideoForUpload(SOURCE);
+    const bytes = new Uint8Array(await out.file.arrayBuffer());
+    expect(String.fromCharCode(...bytes.subarray(20, 24))).toBe('free');
+    expect(bytes.includes('C'.charCodeAt(0))).toBe(false);
+  });
+
+  it('names the output by what it is, never by the source (a gallery name is a capture time)', async () => {
+    const camera = new File([new Uint8Array([1])], 'VID_20261129_143012.mp4', {
+      type: 'video/mp4',
+    });
+    const out = await prepareVideoForUpload(camera);
+    expect(out.file.name).toBe('video.mp4');
   });
 
   it('refuses an output over the ceiling, never cuts it', async () => {
