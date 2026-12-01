@@ -1,6 +1,8 @@
 ## Reading owed - the next start logs why the last process died
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built and JVM-tested for the line itself, never run on a device ([mobile](../frontend/mobile.md#how-the-last-process-ended-is-written-at-the-next-start)).
 

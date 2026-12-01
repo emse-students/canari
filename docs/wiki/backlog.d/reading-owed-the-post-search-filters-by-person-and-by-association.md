@@ -1,6 +1,8 @@
 ## Reading owed - the post search filters by person and by association (owner, 2026-11-19)
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 

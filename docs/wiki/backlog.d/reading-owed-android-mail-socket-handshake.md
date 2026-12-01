@@ -1,6 +1,8 @@
 ## Reading owed - on the Mi 9T, the native mail socket completes TLS with Partage and a SOAP call answers
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built (2026-11-30): `mail_socket_write` takes `{ id, data }` with `data` in base64 on every platform,
 instead of a raw invoke body Android's IPC never delivers

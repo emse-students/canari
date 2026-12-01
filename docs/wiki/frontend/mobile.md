@@ -1179,7 +1179,7 @@ Notification Center over an open app was lost. The fix:
   answers `pending`, and the line leaves with the next native drain once the release has run.
   **Why the fact changed.** The route was "a manager is loaded" (`canari_ios_page_holds_mls`,
   `live_manager_in_process`), which stays true for an app in the background. Read on the iPhone 12
-  (`1.6.12-alpha.2`, [entry](../backlog.d/p2-ios-quick-reply-from-a-suspended-app-waits-for-the-next-open.md)):
+  (`1.6.12-alpha.2`):
   the app on the home screen, a reply handed to the page, 25.9 s of background time, the expiry, the
   pending-sync notice, and the reply left only when the app was opened by hand. Whichever of the two
   causes the entry named held - WebKit suspends the page's content process with the app, whatever
@@ -1197,6 +1197,9 @@ Notification Center over an open app was lost. The fix:
   **Left, and named:** a reply routed to the page while the guard held whose app then leaves before
   the page settled it - the hand-off parks the send, the page answers `pending`, and the page's own
   mirror line leaves with the next native drain.
+  **Read on the iPhone 12 on `1.8.4-alpha.9` (2026-12-01):** a reply from a card over the app on the
+  Home screen went `route NATIVE`, `drainOutboxBackground: 1 sent, 0 remaining`, and reached the peer
+  once without the app being opened ([readings](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)).
 - When the guard holds, `CanariHandQuickReplyToPage` APPENDS the reply to
   `pending_quick_replies.ndjson` (one `O_APPEND` line) and dispatches `canari:quick-reply`.
 - **The line is SEALED and names the ACCOUNT THE NOTIFICATION WAS ADDRESSED TO (reviews A2, M3).**
@@ -3309,9 +3312,8 @@ patch, and no desktop notification code has ever lived in one.)
 #### What the shade cannot remember
 
 **"Is it still showing" is strictly weaker than "has the user been told", and the builder had only
-the first.** The shade goes empty on a swipe - and on every launch, because
-`MainActivity.onResume` cancels every message notification as the visible half of cross-device read
-sync. After either, a redelivery is indistinguishable from a first arrival.
+the first.** The shade goes empty on a swipe, a tap (`setAutoCancel`) or a read. After any of them,
+a redelivery is indistinguishable from a first arrival.
 
 And a launch is exactly when a redelivery happens: a push the app was never awake to ACK is still
 queued, and the startup drain hands it back over the socket. So a notification the user had read and
@@ -3325,10 +3327,87 @@ dismissed came back every time they opened the app (`G2`, 2026-09-18).
   anybody whose clock runs behind - a correctness bug traded for a duplicate. The question is *have I
   announced THIS message*, and only membership answers it.
 - **`commit()`, not `apply()`**, because the case it serves is the process dying between the
-  notification and the next launch - exactly when an in-flight `apply()` is lost.
+  notification and the next launch - exactly when an in-flight `apply()` is lost. The write (the
+  whole set, ~56 KB at the cap) runs on the builder's own thread, outside the read-elsewhere lock.
 - **Written AFTER the post**, so a builder that threw on the way leaves nothing suppressing the retry.
-- **Only where a sender stamp exists.** A reaction and a salon push both reach the builder with
-  `sentAt = 0` and identify no message of their own; the record never guesses.
+- **Only where an instant identifies the message.** A reaction from an old reactor reaches the
+  builder with neither instant and identifies no message of its own; the record never guesses.
+- **The sender's instant decides, the server's when either side lacks it** (`AlertedMessage.same`,
+  key `2|<conversation>|<sender>|<sentAt>|<serverAt>`; the 2026-11-25 three-part keys still read).
+  The server's instant is one millisecond wide: two rows of one conversation queued in the same
+  millisecond, compared on it because one side is a blind line, are one message here - the trade
+  the unknown-sender rule already makes.
+- **Bounded to 512 keys** (128 until 2026-12-01), and an eviction logs `rememberAlerted: set full`.
+  Not measured on a device - the bench runs a release build, whose private files `run-as` cannot
+  read - but sized by arithmetic: ~110 bytes a key.
+- **A catch-up banner asks for EVERY message it stands for** (2026-12-01). The flush draws the last
+  of N; the page sends all N as `announced`, and `notify_native_message` hands them to the builder
+  (`<at>:<serverAt>:<sender>;...`, `AlertedMessage.parseAnnounced`). The server's instant rides
+  along so a message whose push could not be read - recorded by that instant alone - is found too.
+  One of them nobody announced is enough to alert, and all of them are recorded - the rule iOS's
+  `claim_message_announcement` applies. Before, only the last was asked, so a flush whose last
+  message was announced raised nothing for the rest.
+
+##### A message the push showed is not announced again at the boot
+
+**The defect (owner, Pixel, Play `1.8.3`, 2026-12-01)**: opening Canari in the morning posted
+again the message notices already received, messages only. **Measured from the owner's in-app log**
+(tags, conversation refs and outcomes only): three `[PUSH_SHOW] outcome=posted` for two
+conversations, 10 to 27 minutes before the launch; then, at the launch, the boot pull
+(`[PENDING] boot pull issued`, `fetched 6 pending`), `Batch into ...: 2 added, 0 upgraded` and
+`1 added` with `[NOTIF] ... asking` / `Raised ... by the native builder` for the same two
+conversations; only THEN `[FCM_CACHE] 3 message(s)`, each `already a full envelope, preview
+dropped`, `Injection done 0/3`; and no `[PUSH_SHOW]` line for the re-raise (the in-app log records
+`posted` and `redrawn` only, so the builder ended `ALREADY_IN_SHADE` or
+`SUPPRESSED_ALREADY_ALERTED`). The pushes WERE decrypted; the generic line is not involved.
+
+Three defects compounded, each fixed where it lives:
+
+1. **The order of the login (the cause the log shows).** `sessionAuth.ts` consumed the FCM cache
+   AFTER the boot drain, which the restore's seeding issues (#3073 put the drain first so the outbox
+   reconcile and the restore verdict read the conversations as the queue left them). The drain
+   therefore met the pushed messages as unknown ids, stored their bodies and ANNOUNCED them as new
+   arrivals - the second ask of the builder for each message the push had drawn - and the cache's
+   previews were dropped behind it. **The cache is now written to the store BEFORE the restore**:
+   the drain finds a stored row, settles it as an upgrade (`batchAddMessages` -> `settleStoredBodies`)
+   and announces nothing. The store writes are compare-and-set (`previewMayReplace`), so a preview
+   never replaces a body whatever the order; the memory merge stays after the drain, for a row past
+   the restored window, and finds the upgraded rows and leaves them. Pinned by
+   `startupOrder.test.ts`. The resume path (`flushFcmCache`) already injected before its drain.
+2. **A record that outlived its banner.** `ReadElsewhereMarks.bannerOf` answers from what THIS
+   process last posted (the shade lags a `notify`), and a swipe forgets it through the delete
+   intent. A TAP does not: `setAutoCancel` removes the banner and the system sends the delete intent
+   on a swipe only (`NotificationManagerService` cancels a clicked notification with `sendDelete`
+   false). With the record still there, the next post of the same message read "still in the
+   shade", skipped the announced set, and re-posted the id - and `notify` on an id the shade no
+   longer shows is a NEW post, which alerts whatever `setOnlyAlertOnce` says. The banner's tap intent
+   now names it (`groupId`, `bannerNotifId`), and `MainActivity` hands every tap to
+   `forgetTappedBanner` -> `ReadElsewhereMarks.tapped`, which drops the record and does not ask the
+   shade either (it may lag the auto-cancel). `ReadElsewhereMarksTest`.
+3. **An update that teaches nothing re-dated the line.** A second trigger for a line still in the
+   shade was handed to `notify` as an update, which re-dates the notification and lifts it to the
+   top. It now posts only when the line learned an instant or a sender, or the banner stands for a
+   message nobody announced; otherwise `already in the shade, nothing new to draw -> not re-posted`.
+
+**A line the push could not decrypt is recorded too.** The generic "nouveau message" line carries no
+`sentAt` (it is inside the ciphertext), so it used to record NO key, and the drain's post of that
+message found nothing. Both sides know the queued row's `createdAt` without decrypting (the push's
+`serverAt`, the drain's `queuedCreatedAt`), so the line is recorded by it: a later post of the
+message posts nothing once the line is gone, and replaces it silently at its place while it is up
+(`SupersededLines.standInFor`, `RepostAlert`) - unless the real line is a MENTION and the generic one
+sat on the plain channel, which Do Not Disturb may have silenced: that replacement alerts on the
+mentions channel. A salon's blind line (no sender) is replaced the same way, by the row's
+`createdAt`. This half was read from the code; the owner's log does not involve it.
+
+**What was measured, and what was not.** Mi 9T, `1.8.4-alpha.8`, the bench account's DM: two DMs
+pushed with the app in the background, then the app brought back - one line each, the drain logged
+`0 added, 2 upgraded`. That was a WARM resume, whose path already injected first; the owner's case is
+a page started anew (whether its native process survived is not in the log), and the reading owed
+is one:
+[the entry](../backlog.d/reading-owed-a-pushed-message-is-not-announced-again-at-a-cold-start-on-the-mi-9t.md).
+Tests: `AlertedMessageTest`, `SupersededLinesTest`, `ReadElsewhereMarksTest` (JVM),
+`announced_wire_tests` (Rust), `dismissedNotificationReplay.test.ts`, `startupOrder.test.ts`,
+`nativeNotification.test.ts`.
 
 **The web half of the same defect is elsewhere and is not this mechanism.** There, the replay is a
 peer's ARCHIVE being merged into an empty store, which `batchAddMessages` counted as arrivals; the

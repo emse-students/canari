@@ -1,6 +1,8 @@
 ## P2 - Reading owed - the reported nicknames of a community, from a moderator's phone and from the admin queue
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built ([moderation-and-blocking](../moderation-and-blocking.md#community-nickname-reports), decision 6 of
 [moderation-authority](../moderation-authority.md)): in a community's "Modifier les pseudos", a moderator

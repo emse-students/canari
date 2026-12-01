@@ -1,6 +1,6 @@
 ## Reading owed - a school-mail notice on the Mi 9T goes when the mail is read elsewhere, within one wake-up (2026-12-01)
 
-target: 1.8.4
+target: 1.8.5
 
 **Built and JVM-tested, never seen on a device** ([a notice goes when its mail is read](../mail-client-transport.md#a-notice-goes-when-its-mail-is-read-2026-12-01)). On `1.8.4-alpha.8` the owner read two test mails in the school webmail and both notices stayed in the shade: nothing ever cancelled a mail notice. The native watch now keeps the ids it shows in `mail_watch/shown_<id>.json` and rechecks exactly those, in one `SearchRequest` (`inid:"2" item:{...}`), at the start of every run and at every wake-up that reports a change.
 

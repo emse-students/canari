@@ -1,6 +1,8 @@
 ## Reading owed - every notice kind becomes seen and leaves the shade, on both phones (2026-11-30)
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 **Built and tested in the page, never run on a device** ([notice-seen](../notice-seen.md); owner report of 2026-11-30; charter principle 3). The bell, the store, the new server route and the shade decision are covered by tests; **the Kotlin tag, `CanariNoticeBanners` in `canari_push.mm` and the two Rust commands are verified by COMPILING only (iOS and Android not even built from this worktree), which proves nothing about running.** The reading below is owed on BOTH bench phones, on a build carrying this change and a server that has the `POST /api/posts/notifications/read` route (dev has it after the pre-release deploy).
 

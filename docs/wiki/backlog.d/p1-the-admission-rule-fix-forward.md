@@ -1,6 +1,8 @@
 ## P1 - the admission rule's fix-forward: a conversation may refuse an entry no member made only once nothing legitimate produces one
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-30: slice 2's floor is met (`minClientVersion` `1.8.3`, 2026-11-29) and slice 3 is built
 ([its entry](p1-admission-fix-forward-the-emission-side.md)); what is left here is the two production

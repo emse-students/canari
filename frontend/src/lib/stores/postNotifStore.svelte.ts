@@ -27,6 +27,7 @@ import type { FeedStoreAccess } from '$lib/posts/feedStore';
 import { getSavedUserId } from '$lib/stores/user';
 import { onPeerNamesEnded } from '$lib/utils/users/peerNameDirectory';
 import { seenPostsStore } from '$lib/posts/seenPosts.svelte';
+import { withoutSupersededManagerRows } from '$lib/notifications/supersededRows';
 
 /** The newest notifications kept on the device: the bell page asks for 50, the dropdown for 30. */
 export const MAX_STORED_NOTIFICATIONS = 50;
@@ -61,7 +62,8 @@ function isStoredNotification(value: unknown): value is PostNotification {
  * it - never with the post's id); this only reads it.
  */
 function shownRows(): PostNotification[] {
-  return notifications.filter((n) => !seenPostsStore.withholdsRow(n));
+  // And without the managers' row of a payment the reader is told to refund (`supersededRows.ts`).
+  return withoutSupersededManagerRows(notifications.filter((n) => !seenPostsStore.withholdsRow(n)));
 }
 
 /** What was last handed to the sealed store, so an unchanged list is not sealed again. */

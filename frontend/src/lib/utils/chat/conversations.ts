@@ -117,6 +117,12 @@ export function toConversationMeta(
     ...(convo.serverLastMessageAt !== undefined
       ? { serverLastMessageAt: convo.serverLastMessageAt }
       : {}),
+    // DURABLE, so a cold-start stub keeps its tier (`conversationHasActivity`): loaded messages say
+    // it (a real one: true, notices alone: false), a stub that settled nothing keeps what it was
+    // read with.
+    ...((conversationActivityFromMessages(convo) ?? convo.hasRealMessage) === undefined
+      ? {}
+      : { hasRealMessage: conversationActivityFromMessages(convo) ?? convo.hasRealMessage }),
     ...(convo.nameAt !== undefined ? { nameAt: convo.nameAt } : {}),
     ...nameRankFields(convo),
     ...(convo.nameSync !== undefined ? { nameSync: convo.nameSync } : {}),
@@ -648,6 +654,8 @@ export interface ConversationRowSpec {
   lastMessageAt?: number;
   /** See {@link Conversation.serverLastMessageAt}; absent keeps `existing`'s. */
   serverLastMessageAt?: Conversation['serverLastMessageAt'];
+  /** See {@link Conversation.hasRealMessage}; absent keeps `existing`'s. */
+  hasRealMessage?: Conversation['hasRealMessage'];
   readWatermarks?: Conversation['readWatermarks'];
   serverReadWatermarks?: Conversation['serverReadWatermarks'];
   historyFloor?: Conversation['historyFloor'];
@@ -698,6 +706,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
   const imageMediaId = spec.imageMediaId !== undefined ? spec.imageMediaId : existing?.imageMediaId;
   const lastMessageAt = spec.lastMessageAt ?? existing?.lastMessageAt;
   const serverLastMessageAt = spec.serverLastMessageAt ?? existing?.serverLastMessageAt;
+  const hasRealMessage = spec.hasRealMessage ?? existing?.hasRealMessage;
   const readWatermarks = spec.readWatermarks ?? existing?.readWatermarks;
   const serverReadWatermarks = spec.serverReadWatermarks ?? existing?.serverReadWatermarks;
   const historyFloor = spec.historyFloor ?? existing?.historyFloor;
@@ -737,6 +746,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
     ...(imageMediaId !== undefined ? { imageMediaId } : {}),
     ...(lastMessageAt !== undefined ? { lastMessageAt } : {}),
     ...(serverLastMessageAt !== undefined ? { serverLastMessageAt } : {}),
+    ...(hasRealMessage !== undefined ? { hasRealMessage } : {}),
     ...(readWatermarks !== undefined ? { readWatermarks } : {}),
     ...(serverReadWatermarks !== undefined ? { serverReadWatermarks } : {}),
     ...(historyFloor !== undefined ? { historyFloor } : {}),
@@ -1235,6 +1245,7 @@ export function restoredConversationRow(
       historyFloor: meta.historyFloor,
       startedAt: meta.startedAt,
       serverLastMessageAt: meta.serverLastMessageAt,
+      hasRealMessage: meta.hasRealMessage ?? true,
       localReadSeed: meta.localReadSeed,
     });
   }
@@ -1273,12 +1284,38 @@ export function restoredConversationRow(
     historyFloor: meta.historyFloor,
     startedAt: meta.startedAt,
     serverLastMessageAt: meta.serverLastMessageAt,
+    hasRealMessage: meta.hasRealMessage ?? true,
     nameAt: meta.nameAt,
     nameRank: nameRankFields(meta),
     nameSync: meta.nameSync,
     localReadSeed: meta.localReadSeed,
     awaitingAdmission: meta.awaitingAdmission,
   });
+}
+
+/**
+ * The list presentation of a STORED row (no live map yet), through the SAME derivation the live
+ * rows take: {@link restoredConversationRow} reads `kind` before any name parsing, then
+ * {@link resolveConversationListPresentation} draws it. A surface that parsed `meta.name` itself
+ * typed "Mes notes" as a group and drew it with a group id and group initials, never the account's
+ * own photo (owner, 2026-12-01, home "Discussions" widget).
+ */
+export function resolveStoredConversationPresentation(
+  meta: ConversationMeta,
+  userId: string
+): ConversationListPresentation {
+  const row = restoredConversationRow(meta, userId);
+  return resolveConversationListPresentation(
+    {
+      id: row.id,
+      name: row.name,
+      contactName: row.contactName,
+      conversationType: row.conversationType,
+      directPeerId: row.directPeerId,
+      metaName: meta.name,
+    },
+    userId
+  );
 }
 
 /**
@@ -1441,8 +1478,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           live.serverLastMessageAt ?? 0,
           meta.serverLastMessageAt ?? 0
         );
+        const hasRealMessage = live.hasRealMessage ?? meta.hasRealMessage;
         ctx.conversations.set(meta.id, {
           ...live,
+          ...(hasRealMessage !== undefined ? { hasRealMessage } : {}),
           ...(lastMessageAt !== undefined ? { lastMessageAt } : {}),
           ...(readWatermarks !== undefined ? { readWatermarks } : {}),
           ...(serverReadWatermarks !== undefined ? { serverReadWatermarks } : {}),
@@ -1750,9 +1789,16 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             // a message delivered live while the replay ran is not in it, so counting the page alone
             // both dropped that message from the display and then wrote a badge that did not include
             // it - the same stale read, once as a loss and once as an undercount.
+            const mergedMessages = mergeMessagePage(current.messages, refreshedMsgs);
+            // THE PAGE SETTLES THE TIER (`conversationHasActivity`): a legacy meta is restored as
+            // "has history" so nothing sinks at a cold start, and only a page that really comes back
+            // EMPTY, with no server fact of a frame either, says the room is empty.
+            const settledEmpty =
+              mergedMessages.length === 0 && (current.serverLastMessageAt ?? 0) === 0;
             ctx.conversations.set(meta.id, {
               ...current,
-              messages: mergeMessagePage(current.messages, refreshedMsgs),
+              messages: mergedMessages,
+              ...(settledEmpty ? { hasRealMessage: false } : {}),
             });
             publishBootCount(meta.id, 'replay');
             for (const m of refreshedMsgs) {
@@ -1832,16 +1878,62 @@ export function conversationRecency(convo: RecencyFields): number {
 }
 
 /** What {@link conversationRecency} reads off a row. */
-type RecencyFields = Pick<Conversation, 'messages' | 'lastMessageAt' | 'serverLastMessageAt'> & {
+export type RecencyFields = Pick<
+  Conversation,
+  'messages' | 'lastMessageAt' | 'serverLastMessageAt' | 'hasRealMessage'
+> & {
   startedAt?: number;
 };
 
-/** Newest first; equal keys fall back to the id so every device breaks a tie the same way. */
+/**
+ * Does the conversation hold anything that COUNTS AS ACTIVITY, the tier the list orders by first?
+ *
+ * OWNER, 2026-12-01 (just after adding a new device): conversations that were empty, or held only
+ * community invitations, sat at the TOP of the list. Their key was a seed (the creation or the
+ * admission moment, recent by construction), which is right for "where does a row with no clock go"
+ * and wrong for "is this row worth the top": an empty room is not news. The rule, stated once:
+ *
+ * - a real message (not a notice, {@link isNoticeRow}) is activity. A channel invitation card is a
+ *   system row, hence a notice: an invitation alone never lifts a row (owner's decision);
+ * - messages loaded but ALL of them notices: no activity, whatever the server floor says - the
+ *   server counts the invitation frame as a visible frame, and cannot tell it from a message;
+ * - NOTHING loaded (a stub, or a new device that has not restored yet): the server's fact decides,
+ *   `serverLastMessageAt` > 0, the same for every device of every member. So a conversation with
+ *   real history that is not restored yet is NOT sent to the bottom once the sweep has run. Before
+ *   the first sweep of a new device it may sit low for the seconds it takes (the seed alone proves
+ *   nothing: it is also the creation moment of an empty room).
+ */
+export function conversationHasActivity(convo: RecencyFields): boolean {
+  const fromMessages = conversationActivityFromMessages(convo);
+  if (fromMessages !== undefined) return fromMessages;
+  // A STUB. The persisted fact first (written when a real message was stored): a cold start must
+  // not sink a conversation with history for the seconds its page takes to load, and the server
+  // floor cannot stand in for it - it has no backfill for a conversation quiet before 2026-11-24.
+  if (convo.hasRealMessage !== undefined) return convo.hasRealMessage;
+  // No persisted fact: a row that never had a meta (a new device) has only the server's. (A legacy
+  // meta is restored with the fact defaulted to true, see restoredConversationRow.)
+  return (convo.serverLastMessageAt ?? 0) > 0;
+}
+
+/** What the LOADED messages say: `undefined` when none is loaded (a stub), else whether one is real. */
+function conversationActivityFromMessages(
+  convo: Pick<RecencyFields, 'messages'>
+): boolean | undefined {
+  if (convo.messages.length === 0) return undefined;
+  return convo.messages.some((msg) => !isNoticeRow(msg));
+}
+
+/**
+ * Rows with activity first, newest first; then the rows without, newest seed first. Equal keys fall
+ * back to the id so every device breaks a tie the same way. THE ONE ORDER of every list surface
+ * (sidebar, home panel, share sheets): none may sort on `conversationRecency` alone.
+ */
 export function compareConversationRecency(
   a: RecencyFields & Pick<Conversation, 'id'>,
   b: RecencyFields & Pick<Conversation, 'id'>
 ): number {
-  return conversationRecency(b) - conversationRecency(a) || a.id.localeCompare(b.id);
+  const tier = Number(conversationHasActivity(b)) - Number(conversationHasActivity(a));
+  return tier || conversationRecency(b) - conversationRecency(a) || a.id.localeCompare(b.id);
 }
 
 /**
@@ -1915,25 +2007,28 @@ export function recentDirectPeers(
     >;
     /** Epoch millis of the last message, absent for a conversation that has none yet. */
     lastMessageAt?: number | null;
+    /** `conversationHasActivity`: a row with none ranks after every one that has some. Absent: has. */
+    hasActivity?: boolean;
   }[],
   limit = 8
 ): RecentDirectPeer[] {
-  const byPeer = new Map<string, { peer: RecentDirectPeer; at: number }>();
+  const byPeer = new Map<string, { peer: RecentDirectPeer; at: number; active: boolean }>();
 
   for (const row of rows) {
     const { conversationType, contactId, displayName, displayNameResolved } = row.resolved;
     if (conversationType !== 'direct' || !contactId || !displayNameResolved) continue;
 
     const at = row.lastMessageAt ?? 0;
+    const active = row.hasActivity !== false;
     const seen = byPeer.get(contactId);
     // One person can hold more than one conversation record after a reload; the newest one carries
     // both the ordering and the label.
-    if (!seen || at > seen.at)
-      byPeer.set(contactId, { peer: { peerId: contactId, displayName }, at });
+    if (!seen || Number(active) > Number(seen.active) || (active === seen.active && at > seen.at))
+      byPeer.set(contactId, { peer: { peerId: contactId, displayName }, at, active });
   }
 
   return [...byPeer.values()]
-    .sort((a, b) => b.at - a.at)
+    .sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at)
     .slice(0, limit)
     .map((entry) => entry.peer);
 }

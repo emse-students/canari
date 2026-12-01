@@ -1,6 +1,8 @@
 ## Reading owed - "Payer en direct" after a failed or cancelled card payment holds the seat until the organiser validates
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built in #4019 ([forms](../frontend/modules/forms.md)). The reading, on a phone and a dev form with a
 cash option: start a card payment and let it fail, or cancel it; the answer offers "Payer en direct";

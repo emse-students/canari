@@ -186,6 +186,8 @@ class MainActivity : TauriActivity() {
         // A mail notice tapped on a cold start leaves the mail watch's shown list (a tap sends no
         // delete intent) - once: a re-delivered summary tap would empty the list of newer notices.
         if (savedInstanceState == null && !fromHistory) MailShownNotices.onTapped(this, intent)
+        // A banner tapped to start the app leaves the shade with no delete intent: its record goes now.
+        if (savedInstanceState == null && !fromHistory) CanariFirebaseMessagingService.forgetTappedBanner(intent)
 
         // Request the notification permission natively on Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -932,6 +934,8 @@ class MainActivity : TauriActivity() {
         resumeOpening = if (intent.action == Intent.ACTION_VIEW) intent.dataString else null
         // A mail notice tapped into a running app: it leaves the mail watch's shown list.
         MailShownNotices.onTapped(this, intent)
+        // A banner tapped into a running app leaves the shade with no delete intent: its record goes now.
+        CanariFirebaseMessagingService.forgetTappedBanner(intent)
         if (IncomingShare.isShare(intent)) {
             IncomingShare.capture(this, intent) { runOnUiThread { pushIncomingShare() } }
         }

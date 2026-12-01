@@ -1,6 +1,8 @@
 ## Reading owed - a new school mail pops up on the Mi 9T, the shade does not flicker, the watch notice is a title only (2026-11-30)
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 **Built and JVM-tested, never seen on a device** ([the heads-up channel](../mail-client-transport.md#a-new-mail-pops-up-the-heads-up-channel-owner-2026-11-30)). The owner read on `1.8.4-alpha.7` that a new mail did not pop up (channel `canari_mail` at DEFAULT), that two mails 20 s apart flickered (the group summary re-posted at every mail), and that the "Réception des mails" notice carried an explanatory line.
 

@@ -613,6 +613,49 @@ describe('NotificationRow for the question put to a form left open', () => {
   });
 });
 
+/** THE PAYMENT QUEUES (owner, 2026-12-01): who can refund, a delegation request, cash waiting. */
+describe('NotificationRow for the payment queues', () => {
+  const base: PostNotification = {
+    id: 'n-queue',
+    type: 'form_paid_over_capacity_refund',
+    postId: 'a1',
+    actorId: 'system',
+    actorName: 'Canari',
+    text: 'Gala de printemps',
+    read: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  it('tells who can refund to refund the payment, naming the form', () => {
+    const target = renderRow({ ...base, meta: { submissionId: 's1', delegated: false } });
+    expect(target.textContent).toContain(m.notif_form_paid_over_capacity_refund_text());
+    expect(target.textContent).toContain('Gala de printemps');
+    expect(target.textContent).not.toContain(m.notif_form_paid_over_capacity_text());
+  });
+
+  it('a payer on the waiting list: refund only if they are never registered', () => {
+    const target = renderRow({ ...base, meta: { payerInLine: true } });
+    expect(target.textContent).toContain(m.notif_form_paid_over_capacity_refund_waitlisted_text());
+  });
+
+  it('tells the managers a refund is owed and to see the treasurer', () => {
+    const target = renderRow({ ...base, type: 'form_paid_over_capacity', postId: 'f1' });
+    expect(target.textContent).toContain(m.notif_form_paid_over_capacity_text());
+  });
+
+  it('names the entity asking for a delegation, as a whole sentence', () => {
+    const target = renderRow({ ...base, type: 'delegation_requested', text: 'Liste 2027' });
+    expect(target.textContent).toContain(m.notif_delegation_requested_text({ name: 'Liste 2027' }));
+    expect(target.textContent).not.toContain('Canari');
+  });
+
+  it('says cash answers wait on the form, with no number that would be frozen in the row', () => {
+    const row = renderRow({ ...base, type: 'form_cash_pending', meta: { toldAt: 'x' } });
+    expect(row.textContent).toContain(m.notif_form_cash_pending_text());
+    expect(row.textContent).toContain('Gala de printemps');
+  });
+});
+
 /**
  * A MEMBER'S CASH ANSWER IS ABOUT TO EXPIRE (owner decision of 2026-11-21). The row stores the form's
  * title; the sentence is this build's, and the row opens the form.
@@ -777,7 +820,9 @@ const EVERY_TYPE_THE_SERVER_EMITS = [
   'mention',
   'form_reminder',
   'form_paid_over_capacity',
+  'form_paid_over_capacity_refund',
   'form_cash_expiring',
+  'form_cash_pending',
   'form_stale_open',
   'form_waitlist_promoted',
   'form_waitlist_promoted_payment_due',

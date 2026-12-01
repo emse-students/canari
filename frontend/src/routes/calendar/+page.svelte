@@ -61,6 +61,7 @@
   import CalendarScheduleList from '$lib/components/calendar/CalendarScheduleList.svelte';
   import CalendarEventDetailModal from '$lib/components/calendar/CalendarEventDetailModal.svelte';
   import CalendarSubscribeModal from '$lib/components/calendar/CalendarSubscribeModal.svelte';
+  import PublishedMonthDownloads from '$lib/components/calendar/PublishedMonthDownloads.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
@@ -733,6 +734,9 @@
          edge (Mi 9T, 2026-10-13). `max-w-full min-w-0` keep each action inside its row, and the
          label breaks onto a second line instead. -->
     {#snippet exportActions()}
+      <!-- The month's sheet as its BDE published it: nothing at all until it is published (owner,
+           2026-12-01). On a phone the list keeps `focusDate` on the month scrolled to. -->
+      <PublishedMonthDownloads focusDate={agenda.focusDate} />
       {#if canExportPdf}
         <a
           href={resolve(internalPath(exportHref))}
