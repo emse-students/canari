@@ -95,17 +95,24 @@ object AlertedMessage {
 
     /**
      * The messages a page banner stands for, as Rust's `notify_native_message` hands them over:
-     * `<at>:<sender>` joined by `;` (`encode_announced`). `at` is the instant the page keys a message
-     * by - the sender's for an MLS message, the server's `createdAt` for a salon, the one the push
-     * carries as `sentAt` too - so it is read as [Identity.sentAt]. The page writes no malformed
-     * item; one would be dropped, and the count the caller logs (`announced=`) would show it short.
+     * `<at>:<serverAt>:<sender>` joined by `;` (`encode_announced`). `at` is the instant the page
+     * keys a message by - the sender's for an MLS message, the server's `createdAt` for a salon, the
+     * one the push carries as `sentAt` too - so it is read as [Identity.sentAt]. `serverAt` is the
+     * queued row's `createdAt` (0 when unknown): WITHOUT IT a message whose push could not be read -
+     * recorded by that instant alone, with no sender and no `sentAt` - matched no probe, and a
+     * catch-up of such messages alerted again (review of #4340, 2026-12-01). The page writes no
+     * malformed item; one would be dropped, and the count the caller logs (`announced=`) would show
+     * it short.
      */
     fun parseAnnounced(encoded: String): List<Identity> =
         encoded.split(';').mapNotNull { item ->
-            val colon = item.indexOf(':')
-            if (colon <= 0) return@mapNotNull null
-            val at = item.substring(0, colon).toLongOrNull() ?: return@mapNotNull null
-            Identity(item.substring(colon + 1), at, 0L).takeIf { it.known }
+            val first = item.indexOf(':')
+            if (first <= 0) return@mapNotNull null
+            val second = item.indexOf(':', first + 1)
+            if (second < 0) return@mapNotNull null
+            val at = item.substring(0, first).toLongOrNull() ?: return@mapNotNull null
+            val serverAt = item.substring(first + 1, second).toLongOrNull() ?: return@mapNotNull null
+            Identity(item.substring(second + 1), at, serverAt).takeIf { it.known }
         }
 
     /** The conversation and the identity a key carries; null for the oldest, two-part form. */

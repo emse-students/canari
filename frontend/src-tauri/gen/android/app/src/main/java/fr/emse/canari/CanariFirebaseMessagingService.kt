@@ -3525,7 +3525,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          *   actor, [sentAt] the reaction's own instant, and the post is [showReactionNotification] -
          *   the push's own composition, on [CHANNEL_REACTIONS] under [reactionNotifKey].
          * @param announced EVERY message the banner stands for, in the wire form
-         *   [AlertedMessage.parseAnnounced] reads (`<at>:<sender>` joined by `;`; empty for a
+         *   [AlertedMessage.parseAnnounced] reads (`<at>:<serverAt>:<sender>` joined by `;`; empty for a
          *   reaction): a catch-up flush draws the last of N, and the announced set is asked for, and
          *   records, all N (review of #4340, 2026-12-01).
          */
@@ -4600,7 +4600,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // shade: the evening's notices, "posted again". An update in place has a purpose only
                 // when the line learned an instant or a sender above; otherwise the shade already
                 // shows exactly this, and the post is left to the trigger that made it.
-                if (alreadyPosted && !learned && replaces == 0L && freshCount == 0) {
+                // AND ONLY ON THE CHANNEL IT IS ON: a mention whose line sits on the plain channel
+                // still has its channel switch to make, below.
+                if (alreadyPosted && !learned && replaces == 0L && freshCount == 0 && held?.channelId == channel) {
                     Log.d(TAG, "showMessageNotification: already in the shade, nothing new to draw -> not re-posted (groupId=${ConversationRef.of(groupId)} sentAt=$sentAt)")
                     ended = PushShowOutcome.Outcome.ALREADY_IN_SHADE
                     endedDetail = "unchanged"

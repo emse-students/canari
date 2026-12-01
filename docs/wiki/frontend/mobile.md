@@ -3285,9 +3285,11 @@ dismissed came back every time they opened the app (`G2`, 2026-09-18).
   read - but sized by arithmetic: ~110 bytes a key.
 - **A catch-up banner asks for EVERY message it stands for** (2026-12-01). The flush draws the last
   of N; the page sends all N as `announced`, and `notify_native_message` hands them to the builder
-  (`<at>:<sender>;...`, `AlertedMessage.parseAnnounced`). One of them nobody announced is enough to
-  alert, and all of them are recorded - the rule iOS's `claim_message_announcement` applies. Before,
-  only the last was asked, so a flush whose last message was announced raised nothing for the rest.
+  (`<at>:<serverAt>:<sender>;...`, `AlertedMessage.parseAnnounced`). The server's instant rides
+  along so a message whose push could not be read - recorded by that instant alone - is found too.
+  One of them nobody announced is enough to alert, and all of them are recorded - the rule iOS's
+  `claim_message_announcement` applies. Before, only the last was asked, so a flush whose last
+  message was announced raised nothing for the rest.
 
 ##### A message the push showed is not announced again at the boot
 

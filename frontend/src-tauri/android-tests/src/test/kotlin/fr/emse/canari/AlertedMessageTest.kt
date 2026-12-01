@@ -108,10 +108,27 @@ class AlertedMessageTest {
     fun `reads the wire form Rust writes, and drops what identifies nothing`() {
         // `encode_announced`'s own test writes this very string.
         assertEquals(
-            listOf(AlertedMessage.Identity("u-1", 1_000L, 0L), AlertedMessage.Identity("u-2", 2_000L, 0L)),
-            AlertedMessage.parseAnnounced("1000:u-1;2000:u-2"),
+            listOf(AlertedMessage.Identity("u-1", 1_000L, 1_100L), AlertedMessage.Identity("u-2", 2_000L, 0L)),
+            AlertedMessage.parseAnnounced("1000:1100:u-1;2000:0:u-2"),
         )
         assertEquals(emptyList<AlertedMessage.Identity>(), AlertedMessage.parseAnnounced(""))
-        assertEquals(emptyList<AlertedMessage.Identity>(), AlertedMessage.parseAnnounced("0:u-1;x:u-2;nosep"))
+        assertEquals(emptyList<AlertedMessage.Identity>(), AlertedMessage.parseAnnounced("0:0:u-1;x:1:u-2;5:u-3;nosep"))
+    }
+
+    // Opus re-review of #4340: three pushes it could not read left three BLIND keys (no sender, no
+    // sentAt, the server instant alone). A catch-up of the same three must find them announced.
+    @Test
+    fun `a catch-up of messages whose pushes could not be read finds their blind keys`() {
+        val stored = listOf(
+            AlertedMessage.key(group, "", 0L, 5_000L),
+            AlertedMessage.key(group, "", 0L, 6_000L),
+        )
+        val probes = AlertedMessage.parseAnnounced("4990:5000:alice;5990:6000:alice").map {
+            AlertedMessage.key(group, it.sender, it.sentAt, it.serverAt)
+        }
+        assertEquals(emptyList<String>(), AlertedMessage.unannounced(stored, probes))
+        // Without the server instant (the wire before this fix) neither matched: a second alert.
+        val blindless = probes.map { it.substringBeforeLast('|') + "|0" }
+        assertEquals(blindless, AlertedMessage.unannounced(stored, blindless))
     }
 }

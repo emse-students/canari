@@ -62,6 +62,18 @@ describe('the login sequence', () => {
     );
   });
 
+  it('ends the row-seeding hold even when a sign-out stops the login before the restore', () => {
+    // A stop at the landing preview or the push cache throws; the `finally` that releases the hold
+    // must already be open there, or every socket frame stays held (re-review of #4340).
+    const landing = source.indexOf("stopIfSignedOut('landing-preview')");
+    const release = source.indexOf('mlsService.endRowSeedingHold();');
+    expect(landing).toBeGreaterThan(-1);
+    expect(release).toBeGreaterThan(landing);
+    const between = source.slice(landing, release);
+    expect(between.split('} finally {').length - 1).toBe(1);
+    expect(between).not.toContain('try {');
+  });
+
   it('takes tab leadership before it tries to open anything', () => {
     // Only the leader tab holds a socket, and BOTH halves ask `getIsTabLeader()` - which answers
     // `false` until `initTabLeadershipAsync` has resolved. Since 2026-09-16 the half that matters

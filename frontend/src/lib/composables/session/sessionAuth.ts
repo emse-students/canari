@@ -2542,32 +2542,38 @@ export async function loginImpl(
     // is the whole defect in miniature.
     cb.beginConversationSource();
     try {
-      // The local preview's write lands BEFORE the rebuild, never after it: a row it added after
-      // the restore would be a stale copy the restore no longer knows about. Long settled by now
-      // on every path - it is one store read, and the gateway was awaited since.
-      if (landingPreview) await landingPreview;
-      stopIfSignedOut('landing-preview');
-      // THE PUSH CACHE IS WRITTEN TO THE STORE BEFORE THE RESTORE, AND SO BEFORE THE BOOT DRAIN THE
-      // RESTORE'S SEEDING ISSUES (`notifyConversationRowsSeeded` -> the pull). A message the push
-      // service already showed and cached is then a STORED row when the drain delivers its body:
-      // `batchAddMessages` settles it as an upgrade and announces nothing. In the other order the
-      // drain stored the bodies first, announced them as new arrivals - a second banner for each
-      // message the push had already raised - and the cache's previews were then dropped as
-      // "already a full envelope" (owner's Pixel log, 2026-12-01, docs/wiki/frontend/mobile.md,
-      // "A message the push showed is not announced again at the boot"). The writes are the store's
-      // own compare-and-set (`previewMayReplace`): a preview never replaces a body, whatever order.
-      // THE PLACEHOLDERS TRAVEL WITH THE MESSAGES: the restore below reads the placeholder row for
-      // a group joined in the background, so a first message from a new correspondent has its row.
-      beginStartupCatchupPhase('fcm_cache');
-      const fcmInjected = await consumeFcmCache(
-        ctx.getDeviceKey(),
-        ctx.getStorage()!,
-        ctx.getUserId()
-      ).catch(() => ({ messages: [], placeholders: new Map<string, PushPlaceholder>() }));
-      endStartupCatchupPhase({ messageCount: fcmInjected.messages.length });
-      stopIfSignedOut('fcm-cache');
-      beginStartupCatchupPhase('load_conversations');
+      // THE ROW-SEEDING HOLD ENDS IN THE `finally` BELOW, whichever line of this block throws - a
+      // sign-out stop at the landing preview or the push cache included, not only a failed restore.
+      let fcmInjected: Awaited<ReturnType<typeof consumeFcmCache>> = {
+        messages: [],
+        placeholders: new Map<string, PushPlaceholder>(),
+      };
       try {
+        // The local preview's write lands BEFORE the rebuild, never after it: a row it added after
+        // the restore would be a stale copy the restore no longer knows about. Long settled by now
+        // on every path - it is one store read, and the gateway was awaited since.
+        if (landingPreview) await landingPreview;
+        stopIfSignedOut('landing-preview');
+        // THE PUSH CACHE IS WRITTEN TO THE STORE BEFORE THE RESTORE, AND SO BEFORE THE BOOT DRAIN THE
+        // RESTORE'S SEEDING ISSUES (`notifyConversationRowsSeeded` -> the pull). A message the push
+        // service already showed and cached is then a STORED row when the drain delivers its body:
+        // `batchAddMessages` settles it as an upgrade and announces nothing. In the other order the
+        // drain stored the bodies first, announced them as new arrivals - a second banner for each
+        // message the push had already raised - and the cache's previews were then dropped as
+        // "already a full envelope" (owner's Pixel log, 2026-12-01, docs/wiki/frontend/mobile.md,
+        // "A message the push showed is not announced again at the boot"). The writes are the store's
+        // own compare-and-set (`previewMayReplace`): a preview never replaces a body, whatever order.
+        // THE PLACEHOLDERS TRAVEL WITH THE MESSAGES: the restore below reads the placeholder row for
+        // a group joined in the background, so a first message from a new correspondent has its row.
+        beginStartupCatchupPhase('fcm_cache');
+        fcmInjected = await consumeFcmCache(
+          ctx.getDeviceKey(),
+          ctx.getStorage()!,
+          ctx.getUserId()
+        ).catch(() => ({ messages: [], placeholders: new Map<string, PushPlaceholder>() }));
+        endStartupCatchupPhase({ messageCount: fcmInjected.messages.length });
+        stopIfSignedOut('fcm-cache');
+        beginStartupCatchupPhase('load_conversations');
         await cb.loadAndRestoreConversations();
       } finally {
         // THE HOLD ARMED ABOVE ENDS HERE AT THE LATEST, so it terminates on a proof - this line -

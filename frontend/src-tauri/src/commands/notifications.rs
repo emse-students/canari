@@ -183,14 +183,15 @@ pub(crate) fn notify_native_message(
     }
 }
 
-/// The wire form of a banner's messages for the Kotlin builder, `<at>:<sender>` joined by `;`
+/// The wire form of a banner's messages for the Kotlin builder, `<at>:<serverAt>:<sender>` joined
+/// by `;`
 /// (`AlertedMessage.parseAnnounced` reads it). One string rather than a Java list: the JNI door is a
 /// static call with flat arguments, and a sender id is a UUID, which holds neither separator.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn encode_announced(messages: &[AnnouncedMessageArg]) -> String {
     messages
         .iter()
-        .map(|m| format!("{}:{}", m.at, m.sender_id))
+        .map(|m| format!("{}:{}:{}", m.at, m.server_at, m.sender_id))
         .collect::<Vec<_>>()
         .join(";")
 }
@@ -501,6 +502,10 @@ pub(crate) struct MessageAnnouncement {
 pub(crate) struct AnnouncedMessageArg {
     sender_id: String,
     at: i64,
+    /// The server's acceptance of the message (0 when unknown). Not part of the iOS key; Android
+    /// matches it against the line of a push it could not read, recorded by this instant alone.
+    #[serde(default)]
+    server_at: i64,
 }
 
 /// iOS: the page asks, BEFORE it raises the one banner covering `messages` of `conversation_id`,
@@ -788,13 +793,15 @@ mod announced_wire_tests {
             AnnouncedMessageArg {
                 sender_id: "u-1".into(),
                 at: 1_000,
+                server_at: 1_100,
             },
             AnnouncedMessageArg {
                 sender_id: "u-2".into(),
                 at: 2_000,
+                server_at: 0,
             },
         ];
-        assert_eq!(encode_announced(&messages), "1000:u-1;2000:u-2");
+        assert_eq!(encode_announced(&messages), "1000:1100:u-1;2000:0:u-2");
         assert_eq!(encode_announced(&[]), "");
     }
 }
