@@ -11,3 +11,5 @@ The reading that closes it, on the `1.8.5` pre-release (web and one phone), with
 is an officer of a test association: open one's own personal post, republish it as that
 association, see "Republie par" on the card, see the post from a reader of that association who did
 not see it before, and withdraw it from the menu.
+
+**2026-12-02, `1.8.5-alpha.3`, web ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)): the web half PASSES except "a reader who did not see it before".** The author of a personal post (an officer of "Club Photo Fictif", the only association offered) used "Republier en tant que...": the card read "Republie par Club Photo Fictif" at once and the menu then offered "Retirer la republication de Club Photo Fictif"; that withdrawal removed the label. The post was already in every test reader's feed before the republish (a public personal post), so the "newly visible to an association reader" case could not be isolated. The phone half is owed.

@@ -17,3 +17,5 @@ PRIVATE album posted in a dev conversation shows the album's name, its date and 
 cover in the banner (not the generic MiGallery card); chat-delivery's log carries no `[LINK_PREVIEW]
 MiGallery` WARN or ERROR line for it. A `refused the album preview (403)` line means the dev key lacks
 the read scope; `no preview route yet` means MiGallery's release is not deployed.
+
+**2026-12-02: NOT PRODUCIBLE on the web lane.** It needs the id of a PRIVATE MiGallery album and MiGallery's release that carries the read-scoped preview route; chat-delivery's dev log holds no `[LINK_PREVIEW]` line for MiGallery in 72 hours, so nothing says whether the route is deployed. Whoever holds MiGallery's staging album ids takes it: post that link in a dev conversation and read the card and the log.
