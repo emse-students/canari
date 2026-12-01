@@ -142,7 +142,11 @@ class NotificationService: UNNotificationServiceExtension {
 
     let userInfo = request.content.userInfo
     let type = Self.string(userInfo["type"]) ?? "message"
-    NseLog.log.notice("[CanariNSE] didReceive type=\(type, privacy: .public)")
+    // The footprint the run STARTS from (the process may be reused across pushes), so every
+    // `stage=` line below reads against it.
+    let entry = NseOutcomeLog.footprintMB()
+    NseLog.log.notice(
+      "[CanariNSE] didReceive type=\(type, privacy: .public) footprintMB=\(entry.now, privacy: .public) peakMB=\(entry.peak, privacy: .public)")  // log-safe: a push type label and two MiB counts
     // Every run first erases what this extension donated for an account no longer signed in -
     // the one process that can (`settleMessageDonations`).
     Self.settleMessageDonations {
@@ -821,8 +825,11 @@ class NotificationService: UNNotificationServiceExtension {
     private static let sequenceLock = NSLock()
     private static var sequence = 0
 
-    /// The process's physical footprint in MiB - what jetsam compares with the extension's limit.
-    static func footprintMB() -> Int {
+    /// The process's physical footprint in MiB - what jetsam compares with the extension's limit -
+    /// now, and at its PEAK since the process started (the kernel's own ledger, so an allocation
+    /// that came and went between two samples is still counted: a stage that got the run killed
+    /// shows in the next line's `peak`, not nowhere). `(-1, -1)` when the task refuses the read.
+    static func footprintMB() -> (now: Int, peak: Int) {
       var info = task_vm_info_data_t()
       var count = mach_msg_type_number_t(
         MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -831,7 +838,9 @@ class NotificationService: UNNotificationServiceExtension {
           task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
         }
       }
-      return kr == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
+      guard kr == KERN_SUCCESS else { return (-1, -1) }
+      let now = Int(info.phys_footprint / 1_048_576)
+      return (now, max(now, Int(info.ledger_phys_footprint_peak / 1_048_576)))
     }
 
     /// The device's continuous uptime (`mach_continuous_time`, ticks, sleep included), stamped into
@@ -890,7 +899,7 @@ class NotificationService: UNNotificationServiceExtension {
       init(kind: String) {
         kindValue = kind
         startedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
-        peakValue = NseOutcomeLog.footprintMB()
+        peakValue = NseOutcomeLog.footprintMB().peak
         NseOutcomeLog.sequenceLock.lock()
         NseOutcomeLog.sequence += 1
         let n = NseOutcomeLog.sequence
@@ -926,13 +935,19 @@ class NotificationService: UNNotificationServiceExtension {
         }
       }
 
-      /// Enters a stage: samples the footprint and rewrites the in-flight marker, so a kill in this
-      /// stage is reported with it. A no-op once the run has ended.
+      /// Enters a stage: samples the footprint, SAYS it, and rewrites the in-flight marker, so a kill
+      /// in this stage is reported with it. The line is what a syslog reading compares across builds
+      /// - the footprint entering each stage and the peak so far - so a stage that starts costing
+      /// memory is seen before jetsam is the one to say it. A no-op once the run has ended.
       func mark(_ stage: String) {
         locked {
           guard !written else { return }
           stageValue = stage
-          peakValue = max(peakValue, NseOutcomeLog.footprintMB())
+          let footprint = NseOutcomeLog.footprintMB()
+          peakValue = max(peakValue, footprint.peak)
+          let (now, peak) = (footprint.now, peakValue)
+          NseLog.log.notice(
+            "[CanariNSE] stage=\(stage, privacy: .public) footprintMB=\(now, privacy: .public) peakMB=\(peak, privacy: .public)")  // log-safe: a fixed stage label and two MiB counts
           writeMarkerLocked()
         }
       }
@@ -946,7 +961,7 @@ class NotificationService: UNNotificationServiceExtension {
         locked {
           guard !written else { return }
           written = true
-          peakValue = max(peakValue, NseOutcomeLog.footprintMB())
+          peakValue = max(peakValue, NseOutcomeLog.footprintMB().peak)
           let why: String?
           switch result {
           case "expired": why = stageValue
@@ -1544,7 +1559,7 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     trace?.mark("locality")
-    let locality = groupLocality(groupId: groupId, ctx: ctx)
+    let locality = groupLocality(groupId: groupId, ctx: ctx, state: state)
     // AHEAD OF THE STORED STATE IS NOT A FAILURE: Rust read the frame's epoch from its cleartext
     // header (`kind: EpochAhead`, `background.rs` `decrypt_loaded`, #3042) - this extension never
     // writes mls.bin, so after any commit every push of the group is ahead of it until the app
@@ -1566,7 +1581,8 @@ class NotificationService: UNNotificationServiceExtension {
 
     if locality == .local {
       trace?.mark("catchup")
-      decrypted = decryptWithCommitCatchup(ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64)
+      decrypted = decryptWithCommitCatchup(
+        ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64, state: state)
       if decrypted == nil { noteCause("catchup-failed;direct=\(direct)") }
       return decrypted
     }
@@ -1867,18 +1883,18 @@ class NotificationService: UNNotificationServiceExtension {
   /// Reads the current epoch, fetches the missing ordered commits, and applies them in
   /// memory to decrypt a push that is ahead of the persisted state. Never persists mls.bin.
   private func decryptWithCommitCatchup(
-    ctx: PushContext, groupId: String, senderId: String, protoB64: String
+    ctx: PushContext, groupId: String, senderId: String, protoB64: String, state: Data
   ) -> DecryptResult? {
     Self.parseDecrypted(
-      catchupJson(ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64))
+      catchupJson(ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64, state: state))
   }
 
   /// The raw JSON of a commit catch-up, as `decryptProtoJson` is to a direct decrypt.
+  /// `state` is the run's one mapping of `mls.bin` (`loadMlsState`), never read again here.
   private func catchupJson(
-    ctx: PushContext, groupId: String, senderId: String, protoB64: String
+    ctx: PushContext, groupId: String, senderId: String, protoB64: String, state: Data
   ) -> String? {
     guard !ctx.deviceKeyB64.isEmpty else { return nil }
-    guard let state = loadMlsState() else { return nil }
 
     let epoch: Int64 = state.withUnsafeBytes { statePtr in
       canari_native_group_epoch(
@@ -1929,16 +1945,12 @@ class NotificationService: UNNotificationServiceExtension {
   /// turning a push backlog into a process the OS killed for CPU.
   private enum GroupLocality { case local, absent, unknown }
 
-  /// Loads `mls.bin` read-only, never persists state, and asks for the group's epoch;
-  /// epoch >= 0 means joined. Anything that stops short of an epoch answers `.unknown`.
-  private func groupLocality(groupId: String, ctx: PushContext) -> GroupLocality {
+  /// Asks the run's mapping of `mls.bin` (`state`, read-only, never persisted) for the group's
+  /// epoch; epoch >= 0 means joined. Anything that stops short of an epoch answers `.unknown`.
+  private func groupLocality(groupId: String, ctx: PushContext, state: Data) -> GroupLocality {
     guard !groupId.isEmpty else { return .absent }
     guard !ctx.deviceKeyB64.isEmpty else {
       NseLog.log.notice("[CanariNSE] groupLocality: device key absent group=\(groupId.prefix(8), privacy: .public) -> unknown")
-      return .unknown
-    }
-    guard let state = loadMlsState() else {
-      NseLog.log.notice("[CanariNSE] groupLocality: mls.bin unreadable group=\(groupId.prefix(8), privacy: .public) -> unknown")
       return .unknown
     }
     let epoch: Int64 = state.withUnsafeBytes { statePtr in
@@ -2873,10 +2885,12 @@ class NotificationService: UNNotificationServiceExtension {
     var json = decryptProtoJson(
       ctx: ctx, groupId: groupId, senderId: frameSender, protoB64: frame, state: state)
     if Self.refusalReason(json) == "mls-refused" {
-      switch groupLocality(groupId: groupId, ctx: ctx) {
+      switch groupLocality(groupId: groupId, ctx: ctx, state: state) {
       case .local:
         NseLog.log.notice("[CanariNSE] openSeedFrame: refused group=\(groupId.prefix(8), privacy: .public) locality=local -> commit catch-up")
-        json = catchupJson(ctx: ctx, groupId: groupId, senderId: frameSender, protoB64: frame) ?? json
+        json =
+          catchupJson(ctx: ctx, groupId: groupId, senderId: frameSender, protoB64: frame, state: state)
+          ?? json
       case .absent:
         // Channel-encryption section 26: Android joins the key group from this push; the extension
         // reads a MIRROR of the app's MLS state and never writes it, so it cannot. The banner stays
@@ -3422,9 +3436,25 @@ class NotificationService: UNNotificationServiceExtension {
     }
   }()
 
+  /// The app's mirror of `mls.bin`, MEMORY-MAPPED rather than read: a mapped file's pages are clean
+  /// and file-backed, so they are not in the physical footprint jetsam holds this extension to
+  /// (65 MB on an iPhone 12), where a read put the whole state there before Rust even opened it -
+  /// `[NSE_OUTCOME] killed stage=decrypt stateKB=31593 peakMB=33` on every push (2026-12-01). The
+  /// app replaces the file by tmp + rename (`sync_extension_copy`), so a mapping never sees it
+  /// change underneath. Read ONCE per run and handed to every step that needs it.
   private func loadMlsState() -> Data? {
     guard let dir = Self.appGroupDir() else { return nil }
-    return try? Data(contentsOf: dir.appendingPathComponent(Self.mlsBinFile))
+    let url = dir.appendingPathComponent(Self.mlsBinFile)
+    do {
+      return try Data(contentsOf: url, options: .alwaysMapped)
+    } catch {
+      // Absent is the ordinary state of a device with no MLS state yet; anything else is said.
+      let ns = error as NSError
+      if !(ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoSuchFileError) {
+        NseLog.log.error("[CanariNSE] mls.bin could not be mapped: \(errorReason(error), privacy: .public)")
+      }
+      return nil
+    }
   }
 
   private func loadPushContext() -> PushContext? {

@@ -26,7 +26,7 @@ use crate::graine_run::GraineRun;
 pub struct PersistedState {
     #[serde(with = "crate::byte_compat::bytes")]
     pub identity_bundle: Vec<u8>,
-    #[serde(with = "crate::byte_compat::bytes_map")]
+    #[serde(with = "crate::byte_compat::storage_map")]
     pub storage_values: HashMap<Vec<u8>, Vec<u8>>,
     #[serde(with = "crate::byte_compat::bytes_vec")]
     pub group_ids: Vec<Vec<u8>>,
@@ -257,6 +257,35 @@ pub struct MlsManager {
     /// Fork findings recorded by the decrypt path and not yet taken (`fork_check.rs`). Process
     /// memory only: a finding is reported by the caller that takes it, never persisted here.
     pub(crate) fork_findings: RefCell<crate::fork_check::ForkFindings>,
+
+    /// How much of the stored keystore this manager holds - see [`StorageView`]. A manager that
+    /// does not hold all of it refuses to be written ([`MlsManager::save_state`]).
+    pub(crate) storage_view: StorageView,
+}
+
+/// How much of the persisted keystore a load kept.
+///
+/// `Whole` is every load that may be written back. `WithoutKeyPackages` is the push paths' read-only
+/// view ([`MlsManager::load_for_push`]): every group, secret and ratchet, and NONE of the stored key
+/// packages, which only a Welcome consumes and which were 80% of a 31 MB state that got the iOS
+/// notification extension killed at its 65 MB limit on every push (iPhone 12, 2026-12-01). Writing
+/// such a manager would erase every key package this device published, so it is refused, by type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageView {
+    /// Every stored entry: the only view that may be persisted.
+    Whole,
+    /// Every stored entry except the `KeyPackage` ones; never persisted.
+    WithoutKeyPackages,
+}
+
+impl StorageView {
+    /// The storage-key prefix this view drops while reading, or nothing.
+    fn skipped_prefix(self) -> &'static [u8] {
+        match self {
+            StorageView::Whole => b"",
+            StorageView::WithoutKeyPackages => b"KeyPackage",
+        }
+    }
 }
 
 /// Every label `openmls_memory_storage` prefixes its storage keys with.
@@ -753,12 +782,31 @@ impl MlsManager {
         device_id: &str,
         decrypted_state: Option<Vec<u8>>,
     ) -> Result<Self, MlsError> {
+        Self::load_or_create_viewed(user_id, device_id, decrypted_state, StorageView::Whole)
+    }
+
+    /// [`Self::load_or_create`] keeping only the part of the keystore `view` names - the one body
+    /// both the writable load and the push paths' read-only one ([`Self::load_for_push`]) go through.
+    pub(crate) fn load_or_create_viewed(
+        user_id: &str,
+        device_id: &str,
+        decrypted_state: Option<Vec<u8>>,
+        view: StorageView,
+    ) -> Result<Self, MlsError> {
         let provider = OpenMlsRustCrypto::default();
 
         if let Some(state_bytes) = decrypted_state {
             // CAS 1 : Restauration
-            let state: PersistedState = from_reader(state_bytes.as_slice())
+            let state: PersistedState =
+                crate::byte_compat::skipping_storage_prefix(view.skipped_prefix(), || {
+                    from_reader(state_bytes.as_slice())
+                })
                 .map_err(|e| MlsError::Serialization(e.to_string()))?;
+            // THE PLAINTEXT IS RELEASED HERE, NOT AT THE END OF THE LOAD: everything below reads
+            // `state`, and holding both kept a second copy of the whole state alive while the groups
+            // were built - the difference between one and two copies of `mls.bin` in a process
+            // the OS bounds (the iOS notification extension: 65 MB).
+            drop(state_bytes);
 
             let bundle: IdentityBundle = from_reader(state.identity_bundle.as_slice())
                 .map_err(|e| MlsError::Serialization(e.to_string()))?;
@@ -903,6 +951,7 @@ impl MlsManager {
                 // serialization - never the decode this change exists to remove.
                 state_snapshot: RefCell::new(StateSnapshotCache::new_dirty()),
                 fork_findings: RefCell::default(),
+                storage_view: view,
             };
 
             // SHED WHAT THIS DEVICE CAN NO LONGER USE, ONCE PER LOAD.
@@ -1034,6 +1083,7 @@ impl MlsManager {
                 admission: HashMap::new(),
                 state_snapshot: RefCell::new(StateSnapshotCache::new_dirty()),
                 fork_findings: RefCell::default(),
+                storage_view: StorageView::Whole,
             })
         }
     }
@@ -1046,6 +1096,21 @@ impl MlsManager {
     }
 
     fn serialize_state(&self) -> Result<Vec<u8>, MlsError> {
+        // A VIEW THAT DROPPED PART OF THE KEYSTORE IS NEVER WRITTEN: the bytes would be a state
+        // without the key packages this device published, and the first peer to consume one would
+        // meet `NoMatchingKeyPackage`. Every caller holding such a view is read-only by contract
+        // (`load_for_push`); this is what makes the contract a refusal rather than a comment.
+        if self.storage_view != StorageView::Whole {
+            log::error!(
+                // log-safe: a fixed enum name (Whole / WithoutKeyPackages)
+                "serialize_state: REFUSED - this manager was loaded as {:?} and does not hold the whole keystore",
+                self.storage_view
+            );
+            return Err(MlsError::PartialStateNotWritable(format!(
+                "{:?}",
+                self.storage_view
+            )));
+        }
         // 1. Serialize the identity (using Ref wrapper to avoid cloning keypair)
         let keypair_bytes = self
             .keypair

@@ -147,6 +147,75 @@ pub(crate) mod bytes_map {
     }
 }
 
+thread_local! {
+    /// The storage-key prefix a read of the OpenMLS keystore map DROPS, set only for the duration of
+    /// [`skipping_storage_prefix`]. Empty outside it, so every ordinary load keeps every entry.
+    static SKIPPED_STORAGE_PREFIX: std::cell::Cell<&'static [u8]> = const { std::cell::Cell::new(b"") };
+}
+
+/// Runs `read` with the keystore map's entries whose key starts with `prefix` DROPPED as they are
+/// read, never held - the only way to keep a field `#[derive(Deserialize)]` reads from being built
+/// whole, since a derive cannot be handed an argument.
+///
+/// WHY IT EXISTS: the iOS notification extension runs under a 65 MB jetsam limit, and a state
+/// whose keystore was mostly key packages (11 600 of them, 31 MB of `mls.bin`, iPhone 12,
+/// 2026-12-01) was killed at its load on every push. The push paths never read a key package (only
+/// a Welcome consumes one, and they never process one), so they read the map without them
+/// (`MlsManager::load_for_push`). Thread-local and restored on exit, panic included: the read is
+/// synchronous on this thread, and no other read sees the filter.
+pub(crate) fn skipping_storage_prefix<T>(prefix: &'static [u8], read: impl FnOnce() -> T) -> T {
+    struct Restore(&'static [u8]);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SKIPPED_STORAGE_PREFIX.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(SKIPPED_STORAGE_PREFIX.with(|c| c.replace(prefix)));
+    read()
+}
+
+/// `#[serde(with = ...)]` for the OpenMLS keystore map ONLY: written exactly as [`bytes_map`], read
+/// the same way except that an entry under the prefix [`skipping_storage_prefix`] names is dropped
+/// as soon as it is decoded, so the map is never built whole.
+pub(crate) mod storage_map {
+    use super::*;
+    use serde::de::MapAccess;
+
+    pub(crate) use super::bytes_map::serialize;
+
+    struct StorageMapVisitor;
+
+    impl<'de> Visitor<'de> for StorageMapVisitor {
+        type Value = HashMap<Vec<u8>, Vec<u8>>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a map of byte buffers")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+            let skipped = SKIPPED_STORAGE_PREFIX.with(|c| c.get());
+            let mut out = HashMap::with_capacity(if skipped.is_empty() {
+                access.size_hint().unwrap_or(0)
+            } else {
+                0
+            });
+            while let Some((k, v)) = access.next_entry::<ByteBuf, ByteBuf>()? {
+                if !skipped.is_empty() && k.0.starts_with(skipped) {
+                    continue;
+                }
+                out.insert(k.0, v.0);
+            }
+            Ok(out)
+        }
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<HashMap<Vec<u8>, Vec<u8>>, D::Error> {
+        d.deserialize_map(StorageMapVisitor)
+    }
+}
+
 /// Borrowed twin of [`ByteBuf`] for the write path, so serializing never copies a buffer.
 pub(crate) struct ByteBufRef<'a>(pub(crate) &'a [u8]);
 
