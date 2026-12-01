@@ -8,7 +8,7 @@ import {
   sendNameStatement,
   warnSkippedKeyPackages,
 } from '$lib/utils/chat/groupActions';
-import { ownNameStatementOutcome } from './groupName';
+import { ownNameStatementOutcome, withNameSync, type OwnNameStatement } from './groupName';
 import { globalMessaging } from '$lib/stores/globalChatSingleton.svelte';
 import type { SvelteMap } from 'svelte/reactivity';
 import { sendVisibleNotice, type NoticeWriter } from './visibleNotices';
@@ -242,11 +242,13 @@ function dischargeCreatedGroupAudit(mlsService: IMlsService, userId: string, gro
 }
 
 /**
- * Dates a new group's name: sends its silent `groupNamed` statement (`sendNameStatement`) and writes
- * what it came to onto the row (`ownNameStatementOutcome`) - dated at a statement's rank when
- * answered, recorded for the next connection's sweep when not (re-sent as the same frame), left for
- * that sweep to state when nothing was sent. NEVER a failed creation: the group exists and works, and
- * an undated name is the state every group had before this build, which the sweep settles once.
+ * Dates a new group's name: sends its silent `groupNamed` statement `minted` (`sendNameStatement`) and
+ * writes what it came to onto the row (`ownNameStatementOutcome`) - dated at a statement's rank when
+ * answered. The statement is ALREADY recorded on the row, before its first save (`createOwnedGroup`),
+ * so a send with no answer, one not made, one the receivers' bound refused, or a crash before the
+ * send, is re-sent by the next connection's sweep (`nameStatementDue`: the row's own statement needs
+ * no list, which never names a group this build created). NEVER a failed creation: the group exists
+ * and works.
  */
 async function stateCreatedGroupName(params: {
   mlsService: IMlsService;
@@ -254,12 +256,11 @@ async function stateCreatedGroupName(params: {
   deviceKeyB64: string;
   conversations: SvelteMap<string, Conversation>;
   conversationKey: string;
-  name: string;
+  minted: Omit<OwnNameStatement, 'answered'>;
   save: () => Promise<void>;
   log: (msg: string) => void;
 }): Promise<void> {
-  const { mlsService, userId, deviceKeyB64, conversations, conversationKey, name, log } = params;
-  const minted = { name, messageId: crypto.randomUUID(), sentAt: Date.now() };
+  const { mlsService, userId, deviceKeyB64, conversations, conversationKey, minted, log } = params;
   const outcome = await sendNameStatement({
     mlsService,
     groupId: conversationKey,
@@ -557,42 +558,51 @@ async function createOwnedGroup(
       );
     }
 
+    // THE CREATION'S NAME STATEMENT IS MINTED AND RECORDED BEFORE THE ROW'S FIRST SAVE: the server
+    // is never told the name (sealed names, step 3), so this record is the only thing that lets a
+    // statement lost to no answer, or to a crash before it left, be re-sent by the next sweep.
+    const createdStatement: Omit<OwnNameStatement, 'answered'> | null = groupDisplayName
+      ? { name: groupDisplayName, messageId: crypto.randomUUID(), sentAt: Date.now() }
+      : null;
+    const createdRow = buildConversationRow({
+      id: groupId,
+      lifecycle: 'active',
+      identity:
+        spec.kind === 'self'
+          ? selfConversationIdentity()
+          : {
+              conversationType: 'group',
+              contactName: groupDisplayName,
+              displayName: groupDisplayName, // preserve original casing for display
+            },
+      // The creation moment seeds the ordering of a conversation that holds only notices; the
+      // first real message replaces it (conversationRecency). Not `startedAt`: that is the
+      // server's write-once fact and a local clock would pre-empt it.
+      lastMessageAt: Date.now(),
+    });
     conversations.set(
       conversationKey,
-      buildConversationRow({
-        id: groupId,
-        lifecycle: 'active',
-        identity:
-          spec.kind === 'self'
-            ? selfConversationIdentity()
-            : {
-                conversationType: 'group',
-                contactName: groupDisplayName,
-                displayName: groupDisplayName, // preserve original casing for display
-              },
-        // The creation moment seeds the ordering of a conversation that holds only notices; the
-        // first real message replaces it (conversationRecency). Not `startedAt`: that is the
-        // server's write-once fact and a local clock would pre-empt it.
-        lastMessageAt: Date.now(),
-      })
+      createdStatement ? withNameSync(createdRow, { statement: createdStatement }) : createdRow
     );
     selectConversation(conversationKey);
     await saveConversation(conversationKey);
     dischargeCreatedGroupAudit(mlsService, userId, groupId);
     // THE NAME IS DATED AT CREATION, by a silent statement in the group's first epoch (sealed-names.md,
     // step 2). An invitee admitted after it lands is handed the name dated by the join push; one whose
-    // Add crossed it reads it live if it went out in the new epoch, and otherwise restates the very
-    // same name at its own first sweep - the same name either way.
-    if (groupDisplayName) {
+    // Add crossed it reads it live if it went out in the new epoch, and otherwise from the join push
+    // of whoever admitted it. The server's list never names it (sealed names, step 3), so no device
+    // restates it from there: only this device's recorded statement is re-sent.
+    if (createdStatement) {
       // NOT AWAITED: the creation returns at once, and the statement's outcome is written on the row
-      // when it comes (`ownNameStatementOutcome`) - an unanswered one is re-sent by the next sweep.
+      // when it comes (`ownNameStatementOutcome`) - one that did not land is re-sent by the next sweep
+      // from the record written above.
       void stateCreatedGroupName({
         mlsService,
         userId,
         deviceKeyB64,
         conversations,
         conversationKey,
-        name: groupDisplayName,
+        minted: createdStatement,
         save: () => saveConversation(conversationKey!),
         log,
       }).catch((e: unknown) => {

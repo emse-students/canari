@@ -702,10 +702,21 @@ test's expectation.
   (`[LEGACY] stored nameSync owes a server copy of a group name`, `noteLegacyServerCopyDropped` in
   `groupName.ts`), and the row's next save removes it. Not retired by a floor (it is AT REST); it is
   inert, and the branch goes when the line has been silent on production for a week.
-- **Accepted meanwhile (owner's order: build now, ship in `1.8.6`).** A group renamed by a `1.8.6`
-  device keeps its OLD name in the server's list and push: a `1.8.5` device's dead-app push may title
-  it by that old name, and its rare undated row may show it, until that device updates. Principle 1
-  of [Nos principes](../principes.md) ranks first, so the server stops learning new names now.
+- **Accepted meanwhile (owner's order: build now, ship in `1.8.6`).** Principle 1 of
+  [Nos principes](../principes.md) ranks first, so the server stops learning new names now, at these
+  costs, each until the device updates (a `1.8.6` device titles a killed app's notification from its
+  own copy, slice B):
+  - a NEW named group has no name on the server: a killed app's notification on a build below
+    `1.8.6` titles it by the members' first names, never its name;
+  - a group renamed by a `1.8.6` device keeps its OLD name in the server's list and push: a build
+    below `1.8.6` titles its killed-app notification by that old name, and its rare undated row may
+    show it;
+  - the join-request push composes its text from the server's name, so for a group a `1.8.6` device
+    created it ends in "la conversation" on every build, until slice C composes it on the device;
+  - a `1.8.3`-`1.8.5` newcomer admitted through the register answer (the sealed history bundle, no
+    join push) cannot learn a new group's name from it - only `1.8.6` reads the name there - and
+    shows the group by its members until the next rename. Unreachable by a fix: the reader is the
+    older build.
 - **Removal condition.** The floor `1.8.6` on both estates AND the native device-held name copy
   (slice B of the backlog entry) shipped: then slice C - the create route refuses a group `name`,
   the rename route goes, the list, the row, the invite preview and both pushes stop naming a group -

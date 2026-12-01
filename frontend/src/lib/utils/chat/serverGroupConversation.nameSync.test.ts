@@ -499,6 +499,24 @@ describe('the one-time name statement of an undated group', () => {
     expect(reopened.get(GROUP_ID)!.nameSync).toBeUndefined();
   });
 
+  // Sealed names, step 3: a group this build created has NO name in the server's list. Its creation
+  // statement, recorded before the row's first save, is re-sent by the next connection all the same.
+  it("a creation's unanswered statement is re-sent by the next connection though the list names nothing", async () => {
+    const storage = await sqliteStore();
+    const minted = { name: 'Les ROOTz', messageId: 'created-1', sentAt: T };
+    const phone = new Map([
+      [GROUP_ID, row({ name: 'Les ROOTz', nameSync: { statement: minted } })],
+    ]);
+    const first = await connect(phone, storage, '', { state: { kept: 'unanswered' } });
+    expect(first.state.mock.calls[0][0]).toEqual(minted);
+    const reopened = await restart(storage);
+    expect(reopened.get(GROUP_ID)!.nameSync?.statement).toEqual(minted);
+    const next = await connect(reopened, storage, '');
+    expect(next.state).toHaveBeenCalledTimes(1);
+    expect(next.state.mock.calls[0][0]).toEqual(minted);
+    expect(reopened.get(GROUP_ID)).toMatchObject({ nameFromStatement: true });
+  });
+
   it('A1: an answer owed when the app stopped - drain never reached - is sent by the next connection, once', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
     const storage = await sqliteStore();

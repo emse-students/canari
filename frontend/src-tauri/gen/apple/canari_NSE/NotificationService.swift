@@ -1367,13 +1367,13 @@ class NotificationService: UNNotificationServiceExtension {
     if let msg = decrypted {
       noteAnnouncement(conversation: groupId, senderId: senderId, at: msg.sentAt)
     }
-    // AN UNNAMED GROUP IS TITLED BY ITS MEMBERS' FIRST NAMES, as the app's list draws it (owner,
-    // 2026-11-17) - composed here, on the phone, from the group's current tree after the push catch-up; nothing
-    // about it rode the push. The cache row above keeps the push's empty name. Android twin:
-    // `titleName` in `presentFrame`.
+    // A GROUP IS TITLED BY THE NAME THE DEVICE HOLDS (sealed names, slice B), for EVERY group push:
+    // the one Rust rule reads the App Group's copy, else a name the push still carries, else the
+    // members' first names (owner, 2026-11-17). Android twin: `titleName` in `presentFrame`.
     let titleName =
-      groupName.isEmpty && isGroup == true
-      ? (Self.unnamedGroupTitle(groupId: groupId, decrypted: decrypted, ctx: ctx) ?? groupName)
+      isGroup == true
+      ? (Self.groupTitle(
+        groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName) ?? groupName)
       : groupName
     applyMessageContent(
       content: content, senderName: shownName, groupName: titleName, declaredGroup: isGroup,
@@ -1384,24 +1384,28 @@ class NotificationService: UNNotificationServiceExtension {
         groupId: groupId))
   }
 
-  /// The title of a push for an UNNAMED group - its other members' first names, the app's label - or
-  /// nil, when the banner keeps "Conversation de groupe".
+  /// The title of a push for a GROUP, or nil when the banner keeps "Conversation de groupe": the
+  /// name the device holds for it, else `serverName` when the push still carries one (a server
+  /// before sealed names slice C), else its other members' first names.
   ///
   /// Composed by Rust (`canari_native_unnamed_group_title`, the one native copy of the app's rule)
-  /// from the current tree the decrypt of `decrypted` caught up to and the App Group's name copies; nothing about it rode the
-  /// push. A message this extension could not open has no tree to read. Every reason there is none is
+  /// from the App Group's copies - `group_names.json`, and for the members the current tree the
+  /// decrypt of `decrypted` caught up to; nothing about it rode the push. A message this extension
+  /// could not open has no tree, but its group's name is still read. Every reason there is none is
   /// said here: Rust's own log reaches no logger in the extension. Android twin:
-  /// `CanariFirebaseMessagingService.unnamedGroupTitle`.
-  private static func unnamedGroupTitle(
-    groupId: String, decrypted: DecryptResult?, ctx: PushContext
+  /// `CanariFirebaseMessagingService.groupTitle`.
+  private static func groupTitle(
+    groupId: String, decrypted: DecryptResult?, ctx: PushContext, serverName: String
   ) -> String? {
-    guard let decrypted = decrypted else {
-      NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) unreadable message - no tree to name, the generic title")
-      return nil
-    }
-    guard let members = decrypted.treeMembersJson else {
-      NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the decrypt answer named no tree members (\(decrypted.treeMembersError ?? "absent", privacy: .public)) - the generic title")  // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
-      return nil
+    var members = ""
+    if let decrypted = decrypted {
+      if let tree = decrypted.treeMembersJson {
+        members = tree
+      } else {
+        NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the decrypt answer named no tree members (\(decrypted.treeMembersError ?? "absent", privacy: .public)) - only a name the device holds")  // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
+      }
+    } else {
+      NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) unreadable message - no tree to name, only a name the device holds")
     }
     guard let dir = appGroupDir() else {
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR no App Group container - the generic title")
@@ -1415,16 +1419,26 @@ class NotificationService: UNNotificationServiceExtension {
     let json = String(cString: raw)
     canari_free_string(raw)
     let answer = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
-    if let label = answer["label"] as? String, !label.isEmpty {
+    let label = (answer["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    let nameReason = answer["nameReason"] as? String ?? ""
+    if let label = label, answer["source"] as? String == "sealed" {
+      NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) titled by the name the device holds (chars=\(label.count, privacy: .public))")
+      return label
+    }
+    if !serverName.isEmpty {
+      NseLog.log.notice("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) [LEGACY] titled by the name the push carried - the device holds none (\(nameReason, privacy: .public))") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+      return serverName
+    }
+    if let label = label {
       NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) titled by its members' first names (chars=\(label.count, privacy: .public))")
       return label
     }
     let reason = answer["reason"] as? String ?? "unreadable-answer"
     let unknown = answer["unknown"] as? Int ?? 0
     switch reason {
-    // A group of one, a member the phone has never named (added while the app was away), or a phone
-    // that never resolved a name: ordinary states.
-    case "alone", "name-unknown", "no-name-file", "other-account":
+    // A group of one, a member the phone has never named (added while the app was away), a phone
+    // that never resolved a name, or a message with no tree to read: ordinary states.
+    case "alone", "name-unknown", "no-name-file", "other-account", "no-tree":
       NseLog.log.notice("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) no label (\(reason, privacy: .public) unknown=\(unknown, privacy: .public)) - the generic title")
     default:
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR no label (\(reason, privacy: .public)) - the generic title")
@@ -1781,7 +1795,7 @@ class NotificationService: UNNotificationServiceExtension {
     let mentionedUserIds: Set<String>
     /// The people in the group's current tree after the push catch-up, as Rust read them after its
     /// commit catch-up (`treeMembers`, re-serialised as a JSON array of user ids): what an UNNAMED
-    /// group's banner is titled by (`unnamedGroupTitle`). nil when the answer carried none, with
+    /// group's banner is titled by (`groupTitle`). nil when the answer carried none, with
     /// Rust's reason in `treeMembersError` when it could not read the tree.
     let treeMembersJson: String?
     let treeMembersError: String?

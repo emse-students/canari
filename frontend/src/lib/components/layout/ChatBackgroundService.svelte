@@ -178,6 +178,7 @@
     noteSalonCommunities,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
+  import { heldGroupNames, mirrorGroupNames } from '$lib/utils/chat/groupNameMirror';
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
@@ -639,6 +640,19 @@
   $effect(() => {
     if (!globalSession.isLoggedIn) return;
     noteSalonCommunities(globalChannels.channelWorkspaces);
+  });
+
+  // A GROUP PUSH IS TITLED BY THE NAME THIS DEVICE SHOWS (sealed names, slice B): the server is
+  // never told a group's name, so a killed app's push path reads the device's copy
+  // (`groupNameMirror.ts`). The set is derived from the rows the list draws, and restated whenever
+  // it changes; an unchanged set writes nothing.
+  const groupNames = $derived(
+    globalSession.isLoggedIn ? heldGroupNames(globalConvs.conversations) : null
+  );
+  $effect(() => {
+    const names = groupNames;
+    if (!names) return;
+    untrack(() => void mirrorGroupNames(names));
   });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */

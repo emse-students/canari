@@ -47,6 +47,7 @@ use crate::commands::conversation_nicknames::{
 };
 use crate::commands::cookies::flush_webview_cookies;
 use crate::commands::display_names::store_display_names;
+use crate::commands::group_names::{forget_group_names, store_group_names};
 use crate::commands::handoff::{advance_share_epoch, read_and_clear_pending_share};
 use crate::commands::mail_socket::{
     mail_socket_close, mail_socket_close_all, mail_socket_open, mail_socket_write,
@@ -2107,6 +2108,8 @@ pub fn run() {
             store_display_names,
             store_conversation_nicknames,
             forget_conversation_nicknames,
+            store_group_names,
+            forget_group_names,
             store_seen_posts,
             forget_seen_posts,
             // A BENCH build only - see `commands::bench`. Absent, not refusing, everywhere else.

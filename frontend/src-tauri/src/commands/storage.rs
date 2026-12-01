@@ -1095,6 +1095,12 @@ pub(crate) fn wipe_group_names(group: &std::path::Path) -> Result<(), String> {
         &mut removed,
         &mut failures,
     );
+    // The group names copy (sealed names, slice B), read by the same extension.
+    remove_entry(
+        &group.join(crate::commands::group_names::GROUP_NAMES_FILE),
+        &mut removed,
+        &mut failures,
+    );
     // The record of the posts this device displayed (a campus trend for one shows nothing).
     remove_entry(
         &group.join(crate::commands::seen_posts::SEEN_POSTS_FILE),

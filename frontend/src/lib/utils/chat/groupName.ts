@@ -718,6 +718,18 @@ export function nameSyncField(sync: NameSync | undefined): { nameSync?: NameSync
 
 let legacyServerCopySaid = false;
 
+/** The conversations read back holding a legacy `serverCopy` half, until a save drops it. */
+const legacyServerCopyRows = new Set<string>();
+
+/**
+ * Whether conversation `id` was read back holding a legacy `serverCopy` half that no save has
+ * dropped yet - answered ONCE: the caller (the connection sweep) saves the row, so the half leaves
+ * the store and the `[LEGACY]` line does not come back at every start.
+ */
+export function takeLegacyServerCopyRow(id: string): boolean {
+  return legacyServerCopyRows.delete(id);
+}
+
 /**
  * Says once per process that a stored `serverCopy` half was dropped: a legacy shape at rest, written
  * by a build that still kept the server's copy of a group's name (sealed names, step 3). INFO, not a
@@ -739,10 +751,10 @@ function noteLegacyServerCopyDropped(): void {
  *
  * A `serverCopy` half - the server's copy of a renamed group's name, which a build before sealed
  * names step 3 still owed - is a legacy shape AT REST: this build writes no name to the server, so
- * the half is dropped, said once per process ({@link noteLegacyServerCopyDropped}), and gone from the
- * row at its next save.
+ * the half is dropped, said once per process ({@link noteLegacyServerCopyDropped}), and the row `id`
+ * is noted for the connection sweep to save ({@link takeLegacyServerCopyRow}), which removes it.
  */
-export function parseNameSync(raw: unknown): NameSync | undefined {
+export function parseNameSync(raw: unknown, id?: string): NameSync | undefined {
   if (raw === null || raw === undefined) return undefined;
   let value: unknown = raw;
   if (typeof raw === 'string') {
@@ -758,7 +770,10 @@ export function parseNameSync(raw: unknown): NameSync | undefined {
     return undefined;
   }
   const v = value as Record<string, unknown>;
-  if (v.serverCopy !== undefined) noteLegacyServerCopyDropped();
+  if (v.serverCopy !== undefined) {
+    noteLegacyServerCopyDropped();
+    if (id) legacyServerCopyRows.add(id);
+  }
   const pending = v.pending === undefined ? undefined : parsePendingRename(v.pending);
   const unconfirmed = v.unconfirmed === undefined ? undefined : parsePendingRename(v.unconfirmed);
   const statement = v.statement === undefined ? undefined : parseOwnNameStatement(v.statement);
@@ -928,7 +943,10 @@ export function ownRenameFromRelay(
  * does not - every `not` is the ordinary state of some row on every sweep, so none is a line:
  * - `mint`: a group row no frame has dated, named exactly as the server's list names it, with no
  *   rename of this device's own still owed: a fresh statement;
- * - `resend`: the same, holding a statement of this name whose send got no answer - the same frame;
+ * - `resend`: a row holding this device's own statement of the name it shows, whose send got no
+ *   answer, was not made, or was refused by the receivers' bound - whatever the list says (a group
+ *   this build created has no name in the list). The same frame, or a fresh one once its `sentAt`
+ *   has left the bound (`stateGroupNameOnce`);
  * - `dated`: a frame already dated the name - THE durable "once": that date is on the row;
  * - `answered`: the server took this device's statement of this name, with no time to date it by;
  * - `unnamed`: the row's name is empty, or not the one the list holds - a raw id, a placeholder.
@@ -950,13 +968,19 @@ export function nameStatementDue(row: Conversation, listedName: string): NameSta
   if (row.lifecycle !== 'active') return { not: 'not-active' };
   if (row.nameAt !== undefined) return { not: 'dated' };
   const name = row.name.trim();
-  if (name === '' || !sameShownName(name, listedName)) return { not: 'unnamed' };
+  if (name === '') return { not: 'unnamed' };
   const sync = row.nameSync;
   if (sync?.pending) return { not: 'rename-owed' };
+  // A STATEMENT THIS DEVICE RECORDED OF THE NAME ITS ROW SHOWS IS ITS OWN WORD, and needs no list to
+  // agree with it: since sealed names step 3 the creator never tells the server the name, so the
+  // list of a group this build created is EMPTY for ever. Checked before the list, or a creation
+  // statement that got no answer (or a crash before it was sent - the creation records it before
+  // the row's first save) was never re-sent, and every other device drew the members' names.
   const own = sync?.statement;
   if (own && own.name === name) {
     return own.answered ? { not: 'answered' } : { due: 'resend', statement: own };
   }
+  if (!sameShownName(name, listedName)) return { not: 'unnamed' };
   return { due: 'mint' };
 }
 
@@ -980,9 +1004,13 @@ export type NameStatementOutcome =
  *   later statement applied meanwhile stays - and the record dropped, the date being the proof;
  * - answered with none: recorded `answered`, so it is never stated again from this device;
  * - unanswered: recorded, re-sent as the same frame by the next sweep;
- * - refused: the record dropped - nothing a member holds names it, and a later sweep may state the
- *   name afresh (a clock the next sweep proves sound, a group this device is still in).
- * `null` when the row is left as it was (`not-sent`: nothing was posted, any older record stands).
+ * - refused by the receivers' bound (`clock`): KEPT recorded - no member holds it, and the next sweep
+ *   whose server clock proves this device's sound states it afresh (`stateGroupNameOnce` replaces a
+ *   record past the bound); dropping it left a group this build created, which the list does not
+ *   name, never stated at all;
+ * - refused otherwise (`evicted`, `group-deleted`): the record dropped - there is nobody to state it to.
+ * `null` when the row is left as it was (`not-sent`: nothing was posted, any older record stands -
+ * the creation's own, written before its first save, included).
  */
 export function ownNameStatementOutcome(
   current: Conversation,
@@ -995,7 +1023,11 @@ export function ownNameStatementOutcome(
       ? withNameSync(current, { ...rest, statement: minted })
       : null;
   }
-  if ('refused' in outcome) return withNameSync(current, rest);
+  if ('refused' in outcome) {
+    return outcome.refused === 'clock'
+      ? withNameSync(current, { ...rest, statement: minted })
+      : withNameSync(current, rest);
+  }
   if (outcome.sent.receivedAt === null) {
     return withNameSync(current, { ...rest, statement: { ...minted, answered: true } });
   }

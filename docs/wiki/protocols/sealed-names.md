@@ -474,8 +474,20 @@ the CLIENT only; the server keeps accepting and serving a name an older build se
 
 - **Creation sends no name** (`createGroup`, `groupCreation.ts`: `createRemoteGroup(null, true)`). The
   members learn it from the silent statement sent right after the row is written
-  (`stateCreatedGroupName`, step 2), a newcomer from the join push. A DM still sends its canonical
-  `self::peer` key: that is an id pair, not a name anyone chose.
+  (`stateCreatedGroupName`, step 2), a newcomer from the join push or the register answer. A DM still
+  sends its canonical `self::peer` key: that is an id pair, not a name anyone chose.
+- **The creation's statement is recorded BEFORE the row's first save** (review of #4369): the
+  statement is minted first and the row is written already holding it as `nameSync.statement`, so a
+  creation whose statement was never answered (the app killed, the socket down) is re-sent by the
+  next connection's sweep. `nameStatementDue` reads that record before the server's list: a recorded
+  own statement whose name is the row's name is re-sent (or done, once answered) whatever the list
+  says - the list names nothing for a group this build created, and read first it made the sweep
+  call the group unnamed and drop the statement for good. A clock refusal keeps the record, so the
+  sweep mints again with a sound clock; an eviction or a deleted group drops it.
+- **A newcomer takes the dated name from the register answer too** (`systemMessageHandler.ts`), with
+  the join push's bound and rule (`boundedRestatedGroupName`, taken only onto an undated row): a
+  device admitted through the register's sealed history bundle saw no join push, and with no name on
+  the server it had no other way to learn it before the next rename.
 - **A rename is the frame alone** (`renameGroupAndBroadcast`, `groupActions.ts`). The server's copy is
   no longer written, so the whole `serverCopy` debt is gone: `OwedServerCopy`, its compare-and-set
   settlement in `settleNameSync`, the `serverCopyOwed` result, and the client's
@@ -499,16 +511,62 @@ the CLIENT only; the server keeps accepting and serving a name an older build se
   id is (`isRawId`), so the list draws the group by its members' first names until the join push or a
   frame names it.
 - **Accepted meanwhile**, and recorded with its removal condition in
-  [legacy-compatibility](../legacy-compatibility.md#removal-once-minclientversion-passes-186---the-server-still-accepting-and-serving-a-groups-name-2026-12-01):
-  a group renamed by a `1.8.6` device keeps its old name in the server's list and push, so a `1.8.5`
-  device's dead-app push may title it by that old name until the device updates.
+  [legacy-compatibility](../legacy-compatibility.md#removal-once-minclientversion-passes-186---the-server-still-accepting-and-serving-a-groups-name-2026-12-01),
+  each until the device updates (a `1.8.6` device is covered by slice B, below):
+  - a NEW named group has no name on the server, so a killed app's notification on a build below
+    `1.8.6` titles it by the members' first names, never its name;
+  - a group renamed by a `1.8.6` device keeps its OLD name in the server's list and push, so a build
+    below `1.8.6` titles its notification, and an older build's list, by that old name;
+  - the join-request push composes its text from the server's name, so for a group this build
+    created it ends in "la conversation" on every build, until slice C composes it on the device;
+  - a `1.8.3`-`1.8.5` newcomer admitted through the register answer learns no name from it (only
+    `1.8.6` reads the name there) and shows the group by its members until the next rename.
 
 Tests: `groupName.test.ts` (the legacy half dropped, said once), `serverGroupConversation.nameSync.test.ts`
 (nothing owed to the server; the stale list relabels no chosen name, a placeholder still),
 `actions.discovery.test.ts` (an undated chosen name kept and said once; a placeholder relabelled),
 `visibleNotices.test.ts` (a delivered rename is the frame alone), `useConversations.ownNotice.svelte.test.ts`,
-`fcmCache.test.ts` (the placeholder by id). Readings owed: none on a phone - nothing a person sees
-changes on this build; the first visible effect is slice C's.
+`fcmCache.test.ts` (the placeholder by id), `groupCreation.unnamed.test.ts` (a named group sends no name;
+the statement is on the row at its first save), `systemMessageHandler.nickname.test.ts` (the register
+answer names the group, never over a dated name).
+
+## Slice B - built (2026-12-01): the dead-app push names a group from the DEVICE
+
+A and B merge together (review of #4369): without B, a killed app's notification for a group this
+build created would carry no name on any build.
+
+- **The WebView mirrors the name each group row shows** (`groupNameMirror.ts`, an `$effect` in
+  `ChatBackgroundService.svelte`): `heldGroupNames` keeps every `group` row with a name of its own
+  (an empty name and a raw-id placeholder are left out), and `mirrorGroupNames` restates the WHOLE
+  set to `store_group_names` whenever it changes - one write in flight, a failed one kept owed,
+  hiding the app flushes, never written under the next account. The sign-out removes it
+  (`forget_group_names`, from `stores/user.ts` and `sessionAuth.ts`), as does an account deletion
+  (`remove_account_push_and_name_files`) and the iOS wipe (`wipe_group_names`).
+- **The copy** (`commands/group_names.rs`): `group_names.json`, `{"userId", "groups": {id: name}}`,
+  written through a temporary file renamed over the old one, in the data directory and on iOS in the
+  App Group (`mirror_dirs`); capped at 5000 groups and 200 characters a name; a mirror stem of the
+  backup exclusion (`backup_exclusion.rs`, `ShareCapture.swift`). A copy naming another account is
+  never read (`group-names-other-account`).
+- **ONE Rust rule titles every group push** (`unnamed_group_title_from_json`,
+  `mobile/unnamed_group_label.rs`, behind `nativeUnnamedGroupTitle` and
+  `canari_native_unnamed_group_title`, names kept so no FFI signature changes): the device's copy
+  (`"source": "sealed"`, read even when the message could not be opened), else the members' first
+  names (`"source": "members"`; an empty members array means no tree, `no-tree`, an ordinary state),
+  with `nameReason` on every answer with no label.
+- **The three native call sites ask it for EVERY group push** (`isGroup`), no longer only when the
+  push's `groupName` is empty - the discriminator the #4188 review named: once the server knows no
+  name, "empty" no longer means "unnamed". Each (`groupTitle` in `CanariFirebaseMessagingService.kt`
+  and `canari_NSE/NotificationService.swift`, `CanariGroupTitle` in `canari_push.mm`) takes the
+  device's name first, then a name the push still carries (logged `[LEGACY]`, until slice C), then
+  the members' label, then the generic word.
+
+Tests: `group_names.rs` and `unnamed_group_label.rs` (`the_device_copy_of_the_name_comes_first`),
+`groupNameMirror.test.ts`, `messageNotificationShape.test.ts` (every group push asks; the order of the
+three sources in all three natives), `nativeCacheSeal.test.ts` (the stem). **Unverified:** Swift and
+Objective-C compile only on the release runner (the edits mirror the existing calls, no new FFI);
+Kotlin compiles in CI. **Readings owed on the Mi 9T AND the iPhone** (the first alpha carrying A and
+B): a killed app's notification for a NEW named group shows its name; after a rename made on a
+`1.8.6` device, a killed app's notification shows the NEW name.
 
 ## The remaining steps, in order - the slicing (2026-12-01)
 
@@ -517,7 +575,8 @@ step 5.
 
 1. **Slice A - built: the client never tells the server a group's name** (step 3 part 2, above;
    ships in `1.8.6`).
-2. **Slice B - the dead-app push names a group from the DEVICE** (`1.8.6`, native included). The
+2. **Slice B - built: the dead-app push names a group from the DEVICE** (`1.8.6`, native included,
+   merged with A; above). The plan as written:
    WebView mirrors every group row's dated name into a native copy (`group_names.json`, one file per
    install naming its owner, the shape of `conversation_nicknames.json`; written through a temporary
    file renamed over the old one; the App Group container on iOS). One Rust rule

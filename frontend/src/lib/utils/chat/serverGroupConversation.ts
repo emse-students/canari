@@ -14,6 +14,7 @@ import { Log } from '$lib/utils/Log';
 import {
   GROUP_NAME_SKIP_TEXT,
   nameStatementDue,
+  takeLegacyServerCopyRow,
   owedAnswerDue,
   ownAnswerOutcome,
   ownNameStatementOutcome,
@@ -255,11 +256,11 @@ async function repairGroupLabel(
   }
   if (isRawId(shown)) {
     // The row carried a RAW ID as its name while the server holds a real one: the list drew this
-    // group by its members' first names (`resolveConversationListPresentation`). An EMPTY row name
-    // is the ordinary state of a group unnamed at creation, so it says nothing here (the relabel
-    // line below still does); a raw id is the visible end of a name that never reached us.
-    console.warn(
-      `[GROUP_LABEL] ${groupIdShort(group.groupId)} is named server-side (${serverName.length} chars) but its row held a raw id - it was drawn by its members until this repair`
+    // group by its members' first names (`resolveConversationListPresentation`). Since sealed names
+    // step 3 a group push's placeholder IS its id (`placeholderIdentityForPushEntry`), so this is
+    // the expected path of a group an older build named, never an accusation; said once, by length.
+    log(
+      `[GROUP_LABEL] ${groupIdShort(group.groupId)} is named server-side (${serverName.length} chars) and its row held its id placeholder - drawn by its members until this repair`
     );
   }
   conversations.set(key, { ...convo, name: serverName, contactName: serverName });
@@ -889,6 +890,18 @@ export async function ensureConversationForServerGroup(
         conversations,
         saveConversation,
         log
+      );
+    }
+    if (takeLegacyServerCopyRow(groupId)) {
+      // The row was read back holding an older build's owed server copy, dropped on read (sealed
+      // names, step 3): saved once, so the half leaves the store and is not reported again.
+      await saveConversation?.(known[0]).catch((e: unknown) =>
+        console.warn(
+          `[GROUP_NAME] ${groupIdShort(groupId)} legacy server copy dropped in memory, not yet in the store - the next start drops it again: ${String(e).slice(0, 120)}`
+        )
+      );
+      log(
+        `[LEGACY] ${groupIdShort(groupId)} owed server copy of an older build removed from the store`
       );
     }
     const row = conversations.get(known[0]) ?? known[1];

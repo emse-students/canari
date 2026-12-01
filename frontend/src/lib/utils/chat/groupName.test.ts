@@ -21,6 +21,7 @@ import {
   nameSyncField,
   ownRenameFromRelay,
   parseNameSync,
+  takeLegacyServerCopyRow,
   unconfirmedFrom,
   pendingRenameOutcome,
   pendingRenameVerdict,
@@ -415,6 +416,10 @@ describe('the stored name sync', () => {
     const stored = { serverCopy: { name: 'A', from: 'Old' }, pending: PENDING };
     expect(parseNameSync(JSON.stringify(stored))).toEqual({ pending: PENDING });
     expect(parseNameSync({ serverCopy: { name: 'A', from: 'Old' } })).toBeUndefined();
+    // The row is noted for the sweep to save once, so the half leaves the store for good.
+    parseNameSync({ serverCopy: { name: 'A', from: 'Old' } }, 'g-legacy');
+    expect(takeLegacyServerCopyRow('g-legacy')).toBe(true);
+    expect(takeLegacyServerCopyRow('g-legacy')).toBe(false);
     const legacy = info.mock.calls.filter((c) => String(c[0]).startsWith('[LEGACY]'));
     expect(legacy.length).toBeLessThanOrEqual(1);
     expect(error).not.toHaveBeenCalled();
@@ -547,6 +552,30 @@ describe('when the sweep states a name, read off the row (nameStatementDue)', ()
     });
   });
 
+  // Sealed names, step 3: a group this build created has NO name in the server's list, so a recorded
+  // own statement of the row's name is re-sent whatever the list says.
+  it('an own recorded statement of the shown name is re-sent even when the list names nothing', () => {
+    const own = { name: 'Groupe', messageId: 's1', sentAt: T };
+    expect(nameStatementDue(group({ nameSync: { statement: own } }), '')).toEqual({
+      due: 'resend',
+      statement: own,
+    });
+    expect(nameStatementDue(group({ nameSync: { statement: own } }), 'Autre')).toEqual({
+      due: 'resend',
+      statement: own,
+    });
+    // With no record, an empty list still states nothing: a guess never becomes the members' word.
+    expect(nameStatementDue(group(), '')).toEqual({ not: 'unnamed' });
+  });
+
+  it("a statement the receivers' bound refused stays recorded, for a sweep with a sound clock", () => {
+    const minted = { name: 'Groupe', messageId: 's1', sentAt: T };
+    const row = ownNameStatementOutcome(group(), minted, { refused: 'clock' });
+    expect(row?.nameSync?.statement).toEqual(minted);
+    const gone = ownNameStatementOutcome(group(), minted, { refused: 'evicted' });
+    expect(gone?.nameSync?.statement).toBeUndefined();
+  });
+
   it("a rename of this device's own still owed blocks it; an unconfirmed one does not", () => {
     const pending = { name: 'N', messageId: 'p', sentAt: T, over: { name: 'Groupe' } };
     expect(nameStatementDue(group({ nameSync: { pending } }), 'Groupe')).toEqual({
@@ -576,7 +605,7 @@ describe("what this device's own statement does to its row (ownNameStatementOutc
     expect(out!.nameFromStatement).toBeUndefined();
   });
 
-  it('answered with none: recorded answered; no answer: recorded to re-send; refused: dropped', () => {
+  it('answered with none: recorded answered; no answer or the bound: recorded to re-send', () => {
     expect(
       ownNameStatementOutcome(group(), MINTED, { sent: { receivedAt: null } })!.nameSync
     ).toEqual({ statement: { ...MINTED, answered: true } });
@@ -587,7 +616,7 @@ describe("what this device's own statement does to its row (ownNameStatementOutc
       ownNameStatementOutcome(group({ nameSync: { statement: MINTED } }), MINTED, {
         refused: 'clock',
       })!.nameSync
-    ).toBeUndefined();
+    ).toEqual({ statement: MINTED });
     expect(ownNameStatementOutcome(group(), MINTED, { kept: 'not-sent' })).toBeNull();
   });
 
