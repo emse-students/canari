@@ -170,8 +170,7 @@
      longer); the board takes what is left (`flex-1 min-h-0`, a size container) and sizes its cells from it. Pure CSS: no timer, no
      measuring loop. Nothing scrolls but the bubble's own text. -->
 <section class="flex h-full min-h-0 flex-1 flex-col gap-2">
-  <!-- THE LESSON'S HEADER (owner mockup, 2026-11-28; ONE ROW since 2026-12-01): a back arrow, "family . title" on one truncated
-         line, the position on the right, and one thin segment per lesson of the family under it (done green, this one yellow).
+  <!-- THE LESSON'S HEADER (owner mockup, 2026-11-28; ONE ROW since 2026-12-01): a back arrow, the title (wrapping, never clipped) and the family after it, the position on the right, and one thin segment per lesson of the family under it (done green, this one yellow).
          Sentence case: the capitals of the mockup are refused by the typography audit. -->
   <header class="shrink-0 space-y-1.5">
     <div class="flex items-center gap-1">
@@ -184,17 +183,16 @@
       >
         <ArrowLeft size={24} strokeWidth={2.6} />
       </Button>
-      <div class="flex min-w-0 flex-1 items-baseline gap-1.5">
-        <span
-          class="text-text-muted max-w-[40%] shrink-0 truncate text-xs font-extrabold"
-          data-testid="tutorial-family"
-        >
-          {place.family.label()}
-        </span>
-        <span class="text-text-muted text-xs" aria-hidden="true">&middot;</span>
-        <h1 class="font-display text-text-main min-w-0 truncate text-base leading-tight font-bold">
+      <!-- THE TITLE IS NEVER CLIPPED (a page never clips its own name, `pageTitleNotClipped.test.ts`): it wraps, at a small
+           type step so the common titles stay on one line, and the family label follows it as muted text. -->
+      <div class="min-w-0 flex-1 leading-tight">
+        <h1 class="font-display text-text-main inline text-sm font-bold">
           {lesson.title()}
         </h1>
+        <span class="text-text-muted text-xs" aria-hidden="true">&middot;</span>
+        <span class="text-text-muted text-xs font-extrabold" data-testid="tutorial-family">
+          {place.family.label()}
+        </span>
       </div>
       <span class="text-text-muted shrink-0 text-sm font-extrabold" data-testid="tutorial-progress">
         {m.minesweeper_lesson_position({

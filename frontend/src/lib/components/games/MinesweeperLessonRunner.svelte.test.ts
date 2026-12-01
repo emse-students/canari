@@ -274,10 +274,10 @@ describe('the lesson fits the screen (owner, 2026-12-01: every lesson scrolled o
     expect(region.getAttribute('style')).toContain('container-type: size');
   });
 
-  it('puts the header on one truncated row and Le Pic small beside a full-width bubble', () => {
+  it('puts the header on one row, the title never clipped, and Le Pic and Le Pic small beside a full-width bubble', () => {
     open('flag');
-    expect(document.querySelector('h1')!.className).toContain('truncate');
-    expect(testId('tutorial-family')!.className).toContain('truncate');
+    expect(document.querySelector('h1')!.className).not.toMatch(/truncate|line-clamp/);
+    expect(testId('tutorial-family')!.className).not.toMatch(/truncate|line-clamp/);
     expect(testId('tutorial-bubble')!.parentElement!.className).toContain('flex-1');
     expect(document.querySelector('[data-testid="tutorial-bubble"]')!.className).not.toContain(
       'invisible'
