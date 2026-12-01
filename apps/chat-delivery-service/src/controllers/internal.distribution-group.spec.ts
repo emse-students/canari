@@ -63,7 +63,7 @@ describe('InternalController - the community distribution group', () => {
   let redis: { smembers: jest.Mock; srem: jest.Mock; del: jest.Mock };
   let messagingService: {
     readGroupInfo: jest.Mock;
-    putGroupInfo: jest.Mock;
+    storeRefreshedGroupInfo: jest.Mock;
     activateDeviceMembership: jest.Mock;
     claimSeat: jest.Mock;
     evictSeats: jest.Mock;
@@ -122,7 +122,7 @@ describe('InternalController - the community distribution group', () => {
     };
     messagingService = {
       readGroupInfo: jest.fn().mockResolvedValue(null),
-      putGroupInfo: jest.fn().mockResolvedValue({ stored: true }),
+      storeRefreshedGroupInfo: jest.fn().mockResolvedValue({ stored: true }),
       activateDeviceMembership: jest.fn().mockResolvedValue({ ok: true }),
       claimSeat: jest.fn(async (groupId: string, userId: string) => ({
         groupId,
@@ -431,7 +431,12 @@ describe('InternalController - the community distribution group', () => {
       });
 
       expect(got).toEqual({ stored: true, publisherActive: true });
-      expect(messagingService.putGroupInfo).toHaveBeenCalledWith('g-1', 'Z2k=', 7);
+      expect(messagingService.storeRefreshedGroupInfo).toHaveBeenCalledWith(
+        'g-1',
+        'Z2k=',
+        7,
+        'DISTRIBUTION_GROUP'
+      );
     });
 
     // THE REGRESSION THIS FILE EXISTS TO HOLD. The roster is written by the commit fan-out, whose
@@ -500,7 +505,7 @@ describe('InternalController - the community distribution group', () => {
         order.push('entitlement');
         return new Response(JSON.stringify({ entitled: true }), { status: 200 });
       });
-      messagingService.putGroupInfo.mockImplementation(async () => {
+      messagingService.storeRefreshedGroupInfo.mockImplementation(async () => {
         order.push('store');
         return { stored: true };
       });
@@ -550,7 +555,7 @@ describe('InternalController - the community distribution group', () => {
           deviceId: PUBLISHER.deviceId,
         })
       ).rejects.toMatchObject({ status: 503 });
-      expect(messagingService.putGroupInfo).not.toHaveBeenCalled();
+      expect(messagingService.storeRefreshedGroupInfo).not.toHaveBeenCalled();
       expect(messagingService.activateDeviceMembership).not.toHaveBeenCalled();
     });
 
@@ -573,7 +578,7 @@ describe('InternalController - the community distribution group', () => {
       // BOTH halves, and they disagree on purpose: the store happened, the roster write did not.
       // A throw here would report a failure that did not occur and invite a retry of finished work.
       expect(got).toEqual({ stored: true, publisherActive: false });
-      expect(messagingService.putGroupInfo).toHaveBeenCalled();
+      expect(messagingService.storeRefreshedGroupInfo).toHaveBeenCalled();
     });
 
     // This door handed both fields to the one writer untouched - not even the shape allowlist every
@@ -608,7 +613,7 @@ describe('InternalController - the community distribution group', () => {
           ...PUBLISHER,
         })
       ).rejects.toBeInstanceOf(BadRequestException);
-      expect(messagingService.putGroupInfo).not.toHaveBeenCalled();
+      expect(messagingService.storeRefreshedGroupInfo).not.toHaveBeenCalled();
     });
 
     // A publish that does not say WHO published is a group whose creator is on no roster - the
@@ -631,7 +636,7 @@ describe('InternalController - the community distribution group', () => {
           deviceId: PUBLISHER.deviceId,
         })
       ).rejects.toBeInstanceOf(BadRequestException);
-      expect(messagingService.putGroupInfo).not.toHaveBeenCalled();
+      expect(messagingService.storeRefreshedGroupInfo).not.toHaveBeenCalled();
       expect(messagingService.activateDeviceMembership).not.toHaveBeenCalled();
     });
 

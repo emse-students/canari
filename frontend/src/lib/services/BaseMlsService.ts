@@ -120,6 +120,7 @@ import type {
   OwnCommitState,
   CommitLogCatchUp,
   MailboxListing,
+  PublishedBase,
 } from '$lib/mls-client/IMlsService';
 import type { ExternalJoinStanding } from '$lib/mls-client/externalJoinStanding';
 import type { SkippedDevice, SkippedKeyPackage } from '$lib/mls-client/skippedKeyPackage';
@@ -9687,7 +9688,10 @@ export abstract class BaseMlsService implements IMlsService {
       activeEpoch: number;
       seat?: DistributionSeat;
     } | null>;
-    publish(groupInfoBase64: string, baseEpoch: number): Promise<{ stored: boolean }>;
+    publish(
+      groupInfoBase64: string,
+      baseEpoch: number
+    ): Promise<{ stored: boolean; refused?: 'base-ahead-of-group' }>;
   } {
     const scope = this.distributionScopeByGroup.get(groupId);
     if (scope === undefined) {
@@ -9764,14 +9768,12 @@ export abstract class BaseMlsService implements IMlsService {
    * @returns whether the server took it, and the epoch it was published under - which is the only
    *   epoch a caller may report, a later {@link getEpoch} being a different question.
    */
-  protected async publishCurrentBase(
-    groupId: string
-  ): Promise<{ stored: boolean; baseEpoch: number }> {
+  protected async publishCurrentBase(groupId: string): Promise<PublishedBase> {
     const { base, baseEpoch } = await this.runUnderMlsLock(() =>
       this.exportBaseForPublication(groupId)
     );
-    const { stored } = await this.groupInfoChannel(groupId).publish(base, baseEpoch);
-    return { stored, baseEpoch };
+    const { stored, refused } = await this.groupInfoChannel(groupId).publish(base, baseEpoch);
+    return refused ? { stored, baseEpoch, refused } : { stored, baseEpoch };
   }
 
   /**
@@ -9787,7 +9789,7 @@ export abstract class BaseMlsService implements IMlsService {
    * peer-Welcome fallback. The repair is `republishStaleBase` in
    * [distributionGroup](../utils/graine/distributionGroup.ts), driven by any HOLDER's ordinary read.
    */
-  async refreshGroupInfo(groupId: string): Promise<{ stored: boolean; baseEpoch: number } | null> {
+  async refreshGroupInfo(groupId: string): Promise<PublishedBase | null> {
     try {
       return await this.publishCurrentBase(groupId);
     } catch (e) {

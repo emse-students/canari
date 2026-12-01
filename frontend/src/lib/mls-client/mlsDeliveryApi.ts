@@ -2352,13 +2352,15 @@ export class MlsDeliveryApi {
    *
    * `stored: false` is the monotonic rule declining a base that is not newer, or an insert lost to
    * a concurrent first publish - both legitimate outcomes, neither a failure. A refresh may ignore
-   * it; the caller initialising a group must not.
+   * it; the caller initialising a group must not. `refused: 'base-ahead-of-group'` is the one
+   * refusal that names its cause: the base's epoch is above the group's, and the stored base never
+   * runs ahead of the group - read from the server's typed field, never from a message.
    */
   async storeGroupInfo(
     groupId: string,
     groupInfoBase64: string,
     baseEpoch: number
-  ): Promise<{ stored: boolean }> {
+  ): Promise<{ stored: boolean; refused?: 'base-ahead-of-group' }> {
     const res = await this.f(
       `${this.historyUrl}/api/mls/group-info/${encodeURIComponent(groupId)}`,
       {
@@ -2375,8 +2377,11 @@ export class MlsDeliveryApi {
     const data = (await readApiJson(
       res,
       `POST /api/mls/group-info (group ${groupId.slice(0, 8)})`
-    )) as { stored?: unknown } | null;
-    return { stored: data?.stored === true };
+    )) as { stored?: unknown; refused?: unknown } | null;
+    const stored = data?.stored === true;
+    return !stored && data?.refused === 'base_ahead_of_group'
+      ? { stored, refused: 'base-ahead-of-group' }
+      : { stored };
   }
 
   /**

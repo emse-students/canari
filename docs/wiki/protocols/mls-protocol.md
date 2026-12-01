@@ -565,6 +565,24 @@ behind for any other cause (a legacy client's commit, a failed server write). Te
 new epoch) and `BaseMlsService.refusedCommit.test.ts` (the base rides the submission; nothing is
 minted afterwards).
 
+**The stored base never runs ahead of the group (2026-12-01).** Every write that is not the commit's
+own in-transaction one - the holder repair on `POST /mls/group-info` and a key group's publisher on
+the internal route - goes through `storeRefreshedGroupInfo`: a base whose epoch is above the group's
+`activeEpoch` is refused, typed (`{ stored: false, refused: 'base_ahead_of_group' }`, WARN
+`base REFUSED ... reason=base_ahead_of_group`), and never stored. Such a base describes no epoch the
+group reached, every external commit built on it is refused by the strict gate, and the monotonic
+rule would keep it against the real base when the commit creating that epoch lands. A base AT
+`activeEpoch` is taken only where the stored one lags (the write is strictly monotonic), so a refresh
+fills a gap and replaces nothing. `activeEpoch` only moves up, so no lock is owed for the comparison.
+The client reads the refusal from the field, never from a message (`storeGroupInfo` ->
+`PublishedBase.refused: 'base-ahead-of-group'`), and the repair says it at ERROR
+(`publishAndReport`, `staleBase.ts`): the publishing device holds an epoch the group never reached.
+And the commit's own write is no longer ignored when it stores nothing: under the commit lock, at
+the epoch the transaction just created, nothing may own that base already, so `validateCommit` says
+`the base for the epoch this commit creates was NOT stored` at ERROR. Pinned by
+`messaging.group-info.spec.ts`, `messaging.commit-log.spec.ts`, `mlsDeliveryApi.notFromApi.test.ts`
+and `staleBase.test.ts`.
+
 **Server-side membership on an external join.** `validateCommit` promotes the committing device's `DeviceGroupMembership` to `active` (and adds it to the `group:members:<groupId>` Redis set) when it has no active row yet. An external commit is the ONE join path with no Welcome, so nothing else creates that row - and recipient resolution filters on `status='active'`. Without the promotion the rejoined device is invisible to routing while believing it is a member: its own sends work, but it receives neither the history bundle the reconciliation asks for nor any later live message. Idempotent, and skipped for ordinary commits from existing members.
 
 Nothing is replayed to it at that promotion, and nothing is replayed at any other since 2026-09-28: a device joining at the CURRENT epoch cannot decrypt older ciphertexts, the history it actually needs comes re-encrypted through the reconciliation below, and a device a commit ADMITS is queued what it can open at send time ([channel-encryption section 20](channel-encryption.md)).

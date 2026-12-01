@@ -99,6 +99,17 @@ describe('the commit gate, the published base and the pull read a portal the sam
     expect(failure).toBeInstanceOf(NotFromApiError);
   });
 
+  it("reads the server's refusal of a base ahead of the group from its typed field", async () => {
+    const { api } = makeApi(() => Response.json({ stored: false, refused: 'base_ahead_of_group' }));
+    await expect(api.storeGroupInfo('g1', 'AAAA', 3)).resolves.toEqual({
+      stored: false,
+      refused: 'base-ahead-of-group',
+    });
+    // Any other word is no cause: a plain `stored: false`, the monotonic rule's answer.
+    const other = makeApi(() => Response.json({ stored: false, refused: 'something-else' })).api;
+    await expect(other.storeGroupInfo('g1', 'AAAA', 3)).resolves.toEqual({ stored: false });
+  });
+
   it('a portal 200 on GET /group-info is no answer, never "no base"', async () => {
     const { api } = makeApi(portal, () => Response.json({ groupInfo: null }));
     const failure = await api.fetchGroupInfo('g1').catch((e: unknown) => e);

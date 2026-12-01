@@ -387,6 +387,39 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       );
     });
 
+    it('says at ERROR, and never ignores, a base for the new epoch the transaction could not store', async () => {
+      // A base for epoch 6 already stored before the commit that creates epoch 6: refreshes are held
+      // to `activeEpoch`, so this is a base that ran ahead of the group by another road.
+      groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 5 });
+      txGroupInfoRepo.findOne.mockResolvedValueOnce({ groupId: 'group-1', baseEpoch: 6 });
+      jest
+        .spyOn(service, 'sendMessage')
+        .mockResolvedValue({ status: 'processed', queued: 0, sent: 0, receivedAt: 0 });
+      const error = jest.spyOn(
+        (service as unknown as { logger: { error: (m: string) => void } }).logger,
+        'error'
+      );
+
+      const res = await service.validateCommit(
+        {
+          groupId: 'group-1',
+          deviceId: 'device-1',
+          baseEpoch: 5,
+          proto: memberCommitFrame('group-1', 5n),
+          senderId: 'user-1',
+          groupInfo: 'Z2k=',
+        },
+        'user-1'
+      );
+
+      expect(res.accepted).toBe(true);
+      expect(
+        error.mock.calls
+          .map(([l]) => String(l))
+          .some((l) => l.includes('the base for the epoch this commit creates was NOT stored'))
+      ).toBe(true);
+    });
+
     it('advances the epoch alone when the committer sends no base', async () => {
       // An ordinary staged add/remove cannot export one: its commit is unapplied at submit time, so
       // the device does not hold the resulting epoch's tree yet. Those keep the follow-up refresh

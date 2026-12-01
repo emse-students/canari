@@ -51,7 +51,7 @@
  * read. Two callers reach it: this module's steady-state repair, and
  * {@link answerBaseRefreshRequest} for a device locked out right now.
  */
-import type { IMlsService } from '$lib/mls-client/IMlsService';
+import type { IMlsService, PublishedBase } from '$lib/mls-client/IMlsService';
 
 /** What a holder should do about a group's published base, and why. */
 export type StaleBaseVerdict =
@@ -163,10 +163,19 @@ async function publishAndReport(
   groupId: string,
   tag: '[BASE]' | '[BASE_REFRESH]',
   log: (message: string) => void
-): Promise<{ stored: boolean; baseEpoch: number } | null> {
+): Promise<PublishedBase | null> {
   const short = groupId.slice(0, 8);
   const published = await mlsService.refreshGroupInfo(groupId);
-  if (published === null) {
+  if (published?.refused === 'base-ahead-of-group') {
+    // The server's typed refusal, AT A LEVEL THAT ACCUSES: this device's tree is at an epoch the
+    // group has not reached (a commit it staged and the server never accepted), so it cannot mint a
+    // base anyone can join on - and the stored base never runs ahead of the group.
+    console.error(
+      `${tag} ${short}... the server REFUSED the base - this device offered epoch ` +
+        `${published.baseEpoch}, AHEAD of the group's: its tree holds an epoch the group never reached`
+    );
+    log(`${tag} ${short}... base refused: epoch ${published.baseEpoch} is ahead of the group`);
+  } else if (published === null) {
     // A publish that never landed proves NOTHING about the base - it is neither of the two below,
     // and reading it as the refusal is what turns a dropped packet into "nobody can repair this".
     log(`${tag} ${short}... the republish did not land - the base is exactly as stale as it was`);
@@ -188,7 +197,7 @@ async function publishAndReport(
 
 /** What answering a `base_refresh_request` came to. `null` is a publish that never landed. */
 export type BaseRefreshAnswer =
-  | { stored: boolean; baseEpoch: number }
+  | PublishedBase
   | null
   /** Nothing was offered: this device holds no active MLS state for the group. */
   | 'no-local-state';
