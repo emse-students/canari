@@ -61,6 +61,7 @@
 - [Frontend architecture](frontend/architecture.md) - SvelteKit 5, stores, routing, Paraglide i18n
 - [Guided help](frontend/guided-help.md) - the welcome tour and first-time hints: one engine, how to declare a help, a missing target decided by an event, the quiet state, and the per-account seen store
 - [Design reference](frontend/design-reference.md) - Messenger and Facebook MEASURED, Canari's 36 font sizes measured beside them, and the scale that replaces them
+- [The system actor's picture](frontend/system-actor-avatar.md) - the Canari mark for every Canari-originated item (bell row, push, notice), never the initials "CA": one derivation, one component, the guards
 - [Keyboard and send motion](frontend/keyboard-and-send-motion.md) - Messenger and Canari measured frame by frame (keyboard rise and fall, a send, the composer bar), the synced IME animation, the keyboard handed to the page before the WebView resizes, the thread's glide
 - [Controls](frontend/controls.md) - one 40 px height, one grey edge, three mandatory components (Button, Input, Select) and the ratchet test that fails a screen drawing its own
 - [SEO and link previews](frontend/seo.md) - why a login-gated SPA needs server-rendered heads, the sitemap and robots routes, and what each decision follows from

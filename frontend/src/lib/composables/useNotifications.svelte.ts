@@ -34,6 +34,7 @@ import { stableNotifId } from '$lib/utils/stableNotifId';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { appendLog } from '$lib/utils/sessionLog';
 import { Log } from '$lib/utils/Log';
+import { CANARI_MARK_SRC } from '$lib/utils/systemActor';
 import { systemNotificationsBlockedAnnounceOnce } from '$lib/utils/systemNotificationsBlocked';
 import {
   isPermissionGranted,
@@ -1067,7 +1068,12 @@ export function useNotifications() {
       return true;
     }
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
-    const shown = new Notification(notice.title, { body: notice.body, tag: notice.tag });
+    const shown = new Notification(notice.title, {
+      body: notice.body,
+      tag: notice.tag,
+      // A system-originated notice wears the Canari mark (utils/systemActor.ts), never a letter.
+      icon: CANARI_MARK_SRC,
+    });
     shown.onclick = () => {
       try {
         window.focus();
