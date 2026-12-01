@@ -141,13 +141,63 @@ anything but the one written down is an open door. Nothing a client sends names 
 | connections held per account | 8 (lot 4: the screens' connection and the watcher's, two clients, a reconnect each) | closed with code 4006 at once |
 | NEW connections per account | 20 per rolling minute | closed with code 4006 at once |
 | bytes per account, both ways, all its connections | 512 MiB per rolling hour | closed with code 4006, mid-connection or at once |
-| connections in all | 400 (about 200 web clients with notices on: screens and watchers are not told apart, so no place is reserved for a screen; reaching it is said once per episode at warn - the reserve [gates the general rollout](backlog.d/p1-the-mail-relay-reserves-places-for-screens-before-mail-mode-goes-to-everyone.md)) | closed with code 4006 at once |
+| connections in all | 400 (about 200 web clients with notices on; reaching it is said once per episode at warn) | closed with code 4006 at once |
+| new-mail WATCHERS in all (`?use=watch`) | 300 of the 400 - the other 100 can only be taken by a screen ([the reserve](#the-screens-reserve-2026-12-01)); reaching it is said once per episode at warn | the watcher is closed with code 4008 at once (a `cap` to the client, named apart in its log); a screen is still admitted |
 | bytes per connection, both ways | 256 MiB | closed with code 4001 |
 | one client frame | 1 MiB | refused by the WebSocket layer |
 | nothing crossing, either way | 90 s | closed with code 4004 |
 | upstream TCP connect | 10 s | 502 |
 | eligibility question | 5 s | closed with code 4007 at once |
 | new relay sockets per client address (nginx) | 10/s, burst 100 | 429 before the gateway |
+
+### The screens' reserve (2026-12-01)
+
+**What was wrong** (review of #4212). Since lot 4 a web client with new-mail notices on holds TWO relay
+connections, its screens' and its watcher's, and the relay could not tell them apart: past 400 an
+opening Mail tab was refused with 4006 exactly like a watcher. A watcher is patient (it waits for
+mail, and opens again later), a screen is a person waiting, so a full relay failed the person first.
+
+**The shape: a purpose declared on the upgrade, a share counted in the ledger.** The relay is blind -
+a `WaitSetRequest` and a folder read are the same ciphertext - so the only signal is the client's
+own: the watcher's connections (its wait, its delta reads, the release of its wait set) open
+`/api/mail/relay?use=watch` (`openWatchChannel` in `mailWatch.svelte.ts` -> `platformTransport(...,
+{ purpose: 'watch' })` -> `mailRelayUrl`). No tag is a screen, so every client before the tag is
+served as one; any other value is a 400 before the upgrade (a client to fix, never a guess). The
+ledger counts `watching` beside `held` per account, under the same lock, and `admit` refuses a
+watcher, closed with its own code 4008, when the watchers hold `MAX_MAIL_WATCHERS` (300) - so at least 100 places are always left
+that only a screen can take. The reserve is the ledger's own counts, written and given back with
+the place (`Place` remembers its purpose): no clock, no sweep. A client that lies about the tag only
+moves its own watcher into the screens' share, where its account's cap of 8 still holds it.
+
+**What is NOT tagged, deliberately: `MailWatcher.checkOnce`** (the iOS background refresh) reads the
+delta over the SESSION's connection (`session.call`), not a wait channel, so on the relay it would
+count as a screen. Today its only caller is the iOS app, which dials the mailbox over the native
+socket and never meets the relay; a web caller added later would take a screen's place for one read,
+which the per-account cap still bounds.
+
+**An unknown `use`** is a 400 answered before the token is read, so anyone can repeat it: its line
+is said once per episode (1, 10, 100...), the episode ended by the next request that declares a
+purpose the relay reads.
+
+**The order** a refusal is named in: the account's connections held, the relay's 400, then - for a
+watcher - the watchers' share, then the account's rate and byte budget. Every line names the
+purpose: the refusal line (`REFUSED for <short>'s Watch (WatchShare; ...)`), the end line
+(`<short>'s Screen ended: ...`, at INFO), and the two episode lines (`the new-mail watchers hold
+their 300 places of 400`, and `the relay holds its 400 connections in all: S screens and W watchers`,
+which says `(their whole share of 300)` only when the watchers do hold it - screens alone may fill
+the relay).
+
+**One replica.** chat-gateway runs ONE container per estate (`docker-compose.prod.yml`, no
+`replicas`); during a deploy the old and the new overlap (`canari.deploy.replace: overlap`) and each
+counts its own places, so the ceiling is briefly 2 x 400 with 2 x 300 for watchers, never less.
+
+**What lifts the gate on the general rollout of `mail_mode`** (production stays OFF until then):
+on dev, with `mail_mode` on, a web client with new-mail notices on opens the Mail tab - the
+gateway's INFO end lines show one `Screen` and one `Watch` connection for its account (the tag
+reaches the server from a real browser, through nginx and the edge); and over a week of dev use,
+the rate of the two episode warn lines, which says how much headroom 300/100 leaves before a larger
+population. The served-route test (`once_the_watchers_fill_their_share_a_screen_is_admitted_and_a_watcher_closed_4008`)
+is the gate's own proof; the reading is that the tag survives the real path.
 
 **Why per account, and why a budget over a window** (lead, 2026-11-28, the review's F0-2, F1-1 and
 F1-3). Every connection the relay makes leaves from ONE egress address, which RENATER sees for every
@@ -181,9 +231,10 @@ that the idle close below stays under the location's `proxy_read_timeout`.
 never the reason text; `the_close_codes_are_distinct_and_in_the_private_range` holds the two lists
 equal): 4000 the upstream closed, 4001 the byte cap, 4002 the upstream failed, 4003 a non-binary
 frame, 4004 the connection was idle for `IDLE_DEADLINE`, 4005 the account is not eligible, 4006 a cap
-of the account or of the relay (above), 4007 the account's eligibility could not be established. The
-page reads 4005-4007 as `TransportEnd` `refused` with its `RelayRefusal` (`not_eligible`, `cap`,
-`unavailable`), and a handshake that meets it rejects with `MailTransportError` `refused`, its
+of the account or of the relay (above), 4007 the account's eligibility could not be established, 4008
+a new-mail watcher refused because the watchers hold their share ([the reserve](#the-screens-reserve-2026-12-01)). The
+page reads 4005-4008 as `TransportEnd` `refused` with its `RelayRefusal` (`not_eligible`, `cap`,
+`unavailable`; 4008 is a `cap` too, with `cap: 'watch_share'` set for the log only), and a handshake that meets it rejects with `MailTransportError` `refused`, its
 `refusal` set: "do not offer the tab", "later" and "our fault" are three types, never one 1006.
 **The idle close is the relay's own, at 90 s, CLEARLY BELOW every hop** (lead, 2026-11-28): the
 Cloudflare edge ends a proxied connection that carries nothing for 100 s (its proxy read timeout,
@@ -200,9 +251,12 @@ A repeated refusal is counted rather than repeated.
 **It is OFF unless switched on** (`MAIL_RELAY_ENABLED`, D12), and nginx carries it through a
 `location = /api/mail/relay` with the same lines as `/api/ws` plus the rate above.
 
-Its tests (`apps/chat-gateway/src/mail_relay/tests.rs`, 25): the upstream parser and the switch, the
+Its tests (`apps/chat-gateway/src/mail_relay/tests.rs`, 33): the upstream parser and the switch, the
 contract equality below, eligibility answers from a fake core, record counting across split frames,
-the place caps, the rate and the byte budget over their windows (explicit instants, no clock), the
+the place caps, the watchers' share (a screen admitted once watchers fill it, a further watcher
+refused, a screen's place given back leaving the watchers' count alone, the share said once per
+episode, the `use` values), a served watcher past the share closed 4008 while a screen is admitted, an
+unknown `use` a 400 said once per episode, the rate and the byte budget over their windows (explicit instants, no clock), the
 close codes distinct and equal to the client's, and served-route tests against a local TCP echo -
 bytes piped both ways, ineligible closed 4005, unknown closed 4007, off 404, no token 401, foreign
 origin 403, the account cap closed 4006 and its place given back, an account opening too fast closed
