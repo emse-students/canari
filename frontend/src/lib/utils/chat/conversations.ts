@@ -1916,7 +1916,7 @@ export function conversationHasActivity(convo: RecencyFields): boolean {
 }
 
 /** What the LOADED messages say: `undefined` when none is loaded (a stub), else whether one is real. */
-export function conversationActivityFromMessages(
+function conversationActivityFromMessages(
   convo: Pick<RecencyFields, 'messages'>
 ): boolean | undefined {
   if (convo.messages.length === 0) return undefined;
