@@ -298,6 +298,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'forms.priceMatrix': NO_ACCOUNT('prices by tag of a form'),
   'forms.paymentMethods': NO_ACCOUNT('payment methods a form accepts'),
   'forms.submitCondition': NO_ACCOUNT('the audience condition (tags, promos) of a form'),
+  'forms.cashPendingToldIds': NO_ACCOUNT(
+    'the ids of the answers (submissions) waiting for cash when the managers were last told'
+  ),
   'form_drafts.document': NO_ACCOUNT(
     "a form's unpublished revision: the editor's payload, the same content as `forms`"
   ),

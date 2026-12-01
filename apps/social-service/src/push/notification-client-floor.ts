@@ -79,6 +79,15 @@ export const FORM_WAITLIST_MIN_CLIENT_VERSION = '1.8.0';
  */
 export const COORGANISER_ACCEPTED_MIN_CLIENT_VERSION = '1.8.2';
 
+/**
+ * The first build that draws the three payment-queue notices (owner, 2026-12-01): the refund owed to
+ * who can make it (`form_paid_over_capacity_refund`), a payment delegation request told to its
+ * receiver (`delegation_requested`) and the cash answers waiting for a form's managers
+ * (`form_cash_pending`). Bell rows only - the refund notice's push is the organiser alert's existing
+ * key - so no push key of their own.
+ */
+export const PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION = '1.8.5';
+
 /** The first build that draws a campus trend as a suggestion rather than as a person (2026-11-10). */
 export const CAMPUS_TREND_MIN_CLIENT_VERSION = '1.6.10';
 
@@ -160,6 +169,10 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   form_waitlist_promoted: FORM_WAITLIST_MIN_CLIENT_VERSION,
   // The same promotion on a paid online form, whose place is held for the payment (`payment_due`).
   form_waitlist_promoted_payment_due: FORM_WAITLIST_MIN_CLIENT_VERSION,
+  // The payment queues (owner, 2026-12-01): the first build that draws them.
+  form_paid_over_capacity_refund: PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION,
+  delegation_requested: PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION,
+  form_cash_pending: PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION,
 } as const satisfies Readonly<Record<string, string | null>>;
 
 /** A type a bell row may carry: one whose floor is declared above, and nothing else. */

@@ -1,0 +1,24 @@
+## P2 - the payment-queue notices: built, owed their reading
+
+target: 1.8.5
+
+**What is built** ([decisions](../decisions/owner-decisions-of-2026-12-01.md)): three bell rows, no new
+push key, floor `1.8.5`, migration 191 - the refund notice to who can refund a payment over capacity
+(`form_paid_over_capacity_refund`) beside the managers' reworded one, the delegation request told to
+the receiver (`delegation_requested`), and the cash answers waiting told to a form's managers at most
+once a day (`form_cash_pending`).
+
+**Owed, on the first 1.8.5 pre-release (dev, test accounts, ids to the allowlist):**
+- a list requests a delegation from an association: each `MANAGE_PRODUCTS` holder of the receiver sees
+  ONE row naming the list, a tap opens the delegation section; accepting (then, on a second request,
+  refusing) takes the row away. The requests pending at the deploy are told at the first 09:30 sweep,
+  and a second sweep tells nothing.
+- a form with two cash answers waiting: at 09:30 its managers see ONE row "des réponses en espèces
+  attendent votre validation"; validating both takes it away; the next morning with no new answer
+  writes nothing, even after the member's own cash reminder went out.
+- a paid answer over capacity: who holds both refund rights sees "remboursez ce paiement" and lands on
+  the purchases; a `MANAGE_FORMS` holder without them sees "voyez avec la trésorerie" and lands on the
+  responses; someone in both sees the refund row only, and ONE push - and on a `1.8.4` build the same
+  person sees the managers' row instead. Refunding takes the refund row away.
+
+A fail is a push, a second row, or a row surviving its queue.
