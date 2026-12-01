@@ -1,0 +1,3 @@
+### Security - a sent video or photo no longer carries where, on what and when it was filmed
+
+The video re-encode copied the source's tags (an Android camera's GPS atom) and track names into the uploaded file, an unlabelled clip skipped the re-encode, and a gallery file name (its capture time) travelled with photos and videos; the muxer now writes none, the output is read back and refused if any is left, the bytes route a video, and a re-encoded file is named `photo.*` or `video.mp4` ([video-preparation](docs/wiki/frontend/video-preparation.md#the-video-leaves-without-its-metadata-2026-12-01-charter-principle-1)).

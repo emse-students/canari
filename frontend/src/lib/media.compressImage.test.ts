@@ -6,7 +6,7 @@
  * path is exact; that a real canvas drops metadata and applies the orientation is measured in the wiki.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { compressImage, looksLikeImage } from '$lib/media';
+import { compressImage, looksLikeImage, looksLikeVideo } from '$lib/media';
 import { ImageNotCleanableError, imageNotCleanableMessage } from '$lib/utils/imageFormat';
 import { m } from '$lib/paraglide/messages';
 
@@ -248,6 +248,12 @@ describe('a picture is always re-encoded, never handed back', () => {
     expect(out.file.name.endsWith('.jpg')).toBe(true);
   });
 
+  it('leaves with a neutral name, never the gallery name that is its capture time', async () => {
+    const camera = file(jpegWithGps(), 'image/jpeg', 'IMG_20261129_143012.jpg');
+    const out = await compressImage(camera, 1600, 1600, 0.85);
+    expect(out.file.name).toBe('photo.webp');
+  });
+
   it('both re-encodes larger than the original: the smaller re-encode is still sent', async () => {
     sizes = { 'image/webp': 9000, 'image/jpeg': 8000 };
     const original = file(jpegWithGps(), 'image/jpeg');
@@ -310,6 +316,26 @@ describe('the BYTES decide, not the label', () => {
     const video = file(MP4, 'video/mp4', 'v.mp4');
     expect(await looksLikeImage(video)).toBe(false);
     expect((await compressImage(video)).file).toBe(video);
+  });
+
+  it.each(['', 'application/octet-stream'])(
+    'an MP4 labelled %j is a video by its bytes, so it goes to the video seam',
+    async (label) => {
+      expect(await looksLikeVideo(file(MP4, label, 'VID_20261129_143012'))).toBe(true);
+    }
+  );
+
+  it('a label that says what it is is believed, and an audio-only or picture ftyp is no video', async () => {
+    expect(await looksLikeVideo(file(new Uint8Array(), 'video/quicktime', 'v.mov'))).toBe(true);
+    // A voice note: its own label, never sniffed.
+    expect(await looksLikeVideo(file(MP4, 'audio/mp4', 'vocal.m4a'))).toBe(false);
+    const m4a = new Uint8Array([0, 0, 0, 24, ...enc('ftypM4A '), 0, 0, 0, 0]);
+    expect(await looksLikeVideo(file(m4a, '', 'a'))).toBe(false);
+    const heic = new Uint8Array([0, 0, 0, 24, ...enc('ftypheic'), 0, 0, 0, 0]);
+    expect(await looksLikeVideo(file(heic, '', 'h'))).toBe(false);
+    const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]);
+    expect(await looksLikeVideo(file(webm, 'application/octet-stream', 'w'))).toBe(true);
+    expect(await looksLikeVideo(file(new Uint8Array(enc('%PDF-1.7')), '', 'd'))).toBe(false);
   });
 
   it('an SVG is kept as it is', async () => {
