@@ -106,6 +106,20 @@ export class AdminQueueSignal {
     private readonly redis: RedisService
   ) {}
 
+  /**
+   * One account's own counts changed without any item moving (it marked a queue as seen): ITS
+   * sessions recount, and nobody else is told. Never throws.
+   */
+  async changedFor(userId: string): Promise<void> {
+    try {
+      await this.redis.publishChannelEvent(ADMIN_QUEUES_CHANGED_EVENT, {}, [userId]);
+    } catch (err) {
+      this.logger.error(
+        `[ADMIN_QUEUES] ${userId.slice(0, 8)} saw a queue but its other sessions were NOT told: ${String(err)}`
+      );
+    }
+  }
+
   /** Tells the accounts that may act on `change` that their counts moved. */
   async changed(change: AdminQueueChange): Promise<void> {
     try {

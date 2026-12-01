@@ -82,6 +82,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // The holder's agenda subscription links (migration 173): theirs, and every link they handed out
   // answers 403 once the rows are gone.
   'agenda_subscriptions.userId': { action: 'delete' },
+  // The agenda and reported items this staff member has already seen (migration 192): theirs alone.
+  'admin_queue_seen.userId': { action: 'delete' },
   'engagement_push_days.userId': { action: 'delete' },
   'campus_trend_weeks.userId': { action: 'delete' },
   'user_activity_settings.userId': { action: 'delete' },
@@ -668,6 +670,11 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // answers 403. Not a source of the association lock: when this row is all that ties the erasure to
   // an association, the erasure writes nothing else under it, so an association delete that waits on
   // this row waits on nothing the erasure itself waits for - no cycle (40P01) to break.
+  // The seen markers of the admin queues (migration 192): the account's own rows.
+  {
+    label: 'admin_queue_seen',
+    sql: `DELETE FROM admin_queue_seen WHERE "userId" = $1`,
+  },
   {
     label: 'agenda_subscriptions',
     sql: `DELETE FROM agenda_subscriptions WHERE "userId" = $1`,

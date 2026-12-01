@@ -21,6 +21,17 @@ type AdminQueueKey = 'agenda' | 'moderation' | 'profile-corrections' | 'alumni-d
  */
 export type AdminQueueCounts = Partial<Record<AdminQueueKey, number>>;
 
+/**
+ * The queues whose items the reader READS on a page, so the navigation bar's dot can mean "new"
+ * rather than "pending" (owner, 2026-12-01): the agenda to validate and the reported posts.
+ */
+export type SeenQueueKey = 'agenda' | 'moderation';
+
+/** The pending items of each seen queue the reader has never had listed, as the server answers. */
+export type AdminQueueUnseen = Partial<Record<SeenQueueKey, number>>;
+
+const SEEN_KEYS: readonly SeenQueueKey[] = ['agenda', 'moderation'];
+
 const KEYS: readonly AdminQueueKey[] = [
   'agenda',
   'moderation',
@@ -35,6 +46,11 @@ const KEYS: readonly AdminQueueKey[] = [
 export const ADMIN_QUEUES_CHANGED_FRAME = 'admin.queues.changed';
 
 let counts = $state<AdminQueueCounts>({});
+let unseen = $state<AdminQueueUnseen>({});
+/** An answer was applied for this account: before it, `unseen` being absent says nothing. */
+let answered = false;
+/** The older-server fallback was already accused for this account (once, not on every answer). */
+let accusedOlderServer = false;
 /** The request on the wire, and the account it was sent for. */
 let inFlight: { owner: string | null; sentIn: number; done: Promise<void> } | null = null;
 /** A load was asked while one was on the wire: one more is sent when it lands (trailing). */
@@ -44,11 +60,24 @@ let askedAgain = false;
  * flight at a sign-out never draws one account's queue sizes for the next.
  */
 let epoch = 0;
+/**
+ * The order the server was ASKED in: every request that returns the status (a load, a marking) takes
+ * the next number as it is sent, and an answer is drawn only if no request sent LATER has already
+ * been drawn. An answer that left before a newer one and lands after it carries an older state (a
+ * marking's answer rolling `unseen` back to before the marking would light the dot again for items
+ * already seen). A dropped answer fails LIT: the server's frame (sent when
+ * something was newly marked) or the next ask draws the truth.
+ */
+let sentSeq = 0;
+let drawnSeq = 0;
 
 /** A sign-out or a change of account: the counts leave with the account that could see them. */
 onPeerNamesEnded(() => {
   epoch++;
   counts = {};
+  unseen = {};
+  answered = false;
+  accusedOlderServer = false;
 });
 
 /**
@@ -59,6 +88,21 @@ export function readAdminQueueCounts(body: unknown): AdminQueueCounts {
   const raw = (body as { counts?: Record<string, unknown> } | null)?.counts ?? {};
   const out: AdminQueueCounts = {};
   for (const key of KEYS) {
+    const value = raw[key];
+    if (typeof value === 'number' && Number.isInteger(value) && value >= 0) out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Keeps the seen queues' unseen counts that are whole non-negative numbers. An answer without any
+ * (an older server) yields none, and {@link adminQueueCounts.news} then falls back to the whole
+ * queue, which is the behaviour before the markers existed.
+ */
+export function readAdminQueueUnseen(body: unknown): AdminQueueUnseen {
+  const raw = (body as { unseen?: Record<string, unknown> } | null)?.unseen ?? {};
+  const out: AdminQueueUnseen = {};
+  for (const key of SEEN_KEYS) {
     const value = raw[key];
     if (typeof value === 'number' && Number.isInteger(value) && value >= 0) out[key] = value;
   }
@@ -81,7 +125,106 @@ export const adminQueueCounts = {
   get total(): number {
     return KEYS.reduce((sum, key) => sum + (counts[key] ?? 0), 0);
   },
+  /** The seen queues' items this reader has never had listed (absent: the server sent none). */
+  get unseen(): AdminQueueUnseen {
+    return unseen;
+  },
+  /**
+   * WHAT THE NAVIGATION BAR'S DOT CARRIES (owner, 2026-12-01: "pas besoin de laisser le petit rond
+   * rouge ... une fois que c'est vu, rien n'est neuf"): the dot means NEW, not pending. The agenda
+   * and the reported posts count only the items never listed to this reader (`unseen`, kept on the
+   * server per account, so every device agrees); the other queues - corrections, Alumni duplicates -
+   * keep counting everything that waits. A queue the server sent no `unseen` for counts whole.
+   */
+  get news(): number {
+    return KEYS.reduce(
+      (sum, key) =>
+        sum +
+        ((SEEN_KEYS as readonly string[]).includes(key)
+          ? (unseen[key as SeenQueueKey] ?? counts[key] ?? 0)
+          : (counts[key] ?? 0)),
+      0
+    );
+  },
 };
+
+/**
+ * Draws an answer of the server (the counts' or a marking's: both carry `counts` and `unseen`). A
+ * seen queue that comes back with a count and NO `unseen` is a server older than the markers
+ * (docs/wiki/legacy-compatibility.md): the dot falls back to the whole queue, and that fallback is
+ * accused once per account at error level - a current server never answers one without the other,
+ * so reaching it means the primary path failed.
+ */
+function applyAnswer(body: unknown, seq: number): void {
+  if (seq < drawnSeq) {
+    Log.d('adminQueueCounts', `answer ${seq} is older than the one drawn (${drawnSeq}): dropped`);
+    return;
+  }
+  drawnSeq = seq;
+  counts = readAdminQueueCounts(body);
+  unseen = readAdminQueueUnseen(body);
+  answered = true;
+  const fallback = SEEN_KEYS.filter((k) => counts[k] !== undefined && unseen[k] === undefined);
+  if (fallback.length > 0 && !accusedOlderServer) {
+    accusedOlderServer = true;
+    console.error(
+      `[adminQueueCounts] the server sent ${fallback.join(', ')} counts with no unseen: the dot counts the whole queue (older server)`
+    );
+  }
+  Log.d('adminQueueCounts', 'loaded', { counts, unseen });
+}
+
+/**
+ * THE PAGE OF A QUEUE DREW THESE ITEMS: they are no longer news for this reader (the dot goes out
+ * once the server has them as seen, on every device). Called by the agenda page and the reported
+ * posts page with the ids they LISTED - never "everything pending", so an item that arrived after
+ * the page's read stays news. CALLERS RUN IT UNTRACKED (`untrack`): it reads the unseen counts, and
+ * an effect that followed them would send again at every answer.
+ *
+ * Nothing is sent when the reader has nothing unseen in that queue, or when the queue is not theirs
+ * to act on (`unseen[queue]` absent: an association admin who is no validator opens the agenda page
+ * and would be refused with a 403 at every load). Before any answer was drawn, `unseen` says
+ * nothing, so the first counts are awaited. The server answers the status after the write, which is
+ * drawn directly - no second request. A failure keeps the dot lit (a wrong "seen" would hide news)
+ * and is said; the next listing tries again.
+ */
+export async function markQueueSeen(queue: SeenQueueKey, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  if (!answered) await loadAdminQueueCounts();
+  const open = unseen[queue];
+  if (open === undefined || open === 0) return;
+  const owner = currentUserId();
+  const sentIn = epoch;
+  const seq = ++sentSeq;
+  try {
+    const res = await apiFetch(`${socialUrl()}/api/moderation/admin-queues/${queue}/seen`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) {
+      Log.w('adminQueueCounts', `${queue} not marked seen: HTTP ${res.status}, the dot stays lit`);
+      return;
+    }
+    const body: unknown = await res.json();
+    if (sentIn !== epoch || currentUserId() !== owner) {
+      Log.d('adminQueueCounts', `${queue} seen for an account that has ended: not drawn`);
+      return;
+    }
+    applyAnswer(body, seq);
+    Log.d('adminQueueCounts', `${queue} marked seen (${ids.length} listed)`);
+  } catch (err) {
+    if (isTransportFailure(err)) {
+      Log.d('adminQueueCounts', `${queue} not marked seen, no answer: the next listing retries`);
+      return;
+    }
+    if (err instanceof SessionExpiredError || err instanceof IdentitySplitError) {
+      Log.d('adminQueueCounts', `the session ended, ${queue} not marked seen`);
+      return;
+    }
+    console.error(`[adminQueueCounts] ${queue} not marked seen, the dot stays lit`, err);
+  }
+}
 
 /**
  * Asks the server for the counts. A call made while one is on the wire for the SAME account is not
@@ -98,6 +241,7 @@ export function loadAdminQueueCounts(): Promise<void> {
     return inFlight.done;
   }
   const sentIn = epoch;
+  const seq = ++sentSeq;
   const done = (async () => {
     try {
       const res = await apiFetch(`${socialUrl()}/api/moderation/admin-queues`);
@@ -110,8 +254,7 @@ export function loadAdminQueueCounts(): Promise<void> {
         Log.d('adminQueueCounts', 'answer for an account that has ended: dropped');
         return;
       }
-      counts = readAdminQueueCounts(body);
-      Log.d('adminQueueCounts', 'loaded', counts);
+      applyAnswer(body, seq);
     } catch (err) {
       if (isTransportFailure(err)) {
         Log.d('adminQueueCounts', 'no answer, the badges keep their last counts');

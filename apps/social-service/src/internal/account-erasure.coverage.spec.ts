@@ -80,6 +80,8 @@ const RAW_TABLES = [
   'form_drafts',
   // Migration 155's dismissed follow suggestions (engagement WP-5): the reader, and a person target.
   'follow_suggestion_dismissals',
+  // Migration 192's seen markers of the admin queues: the staff member, and an item id.
+  'admin_queue_seen',
   // Migration 156's replay cap evictions (docs/wiki/live-replays.md): a live id, byte counts and a
   // date, no account - and pruned at 30 days by the live sweep.
   'live_replay_cap_evictions',
