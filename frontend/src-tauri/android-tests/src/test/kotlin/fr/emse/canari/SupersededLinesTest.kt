@@ -117,4 +117,13 @@ class SupersededLinesTest {
     fun `a second generic line replaces nothing with nothing`() {
         assertNull(SupersededLines.standInFor(evening, AlertedMessage.Identity("alice", 0L, 900L), showsMessage = false))
     }
+
+    // A SALON'S BLIND LINE ("Quelqu'un", no sender) is upgraded in place by the frame that names the
+    // speaker: both carry the row's `createdAt`, and an unknown sender matches any (review of #4340).
+    @Test
+    fun `a salon's blind line is replaced by the named line of the same message`() {
+        val salon = listOf(line(5_000L, "", 5_000L, 5_000L, placeholder = true))
+        assertEquals(5_000L, SupersededLines.standInFor(salon, AlertedMessage.Identity("carol", 5_000L, 0L), showsMessage = true))
+        assertNull(SupersededLines.standInFor(salon, AlertedMessage.Identity("carol", 5_001L, 0L), showsMessage = true))
+    }
 }

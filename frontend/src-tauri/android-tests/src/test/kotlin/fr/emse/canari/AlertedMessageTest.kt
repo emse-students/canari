@@ -91,4 +91,27 @@ class AlertedMessageTest {
         assertFalse(AlertedMessage.matches(AlertedMessage.key(group, "alice", 0L, 0L), AlertedMessage.key(group, "alice", 0L, 0L)))
         assertFalse(AlertedMessage.Identity("alice", 0L, 0L).known)
     }
+
+    // REVIEW OF #4340 (2026-12-01): a catch-up banner draws the last of N messages; it must alert when
+    // ANY of the N is unannounced, as the iOS ledger asks (`page_claim_in`).
+
+    @Test
+    fun `a catch-up banner names the messages of it nobody announced`() {
+        val stored = listOf(AlertedMessage.key(group, "alice", instant, serverAt))
+        val first = AlertedMessage.key(group, "bob", instant - 60_000, 0L)
+        val last = AlertedMessage.key(group, "alice", instant, 0L)
+        assertEquals(listOf(first), AlertedMessage.unannounced(stored, listOf(first, last)))
+        assertEquals(emptyList<String>(), AlertedMessage.unannounced(stored + first, listOf(first, last)))
+    }
+
+    @Test
+    fun `reads the wire form Rust writes, and drops what identifies nothing`() {
+        // `encode_announced`'s own test writes this very string.
+        assertEquals(
+            listOf(AlertedMessage.Identity("u-1", 1_000L, 0L), AlertedMessage.Identity("u-2", 2_000L, 0L)),
+            AlertedMessage.parseAnnounced("1000:u-1;2000:u-2"),
+        )
+        assertEquals(emptyList<AlertedMessage.Identity>(), AlertedMessage.parseAnnounced(""))
+        assertEquals(emptyList<AlertedMessage.Identity>(), AlertedMessage.parseAnnounced("0:u-1;x:u-2;nosep"))
+    }
 }

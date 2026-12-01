@@ -49,6 +49,19 @@ describe('the login sequence', () => {
     expect(markerIndex('load_conversations')).toBeLessThan(markerIndex('initialize_connection'));
   });
 
+  it('writes the push cache to the store BEFORE the restore, whose seeding issues the boot drain', () => {
+    // Measured on the owner's Pixel (Play 1.8.3, 2026-12-01): with the cache consumed after the
+    // drain, the drain stored the bodies of messages the push service had already shown, announced
+    // them as new arrivals - a second banner each - and the previews were dropped as "already a full
+    // envelope". Written first, each is a stored row the drain settles as an upgrade, announcing
+    // nothing (docs/wiki/frontend/mobile.md, "A message the push showed is not announced again at
+    // the boot").
+    expect(markerIndex('fcm_cache')).toBeLessThan(markerIndex('load_conversations'));
+    expect(source.indexOf('await consumeFcmCache(')).toBeLessThan(
+      source.indexOf('await cb.loadAndRestoreConversations()')
+    );
+  });
+
   it('takes tab leadership before it tries to open anything', () => {
     // Only the leader tab holds a socket, and BOTH halves ask `getIsTabLeader()` - which answers
     // `false` until `initTabLeadershipAsync` has resolved. Since 2026-09-16 the half that matters

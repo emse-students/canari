@@ -2535,11 +2535,11 @@ export async function loginImpl(
 
     // EVERYTHING FROM HERE TO THE FCM MERGE IS ONE SPAN, and a deep-link landing must not conclude
     // anything about this device's conversations until it closes. The restore below marks itself
-    // finished the moment IndexedDB is read, which is BEFORE `consumeFcmCache` writes the
-    // placeholder for a group joined in the background - so a tap on a first message from a new
-    // correspondent used to see a settled map without its target and abandon, milliseconds early.
-    // Opened BEFORE the restore rather than around the cache alone: the two are separated by
-    // awaits, and a gap between them is the whole defect in miniature.
+    // finished the moment IndexedDB is read, and the push cache's rows reach the map only with the
+    // merge at the end - so a tap on a first message from a new correspondent used to see a settled
+    // map without its target and abandon, milliseconds early. Opened BEFORE the cache and the
+    // restore rather than around one of them: they are separated by awaits, and a gap between them
+    // is the whole defect in miniature.
     cb.beginConversationSource();
     try {
       // The local preview's write lands BEFORE the rebuild, never after it: a row it added after
@@ -2547,8 +2547,25 @@ export async function loginImpl(
       // on every path - it is one store read, and the gateway was awaited since.
       if (landingPreview) await landingPreview;
       stopIfSignedOut('landing-preview');
-      // Load conversations first: consumeFcmCache can access
-      // the conversations Map via addMessageToChat once it is populated.
+      // THE PUSH CACHE IS WRITTEN TO THE STORE BEFORE THE RESTORE, AND SO BEFORE THE BOOT DRAIN THE
+      // RESTORE'S SEEDING ISSUES (`notifyConversationRowsSeeded` -> the pull). A message the push
+      // service already showed and cached is then a STORED row when the drain delivers its body:
+      // `batchAddMessages` settles it as an upgrade and announces nothing. In the other order the
+      // drain stored the bodies first, announced them as new arrivals - a second banner for each
+      // message the push had already raised - and the cache's previews were then dropped as
+      // "already a full envelope" (owner's Pixel log, 2026-12-01, docs/wiki/frontend/mobile.md,
+      // "A message the push showed is not announced again at the boot"). The writes are the store's
+      // own compare-and-set (`previewMayReplace`): a preview never replaces a body, whatever order.
+      // THE PLACEHOLDERS TRAVEL WITH THE MESSAGES: the restore below reads the placeholder row for
+      // a group joined in the background, so a first message from a new correspondent has its row.
+      beginStartupCatchupPhase('fcm_cache');
+      const fcmInjected = await consumeFcmCache(
+        ctx.getDeviceKey(),
+        ctx.getStorage()!,
+        ctx.getUserId()
+      ).catch(() => ({ messages: [], placeholders: new Map<string, PushPlaceholder>() }));
+      endStartupCatchupPhase({ messageCount: fcmInjected.messages.length });
+      stopIfSignedOut('fcm-cache');
       beginStartupCatchupPhase('load_conversations');
       try {
         await cb.loadAndRestoreConversations();
@@ -2560,8 +2577,9 @@ export async function loginImpl(
       }
       stopIfSignedOut('load-conversations');
       // THE MAILBOX IS DRAINED BEFORE ANYTHING BELOW, as it was when the pull ran ahead of the
-      // restore: the outbox reconcile, the push cache merge and the restore verdict all read the
-      // conversations as the queue left them. Started by the seeding, so it never waits on itself.
+      // restore: the outbox reconcile, the push cache's memory merge and the restore verdict all read
+      // the conversations as the queue left them. Started by the seeding, so it never waits on itself.
+      // (The push cache's STORE write is no longer below: it precedes the restore, see above.)
       if (bootCatchUp) await bootCatchUp;
       stopIfSignedOut('boot-catch-up');
       {
@@ -2584,17 +2602,9 @@ export async function loginImpl(
       await applyOutboxPendingStatuses();
       stopIfSignedOut('outbox-statuses');
 
-      beginStartupCatchupPhase('fcm_cache');
-      // THE PLACEHOLDERS TRAVEL WITH THE MESSAGES, and at login as much as on resume: the
-      // conversations were loaded from storage a few lines above, which is BEFORE this call writes
-      // the placeholder for a group joined in the background - so a first message from a new
-      // correspondent has no conversation in the map here either.
-      const fcmInjected = await consumeFcmCache(
-        ctx.getDeviceKey(),
-        ctx.getStorage()!,
-        ctx.getUserId()
-      ).catch(() => ({ messages: [], placeholders: new Map<string, PushPlaceholder>() }));
-      stopIfSignedOut('fcm-cache');
+      // THE PUSH CACHE WAS WRITTEN TO THE STORE BEFORE THE RESTORE (above); this hands the same rows
+      // to the map for what the restore could not show - a row past the restored window. A row the
+      // drain already upgraded is found and left: a preview never draws over a body.
       if (fcmInjected.messages.length > 0) {
         const mergedCount = mergeFcmMessagesIntoConversations(
           fcmInjected.messages,
@@ -2604,9 +2614,6 @@ export async function loginImpl(
         );
         cb.log(`[FCM_CACHE] ${mergedCount} message(s) merged in memory at login`);
       }
-      endStartupCatchupPhase({
-        messageCount: fcmInjected.messages.length,
-      });
     } finally {
       // A throw anywhere in the span still has to release the landing, or a failed restore would
       // leave every deep link waiting for a source that is never coming back.

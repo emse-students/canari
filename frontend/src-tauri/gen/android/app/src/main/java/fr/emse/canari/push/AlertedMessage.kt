@@ -28,6 +28,11 @@ package fr.emse.canari.push
  * push carries its row's `createdAt`, and the drain reads the SAME row (`queuedCreatedAt`). So the
  * sender's instant decides when both sides have it, and the server's when either side lacks it.
  *
+ * THE SERVER'S INSTANT IS ONE MILLISECOND WIDE TOO. Two messages the server accepted in the same
+ * millisecond, compared on it because one side lacks `sentAt`, are one message for this set - the
+ * second's banner is then taken as announced. It needs a blind line (no sender, no `sentAt`) and two
+ * rows of one conversation queued in one millisecond; the same trade [sameSender] already makes.
+ *
  * Keys of the oldest format (`<conversation>:<instant>`, no sender) never match: they age out of the
  * bounded set. Keys of the 2026-11-25 format (`<conversation>:<sender>:<instant>`) still read, as
  * an identity with no server instant.
@@ -78,6 +83,30 @@ object AlertedMessage {
         val p = split(probe) ?: return false
         return s.first == p.first && same(s.second, p.second)
     }
+
+    /**
+     * The [probes] that no [stored] key names: the messages of ONE banner nobody has announced yet.
+     * A catch-up banner stands for every message of its flush, so it alerts when ANY of them is in
+     * this list - not only when its last one is (review of #4340, 2026-12-01; iOS asks the same of
+     * its ledger, `page_claim_in`).
+     */
+    fun unannounced(stored: List<String>, probes: List<String>): List<String> =
+        probes.filter { probe -> stored.none { matches(it, probe) } }
+
+    /**
+     * The messages a page banner stands for, as Rust's `notify_native_message` hands them over:
+     * `<at>:<sender>` joined by `;` (`encode_announced`). `at` is the instant the page keys a message
+     * by - the sender's for an MLS message, the server's `createdAt` for a salon, the one the push
+     * carries as `sentAt` too - so it is read as [Identity.sentAt]. The page writes no malformed
+     * item; one would be dropped, and the count the caller logs (`announced=`) would show it short.
+     */
+    fun parseAnnounced(encoded: String): List<Identity> =
+        encoded.split(';').mapNotNull { item ->
+            val colon = item.indexOf(':')
+            if (colon <= 0) return@mapNotNull null
+            val at = item.substring(0, colon).toLongOrNull() ?: return@mapNotNull null
+            Identity(item.substring(colon + 1), at, 0L).takeIf { it.known }
+        }
 
     /** The conversation and the identity a key carries; null for the oldest, two-part form. */
     private fun split(key: String): Pair<String, Identity>? {
