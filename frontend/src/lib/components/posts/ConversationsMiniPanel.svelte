@@ -63,6 +63,8 @@
         lastMessageAt: meta.updatedAt,
         startedAt: meta.startedAt,
         serverLastMessageAt: meta.serverLastMessageAt,
+        // A legacy meta (no field) keeps its stored position, as `restoredConversationRow` does.
+        hasRealMessage: meta.hasRealMessage ?? true,
       },
     };
   }

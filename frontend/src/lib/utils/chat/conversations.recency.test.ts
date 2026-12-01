@@ -124,6 +124,28 @@ describe('a conversation with no activity sorts after every one that has some (o
     expect(ids([empty, inviteOnly, real])).toEqual(['real', 'invite', 'empty']);
   });
 
+  it('a legacy stub with no server floor keeps its rank (restored as having history)', () => {
+    const meta = { id: 'old', name: 'old', lifecycle: 'active', updatedAt: 500 } as never;
+    const stub = restoredConversationRow(meta, 'me');
+    expect(stub.hasRealMessage).toBe(true);
+    expect(ids([convo('empty', [], 9000), stub])).toEqual(['old', 'empty']);
+  });
+
+  it('a stub whose persisted fact is false sinks, one whose fact is true stays', () => {
+    const no = { ...convo('no', [], 9000), hasRealMessage: false };
+    const yes = { ...convo('yes', [], 10), hasRealMessage: true };
+    expect(ids([no, yes])).toEqual(['yes', 'no']);
+  });
+
+  it('persists the fact: real message true, notices alone false, an unsettled stub keeps its own', () => {
+    expect(toConversationMeta('c', convo('c', [msg('1', 7)]), 'me').hasRealMessage).toBe(true);
+    expect(toConversationMeta('c', convo('c', [notice('1', 7)]), 'me').hasRealMessage).toBe(false);
+    expect(toConversationMeta('c', convo('c', []), 'me').hasRealMessage).toBeUndefined();
+    expect(
+      toConversationMeta('c', { ...convo('c', []), hasRealMessage: true }, 'me').hasRealMessage
+    ).toBe(true);
+  });
+
   it('orders the rows without activity by their seed, newest first', () => {
     expect(ids([convo('a', [], 10), convo('b', [], 20)])).toEqual(['b', 'a']);
   });
