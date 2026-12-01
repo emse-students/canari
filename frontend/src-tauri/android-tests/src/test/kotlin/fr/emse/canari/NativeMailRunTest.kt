@@ -1,5 +1,6 @@
 package fr.emse.canari
 
+import fr.emse.canari.mail.MailGroupSummary
 import fr.emse.canari.mail.NativeEraseReason
 import fr.emse.canari.mail.NativeInboxItem
 import fr.emse.canari.mail.NativeMailPorts
@@ -36,6 +37,16 @@ class NativeMailRunTest {
         var wait: (Int) -> JSONObject = { stopped = true; throw NativeStopped() }
         var search: (String?) -> JSONObject = { ok("SearchResponse", """{"m":[],"more":false}""") }
 
+        /** The notices shown (the durable list), what the recheck was asked, and what it cleared. */
+        val shown = mutableListOf<Long>()
+        val checkQueries = mutableListOf<String>()
+        val cleared = mutableListOf<List<Long>>()
+        val lines = mutableListOf<String>()
+        val debugLines = mutableListOf<String>()
+
+        /** The recheck's answer, by its query. */
+        var check: (String) -> JSONObject = { ok("SearchResponse", """{"m":[],"more":false}""") }
+
         /** Stops the run at its Nth pause (the ladder would otherwise loop for ever). */
         var stopAtPause = 1
 
@@ -62,7 +73,16 @@ class NativeMailRunTest {
                     clock += waitHoldsMs
                     wait(count(name))
                 }
-                "SearchRequest" -> search(body.getJSONObject(name).optJSONObject("cursor")?.getString("id"))
+                "SearchRequest" -> {
+                    val query = body.getJSONObject(name).getString("query")
+                    if (query.contains("item:")) {
+                        requests[requests.size - 1] = "SearchRequest(check)"
+                        checkQueries += query
+                        check(query)
+                    } else {
+                        search(body.getJSONObject(name).optJSONObject("cursor")?.getString("id"))
+                    }
+                }
                 else -> error("unexpected $name")
             }
         }
@@ -97,6 +117,15 @@ class NativeMailRunTest {
 
         override fun notify(fresh: List<NativeInboxItem>) {
             notified += fresh
+            shown += fresh.map { it.id.toLong() }
+        }
+
+        override fun shownNotices(): List<Long> = shown.toList()
+
+        override fun clearNotices(gone: List<Long>): MailGroupSummary {
+            cleared += gone
+            shown.removeAll(gone.toSet())
+            return if (shown.isEmpty()) MailGroupSummary.CANCEL else MailGroupSummary.KEEP
         }
 
         override fun pause(ms: Long) {
@@ -111,7 +140,13 @@ class NativeMailRunTest {
             if (stopped) throw NativeStopped()
         }
 
-        override fun log(line: String) = Unit
+        override fun log(line: String) {
+            lines += line
+        }
+
+        override fun debug(line: String) {
+            debugLines += line
+        }
     }
 
     companion object {
@@ -249,5 +284,99 @@ class NativeMailRunTest {
         assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
         assertTrue(fake.pauses.isEmpty())
         assertEquals(1, fake.notified.size)
+    }
+
+    @Test
+    fun `a notice whose mail was read elsewhere is cancelled at the next wake-up, the summary with the last`() {
+        // Owner question 2026-12-01: a mail read in the webmail left its notice in the shade for good.
+        val fake = Fake()
+        fake.wait = { n ->
+            when (n) {
+                1, 2 -> ok("WaitSetResponse", """{"seq":"$n","a":[{"id":"x"}]}""")
+                else -> { fake.stopped = true; throw NativeStopped() }
+            }
+        }
+        // The delivery's wake lists 101 unread; the second wake is the read in the webmail.
+        fake.search = { page(101, 100, more = false) }
+        // 101 is no longer unread in the inbox: the check answers nothing for it.
+        fake.check = { ok("SearchResponse", """{"m":[],"more":false}""") }
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
+        assertEquals(listOf(listOf(101L)), fake.cleared)
+        assertTrue(fake.shown.isEmpty())
+        assertEquals(listOf("inid:\"2\" item:{101}"), fake.checkQueries)
+        assertTrue(fake.lines.any { it.contains("checked 1, cancelled 1") && it.contains("summary cancelled") })
+    }
+
+    @Test
+    fun `the recheck runs once at the start of a run, before the delta, and asks for exactly the listed ids`() {
+        val fake = Fake()
+        fake.shown += listOf(90L, 95L)
+        // 95 is still unread in the inbox; 90 was read.
+        fake.check = { ok("SearchResponse", """{"m":[{"id":"95","f":"u"},{"id":"90","f":""}],"more":false}""") }
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
+        assertEquals(
+            listOf("AuthRequest", "CreateWaitSetRequest", "SearchRequest(check)", "SearchRequest", "WaitSetRequest", "DestroyWaitSetRequest"),
+            fake.requests,
+        )
+        assertEquals(listOf("inid:\"2\" item:{90,95}"), fake.checkQueries)
+        assertEquals(listOf(listOf(90L)), fake.cleared)
+        assertEquals(listOf(95L), fake.shown)
+        assertTrue(fake.lines.any { it.contains("checked 2, cancelled 1") && it.contains("summary kept") })
+    }
+
+    @Test
+    fun `nothing shown asks nothing, and a check that changes nothing logs at debug only`() {
+        val fake = Fake()
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
+        assertTrue(fake.checkQueries.isEmpty())
+
+        val kept = Fake()
+        kept.shown += 95L
+        kept.check = { ok("SearchResponse", """{"m":[{"id":"95","f":"u"}],"more":false}""") }
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(kept).watch())
+        assertTrue(kept.cleared.isEmpty())
+        assertTrue(kept.lines.none { it.startsWith("recheck") })
+        assertTrue(kept.debugLines.any { it.contains("checked 1") })
+    }
+
+    @Test
+    fun `an empty wake rechecks nothing - only a change does`() {
+        val fake = Fake()
+        fake.shown += 95L
+        fake.check = { ok("SearchResponse", """{"m":[{"id":"95","f":"u"}],"more":false}""") }
+        fake.wait = { n -> if (n == 1) ok("WaitSetResponse", """{"seq":"1"}""") else { fake.stopped = true; throw NativeStopped() } }
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
+        // The start's recheck only.
+        assertEquals(1, fake.checkQueries.size)
+    }
+
+    @Test
+    fun `a refused or unprovable recheck cancels nothing and the watch goes on`() {
+        val refused = Fake()
+        refused.shown += 95L
+        refused.check = { fault("mail.QUERY_PARSE_ERROR") }
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(refused).watch())
+        assertTrue(refused.cleared.isEmpty())
+        assertTrue(refused.pauses.isEmpty())
+        assertTrue("WaitSetRequest" in refused.requests)
+        assertTrue(refused.lines.any { it.startsWith("ERROR: recheck") })
+
+        val partial = Fake()
+        partial.shown += listOf(95L, 96L)
+        partial.check = { ok("SearchResponse", """{"m":[{"id":"96","f":"u"}],"more":true}""") }
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(partial).watch())
+        assertTrue(partial.cleared.isEmpty())
+        assertTrue(partial.lines.any { it.contains("partial page") })
+    }
+
+    @Test
+    fun `a lapsed session at the recheck goes to the run's ladder like any call`() {
+        val fake = Fake()
+        fake.shown += 95L
+        fake.check = { fault("service.AUTH_EXPIRED") }
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
+        // Before any wait: a failure that pauses, never a sign-in loop.
+        assertEquals(1, fake.pauses.size)
+        assertTrue(fake.cleared.isEmpty())
     }
 }
