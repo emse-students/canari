@@ -56,6 +56,10 @@
 /// message: `body` is then the emoji and `sender_*` the actor, and Kotlin posts the push's own
 /// reaction composition on `canari_reactions_v2` under `reaction:<groupId>` - the WebView raises it
 /// only while the app is in front with that conversation off screen, where the push is dropped.
+/// `announced` is EVERY message the banner stands for (empty for a reaction): a catch-up flush draws
+/// the last of N, and the Kotlin builder asks its announced set for all N and records them all -
+/// one of them nobody announced is enough to alert (review of #4340, 2026-12-01), as the iOS page
+/// asks `claim_message_announcement`. Handed over as one string ([`encode_announced`]).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn notify_native_message(
@@ -71,21 +75,24 @@ pub(crate) fn notify_native_message(
     author_proven: bool,
     is_group: Option<bool>,
     reaction: bool,
+    announced: Vec<AnnouncedMessageArg>,
 ) -> bool {
     #[cfg(target_os = "android")]
     {
         use jni::objects::{JObject, JValue};
 
+        let announced = encode_announced(&announced);
         with_native_builder(|env, class| {
-            // Built in one pass so that a failure names WHICH argument failed: five separate matches
-            // would say the same thing five times, and one shared message would say nothing.
-            let mut args = Vec::with_capacity(5);
+            // Built in one pass so that a failure names WHICH argument failed: six separate matches
+            // would say the same thing six times, and one shared message would say nothing.
+            let mut args = Vec::with_capacity(6);
             for (value, what) in [
                 (&group_id, "groupId"),
                 (&sender_id, "senderId"),
                 (&sender_name, "senderName"),
                 (&group_name, "groupName"),
                 (&body, "body"),
+                (&announced, "announced"),
             ] {
                 match env.new_string(value) {
                     Ok(s) => args.push(s),
@@ -120,7 +127,7 @@ pub(crate) fn notify_native_message(
             .call_static_method(
                 class,
                 "notifyMessageFromWebSocket",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJJIZLjava/lang/Boolean;Z)Z",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJJIZLjava/lang/Boolean;ZLjava/lang/String;)Z",
                 &[
                     (&args[0]).into(),
                     (&args[1]).into(),
@@ -134,6 +141,7 @@ pub(crate) fn notify_native_message(
                     JValue::Bool(u8::from(author_proven)),
                     (&is_group_arg).into(),
                     JValue::Bool(u8::from(reaction)),
+                    (&args[5]).into(),
                 ],
             )
             .and_then(|v| v.z())
@@ -169,9 +177,23 @@ pub(crate) fn notify_native_message(
             author_proven,
             is_group,
             reaction,
+            announced,
         );
         false
     }
+}
+
+/// The wire form of a banner's messages for the Kotlin builder, `<at>:<serverAt>:<sender>` joined
+/// by `;`
+/// (`AlertedMessage.parseAnnounced` reads it). One string rather than a Java list: the JNI door is a
+/// static call with flat arguments, and a sender id is a UUID, which holds neither separator.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn encode_announced(messages: &[AnnouncedMessageArg]) -> String {
+    messages
+        .iter()
+        .map(|m| format!("{}:{}:{}", m.at, m.server_at, m.sender_id))
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 /// Runs `call` against `CanariFirebaseMessagingService` on a thread attached to the JVM - the ONE
@@ -471,14 +493,19 @@ pub(crate) struct MessageAnnouncement {
 }
 
 /// One message a page banner covers: its sender and its instant, the two halves of its key in the
-/// announced-messages ledger with the conversation (`mobile::announced::announce_key`).
+/// announced-messages ledger with the conversation (`mobile::announced::announce_key`) on iOS, and
+/// of its identity in the builder's announced set on Android (`AlertedMessage`).
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-// Read on iOS only, where the ledger is.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+// Read on iOS (the shared ledger) and on Android (the builder's announced set).
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 pub(crate) struct AnnouncedMessageArg {
     sender_id: String,
     at: i64,
+    /// The server's acceptance of the message (0 when unknown). Not part of the iOS key; Android
+    /// matches it against the line of a push it could not read, recorded by this instant alone.
+    #[serde(default)]
+    server_at: i64,
 }
 
 /// iOS: the page asks, BEFORE it raises the one banner covering `messages` of `conversation_id`,
@@ -752,5 +779,29 @@ mod avatar_mirror_tests {
         assert!(write_avatar_mirror(&dir, " ", JPEG).is_err());
         assert!(!dir.join("files/avatar_u1.jpg").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod announced_wire_tests {
+    use super::{encode_announced, AnnouncedMessageArg};
+
+    /// The form `AlertedMessage.parseAnnounced` reads (`AlertedMessageTest` parses this very string).
+    #[test]
+    fn joins_each_instant_and_sender_the_way_the_kotlin_builder_reads_them() {
+        let messages = vec![
+            AnnouncedMessageArg {
+                sender_id: "u-1".into(),
+                at: 1_000,
+                server_at: 1_100,
+            },
+            AnnouncedMessageArg {
+                sender_id: "u-2".into(),
+                at: 2_000,
+                server_at: 0,
+            },
+        ];
+        assert_eq!(encode_announced(&messages), "1000:1100:u-1;2000:0:u-2");
+        assert_eq!(encode_announced(&[]), "");
     }
 }
