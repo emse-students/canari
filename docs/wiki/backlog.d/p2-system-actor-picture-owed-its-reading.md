@@ -17,4 +17,6 @@ flag; migration 189 repairs the profile-correction rows stored with an empty act
 - migration 189 applied on dev (`SELECT count(*) FROM post_notifications WHERE type LIKE
   'profile_correction_%' AND "actorId" = ''` is 0).
 
+**2026-12-01, `1.8.5-alpha.2` (web):** the Canari mark (and no "CA") on the stale-open and profile-correction bell rows of a seat's notifications list PASS. Owed: the same on both phones, the Android shade push's large icon and the migration-189 count ([readings](../device-verification.md#the-readings-of-2026-12-01-185-alpha2-build-100800502-the-minesweeper-lesson-that-fits-the-mode-picker-the-replay-viewer-the-report-notice-the-member-editor)).
+
 **2026-12-01, `1.8.5-alpha.1`: the bell rows PASS on the web and the iPhone 12** (an admin-queue row and an old profile-correction answer draw the Canari mark, [sitting](../device-verification.md)). **Still owed:** a `form_stale_open` or Lydia row, the Android shade push (the Mi 9T was not offered the build by Play), and migration 189 read on dev.
