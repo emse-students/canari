@@ -80,6 +80,7 @@ import fr.emse.canari.push.SeedFrameLadder
 import fr.emse.canari.push.WakeAnswer
 import fr.emse.canari.push.WakeOrder
 import fr.emse.canari.push.FixedNotifIds
+import fr.emse.canari.push.SocialPushIcon
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import org.json.JSONArray
@@ -7535,30 +7536,33 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * nowhere else. The server enforces the same thing at the other end (`publicMediaIconId`), and
      * both halves are needed: this one is what holds if a payload is ever composed somewhere else.
      *
-     * Returns the CANARI MARK when the push names no picture (a system-originated notice: the form
-     * reminder, the stale-open question, an admin queue). It never invents an initials disc for one:
-     * "CA" built from the word "Canari" is a letter where the app's own face belongs (owner,
-     * 2026-12-01; docs/wiki/frontend/system-actor-avatar.md).
+     * The CANARI MARK is drawn ONLY for `iconSystem` = "1" (the system actor; [SocialPushIcon]). A
+     * push naming no picture at all - an association with no logo, an anonymous actor - stays
+     * pictureless (null): "no picture" must never look written by Canari. The actor's name never
+     * decides it, and no initials are built from the word "Canari"
+     * (docs/wiki/frontend/system-actor-avatar.md).
      */
     private fun socialLargeIcon(data: Map<String, String>): Bitmap? {
         val mediaId = data["iconMediaId"] ?: ""
         val userId  = data["iconUserId"] ?: ""
-        if (mediaId.isEmpty() && userId.isEmpty()) return canariMarkBitmap()
-        val fetched = if (mediaId.isNotEmpty()) fetchPublicMediaIcon(mediaId) else fetchAvatar(userId)
-        // A named picture that could not be fetched still falls back to initials, exactly as the
-        // message path does: the push said whose it was, so the notification can say so too. The
-        // system actor's own name never reaches the initials: it is the mark.
-        val label = data["actorName"].orEmpty().ifEmpty { getString(R.string.app_name) }
-        if (fetched == null && label == getString(R.string.app_name)) return canariMarkBitmap()
-        return fetched ?: generateInitialsBitmap(label)
+        return when (SocialPushIcon.decide(mediaId, userId, data["iconSystem"] ?: "")) {
+            SocialPushIcon.Kind.CANARI_MARK -> canariMarkBitmap()
+            SocialPushIcon.Kind.NONE -> null
+            // A named picture that could not be fetched still falls back to initials, exactly as the
+            // message path does: the push said whose it was, so the notification can say so too.
+            SocialPushIcon.Kind.PUBLIC_MEDIA, SocialPushIcon.Kind.USER_AVATAR -> {
+                val fetched = if (mediaId.isNotEmpty()) fetchPublicMediaIcon(mediaId) else fetchAvatar(userId)
+                fetched ?: generateInitialsBitmap(data["actorName"].orEmpty().ifEmpty { getString(R.string.app_name) })
+            }
+        }
     }
 
     /**
-     * The Canari mark as a notification picture: the launcher foreground on the launcher's navy, in
-     * a disc, so a system-originated notice carries the same face as the app icon.
+     * The Canari mark as a notification picture: the launcher foreground on `cn-ink` (#151b2c, the
+     * app's ink, as the in-app disc), in a disc, so a system-originated notice carries the same face as the app icon.
      */
     private fun canariMarkBitmap(size: Int = 192): Bitmap? {
-        val fg = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher_foreground)
+        val fg = decodeSampled(size, quiet = true) { BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher_foreground, it) }
         if (fg == null) {
             Log.w(TAG, "canariMarkBitmap: launcher foreground missing, no picture")
             return null
@@ -7566,7 +7570,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val bmp    = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint  = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        paint.color = android.graphics.Color.parseColor("#1E2742")
+        paint.color = android.graphics.Color.parseColor("#151B2C")
         canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
         canvas.drawBitmap(fg, null, Rect(0, 0, size, size), paint)
         return bmp

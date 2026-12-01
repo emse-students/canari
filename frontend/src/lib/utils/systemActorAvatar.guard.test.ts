@@ -45,7 +45,7 @@ describe('the system actor never reaches the initials fallback', () => {
     expect(src).toContain('<Avatar userId={notif.actorId} fill fallbackLabel={notif.actorName} />');
   });
 
-  it('the Android social push wears the mark when it names no picture', () => {
+  it('the Android social push draws the mark only through the explicit system decision', () => {
     const kt = readFileSync(
       join(
         ROOT,
@@ -54,6 +54,8 @@ describe('the system actor never reaches the initials fallback', () => {
       ),
       'utf8'
     );
-    expect(kt).toContain('if (mediaId.isEmpty() && userId.isEmpty()) return canariMarkBitmap()');
+    // Behaviour is pinned by the JVM SocialPushIconTest; here only that the push reads the decision.
+    expect(kt).toContain('SocialPushIcon.decide(mediaId, userId, data["iconSystem"]');
+    expect(kt).toContain('SocialPushIcon.Kind.NONE -> null');
   });
 });

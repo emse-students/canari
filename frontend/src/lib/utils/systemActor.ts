@@ -20,6 +20,9 @@ export const SYSTEM_ACTOR_ID = SYSTEM_SENDER_ID;
 /** The Canari mark (the one drawing every icon comes from), served from the static root. */
 export const CANARI_MARK_SRC = '/favicon.svg';
 
+/** The same mark as a raster, for a web `Notification` icon (browsers draw PNG, not always SVG). */
+export const CANARI_NOTIFICATION_ICON_SRC = '/favicon.png';
+
 /** The system actor's display name, for the accessible label only - never for initials. */
 export const SYSTEM_ACTOR_LABEL = 'Canari';
 

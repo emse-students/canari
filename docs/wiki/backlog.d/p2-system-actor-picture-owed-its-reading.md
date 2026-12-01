@@ -2,10 +2,15 @@
 
 target: 1.8.4
 
-**What is built** ([system-actor-avatar](../frontend/system-actor-avatar.md)): one derivation
-(`utils/systemActor.ts`), `Avatar` draws the Canari mark for the `system` actor, the Android social
-push wears the mark when it names no picture, the web system notice carries the mark as its icon.
+**What is built** ([system-actor-avatar](../frontend/system-actor-avatar.md)): one client derivation
+(`utils/systemActor.ts`) and one server module (`posts/system-actor.ts`); `Avatar` draws the Canari mark
+for the `system` actor; the push carries `iconSystem` for it and Android draws the mark only on that
+flag; migration 189 repairs the profile-correction rows stored with an empty actor.
 
-**Owed, taken the day the pre-release is installed** (lead, bench phones and web): a `form_stale_open`
-bell row and a Lydia or admin-queue row show the mark on both phones and the web (no "CA"); the Android
-shade push of a stale-open question shows the mark as its large icon.
+**Owed, taken the day the pre-release is installed** (lead, bench phones and web):
+- a `form_stale_open` bell row, a Lydia or admin-queue row and an OLD profile-correction answer show the
+  mark (no "CA") on both phones and the web;
+- the Android shade push of a stale-open question shows the mark as its large icon, and the push of an
+  association with no logo and of an anonymous post shows NO Canari mark;
+- migration 189 applied on dev (`SELECT count(*) FROM post_notifications WHERE type LIKE
+  'profile_correction_%' AND "actorId" = ''` is 0).
