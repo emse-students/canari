@@ -1,5 +1,6 @@
 import type { DeliveryRefusalReason } from './mlsDeliveryHttp';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
+import type { BaseStoreRefusal } from './baseStoreAnswer';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import type { AuthorVerdict } from '$lib/crypto/messageAuthorship';
 import type { DatedKeyPackage } from './keyPackages';
@@ -160,7 +161,8 @@ export interface DistributionGroupInfoTransport {
   } | null>;
   /**
    * Publishes a committed base. Monotonic on the far side: `stored: false` is a base that was not
-   * newer, or a first publish lost to a concurrent one - legitimate outcomes, not errors.
+   * newer, or a first publish lost to a concurrent one - legitimate outcomes, not errors - unless
+   * `refused` names a cause (a base ahead of the group), which the reader must not take for either.
    */
   publish(
     scope: DistributionScope,
@@ -177,7 +179,7 @@ export interface DistributionGroupInfoTransport {
      * not answer. A private salon with two members did not work. Found on prod 2026-08-20.
      */
     deviceId: string
-  ): Promise<{ stored: boolean }>;
+  ): Promise<{ stored: boolean; refused?: BaseStoreRefusal }>;
 }
 
 /**
@@ -1030,6 +1032,18 @@ export type DismissedGroupsRead =
   | { kind: 'refused'; status: number }
   | { kind: 'failed'; transport: boolean; error: unknown };
 
+/**
+ * What publishing this device's external-join base came to ({@link IMlsService.refreshGroupInfo}):
+ * whether the server took it, the epoch it was offered under, and - when the server refused it with
+ * a cause - that cause, typed. `base-ahead-of-group`: the epoch is above the group's, and the stored
+ * base never runs ahead of the group.
+ */
+export type PublishedBase = {
+  stored: boolean;
+  baseEpoch: number;
+  refused?: BaseStoreRefusal;
+};
+
 export interface IMlsService {
   /** Initialises the MLS identity for the given user, decrypting stored state with the device key. */
   init(
@@ -1589,7 +1603,7 @@ export interface IMlsService {
    * called after every commit (a new group's first member-add is itself a commit) so a member lacking
    * state can self-join. [[Phase 4]]
    */
-  refreshGroupInfo(groupId: string): Promise<{ stored: boolean; baseEpoch: number } | null>;
+  refreshGroupInfo(groupId: string): Promise<PublishedBase | null>;
   /**
    * Attempts to (re)join `groupId` via an external commit built from the stored GroupInfo, without a
    * peer Welcome (self-service recovery). The outcome is a TYPE, not a boolean: see

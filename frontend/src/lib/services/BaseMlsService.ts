@@ -120,7 +120,9 @@ import type {
   OwnCommitState,
   CommitLogCatchUp,
   MailboxListing,
+  PublishedBase,
 } from '$lib/mls-client/IMlsService';
+import type { BaseStoreAnswer } from '$lib/mls-client/baseStoreAnswer';
 import type { ExternalJoinStanding } from '$lib/mls-client/externalJoinStanding';
 import type { SkippedDevice, SkippedKeyPackage } from '$lib/mls-client/skippedKeyPackage';
 import {
@@ -9687,7 +9689,7 @@ export abstract class BaseMlsService implements IMlsService {
       activeEpoch: number;
       seat?: DistributionSeat;
     } | null>;
-    publish(groupInfoBase64: string, baseEpoch: number): Promise<{ stored: boolean }>;
+    publish(groupInfoBase64: string, baseEpoch: number): Promise<BaseStoreAnswer>;
   } {
     const scope = this.distributionScopeByGroup.get(groupId);
     if (scope === undefined) {
@@ -9764,14 +9766,12 @@ export abstract class BaseMlsService implements IMlsService {
    * @returns whether the server took it, and the epoch it was published under - which is the only
    *   epoch a caller may report, a later {@link getEpoch} being a different question.
    */
-  protected async publishCurrentBase(
-    groupId: string
-  ): Promise<{ stored: boolean; baseEpoch: number }> {
+  protected async publishCurrentBase(groupId: string): Promise<PublishedBase> {
     const { base, baseEpoch } = await this.runUnderMlsLock(() =>
       this.exportBaseForPublication(groupId)
     );
-    const { stored } = await this.groupInfoChannel(groupId).publish(base, baseEpoch);
-    return { stored, baseEpoch };
+    const { stored, refused } = await this.groupInfoChannel(groupId).publish(base, baseEpoch);
+    return refused ? { stored, baseEpoch, refused } : { stored, baseEpoch };
   }
 
   /**
@@ -9787,7 +9787,7 @@ export abstract class BaseMlsService implements IMlsService {
    * peer-Welcome fallback. The repair is `republishStaleBase` in
    * [distributionGroup](../utils/graine/distributionGroup.ts), driven by any HOLDER's ordinary read.
    */
-  async refreshGroupInfo(groupId: string): Promise<{ stored: boolean; baseEpoch: number } | null> {
+  async refreshGroupInfo(groupId: string): Promise<PublishedBase | null> {
     try {
       return await this.publishCurrentBase(groupId);
     } catch (e) {
@@ -10301,7 +10301,7 @@ export abstract class BaseMlsService implements IMlsService {
     try {
       await this.runUnderMlsLock(() => this.createGroup(groupId));
 
-      let published: { stored: boolean };
+      let published: PublishedBase;
       try {
         published = await this.publishCurrentBase(groupId);
       } catch (e) {
@@ -10342,7 +10342,10 @@ export abstract class BaseMlsService implements IMlsService {
       }
 
       // Lost the race: another device published first and its base is what everyone else will join
-      // from. Ours would fork the community in two.
+      // from. Ours would fork the community in two. A `stored: false` WITH a `refused` cause is NOT
+      // a lost race and must never be read as one - and cannot reach here: a creation publishes
+      // epoch 0, and the only refusal the server names is a base AHEAD of the group, whose epoch is
+      // never below 0.
       await dropGroupState(this, groupId, {
         reason: 'lost the first-publish race',
         // Built in memory during this very call and never checkpointed: there is nothing

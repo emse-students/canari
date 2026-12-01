@@ -3139,7 +3139,27 @@ export class MessagingService {
             );
           if ((advance.affected ?? 0) !== 1) throw new EpochAdvanceLost('epoch_moved');
           if (newBase) {
-            await this.putGroupInfo(groupId, newBase, baseEpoch + 1, m);
+            const published = await this.putGroupInfo(groupId, newBase, baseEpoch + 1, m);
+            if (!published.stored) {
+              // Under the commit lock, with the epoch advanced to `baseEpoch + 1` in this very
+              // transaction, nothing may already own that epoch's base: a refresh is held to
+              // `activeEpoch` ({@link storeRefreshedGroupInfo}). So a refusal here is a base that
+              // ran ahead of the group by another road - said where it is found, never ignored,
+              // WITH THE STORED ROW'S EPOCH, which is what tells the causes apart. Equal to the new
+              // epoch: a base for it landed first - a refresh cannot (it is held to the old
+              // `activeEpoch`), so it is a row written before the rule or by a writer that skips it.
+              // Above it: a row already ahead before this commit, which the rule never saw.
+              // `unread`: the re-read itself failed, and nothing is known.
+              const stored = await m
+                .getRepository(MlsGroupInfo)
+                .findOne({ where: { groupId }, select: { groupId: true, baseEpoch: true } })
+                .catch(() => null);
+              this.logger.error(
+                `[COMMIT][${traceId}] the base for the epoch this commit creates was NOT stored ` +
+                  `group=${groupId} epoch=${baseEpoch + 1} storedBase=${stored ? stored.baseEpoch : 'unread'} ` +
+                  `- a base for that epoch or a later one was already stored`
+              );
+            }
           }
           // Keyed by baseEpoch: only one commit can advance from a given epoch (the update above). A
           // row already there is another commit's for this base, and replaying it in place of this
@@ -4017,9 +4037,10 @@ export class MessagingService {
   }
 
   /**
-   * Stores the latest GroupInfo for `groupId` (Phase 4 external-join base). Membership-gated. The
-   * committer refreshes it after every accepted commit (a new group's first member-add is itself a
-   * commit), so an authorized member lacking MLS state can self-join. STRICTLY monotonic: a write
+   * Stores the latest GroupInfo for `groupId` (Phase 4 external-join base) - the HOLDER REPAIR of a
+   * base behind the group, since every commit carries its own (COMM-22). Membership-gated. NEVER
+   * AHEAD OF THE GROUP ({@link storeRefreshedGroupInfo}): a base above `activeEpoch` is refused,
+   * typed. Then STRICTLY monotonic: a write
    * whose `baseEpoch` is not above the stored one is ignored and reported as `stored: false` - a
    * late refresh must never regress the served base epoch (mirroring the write-if-newer discipline
    * of the commit-log and persistence layers), and an EQUAL epoch is a second creator claiming a
@@ -4030,10 +4051,44 @@ export class MessagingService {
     requesterUserId: string,
     groupInfo: string,
     baseEpoch: number
-  ): Promise<{ stored: boolean }> {
+  ): Promise<{ stored: boolean; refused?: 'base_ahead_of_group' }> {
     // Who may write the base is who may read it: a person still awaiting a member's admission holds
     // no tree, so a base from them is one nobody minted.
     await this.assertMayReadExternalBase(groupId, requesterUserId);
+    return this.storeRefreshedGroupInfo(groupId, groupInfo, baseEpoch, 'GROUP_INFO');
+  }
+
+  /**
+   * A REFRESH of a group's external-join base - every write that is not the commit's own
+   * in-transaction one (COMM-22): the holder repair on the public route ({@link storeGroupInfo}) and a
+   * key group's publisher on the internal route. THE STORED BASE NEVER RUNS AHEAD OF THE GROUP: a base
+   * whose epoch is above `activeEpoch` describes no epoch the group has reached, every external commit
+   * built on it would be refused by the strict epoch gate, and the monotonic rule would then keep it
+   * against the real base of that epoch when the commit creating it lands. So it is refused here,
+   * typed (`refused: 'base_ahead_of_group'`), and never stored. A base AT `activeEpoch` is taken only
+   * where the stored one lags ({@link putGroupInfo} is strictly monotonic), so a refresh fills a gap
+   * and never replaces a base.
+   *
+   * `activeEpoch` only moves up, so a base at or below the value read here is still at or below it
+   * when the write lands - no lock is owed for the comparison.
+   */
+  async storeRefreshedGroupInfo(
+    groupId: string,
+    groupInfo: string,
+    baseEpoch: number,
+    tag: string
+  ): Promise<{ stored: boolean; refused?: 'base_ahead_of_group' }> {
+    const group = await this.groupRepo.findOne({
+      where: { id: groupId },
+      select: { id: true, activeEpoch: true },
+    });
+    if (group && baseEpoch > group.activeEpoch) {
+      this.logger.warn(
+        `[${tag}] base REFUSED group=${groupId} epoch=${baseEpoch} activeEpoch=${group.activeEpoch} ` +
+          `reason=base_ahead_of_group - the stored base never runs ahead of the group`
+      );
+      return { stored: false, refused: 'base_ahead_of_group' };
+    }
     return this.putGroupInfo(groupId, groupInfo, baseEpoch);
   }
 
