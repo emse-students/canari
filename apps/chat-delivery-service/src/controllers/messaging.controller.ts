@@ -250,9 +250,10 @@ export class MessagingController {
   }
 
   /**
-   * Refreshes the stored GroupInfo for a group (the committer calls this after each accepted commit;
-   * a new group's first member-add is itself a commit). Membership-gated; monotonic (a lower
-   * baseEpoch is ignored).
+   * Refreshes the stored GroupInfo for a group - the holder repair of a base behind the group (every
+   * commit carries its own base since COMM-22). Membership-gated; never ahead of the group (a base
+   * above `activeEpoch` is answered `{ stored: false, refused: 'base_ahead_of_group' }`); then
+   * strictly monotonic (a base not above the stored one is `stored: false`).
    */
   @UseGuards(HeaderAuthGuard)
   @Post('mls/group-info/:groupId')

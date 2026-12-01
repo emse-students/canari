@@ -574,14 +574,30 @@ group reached, every external commit built on it is refused by the strict gate, 
 rule would keep it against the real base when the commit creating that epoch lands. A base AT
 `activeEpoch` is taken only where the stored one lags (the write is strictly monotonic), so a refresh
 fills a gap and replaces nothing. `activeEpoch` only moves up, so no lock is owed for the comparison.
-The client reads the refusal from the field, never from a message (`storeGroupInfo` ->
-`PublishedBase.refused: 'base-ahead-of-group'`), and the repair says it at ERROR
-(`publishAndReport`, `staleBase.ts`): the publishing device holds an epoch the group never reached.
-And the commit's own write is no longer ignored when it stores nothing: under the commit lock, at
-the epoch the transaction just created, nothing may own that base already, so `validateCommit` says
-`the base for the epoch this commit creates was NOT stored` at ERROR. Pinned by
-`messaging.group-info.spec.ts`, `messaging.commit-log.spec.ts`, `mlsDeliveryApi.notFromApi.test.ts`
-and `staleBase.test.ts`.
+Both doors carry the refusal: the internal route answers it, social-service's proxy forwards it
+typed (`publishDistributionGroupInfo`), and the client reads it from the field, never from a message,
+through ONE reader for both doors (`readBaseStoreAnswer`, `mls-client/baseStoreAnswer.ts`, used by
+`mlsDeliveryApi.storeGroupInfo` and `ChannelService.publishDistributionGroupInfo`) into
+`PublishedBase.refused: 'base-ahead-of-group'`. The repair says it at ERROR (`publishAndReport`,
+`staleBase.ts`) where the server said WARN, deliberately: the server refused a request and is itself
+healthy, while the anomaly is the publishing device's - most likely a tree holding a commit the
+server never accepted, said as a hypothesis. A creation (`ensureDistributionGroup`) publishes epoch 0
+and cannot meet the refusal, and a `stored: false` with a cause is never read as a lost first-publish
+race. And the commit's own write is no longer ignored when it stores nothing: under the commit lock,
+at the epoch the transaction just created, nothing may own that base already, so `validateCommit`
+says `the base for the epoch this commit creates was NOT stored` at ERROR, with the stored row's
+`storedBase` epoch - equal to the new epoch, or above it, is what tells a base written before the
+rule from one already ahead.
+
+**No row was already ahead when the rule was written** (read-only, 2026-12-02, both estates,
+`mls_group_info."baseEpoch" > dm_groups."activeEpoch"` grouped by kind - group, key group, 1:1):
+zero ahead and zero behind on production and on dev, every stored base current, no base without
+its group. So the rule needs no repair of existing rows; a row stuck ahead would refuse every
+external commit on its group until a commit created that epoch, and the same count is how it would
+be found. Pinned by
+`messaging.group-info.spec.ts`, `messaging.commit-log.spec.ts`, `internal.distribution-group.spec.ts`,
+social-service's `distribution-group.spec.ts`, `mlsDeliveryApi.notFromApi.test.ts`,
+`ChannelService.notFromApi.test.ts` and `staleBase.test.ts`.
 
 **Server-side membership on an external join.** `validateCommit` promotes the committing device's `DeviceGroupMembership` to `active` (and adds it to the `group:members:<groupId>` Redis set) when it has no active row yet. An external commit is the ONE join path with no Welcome, so nothing else creates that row - and recipient resolution filters on `status='active'`. Without the promotion the rejoined device is invisible to routing while believing it is a member: its own sends work, but it receives neither the history bundle the reconciliation asks for nor any later live message. Idempotent, and skipped for ordinary commits from existing members.
 

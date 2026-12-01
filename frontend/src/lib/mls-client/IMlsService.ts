@@ -1,5 +1,6 @@
 import type { DeliveryRefusalReason } from './mlsDeliveryHttp';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
+import type { BaseStoreRefusal } from './baseStoreAnswer';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import type { AuthorVerdict } from '$lib/crypto/messageAuthorship';
 import type { DatedKeyPackage } from './keyPackages';
@@ -160,7 +161,8 @@ export interface DistributionGroupInfoTransport {
   } | null>;
   /**
    * Publishes a committed base. Monotonic on the far side: `stored: false` is a base that was not
-   * newer, or a first publish lost to a concurrent one - legitimate outcomes, not errors.
+   * newer, or a first publish lost to a concurrent one - legitimate outcomes, not errors - unless
+   * `refused` names a cause (a base ahead of the group), which the reader must not take for either.
    */
   publish(
     scope: DistributionScope,
@@ -177,7 +179,7 @@ export interface DistributionGroupInfoTransport {
      * not answer. A private salon with two members did not work. Found on prod 2026-08-20.
      */
     deviceId: string
-  ): Promise<{ stored: boolean }>;
+  ): Promise<{ stored: boolean; refused?: BaseStoreRefusal }>;
 }
 
 /**
@@ -1039,7 +1041,7 @@ export type DismissedGroupsRead =
 export type PublishedBase = {
   stored: boolean;
   baseEpoch: number;
-  refused?: 'base-ahead-of-group';
+  refused?: BaseStoreRefusal;
 };
 
 export interface IMlsService {

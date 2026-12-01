@@ -172,6 +172,17 @@ describe('MessagingService - group-info (external-join base)', () => {
       expect(updateBuilder.execute).not.toHaveBeenCalled();
     });
 
+    // A group row not found answers nothing about its epoch, so the base is not refused on it: the
+    // caller has already gated on the group (membership, or the internal route's own lookup), and a
+    // creation's first publish must never be refused on a read that found no row.
+    it('stores a base when no group row is read, refusing nothing on an absent epoch', async () => {
+      groupMemberRepo.findOne.mockResolvedValue({ id: 'm' });
+      groupRepo.findOne.mockResolvedValue(null);
+      groupInfoRepo.findOne.mockResolvedValue(null);
+
+      expect(await service.storeGroupInfo('g1', 'member-1', 'Z2k=', 0)).toEqual({ stored: true });
+    });
+
     it('takes a base AT the group epoch where the stored one lags, and only there', async () => {
       groupMemberRepo.findOne.mockResolvedValue({ id: 'm' });
       groupRepo.findOne.mockResolvedValue({ id: 'g1', activeEpoch: 5 });

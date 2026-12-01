@@ -420,6 +420,23 @@ describe('InternalController - the community distribution group', () => {
   });
 
   describe('publishing group info', () => {
+    it("carries delivery's typed refusal of a base ahead of the group in the route's answer", async () => {
+      groupRepo.findOne.mockResolvedValue({ id: 'g-1' });
+      messagingService.storeRefreshedGroupInfo.mockResolvedValueOnce({
+        stored: false,
+        refused: 'base_ahead_of_group',
+      });
+
+      const got = await controller.publishDistributionGroupInfo('workspace', WORKSPACE, SECRET, {
+        groupInfo: 'Z2k=',
+        baseEpoch: 9,
+        userId: PUBLISHER.userId,
+        deviceId: PUBLISHER.deviceId,
+      });
+
+      expect(got).toEqual({ stored: false, refused: 'base_ahead_of_group', publisherActive: true });
+    });
+
     it('routes to the same monotonic upsert the public route uses', async () => {
       groupRepo.findOne.mockResolvedValue({ id: 'g-1' });
 

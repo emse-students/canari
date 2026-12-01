@@ -122,6 +122,7 @@ import type {
   MailboxListing,
   PublishedBase,
 } from '$lib/mls-client/IMlsService';
+import type { BaseStoreAnswer } from '$lib/mls-client/baseStoreAnswer';
 import type { ExternalJoinStanding } from '$lib/mls-client/externalJoinStanding';
 import type { SkippedDevice, SkippedKeyPackage } from '$lib/mls-client/skippedKeyPackage';
 import {
@@ -9688,10 +9689,7 @@ export abstract class BaseMlsService implements IMlsService {
       activeEpoch: number;
       seat?: DistributionSeat;
     } | null>;
-    publish(
-      groupInfoBase64: string,
-      baseEpoch: number
-    ): Promise<{ stored: boolean; refused?: 'base-ahead-of-group' }>;
+    publish(groupInfoBase64: string, baseEpoch: number): Promise<BaseStoreAnswer>;
   } {
     const scope = this.distributionScopeByGroup.get(groupId);
     if (scope === undefined) {
@@ -10303,7 +10301,7 @@ export abstract class BaseMlsService implements IMlsService {
     try {
       await this.runUnderMlsLock(() => this.createGroup(groupId));
 
-      let published: { stored: boolean };
+      let published: PublishedBase;
       try {
         published = await this.publishCurrentBase(groupId);
       } catch (e) {
@@ -10344,7 +10342,10 @@ export abstract class BaseMlsService implements IMlsService {
       }
 
       // Lost the race: another device published first and its base is what everyone else will join
-      // from. Ours would fork the community in two.
+      // from. Ours would fork the community in two. A `stored: false` WITH a `refused` cause is NOT
+      // a lost race and must never be read as one - and cannot reach here: a creation publishes
+      // epoch 0, and the only refusal the server names is a base AHEAD of the group, whose epoch is
+      // never below 0.
       await dropGroupState(this, groupId, {
         reason: 'lost the first-publish race',
         // Built in memory during this very call and never checkpointed: there is nothing

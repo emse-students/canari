@@ -50,6 +50,7 @@ import { RefusedRenewedToken, renewingOn401, resendAfter401 } from '$lib/utils/r
 import { RefreshFailedError, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
 import { DEVICE_REVOKED_BY_OWNER, REVIEW_COHORT_BOUNDARY_CODE } from '$lib/utils/refusalCodes';
 import { isUnavailableStatus } from '$lib/utils/unavailableAnswer';
+import { readBaseStoreAnswer, type BaseStoreAnswer } from './baseStoreAnswer';
 
 /**
  * What the server did with a member's Decline of a person who holds no leaf
@@ -2360,7 +2361,7 @@ export class MlsDeliveryApi {
     groupId: string,
     groupInfoBase64: string,
     baseEpoch: number
-  ): Promise<{ stored: boolean; refused?: 'base-ahead-of-group' }> {
+  ): Promise<BaseStoreAnswer> {
     const res = await this.f(
       `${this.historyUrl}/api/mls/group-info/${encodeURIComponent(groupId)}`,
       {
@@ -2374,14 +2375,9 @@ export class MlsDeliveryApi {
     }
     // A 2xx that is not the API's JSON is no answer (`NotFromApiError`), never `stored: false`: the
     // monotonic rule did not decline anything, the request never reached it.
-    const data = (await readApiJson(
-      res,
-      `POST /api/mls/group-info (group ${groupId.slice(0, 8)})`
-    )) as { stored?: unknown; refused?: unknown } | null;
-    const stored = data?.stored === true;
-    return !stored && data?.refused === 'base_ahead_of_group'
-      ? { stored, refused: 'base-ahead-of-group' }
-      : { stored };
+    return readBaseStoreAnswer(
+      await readApiJson(res, `POST /api/mls/group-info (group ${groupId.slice(0, 8)})`)
+    );
   }
 
   /**

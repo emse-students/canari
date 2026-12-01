@@ -167,12 +167,15 @@ async function publishAndReport(
   const short = groupId.slice(0, 8);
   const published = await mlsService.refreshGroupInfo(groupId);
   if (published?.refused === 'base-ahead-of-group') {
-    // The server's typed refusal, AT A LEVEL THAT ACCUSES: this device's tree is at an epoch the
-    // group has not reached (a commit it staged and the server never accepted), so it cannot mint a
-    // base anyone can join on - and the stored base never runs ahead of the group.
+    // The server's typed refusal. TWO LEVELS FOR ONE REFUSAL, deliberately: the server says it at
+    // WARN - it refused a request and is itself healthy - while here it is ERROR, because the
+    // anomaly is THIS device's: it offered an epoch the server has not reached. The cause is a
+    // hypothesis, said as one - the likeliest is a tree holding a commit the server never accepted,
+    // and a group whose server epoch was wound back would read the same.
     console.error(
       `${tag} ${short}... the server REFUSED the base - this device offered epoch ` +
-        `${published.baseEpoch}, AHEAD of the group's: its tree holds an epoch the group never reached`
+        `${published.baseEpoch}, AHEAD of the group's; most likely its tree holds a commit the ` +
+        `server never accepted`
     );
     log(`${tag} ${short}... base refused: epoch ${published.baseEpoch} is ahead of the group`);
   } else if (published === null) {

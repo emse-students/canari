@@ -3115,11 +3115,20 @@ export class MessagingService {
               // Under the commit lock, with the epoch advanced to `baseEpoch + 1` in this very
               // transaction, nothing may already own that epoch's base: a refresh is held to
               // `activeEpoch` ({@link storeRefreshedGroupInfo}). So a refusal here is a base that
-              // ran ahead of the group by another road - said where it is found, never ignored.
+              // ran ahead of the group by another road - said where it is found, never ignored,
+              // WITH THE STORED ROW'S EPOCH, which is what tells the causes apart. Equal to the new
+              // epoch: a base for it landed first - a refresh cannot (it is held to the old
+              // `activeEpoch`), so it is a row written before the rule or by a writer that skips it.
+              // Above it: a row already ahead before this commit, which the rule never saw.
+              // `unread`: the re-read itself failed, and nothing is known.
+              const stored = await m
+                .getRepository(MlsGroupInfo)
+                .findOne({ where: { groupId }, select: { groupId: true, baseEpoch: true } })
+                .catch(() => null);
               this.logger.error(
                 `[COMMIT][${traceId}] the base for the epoch this commit creates was NOT stored ` +
-                  `group=${groupId} epoch=${baseEpoch + 1} - a base for that epoch already existed ` +
-                  `before the commit that creates it`
+                  `group=${groupId} epoch=${baseEpoch + 1} storedBase=${stored ? stored.baseEpoch : 'unread'} ` +
+                  `- a base for that epoch or a later one was already stored`
               );
             }
           }
@@ -3985,9 +3994,10 @@ export class MessagingService {
   }
 
   /**
-   * Stores the latest GroupInfo for `groupId` (Phase 4 external-join base). Membership-gated. The
-   * committer refreshes it after every accepted commit (a new group's first member-add is itself a
-   * commit), so an authorized member lacking MLS state can self-join. STRICTLY monotonic: a write
+   * Stores the latest GroupInfo for `groupId` (Phase 4 external-join base) - the HOLDER REPAIR of a
+   * base behind the group, since every commit carries its own (COMM-22). Membership-gated. NEVER
+   * AHEAD OF THE GROUP ({@link storeRefreshedGroupInfo}): a base above `activeEpoch` is refused,
+   * typed. Then STRICTLY monotonic: a write
    * whose `baseEpoch` is not above the stored one is ignored and reported as `stored: false` - a
    * late refresh must never regress the served base epoch (mirroring the write-if-newer discipline
    * of the commit-log and persistence layers), and an EQUAL epoch is a second creator claiming a

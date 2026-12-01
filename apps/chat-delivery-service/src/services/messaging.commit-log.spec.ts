@@ -391,7 +391,8 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       // A base for epoch 6 already stored before the commit that creates epoch 6: refreshes are held
       // to `activeEpoch`, so this is a base that ran ahead of the group by another road.
       groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 5 });
-      txGroupInfoRepo.findOne.mockResolvedValueOnce({ groupId: 'group-1', baseEpoch: 6 });
+      // Read twice: by the monotonic write, then by the ERROR line that prints the stored epoch.
+      txGroupInfoRepo.findOne.mockResolvedValue({ groupId: 'group-1', baseEpoch: 6 });
       jest
         .spyOn(service, 'sendMessage')
         .mockResolvedValue({ status: 'processed', queued: 0, sent: 0, receivedAt: 0 });
@@ -416,8 +417,14 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       expect(
         error.mock.calls
           .map(([l]) => String(l))
-          .some((l) => l.includes('the base for the epoch this commit creates was NOT stored'))
+          .some(
+            (l) =>
+              l.includes('the base for the epoch this commit creates was NOT stored') &&
+              // The evidence that separates the causes: the stored row's own epoch.
+              l.includes('storedBase=6')
+          )
       ).toBe(true);
+      txGroupInfoRepo.findOne.mockResolvedValue(null);
     });
 
     it('advances the epoch alone when the committer sends no base', async () => {
