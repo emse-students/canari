@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const session = vi.hoisted(() => ({ isLoggedIn: true }));
-const admin = vi.hoisted(() => ({ total: 0 }));
+const admin = vi.hoisted(() => ({ total: 0, news: 0 }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalSession: session,
   globalConvs: { conversations: new Map() },
@@ -21,20 +21,27 @@ describe('placeBadge: the dashboard', () => {
   beforeEach(() => {
     session.isLoggedIn = true;
     admin.total = 0;
+    admin.news = 0;
   });
 
-  it('carries the admin pending sum', () => {
+  it('carries what is NEW in the admin queues, never the whole queue (owner, 2026-12-01)', () => {
     admin.total = 3;
-    expect(placeBadge('dashboard', false)).toBe(3);
+    admin.news = 1;
+    expect(placeBadge('dashboard', false)).toBe(1);
+    // Everything pending has been seen: the dot is out although the queue is not empty.
+    admin.news = 0;
+    expect(placeBadge('dashboard', false)).toBe(0);
   });
 
   it('carries nothing on the dashboard itself, signed out, or when nothing waits', () => {
     admin.total = 3;
+    admin.news = 3;
     expect(placeBadge('dashboard', true)).toBe(0);
     session.isLoggedIn = false;
     expect(placeBadge('dashboard', false)).toBe(0);
     session.isLoggedIn = true;
     admin.total = 0;
+    admin.news = 0;
     expect(placeBadge('dashboard', false)).toBe(0);
   });
 });

@@ -744,9 +744,13 @@ export class ModerationService {
       }
     >
   > {
+    // PENDING FIRST, then newest (owner, 2026-12-01): the page draws the pending reports, and the
+    // "seen" marker is written for the ones it drew, so a pending report must never be crowded out
+    // of the page by 50 newer handled ones.
     const qb = this.reportRepo
       .createQueryBuilder('r')
-      .orderBy('r.createdAt', 'DESC')
+      .orderBy(`CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END`, 'ASC')
+      .addOrderBy('r.createdAt', 'DESC')
       .take(Math.min(limit, 200))
       .skip(offset);
     if (!scope.isGlobalAdmin) {

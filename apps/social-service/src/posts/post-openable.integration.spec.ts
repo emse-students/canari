@@ -602,6 +602,7 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
         let scope: { sql: string; moderator: string } | null = null;
         const page = {
           orderBy: () => page,
+          addOrderBy: () => page,
           take: () => page,
           skip: () => page,
           where: (sql: string, params: { scopeModerator: string }) => {

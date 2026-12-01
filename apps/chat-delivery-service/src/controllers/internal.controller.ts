@@ -552,8 +552,9 @@ export class InternalController {
    * established that they belong to the scope's roster.
    *
    * The public route (`POST /mls/group-info/:groupId`) cannot serve this: it gates on a
-   * `dm_group_members` row, and a distribution group has none by construction. The monotonic rule
-   * is not duplicated here - both routes land on the same `putGroupInfo`.
+   * `dm_group_members` row, and a distribution group has none by construction. The rules are not
+   * duplicated here - both routes land on the same `storeRefreshedGroupInfo` (never ahead of the
+   * group, then monotonic).
    */
   @Post('mls/distribution-groups/:scope/:scopeId/group-info')
   async publishDistributionGroupInfo(
@@ -561,7 +562,7 @@ export class InternalController {
     @Param('scopeId') scopeId: string,
     @Headers('x-internal-secret') headerSecret: string,
     @Body() body: { groupInfo?: string; baseEpoch?: number; userId?: string; deviceId?: string }
-  ): Promise<{ stored: boolean; publisherActive: boolean }> {
+  ): Promise<{ stored: boolean; refused?: 'base_ahead_of_group'; publisherActive: boolean }> {
     this.assertInternalSecret(headerSecret);
     if (typeof body?.groupInfo !== 'string' || !Number.isFinite(body?.baseEpoch)) {
       throw new BadRequestException('groupInfo (base64) and baseEpoch are required');
@@ -595,10 +596,11 @@ export class InternalController {
       `publish-${group.id}`
     );
 
-    const result = await this.messagingService.putGroupInfo(
+    const result = await this.messagingService.storeRefreshedGroupInfo(
       group.id,
       body.groupInfo,
-      body.baseEpoch as number
+      body.baseEpoch as number,
+      'DISTRIBUTION_GROUP'
     );
 
     // THE PUBLISHER JOINS THE DELIVERY ROSTER HERE, and this is the only place it can.

@@ -4,7 +4,8 @@
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
-  import { onMount } from 'svelte';
+  import { markQueueSeen } from '$lib/admin/adminQueueCounts.svelte';
+  import { onMount, untrack } from 'svelte';
   import {
     Flag,
     UserX,
@@ -556,6 +557,18 @@
   }
 
   const pendingReports = $derived(reports.filter((r) => r.status === 'pending'));
+
+  // THE REPORTS THE PAGE DRAWS ARE NO LONGER NEWS (owner, 2026-12-01): once the pending ones are on
+  // screen - the reports tab, loaded - the navigation bar's dot goes out for them, on every device.
+  // The ids are the ones drawn, so a report filed after this read stays new. The server lists the
+  // pending reports FIRST, so a pending one is never crowded off the page by newer handled ones.
+  $effect(() => {
+    if (tab !== 'reports' || loadingReports) return;
+    const drawn = pendingReports.map((r) => r.id);
+    // UNTRACKED: the store reads the server's unseen counts, and an effect that followed them would
+    // send again at every answer. This effect runs once per drawn set, and only that.
+    untrack(() => void markQueueSeen('moderation', drawn));
+  });
   const resolvedReports = $derived(reports.filter((r) => r.status !== 'pending'));
 </script>
 

@@ -50,6 +50,7 @@ import { RefusedRenewedToken, renewingOn401, resendAfter401 } from '$lib/utils/r
 import { RefreshFailedError, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
 import { DEVICE_REVOKED_BY_OWNER, REVIEW_COHORT_BOUNDARY_CODE } from '$lib/utils/refusalCodes';
 import { isUnavailableStatus } from '$lib/utils/unavailableAnswer';
+import { readBaseStoreAnswer, type BaseStoreAnswer } from './baseStoreAnswer';
 
 /**
  * What the server did with a member's Decline of a person who holds no leaf
@@ -2352,13 +2353,15 @@ export class MlsDeliveryApi {
    *
    * `stored: false` is the monotonic rule declining a base that is not newer, or an insert lost to
    * a concurrent first publish - both legitimate outcomes, neither a failure. A refresh may ignore
-   * it; the caller initialising a group must not.
+   * it; the caller initialising a group must not. `refused: 'base-ahead-of-group'` is the one
+   * refusal that names its cause: the base's epoch is above the group's, and the stored base never
+   * runs ahead of the group - read from the server's typed field, never from a message.
    */
   async storeGroupInfo(
     groupId: string,
     groupInfoBase64: string,
     baseEpoch: number
-  ): Promise<{ stored: boolean }> {
+  ): Promise<BaseStoreAnswer> {
     const res = await this.f(
       `${this.historyUrl}/api/mls/group-info/${encodeURIComponent(groupId)}`,
       {
@@ -2372,11 +2375,9 @@ export class MlsDeliveryApi {
     }
     // A 2xx that is not the API's JSON is no answer (`NotFromApiError`), never `stored: false`: the
     // monotonic rule did not decline anything, the request never reached it.
-    const data = (await readApiJson(
-      res,
-      `POST /api/mls/group-info (group ${groupId.slice(0, 8)})`
-    )) as { stored?: unknown } | null;
-    return { stored: data?.stored === true };
+    return readBaseStoreAnswer(
+      await readApiJson(res, `POST /api/mls/group-info (group ${groupId.slice(0, 8)})`)
+    );
   }
 
   /**
