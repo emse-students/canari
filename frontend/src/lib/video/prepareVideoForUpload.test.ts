@@ -11,6 +11,7 @@ import {
   videoSpanTrim,
 } from './prepareVideoForUpload';
 import { AUDIO_BITRATE, VIDEO_BUDGET_SHARE } from './videoEncodingPlan';
+import { strippedOutputTags } from './mp4Metadata';
 
 interface Script {
   video: boolean;
@@ -34,6 +35,8 @@ interface Script {
   /** Runs inside the conversion, before `executeError` is thrown: a lifecycle edge mid-encode. */
   duringExecute?: () => void;
   outputBytes?: number;
+  /** The muxer's output itself, when a test needs real boxes in it (default: `outputBytes` zeros). */
+  outputContent?: Uint8Array;
   /** Fires the conversion's progress at these fractions. */
   progress?: number[];
   /** The audio packets' timestamps, and what the decoder stamps its chunks (default: contiguous). */
@@ -68,7 +71,8 @@ const state: {
 
 // The muxer here is a stand-in writing zeros: the duration patch reads real bytes in its own test
 // (`mp4Duration.test.ts`, on mediabunny's actual output); here it only has to be asked.
-vi.mock('$lib/utils/mp4Duration', () => ({
+vi.mock('$lib/utils/mp4Duration', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/mp4Duration')>()),
   declareMp4Duration: vi.fn(() => ({ kind: 'written', seconds: 1, was: 0 })),
 }));
 
@@ -188,7 +192,9 @@ vi.mock('mediabunny', () => {
                 else resolve();
               });
             });
-            options.output.target.buffer = new ArrayBuffer(state.script.outputBytes ?? 1000);
+            options.output.target.buffer = state.script.outputContent
+              ? state.script.outputContent.slice().buffer
+              : new ArrayBuffer(state.script.outputBytes ?? 1000);
           },
           async cancel() {
             state.cancelled = true;
@@ -610,6 +616,25 @@ describe('prepareVideoForUpload', () => {
       };
       expect(await faultOf(prepareVideoForUpload(SOURCE))).toBe('interrupted');
     });
+  });
+
+  it('tells the muxer to write no tag and no creation time', async () => {
+    await prepareVideoForUpload(SOURCE);
+    expect(state.init!.tags).toBe(strippedOutputTags);
+  });
+
+  it('refuses an output the muxer left a user-data box in, never sends it', async () => {
+    // A moov holding a udta: what a muxer copying the source's tags writes.
+    const udta = [0, 0, 0, 8, ...'udta'.split('').map((c) => c.charCodeAt(0))];
+    state.script.outputContent = new Uint8Array([
+      0,
+      0,
+      0,
+      16,
+      ...'moov'.split('').map((c) => c.charCodeAt(0)),
+      ...udta,
+    ]);
+    expect(await faultOf(prepareVideoForUpload(SOURCE))).toBe('encode');
   });
 
   it('refuses an output over the ceiling, never cuts it', async () => {

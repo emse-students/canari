@@ -44,6 +44,7 @@ import {
   type DecodedChunk,
 } from './audioTimeline';
 import { declareMp4Duration } from '$lib/utils/mp4Duration';
+import { metadataLeftIn, strippedOutputTags } from './mp4Metadata';
 import { LoudnessMeter, type MediaLoudness } from './loudnessMeter';
 import { isAppActive, isAppInForeground, watchViewLoss } from '$lib/utils/appForeground';
 
@@ -412,6 +413,10 @@ export async function prepareVideoForUpload(
         end: windowEnd,
       }),
       ...(trim ? { trim } : {}),
+      // NO POSITION, DEVICE OR DATE LEAVES WITH THE VIDEO (owner, 2026-11-29; principle 1): left to
+      // its default the muxer copies the source's tags - a camera's GPS atom included - and stamps
+      // the headers with the encode's time (`mp4Metadata.ts`).
+      tags: strippedOutputTags,
     });
     // A dropped track is a refusal, never a quieter video: an engine that cannot decode the source
     // or encode the target says so here, as a FACT read before a frame is touched. The ONE track
@@ -488,6 +493,17 @@ export async function prepareVideoForUpload(
         '[video-prep] the muxer output has no fragments to measure - duration left as is'
       );
     }
+    // READ BACK, NEVER ASSUMED: a container still describing where, on what or when it was filmed is
+    // refused, so a muxer that ever writes a tag of its own cannot send one on quietly.
+    const leftover = metadataLeftIn(new Uint8Array(buffer));
+    if (leftover.length > 0) {
+      console.error(`[video-prep] refused: the muxer left metadata in the output - ${leftover}`);
+      throw new VideoPrepareError(
+        'encode',
+        `video: the output still carries metadata (${leftover.join(', ')})`
+      );
+    }
+    console.debug('[video-prep] output read back: no metadata box, no header time');
     const mimeType = await output.getMimeType();
     const file = new File([buffer], outputName(source), { type: mimeType });
     console.debug(

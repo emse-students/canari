@@ -42,6 +42,47 @@ prepareVideoForUpload(source: Blob, {
 original to upload: an untranscoded upload is a second format every reader then carries for ever,
 and the exact server cost C3 refused.
 
+### The video leaves without its metadata (2026-12-01; charter principle 1)
+
+**What leaked.** A phone's camera writes WHERE a clip was filmed into its container (Android: the
+`(c)xyz` atom in `moov/udta`; iOS: `com.apple.quicktime.location.ISO6709` under `moov/meta`), the
+device (`(c)mak`/`(c)mod`, `com.apple.quicktime.model`) and when (the `mvhd`/`tkhd`/`mdhd`
+creation times). The re-encode replaced every stream, but mediabunny's `Conversion` COPIES the
+input's descriptive tags to its output by default - raw ones included when the source is an MP4 too,
+which is what an Android camera writes - and stamps the headers with the time of the encode. So a
+gallery clip sent from an Android phone carried its GPS position on to every reader, through the
+encrypted pipe; the review of #4226 named it.
+
+**The rule, two halves on either side of the muxer** (`frontend/src/lib/video/mp4Metadata.ts`):
+
+- the conversion is TOLD `tags: strippedOutputTags` - no tag at all and `creationTime: null`, which
+  mediabunny writes as 0 in every header;
+- the finished bytes are READ BACK (`metadataLeftIn`): any `udta`, `meta` or `uuid` box at the top
+  level, in the `moov`, a `trak` or its `mdia`, and any non-zero creation or modification time in a
+  header, refuses the video with the `encode` fault and an accusing `console.error`. A future
+  muxer that writes a tag of its own therefore cannot send one on quietly - and nothing falls back to
+  the original bytes, which would carry everything.
+
+**Proven on real bytes, not on the options passed** (`mp4Metadata.test.ts`): a fixture written as
+an Android camera writes it (a `(c)xyz`, `(c)mak` and `(c)mod` in `moov/udta`, stamped headers) goes
+through mediabunny's own conversion into the upload's container; with the default the GPS string is
+still in the output (the control - the leak was real and the reader sees it), with
+`strippedOutputTags` `metadataLeftIn` is empty, none of the strings is anywhere in the bytes, and
+the movie still has its video track. The conversion copies packets in the test (no test engine has
+WebCodecs); the muxer and its metadata writing are the real ones, and the seam's own test pins that
+it passes `strippedOutputTags` and refuses a container the read-back flags.
+
+**Every video path is this one seam**, so all of them are covered: a picked chat attachment
+(`prepareOneChatVideo`), a chat camera take (stored raw in the LOCAL outbox only, prepared by
+`prepareQueuedChatReel` before any byte is uploaded, refused for good if it cannot be), a post and
+a CanaReel (`preparePostMedia`, the publish queue). The re-encode runs in the WebView on Android and
+iOS alike (WebCodecs), so there is no native transcoder to keep in agreement with it.
+
+**Not covered here, said so:** the FILE NAME. `outputName` keeps the source's stem, and an Android
+gallery name is a timestamp (`VID_20261129_143012.mp4`); photos keep theirs too. It travels inside
+the encrypted message, not in the container - one rule for both kinds is owed, not a video-only
+rename.
+
 ### The sound is measured, never altered (2026-11-11)
 
 `PreparedVideo.loudness` is the kept audio's BS.1770 integrated loudness and sample peak, measured
