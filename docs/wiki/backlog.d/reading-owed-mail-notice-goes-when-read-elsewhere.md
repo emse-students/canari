@@ -12,5 +12,7 @@ target: 1.8.4
 4. **Dismissed and tapped**: swipe one notice away - the logcat says `notice(s) dismissed by the reader left the list`; tap another - `tapped by the reader`. The next wake's recheck no longer names either id.
 5. **No lone summary after a reboot** (the review of #4338, M1): send two mails and leave them unread, reboot the phone, send a third mail, read only the third in the webmail. The logcat says `the shown list is of an earlier boot` at the first read after the reboot, the recheck says `summary cancelled`, and `dumpsys notification` holds no `tag=canari_mail_group` record.
 6. **A deleted mail**: send one mail, DELETE it in the webmail (not only read it). The recheck says `cancelled 1` and the notice goes; no `ERROR: recheck` line - Partage's answer to `item:{<deleted id>}` is not a fault, and the next mail's notice is still taken down when read.
+7. **No lone summary after a block**: send two mails and leave them unread, turn the app's notifications off in Android's settings, then on again; send a third mail and read only it in the webmail. The logcat says `the app's notifications blocked: ... shown list file(s) dropped` at the block, and the recheck says `summary cancelled`. Same with the "Mail" channel set to off instead.
+8. **Optional - a soft reboot**: with two unread mails listed, `adb shell stop && adb shell start` (a `system_server` restart, root only), then a third mail read in the webmail. Whether `the shown list is of an earlier boot` shows (`BOOT_COUNT` moved) is unverified; a lone summary here names it.
 
-**What closes it**: items 1 to 6 pass on the Mi 9T. A failure names the item.
+**What closes it**: items 1 to 7 pass on the Mi 9T. A failure names the item.

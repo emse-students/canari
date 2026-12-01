@@ -184,3 +184,22 @@ fun mailShownGoneBy(shown: List<Long>, item: Long): List<Long> = when {
     item > 0 -> shown.filter { it == item }
     else -> emptyList()
 }
+
+/** `NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED`, spelled here because this file may not import Android. */
+const val MAIL_SHOWN_ACTION_APP_BLOCK = "android.app.action.APP_BLOCK_STATE_CHANGED"
+
+/** `NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED`. */
+const val MAIL_SHOWN_ACTION_CHANNEL_BLOCK = "android.app.action.NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED"
+
+/**
+ * Whether a block-state broadcast removed the mail notices, so every shown list must be dropped: the
+ * reader BLOCKED the app's notifications, or the mail channel ([MAIL_CHANNEL_ID]). Android cancels
+ * the notices of what it blocks and tells no one else; a list keeping their ids would keep the group
+ * summary up with no child once the next real notice is read (the verification of #4338). An
+ * unblock, or another channel, drops nothing.
+ */
+fun mailShownDroppedByBlock(action: String?, blocked: Boolean, channelId: String?): Boolean = blocked && when (action) {
+    MAIL_SHOWN_ACTION_APP_BLOCK -> true
+    MAIL_SHOWN_ACTION_CHANNEL_BLOCK -> channelId == MAIL_CHANNEL_ID
+    else -> false
+}

@@ -6,7 +6,11 @@ import fr.emse.canari.mail.MailShownCheck
 import fr.emse.canari.mail.NativeInboxItem
 import fr.emse.canari.mail.NativeInboxPage
 import fr.emse.canari.mail.mailGroupSummaryAfter
+import fr.emse.canari.mail.MAIL_CHANNEL_ID
+import fr.emse.canari.mail.MAIL_SHOWN_ACTION_APP_BLOCK
+import fr.emse.canari.mail.MAIL_SHOWN_ACTION_CHANNEL_BLOCK
 import fr.emse.canari.mail.mailShownAdded
+import fr.emse.canari.mail.mailShownDroppedByBlock
 import fr.emse.canari.mail.mailShownCheckOf
 import fr.emse.canari.mail.mailShownCheckRequest
 import fr.emse.canari.mail.mailShownGoneBy
@@ -112,5 +116,20 @@ class MailShownTest {
         assertFalse(mailShownTokenAccepted("t", "u"))
         assertFalse(mailShownTokenAccepted("t", null))
         assertFalse(mailShownTokenAccepted(null, null))
+    }
+
+    @Test
+    fun `a block of the app or of the mail channel drops the list, so the next read mail takes the summary down`() {
+        // Verification of #4338: X and Y listed, notifications blocked (Android removed them), unblocked,
+        // Z posted and read elsewhere - with the list dropped at the block, Z's cancel empties it.
+        assertTrue(mailShownDroppedByBlock(MAIL_SHOWN_ACTION_APP_BLOCK, blocked = true, channelId = null))
+        assertTrue(mailShownDroppedByBlock(MAIL_SHOWN_ACTION_CHANNEL_BLOCK, blocked = true, channelId = MAIL_CHANNEL_ID))
+        val afterBlock = emptyList<Long>()
+        val afterZ = mailShownAdded(afterBlock, listOf(3L)).shown
+        assertEquals(MailGroupSummary.CANCEL, mailGroupSummaryAfter(mailShownRemoved(afterZ, setOf(3L))))
+        // An unblock, another channel, or another action drops nothing.
+        assertFalse(mailShownDroppedByBlock(MAIL_SHOWN_ACTION_APP_BLOCK, blocked = false, channelId = null))
+        assertFalse(mailShownDroppedByBlock(MAIL_SHOWN_ACTION_CHANNEL_BLOCK, blocked = true, channelId = "canari_messages_v2"))
+        assertFalse(mailShownDroppedByBlock("android.intent.action.BOOT_COMPLETED", blocked = true, channelId = MAIL_CHANNEL_ID))
     }
 }

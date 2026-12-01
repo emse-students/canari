@@ -14,6 +14,7 @@
     - <receiver .CanariBootReceiver> (BOOT_COMPLETED/MY_PACKAGE_REPLACED, WP-XP-4)
     - <receiver .CanariNotificationActionReceiver> (quick actions, WP-XP-1)
     - <receiver .MailNoticeDismissReceiver> (a mail notice dismissed leaves the shown list)
+    - <receiver .MailNoticeBlockReceiver> (notifications or the mail channel blocked: the shown lists go)
     - the AD_ID removal, networkSecurityConfig, allowBackup=false AND
       dataExtractionRules=@xml/data_extraction_rules, both in tools:replace. BOTH are
       needed: allowBackup is deprecated from Android 12 and, on several manufacturers,
@@ -479,6 +480,18 @@
         <receiver
             android:name=".MailNoticeDismissReceiver"
             android:exported="false" />
+
+        <!-- The app's notifications or the mail channel BLOCKED by the reader: Android removed the mail
+             notices, so the watch's shown lists go (MailShownNotices.kt). Both broadcasts are sent by
+             the system to this package only. -->
+        <receiver
+            android:name=".MailNoticeBlockReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.app.action.APP_BLOCK_STATE_CHANGED" />
+                <action android:name="android.app.action.NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Notification quick actions (WP-XP-1): inline reply / mark as read from the shade. -->
         <receiver

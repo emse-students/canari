@@ -1,11 +1,13 @@
 package fr.emse.canari
 
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
+import fr.emse.canari.mail.MAIL_CHANNEL_ID
 import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_TAG
 import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
 import fr.emse.canari.mail.MAIL_SHOWN_ACTION_DISMISSED
@@ -17,6 +19,7 @@ import fr.emse.canari.mail.MailNotice
 import fr.emse.canari.mail.MailShownState
 import fr.emse.canari.mail.mailGroupSummaryAfter
 import fr.emse.canari.mail.mailShownAdded
+import fr.emse.canari.mail.mailShownDroppedByBlock
 import fr.emse.canari.mail.mailShownGoneBy
 import fr.emse.canari.mail.mailShownRead
 import fr.emse.canari.mail.mailShownRemoved
@@ -133,6 +136,12 @@ object MailShownNotices {
                 Log.i(TAG, "${notices.size} notice(s) not posted nor listed: notifications are off for the app") // log-safe: a count
                 return
             }
+            // A blocked mail channel: `notify` succeeds and shows nothing, so nothing may be listed.
+            val channel = context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(MAIL_CHANNEL_ID)
+            if (channel?.importance == NotificationManager.IMPORTANCE_NONE) {
+                Log.i(TAG, "${notices.size} notice(s) not posted nor listed: the mail channel is blocked") // log-safe: a count
+                return
+            }
             val loaded = f?.let { load(context, it) }
             val added = loaded?.let { mailShownAdded(it.ids, notices.map { n -> n.itemId.toLong() }) }
             if (f == null || loaded == null || added == null || !write(context, f, loaded.token, added.shown)) {
@@ -233,14 +242,23 @@ object MailShownNotices {
      * lands between the two. The listed notices are cancelled BY ID first: the shade lags a `notify`,
      * so the shade sweep alone could miss one posted a moment before.
      */
-    fun signedOut(context: Context, cancelMailNotices: () -> Unit) {
+    fun signedOut(context: Context, cancelMailNotices: () -> Unit) = dropAll(context, "signed out", cancelMailNotices)
+
+    /**
+     * The reader blocked the app's notifications or the mail channel ([MailNoticeBlockReceiver]):
+     * Android removed the notices, so every list goes, in the same locked step as any post.
+     */
+    fun blocked(context: Context, what: String) = dropAll(context, "$what blocked") {}
+
+    /** Every list dropped under the lock, its notices cancelled by id first, then [cancelMore]. */
+    private fun dropAll(context: Context, why: String, cancelMore: () -> Unit) {
         synchronized(lock) {
             val lists = MailWatchVault.dir(context).listFiles().orEmpty().filter { it.name.startsWith("shown_") }
             for (f in lists.filter { it.name.endsWith(".json") }) cancelNotices(context, load(context, f).ids)
             cancelSummary(context)
-            cancelMailNotices()
+            cancelMore()
             deleteFiles(lists)
-            Log.i(TAG, "signed out: ${lists.size} shown list file(s) dropped with the mail notices") // log-safe: a count
+            Log.i(TAG, "$why: ${lists.size} shown list file(s) dropped with the mail notices") // log-safe: a fixed reason and a count
         }
     }
 
@@ -281,5 +299,23 @@ class MailNoticeDismissReceiver : BroadcastReceiver() {
             intent.getStringExtra(MAIL_SHOWN_EXTRA_TOKEN),
             "dismissed",
         )
+    }
+}
+
+/**
+ * The reader blocked (or unblocked) the app's notifications or one of its channels: explicit
+ * broadcasts the system sends to this package only. A block of the app or of the mail channel removed
+ * the mail notices, so the shown lists go ([mailShownDroppedByBlock]); anything else changes nothing.
+ */
+class MailNoticeBlockReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val blocked = intent.getBooleanExtra(NotificationManager.EXTRA_BLOCKED_STATE, false)
+        val channelId = intent.getStringExtra(NotificationManager.EXTRA_NOTIFICATION_CHANNEL_ID)
+        if (!mailShownDroppedByBlock(intent.action, blocked, channelId)) {
+            Log.d("MailShownNotices", "a block-state change that does not touch the mail notices (blocked=$blocked)") // log-safe: a boolean the system sent
+            return
+        }
+        val what = if (intent.action == NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED) "the app's notifications" else "the mail channel"
+        MailShownNotices.blocked(context.applicationContext, what)
     }
 }

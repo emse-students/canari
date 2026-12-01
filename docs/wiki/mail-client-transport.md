@@ -1516,14 +1516,24 @@ file and the shade in `MailShownNotices.kt`.
     (`Settings.Global.BOOT_COUNT`), and a list of an earlier boot reads as EMPTY (`mailShownRead`,
     `OTHER_BOOT`, `MailShownTest`). The boot count, not a `BOOT_COMPLETED` erase: a run that starts
     before the broadcast (a restarted process) could post a notice the erase would then forget.
+    **Unverified**: whether a SOFT reboot (`system_server` restarting without a kernel reboot) moves
+    `BOOT_COUNT`; the reading's optional item says.
   - **The Canari sign-out** (`clearAccountNotifications`) cancels the mail notices and drops every
     list in ONE locked step (`MailShownNotices.signedOut`), the listed ids cancelled by id first (the
     shade lags a `notify`).
-  - **Notifications off for the app**: nothing is posted and nothing listed (`areNotificationsEnabled`
-    read under the lock). `MailWatchBridge.post` returns whether it handed the notice to `notify`; one
+  - **Notifications off for the app, or the mail channel blocked**: nothing is posted and nothing
+    listed (`areNotificationsEnabled`, and the channel's importance `IMPORTANCE_NONE`, read under the
+    lock - a blocked channel's `notify` succeeds and shows nothing).
+  - **A block while notices are shown**: Android cancels the notices of the app or the channel it
+    blocks and tells nobody else. `MailNoticeBlockReceiver` (manifest, `APP_BLOCK_STATE_CHANGED` and
+    `NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED`, both sent by the system to this package only) drops
+    every list under the lock on a BLOCK of the app or of `canari_mail_v2`
+    (`mailShownDroppedByBlock`, `MailShownTest`); an unblock or another channel drops nothing. `MailWatchBridge.post` returns whether it handed the notice to `notify`; one
     it did not (a `SecurityException`) leaves the list again.
-  - **The residual: a force-stop** (Settings > Apps > Force stop) removes the app's notifications and
-    no event or fact reports it to the next process. Its ids stay until each mail is read, deleted or
+  - **The residual: a force-stop** (Settings > Apps > Force stop) removes the app's notifications.
+    It is unreported before Android 11, and ambiguous after: `ApplicationExitInfo.REASON_USER_REQUESTED`
+    (which `reportPreviousProcessExit` already reads) also covers an app update on some releases, so
+    acting on it could drop the ids of notices an update left in place. It is not acted on. Its ids stay until each mail is read, deleted or
     moved; until then the summary is re-posted only with a new notice, so the lone summary needs a
     force-stop, a new mail, and that mail read while the older ones stay unread.
 - **The recheck.** Once at the start of every run (after the wait set is created, before the delta)
@@ -1581,9 +1591,11 @@ file and the shade in `MailShownNotices.kt`.
 - **Accepted race: a dismissal against a post.** The reader swipes the bundle away while the run is
   posting a new notice: the delete intent of the summary (`MAIL_SHOWN_ALL`) can be delivered after the
   post listed the new id, and takes it off the list although its notice is shown. That notice is then
-  not taken down when read (its own tap and swipe still work). The window is the delivery of one
-  broadcast; closing it would need the summary's intent to name the ids it bundled when it was
-  dismissed, which `FLAG_UPDATE_CURRENT` cannot give.
+  not taken down when read - and worse, it stays in the group, so the next summary cancel (another
+  listed mail read) takes it down although its mail is still unread: **a single unread notice can be
+  silently removed**. The window is the delivery of one broadcast; closing it would need the
+  summary's intent to name the ids it bundled when it was dismissed, which `FLAG_UPDATE_CURRENT`
+  cannot give.
 - **The list goes with the cursor** (the switch off, D8, the account's wipe): `MailShownNotices.erase`
   cancels every notice it names and the summary, since no watch will take them down after that. On
   Android the bridge's `forget` is the only deleter of the cursor, so the Rust `forget` (never called
