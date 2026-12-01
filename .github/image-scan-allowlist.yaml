@@ -192,53 +192,6 @@ vulnerabilities:
       - "usr/local/bin/gosu"
     statement: "Go stdlib (net/http MaxBytesReader header race in HTTP/1 SERVERS, GO-2026-6859) in gosu, which runs an HTTP server nowhere: it only drops privileges at container start and exec()s postgres. Upstream postgres image: gosu 1.20 is the newest release and is still built with Go 1.24.6, and postgres:18-alpine pushed 2026-11-18 ships it."
 
-  # --- npm, bundled in node:24-alpine (the frontend-ssr base) ------------------------------------
-  # The image runs `node index.js` and nothing else: npm is never invoked in it, so its own
-  # dependencies (brace-expansion, undici) are files on disk, not code that runs.
-  - id: CVE-2026-102276
-    purls:
-      - "pkg:npm/brace-expansion@5.0.9"
-    paths:
-      - "usr/local/lib/node_modules/npm/**"
-    statement: "A dependency of the npm CLI bundled in node:24-alpine; frontend-ssr runs node index.js and never invokes npm."
-  - id: CVE-2026-102278
-    purls:
-      - "pkg:npm/brace-expansion@5.0.9"
-    paths:
-      - "usr/local/lib/node_modules/npm/**"
-    statement: "A dependency of the npm CLI bundled in node:24-alpine; frontend-ssr runs node index.js and never invokes npm."
-  - id: CVE-2026-19534
-    purls:
-      - "pkg:npm/undici@6.28.0"
-    paths:
-      - "usr/local/lib/node_modules/npm/**"
-    statement: "A dependency of the npm CLI bundled in node:24-alpine; frontend-ssr runs node index.js and never invokes npm."
-  # undici 6.28.0 at usr/local/lib/node_modules/npm/node_modules/undici (2026-10-24): npm's own copy.
-  # node:24-alpine is a floating tag already at the newest Node 24 (24.22.1, 2026-10-20, npm 11.19.1),
-  # so there is nothing to move to; the next rebuild retires this. Node's built-in fetch (the
-  # healthcheck's) is compiled into the node binary and is not this file.
-  - id: CVE-2026-109869
-    purls:
-      - "pkg:npm/undici@6.28.0"
-    paths:
-      - "usr/local/lib/node_modules/npm/**"
-    statement: "undici 6.28.0 bundled with the npm CLI in node:24-alpine; frontend-ssr runs node index.js and never invokes npm, and node's own fetch is built into the binary, not this copy."
-
-  # Two more advisories on the same npm-bundled undici 6.28.0 (2026-10-28), fixed in 6.29.1: re-read
-  # that day, node:24-alpine (24.22.1, npm 11.19.1, built 2026-10-21) still carries 6.28.0, so there
-  # is no patched tag to move to. Scoped by purl to that one version, so a newer npm is not covered
-  # and the rescan retires each entry the day the image moves. Verified: the file is under npm's own
-  # node_modules and frontend-ssr's final stage runs `node index.js` only; not verified: that nothing
-  # else in the image shells out to npm.
-  - id: CVE-2026-109383
-    purls:
-      - "pkg:npm/undici@6.28.0"
-    statement: "undici 6.28.0 (certificate validation bypass) bundled with the npm CLI in node:24-alpine; frontend-ssr runs node index.js and never invokes npm, and node's own fetch is built into the binary, not this copy. No patched node:24-alpine yet; remove when the tag ships npm with undici >= 6.29.1."
-  - id: CVE-2026-87018
-    purls:
-      - "pkg:npm/undici@6.28.0"
-    statement: "undici 6.28.0 (denial of service via TLS renegotiation) bundled with the npm CLI in node:24-alpine; frontend-ssr runs node index.js and never invokes npm, and node's own fetch is built into the binary, not this copy. No patched node:24-alpine yet; remove when the tag ships npm with undici >= 6.29.1."
-
   # --- brotli-libs 1.2.0-r1, in the Alpine 3.24 images (decided 2026-10-24) ---------------------
   # Reported in adminer, nginx:1.31.8-alpine (the edge), nginx:stable-alpine (the frontend base) and
   # postgres:18-alpine. Every one of those pins was already the newest upstream build: Alpine shipped
