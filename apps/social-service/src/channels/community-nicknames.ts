@@ -88,18 +88,29 @@ export function nicknameReportMemberSql(r: string, m: string): string {
 }
 
 /**
+ * THE COMMUNITY MODERATOR NEVER JUDGES THEIR OWN CASE (lead, 2026-11-30, reversible): SQL, the member
+ * row `m` a nickname report names is not `reader`'s (an expression) own, and its nickname was not set
+ * by `reader`. ONE definition: the moderators' list, their dismissal (`CommunityNicknamesService`),
+ * who is told of a report and the bell gate that keeps the notice
+ * ({@link communityModeratesNicknameReportSql}) all read it, so a case kept from a moderator's list is
+ * never on their bell either.
+ */
+export function notOwnNicknameCaseSql(m: string, reader: string): string {
+  return `(${m}."userId" <> ${reader} AND ${m}."nicknameSetBy" IS DISTINCT FROM ${reader})`;
+}
+
+/**
  * SQL: user `reader` (an expression) MODERATES nickname report row `r` in its community: they hold the
  * moderation grant there (`memberCanModerateSql`, the twin of `memberCanModerate`, the community's own
- * door) and it is not their own case - neither the reported person nor who set the reported nickname,
- * the rule `CommunityNicknamesService` lists and dismisses by. A report of another type answers false.
- * One definition for who is TOLD of a reported nickname (`REPORT_REGULATORS_SQL`) and for the bell
- * gate that keeps the notice (`BELL_ROW_GATE.admin_report`), owner, 2026-12-01.
+ * door) and it is not their own case ({@link notOwnNicknameCaseSql}). A report of another type answers
+ * false. One definition for who is TOLD of a reported nickname (`REPORT_REGULATORS_SQL`) and for the
+ * bell gate that keeps the notice (`BELL_ROW_GATE.community_nickname_report`), owner, 2026-12-01.
  */
 export function communityModeratesNicknameReportSql(r: string, reader: string): string {
   return `EXISTS (SELECT 1 FROM channel_members cn_named
       JOIN channel_members cn_mod ON cn_mod."workspaceId" = cn_named."workspaceId" AND cn_mod."userId" = ${reader}
       WHERE ${nicknameReportMemberSql(r, 'cn_named')}
-        AND cn_named."userId" <> ${reader} AND cn_named."nicknameSetBy" IS DISTINCT FROM ${reader}
+        AND ${notOwnNicknameCaseSql('cn_named', reader)}
         AND ${memberCanModerateSql('cn_mod')})`;
 }
 

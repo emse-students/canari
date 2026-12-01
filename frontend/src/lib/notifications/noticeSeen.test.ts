@@ -111,6 +111,7 @@ const SEEN_ON_THE_LIST = [
   'live_suspended',
   'live_withdrawn',
   'live_reinstated',
+  'community_nickname_report',
 ] as const;
 
 const ALL_KINDS: string[] = [...SEEN_ON_PAGE, ...SEEN_ON_THE_LIST];

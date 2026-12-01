@@ -206,7 +206,7 @@ maybe('member reposts against PostgreSQL (migrations 121, 123)', () => {
         "hiddenByModeration" boolean NOT NULL DEFAULT false, "scheduledAt" timestamptz,
         kind varchar NOT NULL DEFAULT 'post', "expiresAt" timestamptz, markdown text,
         "feedNotifiedAt" timestamptz, "createdAt" timestamptz NOT NULL DEFAULT now(),
-        "publishedAt" timestamptz NOT NULL DEFAULT now(), comments jsonb NOT NULL DEFAULT '[]');
+        "publishedAt" timestamptz NOT NULL DEFAULT now());
       CREATE TABLE association_members (id serial PRIMARY KEY, "associationId" uuid NOT NULL,
         "userId" varchar(255) NOT NULL, permissions int NOT NULL DEFAULT 0);
       CREATE TABLE user_blocks ("blockerId" varchar(255) NOT NULL, "blockedId" varchar(255) NOT NULL);

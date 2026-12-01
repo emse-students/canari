@@ -914,6 +914,11 @@ earlier reaches the floor clients as a wrong sentence and a dead link, which no 
 no native table), floor `1.8.0` (`FORM_STALE_OPEN_MIN_CLIENT_VERSION`): a build below it is never served the
 row, so it draws nothing unknown ([forms](frontend/modules/forms.md#the-question-put-to-a-form-left-open-owner-2026-11-21-migration-180)).
 
+**`community_nickname_report` (owner, 2026-12-01)**: a reported nickname told to its community's moderators,
+a bell row AND a push key (`social_community_nickname_report`, with its Android and iOS tables), floor `1.8.5`
+(`COMMUNITY_NICKNAME_REPORT_MIN_CLIENT_VERSION`) for both: a moderator on an older build is told nothing until
+they update, and still finds the report in "Modifier les pseudos" ([admin](frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)).
+
 **`form_waitlist_promoted` and `form_waitlist_promoted_payment_due` (owner, 2026-11-23)**: a waiting answer
 became a registration (the second: its place is held for an online payment), each a bell row AND a push
 key (with its Android and iOS tables), floor `1.8.0` (`FORM_WAITLIST_MIN_CLIENT_VERSION`) for all four: a build

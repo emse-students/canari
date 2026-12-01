@@ -37,10 +37,7 @@ import {
 } from './post-notifications.it-schema';
 import { AssociationPermissionFlag as F } from '../associations/entities/association-member.entity';
 import { PG_SESSION_OPTIONS } from '../common/pg-session-options';
-import {
-  REPORT_ALREADY_ANNOUNCED_SQL,
-  alumniDuplicatePendingSql,
-} from '../admin-queues/admin-queue-sql';
+import { reportAlreadyToldSql, alumniDuplicatePendingSql } from '../admin-queues/admin-queue-sql';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -113,7 +110,7 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
         campus varchar(32), cursus jsonb NOT NULL DEFAULT '[]', posts text[] NOT NULL DEFAULT '{}');
       CREATE TABLE associations (id uuid PRIMARY KEY, name varchar NOT NULL, slug varchar NOT NULL,
         type varchar NOT NULL DEFAULT 'association', archived boolean NOT NULL DEFAULT false,
-        "isBDE" boolean NOT NULL DEFAULT false, "parentAssociationId" uuid);
+        "isBDE" boolean NOT NULL DEFAULT false);
       CREATE TABLE posts (id uuid PRIMARY KEY, "authorId" varchar(255) NOT NULL,
         "associationId" uuid, "studentsOnly" boolean NOT NULL DEFAULT false, "reachPublic" varchar(16),
         "reachSpaces" jsonb, anonymous boolean NOT NULL DEFAULT false,
@@ -584,8 +581,8 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     const both = ['admin_profile_correction', 'admin_report'];
     expect(await servedTo171('adm')).toEqual(both);
     expect(await servedTo171('adm2')).toEqual(both);
-    // A row that reached somebody who is neither a global admin nor a moderator of its scope is
-    // served to nobody (the scope's own case: bde-moderation.integration.spec).
+    // A row that reached somebody who is neither a global admin nor a moderator anywhere is served
+    // to nobody (a moderator's own case: bde-moderation.integration.spec).
     expect(await servedTo171('f1')).toEqual([]);
     // A build before the floor is not served a type it cannot draw.
     expect(await served('adm')).toEqual([]);
@@ -710,7 +707,7 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     await q(`DELETE FROM alumni_merges`);
   });
 
-  it('a report is announced unless a notice about its subject is still owed, and a handled notice never comes back (`REPORT_ALREADY_ANNOUNCED_SQL`)', async () => {
+  it('a report is announced to a regulator unless their bell still holds a notice about its subject, and a handled notice never comes back (`reportAlreadyToldSql`)', async () => {
     const [before, x, y, z, elsewhere] = [id(50), id(51), id(52), id(53), id(54)];
     const file = (report: string, minutesAgo: number, type = 'user') =>
       q(
@@ -719,7 +716,13 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
         [report, type, minutesAgo]
       );
     const covered = async (reportId: string) =>
-      ((await q(REPORT_ALREADY_ANNOUNCED_SQL, [reportId])) as { covered: boolean }[])[0].covered;
+      (
+        (await q(reportAlreadyToldSql('admin_report'), [reportId, ['adm', 'adm2']])) as {
+          uid: string;
+        }[]
+      )
+        .map((r) => r.uid)
+        .includes('adm');
     const handle = (...reports: string[]) =>
       q(`UPDATE content_reports SET status = 'dismissed' WHERE id = ANY($1::uuid[])`, [reports]);
 

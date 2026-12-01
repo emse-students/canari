@@ -148,6 +148,7 @@ export const NOTIFICATION_TYPE_CATEGORY: Readonly<Record<NotificationType, strin
   admin_profile_correction: null,
   admin_report: null,
   admin_alumni_duplicate: null,
+  community_nickname_report: null,
   form_stale_open: null,
 };
 
@@ -222,6 +223,7 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, string | null>> = 
   admin_profile_correction: null,
   admin_report: null,
   admin_alumni_duplicate: null,
+  community_nickname_report: null,
   form_stale_open: null,
 };
 

@@ -18,6 +18,7 @@ import {
   mutedActorRefused,
   nicknameReportIsCurrentSql,
   nicknameReportMemberSql,
+  notOwnNicknameCaseSql,
   NICKNAME_ACTOR_MUTED,
   NICKNAME_REQUIRES_MODERATION,
   NICKNAME_TARGET_NOT_MEMBER,
@@ -254,16 +255,6 @@ export class CommunityNicknamesService {
     });
   }
 
-  /**
-   * THE COMMUNITY MODERATOR NEVER JUDGES THEIR OWN CASE (lead, 2026-11-30, reversible): a report
-   * about the reader's own nickname, or about a nickname the reader set, is not served to them and
-   * cannot be dismissed by them - it goes to the platform admin's queue. `reader` is the placeholder
-   * of the reader's id.
-   */
-  private static selfHandledExcluded(reader: string): string {
-    return `m."userId" <> ${reader} AND m."nicknameSetBy" IS DISTINCT FROM ${reader}`;
-  }
-
   /** Whether the platform has muted `userId` (`user_moderation`, the one store of the sanction). */
   private async isMuted(userId: string): Promise<boolean> {
     const rows: { isMuted: boolean }[] = await this.memberRepo.query(
@@ -296,7 +287,7 @@ export class CommunityNicknamesService {
          FROM content_reports r
          JOIN channel_members m ON ${nicknameReportMemberSql('r', 'm')}
         WHERE r."contentType" = 'nickname' AND r.status = 'pending' AND m."workspaceId" = $1
-          AND ${CommunityNicknamesService.selfHandledExcluded('$2')}
+          AND ${notOwnNicknameCaseSql('m', '$2')}
         ORDER BY r."createdAt" ASC
         LIMIT 100`,
       [workspaceId, viewerId.trim().toLowerCase()]
@@ -318,7 +309,7 @@ export class CommunityNicknamesService {
          FROM channel_members m
         WHERE r.id = $2::uuid AND r."contentType" = 'nickname' AND r.status = 'pending'
           AND ${nicknameReportMemberSql('r', 'm')} AND m."workspaceId" = $1
-          AND ${CommunityNicknamesService.selfHandledExcluded('$3')}
+          AND ${notOwnNicknameCaseSql('m', '$3')}
         RETURNING r.id`,
       [workspaceId, reportId.toLowerCase(), actor]
     );

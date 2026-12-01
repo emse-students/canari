@@ -3,8 +3,8 @@ import { AdminQueuesService } from './admin-queues.service';
 import { AdminQueuesController } from './admin-queues.controller';
 import {
   LOCK_REPORT_SUBJECT_SQL,
-  REPORT_ALREADY_ANNOUNCED_SQL,
   alumniDuplicatePendingSql,
+  reportAlreadyToldSql,
 } from './admin-queue-sql';
 import { REPORT_REGULATORS_SQL } from './admin-queue-signal.service';
 import { socialDeepLink } from '../push/push-target';
@@ -35,7 +35,8 @@ describe('AdminQueuesService', () => {
     inScope?: string[];
     /** The moderators of a reported nickname's community (its `community` role). */
     community?: string[];
-    covered?: boolean;
+    /** The regulators whose bell still holds a notice about the report's subject, by notice type. */
+    holding?: Partial<Record<'admin_report' | 'community_nickname_report', string[]>>;
     row?: Record<string, number>;
     /** The duplicates the ledger already holds (claimed by an earlier call). */
     told?: string[];
@@ -43,7 +44,14 @@ describe('AdminQueuesService', () => {
     const ledger = new Set(opts.told ?? []);
     const query = jest.fn(async (sql: string, params?: unknown[]) => {
       if (sql === LOCK_REPORT_SUBJECT_SQL) return [{}];
-      if (sql === REPORT_ALREADY_ANNOUNCED_SQL) return [{ covered: opts.covered ?? false }];
+      for (const type of ['admin_report', 'community_nickname_report'] as const) {
+        if (sql === reportAlreadyToldSql(type)) {
+          const asked = params?.[1] as string[];
+          return (opts.holding?.[type] ?? [])
+            .filter((u) => asked.includes(u))
+            .map((uid) => ({ uid }));
+        }
+      }
       if (sql.includes('DELETE FROM alumni_duplicate_announcements a')) return [];
       if (sql.includes('INSERT INTO alumni_duplicate_announcements')) {
         const fresh = [...new Set(params?.[0] as string[])].filter((u) => !ledger.has(u));
@@ -68,7 +76,7 @@ describe('AdminQueuesService', () => {
     };
     const notifications = {
       createNotifications: jest.fn(
-        async (d: { recipientIds: string[]; meta?: unknown; pushData?: unknown }) =>
+        async (d: { recipientIds: string[]; type?: string; meta?: unknown; pushData?: unknown }) =>
           d.recipientIds.length
       ),
       // The Alumni duplicates' rows are written ON the claim's transaction, the push follows its commit.
@@ -323,8 +331,8 @@ describe('AdminQueuesService', () => {
       expect(notifications.createNotifications).not.toHaveBeenCalled();
     });
 
-    it("announces a report unless its subject's notice is still owed, under the subject's lock, opening the moderation queue", async () => {
-      const first = make({ admins: ['a1'], covered: false });
+    it("announces a report to each regulator unless their bell still holds its subject's notice, under the subject's lock, opening the moderation queue", async () => {
+      const first = make({ admins: ['a1'] });
       await first.service.announceReport({ id: 'rep-1', reporterId: 'r' });
       expect(first.notifications.createNotifications).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -338,11 +346,31 @@ describe('AdminQueuesService', () => {
       );
       const sqls = first.query.mock.calls.map((c) => c[0]);
       expect(sqls.indexOf(LOCK_REPORT_SUBJECT_SQL)).toBeLessThan(
-        sqls.indexOf(REPORT_ALREADY_ANNOUNCED_SQL)
+        sqls.indexOf(reportAlreadyToldSql('admin_report'))
       );
-      const again = make({ admins: ['a1'], covered: true });
+      const again = make({ admins: ['a1'], holding: { admin_report: ['a1'] } });
       await again.service.announceReport({ id: 'rep-2', reporterId: 'r' });
       expect(again.notifications.createNotifications).not.toHaveBeenCalled();
+      // A regulator whose bell holds none - named since the first report - is told; the other is not.
+      const grown = make({ admins: ['a1'], inScope: ['m-new'], holding: { admin_report: ['a1'] } });
+      await grown.service.announceReport({ id: 'rep-3', reporterId: 'r' });
+      expect(grown.notifications.createNotifications.mock.calls[0][0].recipientIds).toEqual([
+        'm-new',
+      ]);
+    });
+
+    it("a notice of one kind never stands for the other: a nickname's community notice does not cover the admins' recourse", async () => {
+      // The community's moderator was told, then lost the grant: the community has nobody left, the
+      // admins are the recourse, and the community notice they never held covers nothing for them.
+      const { service, notifications, query } = make({
+        admins: ['a1'],
+        community: [],
+        holding: { community_nickname_report: ['cm1'] },
+      });
+      await service.announceReport({ id: 'rep-n2', reporterId: 'r' });
+      expect(query).toHaveBeenCalledWith(reportAlreadyToldSql('admin_report'), ['rep-n2', ['a1']]);
+      const told = notifications.createNotifications.mock.calls[0][0];
+      expect([told.type, told.recipientIds]).toEqual(['admin_report', ['a1']]);
     });
 
     it('a report is told to every global admin AND the moderators whose scope covers it - BDE or institution alike (owner, 2026-12-01) - never its reporter', async () => {
@@ -354,24 +382,26 @@ describe('AdminQueuesService', () => {
       expect(query).toHaveBeenCalledWith(REPORT_REGULATORS_SQL, [['rep-1']]);
       const told = notifications.createNotifications.mock.calls[0][0];
       expect(told.recipientIds).toEqual(['a1', 'bde-mod', 'institution-mod']);
-      expect(told.pushData).toEqual({ target: 'admin-moderation' });
+      expect([told.type, told.pushData]).toEqual(['admin_report', { target: 'admin-moderation' }]);
       expect(told.meta).toBeUndefined();
     });
 
-    it("a reported nickname is told to its community's moderators, not the admins, and opens the list (owner, 2026-12-01: admins as recourse)", async () => {
+    it("a reported nickname is told to its community's moderators by their own notice, not the admins, and opens the list (owner, 2026-12-01: admins as recourse)", async () => {
       const { service, notifications } = make({ admins: ['a1'], community: ['cm1', 'cm2'] });
       await service.announceReport({ id: 'rep-n', reporterId: 'cm2' });
       const told = notifications.createNotifications.mock.calls[0][0];
+      expect(told.type).toBe('community_nickname_report');
       expect(told.recipientIds).toEqual(['cm1']);
-      expect(told.meta).toEqual({ nickname: true });
+      expect(told.meta).toBeUndefined();
       expect(told.pushData).toEqual({ target: 'notifications' });
+      expect(socialDeepLink({ target: 'notifications' })).toBe('fr.emse.canari://notifications');
     });
 
     it('a reported nickname no community moderator can judge goes to the global admins, as any report', async () => {
       const { service, notifications } = make({ admins: ['a1', 'a2'], community: [] });
       await service.announceReport({ id: 'rep-n', reporterId: 'a2' });
       const told = notifications.createNotifications.mock.calls[0][0];
-      expect(told.recipientIds).toEqual(['a1']);
+      expect([told.type, told.recipientIds]).toEqual(['admin_report', ['a1']]);
       expect(told.pushData).toEqual({ target: 'admin-moderation' });
     });
 
@@ -410,8 +440,8 @@ describe('AdminQueuesService', () => {
 
   describe('the badges are told, never polled', () => {
     it('a filed report, announced or not, pings the moderation queue with its id', async () => {
-      for (const covered of [false, true]) {
-        const { service, signal } = make({ admins: ['a1'], covered });
+      for (const holding of [{}, { admin_report: ['a1'] }]) {
+        const { service, signal } = make({ admins: ['a1'], holding });
         await service.announceReport({ id: 'rep-1', reporterId: 'r' });
         expect(signal.changed).toHaveBeenCalledWith({ queue: 'moderation', reportIds: ['rep-1'] });
       }

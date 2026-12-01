@@ -97,36 +97,11 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS "reviewedAt" timestamptz,
       ADD COLUMN IF NOT EXISTS "reportedUserId" varchar,
       ADD COLUMN IF NOT EXISTS "createdAt" timestamp NOT NULL DEFAULT now();
-    -- The report notice's gate asks the queue's own scope of a reader who is not a global admin
-    -- (owner, 2026-12-01; reportInBdeScopeSql): what it reads for each content type.
-    ALTER TABLE IF EXISTS associations ADD COLUMN IF NOT EXISTS "parentAssociationId" uuid;
-    -- (posts.comments comes from the spec's own schema: a later migration of some specs adds it
-    -- without IF NOT EXISTS.)
-    -- The lives' tables with every column the account erasure's statements name
-    -- (LIVES_ERASURE_STATEMENTS): a suite that runs the erasure executes them once the tables exist,
-    -- and posts."liveId" with them (migration 156 adds it IF NOT EXISTS too).
-    CREATE TABLE IF NOT EXISTS lives (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
-    ALTER TABLE lives
-      ADD COLUMN IF NOT EXISTS "broadcasterId" varchar(255),
-      ADD COLUMN IF NOT EXISTS "associationId" uuid,
-      ADD COLUMN IF NOT EXISTS title varchar,
-      ADD COLUMN IF NOT EXISTS "endedAt" timestamptz,
-      ADD COLUMN IF NOT EXISTS "endReason" varchar(16),
-      ADD COLUMN IF NOT EXISTS "keepsReplay" boolean NOT NULL DEFAULT false;
-    ALTER TABLE IF EXISTS posts ADD COLUMN IF NOT EXISTS "liveId" uuid;
-    CREATE TABLE IF NOT EXISTS live_cuts ("liveId" uuid PRIMARY KEY);
-    ALTER TABLE live_cuts
-      ADD COLUMN IF NOT EXISTS "broadcasterId" varchar(255),
-      ADD COLUMN IF NOT EXISTS "associationId" uuid,
-      ADD COLUMN IF NOT EXISTS "reviewerId" varchar(255);
-    CREATE TABLE IF NOT EXISTS live_chat_reported_lines ("reportId" uuid PRIMARY KEY);
-    ALTER TABLE live_chat_reported_lines
-      ADD COLUMN IF NOT EXISTS "liveId" uuid,
-      ADD COLUMN IF NOT EXISTS "authorId" varchar(255);
-    -- ...and, for a reported community nickname, the community's members and roles: EVERY column of
-    -- the two entities, as production holds them (the simple-array ones comma-separated text) - a
-    -- suite that runs the account erasure on this schema executes its statements on them once they
-    -- exist, and a column missing here aborts that erasure.
+    -- A reported community nickname's notice (community_nickname_report, owner, 2026-12-01) reads
+    -- the community's members and roles. A FULL COPY of the two entities' columns, not the four the
+    -- gate reads, on purpose: a suite that runs the account erasure on this schema executes its
+    -- statements on these tables once they exist, and a column missing here aborts that erasure.
+    -- (The simple-array columns are comma-separated text, as production holds them.)
     CREATE TABLE IF NOT EXISTS channel_roles (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
     ALTER TABLE channel_roles
       ADD COLUMN IF NOT EXISTS "workspaceId" uuid,

@@ -725,8 +725,11 @@ describe('NotificationRow for an item in a global admin queue (owner, 2026-11-18
   });
 
   it("a reported community nickname tells its community's moderator where to judge it (2026-12-01)", () => {
-    const target = renderRow({ ...adminRow('admin_report'), meta: { nickname: true } });
-    expect(target.textContent).toContain(m.notif_admin_report_nickname_text());
+    const target = renderRow(adminRow('community_nickname_report'));
+    expect(target.textContent).toContain(
+      m.notif_community_nickname_report_text({ button: m.chat_nicknames_open_button() })
+    );
+    expect(target.textContent).toContain(m.chat_nicknames_open_button());
     expect(target.textContent).not.toContain(m.notif_admin_report_text());
   });
 });

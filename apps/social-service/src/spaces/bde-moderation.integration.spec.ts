@@ -809,13 +809,22 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(toldTo[seUserReport]).toContain('platform');
       expect(toldTo[seUserReport]).not.toContain('seMod');
 
-      // The bell: the scope's moderator and the platform admin see it, nobody else.
+      // The bell: the rows ARE the scope - written for whoever the announce chose, and the gate does
+      // not re-ask it (review of #4347): it keeps a row while its reader is an admin or moderates
+      // somewhere, and the report waits. Who moderates nowhere is served nothing.
+      const rowsOf = async (reportId: string): Promise<string[]> =>
+        (
+          (await ds.query(
+            `SELECT "recipientId" AS r FROM post_notifications WHERE type = 'admin_report' AND "postId" = $1 ORDER BY 1`,
+            [reportId]
+          )) as { r: string }[]
+        ).map((x) => x.r);
+      expect(await rowsOf(seStudentPostReport)).toEqual(toldTo[seStudentPostReport]);
+      expect(await rowsOf(gaCommentReport)).toEqual(toldTo[gaCommentReport]);
       expect(await shown('seMod', seStudentPostReport)).toBe(true);
       expect(await shown('platform', seStudentPostReport)).toBe(true);
-      expect(await shown('gaMod', seStudentPostReport)).toBe(false);
-      expect(await shown('seStudent', seStudentPostReport)).toBe(false);
       expect(await shown('gaMod', gaCommentReport)).toBe(true);
-      expect(await shown('seMod', gaCommentReport)).toBe(false);
+      expect(await shown('seStudent', seStudentPostReport)).toBe(false);
 
       // Handled by ANYONE: gone from every bell at once, the BDE moderator's included.
       await client.query(`UPDATE content_reports SET status = 'reviewed' WHERE id = $1`, [
@@ -922,7 +931,10 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       extra: { options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public` },
     });
     await ds.initialize();
-    const toldTo: Record<string, { ids: string[]; meta: unknown; pushData: unknown }> = {};
+    const toldTo: Record<
+      string,
+      { type: string; ids: string[]; meta: unknown; pushData: unknown }
+    > = {};
     const queues = new AdminQueuesService(
       ds.getRepository(ContentReport),
       {} as never,
@@ -935,6 +947,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
           pushData?: unknown;
         }) => {
           toldTo[d.postId] = {
+            type: d.type,
             ids: [...d.recipientIds].sort(),
             meta: d.meta,
             pushData: d.pushData,
@@ -950,11 +963,26 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       } as never,
       { changed: async () => undefined } as never
     );
-    const gate = BELL_ROW_GATE.admin_report as (refs: BellRowRefs) => string;
-    const shown = async (reader: string, reportId: string): Promise<boolean> =>
+    const gateOf = (type: 'admin_report' | 'community_nickname_report') =>
+      BELL_ROW_GATE[type] as (refs: BellRowRefs) => string;
+    // Served: the reader holds a row of that type about the report AND its gate admits them.
+    const shown = async (
+      reader: string,
+      reportId: string,
+      type: 'admin_report' | 'community_nickname_report' = 'community_nickname_report'
+    ): Promise<boolean> =>
       (
         (await ds.query(
-          `SELECT ${gate({ reader: '$1::varchar', target: '$2::uuid', meta: 'NULL::jsonb' })} AS shown`,
+          `SELECT EXISTS (SELECT 1 FROM post_notifications n WHERE n.type = $3 AND n."postId" = $2::text
+             AND n."recipientId" = $1)
+             AND ${gateOf(type)({ reader: '$1::varchar', target: '$2::uuid', meta: 'NULL::jsonb' })} AS shown`,
+          [reader, reportId, type]
+        )) as { shown: boolean }[]
+      )[0].shown;
+    const gateAlone = async (reader: string, reportId: string): Promise<boolean> =>
+      (
+        (await ds.query(
+          `SELECT ${gateOf('community_nickname_report')({ reader: '$1::varchar', target: '$2::uuid', meta: 'NULL::jsonb' })} AS shown`,
           [reader, reportId]
         )) as { shown: boolean }[]
       )[0].shown;
@@ -962,23 +990,28 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       // W1: its moderators who may judge it - never cmod, who SET the reported nickname - and no admin.
       await queues.announceReport({ id: W1_REPORT, reporterId: 'plain' });
       expect(toldTo[W1_REPORT]).toEqual({
+        type: 'community_nickname_report',
         ids: ['cadmin', 'clegacy'],
-        meta: { nickname: true },
+        meta: undefined,
         pushData: { target: 'notifications' },
       });
-      // W2 has nobody to judge it: the admins' recourse, through the moderation queue.
+      // W2 has nobody to judge it: the admins' recourse, by their own notice, through their queue.
       await queues.announceReport({ id: W2_REPORT, reporterId: 'someone' });
-      expect(toldTo[W2_REPORT].ids).toEqual(['platform']);
-      expect(toldTo[W2_REPORT].pushData).toEqual({ target: 'admin-moderation' });
+      expect(toldTo[W2_REPORT]).toEqual({
+        type: 'admin_report',
+        ids: ['platform'],
+        meta: undefined,
+        pushData: { target: 'admin-moderation' },
+      });
 
-      // The bell: the community's moderators who may judge it and the admin, nobody else.
+      // The bell: the community's moderators who may judge it, nobody else - the gate itself
+      // refuses the setter, the reported person, a member without the grant and an outsider.
       expect(await shown('cadmin', W1_REPORT)).toBe(true);
       expect(await shown('clegacy', W1_REPORT)).toBe(true);
-      expect(await shown('cmod', W1_REPORT)).toBe(false);
-      expect(await shown('plain', W1_REPORT)).toBe(false);
-      expect(await shown('named', W1_REPORT)).toBe(false);
-      expect(await shown('seMod', W1_REPORT)).toBe(false);
-      expect(await shown('platform', W2_REPORT)).toBe(true);
+      for (const outsider of ['cmod', 'plain', 'named', 'seMod', 'platform']) {
+        expect([outsider, await gateAlone(outsider, W1_REPORT)]).toEqual([outsider, false]);
+      }
+      expect(await shown('platform', W2_REPORT, 'admin_report')).toBe(true);
       // A moderator who loses the grant loses the notice.
       await client.query(`UPDATE channel_members SET "roleIds" = '' WHERE "userId" = 'clegacy'`);
       expect(await shown('clegacy', W1_REPORT)).toBe(false);
@@ -1001,12 +1034,66 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       } as never);
       await signal.changed({ queue: 'moderation', reportIds: [W1_REPORT] });
       expect(frames).toEqual([['platform']]);
+
+      // A NOTICE STANDS ONLY FOR THE READERS WHOSE BELLS HOLD IT (review of #4347). W3's one
+      // moderator `solo` is told of a first report, then loses the grant: the next report on the same
+      // nickname is not absorbed by `solo`'s notice - the admins, now the recourse, are told by theirs.
+      // A moderator named afterwards is told by the community notice, and `solo` is not told again.
+      const W3 = '50000000-0000-4000-8000-000000000003';
+      const soloRole = '51000000-0000-4000-8000-000000000009';
+      await client.query(`INSERT INTO channel_roles VALUES ($1, $2, 'channel.moderate')`, [
+        soloRole,
+        W3,
+      ]);
+      await client.query(
+        `INSERT INTO channel_members (id, "workspaceId", "userId", "roleIds", nickname, "nicknameSetBy", "nicknameSetAt")
+         VALUES ($1, $3, 'solo', $4, NULL, NULL, NULL), ($2, $3, 'victim', '', 'insult', 'setter', now())`,
+        [row(7), row(8), W3, soloRole]
+      );
+      const [R1, R2, R3] = [1, 2, 3].map((n) => `53000000-0000-4000-8000-00000000001${n}`);
+      const file = (id: string, reporter: string, minutesAgo: number) =>
+        client.query(
+          `INSERT INTO content_reports (id, "contentType", "contentId", "reporterId", "createdAt")
+           VALUES ($1, 'nickname', $2, $3, now() - make_interval(mins => $4))`,
+          [id, `${row(8)}@1`, reporter, minutesAgo]
+        );
+      await file(R1, 'rep1', 30);
+      await queues.announceReport({ id: R1, reporterId: 'rep1' });
+      expect([toldTo[R1].type, toldTo[R1].ids]).toEqual(['community_nickname_report', ['solo']]);
+      expect(await shown('solo', R1)).toBe(true);
+      await client.query(`UPDATE channel_members SET "roleIds" = '' WHERE "userId" = 'solo'`);
+      expect(await shown('solo', R1)).toBe(false);
+      await file(R2, 'rep2', 20);
+      await queues.announceReport({ id: R2, reporterId: 'rep2' });
+      expect([toldTo[R2].type, toldTo[R2].ids]).toEqual(['admin_report', ['platform']]);
+      expect(await shown('platform', R2, 'admin_report')).toBe(true);
+      // A new moderator: told by the community notice; nothing new for anyone else.
+      await client.query(
+        `INSERT INTO channel_members (id, "workspaceId", "userId", "roleIds") VALUES ($1, $2, 'solo2', $3)`,
+        [row(9), W3, soloRole]
+      );
+      await file(R3, 'rep3', 10);
+      await queues.announceReport({ id: R3, reporterId: 'rep3' });
+      expect([toldTo[R3].type, toldTo[R3].ids]).toEqual(['community_nickname_report', ['solo2']]);
+      // And a fourth report finds every regulator already holding a notice: nobody is told again.
+      const R4 = '53000000-0000-4000-8000-000000000014';
+      await file(R4, 'rep4', 5);
+      await queues.announceReport({ id: R4, reporterId: 'rep4' });
+      expect(toldTo[R4]).toBeUndefined();
+      // Handled once (the version cleared, every report on it reviewed): gone from both bells.
+      await client.query(`UPDATE content_reports SET status = 'reviewed' WHERE "contentId" = $1`, [
+        `${row(8)}@1`,
+      ]);
+      expect(await shown('solo2', R3)).toBe(false);
+      expect(await shown('platform', R2, 'admin_report')).toBe(false);
     } finally {
       await ds.destroy();
-      await client.query(`DELETE FROM post_notifications WHERE type = 'admin_report'`);
-      await client.query(`DELETE FROM content_reports WHERE id = ANY($1::uuid[])`, [
-        [W1_REPORT, W2_REPORT],
-      ]);
+      await client.query(
+        `DELETE FROM post_notifications WHERE type IN ('admin_report', 'community_nickname_report')`
+      );
+      await client.query(`DELETE FROM content_reports WHERE "contentType" = 'nickname'`);
+      await client.query(`DELETE FROM channel_members`);
+      await client.query(`DELETE FROM channel_roles`);
       await client.query(`UPDATE users SET admin = false WHERE id = 'platform'`);
     }
   });

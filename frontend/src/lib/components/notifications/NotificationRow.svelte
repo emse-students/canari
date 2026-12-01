@@ -113,7 +113,8 @@
 
   /**
    * A NEW ITEM IN A GLOBAL ADMIN'S QUEUE (owner, 2026-11-18): a profile correction asked for, a
-   * subject reported, an Alumni duplicate to attach. The platform is the actor and the row carries no text - who asked and what
+   * subject reported, an Alumni duplicate to attach - or a nickname reported in a community the reader
+   * moderates (owner, 2026-12-01), which names where to judge it by the button's own label. The platform is the actor and the row carries no text - who asked and what
    * was reported are the queue's to show - so the whole sentence is built here, and the row opens the
    * queue (`notificationHref`). The server serves it only while the item waits, so it leaves this
    * list for every admin once one of them handles it.
@@ -122,14 +123,11 @@
     admin_profile_correction: m.notif_admin_profile_correction_text,
     admin_report: m.notif_admin_report_text,
     admin_alumni_duplicate: m.notif_admin_alumni_duplicate_text,
+    community_nickname_report: () =>
+      m.notif_community_nickname_report_text({ button: m.chat_nicknames_open_button() }),
   };
   const adminQueueText = $derived(
-    notif.type === 'admin_report' && notif.meta?.nickname === true
-      ? // A reported community nickname, told to that community's moderators (2026-12-01).
-        m.notif_admin_report_nickname_text()
-      : Object.hasOwn(ADMIN_QUEUE_TEXT, notif.type)
-        ? ADMIN_QUEUE_TEXT[notif.type]()
-        : null
+    Object.hasOwn(ADMIN_QUEUE_TEXT, notif.type) ? ADMIN_QUEUE_TEXT[notif.type]() : null
   );
   const isAdminQueueNotif = $derived(adminQueueText !== null);
 
@@ -571,7 +569,7 @@
         <UserX size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'admin_profile_correction'}
         <UserPen size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'admin_report'}
+      {:else if notif.type === 'admin_report' || notif.type === 'community_nickname_report'}
         <ShieldAlert size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'admin_alumni_duplicate'}
         <UsersRound size={glyph} strokeWidth={2.75} />
