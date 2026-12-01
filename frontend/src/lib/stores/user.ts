@@ -5,6 +5,7 @@ import { setCurrentUserId, setGlobalAdmin, setFeedAudience } from '$lib/stores/u
 import { coreUrl } from '$lib/utils/apiUrl';
 import { refusalOrigin, type ResponseOrigin } from '$lib/utils/apiJson';
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
+import { clearLocalDrafts } from '$lib/utils/localDraftErase';
 import { clearWorkspaceSnapshots } from '$lib/utils/chat/workspaceSnapshot';
 import { eraseNotificationPreferenceCopies } from '$lib/notifications/preferencesSnapshot';
 import { forgetStoredFeeds } from '$lib/posts/feedStoreEpoch';
@@ -130,6 +131,9 @@ export function clearUserLocally(): void {
   // device key, which costs a PIN to rebuild, while this list costs nothing but the first listing
   // after the next sign-in - a moment that needs the network anyway (wiki: community-open-budget).
   clearWorkspaceSnapshots();
+  // What the account was typing and no server holds (`localDraft.ts`, `mailLocalDraft.ts`) is the
+  // leaving account's: it never waits on a shared install for the next one.
+  clearLocalDrafts();
   // And the device copies of the notification settings, every account's - by prefix, so a sign-out
   // the store never saw bound (during a sign-in, behind the PIN gate) still erases them.
   eraseNotificationPreferenceCopies();

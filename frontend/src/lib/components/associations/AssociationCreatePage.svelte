@@ -1,7 +1,7 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { Log } from '$lib/utils/Log';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
@@ -43,6 +43,13 @@
     audienceRefusalText,
   } from '$lib/associations/audienceRefusal';
   import { showToast } from '$lib/stores/toast.svelte';
+  import { clearLocalDraft, keepOrClearLocalDraft, loadLocalDraft } from '$lib/utils/localDraft';
+  import {
+    ASSOCIATION_CREATE_DRAFT_KIND,
+    associationEditDraftOf,
+    differsFromSaved,
+    readAssociationEditDraft,
+  } from '$lib/associations/associationFormDraft';
   import { ASSOCIATION_SLUG_EXHAUSTED, SocialApiError } from '$lib/associations/api';
   import { m } from '$lib/paraglide/messages';
 
@@ -145,7 +152,41 @@
         (reach === 'custom' && reachCells.size === 0))
   );
 
+  // What was typed and never created (a failed send, a kill, no network) is kept on the device
+  // (`$lib/utils/localDraft`, owner 2026-11-30): per kind of entity, name and text fields only.
+  const NO_FIELDS = associationEditDraftOf({
+    name: '',
+    description: '',
+    contactEmail: '',
+    promo: '',
+  });
+  const keptCreate = loadLocalDraft(
+    ASSOCIATION_CREATE_DRAFT_KIND,
+    untrack(() => kind),
+    readAssociationEditDraft
+  );
+  if (keptCreate) {
+    name = keptCreate.name;
+    description = keptCreate.description;
+    contactEmail = keptCreate.contactEmail;
+    promo = keptCreate.promo === '' ? '' : Number(keptCreate.promo);
+  }
+
+  $effect(() => {
+    const typed = associationEditDraftOf({ name, description, contactEmail, promo });
+    keepOrClearLocalDraft(
+      ASSOCIATION_CREATE_DRAFT_KIND,
+      kind,
+      typed,
+      differsFromSaved(typed, NO_FIELDS)
+    );
+  });
+
   onMount(async () => {
+    if (keptCreate) {
+      Log.d(`create.draft restored from the device (${kind})`);
+      showToast(m.local_draft_restored(), 'info');
+    }
     // D20/D24: the server refuses anyone else, so a reader who cannot create one is sent back
     // rather than shown a form that can only fail.
     if (kind === 'institution' && !isGlobalAdmin()) {
@@ -212,6 +253,7 @@
         ...(kind === 'list' ? { promo: promo !== '' ? Number(promo) : undefined } : {}),
         ...(kind !== 'institution' && parentAssociationId ? { parentAssociationId } : {}),
       });
+      clearLocalDraft(ASSOCIATION_CREATE_DRAFT_KIND, kind);
       if (kind === 'institution') {
         await finishInstitution(created);
         return;
