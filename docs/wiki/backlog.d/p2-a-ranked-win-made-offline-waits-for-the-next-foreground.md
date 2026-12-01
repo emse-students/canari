@@ -1,6 +1,6 @@
 ## P2 - a ranked Minesweeper win made offline is resent on the `online` event, before the server answers, and then waits for the next foreground
 
-target: 1.8.5
+target: 1.8.7
 
 Read on the Mi 9T on `1.8.4-alpha.9` (2026-12-01,
 [sitting](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)).
