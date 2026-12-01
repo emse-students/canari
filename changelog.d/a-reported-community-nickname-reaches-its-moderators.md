@@ -1,3 +1,0 @@
-### Fixed - a reported community nickname reaches that community's moderators, and a muted person can no longer name members
-
-The moderators of a community read and handle the nickname reports of THEIR community (a route under the community, gated by its own moderation grant); clearing or replacing the reported version reviews its reports in the same transaction, and the platform admin keeps the global queue as recourse with a new "clear" act. A muted account is refused 403 `NICKNAME_ACTOR_MUTED` on anything but clearing its own nickname ([moderation-and-blocking](docs/wiki/moderation-and-blocking.md#community-nickname-reports)).
