@@ -7,7 +7,8 @@ import {
   Logger,
   Post,
 } from '@nestjs/common';
-import { PostNotificationsService, SYSTEM_ACTOR_NAME } from '../posts/post-notifications.service';
+import { PostNotificationsService } from '../posts/post-notifications.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import { assertInternalSecret } from './internal-secret.util';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
 
@@ -94,7 +95,7 @@ export class InternalProfileNotificationsController {
       recipientId: body.recipientId,
       type: `profile_correction_${body.outcome}`,
       postId: body.requestId,
-      actorId: '',
+      actorId: SYSTEM_ACTOR_ID,
       actorName: SYSTEM_ACTOR_NAME,
       text: (body.note ?? '').slice(0, NOTE_MAX),
       skipPush: true,

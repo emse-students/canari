@@ -2,10 +2,7 @@ import type { EntityManager } from 'typeorm';
 import { recipientsWithCategoryOn } from '../push/notification-category';
 import type { NotificationType } from '../push/notification-client-floor';
 import { PostNotification } from './entities/post-notification.entity';
-import { SYSTEM_ACTOR_NAME } from './post-notifications.service';
-
-/** Who a platform notice names as its actor: nobody acted on the reader, the platform tells. */
-export const SYSTEM_ACTOR_ID = 'system';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from './system-actor';
 
 /** One platform notice, written as one bell row per recipient. */
 export interface SystemBellRows {

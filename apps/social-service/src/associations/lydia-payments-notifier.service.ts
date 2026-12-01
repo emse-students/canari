@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PostNotificationsService, SYSTEM_ACTOR_NAME } from '../posts/post-notifications.service';
+import { PostNotificationsService } from '../posts/post-notifications.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import { PushService } from '../push/push.service';
 import {
   delegationNoticeContent,
@@ -57,9 +58,6 @@ export const DELEGATION_NOTICE_TYPES: Readonly<Record<DelegationNotice, Notifica
   'receiver-not-ready': DELEGATION_RECEIVER_NOT_READY_TYPE,
   resumed: DELEGATION_RESUMED_TYPE,
 };
-
-/** Who the row names as its actor: nobody acted on the association, Lydia answered. */
-const SYSTEM_ACTOR_ID = 'system';
 
 /**
  * TELLS AN ASSOCIATION'S PAYOUT MANAGERS THAT ITS LYDIA PAYMENTS BECAME ACTIVE OR WERE PAUSED.

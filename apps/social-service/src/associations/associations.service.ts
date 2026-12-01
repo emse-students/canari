@@ -203,8 +203,8 @@ import { RedisService } from '../common/redis/redis.service';
 import {
   NotificationPushFailedError,
   PostNotificationsService,
-  SYSTEM_ACTOR_NAME,
 } from '../posts/post-notifications.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import { invalidatePostListCache } from '../posts/post-list-cache';
 import {
   ASSOCIATIONS_UNDER_BDE_AGENDA_RIGHT_SQL,
@@ -6591,7 +6591,7 @@ ${rejectionReason}`
           recipientId: id,
           type: LYDIA_PAYMENTS_PAUSED_TYPE,
           postId: holder.id,
-          actorId: 'system',
+          actorId: SYSTEM_ACTOR_ID,
           actorName: SYSTEM_ACTOR_NAME,
           associationId: null,
           associationLogoUrl: null,

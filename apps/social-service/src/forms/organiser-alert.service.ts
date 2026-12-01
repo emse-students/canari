@@ -3,7 +3,8 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { HELD_BUSINESSES_SQL } from '../associations/lydia-account-bridge';
-import { PostNotificationsService, SYSTEM_ACTOR_NAME } from '../posts/post-notifications.service';
+import { PostNotificationsService } from '../posts/post-notifications.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import { PushService } from '../push/push.service';
 import {
   formPaidOverCapacityContent,
@@ -40,9 +41,6 @@ export const FORM_PAID_OVER_CAPACITY_TYPE = 'form_paid_over_capacity';
  * paiement". Its push is the organiser alert's own key, opening the notifications list.
  */
 export const FORM_PAID_OVER_CAPACITY_REFUND_TYPE = 'form_paid_over_capacity_refund';
-
-/** Who the row names as its actor: nobody acted on the organiser, a payment provider answered. */
-const SYSTEM_ACTOR_ID = 'system';
 
 /**
  * The two rights a refund of a form's payment asks of a member of the association that TOOK it: the

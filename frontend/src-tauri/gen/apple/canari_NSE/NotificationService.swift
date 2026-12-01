@@ -609,8 +609,10 @@ class NotificationService: UNNotificationServiceExtension {
   /// origin and nowhere else. The server enforces the same at the other end (`publicMediaIconId`);
   /// both halves are needed, and this is the one that holds wherever a payload is composed.
   ///
-  /// Does nothing when the push names no picture, which is the FORM REMINDER's case: it has no
-  /// actor, and an initials disc would put a letter where nobody's name is.
+  /// Does nothing when the push names no picture - an association with no logo, an anonymous actor -
+  /// and nothing either for `iconSystem` = "1" (the SYSTEM actor, owner 2026-12-01): an iOS
+  /// notification with no attachment shows the APP ICON, which IS the Canari mark, so the platform's
+  /// notice already wears it. An initials disc would put "CA" where the mark belongs.
   private func attachSocialIcon(
     userInfo: [AnyHashable: Any],
     content: UNMutableNotificationContent

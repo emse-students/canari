@@ -32,7 +32,7 @@ describe('InternalProfileNotificationsController', () => {
       recipientId: 'u-1',
       type: 'profile_correction_applied',
       postId: 'req-1',
-      actorId: '',
+      actorId: 'system',
       actorName: 'Canari',
       text: '',
       skipPush: true,
