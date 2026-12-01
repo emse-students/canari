@@ -34,3 +34,5 @@ sign-in outage while the stack switched), and the production `gate absent` row l
 `$request_uri` map). **Owed with it, by the lead after this ships:** recopy the generated
 `infrastructure/authentik/leave-in-app-browser/nginx.conf` to the production host and reload the
 `gate`, then read one `[leave-iab] interstitial served` line naming a real route.
+
+**2026-12-01, phones lane: NOT PRODUCIBLE on the bench phones, OWED TO THE OWNER.** The reading is a link opened from inside Messenger, Facebook, Instagram or Threads on the owner's phone ([the list](../frontend/leaving-in-app-browsers.md#4-what-the-owner-reads-on-his-phone)); the lane opens no application but Canari on the Mi 9T (it carries the owner's personal apps), and the iPhone 12 is a bench account's phone with no such app signed in. The precondition that lifts it: a Meta app signed in on a bench handset, or the owner's own reading.

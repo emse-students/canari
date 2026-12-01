@@ -42,6 +42,69 @@ prepareVideoForUpload(source: Blob, {
 original to upload: an untranscoded upload is a second format every reader then carries for ever,
 and the exact server cost C3 refused.
 
+### The video leaves without its metadata (2026-12-01; charter principle 1)
+
+**What leaked.** A phone's camera writes WHERE a clip was filmed into its container (Android: the
+`(c)xyz` atom in `moov/udta`; iOS: `com.apple.quicktime.location.ISO6709` under `moov/meta`), the
+device (`(c)mak`/`(c)mod`, `com.apple.quicktime.model`) and when (the `mvhd`/`tkhd`/`mdhd`
+creation times). The re-encode replaced every stream, but mediabunny's `Conversion` COPIES the
+input's descriptive tags to its output by default - raw ones included when the source is an MP4 too,
+which is what an Android camera writes - and stamps the headers with the time of the encode. So a
+gallery clip sent from an Android phone carried its GPS position on to every reader, through the
+encrypted pipe; the review of #4226 named it.
+
+**The rule, three steps on either side of the muxer** (`frontend/src/lib/video/mp4Metadata.ts`):
+
+- the conversion is TOLD `tags: strippedOutputTags` - no tag at all and `creationTime: null`, which
+  mediabunny writes as 0 in every header;
+- every `moov/trak/udta` of the output is BLANKED IN PLACE (`neutraliseTrackUserData`: retyped
+  `free`, same size, payload zeroed - nothing moves, a player skips it). mediabunny writes the
+  source track's NAME there (`trak/udta/name`) whatever the tags say, so a named-track source (an
+  iPhone's `Core Media Video`) would otherwise carry it on, and be refused below;
+- the finished bytes are READ BACK (`metadataLeftIn`): any `udta`, `meta` or `uuid` box at the top
+  level, in the `moov`, a `trak` or its `mdia` (only those four levels are walked: deeper boxes are
+  sample tables, the fragments sample runs), and any non-zero creation or modification time in a
+  header, refuses the video with ITS OWN fault, `metadata`, and an accusing `console.error`. The
+  fault is a fact of this muxer and this source (`isUnpreparableFault`), so a queued chat take is
+  RETIRED with its sentence (`video_prepare_metadata`), never parked with a Retry that cannot
+  succeed; and nothing falls back to the original bytes, which would carry everything.
+
+**Proven on real bytes, not on the options passed** (`mp4Metadata.test.ts`): two fixtures, as the
+phones write them - Android (`(c)xyz`, `(c)mak`, `(c)mod` in `moov/udta`) and iPhone (the
+`com.apple.quicktime.location.ISO6709` and `model` keys in `moov/meta`) - each with a NAMED video
+and audio track and stamped `mvhd`/`tkhd`/`mdhd`, go through mediabunny's own conversion into the
+upload's container. With the default the GPS string and the track names are still in the output
+(the control: the leak was real and the reader sees it); with the stripped tags alone the track
+`udta`s are still there (the reason for the second step); with all three steps `metadataLeftIn` is
+empty, none of the strings is anywhere in the bytes, mediabunny reads no tag, no creation time and
+no track name, and both streams survive. The conversion copies packets in the test (no test engine
+has WebCodecs); the muxer and its metadata writing are the real ones. The seam's own test pins that
+it passes the tags, blanks a track name and sends the video, and refuses a movie `udta` with
+`metadata`.
+
+**Every MEDIA path is one seam per kind**, so all of them are covered:
+
+- a video - a picked chat attachment (`prepareOneChatVideo`), a chat camera take (stored raw in the
+  LOCAL outbox only, prepared by `prepareQueuedChatReel` before any byte is uploaded, refused for
+  good if it cannot be), a post and a CanaReel (`preparePostMedia`, the publish queue) - is this
+  seam. The re-encode runs in the WebView on Android and iOS alike (WebCodecs), so there is no
+  native transcoder to keep in agreement with it;
+- **the BYTES route a video, not the label**: an Android picker hands a gallery clip over typed `''`
+  or `application/octet-stream` (the chat's file source accepts `*/*`), and a clip routed by
+  `type.startsWith('video/')` alone left as picked, GPS atom included. `looksLikeVideo` (`media.ts`)
+  believes a `video/*` label and SNIFFS an empty or octet-stream one: an ISO BMFF `ftyp` that is
+  neither a still-picture brand (HEIC, AVIF) nor an audio-only one (`M4A `, `M4B `, `M4P `), an EBML
+  header (WebM, Matroska), a RIFF `AVI `. Both the chat pick and `preparePostMedia` ask it;
+- a picture is `compressImage`, re-encoded through a canvas ([chat](modules/chat.md)).
+
+**The name leaves too.** A gallery names a file by its capture time (`VID_20261129_143012.mp4`,
+`IMG_20261129_143012.jpg`), and the name travels to every reader inside the encrypted message
+(`MediaRef.fileName`). A prepared video and a re-encoded or cleaned picture are named by what they
+now are (`neutralMediaName`: `video.mp4`, `photo.webp`, `photo.jpg`, `photo.gif`), nothing of the
+source. **Documents keep their names, deliberately**: a mail attachment and a file of an
+association's document vault are sent as the member chose them, and the name is part of what they
+are. A voice note keeps the recorder's own name (`vocal_<ts>`): its time is the message's.
+
 ### The sound is measured, never altered (2026-11-11)
 
 `PreparedVideo.loudness` is the kept audio's BS.1770 integrated loudness and sample peak, measured

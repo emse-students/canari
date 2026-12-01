@@ -107,7 +107,7 @@ import { chat_system_message_deleted, m } from '$lib/paraglide/messages';
 import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
 import { readSalonSendGate, whenSalonSendable } from '$lib/utils/graine/salonSendGate';
 import { salonGateRefusalMessage } from '$lib/utils/graine/sealUnavailableMessage';
-import { MediaService, refusedBeforePreparation } from '$lib/media';
+import { looksLikeVideo, MediaService, refusedBeforePreparation } from '$lib/media';
 import { isReelMessage } from '$lib/reels/chatReel';
 import { isChatReelTake } from '$lib/reels/chatReelWriter';
 import { capturePosterOf } from '$lib/reels/capturePoster';
@@ -4448,7 +4448,8 @@ export function useMessaging() {
       // budget instead, and a video that cannot fit it is refused there, by its own fault. Its
       // source is read whole by the encoder NOW, at the pick, and what is staged is the encoder's
       // own output - so a video already owns its bytes before it is staged.
-      if (picked.type.startsWith('video/')) {
+      // THE BYTES DECIDE, NOT THE LABEL: a picker may hand a clip over typed '' (`looksLikeVideo`).
+      if (await looksLikeVideo(picked)) {
         const prepared = await prepareChatVideo(picked, limits?.maxPlaintextBytes, ctx);
         if (prepared) readyFiles.push(prepared);
         continue;

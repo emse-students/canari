@@ -34,6 +34,7 @@ import {
   sanitizeOptionalQueryValue,
   sanitizeQueryValue,
 } from '../utils/sanitize';
+import { entrantEntryKey } from '../utils/uninvited-entries';
 import { RouteParams } from '../common/route-params';
 import { reactionCollapseId } from '../services/push-payload';
 
@@ -446,7 +447,7 @@ export class MessagingController {
         ? (canonicalLeafIdentity(body.entrant.trim()) ?? body.entrant)
         : body.entrant;
     const entrant = ENTRANT_UNINVITED_ENTRY_KINDS.includes(kind)
-      ? sanitizeDevicePairLogValue(authUserId.trim().toLowerCase(), reporterDeviceId)
+      ? entrantEntryKey(authUserId, reporterDeviceId)
       : sanitizeLeafLogValue(memberSaid);
     // `none` is the device's own answer (it holds no record of the group); `unstated` is a build
     // that does not send it; `-` is a kind the device decides without its record.
