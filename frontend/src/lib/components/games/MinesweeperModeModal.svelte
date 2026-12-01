@@ -6,23 +6,23 @@
     releaseHistoryOverlay,
   } from '$lib/utils/historyOverlayStack';
   import { fade, scale } from 'svelte/transition';
-  import { Trophy, X } from '@lucide/svelte';
+  import { GraduationCap, Trophy, X } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import Button from '$lib/components/ui/Button.svelte';
   import LePic from '$lib/components/games/LePic.svelte';
   import MinerLamp from '$lib/components/games/MinerLamp.svelte';
   import { focusTrap } from '$lib/actions/focusTrap.svelte';
   import { rovingTarget } from '$lib/components/ui/rovingFocus';
-  import { CHALLENGE } from '$lib/minesweeper/game';
   import { LEVELS, type MinesweeperLevel, type PlayMode } from '$lib/minesweeper/levels';
   import { levelLabel } from '$lib/minesweeper/modeLabels';
   import { m } from '$lib/paraglide/messages';
 
   /**
    * THE GAME MODE MODAL, "Nouvelle partie" (owner, 2026-11-27): ONE centered chooser, replacing the bottom sheet
-   * of the four modes. Two big cards - "Classé" (timed and ranked, no hint) and "Entraînement" (hints allowed,
-   * nothing counted) - the three levels under Entraînement, a "Jouer" button that commits, and the way to the
-   * tutorial. It opens by itself when a game is launched (`askMode`, set by the `/games/play` route); afterwards, and any time, the pastille
+   * of the four modes. Three big cards, in the order a newcomer climbs them (owner, 2026-12-01): "Apprentissage"
+   * (the tutorial, put forward instead of a link under the button), "Entraînement" (hints allowed, nothing counted)
+   * and "Classé" (timed and ranked, no hint) - the three levels under Entraînement, and a "Jouer" button that
+   * commits, or opens the tutorial when Apprentissage is picked. It opens by itself when a game is launched (`askMode`, set by the `/games/play` route); afterwards, and any time, the pastille
    * of the bottom bar opens this same modal. The game's own stored settings are written by the caller, exactly
    * as before (`canari.minesweeper.unranked` and `.level`): this component only chooses.
    * docs/wiki/frontend/modules/minesweeper.md, "The game mode modal"
@@ -42,13 +42,20 @@
 
   let { current, level, onPlay, onClose, durationMs }: Props = $props();
 
-  type Kind = 'ranked' | 'training';
+  type Kind = 'learn' | 'training' | 'ranked';
+
+  /** The three kinds, in the order a newcomer climbs them (owner, 2026-12-01). */
+  const KINDS: { kind: Kind; title: () => string; desc: () => string }[] = [
+    { kind: 'learn', title: m.minesweeper_learn, desc: m.minesweeper_mode_learn_desc },
+    { kind: 'training', title: m.minesweeper_training, desc: m.minesweeper_mode_training_desc },
+    { kind: 'ranked', title: m.minesweeper_ranked, desc: m.minesweeper_mode_ranked_desc },
+  ];
 
   /** The draft starts at the mode the game is in; it is read ONCE, the modal is mounted per opening. */
   let kind = $state<Kind>(untrack(() => (current === 'ranked' ? 'ranked' : 'training')));
   let picked = $state<MinesweeperLevel>(untrack(() => (current === 'ranked' ? level : current)));
 
-  /** What "Jouer" commits: ranked, or the level picked under Entraînement. */
+  /** What "Jouer" commits: ranked, or the level picked under Entraînement (Apprentissage navigates instead). */
   const chosen = $derived<PlayMode>(kind === 'ranked' ? 'ranked' : picked);
 
   /**
@@ -137,47 +144,39 @@
       </Button>
     </div>
 
+    <!-- One row per kind, stacked: three side-by-side cards leave under 90 px for "Entraînement" on a 360 px phone. -->
     <div
       role="radiogroup"
       aria-label={m.minesweeper_modal_kind_label()}
-      class="grid grid-cols-2 gap-2.5"
+      class="flex flex-col gap-2"
     >
-      <Button
-        variant="bare"
-        role="radio"
-        aria-checked={kind === 'ranked'}
-        tabindex={kind === 'ranked' ? 0 : -1}
-        onkeydown={roving}
-        data-mode="ranked"
-        onclick={() => pickKind('ranked')}
-        class="flex flex-col items-center gap-1.5 rounded-2xl border-(length:--ms-border-w) px-2.5 py-3 text-center {kind ===
-        'ranked'
-          ? 'border-accent bg-accent/15'
-          : 'border-(--ms-panel-edge) bg-(--ms-panel)'}"
-      >
-        <Trophy size={28} strokeWidth={2} class="text-accent-icon" />
-        <span class="font-display text-text-main text-lg font-bold">{m.minesweeper_ranked()}</span>
-        <span class="text-text-muted text-xs">{m.minesweeper_mode_ranked_desc()}</span>
-      </Button>
-      <Button
-        variant="bare"
-        role="radio"
-        aria-checked={kind === 'training'}
-        tabindex={kind === 'training' ? 0 : -1}
-        onkeydown={roving}
-        data-mode="training"
-        onclick={() => pickKind('training')}
-        class="flex flex-col items-center gap-1.5 rounded-2xl border-(length:--ms-border-w) px-2.5 py-3 text-center {kind ===
-        'training'
-          ? 'border-accent bg-accent/15'
-          : 'border-(--ms-panel-edge) bg-(--ms-panel)'}"
-      >
-        <MinerLamp lit size={28} />
-        <span class="font-display text-text-main text-lg font-bold">
-          {m.minesweeper_training()}
-        </span>
-        <span class="text-text-muted text-xs">{m.minesweeper_mode_training_desc()}</span>
-      </Button>
+      {#each KINDS as k (k.kind)}
+        <Button
+          variant="bare"
+          role="radio"
+          aria-checked={kind === k.kind}
+          tabindex={kind === k.kind ? 0 : -1}
+          onkeydown={roving}
+          data-mode={k.kind}
+          onclick={() => pickKind(k.kind)}
+          class="flex items-center gap-3 rounded-2xl border-(length:--ms-border-w) px-3 py-2 text-left {kind ===
+          k.kind
+            ? 'border-accent bg-accent/15'
+            : 'border-(--ms-panel-edge) bg-(--ms-panel)'}"
+        >
+          {#if k.kind === 'learn'}
+            <GraduationCap size={26} strokeWidth={2} class="text-accent-icon shrink-0" />
+          {:else if k.kind === 'training'}
+            <MinerLamp lit size={26} />
+          {:else}
+            <Trophy size={26} strokeWidth={2} class="text-accent-icon shrink-0" />
+          {/if}
+          <span class="flex min-w-0 flex-col">
+            <span class="font-display text-text-main text-base font-bold">{k.title()}</span>
+            <span class="text-text-muted text-xs">{k.desc()}</span>
+          </span>
+        </Button>
+      {/each}
     </div>
 
     {#if kind === 'training'}
@@ -206,32 +205,16 @@
           {/each}
         </div>
       </div>
-    {:else}
-      <p
-        class="bg-accent/15 text-text-main rounded-lg px-3 py-2.5 text-xs font-semibold"
-        data-testid="mode-ranked-note"
-      >
-        {m.minesweeper_modal_ranked_note({
-          cols: String(CHALLENGE.width),
-          rows: String(CHALLENGE.height),
-          mines: String(CHALLENGE.mineCount),
-        })}
-      </p>
     {/if}
 
     <Button
-      onclick={play}
+      href={kind === 'learn' ? resolve('/games/tutorial') : undefined}
+      onclick={kind === 'learn' ? undefined : play}
       class="font-display min-h-12 w-full text-xl font-bold"
       data-testid="mode-play"
     >
       {m.minesweeper_modal_play()}
     </Button>
     <p class="text-text-muted text-center text-xs">{m.minesweeper_modal_change_later()}</p>
-    <a
-      href={resolve('/games/tutorial')}
-      class="text-accent-text self-center py-1 text-sm font-semibold hover:underline"
-    >
-      {m.minesweeper_modal_tutorial()}
-    </a>
   </div>
 </div>
