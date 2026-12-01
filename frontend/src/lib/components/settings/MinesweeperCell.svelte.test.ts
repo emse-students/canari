@@ -67,6 +67,34 @@ describe('MinesweeperCell computed transition', () => {
     return getComputedStyle(stage.querySelector('button')!).transitionDuration;
   }
 
+  /** The cell's computed style with its own CSS injected, on a stage that sets the cell size. */
+  function styleOf(state: 'hidden' | 'revealed'): CSSStyleDeclaration {
+    const style = document.createElement('style');
+    style.textContent = css.replace(/<\/?style>/g, '');
+    document.head.appendChild(style);
+    const stage = document.createElement('div');
+    stage.style.setProperty('--ms-cell', '40px');
+    document.body.appendChild(stage);
+    const c = mount(MinesweeperCell, {
+      target: stage,
+      props: { cell: { state, mine: false, adjacent: 1 } as never, index: 0, pending: false },
+    });
+    cleanups.push(() => void unmount(c));
+    flushSync();
+    return getComputedStyle(stage.querySelector('button')!);
+  }
+
+  it('derives its corner, its relief and its glyph from the cell size (one tile at every size, 2026-12-01)', () => {
+    const hidden = styleOf('hidden');
+    // Proportions of the stage's 40 px `--ms-cell`, resolved by the engine: 0.2 for the corner (the edge, 0.1, is pinned on the source below: the engine does not parse a calc in a border shorthand).
+    expect(hidden.borderTopLeftRadius || hidden.borderRadius).toBe('calc(40px * 0.2)');
+    expect(css).toMatch(/border-radius:\s*calc\(var\(--ms-cell\) \* 0\.2\)/);
+    expect(css).toMatch(/border-bottom:\s*calc\(var\(--ms-cell\) \* 0\.1\) solid/);
+    expect(css).toMatch(/--ms-glyph:\s*calc\(var\(--ms-cell\) \* var\(--ms-glyph-ratio, 0\.5\)\)/);
+    // The icons read the same glyph size, so a grid that raises the ratio raises its icons too.
+    expect(css).toMatch(/\.ms-icon[^}]*width:\s*var\(--ms-glyph\)/);
+  });
+
   it('is instant at every speed (a dig is not a fade)', () => {
     for (const speed of ['off', 'fast', 'normal'] as const) {
       document.head.innerHTML = '';

@@ -1,0 +1,3 @@
+### Changed - the end of a lesson leads to the next lesson, the cell is one tile everywhere, the replay zooms like the game
+
+After the last basics lesson the primary action is now the first pattern (the game is offered only once the path is done); the tutorial, the game and the replay draw the same cell, its corner and relief scaled to its size; the replay pinches, zooms and pans through the game's own viewport, as a spectator; and a group's count badge no longer hides behind a neighbouring frame ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#one-tile-one-viewport-and-a-lesson-that-leads-on-owner-2026-12-01)).

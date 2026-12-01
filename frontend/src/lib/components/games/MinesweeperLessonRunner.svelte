@@ -8,6 +8,7 @@
   import MinesweeperControlsChoice from '$lib/components/games/MinesweeperControlsChoice.svelte';
   import { loadFlagPrimary, playedByTouch, saveFlagPrimary } from '$lib/minesweeper/controls';
   import {
+    continueAfter,
     countDone,
     shortName,
     tutorialPathHref,
@@ -115,12 +116,6 @@
     if (outcome === 'solved' && solvedTitle) solvedTitle.focus({ preventScroll: true });
   });
 
-  /** Every text the bubble can show, so its box can be as tall as the longest. */
-  const bubbleKinds = $derived<Array<'goal' | 'lost' | number>>([
-    'goal',
-    ...lesson.hints.map((_, i) => i),
-    'lost',
-  ]);
   /** The text on show now. */
   const shown = $derived<'goal' | 'lost' | number>(
     outcome === 'lost' ? 'lost' : (hintStep ?? 'goal')
@@ -134,10 +129,17 @@
         : m.minesweeper_tutorial_hint_hide()
   );
 
-  const nextHref = $derived(
+  /** Where the solved panel leads: the next lesson, or the first motif after the basics; null at the path's end. */
+  const target = $derived(continueAfter(place, done));
+  const targetIsPattern = $derived(target?.tab === 'patterns');
+  /** "Skip" only walks the tab's own order: at its end it leaves for the path. */
+  const skipHref = $derived(
     place.next
       ? resolve('/games/tutorial/[id]', { id: place.next.id })
       : tutorialPathHref(place.tab)
+  );
+  const nextHref = $derived(
+    target ? resolve('/games/tutorial/[id]', { id: target.lesson.id }) : tutorialPathHref(place.tab)
   );
 </script>
 
@@ -162,12 +164,16 @@
   <MinesweeperControlsChoice {touch} onChoose={chooseGestures} />
 {/if}
 
-<section class="flex flex-1 flex-col gap-4">
-  <!-- THE LESSON'S HEADER (owner mockup, 2026-11-28, chosen over the old line): a back arrow, the family in small bold
-         type over the lesson's own title, the position on the right, and one segment per lesson of the family under it
-         (done green, this one yellow). Sentence case: the capitals of the mockup are refused by the typography audit. -->
-  <header class="space-y-2.5">
-    <div class="flex items-center gap-2">
+<!-- THE LESSON FITS THE SCREEN (owner, 2026-12-01: on a phone every lesson needed a scroll, 203 of 204 captures on dev): the
+     section is a FIXED-HEIGHT flex column filling the shell's scroller (`h-full min-h-0`, the page gives it a definite height).
+     The header, the legend and the bar are `shrink-0`; the bubble has ONE fixed height (it scrolls inside itself when a text is
+     longer); the board takes what is left (`flex-1 min-h-0`, a size container) and sizes its cells from it. Pure CSS: no timer, no
+     measuring loop. Nothing scrolls but the bubble's own text. -->
+<section class="flex h-full min-h-0 flex-1 flex-col gap-2">
+  <!-- THE LESSON'S HEADER (owner mockup, 2026-11-28; ONE ROW since 2026-12-01): a back arrow, the title (wrapping, never clipped) and the family after it, the position on the right, and one thin segment per lesson of the family under it (done green, this one yellow).
+         Sentence case: the capitals of the mockup are refused by the typography audit. -->
+  <header class="shrink-0 space-y-1.5">
+    <div class="flex items-center gap-1">
       <Button
         href={tutorialPathHref(place.tab)}
         variant="ghost"
@@ -177,15 +183,18 @@
       >
         <ArrowLeft size={24} strokeWidth={2.6} />
       </Button>
-      <div class="flex min-w-0 flex-1 flex-col">
+      <!-- THE TITLE IS NEVER CLIPPED (a page never clips its own name, `pageTitleNotClipped.test.ts`): it wraps, at a small
+           type step so the common titles stay on one line, and the family label follows it as muted text. -->
+      <div class="min-w-0 flex-1 leading-tight">
+        <h1 class="font-display text-text-main inline text-sm font-bold">
+          {lesson.title()}
+        </h1>
+        <span class="text-text-muted text-xs" aria-hidden="true">&middot;</span>
         <span class="text-text-muted text-xs font-extrabold" data-testid="tutorial-family">
           {place.family.label()}
         </span>
-        <h1 class="font-display text-text-main text-xl leading-tight font-bold">
-          {lesson.title()}
-        </h1>
       </div>
-      <span class="text-text-muted text-sm font-extrabold" data-testid="tutorial-progress">
+      <span class="text-text-muted shrink-0 text-sm font-extrabold" data-testid="tutorial-progress">
         {m.minesweeper_lesson_position({
           n: String(place.indexInFamily + 1),
           total: String(familyTotal),
@@ -195,7 +204,7 @@
     <div class="grid gap-1" style:grid-template-columns="repeat({familyTotal}, minmax(0, 1fr))">
       {#each place.family.lessons as other, i (other.id)}
         <span
-          class="h-1.5 rounded-full {done.has(other.id)
+          class="h-1 rounded-full {done.has(other.id)
             ? 'bg-green-ok'
             : i === place.indexInFamily
               ? 'bg-accent'
@@ -205,51 +214,53 @@
     </div>
   </header>
 
-  <div class="flex items-end gap-2">
-    <LePic size={96} {mood} {pose} />
-    <!-- THE BUBBLE NEVER CHANGES HEIGHT (production audit of 1.8.3, D4: the panel under the grid jumped about 115 px when the
-           hint replaced the goal). Every text the lesson can show - the goal, each hint, the loss - is laid in ONE grid cell,
-           so the box is as tall as the LONGEST of them; only the current one is visible and read out (the others are
-           `invisible` and `aria-hidden`: no animation, no measuring, no timer). -->
+  <!-- LE PIC IS SMALL AND THE BUBBLE IS THE WIDTH (2026-12-01). The bubble has ONE height, `--ms-bubble-h`, whatever it says
+         (the goal, a step of the lamp, the loss), so the panel never jumps when a hint replaces the goal (production audit of
+         1.8.3, D4) and no hidden copy of the longest text is needed: a text taller than the box scrolls INSIDE it
+         (`overflow-y-auto`, `overscroll-behavior: contain`) under a bottom fade. -->
+  <div class="flex shrink-0 items-start gap-2">
+    <LePic size={48} {mood} {pose} />
     <div
-      class="text-text-main relative mb-4 grid min-h-18 flex-1 rounded-2xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3.5 py-3 text-sm"
+      class="ms-bubble text-text-main relative min-w-0 flex-1 rounded-2xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) text-sm"
     >
       <span
-        class="absolute bottom-4 -left-1.5 size-3 rotate-45 rounded-sm bg-(--ms-panel)"
+        class="absolute top-4 -left-1.5 size-3 rotate-45 rounded-sm bg-(--ms-panel)"
         aria-hidden="true"
       ></span>
-      <div class="col-start-1 row-start-1" role="status" aria-live="polite">
+      <div
+        class="ms-bubble-text h-full overflow-y-auto px-3.5 pt-2.5 pb-5"
+        role="status"
+        aria-live="polite"
+        data-testid="tutorial-bubble"
+      >
         {@render bubbleText(shown, true)}
       </div>
-      {#each bubbleKinds as kind (kind)}
-        {#if kind !== shown}
-          <div
-            class="invisible col-start-1 row-start-1"
-            aria-hidden="true"
-            data-testid="tutorial-bubble-ghost"
-          >
-            {@render bubbleText(kind, false)}
-          </div>
-        {/if}
-      {/each}
     </div>
   </div>
 
-  {#key `${lesson.id}-${attempt}`}
-    <MinesweeperMiniGrid
-      {lesson}
-      {hintStep}
-      onSolved={solved}
-      onLost={() => (outcome = 'lost')}
-      {flagPrimary}
-      {touch}
-      onInvert={() => chooseGestures(!flagPrimary)}
-    />
-  {/key}
+  <!-- THE BOARD REGION takes every pixel the chrome leaves: a SIZE container, so the mini-grid can size its cells from its
+         height as well as its width. -->
+  <div
+    class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto"
+    style="container-type: size;"
+    data-testid="tutorial-board-region"
+  >
+    {#key `${lesson.id}-${attempt}`}
+      <MinesweeperMiniGrid
+        {lesson}
+        {hintStep}
+        onSolved={solved}
+        onLost={() => (outcome = 'lost')}
+        {flagPrimary}
+        {touch}
+        onInvert={() => chooseGestures(!flagPrimary)}
+      />
+    {/key}
+  </div>
 
   <!-- What the three outlines mean: the colour is the whole message, so it is said once, under the grid. -->
   <ul
-    class="text-text-muted flex items-center justify-center gap-x-3.5 text-xs font-bold"
+    class="text-text-muted flex shrink-0 items-center justify-center gap-x-3 overflow-hidden text-xs font-bold whitespace-nowrap"
     data-testid="tutorial-legend"
   >
     <li class="flex items-center gap-1.5">
@@ -281,7 +292,7 @@
            The grid, its revealed cells and the last step's marks stay on screen; this panel takes the place of the bottom bar,
            pinned the same way (sticky, on the tab bar), and the player leaves it by tapping "next" - no timer decides when. -->
     <div
-      class="sticky bottom-0 z-10 -mx-4 mt-auto -mb-(--page-column-top) flex flex-col gap-2.5 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-4 py-3 md:-mx-8"
+      class="z-10 -mx-4 flex shrink-0 flex-col gap-2.5 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-4 py-3 md:-mx-8"
       data-testid="tutorial-solved"
     >
       <div class="flex items-center gap-2.5">
@@ -306,16 +317,18 @@
         </span>
       </div>
       <div data-testid="tutorial-solved-actions" class="flex items-center gap-2.5">
-        {#if place.next}
+        {#if target}
           <Button
             variant="success"
             href={nextHref}
             class="font-display min-h-12 min-w-0 flex-1 text-base leading-tight font-bold"
             data-testid="tutorial-solved-next"
           >
-            {isPattern
-              ? m.minesweeper_done_next_pattern({ name: shortName(place.next.title()) })
-              : m.minesweeper_done_next_lesson({ name: shortName(place.next.title()) })}
+            {targetIsPattern
+              ? isPattern
+                ? m.minesweeper_done_next_pattern({ name: shortName(target.lesson.title()) })
+                : m.minesweeper_done_first_pattern({ name: shortName(target.lesson.title()) })
+              : m.minesweeper_done_next_lesson({ name: shortName(target.lesson.title()) })}
           </Button>
         {:else}
           <Button
@@ -338,15 +351,15 @@
     </div>
   {:else}
     <div
-      class="sticky bottom-0 z-10 -mx-4 mt-auto -mb-(--page-column-top) flex min-h-36 items-center justify-around gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 py-3 md:-mx-8"
+      class="z-10 -mx-4 flex h-20 shrink-0 items-center justify-around gap-2 border-t-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) px-3 md:-mx-8"
       data-testid="tutorial-bottom-bar"
     >
       <Button
         variant="bare"
         onclick={restart}
-        class="text-text-muted flex w-20 flex-col items-center gap-1.5 text-xs font-bold"
+        class="text-text-muted flex w-16 flex-col items-center gap-1 text-xs font-bold"
       >
-        <RotateCcw size={24} strokeWidth={2.4} />
+        <RotateCcw size={22} strokeWidth={2.4} />
         {m.minesweeper_tutorial_restart()}
       </Button>
 
@@ -355,34 +368,36 @@
         onclick={nextHint}
         aria-label={hintLabel}
         data-testid="tutorial-lamp"
-        class="flex w-28 flex-col items-center gap-1.5"
+        class="flex min-w-0 items-center gap-2.5"
       >
         <span
-          class="lamp-button rounded-full"
+          class="lamp-button shrink-0 rounded-full"
           class:lamp-lit={hintStep !== null}
           class:lamp-pulse={pulse}
         >
-          <MinerLamp lit={hintStep !== null} size={58} />
+          <MinerLamp lit={hintStep !== null} size={36} />
         </span>
-        <span class="text-accent-text text-sm font-bold whitespace-nowrap">{hintLabel}</span>
-        <span class="flex gap-1.5" aria-hidden="true">
-          {#each stepDots as i (i)}
-            <span
-              class="size-2 rounded-full {hintStep !== null && i <= hintStep
-                ? 'bg-accent'
-                : 'bg-cn-border'}"
-            ></span>
-          {/each}
+        <span class="flex flex-col items-start gap-1.5">
+          <span class="text-accent-text text-sm font-bold whitespace-nowrap">{hintLabel}</span>
+          <span class="flex gap-1.5" aria-hidden="true">
+            {#each stepDots as i (i)}
+              <span
+                class="size-2 rounded-full {hintStep !== null && i <= hintStep
+                  ? 'bg-accent'
+                  : 'bg-cn-border'}"
+              ></span>
+            {/each}
+          </span>
         </span>
       </Button>
 
       <Button
-        href={nextHref}
+        href={skipHref}
         variant="bare"
-        class="text-text-muted flex w-20 flex-col items-center gap-1.5 text-xs font-bold"
+        class="text-text-muted flex w-16 flex-col items-center gap-1 text-xs font-bold"
         data-testid="tutorial-skip"
       >
-        <ChevronRight size={24} strokeWidth={2.4} />
+        <ChevronRight size={22} strokeWidth={2.4} />
         {m.minesweeper_lesson_skip()}
       </Button>
     </div>
@@ -390,14 +405,25 @@
 </section>
 
 <style>
-  /* THE LAMP BUTTON: a big round yellow disc under the lamp. It pulses a halo until the lamp was used once
+  /* THE BUBBLE'S ONE HEIGHT: a share of the screen between a floor and a ceiling, so it holds the goal of every lesson on a
+     phone and never grows the page. The text scrolls inside it, with a fade at the foot. */
+  .ms-bubble {
+    --ms-bubble-h: clamp(5.5rem, 15dvh, 12rem);
+    height: var(--ms-bubble-h);
+  }
+  .ms-bubble-text {
+    overscroll-behavior: contain;
+    mask-image: linear-gradient(to bottom, black calc(100% - 1.25rem), transparent);
+  }
+
+  /* THE LAMP BUTTON: a round yellow disc under the lamp. It pulses a halo until the lamp was used once
      on this device, and glows while a hint is shown. Colours are the app's tokens. */
   .lamp-button {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 5.25rem;
-    height: 5.25rem;
+    width: 3.5rem;
+    height: 3.5rem;
     background: var(--accent);
     box-shadow: 0 0.3rem 0 color-mix(in srgb, var(--accent) 70%, black);
   }
