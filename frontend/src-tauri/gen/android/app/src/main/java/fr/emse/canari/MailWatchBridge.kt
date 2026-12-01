@@ -19,6 +19,7 @@ import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
 import fr.emse.canari.mail.MAIL_SHOWN_ACTION_DISMISSED
 import fr.emse.canari.mail.MAIL_SHOWN_ALL
 import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_ITEM
+import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_TOKEN
 import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_USER
 import fr.emse.canari.mail.MAIL_SUMMARY_TAG
 import fr.emse.canari.mail.MailBridgeOp
@@ -130,15 +131,17 @@ object MailWatchBridge {
 
     /**
      * Posts [notice]: its id is the message's under [MAIL_NOTIFICATION_TAG], so a repost replaces.
-     * [shownBy] is the Canari account whose shown list holds it (the native watch, through
-     * [MailShownNotices.post]): its tap and its dismissal then take it off that list. `null` for a
-     * notice the page posted (no list follows it).
+     * [shownBy] is the shown list that holds it (the native watch, through [MailShownNotices.post]):
+     * its tap and its dismissal then take it off that list, and it is BUNDLED under the group summary.
+     * `null` for a notice no list follows (the page's, or one whose list could not be written): it is
+     * posted OUTSIDE the group, so cancelling the group summary - which takes its children with it -
+     * never takes down a notice no list knows of. Returns whether it was handed to `notify`.
      */
-    fun post(context: Context, notice: MailNotice, shownBy: String? = null) {
+    fun post(context: Context, notice: MailNotice, shownBy: MailShownNotices.Shown? = null): Boolean {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) {
             Log.i(TAG, "item ${notice.itemId} not notified: notifications are off for the app")
-            return
+            return false
         }
         ensureChannel(context)
         val silent = CanariFirebaseMessagingService.callHoldsSound()
@@ -151,19 +154,25 @@ object MailWatchBridge {
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(context, notice.publicTitle))
-            .setGroup(GROUP)
             .setAutoCancel(true)
-            .setContentIntent(tapIntent(context, notice.link, notice.itemId, shownBy?.let { it to notice.itemId.toLong() }))
+            .setContentIntent(tapIntent(context, notice.link, notice.itemId, shownBy, notice.itemId.toLong()))
             // A call holds the sound: shown, without its sound.
             .setSilent(silent)
-            .apply { if (shownBy != null) setDeleteIntent(dismissIntent(context, shownBy, notice.itemId.toLong())) }
+            .apply {
+                if (shownBy != null) {
+                    setGroup(GROUP)
+                    setDeleteIntent(dismissIntent(context, shownBy, notice.itemId.toLong()))
+                }
+            }
             .build()
-        try {
+        return try {
             manager.notify(MAIL_NOTIFICATION_TAG, notice.itemId, notification)
-            postGroupSummary(context, manager, notice.publicTitle, shownBy)
-            Log.i(TAG, "item ${notice.itemId} notified (silent=$silent)")
+            if (shownBy != null) postGroupSummary(context, manager, notice.publicTitle, shownBy)
+            Log.i(TAG, "item ${notice.itemId} notified (silent=$silent, listed=${shownBy != null})")
+            true
         } catch (e: SecurityException) {
             Log.e(TAG, "item ${notice.itemId} not notified: ${e.javaClass.simpleName}")
+            false
         }
     }
 
@@ -207,7 +216,7 @@ object MailWatchBridge {
      * shade before the first summary landed - an identical update needs no such read, and a summary
      * the reader dismissed comes back with the next mail.
      */
-    private fun postGroupSummary(context: Context, manager: NotificationManagerCompat, publicTitle: String, shownBy: String?) {
+    private fun postGroupSummary(context: Context, manager: NotificationManagerCompat, publicTitle: String, shownBy: MailShownNotices.Shown) {
         val summary = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(publicTitle)
@@ -220,8 +229,8 @@ object MailWatchBridge {
             .setShowWhen(false)
             .setAutoCancel(true)
             // Tapped or dismissed, the bundle goes with its children: the whole list goes with it.
-            .setContentIntent(tapIntent(context, MAIL_INBOX_LINK, GROUP_SUMMARY_TAP_REQUEST, shownBy?.let { it to MAIL_SHOWN_ALL }))
-            .apply { if (shownBy != null) setDeleteIntent(dismissIntent(context, shownBy, MAIL_SHOWN_ALL)) }
+            .setContentIntent(tapIntent(context, MAIL_INBOX_LINK, GROUP_SUMMARY_TAP_REQUEST, shownBy, MAIL_SHOWN_ALL))
+            .setDeleteIntent(dismissIntent(context, shownBy, MAIL_SHOWN_ALL))
             .build()
         try {
             manager.notify(MAIL_GROUP_SUMMARY_TAG, 0, summary)
@@ -237,18 +246,25 @@ object MailWatchBridge {
             .build()
 
     /**
-     * The tap: the link, opened in the app. [shown] (the account and the item id, [MAIL_SHOWN_ALL] for
-     * the summary) rides along, so [MailShownNotices.onTapped] takes the notice off the list - a tap
-     * removes an auto-cancel notice WITHOUT its delete intent.
+     * The tap: the link, opened in the app. [shown] (the list's account and token) and [item] (the
+     * item id, [MAIL_SHOWN_ALL] for the summary) ride along, so [MailShownNotices.onTapped] takes the
+     * notice off the list - a tap removes an auto-cancel notice WITHOUT its delete intent.
      */
-    private fun tapIntent(context: Context, link: String, requestCode: Int, shown: Pair<String, Long>? = null): PendingIntent {
+    private fun tapIntent(
+        context: Context,
+        link: String,
+        requestCode: Int,
+        shown: MailShownNotices.Shown? = null,
+        item: Long = 0L,
+    ): PendingIntent {
         val tap = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             data = Uri.parse(link)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             if (shown != null) {
-                putExtra(MAIL_SHOWN_EXTRA_USER, shown.first)
-                putExtra(MAIL_SHOWN_EXTRA_ITEM, shown.second)
+                putExtra(MAIL_SHOWN_EXTRA_USER, shown.userId)
+                putExtra(MAIL_SHOWN_EXTRA_TOKEN, shown.token)
+                putExtra(MAIL_SHOWN_EXTRA_ITEM, item)
             }
         }
         return PendingIntent.getActivity(
@@ -263,10 +279,11 @@ object MailWatchBridge {
      * cancels it, so it says exactly "the reader took this one away" ([MailNoticeDismissReceiver]).
      * The request code is the item id, so each notice keeps its own extras.
      */
-    private fun dismissIntent(context: Context, userId: String, item: Long): PendingIntent {
+    private fun dismissIntent(context: Context, shown: MailShownNotices.Shown, item: Long): PendingIntent {
         val dismissed = Intent(context, MailNoticeDismissReceiver::class.java).apply {
             action = MAIL_SHOWN_ACTION_DISMISSED
-            putExtra(MAIL_SHOWN_EXTRA_USER, userId)
+            putExtra(MAIL_SHOWN_EXTRA_USER, shown.userId)
+            putExtra(MAIL_SHOWN_EXTRA_TOKEN, shown.token)
             putExtra(MAIL_SHOWN_EXTRA_ITEM, item)
         }
         return PendingIntent.getBroadcast(

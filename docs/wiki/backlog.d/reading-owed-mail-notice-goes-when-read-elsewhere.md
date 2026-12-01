@@ -10,5 +10,7 @@ target: 1.8.4
 2. **One of two**: send two mails, read one in the webmail. Only its notice goes; the line says `summary kept`, and the other notice and the summary stay without re-alerting or re-sorting.
 3. **Across a restart**: send one mail, kill the app from Recents, read the mail in the webmail, then let the watch restart (open the app once). The run's start line says `cancelled 1` and the notice goes.
 4. **Dismissed and tapped**: swipe one notice away - the logcat says `notice(s) dismissed by the reader left the list`; tap another - `tapped by the reader`. The next wake's recheck no longer names either id.
+5. **No lone summary after a reboot** (the review of #4338, M1): send two mails and leave them unread, reboot the phone, send a third mail, read only the third in the webmail. The logcat says `the shown list is of an earlier boot` at the first read after the reboot, the recheck says `summary cancelled`, and `dumpsys notification` holds no `tag=canari_mail_group` record.
+6. **A deleted mail**: send one mail, DELETE it in the webmail (not only read it). The recheck says `cancelled 1` and the notice goes; no `ERROR: recheck` line - Partage's answer to `item:{<deleted id>}` is not a fault, and the next mail's notice is still taken down when read.
 
-**What closes it**: items 1 to 4 pass on the Mi 9T. A failure names the item.
+**What closes it**: items 1 to 6 pass on the Mi 9T. A failure names the item.

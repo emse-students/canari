@@ -1669,11 +1669,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             manager.cancel(GROUP_SUMMARY_ID)
             // The school mail's notices too (mail lot 4): a subject and a sender of the account that
             // left must not stay in the shade for the next one, nor open its Mail tab.
+            // The mail watch's shown lists go in the same locked step: no list keeps the id of a
+            // notice this removed, which would keep the group summary up with no child (review of #4338).
             var mailCancelledCount = 0
-            for (sbn in manager.activeNotifications) {
-                if (sbn.tag in MAIL_NOTICE_TAGS) {
-                    manager.cancel(sbn.tag, sbn.id)
-                    mailCancelledCount++
+            MailShownNotices.signedOut(context) {
+                for (sbn in manager.activeNotifications) {
+                    if (sbn.tag in MAIL_NOTICE_TAGS) {
+                        manager.cancel(sbn.tag, sbn.id)
+                        mailCancelledCount++
+                    }
                 }
             }
             Log.i(TAG, "clearAccountNotifications: every message, mention and reaction notification, the summary and $mailCancelledCount mail notice(s) removed - the account signed out")

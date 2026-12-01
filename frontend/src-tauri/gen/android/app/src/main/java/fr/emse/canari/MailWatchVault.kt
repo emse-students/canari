@@ -63,7 +63,8 @@ object MailWatchVault {
     private const val GCM_TAG_BITS = 128
     private const val IV_BYTES = 12
 
-    private fun dir(context: Context): File = File(MlsContextLoader.tauriDataDir(context), DIR)
+    /** The `mail_watch/` directory: the sealed copy, the cursor and the shown list ([MailShownNotices]). */
+    fun dir(context: Context): File = File(MlsContextLoader.tauriDataDir(context), DIR)
 
     private val opsThread = Executors.newSingleThreadExecutor { Thread(it, "canari-mail-vault") }
 

@@ -141,29 +141,12 @@ pub(crate) fn erase_vault(dir: &Path, user_id: &str) -> Result<(), String> {
     remove_all(&[path.with_extension("bin.tmp"), path])
 }
 
-/// The Android native watcher's list of the mail notices it shows for `user_id`
-/// (`MailShownNotices.kt`, beside the cursor). Same allowlist as the cursor.
-fn shown_path(dir: &Path, user_id: &str) -> Result<std::path::PathBuf, String> {
-    if !super::storage::is_wipeable_account_id(user_id) {
-        return Err("an account id outside the allowlist".into());
-    }
-    Ok(dir
-        .join(MAIL_WATCH_DIR)
-        .join(format!("shown_{user_id}.json")))
-}
-
-/// Erases everything the watcher keeps natively for `user_id`: its cursor, the list of the notices
-/// it shows and the sealed password ([`erase_vault`]). Idempotent.
+/// Erases everything the watcher keeps natively for `user_id`: its cursor and the sealed password
+/// ([`erase_vault`]). Idempotent.
 pub(crate) fn forget(dir: &Path, user_id: &str) -> Result<(), String> {
     let path = cursor_path(dir, user_id)?;
-    let shown = shown_path(dir, user_id)?;
     erase_vault(dir, user_id)?;
-    remove_all(&[
-        shown.with_extension("json.tmp"),
-        shown,
-        path.with_extension("json.tmp"),
-        path,
-    ])
+    remove_all(&[path.with_extension("json.tmp"), path])
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -246,10 +229,7 @@ mod tests {
             read_cursor(&dir, "alice").unwrap().as_deref(),
             Some(r#"{"v":1}"#)
         );
-        let shown = shown_path(&dir, "alice").unwrap();
-        std::fs::write(&shown, r#"{"v":1,"ids":[7]}"#).unwrap();
         forget(&dir, "alice").unwrap();
-        assert!(!shown.exists(), "the shown list goes with the cursor");
         forget(&dir, "alice").expect("forgotten twice");
         assert_eq!(read_cursor(&dir, "alice").unwrap(), None);
         assert_eq!(

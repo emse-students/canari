@@ -34,24 +34,68 @@ private const val SHOWN_VERSION = 1
  */
 const val MAIL_SHOWN_CAP = NATIVE_DELTA_PAGE_SIZE
 
-/** The list of [raw], or an empty one when absent, unreadable or of another version (logged by the caller). */
-fun mailShownOf(raw: String?): List<Long> {
-    if (raw == null) return emptyList()
-    val o = try { JSONObject(raw) } catch (_: Exception) { return emptyList() }
-    if (o.opt("v") != SHOWN_VERSION) return emptyList()
-    val ids = o.optJSONArray("ids") ?: return emptyList()
-    return (0 until ids.length()).mapNotNull { i ->
+/** How a list file read. */
+enum class MailShownState {
+    /** No file: nothing is shown. */
+    ABSENT,
+
+    /** Not JSON, another version, or no token: read as empty, and said at ERROR by the caller. */
+    UNREADABLE,
+
+    /**
+     * Written during an EARLIER BOOT: a reboot removes every notification of the app, so none of its
+     * ids is shown any more - they are dropped, its token kept. Without this, ids of notices a reboot
+     * removed kept the group summary up with no child under it (the review of #4338, M1).
+     */
+    OTHER_BOOT,
+
+    /** Written during this boot: its ids are the notices that may be shown. */
+    CURRENT,
+}
+
+/**
+ * One list file read: its [state], the [token] its notices' intents carry (`null` when none can be
+ * trusted), and the [ids] that may still be shown.
+ */
+data class MailShownRead(val state: MailShownState, val token: String?, val ids: List<Long>)
+
+/**
+ * The list of [raw] for the current boot [boot] (`Settings.Global.BOOT_COUNT`; `null` when the
+ * platform cannot say, then every list reads as of this boot and the caller says so at ERROR).
+ */
+fun mailShownRead(raw: String?, boot: Int?): MailShownRead {
+    if (raw == null) return MailShownRead(MailShownState.ABSENT, null, emptyList())
+    val unreadable = MailShownRead(MailShownState.UNREADABLE, null, emptyList())
+    val o = try { JSONObject(raw) } catch (_: Exception) { return unreadable }
+    if (o.opt("v") != SHOWN_VERSION) return unreadable
+    val token = o.optString("token", "").takeIf { it.isNotEmpty() } ?: return unreadable
+    val ids = o.optJSONArray("ids") ?: return unreadable
+    val stored = o.opt("boot") as? Int
+    if (boot != null && stored != null && stored != boot) return MailShownRead(MailShownState.OTHER_BOOT, token, emptyList())
+    val list = (0 until ids.length()).mapNotNull { i ->
         when (val v = ids.opt(i)) {
             is Int -> v.toLong()
             is Long -> v
             else -> null
         }?.takeIf { it > 0 }
     }.distinct()
+    return MailShownRead(MailShownState.CURRENT, token, list)
 }
 
-/** The list file's text. */
-fun mailShownText(ids: List<Long>): String =
-    JSONObject().put("v", SHOWN_VERSION).put("ids", JSONArray(ids)).toString()
+/** The list file's text: the boot it is written in, the token, the ids. */
+fun mailShownText(boot: Int?, token: String, ids: List<Long>): String {
+    val o = JSONObject().put("v", SHOWN_VERSION).put("token", token).put("ids", JSONArray(ids))
+    if (boot != null) o.put("boot", boot)
+    return o.toString()
+}
+
+/**
+ * Whether a tap's or a dismissal's intent may change the list: it carries the list's own [stored]
+ * token. `MainActivity` is exported, so any app can send it extras; only the system and this app ever
+ * see a PendingIntent's extras, so a matching token proves the intent is one this app built.
+ */
+fun mailShownTokenAccepted(stored: String?, sent: String?): Boolean =
+    stored != null && sent != null && stored == sent
 
 /** The list once [posted] are added (each once, in order), and the oldest pushed out beyond [cap]. */
 data class MailShownAdded(val shown: List<Long>, val pushedOut: List<Long>)
@@ -117,6 +161,9 @@ fun mailGroupSummaryAfter(remaining: List<Long>): MailGroupSummary =
 
 /** The extra a notice's tap and delete intents carry: the Canari account whose list it is in. */
 const val MAIL_SHOWN_EXTRA_USER = "fr.emse.canari.mail.SHOWN_USER"
+
+/** The extra carrying the list's token ([mailShownTokenAccepted]). */
+const val MAIL_SHOWN_EXTRA_TOKEN = "fr.emse.canari.mail.SHOWN_TOKEN"
 
 /** The extra naming the notice's item id; [MAIL_SHOWN_ALL] for the group summary (the whole bundle). */
 const val MAIL_SHOWN_EXTRA_ITEM = "fr.emse.canari.mail.SHOWN_ITEM"

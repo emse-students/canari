@@ -10,10 +10,15 @@ import fr.emse.canari.mail.mailShownAdded
 import fr.emse.canari.mail.mailShownCheckOf
 import fr.emse.canari.mail.mailShownCheckRequest
 import fr.emse.canari.mail.mailShownGoneBy
-import fr.emse.canari.mail.mailShownOf
+import fr.emse.canari.mail.MailShownRead
+import fr.emse.canari.mail.MailShownState
+import fr.emse.canari.mail.mailShownRead
+import fr.emse.canari.mail.mailShownTokenAccepted
 import fr.emse.canari.mail.mailShownRemoved
 import fr.emse.canari.mail.mailShownText
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -76,11 +81,36 @@ class MailShownTest {
     }
 
     @Test
-    fun `the file round-trips, and anything else reads as an empty list`() {
-        assertEquals(listOf(5L, 6L), mailShownOf(mailShownText(listOf(5L, 6L))))
-        assertEquals(emptyList<Long>(), mailShownOf(null))
-        assertEquals(emptyList<Long>(), mailShownOf("not json"))
-        assertEquals(emptyList<Long>(), mailShownOf("""{"v":2,"ids":[1]}"""))
-        assertEquals(listOf(1L), mailShownOf("""{"v":1,"ids":[1,1,0,-3,"x"]}"""))
+    fun `the file round-trips within one boot, and anything unreadable is said as such`() {
+        val text = mailShownText(7, "tok", listOf(5L, 6L))
+        assertEquals(MailShownRead(MailShownState.CURRENT, "tok", listOf(5L, 6L)), mailShownRead(text, 7))
+        assertEquals(MailShownRead(MailShownState.ABSENT, null, emptyList()), mailShownRead(null, 7))
+        assertEquals(MailShownState.UNREADABLE, mailShownRead("not json", 7).state)
+        assertEquals(MailShownState.UNREADABLE, mailShownRead("""{"v":2,"token":"t","ids":[1]}""", 7).state)
+        assertEquals(MailShownState.UNREADABLE, mailShownRead("""{"v":1,"ids":[1]}""", 7).state)
+        assertEquals(listOf(1L), mailShownRead("""{"v":1,"token":"t","boot":7,"ids":[1,1,0,-3,"x"]}""", 7).ids)
+        // A valid empty list is CURRENT, not unreadable: nothing to say about it.
+        assertEquals(MailShownState.CURRENT, mailShownRead(mailShownText(7, "t", emptyList()), 7).state)
+    }
+
+    @Test
+    fun `a list written in an earlier boot shows nothing - a reboot removed every notice, its token is kept`() {
+        // Review of #4338, M1: X and Y listed, a reboot, then Z posted and read - Z's cancel must leave
+        // an EMPTY list, so the summary goes instead of standing alone with no child.
+        val before = mailShownText(7, "tok", listOf(1L, 2L))
+        val read = mailShownRead(before, 8)
+        assertEquals(MailShownRead(MailShownState.OTHER_BOOT, "tok", emptyList()), read)
+        val afterZ = mailShownAdded(read.ids, listOf(3L)).shown
+        assertEquals(MailGroupSummary.CANCEL, mailGroupSummaryAfter(mailShownRemoved(afterZ, setOf(3L))))
+        // The boot count unreadable: the list is read as current (the caller says so at ERROR).
+        assertEquals(listOf(1L, 2L), mailShownRead(before, null).ids)
+    }
+
+    @Test
+    fun `only an intent carrying the list's own token changes it`() {
+        assertTrue(mailShownTokenAccepted("t", "t"))
+        assertFalse(mailShownTokenAccepted("t", "u"))
+        assertFalse(mailShownTokenAccepted("t", null))
+        assertFalse(mailShownTokenAccepted(null, null))
     }
 }
