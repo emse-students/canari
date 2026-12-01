@@ -102,14 +102,35 @@ describe('a call record is activity, a notice is not', () => {
   });
 });
 
-describe('a freshly created conversation holding only its creation notice', () => {
-  it('ranks by its creation seed, above an older quieter conversation', () => {
+describe('a conversation with no activity sorts after every one that has some (owner, 2026-12-01)', () => {
+  const ids = (list: Conversation[]) => [...list].sort(compareConversationRecency).map((x) => x.id);
+
+  it('puts a fresh conversation holding only its creation notice below an older quieter one', () => {
     const fresh = convo('fresh', [notice('1', 5000)], 4000);
     const old = convo('old', [msg('1', 1000)]);
-    expect([old, fresh].sort(compareConversationRecency).map((x) => x.id)).toEqual([
-      'fresh',
-      'old',
-    ]);
+    expect(ids([fresh, old])).toEqual(['old', 'fresh']);
+  });
+
+  it('puts an empty conversation, and one holding only a community invitation, last', () => {
+    const invite = (at: number): ChatMessage => ({
+      ...msg('inv', at),
+      senderId: 'system',
+      isSystem: true,
+      content: 'channel invitation',
+    });
+    const empty = convo('empty', [], 9000);
+    const inviteOnly = { ...convo('invite', [invite(9500)], 9500), serverLastMessageAt: 9500 };
+    const real = convo('real', [msg('1', 10)]);
+    expect(ids([empty, inviteOnly, real])).toEqual(['real', 'invite', 'empty']);
+  });
+
+  it('orders the rows without activity by their seed, newest first', () => {
+    expect(ids([convo('a', [], 10), convo('b', [], 20)])).toEqual(['b', 'a']);
+  });
+
+  it('keeps a conversation whose history is not restored yet above the empty ones, by the server fact', () => {
+    const unrestored = { ...convo('unrestored', []), serverLastMessageAt: 50 };
+    expect(ids([convo('empty', [], 9000), unrestored])).toEqual(['unrestored', 'empty']);
   });
 });
 

@@ -1857,16 +1857,48 @@ export function conversationRecency(convo: RecencyFields): number {
 }
 
 /** What {@link conversationRecency} reads off a row. */
-type RecencyFields = Pick<Conversation, 'messages' | 'lastMessageAt' | 'serverLastMessageAt'> & {
+export type RecencyFields = Pick<
+  Conversation,
+  'messages' | 'lastMessageAt' | 'serverLastMessageAt'
+> & {
   startedAt?: number;
 };
 
-/** Newest first; equal keys fall back to the id so every device breaks a tie the same way. */
+/**
+ * Does the conversation hold anything that COUNTS AS ACTIVITY, the tier the list orders by first?
+ *
+ * OWNER, 2026-12-01 (just after adding a new device): conversations that were empty, or held only
+ * community invitations, sat at the TOP of the list. Their key was a seed (the creation or the
+ * admission moment, recent by construction), which is right for "where does a row with no clock go"
+ * and wrong for "is this row worth the top": an empty room is not news. The rule, stated once:
+ *
+ * - a real message (not a notice, {@link isNoticeRow}) is activity. A channel invitation card is a
+ *   system row, hence a notice: an invitation alone never lifts a row (owner's decision);
+ * - messages loaded but ALL of them notices: no activity, whatever the server floor says - the
+ *   server counts the invitation frame as a visible frame, and cannot tell it from a message;
+ * - NOTHING loaded (a stub, or a new device that has not restored yet): the server's fact decides,
+ *   `serverLastMessageAt` > 0, the same for every device of every member. So a conversation with
+ *   real history that is not restored yet is NOT sent to the bottom once the sweep has run. Before
+ *   the first sweep of a new device it may sit low for the seconds it takes (the seed alone proves
+ *   nothing: it is also the creation moment of an empty room).
+ */
+export function conversationHasActivity(convo: RecencyFields): boolean {
+  if (convo.messages.some((msg) => !isNoticeRow(msg))) return true;
+  if (convo.messages.length > 0) return false;
+  return (convo.serverLastMessageAt ?? 0) > 0;
+}
+
+/**
+ * Rows with activity first, newest first; then the rows without, newest seed first. Equal keys fall
+ * back to the id so every device breaks a tie the same way. THE ONE ORDER of every list surface
+ * (sidebar, home panel, share sheets): none may sort on `conversationRecency` alone.
+ */
 export function compareConversationRecency(
   a: RecencyFields & Pick<Conversation, 'id'>,
   b: RecencyFields & Pick<Conversation, 'id'>
 ): number {
-  return conversationRecency(b) - conversationRecency(a) || a.id.localeCompare(b.id);
+  const tier = Number(conversationHasActivity(b)) - Number(conversationHasActivity(a));
+  return tier || conversationRecency(b) - conversationRecency(a) || a.id.localeCompare(b.id);
 }
 
 /**
