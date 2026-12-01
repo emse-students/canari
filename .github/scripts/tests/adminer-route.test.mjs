@@ -187,8 +187,12 @@ if (from.length !== 1 || !/^FROM\s+adminer:[\w.-]+@sha256:[0-9a-f]{64}$/.test(fr
   fail(`Dockerfile.adminer must have ONE stage, FROM upstream adminer pinned by tag and digest (got ${from.join(' | ')})`);
 }
 const runs = adminerDockerfile.filter((l) => /^RUN\s/i.test(l));
-if (runs.length !== 1 || runs[0] !== "RUN apk upgrade --no-cache libxml2 && apk info -e 'libxml2>=2.13.9-r5'") {
-  fail(`Dockerfile.adminer may only upgrade libxml2 (got ${runs.join(' | ')})`);
+// The one RUN is an exact allowlist of upgrades, each asserted at its fixed version: libxml2 (2026-11-13) and
+// OpenSSL for CVE-2026-124709 (2026-12-01, fixed in Alpine 3.5.9-r2, not yet in upstream adminer).
+const ADMINER_RUN =
+  "RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 openssl && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.9-r2' 'openssl>=3.5.9-r2'";
+if (runs.length !== 1 || runs[0] !== ADMINER_RUN) {
+  fail(`Dockerfile.adminer may only upgrade libxml2 and OpenSSL, exactly (got ${runs.join(' | ')})`);
 }
 if (adminerDockerfile.at(-1) !== 'USER adminer') {
   fail('Dockerfile.adminer must end as the user the upstream image runs as, `USER adminer`');
