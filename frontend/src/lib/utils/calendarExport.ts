@@ -442,16 +442,6 @@ export async function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-/**
- * The photo of a saved month (a PUBLIC media id) as a data URL, the form every render of the sheet
- * takes its background in: the preview, the downloads and the published files. Resolved through
- * `associationLogoSrc` like every public asset, so a phone app reaches the media origin. Null when
- * it cannot be read, logged by {@link fetchDataUrl}.
- */
-export async function savedPhotoDataUrl(mediaId: string): Promise<string | null> {
-  return fetchDataUrl(associationLogoSrc(`/api/media/public/${encodeURIComponent(mediaId)}`));
-}
-
 /** Fetches a URL and returns a base64 data: string, or null on any failure. */
 async function fetchDataUrl(url: string | null): Promise<string | null> {
   if (!url) return null;
@@ -461,7 +451,7 @@ async function fetchDataUrl(url: string | null): Promise<string | null> {
     // the export "succeeds" and one association silently loses its watermark. Log every failure:
     // it is the only way to tell a logo that could not be fetched from one that was never set.
     if (!resp.ok) {
-      console.warn(`[CalendarExport] Image fetch failed (HTTP ${resp.status}): ${url}`);
+      console.error(`[CalendarExport] Logo fetch failed (HTTP ${resp.status}): ${url}`);
       return null;
     }
     const blob = await resp.blob();
@@ -469,13 +459,13 @@ async function fetchDataUrl(url: string | null): Promise<string | null> {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result as string);
       reader.onerror = () => {
-        console.warn(`[CalendarExport] Image could not be read as a data URL: ${url}`);
+        console.error(`[CalendarExport] Logo could not be read as a data URL: ${url}`);
         resolve(null);
       };
       reader.readAsDataURL(blob);
     });
   } catch (e) {
-    console.warn(`[CalendarExport] Image fetch threw for ${url}: ${String(e)}`);
+    console.error(`[CalendarExport] Logo fetch threw for ${url}: ${String(e)}`);
     return null;
   }
 }

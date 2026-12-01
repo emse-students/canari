@@ -5,20 +5,23 @@ import { AssociationPermissionFlag } from './entities/association-member.entity'
 import { AssociationsService } from './associations.service';
 import { ALL_CARTE_SPACES_SQL, MANAGED_CARTE_SPACES_SQL } from './poster-scope';
 import { AGENDA_REACHED_SPACES_SQL } from '../spaces/reader-spaces';
+import { CalendarMonthMedia } from './calendar-month-media';
+import type { SpaceSelection } from './directory-query';
 import {
   CALENDAR_MONTH_ERROR,
   type PhotoSource,
-  type PublishedFileKind,
+  type SheetMediaRef,
   type SheetSettings,
 } from './calendar-month-rules';
 
 /**
- * A SAVED AND PUBLISHED MONTH OF THE AGENDA (owner, 2026-12-01; migration 189).
+ * A SAVED AND PUBLISHED MONTH OF THE AGENDA (owner, 2026-12-01; migration 190).
  *
- * One project per space and month holds the sheet's photo and every setting; publishing it stores
+ * One project per space and month holds the sheet's photo and every setting; publishing it records
  * the PDF and the PNG it rendered, frozen, and those two files are what the agenda's readers
- * download. docs/wiki/frontend/modules/calendar.md, "A month is a saved project, and publishing it
- * freezes two files".
+ * download. The bytes live in the media service (`calendar-month-media.ts`); a row holds their
+ * references. docs/wiki/frontend/modules/calendar.md, "A month is a saved project, and publishing
+ * it freezes two files".
  *
  * WHO EDITS: the managers of the BDE governing the space (MANAGE_ASSO, the carte's door and the
  * export page's gate since 2026-09-14), and the platform admin. Another space answers 404, never
@@ -27,9 +30,13 @@ import {
  * session: no event is served to an anonymous reader (D40 closed, 2026-11-02), and a sheet is a
  * month of events.
  *
+ * WHAT A SHEET SHOWS does not depend on who edits it: {@link spaceEvents} is the space's own feed,
+ * what a student reader of it is shown - so two editors render the same sheet and agree on whether
+ * the published one is older.
+ *
  * EVERY WRITE OF A SPACE IS SERIALISED ON THE SPACE'S ROW (`FOR NO KEY UPDATE`, as a carte's
- * publish is): a photo is shared by the months that copied it, so whether it is still cited is
- * decided by one writer at a time.
+ * publish is); every write that changes who cites a media object also takes that object's lock
+ * (`lockSheetMedia`), which the release re-reads under.
  */
 
 /** Who asks: the platform admin reaches every space, anyone else the spaces they manage. */
@@ -52,8 +59,8 @@ export interface MonthPublicationView {
   settingsFingerprint: string;
   /** Fingerprint of the events the published files were rendered from. */
   eventsFingerprint: string;
-  pdfBytes: number;
-  pngBytes: number;
+  pdf: SheetMediaRef;
+  png: SheetMediaRef;
 }
 
 /** A saved month as its editor reads it. */
@@ -61,8 +68,8 @@ export interface MonthProjectView {
   id: string;
   month: string;
   settings: SheetSettings;
-  /** The public media id of the photo, or null: the sheet then has no photograph. */
-  photoMediaId: string | null;
+  /** The photo, or null: the sheet then has no photograph. */
+  photo: SheetMediaRef | null;
   updatedAt: string;
 }
 
@@ -76,7 +83,7 @@ export interface MonthEditorState {
    * The latest EARLIER saved month of the space, or null - what a month never saved starts from
    * (owner: "pre-rempli a partir du mois precedent"). Absent once the month has its own project.
    */
-  prefill: { month: string; settings: SheetSettings; photoMediaId: string | null } | null;
+  prefill: { month: string; settings: SheetSettings; photo: SheetMediaRef | null } | null;
   /** What is live for this month, or null when nothing is. */
   publication: MonthPublicationView | null;
 }
@@ -87,27 +94,31 @@ export interface MonthListItem {
   publishedAt: string | null;
 }
 
-/** One published sheet a reader may download. */
+/** One published sheet a reader may download: the references carry the keys that decrypt it. */
 export interface PublishedMonthSheet {
   id: string;
   month: string;
   formation: string;
   campus: string;
   publishedAt: string;
-}
-
-/** A published file, ready to send. */
-export interface PublishedMonthFile {
-  month: string;
-  bytes: Buffer;
+  pdf: SheetMediaRef;
+  png: SheetMediaRef;
 }
 
 interface ProjectRow {
   id: string;
   month: string;
   settings: SheetSettings;
-  photoMediaId: string | null;
+  photo: SheetMediaRef | null;
   updatedAt: Date;
+}
+
+interface PublicationRow {
+  settingsFingerprint: string;
+  eventsFingerprint: string;
+  pdf: SheetMediaRef;
+  png: SheetMediaRef;
+  publishedAt: Date;
 }
 
 @Injectable()
@@ -116,7 +127,8 @@ export class CalendarMonthsService {
 
   constructor(
     @InjectDataSource() private readonly db: DataSource,
-    private readonly associations: AssociationsService
+    private readonly associations: AssociationsService,
+    private readonly media: CalendarMonthMedia
   ) {}
 
   // ── Scope ──────────────────────────────────────────────────────────────────
@@ -160,6 +172,32 @@ export class CalendarMonthsService {
 
   // ── The editor ─────────────────────────────────────────────────────────────
 
+  /**
+   * The events a month's sheet of `space` draws, in `[from, to]`: the space's OWN feed - what a
+   * student reader of it is shown (validated events reaching the space, "staff" ones withheld),
+   * whoever the editor is. The editor's own agenda may hold more (a members-only event of their
+   * association, a staff reach) or less; neither belongs on a poster for the whole space.
+   */
+  async spaceEvents(space: MonthSpace, window: { from: string; to: string }) {
+    const events = await this.associations.listAggregatedCalendarFeed(
+      window.from,
+      window.to,
+      undefined,
+      {
+        // A space row holds values of the same vocabulary the selection parses (`spaces` CHECKs).
+        selection: {
+          campus: space.campus as SpaceSelection['campus'],
+          formation: space.formation as SpaceSelection['formation'],
+        },
+        spaceReader: true,
+      }
+    );
+    this.logger.debug(
+      `[AGENDA_MONTH] ${space.id.slice(0, 8)} ${window.from.slice(0, 7)}: ${events.length} event(s) on the sheet`
+    );
+    return events;
+  }
+
   /** One month of one space as the editor draws it: its project, its pre-fill, its publication. */
   async editorState(
     space: MonthSpace,
@@ -168,7 +206,7 @@ export class CalendarMonthsService {
   ): Promise<MonthEditorState> {
     const project = await this.projectRow(manager, space.id, month);
     const prefill = project ? null : await this.prefillRow(manager, space.id, month);
-    const publication = project ? await this.publicationView(manager, project.id) : null;
+    const publication = project ? await this.publicationRow(manager, project.id) : null;
     this.logger.debug(
       `[AGENDA_MONTH] state ${space.id.slice(0, 8)} ${month}: project=${project ? 'saved' : 'none'} prefill=${prefill?.month ?? 'none'} published=${publication ? 'yes' : 'no'}`
     );
@@ -177,9 +215,9 @@ export class CalendarMonthsService {
       month,
       project: project ? toProjectView(project) : null,
       prefill: prefill
-        ? { month: prefill.month, settings: prefill.settings, photoMediaId: prefill.photoMediaId }
+        ? { month: prefill.month, settings: prefill.settings, photo: prefill.photo }
         : null,
-      publication,
+      publication: publication ? toPublicationView(publication) : null,
     };
   }
 
@@ -198,10 +236,11 @@ export class CalendarMonthsService {
   }
 
   /**
-   * SAVES a month: its settings, and its photo as `photoSource` names it. The client never sends a
-   * media id: `current` keeps the month's own, `none` drops it, and a month key COPIES the photo of
-   * that month of the same space - the pre-fill of a month never saved. So every id this table
-   * holds came from {@link setPhoto}, which is what makes releasing one safe (`releasePhotos`).
+   * SAVES a month: its settings, and its photo as `photoSource` names it - `current` keeps the
+   * month's own, `none` drops it, a month key COPIES the photo of that month of the same space (the
+   * pre-fill of a month never saved, read from that row, never from the client), and an upload is
+   * CLAIMED for the space inside this transaction. The photo it replaced is released once no row
+   * cites it.
    *
    * @returns the month's state after the save.
    */
@@ -210,141 +249,77 @@ export class CalendarMonthsService {
     month: string,
     settings: SheetSettings,
     photoSource: PhotoSource,
-    authorization: string | undefined
+    caller: MonthCaller
   ): Promise<MonthEditorState> {
-    const { state, released } = await this.db.transaction(async (manager) => {
+    const { state, previous } = await this.db.transaction(async (manager) => {
       await this.lockSpace(manager, space.id);
       const existing = await this.projectRow(manager, space.id, month, true);
-      const previous = existing?.photoMediaId ?? null;
-      const photo = await this.resolvePhoto(manager, space.id, existing, photoSource);
+      // Read before the write: the row object the write replaces is the evidence of what it cited.
+      const previous = existing?.photo?.mediaId ?? null;
+      const photo = await this.resolvePhoto(manager, space.id, existing, photoSource, caller);
       await this.upsertProject(manager, space.id, month, settings, photo);
-      const released = await this.uncitedPhotos(manager, previous, photo);
-      return { state: await this.editorState(space, month, manager), released };
+      return {
+        state: await this.editorState(space, month, manager),
+        previous: previous !== null && previous !== photo?.mediaId ? previous : null,
+      };
     });
     this.logger.log(
-      `[AGENDA_MONTH] saved ${space.id.slice(0, 8)} ${month} (photo: ${photoSource.kind}${photoSource.kind === 'month' ? ` ${photoSource.month}` : ''})`
+      `[AGENDA_MONTH] saved ${space.id.slice(0, 8)} ${month} by ${caller.userId.slice(0, 8)} (photo: ${photoSource.kind}${photoSource.kind === 'month' ? ` ${photoSource.month}` : ''})`
     );
-    await this.releasePhotos(released, authorization);
+    if (previous) await this.media.releaseUncited([previous], `photo of ${month} replaced`);
     return state;
   }
 
   /**
-   * CHOOSING A PHOTO SAVES THE MONTH: the image is stored as a PUBLIC media asset at the 1600 px
-   * `content` bound (the form question's path, `uploadPublicImage`) and the month is saved with it
-   * and with the settings the editor holds - which the palette has just re-derived from that image.
-   * The previous photo is released when no other month of the space still cites it.
-   */
-  async setPhoto(
-    space: MonthSpace,
-    month: string,
-    settings: SheetSettings,
-    file: { buffer: Buffer; mimetype: string },
-    authorization: string
-  ): Promise<MonthEditorState> {
-    const mediaId = await this.associations.uploadPublicImage(file, authorization, 'content');
-    let outcome: { state: MonthEditorState; released: string[] };
-    try {
-      outcome = await this.db.transaction(async (manager) => {
-        await this.lockSpace(manager, space.id);
-        const existing = await this.projectRow(manager, space.id, month, true);
-        const previous = existing?.photoMediaId ?? null;
-        await this.upsertProject(manager, space.id, month, settings, mediaId);
-        const released = await this.uncitedPhotos(manager, previous, mediaId);
-        return { state: await this.editorState(space, month, manager), released };
-      });
-    } catch (err) {
-      // The asset was stored and nothing will ever cite it: it goes, and the failure is the answer.
-      this.logger.warn(
-        `[AGENDA_MONTH] photo save failed for ${space.id.slice(0, 8)} ${month}, releasing ${mediaId}: ${String(err)}`
-      );
-      await this.associations.deleteMediaBestEffort(mediaId, authorization);
-      throw err;
-    }
-    this.logger.log(`[AGENDA_MONTH] photo set for ${space.id.slice(0, 8)} ${month}: ${mediaId}`);
-    await this.releasePhotos(outcome.released, authorization);
-    return outcome.state;
-  }
-
-  /**
-   * STAGES one file of a publish in flight: the PDF or the PNG, tagged with the attempt that sends
-   * it. The two travel in separate requests because the host drops a body over 10 MiB
-   * (docs/wiki/infrastructure/host-waf-body-limit.md); nothing a reader sees changes until
-   * {@link publish} moves both. A month never saved is refused here already.
-   */
-  async stagePart(
-    space: MonthSpace,
-    month: string,
-    kind: PublishedFileKind,
-    attempt: string,
-    bytes: Buffer
-  ): Promise<void> {
-    await this.db.transaction(async (manager) => {
-      await this.lockSpace(manager, space.id);
-      const project = await this.projectRow(manager, space.id, month, true);
-      if (!project) throw notSaved(month);
-      await manager.query(
-        `INSERT INTO calendar_month_publish_parts ("projectId", kind, attempt, bytes)
-          VALUES ($1, $2, $3, $4)
-          ON CONFLICT ("projectId", kind) DO UPDATE SET attempt = EXCLUDED.attempt, bytes = EXCLUDED.bytes`,
-        [project.id, kind, attempt, bytes]
-      );
-    });
-    this.logger.log(
-      `[AGENDA_MONTH] staged the ${kind} of ${space.id.slice(0, 8)} ${month} (attempt ${attempt.slice(0, 8)}, ${bytes.length} B)`
-    );
-  }
-
-  /**
-   * PUBLISHES a saved month: moves the two files staged under `attempt` into its publication, in
-   * one transaction, replacing what was live - so a reader downloads the old pair or the new one,
-   * never one of each. A month never saved is refused (the carte's "a publish saves first": what
-   * goes live must be reproducible by reopening it), and so is an attempt missing a file.
+   * PUBLISHES a saved month: records the PDF and the PNG the editor rendered and uploaded, claimed
+   * for the space inside this transaction, replacing what was live - so a reader downloads the old
+   * pair or the new one, never one of each. A month never saved is refused (the carte's "a publish
+   * saves first": what goes live must be reproducible by reopening it). The pair it replaced is
+   * released once nothing cites it.
    */
   async publish(
     space: MonthSpace,
     month: string,
-    attempt: string,
+    files: { pdf: SheetMediaRef; png: SheetMediaRef },
     fingerprints: { settings: string; events: string },
     caller: MonthCaller
   ): Promise<MonthEditorState> {
-    const state = await this.db.transaction(async (manager) => {
+    const { state, previous } = await this.db.transaction(async (manager) => {
       await this.lockSpace(manager, space.id);
       const project = await this.projectRow(manager, space.id, month, true);
       if (!project) throw notSaved(month);
-      const parts: Array<{ kind: PublishedFileKind }> = await manager.query(
-        `SELECT kind FROM calendar_month_publish_parts WHERE "projectId" = $1 AND attempt = $2`,
-        [project.id, attempt]
+      await this.media.claim(
+        manager,
+        [files.pdf.mediaId, files.png.mediaId],
+        caller.userId,
+        space.id
       );
-      const kinds = new Set(parts.map((p) => p.kind));
-      if (!kinds.has('pdf') || !kinds.has('png')) {
-        this.logger.warn(
-          `[AGENDA_MONTH] publish of ${space.id.slice(0, 8)} ${month} refused: attempt ${attempt.slice(0, 8)} holds ${[...kinds].join('+') || 'no file'}`
-        );
-        throw new ConflictException({
-          code: CALENDAR_MONTH_ERROR.PARTS_MISSING,
-          message: 'Both files of this publish were not received; publish again',
-        });
-      }
+      const old = await this.publicationRow(manager, project.id);
       await manager.query(
         `INSERT INTO calendar_month_publications
            ("projectId", pdf, png, "settingsFingerprint", "eventsFingerprint", "publishedAt")
-         SELECT $1,
-           (SELECT bytes FROM calendar_month_publish_parts WHERE "projectId" = $1 AND kind = 'pdf'),
-           (SELECT bytes FROM calendar_month_publish_parts WHERE "projectId" = $1 AND kind = 'png'),
-           $2, $3, clock_timestamp()
+         VALUES ($1, $2::jsonb, $3::jsonb, $4, $5, clock_timestamp())
          ON CONFLICT ("projectId") DO UPDATE SET pdf = EXCLUDED.pdf, png = EXCLUDED.png,
            "settingsFingerprint" = EXCLUDED."settingsFingerprint",
            "eventsFingerprint" = EXCLUDED."eventsFingerprint", "publishedAt" = EXCLUDED."publishedAt"`,
-        [project.id, fingerprints.settings, fingerprints.events]
+        [
+          project.id,
+          JSON.stringify(files.pdf),
+          JSON.stringify(files.png),
+          fingerprints.settings,
+          fingerprints.events,
+        ]
       );
-      await manager.query(`DELETE FROM calendar_month_publish_parts WHERE "projectId" = $1`, [
-        project.id,
-      ]);
-      return this.editorState(space, month, manager);
+      const kept = new Set([files.pdf.mediaId, files.png.mediaId]);
+      return {
+        state: await this.editorState(space, month, manager),
+        previous: old ? [old.pdf.mediaId, old.png.mediaId].filter((id) => !kept.has(id)) : [],
+      };
     });
     this.logger.log(
-      `[AGENDA_MONTH] published ${space.id.slice(0, 8)} ${month} by ${caller.userId.slice(0, 8)} (attempt ${attempt.slice(0, 8)})`
+      `[AGENDA_MONTH] published ${space.id.slice(0, 8)} ${month} by ${caller.userId.slice(0, 8)} (pdf ${files.pdf.size} B, png ${files.png.size} B)`
     );
+    await this.media.releaseUncited(previous, `publication of ${month} replaced`);
     return state;
   }
 
@@ -354,39 +329,45 @@ export class CalendarMonthsService {
     month: string,
     caller: MonthCaller
   ): Promise<MonthEditorState> {
-    const state = await this.db.transaction(async (manager) => {
+    const { state, previous } = await this.db.transaction(async (manager) => {
       await this.lockSpace(manager, space.id);
       const project = await this.projectRow(manager, space.id, month, true);
       if (!project) throw notSaved(month);
+      const old = await this.publicationRow(manager, project.id);
       await manager.query(`DELETE FROM calendar_month_publications WHERE "projectId" = $1`, [
         project.id,
       ]);
-      return this.editorState(space, month, manager);
+      return {
+        state: await this.editorState(space, month, manager),
+        previous: old ? [old.pdf.mediaId, old.png.mediaId] : [],
+      };
     });
     this.logger.log(
       `[AGENDA_MONTH] unpublished ${space.id.slice(0, 8)} ${month} by ${caller.userId.slice(0, 8)}`
     );
+    await this.media.releaseUncited(previous, `publication of ${month} withdrawn`);
     return state;
   }
 
   // ── The readers ────────────────────────────────────────────────────────────
 
   /**
-   * The published sheets of `month` the caller may download: those of the spaces their agenda
-   * reaches, of the spaces they manage, every one for the platform admin. Empty is the common
-   * answer, and the agenda then draws no button (owner: "Le bouton n'apparait pas avant que ce soit
-   * pret").
+   * The published sheets of `month` the caller may download, with the references (and so the keys)
+   * that open them: those of the spaces their agenda reaches, of the spaces they manage, every one
+   * for the platform admin. Empty is the common answer, and the agenda then draws no button (owner:
+   * "Le bouton n'apparait pas avant que ce soit pret").
    */
   async publishedSheets(month: string, caller: MonthCaller): Promise<PublishedMonthSheet[]> {
-    const rows: Array<PublishedMonthSheet & { spaceId: string; publishedAt: Date }> =
-      await this.db.query(
-        `SELECT p.id, p.month, p."spaceId", s.formation, s.campus, pub."publishedAt"
-          FROM calendar_month_publications pub
-          JOIN calendar_month_projects p ON p.id = pub."projectId"
-          JOIN spaces s ON s.id = p."spaceId"
-          WHERE p.month = $1 ORDER BY s.campus, s.formation`,
-        [month]
-      );
+    const rows: Array<
+      Omit<PublishedMonthSheet, 'publishedAt'> & { spaceId: string; publishedAt: Date }
+    > = await this.db.query(
+      `SELECT p.id, p.month, p."spaceId", s.formation, s.campus, pub."publishedAt", pub.pdf, pub.png
+        FROM calendar_month_publications pub
+        JOIN calendar_month_projects p ON p.id = pub."projectId"
+        JOIN spaces s ON s.id = p."spaceId"
+        WHERE p.month = $1 ORDER BY s.campus, s.formation`,
+      [month]
+    );
     if (rows.length === 0) return [];
     const readable = await this.readableFilter(caller);
     const sheets = rows
@@ -397,49 +378,13 @@ export class CalendarMonthsService {
         formation: r.formation,
         campus: r.campus,
         publishedAt: new Date(r.publishedAt).toISOString(),
+        pdf: r.pdf,
+        png: r.png,
       }));
     this.logger.debug(
       `[AGENDA_MONTH] ${month}: ${sheets.length} of ${rows.length} published sheet(s) readable by ${caller.userId.slice(0, 8)}`
     );
     return sheets;
-  }
-
-  /**
-   * One published file of the month project `projectId`, if the caller may read it.
-   *
-   * @throws NotFoundException when nothing is published under that id OR the caller may not read
-   *   it - one answer, as for every other agenda object a reader cannot see.
-   */
-  async publishedFile(
-    projectId: string,
-    kind: 'pdf' | 'png',
-    caller: MonthCaller
-  ): Promise<PublishedMonthFile> {
-    const rows: Array<{
-      month: string;
-      spaceId: string;
-      formation: string;
-      campus: string;
-      bytes: Buffer;
-    }> = await this.db.query(
-      `SELECT p.month, p."spaceId", s.formation, s.campus, pub.${kind === 'pdf' ? 'pdf' : 'png'} AS bytes
-        FROM calendar_month_publications pub
-        JOIN calendar_month_projects p ON p.id = pub."projectId"
-        JOIN spaces s ON s.id = p."spaceId"
-        WHERE pub."projectId" = $1`,
-      [projectId]
-    );
-    const row = rows[0];
-    if (!row || !(await this.readableFilter(caller))(row)) {
-      this.logger.warn(
-        `[AGENDA_MONTH] ${caller.userId.slice(0, 8)} asked for the ${kind} of ${projectId.slice(0, 8)}: ${row ? 'not a reader of its space' : 'nothing published'} - answered 404`
-      );
-      throw new NotFoundException('Published month not found');
-    }
-    this.logger.debug(
-      `[AGENDA_MONTH] ${kind} of ${row.month} (${row.formation} x ${row.campus}) sent to ${caller.userId.slice(0, 8)}`
-    );
-    return { month: row.month, bytes: Buffer.from(row.bytes) };
   }
 
   /**
@@ -477,7 +422,7 @@ export class CalendarMonthsService {
     forUpdate = false
   ): Promise<ProjectRow | null> {
     const rows: ProjectRow[] = await manager.query(
-      `SELECT id, month, settings, "photoMediaId", "updatedAt" FROM calendar_month_projects
+      `SELECT id, month, settings, photo, "updatedAt" FROM calendar_month_projects
         WHERE "spaceId" = $1 AND month = $2${forUpdate ? ' FOR UPDATE' : ''}`,
       [spaceId, month]
     );
@@ -491,26 +436,23 @@ export class CalendarMonthsService {
     month: string
   ): Promise<ProjectRow | null> {
     const rows: ProjectRow[] = await manager.query(
-      `SELECT id, month, settings, "photoMediaId", "updatedAt" FROM calendar_month_projects
+      `SELECT id, month, settings, photo, "updatedAt" FROM calendar_month_projects
         WHERE "spaceId" = $1 AND month < $2 ORDER BY month DESC LIMIT 1`,
       [spaceId, month]
     );
     return rows[0] ?? null;
   }
 
-  private async publicationView(
+  private async publicationRow(
     manager: EntityManager,
     projectId: string
-  ): Promise<MonthPublicationView | null> {
-    const rows: Array<Omit<MonthPublicationView, 'publishedAt'> & { publishedAt: Date }> =
-      await manager.query(
-        `SELECT "publishedAt", "settingsFingerprint", "eventsFingerprint",
-            octet_length(pdf)::int AS "pdfBytes", octet_length(png)::int AS "pngBytes"
-          FROM calendar_month_publications WHERE "projectId" = $1`,
-        [projectId]
-      );
-    const row = rows[0];
-    return row ? { ...row, publishedAt: new Date(row.publishedAt).toISOString() } : null;
+  ): Promise<PublicationRow | null> {
+    const rows: PublicationRow[] = await manager.query(
+      `SELECT "publishedAt", "settingsFingerprint", "eventsFingerprint", pdf, png
+        FROM calendar_month_publications WHERE "projectId" = $1`,
+      [projectId]
+    );
+    return rows[0] ?? null;
   }
 
   /** The photo a save leaves the month with, from `source` (see {@link save}). */
@@ -518,18 +460,28 @@ export class CalendarMonthsService {
     manager: EntityManager,
     spaceId: string,
     existing: ProjectRow | null,
-    source: PhotoSource
-  ): Promise<string | null> {
-    if (source.kind === 'current') return existing?.photoMediaId ?? null;
-    if (source.kind === 'none') return null;
-    const from = await this.projectRow(manager, spaceId, source.month);
-    if (!from) {
-      throw new ConflictException({
-        code: CALENDAR_MONTH_ERROR.PHOTO_SOURCE_INVALID,
-        message: `No saved month ${source.month} in this space to take the photo from`,
-      });
+    source: PhotoSource,
+    caller: MonthCaller
+  ): Promise<SheetMediaRef | null> {
+    switch (source.kind) {
+      case 'current':
+        return existing?.photo ?? null;
+      case 'none':
+        return null;
+      case 'upload':
+        await this.media.claim(manager, [source.ref.mediaId], caller.userId, spaceId);
+        return source.ref;
+      case 'month': {
+        const from = await this.projectRow(manager, spaceId, source.month);
+        if (!from) {
+          throw new ConflictException({
+            code: CALENDAR_MONTH_ERROR.PHOTO_SOURCE_INVALID,
+            message: `No saved month ${source.month} in this space to take the photo from`,
+          });
+        }
+        return from.photo;
+      }
     }
-    return from.photoMediaId;
   }
 
   private async upsertProject(
@@ -537,50 +489,15 @@ export class CalendarMonthsService {
     spaceId: string,
     month: string,
     settings: SheetSettings,
-    photoMediaId: string | null
+    photo: SheetMediaRef | null
   ): Promise<void> {
     await manager.query(
-      `INSERT INTO calendar_month_projects ("spaceId", month, settings, "photoMediaId")
-        VALUES ($1, $2, $3::jsonb, $4)
+      `INSERT INTO calendar_month_projects ("spaceId", month, settings, photo)
+        VALUES ($1, $2, $3::jsonb, $4::jsonb)
         ON CONFLICT ("spaceId", month) DO UPDATE SET settings = EXCLUDED.settings,
-          "photoMediaId" = EXCLUDED."photoMediaId", "updatedAt" = clock_timestamp()`,
-      [spaceId, month, JSON.stringify(settings), photoMediaId]
+          photo = EXCLUDED.photo, "updatedAt" = clock_timestamp()`,
+      [spaceId, month, JSON.stringify(settings), photo ? JSON.stringify(photo) : null]
     );
-  }
-
-  /**
-   * Of the photos a write stopped citing (`previous`, minus the one it now cites), those NO month
-   * cites any more - read under the space's lock, after the write, so a copy made by another save
-   * of the same space is seen.
-   */
-  private async uncitedPhotos(
-    manager: EntityManager,
-    previous: string | null,
-    kept: string | null
-  ): Promise<string[]> {
-    if (previous === null || previous === kept) return [];
-    const cited: unknown[] = await manager.query(
-      `SELECT 1 FROM calendar_month_projects WHERE "photoMediaId" = $1 LIMIT 1`,
-      [previous]
-    );
-    return cited.length === 0 ? [previous] : [];
-  }
-
-  /**
-   * Deletes photos no month cites, after the write committed. The ALLOWLIST is the column: every id
-   * named here was read from `calendar_month_projects."photoMediaId"`, which only {@link setPhoto}
-   * fills (a save copies one month's id to another, never takes one from the client) - so this
-   * can never delete a logo, a poster or another feature's asset.
-   */
-  private async releasePhotos(ids: string[], authorization: string | undefined): Promise<void> {
-    for (const id of ids) {
-      if (!authorization) {
-        this.logger.warn(`[AGENDA_MONTH] photo ${id} is uncited but no credential to release it`);
-        continue;
-      }
-      this.logger.log(`[AGENDA_MONTH] releasing photo ${id}: no month cites it any more`);
-      await this.associations.deleteMediaBestEffort(id, authorization);
-    }
   }
 }
 
@@ -589,8 +506,18 @@ function toProjectView(row: ProjectRow): MonthProjectView {
     id: row.id,
     month: row.month,
     settings: row.settings,
-    photoMediaId: row.photoMediaId,
+    photo: row.photo,
     updatedAt: new Date(row.updatedAt).toISOString(),
+  };
+}
+
+function toPublicationView(row: PublicationRow): MonthPublicationView {
+  return {
+    publishedAt: new Date(row.publishedAt).toISOString(),
+    settingsFingerprint: row.settingsFingerprint,
+    eventsFingerprint: row.eventsFingerprint,
+    pdf: row.pdf,
+    png: row.png,
   };
 }
 

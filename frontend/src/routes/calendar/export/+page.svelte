@@ -26,19 +26,19 @@
     listMonthSpaces,
     listSavedMonths,
     publishMonth,
+    listMonthSheetEvents,
     saveMonthProject,
-    setMonthPhoto,
     unpublishMonth,
     type AssociationCalendarFeedEvent,
     type MonthEditorState,
     type MonthListItem,
+    type MonthPhotoSource,
     type MonthSpace,
   } from '$lib/associations/api';
   import {
     buildPreviewInnerHtml,
     exportCalendarMonth,
     renderCalendarMonthFiles,
-    savedPhotoDataUrl,
     DEFAULT_EXPORT_OPTIONS,
     VIGNETTE_MAX,
     SCRIM_MAX,
@@ -64,6 +64,11 @@
     type PublicationStaleness,
     type SheetSettings,
   } from '$lib/calendar/monthProject';
+  import {
+    sheetPhotoDataUrl,
+    uploadSheetMedia,
+    type SheetMediaRef,
+  } from '$lib/calendar/monthMedia';
   import { prepareQuestionImage, questionImageUploadError } from '$lib/forms/questionImage';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
   import {
@@ -130,18 +135,30 @@
     void loadMonth();
   }
 
-  /** The month the events on screen are, null while none is loaded - the staleness check reads it. */
-  let eventsMonth = $state<string | null>(null);
+  /**
+   * WHICH sheet the events on screen are - `space|month`, the space empty without one - or null
+   * while none is loaded. The staleness check and the publish read it: between two months, or two
+   * spaces, the events on screen are not the target's.
+   */
+  let eventsTarget = $state<string | null>(null);
   /** Bumped by every events load, so a slower answer for a month left behind is dropped. */
   let eventsSeq = 0;
+
+  /** The key `eventsTarget` compares: one space's one month. */
+  function targetKey(space: string, month: string): string {
+    return `${space}|${month}`;
+  }
 
   async function loadMonth() {
     void loadProject();
     const seq = ++eventsSeq;
-    const asked = monthKeyOf(focusDate);
-    if (!filterAssociationId && !isAgendaSelected(selection)) {
+    const askedMonth = monthKeyOf(focusDate);
+    // With a space, the sheet is the SPACE's (review of #4342): the events its students are shown,
+    // the same for every editor - never the editor's own agenda.
+    const askedSpace = projectMode ? spaceId : '';
+    if (!askedSpace && !filterAssociationId && !isAgendaSelected(selection)) {
       events = [];
-      eventsMonth = null;
+      eventsTarget = null;
       loading = false;
       return;
     }
@@ -151,36 +168,46 @@
     try {
       const start = new Date(focusDate.getFullYear(), focusDate.getMonth(), 1, 0, 0, 0, 0);
       const end = new Date(focusDate.getFullYear(), focusDate.getMonth() + 1, 0, 23, 59, 59, 999);
-      found = await listAggregatedCalendarFeed({
-        from: start.toISOString(),
-        to: end.toISOString(),
-        associationId: filterAssociationId || undefined,
-        campus: filterAssociationId ? undefined : selection.campus || undefined,
-        formation: filterAssociationId ? undefined : selection.formation || undefined,
-      });
+      const range = { from: start.toISOString(), to: end.toISOString() };
+      found = askedSpace
+        ? await listMonthSheetEvents(askedSpace, range)
+        : await listAggregatedCalendarFeed({
+            ...range,
+            associationId: filterAssociationId || undefined,
+            campus: filterAssociationId ? undefined : selection.campus || undefined,
+            formation: filterAssociationId ? undefined : selection.formation || undefined,
+          });
       loaded = true;
     } catch (err) {
-      Log.d('calendar.export: events load failed, sheet drawn empty', { month: asked, err });
+      Log.w('calendar.export: events load failed, sheet drawn empty', { month: askedMonth, err });
     }
     if (seq !== eventsSeq) return;
     events = found;
-    // A failed load draws an empty sheet, never one the staleness check may compare.
-    eventsMonth = loaded ? asked : null;
+    // A failed load draws an empty sheet, never one the staleness check or a publish may use.
+    eventsTarget = loaded ? targetKey(askedSpace, askedMonth) : null;
     loading = false;
   }
 
+  /**
+   * NOTHING MOVES WHILE A WRITE IS IN FLIGHT (review of #4342): a publish renders and uploads for
+   * seconds, and the month it was asked for must stay the month on screen - so every navigation
+   * waits for `busy` to clear, and its control is disabled meanwhile.
+   */
   function prevMonth() {
+    if (busy) return;
     focusDate = new Date(focusDate.getFullYear(), focusDate.getMonth() - 1, 1);
     void loadMonth();
   }
 
   function nextMonth() {
+    if (busy) return;
     focusDate = new Date(focusDate.getFullYear(), focusDate.getMonth() + 1, 1);
     void loadMonth();
   }
 
   /** Opens a saved month from the list: the past is reopened as it was saved. */
   function openMonth(key: string) {
+    if (busy) return;
     const d = dateOfMonthKey(key);
     if (!d) return;
     focusDate = d;
@@ -224,11 +251,11 @@
   let monthState = $state<MonthEditorState<SheetSettings> | null>(null);
   let savedMonths = $state<MonthListItem[]>([]);
   /**
-   * The photo the editor shows, by its public media id, and the EARLIER month it is pre-filled from
-   * when this month was never saved - a save then copies that month's photo on the server.
+   * The photo the editor shows - its media reference - and the EARLIER month it is pre-filled from
+   * when this month was never saved: a save then makes the server take that month's photo.
    */
-  let photo = $state<{ mediaId: string | null; fromMonth: string | null }>({
-    mediaId: null,
+  let photo = $state<{ ref: SheetMediaRef | null; fromMonth: string | null }>({
+    ref: null,
     fromMonth: null,
   });
   /** The one write in flight: every action waits for none, so two never race. */
@@ -240,13 +267,27 @@
 
   const project = $derived(monthState?.project ?? null);
   const publication = $derived(monthState?.publication ?? null);
+  /**
+   * Whether the month on screen IS the one the server state describes (review of #4342, M1): a
+   * save or a publish acts on the state it read, so neither is offered between a navigation and
+   * the load that answers it.
+   */
+  const onTarget = $derived(
+    monthState !== null && monthState.month === monthKey && monthState.space.id === spaceId
+  );
+  /**
+   * A SAVED PHOTO THE SHEET ON SCREEN DOES NOT DRAW (review of #4342, M2): its decryption failed,
+   * so publishing now would freeze a sheet without the photo the month says it has. Publishing is
+   * refused, and the panel says why, until the photo is chosen again or removed.
+   */
+  const photoMissing = $derived(photo.ref !== null && opts.bgDataUrl === null);
   /** Whether what the editor shows differs from what the server holds for this month. */
   const dirty = $derived(
     projectMode &&
       monthState !== null &&
       (project === null ||
         !sameSettings(sheetSettingsOf(opts), project.settings) ||
-        photo.mediaId !== project.photoMediaId)
+        (photo.ref?.mediaId ?? null) !== (project.photo?.mediaId ?? null))
   );
 
   /** Loads the caller's spaces, then picks the first: a BDE usually manages one. */
@@ -254,7 +295,7 @@
     try {
       spaces = await listMonthSpaces();
     } catch (err) {
-      Log.d('calendar.export: month spaces unavailable, nothing can be saved', err);
+      Log.w('calendar.export: month spaces unavailable, nothing can be saved', err);
       spaces = [];
     }
     spaceId = spaces[0]?.id ?? '';
@@ -263,6 +304,7 @@
   }
 
   function spaceChanged(next: string) {
+    if (busy) return;
     spaceId = next;
     if (space) selection = { campus: space.campus, formation: space.formation } as AgendaSelection;
     void loadMonth();
@@ -282,7 +324,7 @@
       savedMonths = months;
       await applyLoadedState(state, seq);
     } catch (err) {
-      Log.d('calendar.export: month load failed', { month: askedMonth, err });
+      Log.w('calendar.export: month load failed', { month: askedMonth, err });
       if (seq === loadSeq) showToast(m.calendar_month_load_failed(), 'error');
     }
   }
@@ -291,26 +333,49 @@
   async function applyLoadedState(state: MonthEditorState<SheetSettings>, seq: number) {
     const source = state.project ?? state.prefill;
     const nextPhoto = {
-      mediaId: source?.photoMediaId ?? null,
+      ref: source?.photo ?? null,
       fromMonth: state.project ? null : (state.prefill?.month ?? null),
     };
-    const bgDataUrl = nextPhoto.mediaId ? await savedPhotoDataUrl(nextPhoto.mediaId) : null;
-    if (seq !== loadSeq) return;
+    let bgDataUrl: string | null = null;
+    let photoFailed = false;
+    if (nextPhoto.ref) {
+      try {
+        bgDataUrl = await sheetPhotoDataUrl(nextPhoto.ref);
+      } catch (err) {
+        photoFailed = true;
+        console.error(
+          `[calendar.export] the photo of ${state.month} could not be decrypted - publishing is refused until it is replaced or removed:`,
+          { mediaId: nextPhoto.ref.mediaId, err }
+        );
+      }
+    }
+    // Only the load still asked for, and only for the month and space still on screen.
+    if (seq !== loadSeq || state.month !== monthKey || state.space.id !== spaceId) return;
     monthState = state;
     photo = nextPhoto;
     opts = { ...DEFAULT_EXPORT_OPTIONS, ...source?.settings, bgDataUrl };
+    if (photoFailed) showToast(m.calendar_month_photo_load_failed(), 'error');
     Log.d('calendar.export: month opened', {
       month: state.month,
       saved: !!state.project,
       prefilledFrom: nextPhoto.fromMonth,
       published: !!state.publication,
+      photoFailed,
     });
   }
 
-  /** Takes the server's answer to a WRITE: the controls keep what the user is looking at. */
+  /**
+   * Takes the server's answer to a WRITE. The list of saved months follows it whatever is on
+   * screen; the controls take it only when it IS the month and space on screen - a write that
+   * answers after the editor moved never puts the old month into the new one (review of #4342).
+   */
   function applyWrittenState(state: MonthEditorState<SheetSettings>) {
-    monthState = state;
-    photo = { mediaId: state.project?.photoMediaId ?? null, fromMonth: null };
+    if (state.space.id !== spaceId) {
+      Log.w('calendar.export: a write answered for a space no longer on screen, dropped', {
+        month: state.month,
+      });
+      return;
+    }
     const known = savedMonths.find((s) => s.month === state.month);
     const publishedAt = state.publication?.publishedAt ?? null;
     savedMonths = known
@@ -318,6 +383,15 @@
       : [...savedMonths, { month: state.month, publishedAt }].sort((a, b) =>
           b.month.localeCompare(a.month)
         );
+    if (state.month !== monthKey) {
+      Log.w('calendar.export: a write answered for a month no longer on screen, list only', {
+        month: state.month,
+        onScreen: monthKey,
+      });
+      return;
+    }
+    monthState = state;
+    photo = { ref: state.project?.photo ?? null, fromMonth: null };
   }
 
   /** Bumped by every staleness computation, so an older one finishing late is dropped. */
@@ -333,12 +407,13 @@
     const pub = monthState?.publication;
     const saved = monthState?.project;
     const month = monthState?.month;
-    if (!pub || !saved || loading || month !== eventsMonth) {
+    const target = monthState ? targetKey(monthState.space.id, monthState.month) : null;
+    if (!pub || !saved || !month || loading || target !== eventsTarget) {
       staleness = null;
       return;
     }
     const [s, e] = await Promise.all([
-      settingsFingerprint(saved.settings, saved.photoMediaId),
+      settingsFingerprint(saved.settings, saved.photo?.mediaId ?? null),
       eventsFingerprint(month, events),
     ]);
     if (seq !== stalenessSeq) return;
@@ -375,28 +450,51 @@
       : ''
   );
 
-  /** Saves the month as the editor shows it. Resolves whether it reached the server. */
-  async function saveMonth(): Promise<boolean> {
-    if (!projectMode || !space) return false;
-    const settings = sheetSettingsOf(opts);
-    const source = photoSourceOf(photo);
+  /** One space's one month: what a write is about, fixed when it is asked. */
+  interface MonthTarget {
+    spaceId: string;
+    month: string;
+  }
+
+  /**
+   * Saves `target` with `settings` and the photo `source` names, and answers the server's state -
+   * null when the save did not reach it (a toast already said so).
+   */
+  async function saveMonth(
+    target: MonthTarget,
+    settings: SheetSettings,
+    source: MonthPhotoSource
+  ): Promise<MonthEditorState<SheetSettings> | null> {
     try {
-      const state = await saveMonthProject(space.id, monthKey, settings, source);
+      const state = await saveMonthProject<SheetSettings>(
+        target.spaceId,
+        target.month,
+        settings,
+        source
+      );
       applyWrittenState(state);
-      Log.d('calendar.export: month saved', { month: monthKey, photoSource: source });
-      return true;
+      Log.d('calendar.export: month saved', { month: target.month, photoSource: source });
+      return state;
     } catch (err) {
-      Log.d('calendar.export: month save failed', { month: monthKey, err });
+      Log.w('calendar.export: month save failed', { month: target.month, err });
       showToast(m.calendar_month_save_failed(), 'error');
-      return false;
+      return null;
     }
   }
 
+  /** The photo source of a save, from what the editor shows. */
+  function editorPhotoSource(): MonthPhotoSource {
+    return photoSourceOf({ mediaId: photo.ref?.mediaId ?? null, fromMonth: photo.fromMonth });
+  }
+
   async function handleSave() {
-    if (busy) return;
+    if (busy || !space || !onTarget) return;
     busy = 'save';
     try {
-      if (await saveMonth()) showToast(m.calendar_month_saved_toast(), 'info');
+      const target = { spaceId: space.id, month: monthKey };
+      if (await saveMonth(target, sheetSettingsOf(opts), editorPhotoSource())) {
+        showToast(m.calendar_month_saved_toast(), 'info');
+      }
     } finally {
       busy = null;
     }
@@ -404,35 +502,68 @@
 
   /**
    * PUBLISHING SAVES FIRST, THEN FREEZES TWO FILES: the PDF and the PNG rendered once from what was
-   * just saved and the live events, so what readers download is exactly what was validated, and
-   * reopening the month reproduces it. A failed save abandons the publish.
+   * just saved and the space's events, encrypted and uploaded to the media service, then cited by
+   * one small commit - so what readers download is exactly what was validated, and reopening the
+   * month reproduces it. A failed save abandons the publish.
+   *
+   * EVERYTHING IT USES IS READ AT THE CLICK (review of #4342, M1): the space, the month, the events
+   * and the options are a snapshot, and nothing after an await reads the page again - the render
+   * and the uploads take seconds, and what they freeze is what was on screen when it was asked.
    */
   async function handlePublish() {
-    // Only the events of THIS month, loaded: a failed or late load would freeze a wrong sheet.
-    if (busy || !space || eventsMonth !== monthKey) return;
+    // Only the events of THIS month of THIS space, loaded: a failed or late load would freeze a
+    // wrong sheet.
+    if (busy || !space || !onTarget || eventsTarget !== targetKey(space.id, monthKey)) return;
+    const snap = {
+      target: { spaceId: space.id, month: monthKey },
+      focusDate: new Date(focusDate),
+      events: $state.snapshot(events) as AssociationCalendarFeedEvent[],
+      opts: $state.snapshot(opts) as Required<CalendarExportOptions>,
+      photoSource: editorPhotoSource(),
+      photoRef: photo.ref,
+      saved: monthState?.project ?? null,
+      dirty,
+    };
+    if (snap.photoRef && !snap.opts.bgDataUrl) {
+      console.error(
+        `[calendar.export] publish of ${snap.target.month} refused: its saved photo is not drawn on the sheet`,
+        { mediaId: snap.photoRef.mediaId }
+      );
+      showToast(m.calendar_month_photo_load_failed(), 'error');
+      return;
+    }
     busy = 'publish';
     try {
-      if (dirty && !(await saveMonth())) return;
-      const saved = monthState?.project;
+      let saved = snap.saved;
+      if (snap.dirty) {
+        const state = await saveMonth(snap.target, sheetSettingsOf(snap.opts), snap.photoSource);
+        if (!state) return;
+        saved = state.project;
+      }
       if (!saved) return;
-      const files = await renderCalendarMonthFiles(events, focusDate, opts);
-      const [s, e] = await Promise.all([
-        settingsFingerprint(saved.settings, saved.photoMediaId),
-        eventsFingerprint(monthKey, events),
+      const files = await renderCalendarMonthFiles(snap.events, snap.focusDate, snap.opts);
+      const name = `canari-agenda-${snap.target.month}`;
+      const [pdf, png, s, e] = await Promise.all([
+        uploadSheetMedia(files.pdf, `${name}.pdf`, 'application/pdf'),
+        uploadSheetMedia(files.png, `${name}.png`, 'image/png'),
+        settingsFingerprint(saved.settings, saved.photo?.mediaId ?? null),
+        eventsFingerprint(snap.target.month, snap.events),
       ]);
-      const state = await publishMonth<SheetSettings>(space.id, monthKey, files, {
-        settingsFingerprint: s,
-        eventsFingerprint: e,
-      });
+      const state = await publishMonth<SheetSettings>(
+        snap.target.spaceId,
+        snap.target.month,
+        { pdf, png },
+        { settingsFingerprint: s, eventsFingerprint: e }
+      );
       applyWrittenState(state);
-      Log.d('calendar.export: month published', {
-        month: monthKey,
+      Log.i('calendar.export: month published', {
+        month: snap.target.month,
         pdfBytes: files.pdf.size,
         pngBytes: files.png.size,
       });
       showToast(m.calendar_month_published_toast(), 'info');
     } catch (err) {
-      Log.d('calendar.export: month publish failed', { month: monthKey, err });
+      Log.w('calendar.export: month publish failed', { month: snap.target.month, err });
       showToast(uploadFailureText(err, m.calendar_month_publish_failed()), 'error');
     } finally {
       busy = null;
@@ -440,18 +571,19 @@
   }
 
   async function handleUnpublish() {
-    if (busy || !space) return;
+    if (busy || !space || !onTarget) return;
+    const target = { spaceId: space.id, month: monthKey };
     const confirmed = await showConfirm(
-      m.calendar_month_unpublish_confirm({ month: monthName(monthKey) }),
+      m.calendar_month_unpublish_confirm({ month: monthName(target.month) }),
       { danger: true, confirmLabel: m.calendar_month_unpublish() }
     );
-    if (!confirmed) return;
+    if (!confirmed || busy) return;
     busy = 'unpublish';
     try {
-      applyWrittenState(await unpublishMonth<SheetSettings>(space.id, monthKey));
-      Log.d('calendar.export: month unpublished', { month: monthKey });
+      applyWrittenState(await unpublishMonth<SheetSettings>(target.spaceId, target.month));
+      Log.i('calendar.export: month unpublished', { month: target.month });
     } catch (err) {
-      Log.d('calendar.export: month unpublish failed', { month: monthKey, err });
+      Log.w('calendar.export: month unpublish failed', { month: target.month, err });
       showToast(m.calendar_month_unpublish_failed(), 'error');
     } finally {
       busy = null;
@@ -465,8 +597,9 @@
    * It does NOT re-derive on a reset: a reset is a request for the defaults, and silently putting
    * the picture's colours back would make the button do nothing visible.
    *
-   * WITH A SPACE, CHOOSING A PHOTO SAVES THE MONTH: the picture is stored as a public media asset
-   * (never a data URL in the project) and the month is saved with it and the colours just derived.
+   * WITH A SPACE, CHOOSING A PHOTO SAVES THE MONTH: the picture is encrypted and uploaded to the
+   * media service (never a data URL in the project), and the month is saved citing it and the
+   * colours just derived - the save claims it for the space.
    */
   async function handleBgChange(e: Event) {
     const input = e.target as HTMLInputElement;
@@ -480,18 +613,20 @@
       if (palette) opts = { ...opts, ...palette };
       return;
     }
+    if (!onTarget) return;
+    const target = { spaceId: space.id, month: monthKey };
     busy = 'photo';
     try {
       const prepared = await prepareQuestionImage(file);
       const dataUrl = await fileToDataUrl(prepared);
       const palette = await paletteFromImage(dataUrl);
       const next = { ...opts, ...palette, bgDataUrl: dataUrl };
-      const state = await setMonthPhoto(space.id, monthKey, sheetSettingsOf(next), prepared);
-      opts = next;
-      applyWrittenState(state);
-      Log.d('calendar.export: month photo set', { month: monthKey });
+      const ref = await uploadSheetMedia(prepared, prepared.name || 'photo');
+      const state = await saveMonth(target, sheetSettingsOf(next), { upload: ref });
+      if (state && state.space.id === spaceId && state.month === monthKey) opts = next;
+      Log.d('calendar.export: month photo set', { month: target.month, saved: !!state });
     } catch (err) {
-      Log.d('calendar.export: month photo failed', { month: monthKey, err });
+      Log.w('calendar.export: month photo failed', { month: target.month, err });
       showToast(questionImageUploadError(err), 'error');
     } finally {
       busy = null;
@@ -501,7 +636,7 @@
   /** Drops the photo from what the editor shows; with a space, the next save drops it too. */
   function clearBg() {
     opts.bgDataUrl = null;
-    photo = { mediaId: null, fromMonth: null };
+    photo = { ref: null, fromMonth: null };
   }
 
   // ── Live preview ─────────────────────────────────────────────────
@@ -655,6 +790,7 @@
                   label={m.calendar_month_space_picker()}
                   triggerClass="border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2 text-left text-sm font-medium"
                   onValueChange={spaceChanged}
+                  disabled={busy !== null}
                 />
               {:else if space}
                 <p class="text-text-muted text-xs font-bold">{m.calendar_month_space_picker()}</p>
@@ -676,6 +812,7 @@
               <button
                 type="button"
                 onclick={prevMonth}
+                disabled={busy !== null}
                 class="ui-icon-button border-cn-border text-text-main hover:bg-cn-bg rounded-xl border transition-colors"
                 aria-label={m.calendar_prev_month()}
               >
@@ -687,6 +824,7 @@
               <button
                 type="button"
                 onclick={nextMonth}
+                disabled={busy !== null}
                 class="ui-icon-button border-cn-border text-text-main hover:bg-cn-bg rounded-xl border transition-colors"
                 aria-label={m.calendar_next_month()}
               >
@@ -906,6 +1044,11 @@
               <p class="text-text-muted text-xs" data-testid="month-project-status">
                 {projectStatus}
               </p>
+              {#if photoMissing}
+                <p class="text-red-err text-xs font-semibold" data-testid="month-photo-load-failed">
+                  {m.calendar_month_photo_load_failed()}
+                </p>
+              {/if}
               {#if publication}
                 <p class="text-text-main text-xs font-semibold" data-testid="month-published-on">
                   {m.calendar_month_published_on({ date: publishedOn })}
@@ -929,7 +1072,7 @@
                   class="flex-1 basis-32"
                   data-testid="month-save"
                   onclick={handleSave}
-                  disabled={busy !== null || !dirty}
+                  disabled={busy !== null || !onTarget || !dirty}
                   aria-busy={busy === 'save'}
                 >
                   <Save size={16} aria-hidden="true" />
@@ -939,7 +1082,11 @@
                   class="flex-1 basis-32"
                   data-testid="month-publish"
                   onclick={handlePublish}
-                  disabled={busy !== null || loading || eventsMonth !== monthKey}
+                  disabled={busy !== null ||
+                    loading ||
+                    !onTarget ||
+                    photoMissing ||
+                    eventsTarget !== targetKey(spaceId, monthKey)}
                   aria-busy={busy === 'publish'}
                 >
                   <Send size={16} aria-hidden="true" />
@@ -952,7 +1099,7 @@
                   size="compact"
                   data-testid="month-unpublish"
                   onclick={handleUnpublish}
-                  disabled={busy !== null}
+                  disabled={busy !== null || !onTarget}
                 >
                   <CloudOff size={14} aria-hidden="true" />
                   {m.calendar_month_unpublish()}

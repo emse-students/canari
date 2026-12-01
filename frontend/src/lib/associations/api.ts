@@ -21,6 +21,7 @@ import type { PriceMatrix } from '$lib/pricing/priceMatrix';
 import type { InstitutionReach, ReachSpace } from '$lib/posts/institutionReach';
 import type { Campus, Formation } from '$lib/profile/miconnectProfile';
 import { assertWithinRequestBudget } from '$lib/utils/mediaRequestLimits';
+import { downloadSheetMedia, type SheetMediaRef } from '$lib/calendar/monthMedia';
 
 /**
  * Permission flags for association members (mirrors the backend enum).
@@ -3956,7 +3957,8 @@ export async function adminCreateAssociation(
 
 // ── Agenda months: saved projects and published sheets ─────────────────────
 // docs/wiki/frontend/modules/calendar.md, "A month is a saved project, and publishing it freezes
-// two files". Types are the server's (`calendar-months.service.ts`).
+// two files". Types are the server's (`calendar-months.service.ts`); the bytes travel through the
+// media service (`$lib/calendar/monthMedia`), never through these routes.
 
 /** A space whose months the caller may edit. */
 export interface MonthSpace {
@@ -3970,16 +3972,16 @@ export interface MonthPublication {
   publishedAt: string;
   settingsFingerprint: string;
   eventsFingerprint: string;
-  pdfBytes: number;
-  pngBytes: number;
+  pdf: SheetMediaRef;
+  png: SheetMediaRef;
 }
 
-/** A saved month: its settings and its photo (a public media id, or none). */
+/** A saved month: its settings and its photo (a media reference, or none). */
 export interface MonthProject<S = Record<string, unknown>> {
   id: string;
   month: string;
   settings: S;
-  photoMediaId: string | null;
+  photo: SheetMediaRef | null;
   updatedAt: string;
 }
 
@@ -3989,7 +3991,7 @@ export interface MonthEditorState<S = Record<string, unknown>> {
   month: string;
   project: MonthProject<S> | null;
   /** The latest earlier saved month, for a month never saved. */
-  prefill: { month: string; settings: S; photoMediaId: string | null } | null;
+  prefill: { month: string; settings: S; photo: SheetMediaRef | null } | null;
   publication: MonthPublication | null;
 }
 
@@ -3999,14 +4001,22 @@ export interface MonthListItem {
   publishedAt: string | null;
 }
 
-/** One published sheet the reader may download. */
+/** One published sheet the reader may download, with the references that open it. */
 export interface PublishedMonthSheet {
   id: string;
   month: string;
   formation: string;
   campus: string;
   publishedAt: string;
+  pdf: SheetMediaRef;
+  png: SheetMediaRef;
 }
+
+/**
+ * Where a save takes the photo from: the month's own (`current`), none, the photo of an earlier
+ * saved month of the space (its key - the pre-fill), or one just uploaded, which the save claims.
+ */
+export type MonthPhotoSource = 'current' | 'none' | string | { upload: SheetMediaRef };
 
 const MONTHS = '/api/associations/calendar-months';
 
@@ -4031,14 +4041,23 @@ export async function getMonthEditorState<S>(
 }
 
 /**
- * Saves a month. `photoSource` is `current`, `none`, or the month whose photo a month never saved
- * takes: the client never names a media id.
+ * The events a month's sheet of `spaceId` draws, in `[from, to]`: the SPACE's own feed - what a
+ * student of it is shown - the same for every editor, never the editor's own agenda.
  */
+export async function listMonthSheetEvents(
+  spaceId: string,
+  window: { from: string; to: string }
+): Promise<AssociationCalendarFeedEvent[]> {
+  const q = new URLSearchParams({ spaceId, from: window.from, to: window.to });
+  return request<AssociationCalendarFeedEvent[]>(`${MONTHS}/editor/events?${q.toString()}`);
+}
+
+/** Saves a month: its settings and its photo, as `photoSource` names it. */
 export async function saveMonthProject<S>(
   spaceId: string,
   month: string,
   settings: S,
-  photoSource: string
+  photoSource: MonthPhotoSource
 ): Promise<MonthEditorState<S>> {
   return request<MonthEditorState<S>>(`${MONTHS}/editor`, {
     method: 'PUT',
@@ -4046,46 +4065,19 @@ export async function saveMonthProject<S>(
   });
 }
 
-/** Sets a month's photo, saving the month with `settings` (choosing a photo is a save). */
-export async function setMonthPhoto<S>(
-  spaceId: string,
-  month: string,
-  settings: S,
-  file: File
-): Promise<MonthEditorState<S>> {
-  const fd = new FormData();
-  fd.append('spaceId', spaceId);
-  fd.append('month', month);
-  fd.append('settings', JSON.stringify(settings));
-  fd.append('file', file);
-  assertWithinRequestBudget(fd);
-  return request<MonthEditorState<S>>(`${MONTHS}/editor/photo`, { method: 'POST', body: fd });
-}
-
 /**
- * Publishes a SAVED month: each file in a request of its own (the host drops a body over 10 MiB),
- * tagged with one attempt id, then the commit that makes both live together.
+ * Publishes a SAVED month from the two files the editor rendered and uploaded: one small commit
+ * that swaps both references at once, so a reader gets the old pair or the new one.
  */
 export async function publishMonth<S>(
   spaceId: string,
   month: string,
-  files: { pdf: Blob; png: Blob },
+  files: { pdf: SheetMediaRef; png: SheetMediaRef },
   fingerprints: { settingsFingerprint: string; eventsFingerprint: string }
 ): Promise<MonthEditorState<S>> {
-  const attempt = crypto.randomUUID();
-  for (const kind of ['pdf', 'png'] as const) {
-    const fd = new FormData();
-    fd.append('spaceId', spaceId);
-    fd.append('month', month);
-    fd.append('kind', kind);
-    fd.append('attempt', attempt);
-    fd.append('file', files[kind], `${month}.${kind}`);
-    assertWithinRequestBudget(fd);
-    await request<{ ok: true }>(`${MONTHS}/editor/publish/part`, { method: 'POST', body: fd });
-  }
   return request<MonthEditorState<S>>(`${MONTHS}/editor/publish`, {
     method: 'POST',
-    body: JSON.stringify({ spaceId, month, attempt, ...fingerprints }),
+    body: JSON.stringify({ spaceId, month, ...files, ...fingerprints }),
   });
 }
 
@@ -4105,17 +4097,10 @@ export async function listPublishedMonthSheets(month: string): Promise<Published
   return request<PublishedMonthSheet[]>(`${MONTHS}/published?month=${encodeURIComponent(month)}`);
 }
 
-/**
- * Downloads one published file of a month through `downloadDecryptedFile`, so a phone app gets
- * the OS save dialog, as the export page's own downloads do.
- */
+/** Downloads one published file of a month, decrypted, as `canari-agenda-YYYY-MM.pdf|png`. */
 export async function downloadPublishedMonthSheet(
   sheet: PublishedMonthSheet,
   kind: 'pdf' | 'png'
 ): Promise<void> {
-  const res = await apiFetch(
-    `${socialUrl()}${MONTHS}/published/${encodeURIComponent(sheet.id)}/${kind}`
-  );
-  if (!res.ok) throw await socialRefusal(res);
-  await downloadDecryptedFile(await res.blob(), `canari-agenda-${sheet.month}.${kind}`);
+  await downloadSheetMedia(sheet[kind], `canari-agenda-${sheet.month}.${kind}`);
 }

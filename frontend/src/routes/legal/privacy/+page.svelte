@@ -461,11 +461,14 @@
           publie la carte de la vie associative, votre nom, votre photo de profil et votre rôle dans
           les associations qui y figurent peuvent y être affichés, visibles de tous sans compte sur
           le portail, jusqu'à la prochaine publication ou la suppression de votre compte, qui les en
-          retire. Quand le BDE de votre espace publie le calendrier d'un mois, Canari conserve la
-          photo de fond choisie (publique, comme une image de formulaire) tant qu'un mois enregistré
-          l'utilise, et le PDF et le PNG publiés (titres et organisateurs des événements, sans nom
-          de personne) jusqu'à leur retrait ou la publication suivante ; seuls les membres connectés
-          dont l'agenda couvre cet espace peuvent les télécharger.
+          retire. Quand le BDE de votre espace publie le calendrier d'un mois, Canari conserve,
+          chiffrés, la photo de fond choisie tant qu'un mois enregistré l'utilise, et le PDF et le
+          PNG publiés (titres et organisateurs des événements, sans nom de personne, dessinés sur
+          cette photo) jusqu'à leur retrait ou la publication suivante : la photo reste donc visible
+          dans ces fichiers tant qu'ils ne sont pas remplacés ou retirés. Un fichier qui n'est plus
+          utilisé (remplacé, retiré, ou l'espace supprimé) perd aussitôt sa clé de déchiffrement,
+          est libéré dans l'heure, puis effacé par la purge des fichiers inactifs. Seuls les membres
+          connectés dont l'agenda couvre cet espace peuvent les télécharger.
         </dd>
       </div>
       <div>

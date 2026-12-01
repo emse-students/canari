@@ -19,6 +19,7 @@
   import { monthKeyOf, monthSpaceLabel } from '$lib/calendar/monthProject';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { showToast } from '$lib/stores/toast.svelte';
+  import { getSavedUserId } from '$lib/stores/user';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
 
@@ -38,10 +39,24 @@
   /** `<sheet id>:<kind>` while that file downloads. */
   let downloading = $state<string | null>(null);
 
+  /**
+   * NO SESSION, NO QUESTION (review of #4342): the route has no anonymous answer (D40), so an
+   * anonymous `/calendar` would only collect a 401 on every month it shows. The saved user id is the
+   * marker a signed-in reader leaves (`hasStoredSession` reads the same one); signing in navigates,
+   * which mounts this again.
+   */
+  const signedIn = getSavedUserId() !== null;
+
   $effect(() => {
     const asked = month;
     let current = true;
     sheets = [];
+    if (!signedIn) {
+      Log.d('calendar.month-sheet: no session, the published sheets are not asked', {
+        month: asked,
+      });
+      return;
+    }
     listPublishedMonthSheets(asked)
       .then((found) => {
         if (!current) return;
@@ -50,7 +65,7 @@
       })
       .catch((err) => {
         // No button is the honest answer when the question could not be asked; the log says why.
-        Log.d('calendar.month-sheet: list failed, no button drawn', { month: asked, err });
+        Log.w('calendar.month-sheet: list failed, no button drawn', { month: asked, err });
       });
     return () => {
       current = false;
@@ -63,7 +78,7 @@
     try {
       await downloadPublishedMonthSheet(sheet, kind);
     } catch (err) {
-      Log.d('calendar.month-sheet: download failed', { month: sheet.month, kind, err });
+      Log.w('calendar.month-sheet: download failed', { month: sheet.month, kind, err });
       showToast(m.common_download_failed(), 'error');
     } finally {
       downloading = null;

@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BadRequestException } from '@nestjs/common';
 import {
-  assertPublishedFile,
   CALENDAR_MONTH_ERROR,
   parseFingerprint,
   parseMonthKey,
+  parseMonthWindow,
   parsePhotoSource,
-  publishedFileName,
+  parseSheetMediaRef,
   sanitizeSheetSettings,
   SHEET_CHOICES,
   SHEET_COLOUR_KEYS,
@@ -108,16 +108,54 @@ describe('calendar-month-rules', () => {
     });
   });
 
+  const ref = (over: Record<string, unknown> = {}) => ({
+    mediaId: '0123ABCD-0000-4000-8000-000000000001',
+    key: 'A'.repeat(64),
+    iv: 'b'.repeat(24),
+    mimeType: 'image/webp',
+    size: 1234,
+    ...over,
+  });
+
+  describe('parseSheetMediaRef', () => {
+    it("rebuilds a reference field by field, lowercased, without the body's other keys", () => {
+      expect(parseSheetMediaRef({ ...ref(), extra: 'x' }, 'photo')).toEqual({
+        mediaId: '0123abcd-0000-4000-8000-000000000001',
+        key: 'a'.repeat(64),
+        iv: 'b'.repeat(24),
+        mimeType: 'image/webp',
+        size: 1234,
+      });
+    });
+
+    it.each([
+      ['a PDF in the PNG slot', ref({ mimeType: 'application/pdf' }), 'png' as const],
+      ['an image in the PDF slot', ref(), 'pdf' as const],
+      ['a short key', ref({ key: 'a'.repeat(10) }), 'photo' as const],
+      ['no id', ref({ mediaId: undefined }), 'photo' as const],
+      ['an empty file', ref({ size: 0 }), 'photo' as const],
+      ['not an object', 'x', 'photo' as const],
+    ])('refuses %s', (_what, raw, slot) => {
+      expect(codeOf(() => parseSheetMediaRef(raw, slot))).toBe(
+        CALENDAR_MONTH_ERROR.MEDIA_REF_INVALID
+      );
+    });
+  });
+
   describe('parsePhotoSource', () => {
-    it('reads the three sources', () => {
+    it('reads the four sources', () => {
       expect(parsePhotoSource('current')).toEqual({ kind: 'current' });
       expect(parsePhotoSource('none')).toEqual({ kind: 'none' });
       expect(parsePhotoSource('2026-11')).toEqual({ kind: 'month', month: '2026-11' });
+      expect(parsePhotoSource({ upload: ref() })).toMatchObject({ kind: 'upload' });
     });
 
-    it('refuses a media id: the client never names one', () => {
+    it('refuses a bare id: an upload carries its whole reference', () => {
       expect(codeOf(() => parsePhotoSource('0123456789abcdef'))).toBe(
         CALENDAR_MONTH_ERROR.PHOTO_SOURCE_INVALID
+      );
+      expect(codeOf(() => parsePhotoSource({ upload: ref({ mimeType: 'image/gif' }) }))).toBe(
+        CALENDAR_MONTH_ERROR.MEDIA_REF_INVALID
       );
     });
   });
@@ -131,27 +169,20 @@ describe('calendar-month-rules', () => {
     });
   });
 
-  describe('assertPublishedFile reads the bytes, never the declared type', () => {
-    const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(32)]);
-    const png = Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      Buffer.alloc(32),
-    ]);
-
-    it('accepts a PDF as a PDF and a PNG as a PNG', () => {
-      expect(assertPublishedFile(pdf, 'pdf')).toBe(pdf);
-      expect(assertPublishedFile(png, 'png')).toBe(png);
+  describe('parseMonthWindow', () => {
+    it('accepts a month as the editor reckons it', () => {
+      expect(parseMonthWindow('2026-11-30T23:00:00.000Z', '2026-12-31T22:59:59.999Z')).toEqual({
+        from: '2026-11-30T23:00:00.000Z',
+        to: '2026-12-31T22:59:59.999Z',
+      });
     });
 
-    it('refuses a PNG sent as the PDF, and a missing file', () => {
-      expect(codeOf(() => assertPublishedFile(png, 'pdf'))).toBe(CALENDAR_MONTH_ERROR.FILE_INVALID);
-      expect(codeOf(() => assertPublishedFile(undefined, 'png'))).toBe(
-        CALENDAR_MONTH_ERROR.FILE_INVALID
-      );
+    it.each([
+      ['reversed', '2026-12-31T00:00:00Z', '2026-12-01T00:00:00Z'],
+      ['a year', '2026-01-01T00:00:00Z', '2026-12-31T00:00:00Z'],
+      ['not a date', 'x', '2026-12-31T00:00:00Z'],
+    ])('refuses a window %s', (_what, from, to) => {
+      expect(codeOf(() => parseMonthWindow(from, to))).toBe(CALENDAR_MONTH_ERROR.WINDOW_INVALID);
     });
-  });
-
-  it('names a download as the export page names it: canari-agenda-YYYY-MM', () => {
-    expect(publishedFileName('2026-12', 'png')).toBe('canari-agenda-2026-12.png');
   });
 });

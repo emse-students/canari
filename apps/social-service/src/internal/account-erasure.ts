@@ -303,7 +303,16 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   ),
   'channel_members.notifLevels': NO_ACCOUNT('channel id -> notification level of one member'),
   'calendar_month_projects.settings': NO_ACCOUNT(
-    "a month sheet's numbers and colours (migration 189), sanitised against calendar-sheet-settings.json"
+    "a month sheet's numbers and colours (migration 190), sanitised against calendar-sheet-settings.json"
+  ),
+  'calendar_month_projects.photo': NO_ACCOUNT(
+    "a month sheet's photo reference (migration 190): media id, key, iv, type and size"
+  ),
+  'calendar_month_publications.pdf': NO_ACCOUNT(
+    "a published month sheet's PDF reference (migration 190): media id, key, iv, type and size"
+  ),
+  'calendar_month_publications.png': NO_ACCOUNT(
+    "a published month sheet's PNG reference (migration 190): media id, key, iv, type and size"
   ),
   // A map names people: a bubble's `selectedBureau` lists member ids in the layout, and the
   // published document carries one card per shown member (`userId`, name, role) and a directory

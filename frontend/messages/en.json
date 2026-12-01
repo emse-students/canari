@@ -4411,6 +4411,7 @@
   "calendar_month_publishing": "Publishing...",
   "calendar_month_republish": "Republish",
   "calendar_month_publish": "Publish",
+  "calendar_month_photo_load_failed": "This month's photo could not be loaded: publishing is blocked until it is chosen again or removed.",
   "calendar_month_photo_saving": "Saving the photo...",
   "calendar_month_prefilled_from": "Pre-filled from {month}, not saved yet.",
   "calendar_month_not_saved": "This month is not saved yet.",

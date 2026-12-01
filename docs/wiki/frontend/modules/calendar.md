@@ -750,43 +750,97 @@ a reload: the BDE rebuilt the month from nothing every time, and only officers c
   right - the BDE `MANAGE_ASSO` standing, the carte's predicate (`MANAGED_CARTE_SPACES_SQL`,
   `poster-scope.ts`), or a platform admin - edits and publishes.
 
-### Storage (migration 189, additive)
+### Storage (migration 190, additive)
 
 | Table | Holds | Why |
 | --- | --- | --- |
-| `calendar_month_projects` | `(spaceId, month)` unique, `settings` jsonb, `photoMediaId` | the saved project |
-| `calendar_month_publications` | one row per project: `pdf`, `png` (bytea), two fingerprints, `publishedAt` | the frozen files |
-| `calendar_month_publish_parts` | `(projectId, kind)`: one staged file and its `attempt` uuid | a publication in two requests (below) |
+| `calendar_month_projects` | `(spaceId, month)` unique, `settings` jsonb, `photo` jsonb (a media reference, or null) | the saved project |
+| `calendar_month_publications` | one row per project: `pdf`, `png` (media references), two fingerprints, `publishedAt` | the frozen files |
 
-All three cascade from `spaces`; **no account id is stored**, so nothing joins account erasure.
+Both cascade from `spaces`; **no account id is stored**, so nothing joins account erasure. A media
+reference is `{mediaId, key, iv, mimeType, size}`, rebuilt field by field by `parseSheetMediaRef`
+(`calendar-month-rules.ts`), its type checked against its slot (`SHEET_MEDIA_TYPES`: a JPEG, PNG or
+WebP photo, a PDF, a PNG) and its size against 64 MiB.
 
 **The rendered files are STORED, not re-rendered per reader.** Re-rendering would make the reader's
 sheet depend on the reader's fonts, viewport, the live events and the client version - the opposite
 of "frozen". The sheet is rendered in a browser (`buildCalendarHtml` + `html2canvas`), so the server
 cannot render it; storing the bytes the officer validated is the only way every reader gets the same
-sheet. Cost: ~1 MB of PDF and ~4 MB of PNG per published month (measured above), in Postgres and
-therefore in the nightly backup - the essential is never lost (charter principle 2), and one row per
-month is the simplest thing that holds (principle 7). A month's files are replaced, never
-accumulated.
+sheet (~1 MB of PDF and ~4 MB of PNG per published month).
 
-**The photo is a PUBLIC media asset** (`AssociationsService.uploadPublicImage(file, auth,
-'content')`, 1600px WebP - the form question image's path), never an inline data URL: a saved month
-must carry its photo to another device, and a multi-megabyte data URL in jsonb would be copied into
-every pre-fill. **The client never sends a media id.** A save names its photo by SOURCE
-(`photoSource`: `current` keeps the month's own, `none` drops it, `YYYY-MM` copies the photo of that
-saved month of the same space - the pre-fill); the server resolves it under the space lock. A
-replaced or dropped photo is released (`deleteMediaBestEffort`) only when NO month still cites it:
-the allowlist of what a release may touch is the column itself. The upload (`POST editor/photo`)
-saves the month with it in one transaction; a failed transaction deletes the asset it just made.
+**The bytes live in the MEDIA SERVICE, never in Postgres** (review of #4342). The first draft kept
+them as `bytea` in the publication row, on the premise that the database backup is what keeps them.
+That premise was false: the object store is backed up nightly too, by restic, which DEDUPLICATES -
+an unchanged file costs nothing the next night - whereas a nightly `pg_dump` re-dumps every bytea
+every night. And the media service already carries any size past the host's WAF limit (10 MiB per
+body) through its chunked upload (`encryptAndUpload`), which removed the staged-parts table, its
+two-request protocol and the 8 MiB ceiling the first draft needed. The essential is still never
+lost (charter principle 2), by the backup made for files.
 
-**Why parts, then a commit.** The host's WAF drops any body over 10 MiB, and the client's budget is
-`MEDIA_REQUEST_BODY_BUDGET_BYTES` (8 MiB, `assertWithinRequestBudget`). A PDF and a busy PNG
-together may pass it. So `publishMonth` draws one `attempt` uuid, sends the PDF and the PNG as two
-`POST editor/publish/part` requests (each at most 8 MiB, its magic bytes checked), then `POST
-editor/publish` with the attempt and the fingerprints. The commit copies the two parts into the
-publication **only if both carry that attempt** (otherwise 409 `PARTS_MISSING`) and deletes them, in
-one transaction. Readers therefore see the old files or the new pair, never a PDF of one attempt and
-a PNG of another. A part left by an abandoned attempt is overwritten by the next one.
+**Each object is encrypted by the client** (AES-256-GCM, `$lib/calendar/monthMedia.ts`) and uploaded
+as `calendar-sheet-pending`, the one class only this editor names, swept by age (48 h) unless claimed.
+**The key is stored server-side, in the reference**, and handed only to a caller the route admits:
+the encryption is the ACCESS CONTROL of an object `GET /media/:id` serves to anyone holding its id,
+not end-to-end secrecy - the sheet is a poster for every student of the space, and the server that
+admits them must be able to give them the key.
+
+**Ownership is a claim, on the booking poster's model** (`calendar-month-media.ts`, and the media
+service's `CLAIM_FAMILIES`): a save citing a new photo, or a publish citing a new PDF and PNG, claims
+them INSIDE its transaction under advisory locks on `calendar-sheet:<mediaId>`; the media service
+moves the caller's own fresh pending upload to `calendar-sheet`, bound to `calendar:<spaceId>`, and
+refuses anything else (400 `MEDIA_NOT_YOURS`; an unreachable media service is 503 `TRY_AGAIN`, the
+write rolled back). Separate classes from the posters, deliberately: the poster reconcile releases
+every claimed poster no booking cites, and would release a month's files. The class survives the
+uploader's account erasure - the month is the space's.
+
+**Release is ALLOWLISTED and comes after the commit.** A save that replaces or drops a photo, a
+publish that replaces a pair, an unpublish: each releases the objects it stopped citing once its own
+transaction committed, one object per transaction, under that object's lock, and **only when no row
+still cites it** (`isSheetMediaCited` - the column itself is the allowlist; a photo copied to the
+next month by the pre-fill is the SAME object and stays). The release route moves only a claimed
+`calendar-sheet` to `ephemeral`, refusing any other class. A failed release logs at ERROR and never
+fails the write. **An hourly reconcile** (`@Cron('53 * * * *')`) lists every claimed month object
+and releases those no row cites - a release that failed, a commit that crashed after its claim, and
+**a deleted space**, whose rows cascade away: its photos and files are released within the hour.
+
+**The client never names a photo by id except the one it just uploaded.** A save names its photo by
+SOURCE (`photoSource`: `current` keeps the month's own, `none` drops it, `YYYY-MM` takes the photo
+of that saved month of the same space - the pre-fill - and `{upload: ref}` cites a fresh upload,
+which the save claims); the server resolves it under the space lock.
+
+**Publishing is one small JSON commit.** The editor renders the PDF and the PNG, uploads both, then
+`POST editor/publish` with the two references and the fingerprints; the server locks the space,
+requires a saved project (409 `NOT_SAVED`), claims both and swaps the pair in one upsert. Readers
+therefore see the old files or the new pair, never a PDF of one publish and a PNG of another.
+
+### The sheet is the SPACE's, not the editor's (review of #4342)
+
+The events a month's sheet draws come from `GET editor/events?spaceId&from&to`:
+`listAggregatedCalendarFeed` with the space as the selection, NO viewer, and `spaceReader: true` -
+what a student of that space is shown, identical for every editor. `eventReachesSpaceMatchingSql`
+still withholds the events reaching only the space's staff; `spaceReader` keeps those whose reach is
+its students, which the anonymous selection drops. A staff member whose own agenda reaches the space
+reads the same student-facing sheet - a poster for the students, as the Canva it replaces was.
+
+### The editor acts on what was on screen when it was asked (review of #4342)
+
+- **A publish is a snapshot**: the space, the month, the events, the options and the photo source
+  are read at the click, and nothing after an await reads the page again - the render and the two
+  uploads take seconds.
+- **Nothing moves while a write is in flight**: the month arrows, the saved-month chips and the space
+  picker are disabled while `busy`, and their handlers return.
+- **A late answer never lands in another month**: a load is dropped unless it is still the one asked
+  (`loadSeq`) AND for the month and space on screen; a write's answer updates the saved-months list
+  but the controls only when it IS the month on screen (`applyWrittenState`). Save and Publish are
+  offered only when the loaded state is the month and space shown (`onTarget`).
+- **A photo that could not be decrypted refuses the publish**: the month still cites it, the sheet
+  on screen draws without it, so publishing would freeze a sheet missing its photo. The editor logs
+  at ERROR, shows a toast and a line in the panel, and disables Publish until the photo is chosen
+  again or removed. A logo the sheet cannot fetch logs at ERROR too.
+
+`page.monthProject.svelte.test.ts` pins both: a navigation attempted during a pending render moves
+nothing and the publish goes to the month and space of the click; a photo that fails to decrypt is
+shown and refuses the publish.
 
 ### Endpoints and who may call them
 
@@ -794,28 +848,30 @@ a PNG of another. A part left by an abandoned attempt is overwritten by the next
 `NginxAuthGuard` - **there is no anonymous route**
 ([D40 closed](../../profiles-and-access.md#d40-closed---no-event-is-published-to-an-anonymous-reader-2026-11-02):
 no event is served to an anonymous reader, and a sheet is a list of events).
+`calendar-months.controller.spec.ts` asserts the guards of every route from their metadata.
 
 | Route | Who |
 | --- | --- |
-| `GET editor/spaces`, `GET editor/months`, `GET editor`, `PUT editor`, `POST editor/photo`, `POST editor/publish/part`, `POST editor/publish`, `POST editor/unpublish` | `GlobalAdminOrBdeSuperAdminGuard`, then the space must be one the caller manages - **an unmanaged space answers 404 `SPACE_UNKNOWN`, never 403** (the carte's rule: no existence oracle) |
-| `GET published?month`, `GET published/:id/pdf`, `GET published/:id/png` | a signed-in reader whose agenda reaches the space (`AGENDA_REACHED_SPACES_SQL`), the space's managers, a platform admin; anything else is 404 |
+| `GET editor/spaces`, `GET editor/months`, `GET editor`, `GET editor/events`, `PUT editor`, `POST editor/publish`, `POST editor/unpublish` | `GlobalAdminOrBdeSuperAdminGuard`, then the space must be one the caller manages - **an unmanaged space answers 404 `SPACE_UNKNOWN`, never 403** (the carte's rule: no existence oracle) |
+| `GET published?month` | a signed-in reader whose agenda reaches the space (`AGENDA_REACHED_SPACES_SQL`), the space's managers, a platform admin: the month's sheets with their two references, keys included; anything else gets none |
 
 Writes take `SELECT ... FROM spaces ... FOR NO KEY UPDATE` first, like the carte. Refusals are typed
 (`CALENDAR_MONTH_ERROR`, `calendar-month-rules.ts`). Settings are checked against ONE contract,
 `libs/contracts/calendar-sheet-settings.json`, asserted by a backend spec and a frontend test; an
-unknown key is dropped, a missing or out-of-bound one refused. The files are served `attachment`,
-`Cache-Control: private, no-cache`, named `canari-agenda-YYYY-MM.pdf|png`.
+unknown key is dropped, a missing or out-of-bound one refused. The reader decrypts through
+`downloadDecryptedFile`, saving `canari-agenda-YYYY-MM.pdf|png`.
 
 ### "The published version is older"
 
 At publication the client stores two SHA-256 fingerprints (`monthProject.ts`):
-`settingsFingerprint(saved settings, photoMediaId)` and `eventsFingerprint(month, events)` - the
+`settingsFingerprint(saved settings, photo mediaId)` and `eventsFingerprint(month, events)` - the
 fields the sheet DRAWS (id, title, times, kind, presentation, neutral colour, organisers' names,
 colours and logos), sorted by id; a description edit does not call the sheet old. The editor
 recomputes both when the saved state or the month's events SETTLE (never on a slider frame) and
 names which side changed, with Republish beside it. Nothing republishes by itself - frozen means
-frozen. A late answer for another month is dropped (`stalenessSeq`, `eventsSeq`, `eventsMonth`), and
-Publish is disabled until THIS month's events loaded: a failed load would freeze an empty sheet.
+frozen. A late answer for another month is dropped (`stalenessSeq`, `eventsSeq`, `eventsTarget`),
+and Publish is disabled until THIS month's events of THIS space loaded: a failed load would freeze
+an empty sheet.
 
 ### Where the button sits
 
@@ -823,29 +879,28 @@ Publish is disabled until THIS month's events loaded: a failed load would freeze
 desktop rail under the filters, and on a phone in the card above the list, where `focusDate` follows
 the month scrolled to. It renders NOTHING until `GET published` answers a sheet for that month (no
 disabled button, no placeholder); one label per sheet, the space named only when a reader reaches
-several. The download goes through `downloadDecryptedFile`, so a phone app gets the OS save dialog.
-The officers' own ad-hoc export link stays beside it.
+several. **A signed-out reader asks nothing** (no saved user id): the route has no anonymous answer,
+and an anonymous `/calendar` would only collect a 401 per month. The download goes through
+`downloadDecryptedFile`, so a phone app gets the OS save dialog. The officers' own ad-hoc export link
+stays beside it.
 
 ### Decisions taken without asking (reversible, owner's absence rule)
 
-- **The sheet shows the MANAGER's view of the space's feed.** A reader of the space may see a little
-  more or less in their live agenda; the sheet is a poster the BDE validated, as the Canva it
-  replaces was.
 - **The association filter (`?association=`) and a caller who manages no space stay ad-hoc**: the
   page works as before, with nothing saved and nothing published.
 - **Unpublish exists**, behind a confirmation, as on the carte: a sheet published by mistake must be
   removable without publishing another.
-- **The published PNG is rendered at scale 2** (`PUBLISHED_PNG_RASTER_SCALE`): ~4 MB, under the
-  8 MiB part budget with room.
+- **The published PNG is rendered at scale 2** (`PUBLISHED_PNG_RASTER_SCALE`): ~4 MB.
 - **Register and policy**: row C35 of the [register](../../compliance/register-of-processing.md); the
   privacy policy says the same.
 
 ### What no test covers
 
-The SQL runs against an in-memory fake in `calendar-months.service.spec.ts`; the real migration and
-queries are owed a pass on dev. The download in the Android and iOS apps, a real BDE photograph, and
-the PNG's size against the 8 MiB part budget on a busy month are owed a reading
-([backlog](../../backlog.d/p2-calendar-month-projects-reading-2026-12-01.md)).
+The SQL runs against an in-memory fake in `calendar-months.service.spec.ts` and
+`calendar-month-media.spec.ts`; the real migration and queries are owed a pass on dev, as is the
+claim and release round trip against a real media service. The download in the Android and iOS
+apps, a real BDE photograph, and a busy month's files through the chunked upload are owed a reading
+([backlog](../../backlog.d/reading-owed-calendar-month-projects.md)).
 
 ## ICS export
 

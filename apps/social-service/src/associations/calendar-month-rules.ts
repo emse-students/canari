@@ -3,7 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 /**
  * THE RULES OF A SAVED AND PUBLISHED MONTH OF THE AGENDA (owner, 2026-12-01), the pure half of
  * `calendar-months.service.ts`: what a month key is, which settings a month may store, what a
- * photo source names, and what a published file must be. docs/wiki/frontend/modules/calendar.md,
+ * photo source names, and what a media reference must be. docs/wiki/frontend/modules/calendar.md,
  * "A month is a saved project, and publishing it freezes two files".
  */
 
@@ -15,21 +15,23 @@ export const CALENDAR_MONTH_ERROR = {
   MONTH_INVALID: 'CALENDAR_MONTH_INVALID',
   /** A setting missing, of the wrong type, or outside the bounds of `calendar-sheet-settings.json`. */
   SETTINGS_INVALID: 'CALENDAR_MONTH_SETTINGS_INVALID',
-  /** A photo source that is neither `current`, `none` nor a month key. */
+  /** A photo source that is neither `current`, `none`, a month key nor an uploaded reference. */
   PHOTO_SOURCE_INVALID: 'CALENDAR_MONTH_PHOTO_SOURCE_INVALID',
   /** A publish or an unpublish of a month that was never saved: what goes live is what was saved. */
   NOT_SAVED: 'CALENDAR_MONTH_NOT_SAVED',
-  /** A published file that is not the PDF or the PNG it claims to be, or is too large. */
-  FILE_INVALID: 'CALENDAR_MONTH_FILE_INVALID',
-  /** A publish attempt id that is not a UUID. */
-  ATTEMPT_INVALID: 'CALENDAR_MONTH_ATTEMPT_INVALID',
+  /** A media reference that is malformed, or of a type its slot does not take. */
+  MEDIA_REF_INVALID: 'CALENDAR_MONTH_MEDIA_REF_INVALID',
   /**
-   * A publish whose two files were not both received for its attempt: a part failed, or another
-   * attempt replaced one. Nothing went live; the editor publishes again.
+   * The media service refused to claim a referenced object for the space: not the caller's own
+   * fresh `calendar-sheet-pending` upload (another member's, another surface's, too old).
    */
-  PARTS_MISSING: 'CALENDAR_MONTH_PARTS_MISSING',
+  MEDIA_NOT_YOURS: 'CALENDAR_MONTH_MEDIA_NOT_YOURS',
+  /** The media service did not answer the claim: nothing was written; the editor tries again. */
+  TRY_AGAIN: 'CALENDAR_MONTH_TRY_AGAIN',
   /** A fingerprint that is not 64 lowercase hex characters. */
   FINGERPRINT_INVALID: 'CALENDAR_MONTH_FINGERPRINT_INVALID',
+  /** A window of events that is not one month's: malformed, reversed or longer than 32 days. */
+  WINDOW_INVALID: 'CALENDAR_MONTH_WINDOW_INVALID',
 } as const;
 
 /** `YYYY-MM`, months 01 to 12: the key of a month, the same as the migration's CHECK. */
@@ -70,39 +72,38 @@ export type SheetSettings = Record<keyof typeof SHEET_NUMBER_BOUNDS, number> &
     cellBorderWidth: (typeof SHEET_CHOICES.cellBorderWidth)[number];
     cellBorderColor: (typeof SHEET_CHOICES.cellBorderColor)[number];
   };
+
 /**
- * The largest file of a publish, PDF or PNG: the client's single-request budget
- * (`MEDIA_REQUEST_BODY_BUDGET_BYTES`, 8 MiB), because the host drops any body over 10 MiB
- * (docs/wiki/infrastructure/host-waf-body-limit.md) - so each file travels in a request of its own.
- * Measured: ~1 MB for the PDF and 4.1 MB for the PNG at scale 2 with a busy photograph.
+ * A MEDIA REFERENCE as a month stores it: an AES-256-GCM object of the media service, uploaded by the
+ * editor as `calendar-sheet-pending` and claimed for the space when a row cites it. The key is
+ * stored beside the id because it IS the access control: `GET /media/:id` has no per-object ACL,
+ * so a reader gets the key only from the route that checks their reach.
  */
-export const PUBLISHED_FILE_MAX_BYTES = 8 * 1024 * 1024;
-
-/** The two files a published month stores. */
-export type PublishedFileKind = 'pdf' | 'png';
-
-/** The kind `raw` names, or a typed 400. */
-export function parseFileKind(raw: unknown): PublishedFileKind {
-  if (raw === 'pdf' || raw === 'png') return raw;
-  refuse(CALENDAR_MONTH_ERROR.FILE_INVALID, "kind must be 'pdf' or 'png'");
+export interface SheetMediaRef {
+  mediaId: string;
+  /** Hex, 32 bytes. */
+  key: string;
+  /** Hex, 12 bytes. */
+  iv: string;
+  mimeType: string;
+  /** Plaintext bytes. */
+  size: number;
 }
 
-/** A publish attempt's id, a UUID the client draws once per publish, or a typed 400. */
-export function parseAttempt(raw: unknown): string {
-  if (
-    typeof raw !== 'string' ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)
-  ) {
-    refuse(CALENDAR_MONTH_ERROR.ATTEMPT_INVALID, 'attempt must be a lowercase UUID');
-  }
-  return raw;
-}
+/** The types each slot of a month takes: a photo is an image, a published file is its format. */
+export const SHEET_MEDIA_TYPES = {
+  photo: ['image/jpeg', 'image/png', 'image/webp'],
+  pdf: ['application/pdf'],
+  png: ['image/png'],
+} as const;
+export type SheetMediaSlot = keyof typeof SHEET_MEDIA_TYPES;
 
-/** The first bytes of every PDF. */
-const PDF_MAGIC = Buffer.from('%PDF-', 'ascii');
+/** The largest object a reference may name: well above a busy PNG (~4 MB), far below abuse. */
+export const SHEET_MEDIA_MAX_BYTES = 64 * 1024 * 1024;
 
-/** The eight-byte signature of every PNG. */
-const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const HEX_KEY = /^[0-9a-f]{64}$/;
+const HEX_IV = /^[0-9a-f]{24}$/;
 
 function refuse(code: string, message: string): never {
   throw new BadRequestException({ code, message });
@@ -156,21 +157,65 @@ export function sanitizeSheetSettings(raw: unknown): SheetSettings {
 }
 
 /**
- * Which photo a save keeps: the month's own (`current`), none, or the photo of ANOTHER month of the
- * same space (`YYYY-MM`) - the pre-fill of a month never saved, which the server copies from that
- * month's row rather than taking an id from the client (a client never names a media id here; see
- * `CalendarMonthsService.save`).
+ * The reference `raw` describes for `slot`, re-built field by field (the body's own keys are never
+ * stored), ids and hex lowercased, or a typed 400. It proves only the SHAPE: that the object is the
+ * caller's own fresh upload is the media service's claim, made by the service inside the write.
  */
-export type PhotoSource = { kind: 'current' } | { kind: 'none' } | { kind: 'month'; month: string };
+export function parseSheetMediaRef(raw: unknown, slot: SheetMediaSlot): SheetMediaRef {
+  const r = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<
+    string,
+    unknown
+  >;
+  const lower = (v: unknown) => (typeof v === 'string' ? v.toLowerCase() : '');
+  const ref: SheetMediaRef = {
+    mediaId: lower(r.mediaId),
+    key: lower(r.key),
+    iv: lower(r.iv),
+    mimeType: typeof r.mimeType === 'string' ? r.mimeType : '',
+    size: typeof r.size === 'number' ? r.size : -1,
+  };
+  if (
+    !UUID.test(ref.mediaId) ||
+    !HEX_KEY.test(ref.key) ||
+    !HEX_IV.test(ref.iv) ||
+    !(SHEET_MEDIA_TYPES[slot] as readonly string[]).includes(ref.mimeType) ||
+    !Number.isInteger(ref.size) ||
+    ref.size <= 0 ||
+    ref.size > SHEET_MEDIA_MAX_BYTES
+  ) {
+    refuse(
+      CALENDAR_MONTH_ERROR.MEDIA_REF_INVALID,
+      `${slot} must be { mediaId, key, iv, mimeType: ${SHEET_MEDIA_TYPES[slot].join(' | ')}, size }`
+    );
+  }
+  return ref;
+}
+
+/**
+ * Which photo a save keeps: the month's own (`current`), none, the photo of ANOTHER month of the
+ * same space (`YYYY-MM`) - the pre-fill of a month never saved, which the server copies from that
+ * month's row - or a NEW upload (`{ upload: ref }`), which the save claims for the space.
+ */
+export type PhotoSource =
+  | { kind: 'current' }
+  | { kind: 'none' }
+  | { kind: 'month'; month: string }
+  | { kind: 'upload'; ref: SheetMediaRef };
 
 /** The photo source `raw` names, or a typed 400. */
 export function parsePhotoSource(raw: unknown): PhotoSource {
   if (raw === 'current') return { kind: 'current' };
   if (raw === 'none') return { kind: 'none' };
   if (typeof raw === 'string' && MONTH_KEY.test(raw)) return { kind: 'month', month: raw };
+  if (raw && typeof raw === 'object' && 'upload' in raw) {
+    return {
+      kind: 'upload',
+      ref: parseSheetMediaRef((raw as { upload: unknown }).upload, 'photo'),
+    };
+  }
   refuse(
     CALENDAR_MONTH_ERROR.PHOTO_SOURCE_INVALID,
-    "photoSource must be 'current', 'none' or YYYY-MM"
+    "photoSource must be 'current', 'none', YYYY-MM or { upload: reference }"
   );
 }
 
@@ -182,27 +227,23 @@ export function parseFingerprint(raw: unknown, name: string): string {
   return raw;
 }
 
-/**
- * Asserts `buffer` is a file of `kind` under its bound, read from its BYTES (never the client's
- * declared type): the file is served back to every reader of the agenda, so a publish cannot store
- * anything else under the name of a sheet.
- */
-export function assertPublishedFile(buffer: Buffer | undefined, kind: PublishedFileKind): Buffer {
-  const magic = kind === 'pdf' ? PDF_MAGIC : PNG_MAGIC;
-  const max = PUBLISHED_FILE_MAX_BYTES;
-  if (!buffer || buffer.length === 0) {
-    refuse(CALENDAR_MONTH_ERROR.FILE_INVALID, `the ${kind} file is missing`);
-  }
-  if (buffer.length > max) {
-    refuse(CALENDAR_MONTH_ERROR.FILE_INVALID, `the ${kind} file exceeds ${max} bytes`);
-  }
-  if (buffer.length < magic.length || !buffer.subarray(0, magic.length).equals(magic)) {
-    refuse(CALENDAR_MONTH_ERROR.FILE_INVALID, `the ${kind} file is not a ${kind}`);
-  }
-  return buffer;
-}
+/** The longest window the editor's events route answers: a month, and a day of slack either side. */
+const MONTH_WINDOW_MAX_MS = 33 * 24 * 60 * 60 * 1000;
 
-/** The name a downloaded sheet is saved under: the export page's own (`canari-agenda-2026-12`). */
-export function publishedFileName(month: string, kind: 'pdf' | 'png'): string {
-  return `canari-agenda-${month}.${kind}`;
+/**
+ * The window `from`/`to` names, as the editor computes a month in its own time zone, or a typed 400:
+ * both ISO instants, `from` before `to`, at most a month and its slack apart.
+ */
+export function parseMonthWindow(from: unknown, to: unknown): { from: string; to: string } {
+  const a = typeof from === 'string' ? new Date(from) : new Date(NaN);
+  const b = typeof to === 'string' ? new Date(to) : new Date(NaN);
+  if (
+    Number.isNaN(a.getTime()) ||
+    Number.isNaN(b.getTime()) ||
+    a > b ||
+    b.getTime() - a.getTime() > MONTH_WINDOW_MAX_MS
+  ) {
+    refuse(CALENDAR_MONTH_ERROR.WINDOW_INVALID, 'from and to must name one month');
+  }
+  return { from: a.toISOString(), to: b.toISOString() };
 }

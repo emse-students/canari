@@ -246,7 +246,7 @@ on the item at creation; "sweep" = the job computes "now minus N" each run.
 | 33 | Call room binding / presence | ring + 4 h / 2 h | `CALL_ROOM_BINDING_TTL_SEC`, `USER_CALL_PRESENCE_TTL_SEC` | TTL | yes |
 | 34 | TURN egress day totals | 70 d | `DAY_TOTALS_TTL_SEC` | TTL | register |
 | 35 | Unclaimed `reel-pending` upload | 24 h | `PENDING_REEL_TTL_DEFAULT_MS` (media) | sweep | no |
-| 36 | Unclaimed `poster-pending` upload | 48 h | `POSTER_PENDING_TTL_MS` | sweep | no |
+| 36 | Unclaimed `poster-pending` or `calendar-sheet-pending` upload | 48 h | `POSTER_PENDING_TTL_MS` | sweep | no |
 | 37 | Media metadata tombstones | 90 d after purge | `META_TOMBSTONE_MAX_AGE_MS` | sweep | no |
 | 38 | Resumable upload sessions | 24 h (15 min empty) | `MEDIA_UPLOAD_SESSION_TTL_MS` | stamp | no |
 | 39 | Auth sessions | 7 d idle | `SESSION_TTL_SECONDS` (core) | stamp (sliding) | yes |

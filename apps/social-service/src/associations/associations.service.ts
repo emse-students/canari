@@ -3037,9 +3037,13 @@ export class AssociationsService {
    */
   private restrictAnonymousToPublicReach(
     qb: SelectQueryBuilder<AssociationCalendarEvent>,
-    opts: { viewer?: CalendarViewer; signedEvent?: boolean } | undefined
+    opts: { viewer?: CalendarViewer; signedEvent?: boolean; spaceReader?: boolean } | undefined
   ): void {
     if (opts?.viewer?.userId?.trim() || opts?.viewer?.isGlobalAdmin || opts?.signedEvent) return;
+    if (opts?.spaceReader) {
+      this.logger.debug("[AGENDA] a space's own sheet: its students' events kept, no viewer");
+      return;
+    }
     this.logger.debug('[AGENDA] anonymous read: events for students or staff withheld');
     qb.andWhere(`(e."reachPublic" IS NULL OR e."reachPublic" = 'all')`);
   }
@@ -4207,6 +4211,13 @@ export class AssociationsService {
       selection?: SpaceSelection;
       /** The one-event `.ics` link, signed for that event: no public is withheld from it. */
       signedEvent?: boolean;
+      /**
+       * THE SPACE'S OWN SHEET (a month calendar, `CalendarMonthsService.spaceEvents`): what a
+       * STUDENT reader of the selected space is shown, whoever asks - no viewer, so no membership,
+       * read grant or staff reach of the editor widens it; the selection's predicate already
+       * withholds a "staff" event, and a "students" one is kept. Needs a full selection.
+       */
+      spaceReader?: boolean;
     }
   ) {
     const defaultRange = AssociationsService.defaultCalendarFeedRange();

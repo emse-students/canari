@@ -46,6 +46,7 @@ import { AssociationCategoriesController } from './association-categories.contro
 import { PosterController } from './poster.controller';
 import { CalendarMonthsController } from './calendar-months.controller';
 import { CalendarMonthsService } from './calendar-months.service';
+import { CalendarMonthMedia } from './calendar-month-media';
 import { GlobalAdminOrAssociationRoleGuard } from './guards/global-admin-or-association-role.guard';
 import { GlobalAdminOrBdeSuperAdminGuard } from './guards/global-admin-or-bde-super-admin.guard';
 import { ReviewerAccessGuard } from './guards/reviewer-access.guard';
@@ -106,6 +107,7 @@ import { RefundsController } from './refunds/refunds.controller';
     PaidNotGrantedScheduler,
     PosterService,
     CalendarMonthsService,
+    CalendarMonthMedia,
     GlobalAdminOrAssociationRoleGuard,
     GlobalAdminOrBdeSuperAdminGuard,
     ReviewerAccessGuard,

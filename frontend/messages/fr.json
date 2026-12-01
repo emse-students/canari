@@ -4447,6 +4447,7 @@
   "calendar_month_publishing": "Publication…",
   "calendar_month_republish": "Republier",
   "calendar_month_publish": "Publier",
+  "calendar_month_photo_load_failed": "La photo de ce mois n'a pas pu être chargée : la publication est bloquée tant qu'elle n'est pas choisie à nouveau ou retirée.",
   "calendar_month_photo_saving": "Enregistrement de la photo…",
   "calendar_month_prefilled_from": "Prérempli depuis {month}, pas encore enregistré.",
   "calendar_month_not_saved": "Ce mois n'est pas encore enregistré.",
