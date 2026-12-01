@@ -16,3 +16,5 @@ flag; migration 189 repairs the profile-correction rows stored with an empty act
   association with no logo and of an anonymous post shows NO Canari mark;
 - migration 189 applied on dev (`SELECT count(*) FROM post_notifications WHERE type LIKE
   'profile_correction_%' AND "actorId" = ''` is 0).
+
+**2026-12-01, `1.8.5-alpha.2` (web):** the Canari mark (and no "CA") on the stale-open and profile-correction bell rows of a seat's notifications list PASS. Owed: the same on both phones, the Android shade push's large icon and the migration-189 count ([readings](../device-verification.md#the-readings-of-2026-12-01-185-alpha2-build-100800502-the-minesweeper-lesson-that-fits-the-mode-picker-the-replay-viewer-the-report-notice-the-member-editor)).

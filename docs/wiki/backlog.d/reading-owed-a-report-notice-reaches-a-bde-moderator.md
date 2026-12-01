@@ -24,3 +24,5 @@ a `1.8.5` pre-release.
 3. **Control**: a report outside that BDE's spaces reaches the platform admins only.
 
 **What closes it**: 1 and 2 pass on one bench phone, and 3 holds.
+
+**2026-12-01, `1.8.5-alpha.2` (web seats, dev):** item 1 PASS on the web (a non-admin MODERATE holder was told by a bell row and the badge, the queue listed the report, the platform admin's dismissal cleared the row) and item 3 PASS (an out-of-scope report left that moderator's queue unchanged). Owed: the push on a phone (no bench phone holds that account) and item 2, the reported nickname ([readings](../device-verification.md#the-readings-of-2026-12-01-185-alpha2-build-100800502-the-minesweeper-lesson-that-fits-the-mode-picker-the-replay-viewer-the-report-notice-the-member-editor)).
