@@ -111,7 +111,7 @@ describe('notificationHref', () => {
 
   it('gives every known type a destination, bar the two resolved by slug', () => {
     // Compared with a hand-written count so a type removed from the set cannot pass silently.
-    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(59);
+    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(62);
     // The live moderation notices go nowhere: a cut live is deleted when it ends, and a suspension
     // or a withdrawal has no page. Nor does a community's reported nickname: no route opens its
     // "Modifier les pseudos" (owner, 2026-12-01).
@@ -123,10 +123,42 @@ describe('notificationHref', () => {
         type === 'lydia_payments_active' ||
         type === 'lydia_payments_paused' ||
         type.startsWith('delegation_') ||
-        liveModeration.includes(type) ||
-        type === 'community_nickname_report';
+        type === 'form_paid_over_capacity_refund' ||
+        type === 'community_nickname_report' ||
+        liveModeration.includes(type);
       expect(notificationHref({ type, postId: 'x1' }) === null, type).toBe(noHref);
     }
+  });
+
+  // The payment queues (owner, 2026-12-01).
+  it("opens the form's responses for the cash answers waiting there", () => {
+    expect(notificationHref({ type: 'form_cash_pending', postId: 'f1' })).toBe(
+      '/forms?responses=f1'
+    );
+  });
+
+  it("opens a delegation request in the RECEIVER's delegation section", async () => {
+    await expect(
+      resolveNotificationHref(
+        { type: 'delegation_requested', postId: 'receiver-1' },
+        async () => 'bde-2027'
+      )
+    ).resolves.toBe('/associations/bde-2027/edit/delegation');
+  });
+
+  it("opens a refund owed in the taker's purchases, or its delegation section for a delegate's payment", async () => {
+    await expect(
+      resolveNotificationHref(
+        { type: 'form_paid_over_capacity_refund', postId: 'a1', meta: { delegated: false } },
+        async () => 'bde-2027'
+      )
+    ).resolves.toBe('/associations/bde-2027/edit/achats');
+    await expect(
+      resolveNotificationHref(
+        { type: 'form_paid_over_capacity_refund', postId: 'a1', meta: { delegated: true } },
+        async () => 'bde-2027'
+      )
+    ).resolves.toBe('/associations/bde-2027/edit/delegation');
   });
 
   it("opens the form of a member's cash answer about to expire (owner decision of 2026-11-21)", () => {

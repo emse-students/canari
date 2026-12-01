@@ -1,6 +1,8 @@
 ## P3 - the id-less visible system notice shim is removed once the archive is past 2026-12-15
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 A dated commitment that had no entry until the replanning of 2026-11-27: on or after 2026-12-15 the
 archive no longer holds a visible system notice written without a `message_id` (trimmed at the 90-day

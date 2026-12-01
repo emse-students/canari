@@ -1,6 +1,8 @@
 ## The Mi 9T reading of the native watcher owning an armed mail watch is owed
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built 2026-11-30: on Android a backgrounded page never watches. With "remember" ticked and the
 switch on, the page arms the sealed copy and hands the watch to the native watcher at once, which

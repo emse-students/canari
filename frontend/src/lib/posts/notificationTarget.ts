@@ -93,6 +93,9 @@ export function notificationHref(
     // The question put to a form left open (`postId` is the FORM): the same page, whose row for
     // that form carries the three answers (close, keep open, set a date).
     case 'form_stale_open':
+    // The cash answers waiting for their validation (`postId` is the FORM): the same page, where
+    // the answers waiting for cash are validated.
+    case 'form_cash_pending':
       return formResponsesRoute(notif.postId);
     // A calendar manager was told an event is waiting: send them where they can validate it, not to
     // the month view where a pending event is a grey square among thirty.
@@ -137,6 +140,10 @@ export function notificationHref(
     case 'delegation_revoked':
     case 'delegation_receiver_not_ready':
     case 'delegation_resumed':
+    // A delegation request (`postId` is the RECEIVER) and a refund owed (`postId` is the association
+    // that TOOK the payment): sections of that association, reached by its slug.
+    case 'delegation_requested':
+    case 'form_paid_over_capacity_refund':
       return null;
     // D38b: the author was asked to let an association carry a personal post. Their inbox is where
     // the answer is given; `postId` is the post, which the inbox row links to.
@@ -229,7 +236,9 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'mention',
   'form_reminder',
   'form_paid_over_capacity',
+  'form_paid_over_capacity_refund',
   'form_cash_expiring',
+  'form_cash_pending',
   'form_stale_open',
   'form_waitlist_promoted',
   'form_waitlist_promoted_payment_due',
@@ -278,6 +287,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'delegation_revoked',
   'delegation_receiver_not_ready',
   'delegation_resumed',
+  'delegation_requested',
   'admin_profile_correction',
   'admin_report',
   'admin_alumni_duplicate',
@@ -309,7 +319,10 @@ export function reportUnknownNotificationType(type: string): void {
  * `repost_proposed` (D38) and `coorganise_proposed` (D39) send their acceptors to the one proposal
  * queue (section key `republications`, kept because older notifications already link there).
  */
-const ASSOCIATION_QUEUE_TYPES: Record<string, string> = {
+const ASSOCIATION_QUEUE_TYPES: Record<
+  string,
+  string | ((meta: PostNotification['meta']) => string)
+> = {
   repost_proposed: 'republications',
   coorganise_proposed: 'republications',
   // An association's Lydia payments became active / were paused: its payments section.
@@ -321,6 +334,13 @@ const ASSOCIATION_QUEUE_TYPES: Record<string, string> = {
   delegation_revoked: 'delegation',
   delegation_receiver_not_ready: 'delegation',
   delegation_resumed: 'delegation',
+  // A payment delegation request, told to the RECEIVER: its delegation section, where it is
+  // accepted or refused (owner, 2026-12-01).
+  delegation_requested: 'delegation',
+  // A refund owed on a payment over capacity, told to who can make it: the purchases of the
+  // association that took the payment, where "Rembourser" is - or, for a delegate's payment
+  // (`meta.delegated`), the delegation section, where that delegate's payments are listed.
+  form_paid_over_capacity_refund: (meta) => (meta?.delegated === true ? 'delegation' : 'achats'),
 };
 
 /**
@@ -334,8 +354,9 @@ export async function resolveNotificationHref(
   notif: Pick<PostNotification, 'type' | 'postId' | 'meta' | 'commentId'>,
   lookupSlug: (associationId: string) => Promise<string>
 ): Promise<AppPath | null> {
-  const section = ASSOCIATION_QUEUE_TYPES[notif.type];
-  if (!section) return notificationHref(notif);
+  const queue = ASSOCIATION_QUEUE_TYPES[notif.type];
+  if (!queue) return notificationHref(notif);
+  const section = typeof queue === 'function' ? queue(notif.meta) : queue;
   const slug = await lookupSlug(notif.postId);
   return `/associations/${encodeURIComponent(slug)}/edit/${section}`;
 }

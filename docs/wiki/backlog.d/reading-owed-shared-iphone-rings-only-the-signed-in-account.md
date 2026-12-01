@@ -1,5 +1,7 @@
 ## Reading owed - a shared iPhone rings only the account signed in on it
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built 2026-11-29 ([sessions](../sessions.md)). The reading, on dev with the iPhone 12 and two test accounts: sign A in, kill the network, sign A out (the server session stays), restore the network, sign B in; then call A from another device. The iPhone must not ring, and the dev log must carry `[PUSH_REGISTER] ... took over a destination still listed for user=<A>` at B's registration.

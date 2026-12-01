@@ -3,6 +3,8 @@ import { holdsBdeAgendaRightOverSql } from '../spaces/bde';
 import { communityModeratesNicknameReportSql } from '../channels/community-nicknames';
 import { associationVisibleToViewerSql, eventVisibleToViewerSql } from '../spaces/reader-spaces';
 import { staleOpenAskedSql } from '../forms/stale-open-forms';
+import { cashNoticeFormLiveSql, cashWaitingSql } from '../forms/cash-pending-notice';
+import { HELD_BUSINESSES_SQL } from '../associations/lydia-account-bridge';
 import type { NotificationType } from '../push/notification-client-floor';
 import {
   isGlobalAdminSql,
@@ -68,6 +70,27 @@ function holdsFlagSql(
 function holdsModerateAnywhereSql(reader: string): string {
   return `((COALESCE((SELECT bit_or(bell_mod.permissions) FROM association_members bell_mod
       WHERE bell_mod."userId" = ${reader}), 0) & ${AssociationPermissionFlag.MODERATE}) <> 0)`;
+}
+
+/**
+ * Bell reader `reader` holds EVERY bit of `flags` in `association`: the same `bit_or` over the
+ * reader's rows there as {@link holdsFlagSql}, and as the recipients were chosen
+ * (`refundersOfBusiness`), so a row is shown exactly while its reader would be told again.
+ */
+function holdsAllFlagsSql(association: string, reader: string, flags: number): string {
+  return `((COALESCE((SELECT bit_or(bell_role.permissions) FROM association_members bell_role
+      WHERE bell_role."associationId" = ${association} AND bell_role."userId" = ${reader}), 0)
+      & ${flags}) = ${flags})`;
+}
+
+/**
+ * Bell reader `reader` is a manager of form alias `f` as a notice addresses them
+ * (`formManagerRecipients`): a `MANAGE_FORMS` holder of an association's form, the owner of a
+ * personal one.
+ */
+function formManagerAsMemberSql(f: string, reader: string): string {
+  return `(CASE WHEN ${f}."associationId" IS NULL THEN ${f}."ownerId" = ${reader}
+      ELSE ${holdsFlagSql(`${f}."associationId"`, reader, AssociationPermissionFlag.MANAGE_FORMS)} END)`;
 }
 
 /** A row addressed to the holders of `flag` in the association its `postId` names. */
@@ -267,7 +290,7 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
           || ARRAY[(${target})::uuid])
         AND ${alumniDuplicatePendingSql('bell_adf')}))`,
   // The question put to a form left open (owner, 2026-11-21): shown to the recipients the sweep
-  // chose (`staleOpenRecipients`: the MANAGE_FORMS holders of an association's form, the owner of a
+  // chose (`formManagerRecipients`: the MANAGE_FORMS holders of an association's form, the owner of a
   // personal one) while the question is STILL put - the form open, asked, not answered by a close,
   // a date or "Garder ouvert" (`staleOpenAskedSql`) - and only the row of the CURRENT question: it
   // names the `staleAskedAt` it was written for (`meta.askedAt`), so a form closed, reopened and
@@ -275,8 +298,45 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   form_stale_open: ({ reader, target, meta }) => `EXISTS (SELECT 1 FROM forms bell_form
       WHERE bell_form.id = ${target} AND ${staleOpenAskedSql('bell_form')}
         AND bell_form."staleAskedAt" = (${meta}->>'askedAt')::timestamptz
-        AND (CASE WHEN bell_form."associationId" IS NULL THEN bell_form."ownerId" = ${reader}
-          ELSE ${holdsFlagSql('bell_form."associationId"', reader, AssociationPermissionFlag.MANAGE_FORMS)} END))`,
+        AND ${formManagerAsMemberSql('bell_form', reader)})`,
+  // The refund owed on a payment over capacity, told to who can make it (owner, 2026-12-01): `postId`
+  // is the association whose Business TOOK the payment, and the row is shown while its reader holds
+  // there both rights a refund asks (`REFUNDER_FLAGS`), the answer is still owed one - refunded,
+  // or promoted from the waiting list, it leaves every refunder's bell - and the association still
+  // holds the Business that took it (a Business handed elsewhere takes its refunds with it).
+  form_paid_over_capacity_refund: ({ reader, target, meta }) => `(${holdsAllFlagsSql(
+    target,
+    reader,
+    AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT | AssociationPermissionFlag.MANAGE_PRODUCTS
+  )}
+    AND EXISTS (SELECT 1 FROM submissions bell_sub
+      WHERE bell_sub.id = ${asUuidSql(`(${meta}->>'submissionId')`)}
+        AND bell_sub."paymentStatus" = 'paid_over_capacity'
+        AND EXISTS (SELECT 1 FROM ${HELD_BUSINESSES_SQL} bell_held
+          WHERE bell_held."associationId" = ${target}
+            AND btrim(bell_held."vendorToken") = btrim(bell_sub."lydiaVendorToken"))))`,
+  // A payment delegation request (owner, 2026-12-01), told to the RECEIVER's `MANAGE_PRODUCTS`
+  // holders (`postId`): shown while the request its row names (`meta.childId`, `meta.requestedAt`)
+  // is still pending - accepted, refused, cancelled or replaced, it is gone from every bell.
+  delegation_requested: ({ reader, target, meta }) => `(${holdsFlagSql(
+    target,
+    reader,
+    AssociationPermissionFlag.MANAGE_PRODUCTS
+  )}
+    AND EXISTS (SELECT 1 FROM associations bell_child
+      WHERE bell_child.id = ${asUuidSql(`(${meta}->>'childId')`)}
+        AND bell_child."paymentParentAssociationId" = ${target}
+        AND bell_child."paymentDelegationStatus" = 'pending'
+        AND bell_child."paymentDelegationRequestedAt" = (${meta}->>'requestedAt')::timestamptz))`,
+  // The cash answers waiting for a form's managers (owner, 2026-12-01): shown to the managers the
+  // sweep chose (`formManagerRecipients`) while the row names the form's CURRENT notice
+  // (`meta.toldAt`) and cash still waits (`cashWaitingSql`) - the queue emptied, the form deleted
+  // or its association archived, it clears.
+  form_cash_pending: ({ reader, target, meta }) => `EXISTS (SELECT 1 FROM forms bell_form
+      WHERE bell_form.id = ${target} AND ${cashNoticeFormLiveSql('bell_form')}
+        AND bell_form."cashPendingToldAt" = (${meta}->>'toldAt')::timestamptz
+        AND ${cashWaitingSql('bell_form')}
+        AND ${formManagerAsMemberSql('bell_form', reader)})`,
 };
 
 /** The kinds whose row names something other than a post, re-asked by `targetBoundRowShownSql`. */

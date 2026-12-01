@@ -982,7 +982,8 @@ describe('FormsService - the seat a pending payment holds', () => {
       // The payer is not on the waiting list: the refund is owed now.
       expect(organiserAlert.tell).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'f1', title: 'Gala' }),
-        { payerInLine: false }
+        // The answer and the Business its request was issued to: who can refund it is read there.
+        { payerInLine: false, submissionId: 'late', vendorToken: null }
       );
       expect(rows[0].organiserNotifiedAt).toBeTruthy();
     });

@@ -1,6 +1,6 @@
 ## Reading owed - a report's notice reaches its scope's and its community's moderators, by bell and push, and clears for all (2026-12-01)
 
-target: 1.8.4
+target: 1.8.5
 
 **Built and tested against PostgreSQL, never read on a device** ([decisions](../decisions/owner-decisions-of-2026-12-01.md);
 [admin](../frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)). The recipients

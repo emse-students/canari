@@ -1,6 +1,8 @@
 ## Reading owed - empty and invitation-only conversations sort last, on a new device (2026-12-01)
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built 2026-12-01 ([chat](../frontend/modules/chat.md), `conversationHasActivity`). Unit tests prove the order on fixtures; the reading is the real list.
 

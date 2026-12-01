@@ -162,6 +162,10 @@ export const PUSH_BUDGET: Readonly<
   community_nickname_report: FREE,
   // The question put to a form left open (owner, 2026-11-21): a bell row, never pushed.
   form_stale_open: FREE,
+  // The payment queues (owner, 2026-12-01): a refund owed, a request and a queue to handle.
+  form_paid_over_capacity_refund: FREE,
+  delegation_requested: FREE,
+  form_cash_pending: FREE,
 };
 
 /**

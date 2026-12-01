@@ -1,6 +1,8 @@
 ## Reading owed - a request cut by the suspension is not a server failure
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built and unit-tested, never run on a device ([offline-and-weak-network](../frontend/offline-and-weak-network.md#a-request-the-suspension-cut-is-not-a-server-failure)).
 

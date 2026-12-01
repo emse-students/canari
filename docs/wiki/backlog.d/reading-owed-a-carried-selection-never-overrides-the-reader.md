@@ -1,6 +1,8 @@
 ## Reading owed - a leader-tab reload never replaces the conversation the reader picked after it
 
-target: 1.8.4
+target: 1.8.5
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built 2026-11-28 (`fix/carried-selection-never-overrides-the-user`): a selection of the reader's own
 drops the conversation a leader-tab reload carried, the carried one lands as soon as its row is
