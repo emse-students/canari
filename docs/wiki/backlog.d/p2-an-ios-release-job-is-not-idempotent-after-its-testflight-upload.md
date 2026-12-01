@@ -1,6 +1,6 @@
 ## P2 - an iOS release job that fails after its TestFlight upload cannot be re-run: the re-run re-uploads and Apple refuses the build number
 
-target: 1.8.5
+target: 1.8.7
 
 Found on `v1.8.2-alpha.2` (run 45646856146, 2026-11-25). The App Store job's `altool` upload SUCCEEDED
 (build 100800202 on TestFlight), then the last step, `gh release upload Canari.ipa --clobber`

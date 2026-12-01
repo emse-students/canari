@@ -1,6 +1,6 @@
 ## P2 - a callee whose app is in the foreground with a dead chat socket rings nowhere
 
-target: 1.8.5
+target: 1.8.7
 
 Read from the owner's call log of 2026-11-29 (server side). When the callee's app is in the
 foreground, its page claims the ring and the native ring stands back (`foregroundPageRings()` in

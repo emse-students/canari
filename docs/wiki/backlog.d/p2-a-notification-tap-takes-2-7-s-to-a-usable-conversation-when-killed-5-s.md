@@ -1,6 +1,6 @@
 ## P2 - A notification tap takes 2.7 s to a usable conversation when killed, 5 s behind the PIN (measured 2026-10-11)
 
-target: 1.8.5
+target: 1.8.6
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

@@ -1,6 +1,6 @@
 ## P2 - some CAS returns reach MiConnect with no code and no state, and a client can stay out (diagnosed 2026-10-09)
 
-target: 1.8.5
+target: 1.8.6
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
