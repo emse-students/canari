@@ -24,7 +24,7 @@ import { m } from '$lib/paraglide/messages';
 export type SheetSettings = Required<Omit<CalendarExportOptions, 'bgDataUrl'>>;
 
 /** The keys of {@link SheetSettings}, in the order the defaults list them. */
-export const SHEET_SETTING_KEYS = Object.keys(DEFAULT_EXPORT_OPTIONS) as Array<keyof SheetSettings>;
+const SHEET_SETTING_KEYS = Object.keys(DEFAULT_EXPORT_OPTIONS) as Array<keyof SheetSettings>;
 
 /** `2026-12` for any day of December 2026, in the reader's own calendar. */
 export function monthKeyOf(date: Date): string {

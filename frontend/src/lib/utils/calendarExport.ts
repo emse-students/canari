@@ -980,7 +980,7 @@ export async function withRenderedSheet<T>(
  * ({@link pngRasterScale}), and at 2 a busy photograph measured 4.1 MB (2026-10-18) where 3 gave
  * 7.6 MB - every reader of the agenda downloads it.
  */
-export const PUBLISHED_PNG_RASTER_SCALE = 2;
+const PUBLISHED_PNG_RASTER_SCALE = 2;
 
 /** The PDF writer's options for the sheet, shared by the download and the published file. */
 function sheetPdfOptions(filename: string, opts: ResolvedOpts) {
