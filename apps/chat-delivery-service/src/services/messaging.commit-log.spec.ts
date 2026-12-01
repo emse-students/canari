@@ -575,6 +575,159 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       deviceGroupRepo.count.mockReset().mockResolvedValue(0);
     });
 
+    /**
+     * Slice 4 of the admission fix-forward (docs/wiki/protocols/admission-fix-forward.md): the
+     * ordering point reads, under the lock and on the base it stores at the commit's base epoch,
+     * whether the external committer's user holds a leaf - and, disarmed, refuses nothing. The
+     * base is a real openmls export whose tree holds `user-0`, `user-1` and `user-2`.
+     */
+    describe("the server's admission reading (disarmed)", () => {
+      const groupInfoFind = () =>
+        (service as unknown as { groupInfoRepo: { findOne: jest.Mock } }).groupInfoRepo.findOne;
+      /** The `uninvited_entries` INSERTs the count made, as their bound parameters. */
+      const countedRows = () =>
+        groupRepo.manager.query.mock.calls
+          .filter(([sql]) => String(sql).includes('INSERT INTO uninvited_entries'))
+          .map(([, params]) => params as string[]);
+      const externalJoin = (
+        user: string,
+        isGroup: boolean,
+        extra: Record<string, unknown> = {}
+      ) => {
+        groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 1, isGroup, ...extra });
+        deviceGroupRepo.findOne.mockResolvedValue(null);
+        groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: user });
+        jest
+          .spyOn(service, 'sendMessage')
+          .mockResolvedValue({ status: 'processed', queued: 0, sent: 0, receivedAt: 0 });
+        return service.validateCommit(
+          {
+            groupId: 'group-1',
+            deviceId: 'device-new',
+            baseEpoch: 1,
+            proto: externalCommitFrame('group-1', 1n, `${user}:device-new`),
+            senderId: user,
+            excludeDeviceIds: [`${user}:device-new`],
+          },
+          user
+        );
+      };
+
+      beforeEach(() => {
+        groupRepo.manager.query
+          .mockReset()
+          .mockImplementation(async (sql: string) =>
+            sql.includes('INSERT INTO uninvited_entries') ? [{ groupId: 'group-1' }] : []
+          );
+      });
+      afterEach(() => {
+        groupRepo.manager.query.mockReset().mockResolvedValue([]);
+      });
+
+      it('counts a group entry by a user holding no leaf as gate-no-leaf, and still accepts it', async () => {
+        groupInfoFind().mockResolvedValue({
+          groupId: 'group-1',
+          baseEpoch: 1,
+          groupInfo: OPENMLS_BASE,
+        });
+
+        const res = await externalJoin('user-7', true);
+
+        expect(res.accepted).toBe(true);
+        // Keyed as the entrant's own word and the members' are: the epoch the commit CREATED.
+        expect(countedRows()).toEqual([['group-1', 'user-7:device-new', '2', 'gate-no-leaf', '-']]);
+      });
+
+      it.each([
+        [
+          'its own user already holds a leaf (a further device, or its own prior leaf)',
+          'user-2',
+          true,
+          {},
+        ],
+        ['the conversation is a 1:1 - its peer IS the conversation', 'user-7', false, {}],
+      ])('counts nothing when %s', async (_label, user, isGroup, extra) => {
+        groupInfoFind().mockResolvedValue({
+          groupId: 'group-1',
+          baseEpoch: 1,
+          groupInfo: OPENMLS_BASE,
+        });
+
+        const res = await externalJoin(user, isGroup, extra);
+
+        expect(res.accepted).toBe(true);
+        expect(countedRows()).toEqual([]);
+      });
+
+      it('reads a key group as exempt without reading its base - an external commit is how every member enters', async () => {
+        const read = (
+          service as unknown as {
+            readServerAdmission: (...a: unknown[]) => Promise<string>;
+          }
+        ).readServerAdmission.bind(service);
+
+        await expect(
+          read(
+            {
+              id: 'group-1',
+              isGroup: true,
+              distributionWorkspaceId: 'ws-1',
+              distributionChannelId: 'ch-1',
+            },
+            'user-7',
+            'device-new',
+            1,
+            't'
+          )
+        ).resolves.toBe('exempt');
+        expect(groupInfoFind()).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['no base is stored', null],
+        [
+          'the stored base is at another epoch',
+          { groupId: 'group-1', baseEpoch: 0, groupInfo: OPENMLS_BASE },
+        ],
+        [
+          'the stored base does not parse',
+          { groupId: 'group-1', baseEpoch: 1, groupInfo: 'cGF5bG9hZA==' },
+        ],
+      ])('counts gate-unread, never a guess, when %s', async (_label, row) => {
+        groupInfoFind().mockResolvedValue(row);
+
+        const res = await externalJoin('user-7', true);
+
+        expect(res.accepted).toBe(true);
+        expect(countedRows()).toEqual([['group-1', 'user-7:device-new', '2', 'gate-unread', '-']]);
+      });
+
+      it('accepts the commit when the count cannot be written, and says so at ERROR', async () => {
+        groupInfoFind().mockResolvedValue({
+          groupId: 'group-1',
+          baseEpoch: 1,
+          groupInfo: OPENMLS_BASE,
+        });
+        groupRepo.manager.query.mockImplementation(async (sql: string) => {
+          if (sql.includes('INSERT INTO uninvited_entries')) throw new Error('db down');
+          return [];
+        });
+        const error = jest.spyOn(
+          (service as unknown as { logger: { error: (m: string) => void } }).logger,
+          'error'
+        );
+
+        const res = await externalJoin('user-7', true);
+
+        expect(res.accepted).toBe(true);
+        expect(
+          error.mock.calls
+            .map(([l]) => String(l))
+            .some((l) => l.includes('NOT COUNTED kind=gate-no-leaf'))
+        ).toBe(true);
+      });
+    });
+
     it('does not re-promote a device that is already an active member', async () => {
       groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 5 });
       deviceGroupRepo.findOne.mockResolvedValue({ status: 'active' });

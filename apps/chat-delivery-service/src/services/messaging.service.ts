@@ -65,7 +65,7 @@ import {
   readCommitFrame,
   sealedBeforeAdmission,
 } from '../utils/mls-frame-epoch';
-import { groupInfoLeafIdentity } from '../utils/mls-group-info';
+import { groupInfoHoldsUser, groupInfoLeafIdentity } from '../utils/mls-group-info';
 import {
   askDepartureOutcome,
   type DepartureOutcome,
@@ -188,6 +188,7 @@ import {
   canonicalDeviceKey,
   canonicalLeafIdentity,
   canonicalUserId,
+  asciiLowercase,
 } from '../utils/sanitize';
 import {
   HISTORY_STREAM_MAXLEN,
@@ -2859,6 +2860,16 @@ export class MessagingService {
         };
       }
 
+      // THE ORDERING POINT READS THE ADMISSION RULE'S ONE FACT - AND, DISARMED, REFUSES NOTHING.
+      // Slice 4 of the admission fix-forward (docs/wiki/protocols/admission-fix-forward.md): a
+      // refusal a member makes cannot be lifted without splitting the group, because the server has
+      // already moved the epoch past it; the only place a refusal leaves NOTHING behind is here,
+      // before the advance. Read under the lock, on the base this row holds at `baseEpoch` - the
+      // tree the entrant was served and every member judges. Counted after the ACCEPT below.
+      const serverAdmission = frame.external
+        ? await this.readServerAdmission(group, committer, deviceId, baseEpoch, traceId)
+        : null;
+
       // ADVANCE THE EPOCH AND PUBLISH ITS BASE IN ONE TRANSACTION.
       //
       // The base an external joiner builds on is the ONE thing the strict gate above cannot be
@@ -3465,6 +3476,16 @@ export class MessagingService {
           (refusedAdmits.length > 0 ? ` refusedAdmits=${refusedAdmits.length}` : '') +
           (ownCommitByFurtherDevice ? ' kind=own_commit_by_further_device' : '')
       );
+      if (serverAdmission === 'no-leaf' || serverAdmission === 'unread') {
+        await this.countServerAdmission(
+          groupId,
+          committer,
+          deviceId,
+          group.activeEpoch,
+          serverAdmission,
+          traceId
+        );
+      }
 
       return {
         accepted: true,
@@ -4325,6 +4346,90 @@ export class MessagingService {
       refusals.push({ userId: c.userId, deviceId: c.deviceId, reason });
       return false;
     });
+  }
+
+  /**
+   * The server's reading of an EXTERNAL commit against the admission rule, taken under the commit
+   * lock before the epoch moves (slice 4 of the admission fix-forward,
+   * docs/wiki/protocols/admission-fix-forward.md#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01):
+   *
+   * - `exempt`: a 1:1 conversation (its peer IS the conversation) or a key group (an external
+   *   commit is how every member enters one) - the rule never applies;
+   * - `holds-leaf`: the base at `baseEpoch` holds a leaf of the committer's user - its own prior
+   *   leaf, or a further device of a member;
+   * - `no-leaf`: it holds none - the entry no member made, `NoLeafOfUser` on the entrant's side and
+   *   `Uninvited` on every member's;
+   * - `unread`: no base is stored at `baseEpoch`, or its tree does not parse - the server cannot say,
+   *   and says so rather than guessing either way.
+   *
+   * DISARMED: this decides nothing. The commit goes on exactly as before; only the count reads it.
+   */
+  private async readServerAdmission(
+    group: Pick<Group, 'id' | 'isGroup' | 'distributionWorkspaceId' | 'distributionChannelId'>,
+    committer: string,
+    deviceId: string,
+    baseEpoch: number,
+    traceId: string
+  ): Promise<'exempt' | 'holds-leaf' | 'no-leaf' | 'unread'> {
+    if (!group.isGroup || distributionScopeOf(group) !== null) return 'exempt';
+    const base = await this.groupInfoRepo.findOne({ where: { groupId: group.id } });
+    const holds =
+      base && base.baseEpoch === baseEpoch ? groupInfoHoldsUser(base.groupInfo, committer) : null;
+    if (holds === null) {
+      this.logger.warn(
+        `[ADMISSION_GATE][${traceId}] unread group=${group.id} ` +
+          `entrant=${sanitizeDevicePairLogValue(committer, deviceId)} baseEpoch=${baseEpoch} ` +
+          `storedBase=${base ? base.baseEpoch : 'none'} - the stored base is not the tree this ` +
+          `commit was built on, or does not parse: the server cannot read the entrant's standing`
+      );
+      return 'unread';
+    }
+    this.logger.debug(
+      `[ADMISSION_GATE][${traceId}] group=${group.id} ` +
+        `entrant=${sanitizeDevicePairLogValue(committer, deviceId)} baseEpoch=${baseEpoch} ` +
+        `standing=${holds ? 'holds-leaf' : 'no-leaf'}`
+    );
+    return holds ? 'holds-leaf' : 'no-leaf';
+  }
+
+  /**
+   * Counts an accepted external commit the server read as `no-leaf` or `unread`
+   * ({@link readServerAdmission}) in `uninvited_entries`, as `gate-no-leaf` / `gate-unread`, on the
+   * key members and the entrant use - `(group, entrant, epoch the commit created, kind)` - so the
+   * three words of one entry pair. ONE row per accepted commit, written by the ordering point every
+   * accepted commit passes exactly once: unlike a member's or the entrant's report, it cannot be lost
+   * by a closed app or forged by a client. A failure to write is logged and never undoes the commit.
+   */
+  private async countServerAdmission(
+    groupId: string,
+    committer: string,
+    deviceId: string,
+    epoch: number,
+    reading: 'no-leaf' | 'unread',
+    traceId: string
+  ): Promise<void> {
+    const entry: UninvitedEntryRow = {
+      groupId,
+      entrantUserDevice: sanitizeDevicePairLogValue(asciiLowercase(committer.trim()), deviceId),
+      epoch: String(epoch),
+      kind: `gate-${reading}`,
+      watchedFrom: '-',
+    };
+    try {
+      const first = await claimUninvitedEntry(this.groupRepo.manager, entry);
+      // An entry no member made, merged by every member: WARN like the members' own line.
+      this.logger.warn(
+        `[ADMISSION_GATE][${traceId}] ${first ? 'counted' : 'repeat'} kind=${entry.kind} ` +
+          `group=${groupId} entrant=${entry.entrantUserDevice} epoch=${entry.epoch} - the rule is ` +
+          `disarmed, so the commit was accepted`
+      );
+    } catch (e) {
+      this.logger.error(
+        `[ADMISSION_GATE][${traceId}] NOT COUNTED kind=${entry.kind} group=${groupId} ` +
+          `entrant=${entry.entrantUserDevice} epoch=${entry.epoch} - the row could not be written: ` +
+          String(e).replace(/\s+/g, ' ').slice(0, 160)
+      );
+    }
   }
 
   /**
