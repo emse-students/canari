@@ -1798,7 +1798,10 @@ every existing row to `false`, so a person who accepted a link before the deploy
 yet holds an ORDINARY seat, not an ask. Since 2026-11-19 a member is asked about them like any seat
 with no leaf (above), and a Decline removes the seat. Neither the base nor the commit gate refuses them, so they may still enter by their
 own external commit exactly as before the rule, and the members then report it:
-`[UNINVITED_ENTRY] kind=new-person` in the delivery log, the count the rollout is read on. The
+`[UNINVITED_ENTRY] kind=new-person` in the delivery log, the count the rollout is read on. (Since
+slice 4 of the fix-forward, the commit gate counts such an entry too, as `gate-no-leaf` - with no
+subtraction: once the refusal moves to the gate it is refused like any entry no member made, so it
+must have stopped before the re-arm - [admission-fix-forward](admission-fix-forward.md#the-gate-that-lifts-the-refusal).) The
 population cannot grow (only `acceptGroupInvite` writes the flag from then on). It is LISTED
 read-only on production, once, right after the deploy - each seat with no trace of an admission:
 

@@ -72,7 +72,7 @@ your conversation without a member letting them in). Concretely, all of these ho
   -- could not read (`gate-unread`). Written once per accepted commit by the gate itself.
   SELECT kind, count(*) FROM uninvited_entries
   WHERE kind IN ('gate-no-leaf', 'gate-unread')
-    AND "firstSeenAt" >= '<the day the floor was raised>'
+    AND "firstSeenAt" >= '<the production deploy of the stable carrying slice 4>'
   GROUP BY kind;
   ```
 
@@ -99,15 +99,17 @@ subtracted by their pair list ([mls-protocol](mls-protocol.md#the-count-is-a-tab
 ## The slices, in order
 
 Each slice is one pull request (or one reading) that moves toward the end state with no step back,
-and says what it proves.
+and says what it proves. The last column is the `target:` of the entry that carries the slice - the
+version whose readings close it, not the one it first shipped in (slices 1 and 2 shipped in `1.8.1`
+and `1.7.1`, slice 3 in `1.8.4`).
 
-| # | Slice | Proves | Version |
+| # | Slice | Proves | Entry's target |
 | --- | --- | --- | --- |
-| 1 | **The entrant's own word**, classified at the throw (built 2026-11-25, below) | which legitimate path produces each entry, and how often; which member `new-person` rows a client at this build explains | 1.8.1 |
-| 2 | **The member side, read and floored** - the card for a seat that is not an ask (built 2026-11-19); its rig reading on a constructed state ([read 2026-11-26](#slice-2s-reading-on-a-built-state-2026-11-26)); `minClientVersion` raised to it once both stores serve it (**met 2026-11-29**: the floor reads `1.8.3`, and slice 2 shipped in `1.7.1`) | every client allowed to connect can answer an ask, so an asker never waits for ever | 1.8.1 |
-| 3 | **The emission side**: `no-leaf-of-user` in a group conversation asks a member, never self-joins ([built 2026-11-30](#slice-3---the-emission-side-built-2026-11-30), [entry](../backlog.d/p1-admission-fix-forward-the-emission-side.md)); then its floor | the gate's TEST; after 14 days at its floor, the gate's MEASUREMENT | 1.8.4 |
-| 4 | **The unfreeze path - designed as no freeze at all**: the refusal belongs to the ordering point ([designed 2026-12-01](#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01), [entry](../backlog.d/p1-admission-fix-forward-unfreeze-and-never-drop.md)); its server reading built DISARMED, counted as (c) | a refusal leaves nothing to lift; the gate's measurement gains a word no report can lose | 1.8.5 |
-| 5 | **The re-arm**: the commit gate refuses what (c) counts, behind the gate ([same entry](../backlog.d/p1-admission-fix-forward-unfreeze-and-never-drop.md)) | the end state | 1.10.0 |
+| 1 | **The entrant's own word**, classified at the throw (built 2026-11-25, below) | which legitimate path produces each entry, and how often; which member `new-person` rows a client at this build explains | 1.8.5 |
+| 2 | **The member side, read and floored** - the card for a seat that is not an ask (built 2026-11-19); its rig reading on a constructed state ([read 2026-11-26](#slice-2s-reading-on-a-built-state-2026-11-26)); `minClientVersion` raised to it once both stores serve it (**met 2026-11-29**: the floor reads `1.8.3`, and slice 2 shipped in `1.7.1`) | every client allowed to connect can answer an ask, so an asker never waits for ever | 1.8.5 |
+| 3 | **The emission side**: `no-leaf-of-user` in a group conversation asks a member, never self-joins ([built 2026-11-30](#slice-3---the-emission-side-built-2026-11-30), [entry](../backlog.d/p1-admission-fix-forward-the-emission-side.md)); then its floor | the gate's TEST; after 14 days at its floor, the gate's MEASUREMENT | 1.8.5 |
+| 4 | **The unfreeze path - designed as no freeze at all**: the refusal belongs to the ordering point ([designed 2026-12-01](#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01), [entry](../backlog.d/p1-admission-fix-forward-unfreeze-and-never-drop.md)); its server reading built DISARMED, counted as (c) | a refusal leaves nothing to lift; the gate's measurement gains a word no report can lose | 1.9.2 |
+| 5 | **The re-arm**: the commit gate refuses what (c) counts, behind the gate and [its prerequisites](#slice-5s-prerequisites) ([same entry](../backlog.d/p1-admission-fix-forward-unfreeze-and-never-drop.md)) | the end state | 1.9.2 |
 
 Slices 1 and 2 have no dependency on each other. Slice 3 needs slice 2's floor (an older member asks
 nobody). Slice 5 needs slice 3's measurement at zero and slice 4 built - and, since slice 4, (c)
@@ -358,18 +360,21 @@ it the question `external_join_standing` and `judge_external_commit` ask: does a
 committer's user (the user half ASCII-lowercased, a legacy bare credential read as a user id, as
 `canonical_user_of`)? `false` is said only once every node parsed, so a tree that stops half-way
 reads as `null`, never as "no leaf". Nothing verifies the GroupInfo's signature, as for the Remove
-check: the row is what this server stored and served, and a member that published a lying base
-could as well Add the person, which is a member's decision.
+check, and the row is not only written by an accepted commit: a refresh route also stores one. While
+the reading only COUNTS, that is a limit on the count's evidence, said here; before it may REFUSE,
+the base it reads must be one the gate can vouch for - [slice 5's prerequisites](#slice-5s-prerequisites).
 
 **What it builds, DISARMED** (`readServerAdmission`, `countServerAdmission`, `messaging.service.ts`).
 For every EXTERNAL commit, under the commit lock and after the epoch gate, the server reads its
 standing: `exempt` (a 1:1 - its peer IS the conversation - or a key group, entered this way by every
 member), `holds-leaf`, `no-leaf`, or `unread` (no base stored at the commit's base epoch, or a base
-that does not parse, said at WARN with the stored epoch). It refuses nothing: the commit goes on as
-before. After the `ACCEPT`, a `no-leaf` or `unread` reading is counted in `uninvited_entries` as
-`gate-no-leaf` / `gate-unread` (`[ADMISSION_GATE] counted ...` at WARN, like the members' own line),
+that does not parse, or a read that threw - logged at ERROR, never thrown on). It refuses nothing:
+the commit goes on as before. After the `ACCEPT`, and after the commit lock is released, a `no-leaf`
+or `unread` reading is counted in `uninvited_entries` as `gate-no-leaf` / `gate-unread`
+(`[ADMISSION_GATE] counted ...`, ONE WARN per entry carrying the reason an `unread` was not read,
+like the members' own line),
 on the key the members and the entrant use - the group, the entrant `<8 of the user>:<device>`
-lowercased as the entrant's own word, the epoch the commit created - so the three words of one entry
+keyed by the one normaliser the entrant's own word uses (`entrantEntryKey`), the epoch the commit created - so the three words of one entry
 pair. A row that cannot be written is `[ADMISSION_GATE] NOT COUNTED` at ERROR and never undoes the
 accepted commit. No migration (`kind` is `VARCHAR(32)`), and the rows hold what the entrant's own row
 holds, so the retention, the erasure and register entry C13 cover them unchanged.
@@ -378,12 +383,45 @@ holds, so the retention, the erasure and register entry C13 cover them unchanged
 one the other two lack: one row per accepted commit, written by the ordering point every commit
 passes exactly once, read off the tree the refusal will read. A member's report and the entrant's are
 at-most-once per app session and lost with a closed app; a client cannot write a `gate-*` kind
-(`POST mls/uninvited-entry` reads it as `invalid`). Zero (c) over the 14 days after slice 3's floor is
-the direct proof that the armed gate would have refused nothing legitimate.
+(`POST mls/uninvited-entry` reads it as `invalid`). Zero (c) over 14 days is the direct proof that
+the armed gate would have refused nothing legitimate. **(c)'s window starts at the production
+deploy of the stable carrying this slice** - not at slice 3's floor, which may come earlier - and
+slice 5 waits for the LATER of the two windows. Unlike (b), (c) needs no subtraction of the pre-038
+link seats: a pre-038 seat entering by its own commit IS an entry no member made, which the armed
+gate would refuse, so it belongs in the count - and it must have stopped (each such seat asked about,
+slice 2) before the gate is armed.
 
 **What slice 5 becomes.** The re-arm is the same predicate refusing instead of counting: inside the
 commit's transaction, before the advance, a `no-leaf` reading is answered `403` with a typed code,
-as `committer_not_member` is. Its open questions, decided when it is built and not before:
+as `committer_not_member` is.
+
+### Slice 5's prerequisites
+
+Three conditions, stated here so the re-arm cannot ship without them (review of #4363):
+
+- **(A) Provenance.** The gate refuses on a base only when that base is the one an ACCEPTED COMMIT
+  wrote in its own transaction (COMM-22) - never one a refresh route stored. Today the row does not
+  record which wrote it, so the re-arm first gives it that fact, and a base the gate cannot vouch
+  for reads `unread`.
+- **(B) One reading, under the row's lock.** The base is read inside the commit's transaction, with
+  its row locked, so nothing can replace it between the reading and the advance. Slice 4 reads it
+  under the commit lock but outside the transaction, which is enough for a count and not for a
+  refusal.
+- **(C) The witness acts.** A member's `Uninvited` verdict on a commit that passed an armed gate
+  must either reach the user - a visible line in the conversation, as `chat_system_uninvited_entry`
+  is today - or remove the entrant. "Merge, then remove" (a member's Remove right after the merge) is
+  the candidate to decide on then: adopted, the witness enforces what the gate missed; dismissed,
+  the line is the user's only notice.
+
+**The trust change, said honestly.** Moving the refusal to the server moves what it relies on: the
+gate is only as honest as the server running it. That is not a loss of a protection members had.
+Credentials are BasicCredential and every device's key is the one the server recorded, so a
+compromised server could already present a further device of a member to every member, who would
+accept it - a member's refusal never held against the server. What the gate adds is a refusal that
+holds against every client, the entrant's included; what the witness keeps is that no entry passes
+unseen.
+
+Its open questions, decided when it is built and not before:
 
 - the refusal's code, and the client's reading of it: a client at slice 3's build never sends such a
   commit (it asks first), so the refusal reaches only an older or modified client; an honest one

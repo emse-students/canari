@@ -659,30 +659,6 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         expect(countedRows()).toEqual([]);
       });
 
-      it('reads a key group as exempt without reading its base - an external commit is how every member enters', async () => {
-        const read = (
-          service as unknown as {
-            readServerAdmission: (...a: unknown[]) => Promise<string>;
-          }
-        ).readServerAdmission.bind(service);
-
-        await expect(
-          read(
-            {
-              id: 'group-1',
-              isGroup: true,
-              distributionWorkspaceId: 'ws-1',
-              distributionChannelId: 'ch-1',
-            },
-            'user-7',
-            'device-new',
-            1,
-            't'
-          )
-        ).resolves.toBe('exempt');
-        expect(groupInfoFind()).not.toHaveBeenCalled();
-      });
-
       it.each([
         ['no base is stored', null],
         [
@@ -700,6 +676,88 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
 
         expect(res.accepted).toBe(true);
         expect(countedRows()).toEqual([['group-1', 'user-7:device-new', '2', 'gate-unread', '-']]);
+      });
+
+      it("never reads the base for a member's commit - only an external commit is judged", async () => {
+        groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 5, isGroup: true });
+        deviceGroupRepo.findOne.mockResolvedValue({ status: 'active' });
+        jest
+          .spyOn(service, 'sendMessage')
+          .mockResolvedValue({ status: 'processed', queued: 0, sent: 0, receivedAt: 0 });
+
+        const res = await service.validateCommit(
+          {
+            groupId: 'group-1',
+            deviceId: 'device-1',
+            baseEpoch: 5,
+            proto: memberCommitFrame('group-1', 5n),
+            senderId: 'user-1',
+          },
+          'user-1'
+        );
+
+        expect(res.accepted).toBe(true);
+        expect(groupInfoFind()).not.toHaveBeenCalled();
+        expect(countedRows()).toEqual([]);
+      });
+
+      it('counts nothing for an external commit the epoch gate refuses', async () => {
+        groupInfoFind().mockResolvedValue({
+          groupId: 'group-1',
+          baseEpoch: 1,
+          groupInfo: OPENMLS_BASE,
+        });
+        // The group moved on to epoch 2: the commit built on epoch 1 is refused before any reading.
+        groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 2, isGroup: true });
+        deviceGroupRepo.findOne.mockResolvedValue(null);
+        groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'user-7' });
+
+        const res = await service.validateCommit(
+          {
+            groupId: 'group-1',
+            deviceId: 'device-new',
+            baseEpoch: 1,
+            proto: externalCommitFrame('group-1', 1n, 'user-7:device-new'),
+            senderId: 'user-7',
+          },
+          'user-7'
+        );
+
+        expect(res).toMatchObject({ accepted: false, reason: 'epoch_mismatch' });
+        expect(countedRows()).toEqual([]);
+      });
+
+      it('reads a base whose read THROWS as unread at ERROR, and refuses nothing', async () => {
+        groupInfoFind().mockRejectedValue(new Error('db down'));
+        const error = jest.spyOn(
+          (service as unknown as { logger: { error: (m: string) => void } }).logger,
+          'error'
+        );
+
+        const res = await externalJoin('user-7', true);
+
+        expect(res.accepted).toBe(true);
+        expect(
+          error.mock.calls.map(([l]) => String(l)).some((l) => l.includes('the reading FAILED'))
+        ).toBe(true);
+        expect(countedRows()).toEqual([['group-1', 'user-7:device-new', '2', 'gate-unread', '-']]);
+      });
+
+      it('says an unread reading in ONE warning, with its reason', async () => {
+        groupInfoFind().mockResolvedValue(null);
+        const warn = jest.spyOn(
+          (service as unknown as { logger: { warn: (m: string) => void } }).logger,
+          'warn'
+        );
+
+        await externalJoin('user-7', true);
+
+        const lines = warn.mock.calls
+          .map(([l]) => String(l))
+          .filter((l) => l.includes('[ADMISSION_GATE]'));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain('kind=gate-unread');
+        expect(lines[0]).toContain('stored=none');
       });
 
       it('accepts the commit when the count cannot be written, and says so at ERROR', async () => {
@@ -1543,6 +1601,27 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         fetchSpy.mockRestore();
         if (previous === undefined) delete process.env.INTERNAL_SECRET;
         else process.env.INTERNAL_SECRET = previous;
+      });
+
+      it('is exempt from the admission reading: its base is not read and nothing is counted', async () => {
+        tables({
+          keyPackages: [ownKey],
+          group: { distributionWorkspaceId: 'ws-1', isGroup: true },
+        });
+        social(200, { entitled: true });
+        fanOut();
+        const groupInfoFind = (service as unknown as { groupInfoRepo: { findOne: jest.Mock } })
+          .groupInfoRepo.findOne;
+
+        await expect(commit({ proto: EXTERNAL_COMMIT }, 'user-1')).resolves.toMatchObject({
+          accepted: true,
+        });
+        expect(groupInfoFind).not.toHaveBeenCalled();
+        expect(
+          groupRepo.manager.query.mock.calls.some(([sql]) =>
+            String(sql).includes('INSERT INTO uninvited_entries')
+          )
+        ).toBe(false);
       });
 
       it.each([
