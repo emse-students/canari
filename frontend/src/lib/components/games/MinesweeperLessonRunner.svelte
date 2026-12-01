@@ -241,7 +241,7 @@
   <!-- THE BOARD REGION takes every pixel the chrome leaves: a SIZE container, so the mini-grid can size its cells from its
          height as well as its width. -->
   <div
-    class="flex min-h-0 flex-1 items-center-safe justify-center-safe overflow-y-auto"
+    class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto"
     style="container-type: size;"
     data-testid="tutorial-board-region"
   >

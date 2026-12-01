@@ -241,12 +241,12 @@
 
   <!-- The two layers share the cell size, so an outline is placed in cells with `calc`, no measuring. THE CELLS ARE
        BIG (owner mockup, 2026-11-28: 60 px on a phone, numbers in the display face): as wide as the screen allows
-       for this board's columns, capped at 3.75rem and floored at 1rem (a smaller board that fits beats a legible one that is cut: the floor was 1.5rem, then 1.25rem, and the 8-row `chain` overflowed its slot at text 130% on 360 x 640), so a 7-column pattern still fits a 360 px phone. -->
+       for this board's columns, capped at 3.75rem and floored at 1rem, so a 7-column pattern still fits a 360 px phone. -->
   <!-- THE BOARD SLOT IS A SIZE CONTAINER (2026-12-01, the lesson read at text 130% on 360 px: the last row was cut): the
        cell size is measured on the slot's own width AND height (`cqw`, `cqh`), so it is exact whatever height the counter
-       and the gestures take, and never a guessed `chrome` allowance that a larger text size outgrows. -->
+       and the gestures take, and never a guessed `chrome` allowance that a larger text size outgrows. The slot centres SAFELY and scrolls if a floor ever binds, so no row is unreachable. NEEDS A PARENT WITH A DEFINITE HEIGHT (size containment gives the slot no intrinsic height). -->
   <div
-    class="flex min-h-0 w-full flex-1 items-center justify-center"
+    class="flex min-h-0 w-full flex-1 items-center-safe justify-center-safe overflow-auto"
     style="container-type: size;"
     data-testid="tutorial-board-slot"
   >

@@ -318,6 +318,9 @@ describe('the lesson fits the screen (owner, 2026-12-01: every lesson scrolled o
     // No guessed allowance for the counter and the gestures: it was outgrown by a larger text size.
     expect(grid).not.toContain('--ms-chrome');
     expect(grid).toMatch(/data-testid="tutorial-board-slot"/);
-    expect(grid).toMatch(/container-type: size/);
+    // Size containment is asserted on the slot's own element, not anywhere in the source.
+    expect(grid).toMatch(
+      /<div\s+class="[^"]*items-center-safe[^"]*overflow-auto[^"]*"\s+style="container-type: size;"\s+data-testid="tutorial-board-slot"/
+    );
   });
 });
