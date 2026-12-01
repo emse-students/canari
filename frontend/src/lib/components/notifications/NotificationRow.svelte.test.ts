@@ -766,6 +766,15 @@ describe('NotificationRow for an item in a global admin queue (owner, 2026-11-18
     expect(target.textContent).not.toContain(m.notif_comment_text());
     expect(target.querySelector('button')!.disabled).toBe(false);
   });
+
+  it("a reported community nickname tells its community's moderator where to judge it (2026-12-01)", () => {
+    const target = renderRow(adminRow('community_nickname_report'));
+    expect(target.textContent).toContain(
+      m.notif_community_nickname_report_text({ button: m.chat_nicknames_open_button() })
+    );
+    expect(target.textContent).toContain(m.chat_nicknames_open_button());
+    expect(target.textContent).not.toContain(m.notif_admin_report_text());
+  });
 });
 
 describe('NotificationRow with a type this build does not know', () => {

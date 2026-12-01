@@ -103,7 +103,8 @@ describe('notificationTypesRenderableBy', () => {
 
   it('serves the trend to 1.6.10, a pre-release of it included', () => {
     expect(notificationTypesRenderableBy('1.6.10-alpha.1')).toContain('campus_trend');
-    // The build carrying the highest floor (the payment-queue notices, 1.8.5) renders every type.
+    // The build carrying the highest floor (the payment-queue notices and a community's nickname
+    // report, 1.8.5) renders every type.
     expect(notificationTypesRenderableBy('1.8.5')).toHaveLength(
       Object.keys(NOTIFICATION_TYPE_MIN_CLIENT).length
     );
@@ -150,6 +151,14 @@ describe('notificationTypesRenderableBy', () => {
     expect(notificationTypesRenderableBy('1.8.3-alpha.1')).toContain('admin_alumni_duplicate');
     expect(PUSH_KEY_MIN_CLIENT.social_admin_alumni_duplicate).toBe(
       NOTIFICATION_TYPE_MIN_CLIENT.admin_alumni_duplicate
+    );
+  });
+
+  it("serves a community's nickname report from 1.8.5 only: a type and a key older builds lack", () => {
+    expect(notificationTypesRenderableBy('1.8.4')).not.toContain('community_nickname_report');
+    expect(notificationTypesRenderableBy('1.8.5-alpha.1')).toContain('community_nickname_report');
+    expect(PUSH_KEY_MIN_CLIENT.social_community_nickname_report).toBe(
+      NOTIFICATION_TYPE_MIN_CLIENT.community_nickname_report
     );
   });
 

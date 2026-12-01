@@ -72,7 +72,10 @@ questions the first draft of this page left open, the same day.
    delete) another person's comment under it**: a tombstone like moderation's, never revealing an
    anonymous writer. Built: [moderation-and-blocking](moderation-and-blocking.md#a-hidden-comment).
 6. **A reported community nickname goes to that community's moderators**, the platform admin as
-   recourse; **a muted person cannot set nicknames**.
+   recourse; **a muted person cannot set nicknames**. *Amended 2026-12-01* (owner: *"Modérateurs,
+   admins en recours"*, [decisions](decisions/owner-decisions-of-2026-12-01.md)): the report is also
+   TOLD, by bell and push, to the community's moderators who may judge it, and to the platform admins
+   only when none can.
    Built: [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports).
 7. **An association's live is ended and moderated (chat lines, viewers) by its other `POST_AS_ASSO`
    holders**, not only by the broadcaster. [WP](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md).
@@ -386,6 +389,10 @@ ONE store, `content_reports`, ONE queue filtered by scope (`reportInBdeScopeSql`
 | content gone | - | AP | - | review only |
 
 Reviewing (`reviewed` / `dismissed`) is the regulator's, in scope (`SS/moderation/moderation.service.ts`).
+**Who is TOLD of a new report** (owner, 2026-12-01, [decisions](decisions/owner-decisions-of-2026-12-01.md)):
+the AP always, and the regulators of the "Queue" column - BM or IM in scope - by bell and push; a
+`nickname`, its community's CM who may judge it, the AP only when none can
+(`SS/admin-queues/admin-queue-signal.service.ts` `REPORT_REGULATORS_SQL`, `AdminQueuesService.announceReport`).
 A reporter sees no status and may not re-file after a dismissal (409 `ALREADY_REPORTED`).
 
 ### The journal and the notice

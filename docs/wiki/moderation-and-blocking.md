@@ -148,6 +148,10 @@ gated by the community's own grant (`memberCanModerate`) - not under `/api/moder
   pending report names a member row that no longer exists.
 - The client: the community's "Modifier les pseudos" screen draws a "Pseudos signalés" section to a
   moderator, with a clear and a dismiss control per report.
+- **A new nickname report is TOLD to the community's moderators** who may judge it (owner, 2026-12-01,
+  [decisions](decisions/owner-decisions-of-2026-12-01.md)), by bell and push - the platform admins only
+  when none can - and leaves their bells once anyone clears or dismisses it
+  ([admin](frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)).
 - The journal and the notice of these acts wait for their own entries
   ([journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)).
 
@@ -260,6 +264,11 @@ reports, the hidden posts and the muted people of the spaces its BDE governs, an
 delete, unmask, mute, cut, review) asks the scope of its target - a 403
 `MODERATION_OUT_OF_SCOPE` outside it. The platform admin stays global. What "in scope" means per
 target is tabled in [profiles-and-access, D23 amended](profiles-and-access.md#d23-amended---moderate-is-scoped-and-only-the-author-edits-a-post-2026-11-02).
+**A new report is told to its scope's moderators too (owner, 2026-12-01: *"Oui, ceux du
+périmètre"*, [decisions](decisions/owner-decisions-of-2026-12-01.md)):** by bell and push, the global
+admins (*"Oui, toujours"*) and every moderator whose scope covers the reported content, a BDE's or an
+institution's, never the reporter, cleared for all once anyone handles it
+([admin](frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)).
 
 **A post's integrity: only its author changes its text (owner, 2026-11-02).** Moderation hides,
 deletes and unmasks; it never edits. Neither a BDE moderator nor the platform admin may change

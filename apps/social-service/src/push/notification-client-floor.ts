@@ -62,6 +62,14 @@ export const ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION = '1.7.1';
 export const ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION = '1.8.3';
 
 /**
+ * The first build that draws a reported community nickname's notice to that community's moderators
+ * (`community_nickname_report`, owner, 2026-12-01) and composes its push key. A moderator on an older
+ * build is told nothing until they update: their community still reaches the report through "Modifier
+ * les pseudos", and the admins are the recourse only for a community with no moderator at all.
+ */
+export const COMMUNITY_NICKNAME_REPORT_MIN_CLIENT_VERSION = '1.8.5';
+
+/**
  * The first build that draws the question put to a form left open (`form_stale_open`, owner,
  * 2026-11-21): the bell row and the card of the managers' list.
  */
@@ -155,6 +163,8 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   admin_profile_correction: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   admin_report: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   admin_alumni_duplicate: ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION,
+  // A reported nickname, told to its community's moderators (owner, 2026-12-01).
+  community_nickname_report: COMMUNITY_NICKNAME_REPORT_MIN_CLIENT_VERSION,
   // The heir of a Lydia Responsable hand-over (2026-11-20): the first build that draws it. The
   // `1.7.2` pre-releases already out do not, and a floor compares the version core only.
   lydia_responsable_handed_over: '1.7.3',
@@ -250,6 +260,7 @@ export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>
   social_admin_profile_correction: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   social_admin_report: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   social_admin_alumni_duplicate: ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION,
+  social_community_nickname_report: COMMUNITY_NICKNAME_REPORT_MIN_CLIENT_VERSION,
 };
 
 /**

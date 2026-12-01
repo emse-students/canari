@@ -8084,6 +8084,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 res.getString(R.string.notif_social_admin_alumni_duplicate_title),
                 res.getString(R.string.notif_social_admin_alumni_duplicate_body)
             )
+            "social_community_nickname_report" -> Pair(
+                res.getString(R.string.notif_social_community_nickname_report_title),
+                res.getString(R.string.notif_social_community_nickname_report_body)
+            )
             // The bookings' notices (WP-N): who acted names the title - a person, or the
             // association of the space - and the body is the place, the organiser's word for a
             // cancellation, or a fixed sentence when the space is reached by its link only (Q-R5).

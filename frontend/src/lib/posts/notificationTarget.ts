@@ -211,6 +211,11 @@ export function notificationHref(
       return ADMIN_PROFILE_CORRECTIONS_ROUTE;
     case 'admin_report':
       return ADMIN_MODERATION_ROUTE;
+    // A reported community NICKNAME told to that community's moderators (owner, 2026-12-01): they act
+    // in the community's "Modifier les pseudos", which no route opens, so the row is its own content -
+    // seen on the list, which its push opens.
+    case 'community_nickname_report':
+      return null;
     case 'admin_alumni_duplicate':
       return ADMIN_ALUMNI_DUPLICATES_ROUTE;
     // A type this build does not know has an id of unknown meaning. The old default sent it to
@@ -286,6 +291,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'admin_profile_correction',
   'admin_report',
   'admin_alumni_duplicate',
+  'community_nickname_report',
 ]);
 
 /** Whether this build knows how to render and route a notification of this type. */
