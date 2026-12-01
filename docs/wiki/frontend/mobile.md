@@ -1604,6 +1604,60 @@ The NSE shares data with the main app via App Group `group.fr.emse.canari`:
 
 The NSE does **not** write `mls.bin`, process Welcome pushes, or drain the outbox. Those remain app-process responsibilities.
 
+### The extension's memory budget (2026-12-01)
+
+**The limit is the kernel's, 65 MB of physical footprint on an iPhone 12** (`memorystatus: CanariNotifications
+exceeded mem limit: ActiveHard 65 MB (fatal)`), and a kill gives the member the generic "<sender> / New
+message" banner, no actions (so no quick reply) and no communication donation.
+
+**Measured on the bench iPhone 12, `1.8.4-alpha.8` (build 100800408), two DMs to the killed app:** the
+kernel killed the extension 35-39 ms after `didReceive`, both times, and the app's next drain wrote
+`[NSE_OUTCOME] {"outcome":"killed","stage":"decrypt","stateKB":31593,"peakMB":33}` for each. `mls.bin`
+was 32 351 336 bytes (read over `house_arrest`). The account was at its device limit, and every key
+package round had persisted fifty private bundles, then had its fallback refused
+(`DeviceLimitReachedError`) and never sent the pool: the app's census read **11 601 bundles (11 600
+one-time) from 232 mint instants**, growing by about 850 in 25 minutes. At ~2.4 KB a bundle, that is
+most of the 31 MB.
+
+**Why 31 MB of state was fatal: the state was held four times at once.** Swift read the file into a
+heap `Data` (the 33 MB the marker carries, entering `decrypt`), Rust copied it (`to_vec`), decrypted it
+into a plaintext, and built the keystore from that plaintext while it was still alive. Not a
+regression of `1.8.4`: the extension's decrypt path, the Rust push loader and the key package round are
+unchanged since `1.8.3`; what changed is the account's state. The last decrypted run read on this
+phone was `1.8.0-alpha.4` (2026-11-23, [device-verification](../device-verification.md)).
+
+**The fix, at both ends:**
+
+- **The extension maps `mls.bin` (`Data(..., options: .alwaysMapped)`) and reads it ONCE per run**,
+  handed to the direct decrypt, the locality read and the commit catch-up (each re-read it before).
+  Clean file-backed pages are not in the footprint; the app replaces the file by tmp + rename, so a
+  mapping never sees it change.
+- **The push paths load a read-only VIEW** (`MlsManager::load_for_push`, `background.rs`
+  `load_manager_for_push`, shared with Android): the blob is borrowed, the plaintext is released as
+  soon as it is parsed, and every `KeyPackage` entry is dropped AS IT IS READ
+  (`byte_compat::skipping_storage_prefix`) - only a Welcome consumes a key package, and these paths
+  process none. The view REFUSES to be written (`MlsError::PartialStateNotWritable`): its bytes would
+  erase the pool this device published. `mls-core/tests/push_view_memory.rs` counts every allocation
+  and fails if the view's heap peak exceeds 1.25x the sealed blob (measured 1.00x; the writable load,
+  2.03x, is printed beside it and not asserted), and the view logs at debug how many key package
+  entries it skipped - the CI gate this process has, since nothing in CI runs the extension.
+- **The leak itself:** `BaseMlsService.publishMintedRound`, the one publish step of the web and the
+  native round, forgets the pool when the FALLBACK's publication throws - the pool's request is only
+  made after it, so no peer can hold one of them. A pool whose own request failed is kept: it may
+  have landed. See [key-package-pool](../protocols/key-package-pool.md).
+
+**What it does not do:** the 11 600 bundles already on the bench phone are not reclaimed (nothing can
+prove they were never published); the 84-day prune takes them, or a sign-out. And an account at its
+device limit still runs a refused round at every external join - wasted work, now without growth.
+
+**Every stage says its footprint.** `didReceive` logs `footprintMB=<now> processPeakMB=<p>` and every
+`trace.mark` logs `[CanariNSE] stage=<s> footprintMB=<now> peakMB=<run peak> processPeakMB=<p>`.
+`peakMB` is the RUN's peak, the largest footprint sampled at its stages - the value `[NSE_OUTCOME]`
+records. `processPeakMB` is the kernel's ledger (`ledger_phys_footprint_peak`): it also counts an
+allocation that came and went between two samples, but it spans the PROCESS, which the system reuses
+across pushes, so it is a separate field and never a run's record. A stage that starts costing memory
+is seen in a reading before jetsam is the one to say it.
+
 ### Communication notifications (owner, 2026-11-21)
 
 **The decision.** A chat message on the iPhone is a *communication notification*, as WhatsApp's are:
