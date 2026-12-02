@@ -355,6 +355,29 @@ describe('TauriMlsService.changeDeviceKey - the re-seal and the native key-packa
     resetSeenCipherCacheForTests();
   });
 
+  // NEVER NESTED (second review of #4375): the key-package writers take a shared turn of their own, so
+  // reached from inside a checkpoint or a re-seal they would wait for a re-seal queued behind that very
+  // turn. Neither write may reach them.
+  it('neither a checkpoint nor a re-seal reaches a key-package writer', async () => {
+    const svc = makeService();
+    quietPushContext(svc);
+    const internals = svc as unknown as {
+      generateKeyPackageImpl(k: string): Promise<unknown>;
+      forgetKeyPackages(kps: Uint8Array[]): Promise<number>;
+      persistCheckpoint(): Promise<void>;
+    };
+    const mint = vi.spyOn(internals, 'generateKeyPackageImpl');
+    const drop = vi.spyOn(internals, 'forgetKeyPackages');
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'lire_emis' ? {} : 1));
+    await internals.persistCheckpoint();
+    await reseal(svc, 'n'.repeat(44));
+    expect(commands()).toContain('sauvegarder_mls_et_persister');
+    expect(mint).not.toHaveBeenCalled();
+    expect(drop).not.toHaveBeenCalled();
+    expect(commands()).not.toContain('generer_key_packages_et_persister');
+    expect(commands()).not.toContain('oublier_key_packages');
+  });
+
   // THE OLD-KEY RACE, FOR A WRITER THAT IS NOT A CHECKPOINT: a forget asked while the re-seal writes
   // waits for it, and reads the key it left - never the one it moved away from.
   it('a forget asked during the re-seal runs after it, under the new key', async () => {

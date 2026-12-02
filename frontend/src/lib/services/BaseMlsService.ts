@@ -4984,6 +4984,12 @@ export abstract class BaseMlsService implements IMlsService {
     // minting, empty the slot, and let the next plain caller start a third round beside it - the
     // overlap this method exists to remove. The wait itself needs no clock: the predecessor is a
     // bounded round too, so it settles within its own deadline, and so on down the chain.
+    //
+    // THE ROUND'S OWN WORK NOW INCLUDES ONE WAIT (second review of #4375): on native the mint takes a
+    // shared checkpoint turn (`inSharedCheckpointTurn`), so it waits for a re-seal standing or queued.
+    // A re-seal is one write and bounded, but its time counts against this deadline. A round abandoned
+    // there still mints once the turn opens, under the NEW key read inside it: the bundles are sealed
+    // under the key the disk now holds, and publishing them is what the next round would do - harmless.
     const runBounded = (): Promise<DatedKeyPackage> =>
       raceDeadline('key-package-round', round(), KEY_PACKAGE_ROUND_DEADLINE_MS, (late) =>
         console.warn(

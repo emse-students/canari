@@ -9,6 +9,12 @@
  * the next launch. So a re-seal takes an EXCLUSIVE turn: it waits for every checkpoint in flight, and
  * every checkpoint asked meanwhile waits for it, then reads the key the re-seal left.
  *
+ * THE RE-SEAL ALSO RUNS BOTH ROW HOLDS (the checkpoint body), inside its exclusive turn. That is
+ * safe only because the owed marks are FRAME-SCOPED (`RowsOwedLedger`, `rowsOwed.ts`): each ends when its own
+ * frame's row is stored or buffered, never on a checkpoint, so a hold the re-seal waits on cannot be
+ * waiting for a checkpoint the exclusive turn keeps out. A mark that spanned a checkpoint would
+ * deadlock the re-seal against it.
+ *
  * Terminates without a clock: a turn ends when its write settled, and no turn waits on a later one -
  * a checkpoint never awaits a re-seal from inside its own turn, and the re-seal runs nothing but its
  * own write inside its turn.
