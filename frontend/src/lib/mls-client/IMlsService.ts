@@ -1398,6 +1398,20 @@ export interface IMlsService {
    * exclusive without holding the lock across their network preamble.
    */
   runUnderMlsLock<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * Holds the global MLS mutex for `groupId` through `fn`, request included: a READ of the group's
+   * local state and a server request decided by it run as ONE hold, so nothing exclusive of the
+   * mutex - a Welcome install above all - lands between the read and the request's answer.
+   *
+   * The hold is the commit's (`runCommitUnderMlsLock`): `groupId`'s frames are held back, and the
+   * request runs through `lend`, which lends the mutex to frames of OTHER groups while it is on the
+   * network (`lendMlsLockWhile`), so no other conversation waits for it. The request passed to
+   * `lend` MUST be bounded by a deadline, and must await nothing that needs the mutex.
+   */
+  runUnderGroupHold<T>(
+    groupId: string,
+    fn: (lend: <R>(request: () => Promise<R>) => Promise<R>) => Promise<T>
+  ): Promise<T>;
   /** Exports a derived secret from a group's epoch key material using the given label and context. */
   exportSecret(
     groupId: string,

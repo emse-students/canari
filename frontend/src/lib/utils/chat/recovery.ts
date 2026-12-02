@@ -1522,9 +1522,10 @@ const activeAgainAfterDemotion = new Map<string, number>();
  * vouch, a report); it is said, and the cadence asks again.
  *
  * NEVER UNDOES A JOIN, by two facts and no clock:
- * - LOCAL: a group this engine holds - read UNDER THE MLS LOCK, where a Welcome installs - or one the
- *   push service joined at this start ({@link wasJoinedInBackground}) is not demoted: the seat is
- *   right, and the pass that asked raced the join that answered it;
+ * - LOCAL: a group this engine holds, or one the push service joined at this start
+ *   ({@link wasJoinedInBackground}), is not demoted. The check and the demotion's answer are ONE
+ *   hold of the MLS mutex, where a Welcome installs (`runUnderGroupHold`): a Welcome lands before the
+ *   check, or after the answer - and then its join report writes the seat active again;
  * - SERVER: the demotion carries the `seatStamp` the answer read, and the server applies it only to
  *   the seat as it was then (`SEAT_CHANGED` otherwise) - a join reported after the answer stands.
  */
@@ -1560,39 +1561,40 @@ async function answeredBySeat(
     );
     return answer;
   }
-  let heldHere: boolean;
+  // THE CHECK AND THE DEMOTION ARE ONE HOLD OF THE MLS MUTEX, through the request's answer
+  // (`runUnderGroupHold`): a Welcome installs under the same mutex, so it lands either BEFORE the
+  // check - which then sees the group and demotes nothing - or AFTER the answer, when its join
+  // report writes the seat active again. Never between the two, where the demotion would undo it.
+  // Frames of other groups borrow the mutex while the request is on the network; the request is
+  // under the `write` deadline (`updateInvitationStatus`).
+  let demoted: InvitationReportOutcome | 'held';
   try {
-    heldHere =
-      (await deps.mlsService.runUnderMlsLock(async () =>
-        holdsGroupState(deps.mlsService, groupId)
-      )) || wasJoinedInBackground(groupId);
+    demoted = await deps.mlsService.runUnderGroupHold(groupId, async (lend) => {
+      if (holdsGroupState(deps.mlsService, groupId) || wasJoinedInBackground(groupId)) {
+        return 'held';
+      }
+      deps.log(
+        `[READD] welcome_request for ${short}... answered by the server: our seat is ACTIVE while we cannot open the group - demoting our own seat at its stamp, under the MLS lock, then asking again`
+      );
+      return lend(() =>
+        deps.mlsService.updateInvitationStatus(
+          deps.mlsService.getDeviceId(),
+          deps.userId,
+          groupId,
+          'pending',
+          { seatStamp }
+        )
+      );
+    });
   } catch (e) {
     deps.log(
-      `[WARN] [READD] ${short}... whether this engine holds the group could not be read under the MLS lock - not demoted: ${String(e).slice(0, 120)}`
+      `[WARN] [READD] ${short}... our seat could not be checked and demoted under the MLS lock (${e instanceof Error ? e.name : typeof e}) - not demoted; asked again on the cadence: ${String(e).slice(0, 120)}`
     );
     return answer;
   }
-  if (heldHere) {
+  if (demoted === 'held') {
     deps.log(
       `[READD] ${short}... answered 'active', and this device HOLDS the group - the join that answered this pass landed meanwhile; nothing demoted`
-    );
-    return answer;
-  }
-  deps.log(
-    `[READD] welcome_request for ${short}... answered by the server: our seat is ACTIVE while we cannot open the group - demoting our own seat at its stamp, then asking again`
-  );
-  let demoted: InvitationReportOutcome;
-  try {
-    demoted = await deps.mlsService.updateInvitationStatus(
-      deps.mlsService.getDeviceId(),
-      deps.userId,
-      groupId,
-      'pending',
-      { seatStamp }
-    );
-  } catch (e) {
-    deps.log(
-      `[WARN] [READD] ${short}... our seat could not be demoted (${e instanceof Error ? e.name : typeof e}) - asked again on the cadence: ${String(e).slice(0, 120)}`
     );
     return answer;
   }

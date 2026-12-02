@@ -3272,6 +3272,16 @@ export abstract class BaseMlsService implements IMlsService {
     return this.messageScheduler.runUnderMlsLock(fn);
   }
 
+  /** @inheritdoc */
+  runUnderGroupHold<T>(
+    groupId: string,
+    fn: (lend: <R>(request: () => Promise<R>) => Promise<R>) => Promise<T>
+  ): Promise<T> {
+    return this.runCommitUnderMlsLock(groupId, () =>
+      fn((request) => this.lendMlsLockDuring(groupId, request))
+    );
+  }
+
   /**
    * Runs ONE commit of `groupId` under the MLS mutex (`MlsPerGroupScheduler.runCommitUnderMlsLock`):
    * exclusive of every other holder, and able to lend the mutex across its network round trip

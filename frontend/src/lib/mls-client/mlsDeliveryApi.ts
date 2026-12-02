@@ -3806,17 +3806,25 @@ export class MlsDeliveryApi {
   ): Promise<InvitationReportOutcome> {
     let res: Response;
     try {
-      res = await this.f(`${this.historyUrl}/api/mls/invitations/status`, {
-        method: 'POST',
-        headers: await this.auth({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          deviceId,
-          userId,
-          groupId,
-          status,
-          ...(opts?.seatStamp ? { seatStamp: opts.seatStamp } : {}),
-        }),
-      });
+      // UNDER THE `write` HEAD DEADLINE (`requestDeadline.ts`): a self-demotion awaits this while it
+      // HOLDS THE MLS MUTEX for its group (`answeredBySeat`, `runUnderGroupHold`), so a hang would
+      // hold that group's Welcome with it. The expiry is a transport failure - `unanswered` below.
+      res = await trackedFetch(
+        this.f,
+        `${this.historyUrl}/api/mls/invitations/status`,
+        {
+          method: 'POST',
+          headers: await this.auth({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            deviceId,
+            userId,
+            groupId,
+            status,
+            ...(opts?.seatStamp ? { seatStamp: opts.seatStamp } : {}),
+          }),
+        },
+        { requestClass: 'write' }
+      );
     } catch (e) {
       console.warn(
         `[MEMBERSHIP] report of ${status} UNANSWERED for group ${groupId.slice(0, 8)}... device ${deviceId}: no response (${e instanceof Error ? e.name : typeof e}) - the seat is unknown: ${String(e)}`

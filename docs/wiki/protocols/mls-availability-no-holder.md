@@ -148,11 +148,18 @@ never a candidate.
   (the self-report of `pending` carrying the `seatStamp`, which clears `admittedAtEpoch` and the
   route) and asks again once in the same pass - the ordinary Add of an unadmitted `pending` seat,
   which the gate lets through and every member's pending sweep also serves. **It never undoes a
-  join**, by two facts and no clock: it does not demote a group its engine holds - read under the
-  MLS lock, where a Welcome installs - or one the push service joined at this start (a recovery pass
-  that raced the very join answering it); and the server applies the demotion only to the seat as
-  the answer read it (`ifActiveAtStamp`, a conditional UPDATE), refusing `409 SEAT_CHANGED` when a
-  join was reported since. Before this, an `active` seat whose device lost its state was re-added by
+  join**, by two facts and no clock: it does not demote a group its engine holds, or one the push
+  service joined at this start (a recovery pass that raced the very join answering it) - and that
+  check and the demotion's answer are ONE hold of the MLS mutex (`runUnderGroupHold`, the commit's
+  hold: the group's frames held back, the mutex lent to other groups while the request is out, the
+  request under the `write` deadline), where every page Welcome installs, so a Welcome lands before
+  the check or after the answer, and its join report then writes the seat active again; and the
+  server applies the demotion only to the seat as the answer read it (`ifActiveAtStamp`, a
+  conditional UPDATE), refusing `409 SEAT_CHANGED` when a join was reported since. The Android push
+  service installs under the JVM's `MlsStateLock`, not this mutex, and only while the app is not in
+  the foreground: its join report follows its install, so the server's last write is that report
+  whichever way the two cross - only a member's re-Add landing between a demotion and that report
+  would still replace the leaf. Before this, an `active` seat whose device lost its state was re-added by
   nobody: its own external commit could fail, and every member's answer was refused `active`, one
   KeyPackage per cadence. The gate stays the one judge: a copy of an ask that goes stale after the
   advisory read is still refused there.
