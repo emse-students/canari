@@ -17,7 +17,7 @@ REFUSED (`installUnlessOvertaken` saw a live mutation, `swapClientMonotonic` saw
 stages them, while the advance they describe was discarded. The fix above covers it if the marks of
 a session are staged only once ITS state was installed, and dropped when it was not.
 
-**Built 2026-12-02 (#PRNUM)** - both doors are closed. The walk's marks stay in its own set until its
+**Built 2026-12-02 (#4382)** - both doors are closed. The walk's marks stay in its own set until its
 rows are written and its session's install succeeded (`MlsDecryptSession.finish()` resolves the
 verdict), and they are dropped when the install was refused ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)). **Owed: the reading** - on
 the web, reload in the middle of the catch-up of a long conversation, then reload again: every message

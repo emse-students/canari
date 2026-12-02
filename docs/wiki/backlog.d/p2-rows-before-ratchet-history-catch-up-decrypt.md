@@ -16,7 +16,7 @@ would read again only if no landed checkpoint marked them seen - which that very
 or buffered) or one for the session (settled at `finish`, after the rows) - and never across work that
 awaits a checkpoint. A test per session kind. **Size: 1 day**, Opus review.
 
-**2026-12-02 (#PRNUM): the marks are closed, and the sequential advance is decided.** The walk's marks
+**2026-12-02 (#4382): the marks are closed, and the sequential advance is decided.** The walk's marks
 join the shared set only after its rows are written and `finish()` says its advance is the live
 client's, so no checkpoint seals a mark ahead of its rows. That closes the CRYPTO-WORKER session: its
 advance is installed only at `finish`, after the rows.
