@@ -84,8 +84,9 @@ export function isCommitRaceRefusal(error: unknown): error is CommitRefusedError
  *   group's seat generation on every submission `runCommitTransaction` made - each refusal proves
  *   an eviction landed, and the epoch stood still, so the rebuild stages on the same tree.
  *
- * NEVER A REFUSAL ABOUT WHO THE COMMIT ADMITS (`admit_refused`, `committer_not_on_roster`): the
- * same commit is refused again at any epoch - an Add is rebuilt WITHOUT the people instead.
+ * NEVER A REFUSAL ABOUT WHO THE COMMIT ADMITS (`admit_refused`, `committer_not_on_roster`,
+ * `admit_redundant`): the same commit is refused again at any epoch - an Add is rebuilt WITHOUT the
+ * people instead, and a redundant one is not rebuilt at all (its ask is already answered).
  *
  * NEVER A REFUSAL THE CLIENT ITSELF DECIDED: `rate_limited` (the server asked this account to wait)
  * and `lock_budget_spent` (nothing was even staged) are not races, and a rebuild would only meet them
@@ -106,7 +107,11 @@ export function rebuildableRefusal(
   if (error.reason === 'rate_limited' || error.reason === COMMIT_LOCK_BUDGET_SPENT_REASON)
     return null;
   // Refused for WHO it admits, not for when: the same commit meets the same answer at any epoch.
-  if (error.reason === ADMIT_REFUSED_REASON || error.reason === COMMITTER_NOT_ON_ROSTER_REASON)
+  if (
+    error.reason === ADMIT_REFUSED_REASON ||
+    error.reason === COMMITTER_NOT_ON_ROSTER_REASON ||
+    error.reason === ADMIT_REDUNDANT_REASON
+  )
     return null;
   if (epochNow > error.baseEpoch) return 'epoch-moved';
   if (error.reason === SEAT_CLAIM_OVERTAKEN_REASON) return 'seat-claim-overtaken';
@@ -119,6 +124,24 @@ export function rebuildableRefusal(
  * block. Nothing advanced; a commit rebuilt WITHOUT the named people may be submitted again.
  */
 export const ADMIT_REFUSED_REASON = 'admit_refused';
+
+/**
+ * The reason the gate answers (`{accepted: false, reason, devices}`) when a commit would admit a
+ * device whose seat ALREADY HOLDS the answer: it reported its join (`active`), or the Welcome of the
+ * commit that admitted it is still queued for it. Judged by the server under the seat lock, from
+ * durable state - the ask that led to the Add may be a copy stored before the device was admitted
+ * and drained minutes later. Nothing advanced, and the ask is ANSWERED: never rebuilt, never retried
+ * ({@link isRedundantAdmit}).
+ */
+export const ADMIT_REDUNDANT_REASON = 'admit_redundant';
+
+/**
+ * Whether `error` is the gate's `admit_redundant` refusal ({@link ADMIT_REDUNDANT_REASON}), read off
+ * the typed {@link CommitRefusedError}, never the message.
+ */
+export function isRedundantAdmit(error: unknown): error is CommitRefusedError {
+  return error instanceof CommitRefusedError && error.reason === ADMIT_REDUNDANT_REASON;
+}
 
 /**
  * The reason the gate answers when the COMMITTER of an Add holds no admitted seat: the refusal is

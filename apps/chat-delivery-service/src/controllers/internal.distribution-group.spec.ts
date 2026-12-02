@@ -731,7 +731,6 @@ describe('InternalController - the community distribution group', () => {
         'history:g-1',
         'group:members:g-1',
         'pending_welcome:g-1',
-        'pending_welcome_at:g-1',
         'group:parting:g-1'
       );
     });

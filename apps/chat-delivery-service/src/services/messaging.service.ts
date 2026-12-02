@@ -37,7 +37,8 @@ import {
   publishIfAddressable,
   type Addressability,
 } from './addressing';
-import { pendingWelcomeAtKey, recordAskEpoch, withdrawAnsweredAsk } from './welcome-request-store';
+import { isUuidShaped } from '../common/route-params';
+import { redundantAdmissions, type RedundantAdmission } from '../utils/redundant-admission';
 import { getApps } from 'firebase-admin/app';
 import { getMessaging, type Message } from 'firebase-admin/messaging';
 import { QueuedMessage } from '../entities/queued-message.entity';
@@ -401,13 +402,21 @@ export interface ValidateCommitResult {
    * not ({@link MessagingService.enrolAdmittedPeople}). Nothing advanced; rebuild without them.
    */
   userIds?: string[];
+  /**
+   * On a refusal `admit_redundant` only: the devices whose seat already holds the answer the commit
+   * would give them, each with why ({@link redundantAdmissions}). Nothing advanced, and the ask that
+   * led to the commit is ANSWERED - the client drops it, never rebuilds or retries it.
+   */
+  devices?: RedundantAdmission[];
 }
 
 /**
  * Why a declared admit was not recorded - the `reason=` of its `ADMIT_REFUSED` (or `NOT_ENROLLED`)
  * line, as a value. `committer` and `unresolved_identity` are not admits at all; `no_key_package`
- * is a device with no KeyPackage row (revoked, erased, never registered); `already_active` is
- * routed already; `not_entitled` / `departure_in_progress` are a key group's seat claim refusing it;
+ * is a device with no KeyPackage row (revoked, erased, never registered); `already_active` is no
+ * longer answered: an admit of a routed device refuses the whole commit (`admit_redundant`, read
+ * under the seat lock), since dropping only the admit accepted a commit that replaced a leaf its
+ * device holds; `not_entitled` / `departure_in_progress` are a key group's seat claim refusing it;
  * `not_enrolled` is no longer answered: a person the roster refuses
  * ({@link MessagingService.enrolAdmittedPeople}) refuses the whole commit instead.
  */
@@ -532,6 +541,23 @@ class AdmitRefused extends Error {
 }
 
 /**
+ * Thrown inside the advance's transaction when the commit would admit a device whose seat already
+ * holds the answer ({@link redundantAdmissions}): an `active` device, or one whose admission's
+ * Welcome is still queued for it. Accepting it - what the gate did for an `active` device, dropping
+ * only the admit - replaced the leaf that device holds: a new epoch, a new Welcome, and the device's
+ * own state superseded (`ADMIT_REFUSED ... already_active` with `EXCLUSION_DROPPED`, production
+ * `1.8.4`, 2026-12-02). So the whole commit rolls back, ANSWERED `200 {accepted: false, reason:
+ * 'admit_redundant', devices}`: the ask that led to it is already answered, and the client drops it.
+ * A type, so the catch never reads a message.
+ */
+class AdmitRedundant extends Error {
+  constructor(readonly devices: RedundantAdmission[]) {
+    super(`admit redundant: ${devices.length} device(s)`);
+    this.name = 'AdmitRedundant';
+  }
+}
+
+/**
  * The seat a Welcome is stored for, as {@link MessagingService.lockWelcomeSeat} re-reads it. In a
  * key group, `claim` is the target's seat claim, taken before social-service was asked whether the
  * target is entitled (`utils/seat-eviction.ts`); a conversation's seat is its roster row, so null.
@@ -617,6 +643,16 @@ export interface NotifyWelcomeRequestBody {
    * the asker, so it needs no proof: a client lying with it loses its own background answer.
    */
   asANewPerson?: boolean;
+  /**
+   * THE WELCOME THIS DEVICE SPENT WITHOUT JOINING: the queue row id of a Welcome for this group the
+   * requesting device handled and could not install (`NoMatchingKeyPackage`, `GroupAlreadyExists`).
+   * The row is acknowledged HERE, before the ask is forwarded or stored - the acknowledgement the
+   * device's drain sends anyway, moved ahead of every member's answer. The commit gate refuses an Add
+   * of a device whose admission's Welcome is still queued (`admit_redundant`), so without it the
+   * re-Add this ask leads to would be judged on whether the drain's ACK or the member's commit
+   * arrived first. Scoped as the ACK is: that one id, the caller's own device, this group, a Welcome.
+   */
+  spentWelcomeId?: string;
 }
 
 /**
@@ -2841,8 +2877,6 @@ export class MessagingService {
 
     /** The asks this commit answered, set only once it is accepted - announced after the release. */
     let acceptedAsks: AnsweredAsk[] = [];
-    /** The devices this commit admitted, set only once it is accepted - their stored asks withdrawn after the release. */
-    let acceptedAdmits: { userId: string; deviceId: string }[] = [];
     /** The server's admission reading of an accepted external commit, counted after the release. */
     let admissionToCount: ServerAdmissionCount | null = null;
     try {
@@ -3074,6 +3108,18 @@ export class MessagingService {
             });
             return false;
           });
+          // AN ADD WHOSE ANSWER THE SEAT ALREADY HOLDS IS REFUSED WHOLE, judged here from durable
+          // state under the seat lock - never from the ask that brought the Add, which may be a copy
+          // stored before the device was admitted and drained by a member connecting minutes later
+          // ({@link redundantAdmissions}, {@link AdmitRedundant}). The inline Welcome's target is an
+          // admission too.
+          const redundant = await redundantAdmissions(m, groupId, [
+            ...admitted,
+            ...(welcome && !admitted.some((a) => a.deviceId === welcome.deviceId)
+              ? [{ userId: welcome.userId, deviceId: welcome.deviceId }]
+              : []),
+          ]);
+          if (redundant.length > 0) throw new AdmitRedundant(redundant);
           // A SELF GROUP ("MES NOTES") TAKES IN ONLY A DEVICE WHOSE BUILD KNOWS IT - an Admit, the
           // inline Welcome's target, or the committer of an external join: an older build would read
           // the group as an ordinary one it may delete, and its delete ends the notes on every device
@@ -3360,6 +3406,7 @@ export class MessagingService {
         if (
           e instanceof SeatClaimOvertaken ||
           e instanceof AdmitRefused ||
+          e instanceof AdmitRedundant ||
           e instanceof WelcomeSeatGone ||
           e instanceof AskNotAnswerable ||
           (e instanceof EpochAdvanceLost && e.lost === 'epoch_moved')
@@ -3399,6 +3446,22 @@ export class MessagingService {
                 reason: 'admit_refused',
                 userIds: e.userIds,
               };
+        }
+        // The seat already holds what the commit would give: nothing was written, and the ask that
+        // led here is answered. Said once, at LOG: an ordinary answer to a stale ask, not a defect -
+        // the defect was accepting it.
+        if (e instanceof AdmitRedundant) {
+          this.logger.log(
+            `[COMMIT][${traceId}] ADMIT_REDUNDANT group=${groupId} baseEpoch=${baseEpoch} ` +
+              `devices=${e.devices.map((d) => `${cutUserId(d.userId)}:${cutDeviceId(d.deviceId)}(${d.cause})`).join(',')} - ` +
+              `the seat already holds this answer; nothing advanced, the ask is answered`
+          );
+          return {
+            accepted: false,
+            currentEpoch: group.activeEpoch,
+            reason: 'admit_redundant',
+            devices: e.devices,
+          };
         }
         // A push tried to answer an invitation link's ask: nothing was written.
         if (e instanceof AskNotAnswerable) {
@@ -3441,7 +3504,6 @@ export class MessagingService {
       // Taken now, so a throw in the fan-out cannot lose the announcement; sent once the lock below
       // is released, never while it is held.
       acceptedAsks = admittedAsks;
-      acceptedAdmits = admitted;
       if (admitted.length > 0) {
         this.logger.log(
           `[COMMIT][${traceId}] ADMITS group=${groupId} atEpoch=${group.activeEpoch} ` +
@@ -3556,10 +3618,6 @@ export class MessagingService {
         // transaction answered go out now - even when a later step threw - started and not awaited,
         // so neither the next commit nor this answer waits on them.
         this.announceAdmitted(groupId, acceptedAsks, committer);
-        // And the welcome requests it ANSWERED stop being stored: left, a member connecting later
-        // drains one and replaces the leaf this commit just gave the device - only an ask stored at
-        // or before this commit's base, never a newer one (`withdrawAnsweredWelcomeRequests`).
-        void this.withdrawAnsweredWelcomeRequests(groupId, baseEpoch, acceptedAdmits, traceId);
         // The admission count is an INSERT the lock has no reason to wait on: written after the
         // release, and only for a commit the gate accepted.
         if (admissionToCount) await this.countServerAdmission(admissionToCount);
@@ -4410,20 +4468,13 @@ export class MessagingService {
         })
       ).map((kp) => `${kp.userId}:${kp.deviceId}`)
     );
-    // A DEVICE ALREADY ROUTED IS NOT ADMITTED. An admit is what lets the commit's fan-out skip a
-    // device, and an `active` row is one that receives every frame of the group - admitting it would
-    // let a committer take a member's device out of the fan-out of a commit it must process.
-    const routed = new Set(
-      (
-        await this.deviceGroupRepo.find({
-          where: pairs.map((p) => ({ ...p, groupId, status: 'active' as const })),
-          select: { userId: true, deviceId: true },
-        })
-      ).map((m) => `${m.userId}:${m.deviceId}`)
-    );
+    // A DEVICE ALREADY ROUTED IS NOT DROPPED HERE: its admit refuses the WHOLE commit, read under the
+    // seat lock in the advance's transaction ({@link redundantAdmissions}). Dropping only the admit -
+    // what this read did, outside any lock - accepted a commit that replaced the leaf the device
+    // holds, and handed it to that device as a commit to process (`EXCLUSION_DROPPED`).
     return candidates.filter((c) => {
       const key = `${c.userId}:${c.deviceId}`;
-      const reason = !known.has(key) ? 'no_key_package' : routed.has(key) ? 'already_active' : null;
+      const reason = !known.has(key) ? 'no_key_package' : null;
       if (reason === null) return true;
       this.logger.warn(
         `[COMMIT][${traceId}] ADMIT_REFUSED group=${groupId} device=${key} reason=${reason}`
@@ -7113,6 +7164,16 @@ export class MessagingService {
       );
     }
 
+    if (body.spentWelcomeId) {
+      await this.acknowledgeSpentWelcome(
+        groupId,
+        requesterUserId,
+        requesterDeviceId,
+        body.spentWelcomeId,
+        traceId
+      );
+    }
+
     // Atomically pick one online group member that is not the requester.
     // Using a single server-side selection avoids the multi-connection race that
     // occurs when the gateway forwards the WS frame: each concurrent connection
@@ -7246,6 +7307,7 @@ export class MessagingService {
         groupId,
         requesterUserId,
         requesterDeviceId,
+        senderKey,
         members,
         traceId
       );
@@ -7267,19 +7329,8 @@ export class MessagingService {
     }
 
     // No peer online - persist so the request is replayed when a peer connects.
-    // DATED with the group's epoch, written before the entry and the frames, so the withdrawal of
-    // a commit that admitted the device removes this ask only if that commit answered it
-    // (`welcome-request-store.ts`). An unreadable epoch leaves the ask undated, which no withdrawal
-    // removes.
-    const askedAt = await this.groupRepo.findOne({
-      where: { id: groupId },
-      select: { id: true, activeEpoch: true },
-    });
     const pendingSetKey = `pending_welcome:${groupId}`;
     const pipeline = this.redis.pipeline();
-    if (typeof askedAt?.activeEpoch === 'number') {
-      recordAskEpoch(pipeline, groupId, senderKey, askedAt.activeEpoch);
-    }
     pipeline.sadd(pendingSetKey, senderKey);
     pipeline.expire(pendingSetKey, 86400); // 24 h TTL
     await pipeline.exec();
@@ -7344,6 +7395,47 @@ export class MessagingService {
   }
 
   /**
+   * Acknowledges the one Welcome a requesting device names as spent ({@link
+   * NotifyWelcomeRequestBody.spentWelcomeId}): deletes that queue row when it is a Welcome for THIS
+   * group addressed to THIS device of the caller - the bounds `acknowledgeMessages` holds an ACK to,
+   * plus the group and the Welcome kind. Awaited before the ask goes anywhere; a failure is said and
+   * the ask goes on (the drain's own ACK still follows, and until it lands the gate refuses the
+   * re-Add as `admit_redundant`, which the device's next ask repairs).
+   */
+  private async acknowledgeSpentWelcome(
+    groupId: string,
+    requesterUserId: string,
+    requesterDeviceId: string,
+    spentWelcomeId: string,
+    traceId: string
+  ): Promise<void> {
+    const id = spentWelcomeId;
+    if (!isUuidShaped(id)) {
+      this.logger.warn(
+        `[WELCOME_REQ][${traceId}] spentWelcomeId unusable for group=${groupId} requester=${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)} - not acknowledged here`
+      );
+      return;
+    }
+    try {
+      const result = await this.queuedMessageRepo.delete({
+        id,
+        groupId,
+        recipientId: requesterUserId,
+        deviceId: requesterDeviceId,
+        isWelcome: true,
+      });
+      this.logger.log(
+        `[WELCOME_REQ][${traceId}] SPENT_WELCOME acknowledged=${result.affected ?? 0} group=${groupId} ` +
+          `requester=${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)} - acknowledged before the ask is put`
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_REQ][${traceId}] the spent Welcome of ${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)} in group=${groupId} could not be acknowledged - a re-Add stays refused until the drain's ACK lands: ${String(e)}`
+      );
+    }
+  }
+
+  /**
    * Whether `groupId`'s stored base is at the group's epoch - the base a further device lets itself in
    * on (D1). An unreadable base is not current: the stored ask stays the door.
    */
@@ -7360,113 +7452,33 @@ export class MessagingService {
   }
 
   /**
-   * Withdraws a `welcome_request` an earlier pass stored for the requesting device itself, at the
-   * moment it asks again as a further device that joins by itself: its entry in
-   * `pending_welcome:{groupId}`, its date, and the frame queued for each member in
-   * `pending_welcome_notify:{userId}` - built by {@link welcomeRequestFrame}, the same bytes the
-   * store pushed, so `LREM` finds it.
-   *
-   * UNCONDITIONAL, unlike {@link withdrawAnsweredWelcomeRequests}: it runs inside the device's NEWEST
-   * ask, so nothing it removes can be newer than the request that removes it.
-   * Best-effort and logged, per command: what it misses is a stale ask a member's device answers
-   * with an Add the gate refuses for a seat already active.
+   * Withdraws a `welcome_request` an earlier pass stored for `senderKey`: its entry in
+   * `pending_welcome:{groupId}` and the frame queued for each member in
+   * `pending_welcome_notify:{userId}` - built by {@link welcomeRequestFrame}, the same bytes the store
+   * pushed, so `LREM` finds it.
+   * Best-effort and logged: what it misses is a stale ask a member's device answers with an Add the
+   * gate refuses for a seat already active.
    */
   private async withdrawStoredWelcomeRequest(
     groupId: string,
     requesterUserId: string,
     requesterDeviceId: string,
+    senderKey: string,
     members: string[],
     traceId: string
   ): Promise<void> {
-    const storedKey = `${requesterUserId}:${requesterDeviceId}`;
     const frame = welcomeRequestFrame(groupId, requesterUserId, requesterDeviceId);
     try {
       const pipeline = this.redis.pipeline();
-      pipeline.srem(`pending_welcome:${groupId}`, storedKey);
-      pipeline.hdel(pendingWelcomeAtKey(groupId), storedKey);
-      for (const memberUserId of memberUserIdsOtherThan(members, storedKey)) {
+      pipeline.srem(`pending_welcome:${groupId}`, senderKey);
+      for (const memberUserId of memberUserIdsOtherThan(members, senderKey)) {
         pipeline.lrem(`pending_welcome_notify:${memberUserId}`, 0, frame);
       }
-      const failed = ((await pipeline.exec()) ?? []).filter(([err]) => err !== null);
-      for (const [err] of failed) {
-        this.logger.warn(
-          `[WELCOME_REQ][${traceId}] one withdrawal command for the stored ask of ${storedKey} in group=${groupId} failed: ${String(err)}`
-        );
-      }
+      await pipeline.exec();
     } catch (e) {
       this.logger.warn(
-        `[WELCOME_REQ][${traceId}] a stored ask of ${storedKey} for group=${groupId} could not be withdrawn: ${String(e)}`
+        `[WELCOME_REQ][${traceId}] a stored ask of ${senderKey} for group=${groupId} could not be withdrawn: ${String(e)}`
       );
-    }
-  }
-
-  /**
-   * Withdraws the stored `welcome_request` of every device an accepted commit ADMITTED to `groupId`,
-   * if that commit answered it: the ask was stored at an epoch at or before the commit's
-   * `baseEpoch`. An ask stored later - the device admitted, then asking again before its Welcome
-   * was queued - is a newer ask this commit did not answer, and is kept (`welcome-request-store.ts`:
-   * the date is read and the copies removed in one script).
-   *
-   * THE OVERLAP THIS DELETES (production `1.8.4`, 2026-12-02). A new device asks each group for its
-   * Welcome; with no member online the ask is stored - `pending_welcome:{groupId}` and one frame per
-   * member in `pending_welcome_notify:{userId}` - and members' phones are woken. One phone's
-   * background Add admitted it within seconds, but the stored frames stayed, and each member device
-   * that connected later drained one and answered it with `replaceMember` (Remove and Add in one
-   * commit) of a leaf seconds old: `ADMIT_REFUSED ... reason=already_active` and `EXCLUSION_DROPPED`
-   * three times in 26 minutes for one web device - two more epochs, two more Welcomes, its fresh leaf
-   * replaced twice. Until now only the self-join path withdrew a stored ask.
-   *
-   * The members are {@link routableMembers}: the routing set or, when it is empty, its rebuild from
-   * the active rows. A member the store reached that it no longer names keeps its frame, which its
-   * next connection replays - the replacement this exists to stop, for that one member.
-   *
-   * THE SAME BYTES ON BOTH SIDES, NOT RE-CASED: the store keys the ask by the id the device asked
-   * under, and an admit is kept only when it matches the device's key-package row byte for byte
-   * (`resolveAdmittedDevices`) - the row the same device published under the same id. Re-casing
-   * either side would change the frame a member's client reads. Started after the lock is released and never awaited by the commit;
-   * each device's withdrawal logs its own failure, and one failing never skips the next.
-   */
-  private async withdrawAnsweredWelcomeRequests(
-    groupId: string,
-    baseEpoch: number,
-    admitted: readonly { userId: string; deviceId: string }[],
-    traceId: string
-  ): Promise<void> {
-    if (admitted.length === 0) return;
-    let members: string[];
-    try {
-      members = await this.routableMembers(groupId, traceId, 'COMMIT');
-    } catch (e) {
-      this.logger.warn(
-        `[COMMIT][${traceId}] the stored welcome_requests this commit answered could not be withdrawn group=${groupId} - its members are unreadable, so a member connecting later may re-add the device: ${String(e)}`
-      );
-      return;
-    }
-    for (const a of admitted) {
-      const storedKey = `${a.userId}:${a.deviceId}`;
-      try {
-        const outcome = await withdrawAnsweredAsk(
-          this.redis,
-          groupId,
-          storedKey,
-          baseEpoch,
-          welcomeRequestFrame(groupId, a.userId, a.deviceId),
-          memberUserIdsOtherThan(members, storedKey)
-        );
-        if (outcome.kind === 'withdrawn' && outcome.removed > 0) {
-          this.logger.log(
-            `[COMMIT][${traceId}] ASK_ANSWERED group=${groupId} device=${storedKey} baseEpoch=${baseEpoch} - ${outcome.removed} stored welcome_request copy(ies) withdrawn, no member answers it again`
-          );
-        } else if (outcome.kind === 'newer') {
-          this.logger.log(
-            `[COMMIT][${traceId}] ASK_KEPT group=${groupId} device=${storedKey} askedAt=${outcome.askedAt} baseEpoch=${baseEpoch} - asked after this commit's base, so not the ask it answered`
-          );
-        }
-      } catch (e) {
-        this.logger.warn(
-          `[COMMIT][${traceId}] the stored welcome_request of ${storedKey} this commit answered could not be withdrawn group=${groupId} - a member connecting later may re-add the device: ${String(e)}`
-        );
-      }
     }
   }
 

@@ -827,6 +827,21 @@ describe('requestReAdd', () => {
       );
     });
 
+    it('a further device whose Welcome failed names it in its ask, so the server acknowledges it first', async () => {
+      const deps = makeDeps();
+      deps.mlsService.getDeviceMemberships = unadmitted();
+      deps.mlsService.externalJoin = vi
+        .fn()
+        .mockResolvedValue({ joined: false, reason: 'further_device' });
+
+      await requestReAdd('g1', deps, { welcomeHandled: true, spentWelcomeId: 'q-welcome-1' });
+
+      expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledWith('g1', {
+        selfJoinIfNobody: true,
+        spentWelcomeId: 'q-welcome-1',
+      });
+    });
+
     describe('a further device asks on the cadence, whatever the server did with the ask (review of #2718)', () => {
       // DEVREVOKE-KEYGROUP (2026-10-29): the same ask went out twice, 20 s apart, for six groups.
       // No answer makes the ask durable - a forwarded one lives on one member's screen, a stored one

@@ -59,6 +59,8 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
     ),
   };
   const txQueuedRepo = {
+    // The Welcomes queued for an admitted pending seat (`redundantAdmissions`): none by default.
+    find: jest.fn().mockResolvedValue([]),
     create: jest.fn((row: Record<string, unknown>) => ({ ...row })),
     save: jest.fn(async (row: Record<string, unknown>) => ({ ...row, id: 'queued-welcome-1' })),
   };
@@ -145,6 +147,9 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
     upsert: (...args: unknown[]) => deviceGroupRepo.upsert(...(args as [])),
     // The seat re-read under the lock before its route is written: still active here.
     findOne: jest.fn().mockResolvedValue({ deviceId: 'routed' }),
+    // The admits' seats read under the seat lock (`redundantAdmissions`): the same rows a case
+    // gives the repository outside the transaction.
+    find: jest.fn((...args: unknown[]) => deviceGroupRepo.find(...(args as []))),
   };
   // `query` answers the seat claim read before the gate (`claimSeat`): no eviction on record.
   const groupRepo = {
@@ -211,22 +216,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
     hdel: jest.fn(() => Promise.resolve(0)),
     // Presence of a Welcome's target, asked once before its delivery.
     exists: jest.fn(() => Promise.resolve(0)),
-    // The routing set an accepted Add reads to withdraw the welcome requests it answered.
-    smembers: jest.fn((_key: string) => Promise.resolve([] as string[])),
   };
-  /**
-   * Every withdrawal script an accepted Add ran (`welcome-request-store.ts`), split into its keys and
-   * arguments; what it answers is `withdrawAnswer`, per device. The script's own semantics - the
-   * date read and the removal as one step - are judged against a real Redis in
-   * `welcome-request-store.redis.spec.ts`.
-   */
-  const withdrawals: { keys: string[]; args: string[] }[] = [];
-  let withdrawAnswer: (device: string) => Promise<[number, number]> = () => Promise.resolve([1, 3]);
-  redis.eval.mockImplementation(((script: string, n: number, ...rest: string[]) => {
-    if (!script.includes("'HGET'")) return Promise.resolve(1);
-    withdrawals.push({ keys: rest.slice(0, n), args: rest.slice(n) });
-    return withdrawAnswer(rest[n]);
-  }) as never);
 
   /**
    * A repository that holds nothing - which is NOT the same as one that answers `undefined`.
@@ -247,8 +237,6 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
 
   beforeEach(async () => {
     txAsks = [];
-    withdrawals.length = 0;
-    withdrawAnswer = () => Promise.resolve([1, 3]);
     jest.clearAllMocks();
     // Default: the committer is already an active member, so the promotion path stays inert
     // unless a test explicitly makes the row absent.
@@ -1888,6 +1876,8 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
                 async ({ where }: { where: { userId: string; deviceId: string } }) =>
                   seats.get(`${where.userId}:${where.deviceId}`) ?? null
               ),
+              // The admits' seats (`redundantAdmissions`): these cases admit nobody already seated.
+              find: jest.fn().mockResolvedValue([]),
             };
             const m = {
               query: async (sql: string, params: unknown[]) => {
@@ -2377,144 +2367,93 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       );
     });
 
-    describe('the stored welcome requests it answered', () => {
-      const frameOf = (userId: string, deviceId: string) =>
-        JSON.stringify({
-          type: 'welcome_request',
-          groupId: 'group-1',
-          requesterUserId: userId,
-          requesterDeviceId: deviceId,
-        });
-      const admitNew = (devices: { userId: string; deviceId: string }[]) => {
-        tables({ keyPackages: [ownKey, ...devices], devices: [ownDevice] });
-        fanOut();
+    // THE INCIDENT OF 2026-12-02 (production `1.8.4`): a new web device was admitted by a member's
+    // phone within seconds, reported its join, and two members connecting 11 and 27 minutes later
+    // drained the ask it had stored before and each REPLACED its leaf. The gate used to drop only the
+    // admit (`already_active`) and accept the commit - a new epoch, a new Welcome, the device's state
+    // superseded (`EXCLUSION_DROPPED`). The seat's durable state answers it now, under the seat lock.
+    describe('an Add whose answer the seat already holds (admit_redundant)', () => {
+      const stale = {
+        admits: [{ userId: 'user-2', deviceId: 'phone-2' }],
+        excludeDeviceIds: ['user-2:phone-2'],
       };
-      const settle = () => new Promise((r) => setImmediate(r));
-
-      it('withdraws the ask of the device it admits, bounded by its base epoch, so no member answers it again', async () => {
-        // Production 1.8.4: a phone's background Add admitted a new web device, the ask stayed stored,
-        // and two members connecting later replaced the device's fresh leaf (`already_active`) twice.
-        admitNew([{ userId: 'user-2', deviceId: 'phone-2' }]);
-        redis.smembers.mockImplementation((key: string) =>
-          Promise.resolve(
-            key === 'group:members:group-1' ? ['user-1:device-1', 'user-3:laptop-3'] : []
-          )
-        );
-
-        await commit({ admits: [{ userId: 'user-2', deviceId: 'phone-2' }] }, 'user-1');
-        await settle();
-
-        expect(withdrawals).toEqual([
-          {
-            keys: [
-              'pending_welcome_at:group-1',
-              'pending_welcome:group-1',
-              'pending_welcome_notify:user-1',
-              'pending_welcome_notify:user-3',
-            ],
-            // The bound is the commit's BASE: an ask dated after it is a newer one, and is kept.
-            args: ['user-2:phone-2', '5', frameOf('user-2', 'phone-2')],
-          },
-        ]);
-      });
-
-      it('still withdraws the set entry when no other member is routed', async () => {
-        admitNew([{ userId: 'user-2', deviceId: 'phone-2' }]);
-        // The routing set names only the admitted device itself: no member's list to search.
-        redis.smembers.mockResolvedValue(['user-2:phone-2']);
-
-        await commit({ admits: [{ userId: 'user-2', deviceId: 'phone-2' }] }, 'user-1');
-        await settle();
-
-        expect(withdrawals[0]?.keys).toEqual([
-          'pending_welcome_at:group-1',
-          'pending_welcome:group-1',
-        ]);
-      });
-
-      it('one device failing never skips the next, and the failure is said at warn', async () => {
-        admitNew([
-          { userId: 'user-2', deviceId: 'phone-2' },
-          { userId: 'user-4', deviceId: 'tab-4' },
-        ]);
-        withdrawAnswer = (device) =>
-          device === 'user-2:phone-2'
-            ? Promise.reject(new Error('READONLY'))
-            : Promise.resolve([1, 2]);
-        const warn = jest.spyOn(service['logger'], 'warn');
-
-        await commit(
-          {
-            admits: [
-              { userId: 'user-2', deviceId: 'phone-2' },
-              { userId: 'user-4', deviceId: 'tab-4' },
-            ],
-          },
-          'user-1'
-        );
-        await settle();
-
-        expect(withdrawals.map((w) => w.args[0])).toEqual(['user-2:phone-2', 'user-4:tab-4']);
-        expect(warn).toHaveBeenCalledWith(
-          expect.stringContaining(
-            'the stored welcome_request of user-2:phone-2 this commit answered'
-          )
-        );
-      });
-
-      it('withdraws nothing for a device it did not admit', async () => {
-        tables({
-          keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
-          devices: [
-            ownDevice,
-            { groupId: 'group-1', userId: 'user-2', deviceId: 'phone-2', status: 'active' },
-          ],
-        });
-        fanOut();
-
-        await commit({ admits: [{ userId: 'user-2', deviceId: 'phone-2' }] }, 'user-1');
-        await settle();
-
-        expect(withdrawals).toEqual([]);
-      });
-    });
-
-    it('does not admit - so cannot exclude - a device the group already routes to', async () => {
-      const routed = {
+      const seat = (row: Partial<Record<string, unknown>>) => ({
         groupId: 'group-1',
         userId: 'user-2',
         deviceId: 'phone-2',
-        status: 'active',
-      };
-      tables({
-        keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
-        devices: [ownDevice, routed],
-      });
-      const sent = fanOut();
-
-      await expect(
-        commit(
-          {
-            admits: [{ userId: 'user-2', deviceId: 'phone-2' }],
-            excludeDeviceIds: ['user-2:phone-2'],
-          },
-          'user-1'
-        )
-      ).resolves.toMatchObject({
-        accepted: true,
-        refusedAdmits: [{ userId: 'user-2', deviceId: 'phone-2', reason: 'already_active' }],
+        kickedAt: null,
+        admittedAtEpoch: null,
+        ...row,
       });
 
-      expect(deviceGroupRepo.find).toHaveBeenCalledWith({
-        where: [{ userId: 'user-2', deviceId: 'phone-2', groupId: 'group-1', status: 'active' }],
-        select: { userId: true, deviceId: true },
+      it('refuses WHOLE a re-Add of a device that reported its join: nothing advances, nothing is written or fanned out', async () => {
+        tables({
+          keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
+          devices: [ownDevice, seat({ status: 'active' })],
+        });
+        const sent = fanOut();
+
+        await expect(commit(stale, 'user-1')).resolves.toEqual({
+          accepted: false,
+          currentEpoch: 5,
+          reason: 'admit_redundant',
+          devices: [{ userId: 'user-2', deviceId: 'phone-2', cause: 'active' }],
+        });
+
+        expect(groupUpdate).not.toHaveBeenCalled();
+        expect(membershipInsertBuilder.values).not.toHaveBeenCalled();
+        expect(sent).not.toHaveBeenCalled();
       });
-      expect(membershipInsertBuilder.values).not.toHaveBeenCalled();
-      expect(sent).toHaveBeenCalledWith(
-        expect.objectContaining({ excludeDeviceIds: [] }),
-        undefined,
-        []
-      );
+
+      it("refuses a re-Add of a device whose admission's Welcome is still queued for it", async () => {
+        tables({
+          keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
+          devices: [ownDevice, seat({ status: 'pending', admittedAtEpoch: 5 })],
+        });
+        txQueuedRepo.find.mockResolvedValueOnce([{ recipientId: 'user-2', deviceId: 'phone-2' }]);
+
+        await expect(commit(stale, 'user-1')).resolves.toMatchObject({
+          accepted: false,
+          reason: 'admit_redundant',
+          devices: [{ userId: 'user-2', deviceId: 'phone-2', cause: 'welcome_queued' }],
+        });
+        expect(txQueuedRepo.find).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({ groupId: 'group-1', isWelcome: true }),
+          })
+        );
+        expect(groupUpdate).not.toHaveBeenCalled();
+      });
+
+      it('HONOURS the genuine lost Welcome: an admitted pending seat whose Welcome is no longer queued is re-added', async () => {
+        tables({
+          keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
+          devices: [ownDevice, seat({ status: 'pending', admittedAtEpoch: 5 })],
+        });
+        // The device acknowledged the Welcome it could not install (or it was never stored).
+        txQueuedRepo.find.mockResolvedValueOnce([]);
+
+        await expect(commit(stale, 'user-1')).resolves.toMatchObject({
+          accepted: true,
+          newEpoch: 6,
+        });
+        expect(membershipInsertBuilder.values).toHaveBeenCalledWith(
+          expect.objectContaining({ userId: 'user-2', deviceId: 'phone-2' })
+        );
+      });
+
+      it('honours a kicked seat and a seat no commit admitted: the ordinary Add', async () => {
+        for (const row of [
+          seat({ status: 'pending', admittedAtEpoch: 3, kickedAt: new Date() }),
+          seat({ status: 'pending' }),
+        ]) {
+          tables({
+            keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
+            devices: [ownDevice, row],
+          });
+          await expect(commit(stale, 'user-1')).resolves.toMatchObject({ accepted: true });
+        }
+      });
     });
 
     it('answers an admit of a device with no key package - revoked mid-Add - as refused, and admits the rest (DEV-3)', async () => {

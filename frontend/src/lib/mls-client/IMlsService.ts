@@ -2306,10 +2306,16 @@ export interface IMlsService {
    * answer it in the background (which would only refuse it `newcomer`) and says it at its 1st, 10th,
    * 100th repeat, as for an invitation link's ask. Every ask, of any kind, keeps ONE queued copy per
    * member (the previous copy is removed in the same transaction).
+   *
+   * `spentWelcomeId`: the queued id of a Welcome this device has just HANDLED for the group and could
+   * not join from (`NoMatchingKeyPackage`, `GroupAlreadyExists`). The server acknowledges that row
+   * before any member can see the ask, so the commit gate - which refuses an Add of a device whose
+   * admission's Welcome is still queued (`admit_redundant`) - judges the re-Add this ask leads to on
+   * the Welcome being spent, not on whether the drain's own acknowledgement got there first.
    */
   sendWelcomeRequest(
     groupId: string,
-    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean }
+    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string }
   ): Promise<WelcomeRequestAnswer>;
 
   /**

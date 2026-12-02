@@ -4430,7 +4430,7 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async sendWelcomeRequest(
     groupId: string,
-    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean }
+    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string }
   ): Promise<WelcomeRequestAnswer> {
     const answer = await this.delivery.deliveryPost('welcome-request', {
       groupId,
@@ -4438,6 +4438,7 @@ export abstract class BaseMlsService implements IMlsService {
       requesterDeviceId: this.deviceId,
       ...(opts?.selfJoinIfNobody === true ? { selfJoinIfNobody: true } : {}),
       ...(opts?.asANewPerson === true ? { asANewPerson: true } : {}),
+      ...(opts?.spentWelcomeId ? { spentWelcomeId: opts.spentWelcomeId } : {}),
     });
     if (answer instanceof DeliveryRefusal) return { status: 'refused', reason: answer.reason };
     if (answer?.status === 'forwarded' && typeof answer.target === 'string') {

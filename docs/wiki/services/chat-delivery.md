@@ -22,7 +22,7 @@ The chat-delivery-service is the MLS API layer. It:
 | Store | Purpose |
 |---|---|
 | PostgreSQL | Entities: KeyPackage, OneTimeKeyPackage, Group, GroupMember, DeviceGroupMembership, QueuedMessage, PinVerifier, PushToken, NotificationPreference, RevokedDevice, RevokedDeviceGroup (the key groups a revoked device held, [mls-protocol](../protocols/mls-protocol.md#a-revoked-devices-leaf-is-removed-from-every-conversation)), SentFrameReceipt (one row per application frame a sender named by its `messageId`, [below](#a-message-sent-twice-under-one-id-is-stored-once-migration-048-2026-11-13)) |
-| Redis | `chat:messages` pub/sub, `history:{groupId}` Streams, `group:members:{groupId}` sets, `mls:addlock:{groupId}` and `mls:commitlock:{groupId}` locks, `pending_welcome:{groupId}` sets, the `pending_welcome_at:{groupId}` hash dating each entry, and their per-member `pending_welcome_notify:{userId}` fan-out (drained by the gateway) |
+| Redis | `chat:messages` pub/sub, `history:{groupId}` Streams, `group:members:{groupId}` sets, `mls:addlock:{groupId}` and `mls:commitlock:{groupId}` locks, `pending_welcome:{groupId}` sets and their per-member `pending_welcome_notify:{userId}` fan-out (drained by the gateway) |
 | Firebase | Push notifications (FCM) |
 
 ## Background jobs (cron)
@@ -75,9 +75,8 @@ A group's rows live in **eleven** tables, and `GROUP_OWNED_TABLES`
 definition of that set: `dm_group_members`, `queued_message`, `queued_payload`,
 `dm_device_group_memberships`, `mls_commit_log`, `mls_group_info`, `group_invites`,
 `dm_group_membership_intervals`, `dm_seat_evictions`, `dm_revoked_device_groups` - plus `dm_user_dismissed_groups`, which
-`deleteGroupOwnedRows` takes only on a HARD delete. Plus the Redis key shapes in
-`GROUP_REDIS_KEY_PREFIXES`: `history:`, `group:members:`, `pending_welcome:`, `pending_welcome_at:`
-(the epoch each stored ask was made at), `group:parting:`. The MLS locks
+`deleteGroupOwnedRows` takes only on a HARD delete. Plus three Redis key shapes in
+`GROUP_REDIS_KEY_PREFIXES`: `history:`, `group:members:`, `pending_welcome:`. The MLS locks
 (`mls:addlock:`, `mls:commitlock:`) are **not** in it, and deliberately: both are written with an
 `EX` TTL, so they collect themselves.
 

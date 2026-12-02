@@ -383,14 +383,6 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
   it("removes every other Redis fact naming the account's devices, and nobody else's", async () => {
     const { controller, redis } = make({ pageSize: 1 });
     redis.sets.set('pending_welcome:g-1', new Set([`${USER}:dev-1`, 'other:d2']));
-    // The date of each stored ask, keyed as the ask is.
-    redis.hashes.set(
-      'pending_welcome_at:g-1',
-      new Map([
-        [`${USER}:dev-1`, '4'],
-        ['other:d2', '4'],
-      ])
-    );
     redis.hashes.set(
       'group:parting:g-1',
       new Map([
@@ -421,7 +413,6 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
 
     expect(redis.sets.get('pending_welcome:g-1')).toEqual(new Set(['other:d2']));
     expect([...(redis.hashes.get('group:parting:g-1')?.keys() ?? [])]).toEqual(['other:d2']);
-    expect([...(redis.hashes.get('pending_welcome_at:g-1')?.keys() ?? [])]).toEqual(['other:d2']);
     expect(redis.lists.get('pending_welcome_notify:other')).toEqual([theirs]);
     expect(redis.lists.has(`pending_welcome_notify:${USER}`)).toBe(false);
     expect(redis.hashes.has(`user:online:${USER}:dev-1`)).toBe(false);
@@ -458,8 +449,7 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
     const { controller, steps } = make({ dmGroups: ['g-dm'] });
     await controller.deleteUserData(USER, SECRET);
 
-    const keys =
-      'history:g-dm,group:members:g-dm,pending_welcome:g-dm,pending_welcome_at:g-dm,group:parting:g-dm';
+    const keys = 'history:g-dm,group:members:g-dm,pending_welcome:g-dm,group:parting:g-dm';
     const at = (s: string) => steps.indexOf(s);
     expect(at('mark g-dm')).toBeGreaterThanOrEqual(0);
     expect(at('lock g-dm')).toBeLessThan(at('mark g-dm'));
@@ -522,7 +512,7 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
     expect(steps.some((x) => x.startsWith('tombstone'))).toBe(false);
     expect(steps).toContain('cut g-race');
     expect(steps).not.toContain(
-      'del history:g-race,group:members:g-race,pending_welcome:g-race,pending_welcome_at:g-race,group:parting:g-race'
+      'del history:g-race,group:members:g-race,pending_welcome:g-race,group:parting:g-race'
     );
     expect(redis.srem).toHaveBeenCalledWith(`erasure:dms:${USER}`, 'g-race');
   });
@@ -534,12 +524,10 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
     await controller.deleteUserData(USER, SECRET);
 
     expect(steps).toContain(
-      'del history:g-dm,group:members:g-dm,pending_welcome:g-dm,pending_welcome_at:g-dm,group:parting:g-dm'
+      'del history:g-dm,group:members:g-dm,pending_welcome:g-dm,group:parting:g-dm'
     );
     expect(steps.indexOf('unmark')).toBeGreaterThan(
-      steps.indexOf(
-        'del history:g-dm,group:members:g-dm,pending_welcome:g-dm,pending_welcome_at:g-dm,group:parting:g-dm'
-      )
+      steps.indexOf('del history:g-dm,group:members:g-dm,pending_welcome:g-dm,group:parting:g-dm')
     );
   });
 

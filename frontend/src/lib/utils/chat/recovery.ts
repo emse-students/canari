@@ -417,6 +417,14 @@ export interface ReAddOptions {
    * Welcome's Add wrote for the same key (review of #2466).
    */
   welcomeHandled?: boolean;
+  /**
+   * The queued id of the Welcome {@link welcomeHandled} names, when the delivery carried one. Every
+   * ask this pass puts carries it, so the server acknowledges that Welcome BEFORE any member sees the
+   * ask: the commit gate refuses an Add of a device whose admission's Welcome is still queued
+   * (`admit_redundant`), and the drain's own acknowledgement of it is sent only after this recovery
+   * started - the re-Add would otherwise be judged on which request arrived first.
+   */
+  spentWelcomeId?: string;
 }
 
 /**
@@ -448,6 +456,11 @@ export async function requestReAdd(
   deps: RecoveryDeps,
   opts: ReAddOptions = {}
 ): Promise<void> {
+  // THE SPENT WELCOME TRAVELS WITH EVERY ASK OF THIS PASS (`ReAddOptions.spentWelcomeId`).
+  const spentWelcomeId = opts.spentWelcomeId;
+  const withSpent = <T extends object>(o?: T): (T & { spentWelcomeId?: string }) | undefined =>
+    spentWelcomeId ? { ...(o ?? ({} as T)), spentWelcomeId } : o;
+
   // Idempotence: an already-dead conversation does not restart a network recovery.
   const known = findByGroupId(deps.conversations, groupId)?.[1];
   if (known?.lifecycle === 'removed') return;
@@ -704,7 +717,12 @@ export async function requestReAdd(
     }
   }
   if (reading === 'awaiting-admission') {
-    await askAMemberToReAddUs(groupId, deps, "invited by a link, awaiting a member's admission");
+    await askAMemberToReAddUs(
+      groupId,
+      deps,
+      "invited by a link, awaiting a member's admission",
+      withSpent()
+    );
     return;
   }
   // A WELCOME THAT IS COMING IS WAITED FOR, NEVER ASKED FOR AGAIN (DUP-2, 2026-10-25).
@@ -888,7 +906,7 @@ export async function requestReAdd(
       groupId,
       deps,
       "a further device of a member - a member's Add first",
-      { selfJoinIfNobody: true }
+      withSpent({ selfJoinIfNobody: true })
     );
     if (answer?.status !== 'stored') return;
     // THE SERVER HOLDS THE DOOR SHUT until every member client reads such an entry as an ordinary
@@ -948,7 +966,7 @@ export async function requestReAdd(
       groupId,
       deps,
       "no leaf of this account in the group's tree - a new person's door is a member's Add, never their own commit",
-      { asANewPerson: true }
+      withSpent({ asANewPerson: true })
     );
     // THE NOTICE IS THIS PASS'S OUTCOME: an ask the server took (`stored`, `forwarded`) puts it up, a
     // refusal or no answer takes it down - neither is an ask, and the next pass puts it again.
@@ -1202,7 +1220,7 @@ export async function requestReAdd(
   // WHAT REACHES HERE IS THEREFORE BOUNDED BY SOMETHING: a group whose base is unpublished has a
   // member who will publish one, or a peer who can send a Welcome. Nothing that reaches this line
   // any longer has a server-side answer proving the request is hopeless.
-  await askAMemberToReAddUs(groupId, deps, `external join refused: ${outcome.reason}`);
+  await askAMemberToReAddUs(groupId, deps, `external join refused: ${outcome.reason}`, withSpent());
 }
 
 /**
@@ -1436,7 +1454,7 @@ async function askAMemberToReAddUs(
   groupId: string,
   deps: RecoveryDeps,
   context: string,
-  opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean }
+  opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string }
 ): Promise<WelcomeRequestAnswer> {
   const short = groupId.slice(0, 8);
   deps.log(`[READD] ${short}... sendWelcomeRequest… (${context})`);

@@ -90,18 +90,42 @@ never a candidate.
   `welcome_request_pending` wakes members' Android phones (`:5905`).
   `prepare_welcome_background_with_key` (`frontend/src-tauri/src/mobile/background.rs:577`) adds
   the device from the push with the same user-level verdict, **without the app being opened**.
-  **The answer withdraws the stored ask (2026-12-02).** Any accepted commit that admits the device -
-  that background Add, or a member's foreground one - removes its `pending_welcome:<group>` entry
-  and the frames queued for the routed members (`withdrawAnsweredWelcomeRequests`, logged
-  `ASK_ANSWERED`), but ONLY an ask it answered: each stored ask is dated with the group's epoch in
-  `pending_welcome_at:<group>`, and one script (`welcome-request-store.ts`) removes it only when that
-  date is at or before the commit's base epoch. An ask the device made after the commit, before its
-  Welcome was queued, is dated later and kept (`ASK_KEPT`); an undated one (stored by an older server)
-  is kept too. Before, the frames outlived the answer: members connecting later drained them and
-  replaced the device's seconds-old leaf (`ADMIT_REFUSED ... reason=already_active` with
-  `EXCLUSION_DROPPED`, three times in 26 minutes for one web device on production `1.8.4`). **If the
-  admitting commit's Welcome never arrives, nothing stored asks for it any more: recovery rests on
-  the device's own re-ask cadence**, which stores a new, later-dated ask.
+  **A stored ask can outlive its answer, and the commit gate is what makes that harmless
+  (2026-12-02).** The stored copies are keyed by the device alone, so they cannot say whether the ask
+  they carry was answered; on production `1.8.4` a web device admitted by a phone within seconds had
+  its stored ask drained by two members 11 and 27 minutes later, and each REPLACED its seconds-old
+  leaf (`ADMIT_REFUSED ... reason=already_active` with `EXCLUSION_DROPPED`: the gate dropped only the
+  admit and accepted the commit). Withdrawing the copies after the answer was tried and rejected in
+  review: Redis cannot be updated atomically with the commit, the gateway drain cannot recall a
+  frame already sent, and a device re-asking before it installs its Welcome makes copies dated after
+  the answer. So the answer is judged where the commit is ordered, from durable state:
+  `redundantAdmissions` (`apps/chat-delivery-service/src/utils/redundant-admission.ts`), read in the
+  advance's transaction under the seat lock, refuses the WHOLE commit - `200 {accepted: false,
+  reason: 'admit_redundant', devices}`, logged once at LOG (`ADMIT_REDUNDANT`) - when an admitted
+  device (declared, or the inline Welcome's target) is
+  - `active`: it reported its join, so it holds its leaf; a device that loses its state later re-enters
+    by its own commit on its own seat (the doors table), never by a member replacing its leaf; or
+  - `pending`, admitted (`admittedAtEpoch`, not kicked) with that admission's **Welcome still queued**
+    for it: the device takes it from its mailbox.
+
+  **The genuine "my Welcome was lost" re-Add still lands**: an admitted `pending` seat with no Welcome
+  queued - the device acknowledged a Welcome it could not install (`NoMatchingKeyPackage`,
+  `GroupAlreadyExists`), or the adder died between its commit and its Welcome. Two client rules make
+  "no Welcome queued" mean exactly that, by order rather than by timing:
+  - **the join is reported before the Welcome is acknowledged** (`setupMessageHandler.ts`,
+    `reportJoined`): a joined device never reads as a consumed-but-not-joined seat;
+  - **the ask after a failed Welcome names it** (`spentWelcomeId`, from `ReAddOptions`), and the server
+    acknowledges that one row - the caller's own device, this group, a Welcome - before the ask is
+    forwarded or stored (`acknowledgeSpentWelcome`), so no member's re-Add can reach the gate before it.
+
+  The member that receives `admit_redundant` drops the ask (`isRedundantAdmit`, `actions.ts`) and
+  `rebuildableRefusal` never rebuilds it; a phone's background Add clears its stage as for any typed
+  refusal. What a stale copy still costs is one refused commit per member that drains it (and the
+  requester's KeyPackage it claimed) - no epoch, no Welcome, no replaced leaf. **A client older than
+  this change** keeps two windows the gate cannot close for it: its join is reported after the ACK
+  (a re-Add in that window replaces a leaf, as before), and its failed-Welcome ask names nothing (the
+  gate may refuse the re-Add once, until the drain's ACK lands; the cadence asks again). Neither
+  strands a device.
 - **iOS has no background path**: `canari_push.mm:3953` does not act on `welcome_request_pending`.
   A web member answers only while a tab is open.
 - **Durable side**: `registerDevice` writes a `pending` seat in every group of the user

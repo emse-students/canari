@@ -360,8 +360,7 @@ DECIDED under its group's seat lock against the account's active rows (`removeUn
 route with no active seat goes; a route beside one stays, so a seat admitted after the sweep's read
 stays whole for the final pass - removed alone, its route would be written back by the next send's
 reconciliation. **Every other Redis fact naming the account's devices goes too**
-(`eraseUserRedisTraces`): its members of `pending_welcome:<g>`, its fields of `pending_welcome_at:<g>`
-and of `group:parting:<g>`,
+(`eraseUserRedisTraces`): its members of `pending_welcome:<g>`, its fields of `group:parting:<g>`,
 its own `pending_welcome_notify:<userId>` list and every frame in another member's list naming it as
 requester, and its `user:online:<userId>:*` and `addressing:sessions:<userId>:*` keys. The user id
 is held to the user-id mint rule before anything is read (visible ASCII, no `:`), and is escaped in

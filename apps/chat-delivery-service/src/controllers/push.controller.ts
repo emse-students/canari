@@ -79,8 +79,9 @@ const PUSH_MEDIA_MAX_BYTES = 2 * 1024 * 1024;
  *   `epoch_mismatch` (the caller's base is not the group's epoch, `currentEpoch` says which is),
  *   `concurrent_commit` (another commit held the lock), `not_a_member` (the target was removed),
  *   `awaiting_admission` (the target's seat is an invitation link's ask, answered only by a
- *   member's own Accept), `welcome_target_unknown` / `welcome_target_not_member` (the Welcome's target is refused) -
- *   and the caller discards what it staged.
+ *   member's own Accept), `welcome_target_unknown` / `welcome_target_not_member` (the Welcome's target is refused),
+ *   `admit_redundant` (the target's seat already holds this answer: it joined, or its Welcome is
+ *   queued) - and the caller discards what it staged.
  */
 export type BackgroundWelcomeAnswer =
   | { status: 'accepted'; newEpoch?: number }
@@ -1404,9 +1405,11 @@ export class PushController {
       { mayAnswerAsk: false }
     );
     if (!validation.accepted) {
-      this.logger.warn(
-        `[BG_WELCOME][${traceId}] REJECT commit ${validation.reason} (server epoch: ${validation.currentEpoch}, sent base: ${body.baseEpoch}) - no Welcome, answered 409`
-      );
+      // `admit_redundant` is the gate answering a stale ask, already said once at LOG by the gate
+      // (`ADMIT_REDUNDANT`): not a defect of this phone's, so not a WARN here.
+      const line = `[BG_WELCOME][${traceId}] REJECT commit ${validation.reason} (server epoch: ${validation.currentEpoch}, sent base: ${body.baseEpoch}) - no Welcome, answered 409`;
+      if (validation.reason === 'admit_redundant') this.logger.log(line);
+      else this.logger.warn(line);
       throw backgroundWelcomeRefusal({
         status: 'rejected',
         reason: validation.reason ?? 'unspecified',

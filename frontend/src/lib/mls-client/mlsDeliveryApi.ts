@@ -1034,8 +1034,9 @@ export interface RefusedAdmit {
  * the stale leaf as it adds the new one. Until then the stray sweep may collect the seatless leaf.
  *
  * NOT `not_enrolled`: a re-invite the commit could not enrol is enrolled by the sender's own
- * `registerMember` before its Welcome, which then lands. NOT `already_active`: the device is routed
- * already and the Welcome stores and lands (a re-Add). NOT `committer`: never a Welcome target. Any
+ * `registerMember` before its Welcome, which then lands. NOT `already_active`, which a current
+ * server no longer answers: an Add of a routed device refuses the whole commit (`admit_redundant`,
+ * `CommitRefusedError.ts`). NOT `committer`: never a Welcome target. Any
  * reason added later leaves the Welcome to be sent and answered as before.
  */
 const UNDELIVERABLE_WELCOME_BECAUSE: Readonly<Partial<Record<AdmitRefusalReason, string>>> = {

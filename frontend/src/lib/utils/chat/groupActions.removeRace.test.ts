@@ -17,6 +17,8 @@ import {
   CommitRefusedError,
   SEAT_CLAIM_OVERTAKEN_REASON,
   rebuildableRefusal,
+  ADMIT_REDUNDANT_REASON,
+  isRedundantAdmit,
 } from '$lib/mls-client/CommitRefusedError';
 import {
   CommitOutcomeUnknownError,
@@ -288,5 +290,14 @@ describe('rebuildableRefusal - the one rule a lost race is rebuilt on', () => {
     ).toBeNull();
     // Its text is not its type.
     expect(rebuildableRefusal(new Error('Staged commit rejected: epoch_mismatch'), 4)).toBeNull();
+  });
+
+  it('never rebuilds an Add the gate answered as redundant: the ask it answers is already answered', () => {
+    const redundant = new CommitRefusedError(ADMIT_REDUNDANT_REASON, 3, 3);
+    // Even when a frame processed meanwhile moved the epoch: the seat would answer the same.
+    expect(rebuildableRefusal(redundant, 4)).toBeNull();
+    expect(isRedundantAdmit(redundant)).toBe(true);
+    expect(isRedundantAdmit(new CommitRefusedError('admit_refused', 3, 3))).toBe(false);
+    expect(isRedundantAdmit(new Error('Staged commit rejected: admit_redundant'))).toBe(false);
   });
 });

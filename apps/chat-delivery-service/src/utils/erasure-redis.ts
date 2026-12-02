@@ -142,10 +142,7 @@ export async function findRoutesOfUser(
 
 /** What {@link eraseUserRedisTraces} removed, per kind, for the caller's log line. */
 export interface UserRedisTraces {
-  /**
-   * Members of `pending_welcome:<g>` naming one of the account's devices, and fields of
-   * `pending_welcome_at:<g>` (the date of each stored ask) naming one.
-   */
+  /** Members of `pending_welcome:<g>` naming one of the account's devices. */
   pendingWelcome: number;
   /** Fields of `group:parting:<g>` naming one of the account's devices. */
   parting: number;
@@ -159,8 +156,7 @@ export interface UserRedisTraces {
  * Removes every Redis fact that names the account's devices, apart from the routes (which
  * {@link findRoutesOfUser} finds and the seat lock decides):
  *
- * - a stored `welcome_request` (`pending_welcome:<g>`, members `<userId>:<deviceId>`) and its date
- *   (`pending_welcome_at:<g>`, fields `<userId>:<deviceId>`);
+ * - a stored `welcome_request` (`pending_welcome:<g>`, members `<userId>:<deviceId>`);
  * - a removal waiting for its commit (`group:parting:<g>`, fields `<userId>:<deviceId>`);
  * - the account's own pending notifications (`pending_welcome_notify:<userId>`), and every frame in
  *   another member's list that names the account as its requester;
@@ -176,13 +172,6 @@ export async function eraseUserRedisTraces(redis: Redis, userId: string): Promis
     const theirs = await setMembersMatching(redis, key, devices);
     if (theirs.length === 0) continue;
     await redis.srem(key, ...theirs);
-    traces.pendingWelcome += theirs.length;
-  }
-
-  for (const key of await keysMatching(redis, 'pending_welcome_at:*')) {
-    const theirs = await hashFieldsMatching(redis, key, devices);
-    if (theirs.length === 0) continue;
-    await redis.hdel(key, ...theirs);
     traces.pendingWelcome += theirs.length;
   }
 

@@ -49,7 +49,7 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
   const pipe = () => {
     const p: Record<string, unknown> = {};
     const queued: { op: string; args: unknown[] }[] = [];
-    for (const op of ['sadd', 'srem', 'rpush', 'lrem', 'expire', 'hset', 'hdel']) {
+    for (const op of ['sadd', 'srem', 'rpush', 'lrem', 'expire']) {
       p[op] = jest.fn((...args: unknown[]) => {
         pipelineCalls.push({ op, args });
         queued.push({ op, args });
@@ -422,26 +422,46 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
     });
   });
 
-  it("dates a stored ask with the group's epoch, BEFORE its entry - what an answering commit's withdrawal reads", async () => {
-    await service.notifyWelcomeRequest('requ', body);
+  describe('an ask naming the Welcome its device spent without joining (spentWelcomeId)', () => {
+    const SPENT = '22222222-2222-4222-8222-222222222222';
 
-    const ops = pipelineCalls.map((c) => `${c.op} ${String(c.args[0])}`);
-    expect(pipelineCalls).toContainEqual({
-      op: 'hset',
-      args: [`pending_welcome_at:${G1}`, 'requ:reqd', '7'],
+    it('acknowledges THAT Welcome of this device in this group BEFORE any member can see the ask', async () => {
+      redis.exists.mockResolvedValue(1);
+      const order: string[] = [];
+      queuedMessageRepo.delete.mockImplementation(async () => {
+        order.push('ack');
+        return { affected: 1 };
+      });
+      redis.publish.mockImplementation(async () => {
+        order.push('forward');
+        return 1;
+      });
+
+      const res = await service.notifyWelcomeRequest('requ', { ...body, spentWelcomeId: SPENT });
+
+      expect(res.status).toBe('forwarded');
+      expect(queuedMessageRepo.delete).toHaveBeenCalledWith({
+        id: SPENT,
+        groupId: G1,
+        recipientId: 'requ',
+        deviceId: 'reqd',
+        isWelcome: true,
+      });
+      expect(order[0]).toBe('ack');
     });
-    expect(ops.indexOf(`hset pending_welcome_at:${G1}`)).toBeLessThan(
-      ops.indexOf(`sadd pending_welcome:${G1}`)
-    );
-  });
 
-  it('withdraws the date with the ask when a further device joins by itself', async () => {
-    openTheDoor();
-    groupInfoRepo.findOne.mockResolvedValue({ groupId: G1, groupInfo: 'AAA', baseEpoch: 7 });
-    await service.notifyWelcomeRequest('requ', { ...body, selfJoinIfNobody: true });
-    expect(pipelineCalls).toContainEqual({
-      op: 'hdel',
-      args: [`pending_welcome_at:${G1}`, 'requ:reqd'],
+    it('acknowledges nothing for an id that is not a queue row id, and still puts the ask', async () => {
+      const res = await service.notifyWelcomeRequest('requ', {
+        ...body,
+        spentWelcomeId: 'not-a-row',
+      });
+      expect(queuedMessageRepo.delete).not.toHaveBeenCalled();
+      expect(res.status).toBe('no_peer_online');
+    });
+
+    it('acknowledges nothing for an ask that names no spent Welcome', async () => {
+      await service.notifyWelcomeRequest('requ', body);
+      expect(queuedMessageRepo.delete).not.toHaveBeenCalled();
     });
   });
 

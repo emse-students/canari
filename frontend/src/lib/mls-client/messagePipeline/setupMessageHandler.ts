@@ -318,6 +318,7 @@ export function setupMessageHandler(handlerDeps: MessageHandlerDeps): void {
           pendingBuffer,
           startRecovery,
           admittedAt: deliveryMeta?.queuedCreatedAt,
+          queuedMessageId: deliveryMeta?.queuedMessageId,
         });
       }
 
@@ -415,6 +416,11 @@ interface WelcomeArgs {
    * break by id). The joined row's ordering seed - see {@link admissionSeed}.
    */
   admittedAt: number | undefined;
+  /**
+   * This Welcome's queue row id, when the delivery carried one: named by the ask a failed install
+   * leads to (`ReAddOptions.spentWelcomeId`), so the server acknowledges it before a member answers.
+   */
+  queuedMessageId: string | undefined;
 }
 
 /**
@@ -618,6 +624,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     pendingBuffer,
     startRecovery,
     admittedAt,
+    queuedMessageId,
   } = args;
   const {
     mlsService,
@@ -726,8 +733,9 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     // the foreground the Welcome is redelivered but the group is already local -> we land here.
     // Without this call its dm_device_group_memberships row stays 'pending', so recipient
     // resolution (status='active') EXCLUDES it: it never receives messages in realtime or by push
-    // (only through the history catch-up on reload). Fire-and-forget, idempotent.
-    void mlsService
+    // (only through the history catch-up on reload). Idempotent, and AWAITED BEFORE THE ACK like the
+    // install's own report below (`reportJoined`): it never throws.
+    await mlsService
       .updateInvitationStatus(mlsService.getDeviceId(), userId, terminalId, 'active')
       .catch(() => {});
     // HELD BECAUSE THE PUSH SERVICE JOINED IT, which the app was told at its start
@@ -760,6 +768,14 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
   // failure into `deferredRecovery`; it is executed once the lock is released. [[recovery-outside-lock]]
   // A 1:1 re-keyed by this Welcome: its stored rows move AFTER the lock (`runPendingRekey` below).
   let pendingRekey: PendingRekey | null = null;
+  // THE JOIN IS REPORTED BEFORE THE WELCOME IS ACKNOWLEDGED. Started under the lock with the install,
+  // awaited after it (network is never awaited under the MLS mutex), and before this handler returns
+  // `true` - the drain's ACK. The commit gate reads an admitted `pending` seat with NO Welcome queued
+  // as one whose Welcome was spent without a join, and lets a member re-Add it (`admit_redundant` is
+  // refused only for an `active` seat or a queued Welcome): reported after the ACK, a joined device
+  // would read as that for the length of the report, and a stale ask drained then would replace its
+  // fresh leaf. `updateInvitationStatus` never throws.
+  let reportJoined: Promise<void> | null = null;
   const deferredRecovery = await mlsService.runUnderMlsLock<
     DeferredRecovery | null | typeof OWN_JOIN_TOOK_THE_LOCK
   >(async () => {
@@ -870,7 +886,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       // THE RESIDUAL RISK IS NAMED RATHER THAN PAPERED OVER: an inviter that dies between sending
       // the Welcome and registering the joiner leaves a member in the MLS tree with no server-side
       // membership. This line did not protect against that and could not; it is in the backlog.
-      void mlsService
+      reportJoined = mlsService
         .updateInvitationStatus(mlsService.getDeviceId(), userId, joinedGroupId, 'active')
         .catch(() => {});
 
@@ -1098,12 +1114,18 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     // it as queued, and the membership row would read `welcome-queued` - a wait for the very Welcome
     // this device has spent, a whole watchdog cadence instead of the repair at once (review of
     // #2466). The fact is known here, so it is carried to where the reading is made.
-    startRecovery(rec.target, { welcomeHandled: true });
+    startRecovery(rec.target, {
+      welcomeHandled: true,
+      ...(queuedMessageId ? { spentWelcomeId: queuedMessageId } : {}),
+    });
   }
 
   // A storage walk of the old 1:1's whole history, which needs no MLS state: every group would wait
   // behind it under the lock.
   await runPendingRekey(pendingRekey, deps);
+
+  // The join's report lands before the ACK (`reportJoined`).
+  if (reportJoined) await reportJoined;
 
   return true; // Always ACKed
 }
