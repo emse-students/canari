@@ -914,9 +914,10 @@ server {\n\
     \n\
     location /api/mls/ {\n\
     # nginx spools a request body larger than client_body_buffer_size to a temp file and warns each\n\
-    # time (~4300 a day on production, 2026-11-13): MLS commit and Welcome bodies are above the 16k default but small,\n\
-    # so they stay in memory. The upload routes keep their own, deliberately.\n\
-    client_body_buffer_size 128k;\n\
+    # time (~4300 a day on production, 2026-11-13; still 6 a day above 128k, 2026-12-02): a commit, a Welcome\n\
+    # or a send is above the 16k default and sometimes above 128k. nginx allocates no more than the body\n\
+    # it receives, so 1m costs nothing for the small ones; a body above it is a real outlier.\n\
+    client_body_buffer_size 1m;\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
@@ -1131,6 +1132,10 @@ server {\n\
     return 404 "{\\"statusCode\\":404,\\"message\\":\\"not found\\"}";\n\
     }\n\
     location /api/media {\n\
+    # A request carries at most 8 MiB of ciphertext plus its envelope (the client budget, under the 10 MiB\n\
+    # the WAF drops), so a 10m buffer spools nothing and the temp-file warning (3 a day, 2026-12-02)\n\
+    # cannot fire. Buffering stays ON: a half-sent upload never reaches media-service.\n\
+    client_body_buffer_size 10m;\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
@@ -1439,8 +1444,11 @@ server {\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
     \n\
-    # Minesweeper ranked leaderboard (core-service)
+    # Minesweeper ranked leaderboard and game API (social-service): challenges, submits, stats
     location /api/minesweeper {\n\
+    # A submit carries the move log of a game: 22 kB at the median and 48 kB at the largest of 343 stored\n\
+    # on production (2026-12-02), above the 16k default nearly every time. 128k holds them in memory.\n\
+    client_body_buffer_size 128k;\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
