@@ -31,6 +31,20 @@ describe('CallRoomOccupancy - the room as the relay says it', () => {
     expect(room.leavesEmpty).toBe(true);
   });
 
+  it('a seat the count promised but never named frees the count when it leaves', () => {
+    const room = new CallRoomOccupancy();
+    room.joined(2);
+    room.named('bob');
+    // carol left before the relay could pair her: only a PeerLeft ever names her.
+    room.left('carol');
+    expect(room.count).toBe(1);
+    room.left('bob');
+    expect(room.leavesEmpty).toBe(true);
+    // A departure nobody counted never dips below zero.
+    room.left('ghost');
+    expect(room.count).toBe(0);
+  });
+
   it('a newcomer after the join adds a seat, and its departure frees it', () => {
     const room = new CallRoomOccupancy();
     room.joined(0);

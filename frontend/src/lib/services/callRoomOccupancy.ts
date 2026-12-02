@@ -37,7 +37,11 @@ export class CallRoomOccupancy {
 
   /** `PeerLeft` freed the seat of `user`. */
   left(user: string): void {
-    this.others.delete(user);
+    if (this.others.delete(user)) return;
+    // A seat the stated count promised but no `PeerReady` / `PeerAway` ever named (the relay skips
+    // the pairing frame when one side left first): its departure frees the count, or `unnamed`
+    // would hold the room occupied for good.
+    if (this.unnamed > 0) this.unnamed -= 1;
   }
 
   /** The seats other users hold now, as far as the relay has said. */
@@ -45,7 +49,11 @@ export class CallRoomOccupancy {
     return this.others.size + this.unnamed;
   }
 
-  /** The `others` of the last `Joined`, or null when this device is not seated or the relay is older than the count. */
+  /**
+   * The `others` of the LAST `Joined` - a resume's included, which overwrites it - or null when this
+   * device is not seated or the relay is older than the count. Read once, right after the first
+   * join, by the answer's empty-room check.
+   */
   get statedAtJoin(): number | null {
     return this.stated;
   }

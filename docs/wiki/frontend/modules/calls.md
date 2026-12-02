@@ -2675,8 +2675,17 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   nothing. A build older than the field ignores it and rings out its window, as before.
 - **Left, named:** WP-GC6 stops the IN-APP ring; the system ring (CallKit, the Android full-screen
   ring) of a member whose app is not running is stopped by a server ring-end that only the caller's
-  reaches everyone with - [WP-GC7](#an-emptied-room-ends-every-ring-wp-gc7-server-half-2026-11-16),
-  whose client line (`room-empty` on the last participant's ring-end) is now sent. When the last PRESENT participant leaves while an AWAY seat
+  reaches everyone with (in the app; a native ring of a killed app is not stopped by a participant's) - [WP-GC7](#an-emptied-room-ends-every-ring-wp-gc7-server-half-2026-11-16),
+  whose client line (`room-empty` on the last participant's ring-end) is now sent. **It stops only
+  that participant's own devices** unless the sender is the caller: the other members' native rings
+  (a killed app) run to `answer_by`. **An AWAY seat keeps the room non-empty**: no `roomEmpty` is
+  claimed and the ring runs to its timer. **Two last participants hanging up at the same moment
+  both still read the other as seated** (count 1) and neither says `roomEmpty`; the rung members
+  ring out their window. No client fact can resolve that, only the relay's - named in
+  [the backlog](../../backlog.d/group-call-last-departure-stated-by-the-relay.md).
+- **`others` on every p2p `Joined`, a 1:1 call's included** (a client older than the field ignores
+  it; the raw 1:1 wire test lists it). A resume's `Joined` restates it and overwrites
+  `statedAtJoin`, which the answer's empty-room check reads once, after the first join. When the last PRESENT participant leaves while an AWAY seat
   remains, no `roomEmpty` is claimed (the away one may resume, and a member who answers may join
   it); if that seat then expires, the rung members ring out their window.
 - **Pinned by** `CallService.p2p.test.ts` (`a group call, client side (WP-GC2)`: the empty-room
