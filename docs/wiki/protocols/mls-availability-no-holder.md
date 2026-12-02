@@ -152,7 +152,7 @@ never a candidate.
   lost Welcome - a stale ask drained in that round trip passes the gate. The background Add has no
   such window (its Welcome is written in the advance's transaction). Closing it needs the Welcome
   inline with the foreground commit, and that commit's ratchet tree is exported only after the merge
-  (`exportTree`); it is tracked in the PR that introduced this gate. **A client older than
+  (`exportTree`); it is planned in [backlog](../backlog.d/a-foreground-add-stores-its-welcome-with-its-commit.md). **A client older than
   this change** keeps two windows the gate cannot close for it: its join is reported after the ACK
   (a re-Add in that window replaces a leaf, as before), and its failed-Welcome ask names nothing (the
   gate may refuse the re-Add once, until the drain's ACK lands; the cadence asks again). Neither
