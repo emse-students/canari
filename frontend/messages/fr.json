@@ -6783,7 +6783,7 @@
   "live_ended_server": "Le live a été arrêté par le serveur.",
   "live_ended_server_away": "Le live s'est arrêté pendant que la caméra était en pause.",
   "live_ended_association": "Le live a été arrêté par l'équipe qui l'organise.",
-  "live_viewer_end_failed": "Le live n'a pas pu être arrêté. Réessaie.",
+  "live_viewer_end_failed": "Le live n'a pas pu être arrêté. Réessayez.",
   "live_ended_failed": "Le live s'est arrêté : le serveur a refusé la suite de la diffusion.",
   "live_ended_connection_lost": "Le live s'est arrêté : la connexion a été perdue trop longtemps pour que la diffusion reprenne.",
   "live_ended_upload_too_slow": "Le live s'est arrêté : la connexion envoie moins vite que la caméra n'enregistre, et les spectateurs avaient trop de retard.",

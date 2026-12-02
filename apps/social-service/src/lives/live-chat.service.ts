@@ -511,11 +511,12 @@ export class LiveChatService {
    *   keeps the door open (durable state, never a clock). Nobody closes the reports on their OWN line
    *   (403 `LIVE_CHAT_OWN_LINE`).
    * - The BUREAU (a holder of the live's association) hides a line whose row still STANDS and touches
-   *   no report: the reports, and the kept text they carry, stay with staff. A holder could otherwise
-   *   close the reports on their own line or on their own live, and the sweep would erase the evidence
-   *   - and an institution's holders would decide reports on students' lines, which an institution
-   *   never does (owner, 2026-12-01: "le BDE modere les etudiants"; decision 3). Whether a report is
-   *   open never changes the bureau's answer, so its hide is no oracle of a report either.
+   *   no report: the reports, and the kept text they carry, stay with staff. HOLDERS ARE NOT STAFF
+   *   (the lead's decision, reversible): a holder could otherwise close the reports on their own line
+   *   or on their own live, and the sweep would erase the evidence. Who is staff is unchanged - an
+   *   institution's moderator closes reports in its OWN live (`bdeModeratesLiveSql`), as the grid of
+   *   moderation-authority says. A caller who is both staff and of the bureau gets both. Whether a
+   *   report is open never changes the bureau's answer, so its hide is no oracle of a report either.
    * A personal live's broadcaster is not named by the decision and keeps the 410 (the lead's reading,
    * reversible). The live's owners come from its row, else its cut, else the kept line (migration 194).
    *
@@ -572,10 +573,11 @@ export class LiveChatService {
         // Decision 18, as narrowed: staff close the line's open reports; the bureau hides a line that
         // still stands and closes nothing.
         closed = isStaff ? await this.closeReportsAsStaff(tx, liveId, id, callerId) : [];
-        const bureauHides = !isStaff && bureau && rows[0] !== undefined;
+        // A staff member who also holds the live's association hides as its bureau too.
+        const bureauHides = bureau && rows[0] !== undefined;
         if (closed.length === 0 && !bureauHides) {
           this.logger.debug(
-            `[LIVE_CHAT] hide on ended ${liveId} refused to ${short(callerId)}: ${isStaff ? `no open report on ${id}` : bureau ? `${id} no longer stands` : 'not of its bureau'}`
+            `[LIVE_CHAT] hide on ended ${liveId} refused to ${short(callerId)}: ${bureau ? `${id} no longer stands${isStaff ? ' and has no open report' : ''}` : isStaff ? `no open report on ${id}` : 'not of its bureau'}`
           );
           throw liveEnded(live.endedAt, live.endReason);
         }

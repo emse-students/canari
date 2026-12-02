@@ -162,11 +162,12 @@ questions the first draft of this page left open, the same day.
     **Narrowed by the lead, 2026-12-02 (review of #4378, reversible):** two acts, never one. STAFF (the
     AP, a BM in scope, an IM on its institution's live) close the line's open reports - never on their
     own line (403 `LIVE_CHAT_OWN_LINE`). THE BUREAU hides a line whose row still stands and touches NO
-    report: the reports and the kept text they carry stay with staff. Otherwise a holder would close the
-    reports on their own line or their own live and the sweep would erase the evidence, and an
-    institution's holders would decide reports on students' lines - which an institution never does
-    (owner, 2026-12-01: *"le BDE modère les étudiants"*; decision 3). The bureau's answer never depends
-    on a report being open, so its hide is no oracle of one.
+    report: the reports and the kept text they carry stay with staff. **Holders are not staff** (the
+    lead's decision, reversible): otherwise a holder would close the reports on their own line or their
+    own live and the sweep would erase the evidence. Who is staff does not change - an IM closes the
+    reports on its OWN institution's live, students' lines included, as the grid below says. A caller
+    who is both staff and of the bureau gets both acts. The bureau's answer never depends on a report
+    being open, so its hide is no oracle of one.
 
 "The bureau" is an association's (or institution's) `POST_AS_ASSO` holders - the **HO** column below.
 

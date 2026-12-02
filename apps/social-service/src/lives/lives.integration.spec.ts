@@ -5376,6 +5376,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         const first = await say(BOB, live.id, 'premiere');
         const second = await say(BOB, live.id, 'deuxieme');
         const quiet = await say(BOB, live.id, 'calme');
+        const spare = await say(EVE, live.id, 'encore');
         // The broadcaster's own line, reported: a holder must not close the reports on their own words.
         const hers = await say(ALICE, live.id, 'la mienne');
         const r1 = await reportLine(EVE, first.id, 'premiere', live.id);
@@ -5409,6 +5410,14 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
           { sealed: null },
         ]);
         await expect(status(r1.id)).resolves.toEqual({ status: 'pending', reviewedBy: null });
+        // A holder who is ALSO staff, on a line with no open report: hidden as the bureau, not the
+        // 410 staff alone would get.
+        await expect(chat.hide(CAROL, true, live.id, spare.id)).resolves.toEqual({
+          liveId: live.id,
+          messageId: spare.id,
+          hidden: true,
+          closedReports: 0,
+        });
         // The broadcaster, a holder, on their own reported line and their own live: hidden, the
         // report still pending - the evidence stays with staff.
         await expect(chat.hide(ALICE, false, live.id, hers.id)).resolves.toMatchObject({
