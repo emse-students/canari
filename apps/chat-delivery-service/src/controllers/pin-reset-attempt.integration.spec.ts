@@ -10,7 +10,10 @@
  * - an attempt asked against a salt already reset elsewhere is `superseded`: nothing deleted, and its
  *   fence then reads `fenced`;
  * - an attempt FENCED first and arriving later is refused (`fenced`), the PIN left as it is;
- * - the same attempt asked again after it applied redoes nothing - a PIN chosen since stays;
+ * - the same attempt asked again after it applied redoes nothing - a PIN chosen since stays, and so do
+ *   the device registered since and the revocation recorded since (the purge and the revocations
+ *   clear are NOT run again);
+ * - the retention prune deletes only attempts past the window;
  * - a reset and a fence of one attempt racing: exactly one fate, and the verifier agrees with it;
  * - a body with no attempt (an older app) still resets unconditionally;
  * - the migration replays as a no-op.
@@ -33,6 +36,8 @@ import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { KeyPackage } from '../entities/key-package.entity';
 import type { MessagingService } from '../services/messaging.service';
+import { deletePinResetAttemptsPastRetention } from '../utils/pin-reset-attempts';
+import { RETENTION_WINDOW_MS } from '../retention.constants';
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -79,6 +84,31 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
   const fence = (userId: string, attempt: string) =>
     controller.fenceResetAttempt({ userId, attempt }, userId);
 
+  /**
+   * The purge, faked to DO what it is named for on the one table this spec seeds: a device's key
+   * packages go. So a purge run where it must not be leaves a measurable hole, not just a call.
+   */
+  const purge = jest.fn(async (userId: string, deviceId: string) => {
+    await q(`DELETE FROM key_package WHERE "userId" = $1 AND "deviceId" = $2`, [userId, deviceId]);
+  });
+  const seedDevice = (userId: string, deviceId: string) =>
+    q(`INSERT INTO key_package ("userId", "deviceId", "keyPackage") VALUES ($1, $2, 'kp')`, [
+      userId,
+      deviceId,
+    ]);
+  const seedRevocation = (userId: string, deviceId: string) =>
+    q(`INSERT INTO revoked_device (id, "userId", "deviceId") VALUES ($1, $2, $3)`, [
+      randomBytes(16).toString('hex').slice(0, 32),
+      userId,
+      deviceId,
+    ]);
+  const countOf = async (table: string, userId: string) =>
+    (
+      (await q(`SELECT count(*)::int AS n FROM ${table} WHERE "userId" = $1`, [userId])) as {
+        n: number;
+      }[]
+    )[0].n;
+
   beforeAll(async () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -96,6 +126,8 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
+    // `PinResetAttempt` is deliberately NOT in `entities`: the table comes from migration 060's own
+    // DDL below, so the SQL the estates run is the SQL tested.
     await ds.synchronize();
     await q(MIGRATION_011);
     await q(MIGRATION_060);
@@ -103,7 +135,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       ds.getRepository(PinVerifier),
       ds.getRepository(RevokedDevice),
       ds.getRepository(KeyPackage),
-      { purgeDeviceFootprint: jest.fn() } as unknown as MessagingService
+      { purgeDeviceFootprint: purge } as unknown as MessagingService
     );
   });
 
@@ -150,16 +182,45 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     expect(await verifierOf('u-late')).toBe(VERIFIER);
   });
 
-  it('the same attempt asked again after it applied redoes nothing - a PIN chosen since stays', async () => {
+  it('the same attempt asked again after it applied redoes nothing - a PIN, a device and a revocation made since stay', async () => {
     const salt = await withPin('u-replay');
     const attempt = attemptFor(salt);
+    await seedDevice('u-replay', 'd-before');
     await reset('u-replay', attempt);
+    expect(await countOf('key_package', 'u-replay')).toBe(0);
+    // Since the reset: a new PIN, a new device under it, and a device revoked.
     await withPin('u-replay', NEW_VERIFIER);
-    await expect(reset('u-replay', attempt)).resolves.toMatchObject({
-      outcome: 'applied',
+    await seedDevice('u-replay', 'd-after');
+    await seedRevocation('u-replay', 'd-stolen');
+    purge.mockClear();
+
+    await expect(reset('u-replay', attempt)).resolves.toEqual({
+      ok: true,
       devicesPurged: 0,
+      outcome: 'applied',
     });
     expect(await verifierOf('u-replay')).toBe(NEW_VERIFIER);
+    expect(await countOf('key_package', 'u-replay')).toBe(1);
+    expect(await countOf('revoked_device', 'u-replay')).toBe(1);
+    expect(purge).not.toHaveBeenCalled();
+  });
+
+  it('the retention prune deletes only attempts past the window', async () => {
+    const salt = await withPin('u-prune');
+    const old = attemptFor(salt);
+    const recent = attemptFor(salt);
+    await fence('u-prune', old);
+    await fence('u-prune', recent);
+    await q(
+      `UPDATE pin_reset_attempt SET "createdAt" = now() - interval '91 days'
+        WHERE "userId" = 'u-prune' AND attempt = $1`,
+      [old]
+    );
+    expect(await deletePinResetAttemptsPastRetention(ds.manager, RETENTION_WINDOW_MS)).toBe(1);
+    const left = (await q(`SELECT attempt FROM pin_reset_attempt WHERE "userId" = 'u-prune'`)) as {
+      attempt: string;
+    }[];
+    expect(left.map((r) => r.attempt.trim())).toEqual([recent]);
   });
 
   it('a reset and a fence of one attempt racing: exactly one fate, and the verifier agrees', async () => {

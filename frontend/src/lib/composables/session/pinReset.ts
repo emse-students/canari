@@ -236,17 +236,23 @@ export async function decideStagedReset(
     return { action: 'commit', serverHoldsPin };
   }
   if (fate === 'unfenced') {
-    facts.log(
-      '[PIN_RESET] WARN: the server does not fence reset attempts (an older server) - decided by the salt alone, and a request still in flight may yet land'
-    );
+    // ACCUSED: the primary path (the fence) is missing, so the decision below can be undone by a
+    // request still in flight. Its rate tells when every estate runs the fence.
+    const line =
+      '[PIN_RESET] ERROR: the server does not fence reset attempts (an older server) - decided by the salt alone, and a request still in flight may yet land';
+    console.error(line);
+    facts.log(line);
   }
   if (now !== null && namesSameSalt(now, basis)) {
     facts.log('[PIN_RESET] the salt is unchanged - the server did not reset the PIN, rolled back');
     return { action: 'rollback', serverHoldsPin };
   }
+  // `fenced` with another salt is ANOTHER reset - another device's, or, for a basis journalled by a
+  // build before the fence (the bare salt fingerprint, never sent as an attempt), possibly this very
+  // reset sent without one. Either way the PIN this state was asked against is gone.
   facts.log(
     fate === 'fenced'
-      ? '[PIN_RESET] this attempt never reset the PIN, ANOTHER device did - the old PIN opens nothing, committed'
+      ? '[PIN_RESET] this attempt is not recorded as having reset the PIN, yet the salt changed - another reset (another device, or a request from before the fence) - the old PIN opens nothing, committed'
       : '[PIN_RESET] the salt is gone or changed - the PIN was reset, committed'
   );
   return { action: 'commit', serverHoldsPin };
@@ -302,7 +308,9 @@ export async function serverPinSaltFingerprint(
 
 /**
  * Fences reset `attempt` of `userId` on the server (`POST pin-reset-fence`) and returns its fate.
- * A `404` is an older server with no fence (`unfenced`); any other failure THROWS - "unknown" is
+ * A `404` FROM THE SERVICE is an older server with no fence (`unfenced`): NestJS answers an unknown
+ * route as JSON carrying `statusCode: 404`. A 404 without that body (a proxy's page, a route the
+ * edge does not pass) is not the service's answer and THROWS, like any other failure - "unknown" is
  * never read as a fate.
  */
 export async function fencePinResetAttempt(
@@ -322,12 +330,23 @@ export async function fencePinResetAttempt(
     },
     fetchFn
   );
-  if (res.status === 404) return 'unfenced';
+  if (res.status === 404 && (await isServiceNotFound(res))) return 'unfenced';
   if (!res.ok) throw new Error(`pin-reset-fence answered ${res.status}`);
   const { state } = (await res.json()) as { state: unknown };
   if (state !== 'applied' && state !== 'fenced')
     throw new Error('pin-reset-fence answered no state');
   return state;
+}
+
+/** Whether a 404 is the NestJS service's own "no such route" (JSON, `statusCode: 404`). */
+async function isServiceNotFound(res: Response): Promise<boolean> {
+  try {
+    const body = (await res.json()) as { statusCode?: unknown };
+    return body?.statusCode === 404;
+  } catch {
+    // Not JSON: a proxy's page, not the service - the caller throws on it.
+    return false;
+  }
 }
 
 /**

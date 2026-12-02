@@ -186,8 +186,15 @@ required on the three event types.
   An app older than the fence sends no attempt, so a body with none resets unconditionally, as before
   (`resetPin`, `security.controller.ts`). The other direction: a store build ahead of its server
   meets `POST pin-reset-fence` answered `404`, read as `unfenced` - the salt alone decides, as before.
+  A third population: a reset STAGED by a build before the fence and left unsettled journals the
+  bare salt fingerprint, which was never sent as an attempt. Its settle fences that value (always
+  `fenced`) and decides by the salt as before; a changed salt is logged as "another reset (another
+  device, or a request from before the fence)", since that old unconditional request may have been
+  this very reset.
 - **Measured by.** `[PIN_RESET] legacy client (no attempt) for <user> - reset unconditionally` on the
-  server, and `[PIN_RESET] WARN: the server does not fence reset attempts` in a client log.
+  server, and `[PIN_RESET] ERROR: the server does not fence reset attempts` in a client log (a 404
+  counts only when the service itself answers it - JSON with `statusCode: 404`; a proxy's 404 is no
+  answer).
 - **Removal condition.** The client floor passes the first stable carrying the fence, AND a week of
   silence of the server line on production. The client's `unfenced` branch goes once every estate
   runs that stable's server (it is the store build's gap, closed by the stable's own deploy).

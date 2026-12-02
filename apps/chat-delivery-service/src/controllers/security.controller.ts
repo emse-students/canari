@@ -532,7 +532,7 @@ export class SecurityController {
    * use server-assisted HKDF keys, not the PIN). Past encrypted message history is
    * permanently lost - that is inherent to forgetting the PIN.
    */
-  @UseGuards(HeaderAuthGuard)
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/security/pin-reset')
   async resetPin(
     @Body() body: { userId: string; attempt?: string },
@@ -565,8 +565,12 @@ export class SecurityController {
       );
       await this.pinVerifierRepo.delete({ userId: safeUserId });
     } else {
-      const outcome = await this.applyResetAttempt(safeUserId, attempt);
-      if (outcome !== 'applied') return { ok: true, devicesPurged: 0, outcome };
+      const fate = await this.applyResetAttempt(safeUserId, attempt);
+      // A REPLAY IS ANSWERED BEFORE THE REVOCATIONS AND THE PURGE: they ran with the first
+      // application, and running them again would clear the revocations and purge the devices
+      // registered SINCE - a new device enrolled under the PIN chosen after the reset.
+      if (fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
+      if (fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: fate };
     }
     let failures = 0;
     try {
@@ -624,7 +628,10 @@ export class SecurityController {
    * The primary key makes a concurrent `pin-reset-fence` of the same attempt wait for this
    * transaction, so the two can never both win.
    */
-  private async applyResetAttempt(userId: string, attempt: string): Promise<PinResetOutcome> {
+  private async applyResetAttempt(
+    userId: string,
+    attempt: string
+  ): Promise<PinResetOutcome | 'replayed'> {
     const outcome = await this.pinVerifierRepo.manager.transaction(async (manager) => {
       const inserted: unknown[] = await manager.query(
         `INSERT INTO pin_reset_attempt ("userId", attempt, state) VALUES ($1, $2, 'applied')
@@ -636,7 +643,11 @@ export class SecurityController {
           `SELECT state FROM pin_reset_attempt WHERE "userId" = $1 AND attempt = $2`,
           [userId, attempt]
         )) as { state: 'applied' | 'fenced' }[];
-        return row?.state === 'applied' ? ('replayed' as const) : ('fenced' as const);
+        if (row?.state === 'applied') return 'replayed' as const;
+        if (row?.state === 'fenced') return 'fenced' as const;
+        // The conflicting row is gone by the time it is read: deleted meanwhile (the account's
+        // erasure, the retention prune). Never read as a fate.
+        return 'vanished' as const;
       }
       const pins = manager.getRepository(PinVerifier);
       const pin = await pins.findOne({ where: { userId }, lock: { mode: 'pessimistic_write' } });
@@ -650,11 +661,17 @@ export class SecurityController {
       await pins.delete({ id: pin.id });
       return 'applied' as const;
     });
+    if (outcome === 'vanished') {
+      this.logger.error(
+        `[PIN_RESET] attempt of ${userId} conflicted with a row that was gone when read - nothing done, 500`
+      );
+      throw new InternalServerErrorException('pin reset attempt vanished while read');
+    }
     if (outcome === 'replayed') {
       this.logger.warn(
         `[PIN_RESET] attempt of ${userId} asked again after it applied - nothing redone`
       );
-      return 'applied';
+      return 'replayed';
     }
     if (outcome === 'fenced') {
       this.logger.warn(
@@ -682,7 +699,7 @@ export class SecurityController {
    * One `INSERT ... ON CONFLICT DO NOTHING` then a read: durable state, never a clock, and the
    * primary key orders it against a concurrent application of the same attempt.
    */
-  @UseGuards(HeaderAuthGuard)
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/security/pin-reset-fence')
   async fenceResetAttempt(
     @Body() body: { userId: string; attempt: string },

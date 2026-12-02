@@ -176,7 +176,7 @@ describe('the "forgot PIN" reset', () => {
     s.askServer = vi.fn(async () => Promise.reject(failure));
     await expect(runPinReset(s)).rejects.toBe(failure);
     expect(order).toEqual(['stage', 'rollback']);
-    expect(logged(s)).toContain('does not fence');
+    expect(logged(s)).toContain('ERROR: the server does not fence');
   });
 
   it.each([
@@ -194,7 +194,7 @@ describe('the "forgot PIN" reset', () => {
       await runPinReset(s);
       expect(order).toEqual(['stage', 'fence', 'first setup', 'commit']);
       expect(s.rollback).not.toHaveBeenCalled();
-      expect(logged(s)).toContain('ANOTHER device');
+      expect(logged(s)).toContain('another reset');
     }
   );
 
@@ -437,8 +437,14 @@ describe('the attempt fence and the reset answer, on the wire', () => {
   });
 
   it('a 404 is an older server with no fence; any other failure is no answer', async () => {
-    const missing = vi.fn(async () => new Response('', { status: 404 }));
+    const missing = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ statusCode: 404, message: 'Cannot POST' }), { status: 404 })
+    );
     expect(await fencePinResetAttempt('u1', BASIS, server(missing))).toBe('unfenced');
+    // A proxy's 404 page is not the service saying it has no fence.
+    const edge = vi.fn(async () => new Response('<html>404</html>', { status: 404 }));
+    await expect(fencePinResetAttempt('u1', BASIS, server(edge))).rejects.toThrow('404');
     const down = vi.fn(async () => new Response('', { status: 503 }));
     await expect(fencePinResetAttempt('u1', BASIS, server(down))).rejects.toThrow('503');
   });

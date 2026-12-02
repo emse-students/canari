@@ -1351,9 +1351,14 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
 060, `PinResetAttempt`):
 
 - `POST pin-reset` with `attempt` runs ONE transaction: insert the attempt as `applied` (a row
-  already there is its fate: `applied` is a replay, nothing redone - a PIN chosen since is never
-  deleted again; `fenced` is refused), then lock the verifier row and delete it ONLY when its salt's
-  fingerprint prefix is the attempt's - otherwise `superseded`, the attempt's row removed again.
+  already there is its fate: `applied` is a replay, answered BEFORE the revocations clear and the
+  device purge - a PIN, a device and a revocation made since are never touched again; `fenced` is
+  refused; a row gone when read is accused and answered 500), then lock the verifier row and delete
+  it ONLY when its salt's fingerprint prefix is the attempt's - otherwise `superseded`, the attempt's
+  row removed again. Both routes are throttled per user.
+- An attempt's row is pruned 90 days after it was made (`prunePinResetAttempts`, daily): past that
+  window a pruned row decides nothing a client can meet (`deletePinResetAttemptsPastRetention`
+  says why).
 - `POST pin-reset-fence` inserts the attempt as `fenced` (`ON CONFLICT DO NOTHING`) and reads its
   fate back. The primary key `("userId", attempt)` orders it against a concurrent application: one
   fate, final.
@@ -1364,8 +1369,8 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
   asked against and purged this device's footprint, and the person asked for a reset here too.
 - A basis staged with no PIN on the server (`noServerPinBasis`, a device restart) is never fenced:
   no attempt was ever sent.
-- A server older than the fence answers the fence `404` (`unfenced`): the salt alone decides, as
-  before, logged as the gap ([legacy](../../legacy-compatibility.md#a-pin-reset-with-no-attempt-resets-unconditionally-2026-12-02)).
+- A server older than the fence answers the fence `404` (`unfenced`, only when the service itself
+  answers it): the salt alone decides, as before, accused at ERROR ([legacy](../../legacy-compatibility.md#a-pin-reset-with-no-attempt-resets-unconditionally-2026-12-02)).
 
 What the server learns is unchanged: a hash prefix of a salt it served, and a random nonce. Nothing
 about the PIN. Proven by `pin-reset-attempt.integration.spec.ts` (PostgreSQL: applied, superseded,
