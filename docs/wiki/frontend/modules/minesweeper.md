@@ -781,6 +781,60 @@ Measured on dev (1.8.4-alpha.9): the shell scroller overflowed on 203 of 204 goa
 
 **Budget at 360x640 (24/24 insets, tab bar 49 px), computed, NOT measured in a browser** (the local dev server would not come up in this session): the column is about 503 px; header 52 (68 when a long title wraps to a second line) + bubble 96 + legend 16 + bar 80 + four gaps 32 = 276, so 227 px for the board region. `counter` (5 rows) needs 5 x 28 + 80 = 220: fits. **`chain` (8 rows, the tallest lesson) cannot: at the 24 px floor it needs 272 px, 45 px more.** The region then scrolls INSIDE itself (`overflow-y-auto`, `justify-center-safe` so the top is never cut) and nothing else moves; a lesson with fewer rows than 8 fits at 360x640. **Owed:** the real measure with `tutorial-captures/capture.mjs` against dev, at 360x640 and 393x852, text 100 % and 130 %; and whether 24 px cells are acceptable for `chain` or the bar / bubble should give it more room.
 
+## Cheat evidence: pace, odds, and a trap (owner, 2026-12-02)
+
+Someone found a one-line way to win a ranked game: a loop from the console opening every safe cell. The board
+lives in the browser, so it cannot be hidden from the person playing it (minifying, closures and devtools
+detection only slow a reader down). What can be done is to JUDGE a game by what no hand and no reasoning would
+produce, and to hold the judgement to a probability. `cheat.ts` does it, **declared identical in the client and the
+server** (`declared-duplicates.mjs`; it imports nothing, which is what lets the copies be identical), so both reach
+the same verdict from the same moves.
+
+**Pace.** More than 12 moves (digs and flags, chords included) inside one second (`paceFault`): above the clicking
+speed of the fastest hands, so an honest game never meets it. The console loop opens everything in a few
+milliseconds.
+
+**Odds.** A reveal the numbers could not have told safe is a GUESS, and a guess survives with the probability of
+not being a mine; the survivals multiply, and below **one chance in a million** (`HONEST_ODDS_FLOOR`, about 46
+guesses at a quarter mine density) the player was not guessing. "Could the numbers have told" is `analyse`: the
+reasoning the generator's own solver has and people play with - a number whose mines are all its unknown cells
+(or none), one number's cells inside another's (the 1-2 and 1-2-1), every assignment the numbers allow with the
+mines counter closing the sum (groups up to 40 cells, a counted node budget, as the engine's global tier), and
+the sea deduced all safe or all mines when every reachable total says so. Each deduction is a FACT about the
+position, nothing is opened, and facts feed the next one; **flags are a claim, not information**, so they are
+unknown cells. A cell told safe has odds 0; one the numbers leave open has the density of the numbers around it,
+taken at its lowest, so a deduction `analyse` cannot follow costs the player little and never accuses alone.
+
+**Measured** (18 boards: six seeds, three first clicks each, generator 2): the facts-only closure SOLVES every one
+(`analyse` at 1-3 ms a position), never tells a mine safe, and an honest game played on it has **zero guesses**.
+The reading-order cheat (the console loop, slowed past the pace test) leaves 1.3e-12 of honest odds, the reverse
+order 1.5e-9; a careful cheater who always opens the cell farthest from every open one stays at about 1e-6, the
+limit of what the test sees (a stronger estimate of the density would catch it; the floor is one constant).
+
+**The trap (client).** A ranked game judged a cheat has a mine put under the cell it is about to open (`trap.ts`):
+taken from a hidden mine no open number touches, so the mines count stays right and no number elsewhere moves, the
+numbers around the two cells recomputed. The reveal then does what any reveal of a mine does - the game is lost the
+way an unlucky game is - and nothing is submitted. Ranked only: an unranked game submits nothing, so a cheat there
+changes no ranking, and a player practising with the lamp opens deducible cells legitimately. The one console line
+is deliberately plain ("reveal settled"): the console is where a cheater reads. **It is a deterrent, not a lock**:
+the client's code is the cheater's to read.
+
+**The server's net.** `submit` refuses a log whose pace is impossible (before the replay, the cheap test) and a
+won replay whose guesses are past the floor (`verifySolve` takes an `observe` callback, told of each move on the
+board as the player saw it, before it is applied; it cannot change the replay). Both store the challenge as
+`rejected`, say `implausible` to the client and log the evidence (`reject impossible_pace`, `reject cheat_odds`,
+with the number of guesses and the odds). This is what holds when the client is patched. The existing "implausible
+pace" WARN (a median gap under 120 ms, a game under half the record) stays a signal for moderators, never a refusal.
+
+**What it does not catch, said plainly:** a cheater who opens only what the numbers tell safe (an automated solver)
+plays honestly by this evidence and is the moderator's, watching the replay; one who keeps under 12 moves a second
+and opens only cells beside open numbers makes few guesses `analyse` can see. **Test fixtures:** a log that opens
+every safe cell in reading order IS the cheat, so specs submit an honest one (`honest-play.it-fixture.ts`).
+
+**Pinned:** `cheat.test.ts` (pace, what the numbers tell, the 18-board measurement in miniature, the verdicts),
+`trap.test.ts`, `MinesweeperModal.trap.svelte.test.ts` (a burst of safe cells is lost, the same cells 150 ms apart
+are not, an unranked game is not watched), `minesweeper.replay.spec.ts` (the refusals and the honest win).
+
 ## The replay: timed moves, and a moderator who can watch a win (owner, 2026-11-17)
 
 *"register the timings of each action (place flags, mine) during each game, and send them to the server

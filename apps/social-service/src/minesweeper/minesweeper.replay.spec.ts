@@ -13,7 +13,8 @@ import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import { MinesweeperService } from './minesweeper.service';
 import type { TimedMove } from './minesweeper.timings';
-import { CHALLENGE, createBoard, revealCell } from './engine/game';
+import { CHALLENGE } from './engine/game';
+import { honestWin, readingOrderCheat } from './honest-play.it-fixture';
 import type { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import type { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
@@ -23,23 +24,8 @@ import { QueryFailedError } from 'typeorm';
 const seed = '8601e326fcef5ef936a1c69d6ab6ac41';
 const [x, y] = [9, 16];
 
-/** A log that clears the generator-2 board of `seed`: the first click, then every other safe cell. */
-function winningLog(): TimedMove[] {
-  const board = createBoard(CHALLENGE, seed, 2);
-  revealCell(board, x, y);
-  const moves: TimedMove[] = [{ type: 'reveal', x, y, t: 0 }];
-  board.cells.forEach((cell, i) => {
-    if (!cell.mine) {
-      moves.push({
-        type: 'reveal',
-        x: i % board.width,
-        y: Math.floor(i / board.width),
-        t: moves.length * 40,
-      });
-    }
-  });
-  return moves;
-}
+/** A log that clears the generator-2 board of `seed`: the first click, then every cell the numbers tell safe. */
+const winningLog = (): TimedMove[] => honestWin(seed, 2, [x, y]);
 
 const challengeRow = (): MinesweeperChallenge =>
   ({
@@ -367,14 +353,12 @@ describe('submitting a timed log', () => {
     ).rejects.toThrow(/too fast/);
   });
 
-  it('warns, without refusing, when the pace of a verified win is implausible', async () => {
+  it('warns, without refusing, when the pace of a verified win is fast but a hand could hold it', async () => {
     const { service, challenges } = build();
     challenges.findOne.mockResolvedValue(challengeRow());
     const warn = jest.spyOn(Logger.prototype, 'warn');
-    const log = winningLog();
-    // The same game compressed to a 9 s clock: every gap is a few ms.
-    const scale = 9_000 / log[log.length - 1].t;
-    const moves = log.map((mv) => ({ ...mv, t: Math.round(mv.t * scale) }));
+    // Ten moves a second all game long: a median gap under 120 ms, but under the limit of a hand.
+    const moves = honestWin(seed, 2, [x, y], 100);
     const result = await service.submit('user-1', 'challenge-1', {
       moves,
       claimedDurationMs: moves[moves.length - 1].t,
@@ -382,6 +366,48 @@ describe('submitting a timed log', () => {
     expect(result.accepted).toBe(true);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('implausible pace'));
   }, 60_000);
+
+  describe('the evidence of a cheat (owner, 2026-12-02: a loop opened every safe cell from the console)', () => {
+    it('REFUSES a pace no hand holds, and stores the challenge as rejected', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      // The loop: every move inside the same few milliseconds, then the clock to the claimed length.
+      const log = winningLog();
+      const moves = log.map((mv, i) => ({ ...mv, t: i === log.length - 1 ? 60_000 : i }));
+      await expect(
+        service.submit('user-1', 'challenge-1', { moves, claimedDurationMs: 60_000 })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('reject impossible_pace'));
+    }, 60_000);
+
+    it('REFUSES a win made of guesses nobody survives, however slowly it is played (the loop, slowed)', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      const moves = readingOrderCheat(seed, 2, [x, y]);
+      await expect(
+        service.submit('user-1', 'challenge-1', {
+          moves,
+          claimedDurationMs: moves[moves.length - 1].t,
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('reject cheat_odds'));
+    }, 120_000);
+
+    it('keeps an honest win: only what the numbers tell safe is opened', async () => {
+      const { service, challenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const moves = winningLog();
+      const result = await service.submit('user-1', 'challenge-1', {
+        moves,
+        claimedDurationMs: moves[moves.length - 1].t,
+      });
+      expect(result.accepted).toBe(true);
+    }, 60_000);
+  });
 
   it('refuses with a 400, not a server error', async () => {
     const { service, challenges } = build();

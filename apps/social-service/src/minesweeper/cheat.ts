@@ -1,0 +1,414 @@
+/**
+ * THE EVIDENCE OF A CHEAT, client and server (owner, 2026-12-02: someone opened every safe cell of a ranked
+ * game from the console in one loop). The board lives in the browser, so it cannot be hidden from the person
+ * playing it; what can be done is to JUDGE the game by what no hand and no reasoning would produce, and to
+ * hold the judgement to a probability instead of a hunch. Two tests, one verdict each:
+ *
+ * - **PACE**: more than {@link PACE_LIMIT_MOVES} moves in less than a second. Above the clicking speed
+ *   of the fastest hands, so an honest game never meets it.
+ * - **ODDS**: a reveal the numbers could not have told safe is a GUESS, and a guess survives with the
+ *   probability of not being a mine. Surviving many in a row has a probability, and below
+ *   {@link HONEST_ODDS_FLOOR} the player was not guessing.
+ *
+ * "Could the numbers have told" is asked of the position as the player saw it, with the reasoning the
+ * generator's own solver has and people play with (`analyse`): a number whose mines are all its cells, one
+ * number inside another, every assignment a small group of numbers allows - each deduction a fact that feeds the
+ * next, nothing opened. What it cannot tell has an average-case mine probability, taken at its LOWEST over
+ * the numbers around it, so a deduction it cannot follow costs the player little and never accuses alone.
+ *
+ * THIS FILE IS DECLARED IDENTICAL IN THE CLIENT AND THE SERVER (`declared-duplicates.mjs`) and imports
+ * nothing: the client reaches the verdict it sends the server to confirm. Docs:
+ * docs/wiki/frontend/modules/minesweeper.md, "Cheat evidence".
+ */
+
+/** A game with more than this many moves inside {@link PACE_WINDOW_MS} was not played by a hand. */
+export const PACE_LIMIT_MOVES = 12;
+export const PACE_WINDOW_MS = 1000;
+
+/** The probability below which a run of unexplained survivals is no longer luck: one chance in a million. */
+export const HONEST_ODDS_FLOOR = 1e-6;
+const LOG_ODDS_FLOOR = Math.log(HONEST_ODDS_FLOOR);
+
+/** Search nodes one group may cost before it is given up on: COUNTED, never timed, so both ends agree. */
+const NODE_BUDGET = 200_000;
+
+/** The part of a board the evidence reads; a `MinesweeperBoard` is one. */
+export interface WatchedBoard {
+  width: number;
+  height: number;
+  mineCount: number;
+  /** False until the first reveal places the mines: there is nothing to judge before it. */
+  minesPlaced?: boolean;
+  /** How many cells are open; the analysis is kept while it does not change. */
+  revealedCount?: number;
+  cells: ReadonlyArray<{ state: 'hidden' | 'revealed' | 'flagged'; adjacent: number }>;
+}
+
+/** Whether the moves, in order, ever put {@link PACE_LIMIT_MOVES} + 1 inside less than a second. */
+export function paceFault(times: readonly number[]): boolean {
+  for (let i = 0; i + PACE_LIMIT_MOVES < times.length; i++) {
+    if (times[i + PACE_LIMIT_MOVES] - times[i] < PACE_WINDOW_MS) return true;
+  }
+  return false;
+}
+
+/** The eight neighbours of a cell, in bounds. */
+function around(board: WatchedBoard, i: number): number[] {
+  const { width, height } = board;
+  const x = i % width;
+  const y = Math.floor(i / width);
+  const out: number[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if ((dx || dy) && nx >= 0 && ny >= 0 && nx < width && ny < height) out.push(ny * width + nx);
+    }
+  }
+  return out;
+}
+
+/** One equation read off an open number: `count` of the still-unknown `vars` are mines. */
+interface Equation {
+  vars: number[];
+  count: number;
+}
+
+/** What the numbers of a board tell, and what they leave open. */
+export interface Analysis {
+  /**
+   * The mine probability of a hidden cell, at its lowest the numbers allow: 0 when the numbers tell it safe or
+   * leave no mine certain beyond it, an average-case estimate otherwise, null when the position cannot be judged.
+   */
+  oddsOf(index: number): number | null;
+  /** Whether the numbers, with the mines counter, tell this cell safe: a fact, not an estimate. */
+  toldSafe(index: number): boolean;
+}
+
+/** An analysis that knows nothing: no cell is judged. */
+const UNKNOWN: Analysis = { oddsOf: () => null, toldSafe: () => false };
+
+/** A component larger than this is relaxed (it may hold any mines), as the generator's solver does. */
+const ENUM_CAP = 40;
+
+/** What every assignment of one component allows, per mine count. */
+interface Group {
+  vars: number[];
+  achievable: boolean[];
+  mineAt: boolean[][];
+  safeAt: boolean[][];
+}
+
+/** A group nothing is known about: any count, any cell either way. Always sound. */
+function relaxedGroup(vars: number[]): Group {
+  const n = vars.length;
+  const all = () => Array.from({ length: n + 1 }, () => Array<boolean>(n).fill(true));
+  return { vars, achievable: Array<boolean>(n + 1).fill(true), mineAt: all(), safeAt: all() };
+}
+
+/** Depth-first enumeration of every assignment of `vars` the equations allow; relaxed past the node budget. */
+function enumerateGroup(vars: number[], equations: readonly Equation[]): Group {
+  const n = vars.length;
+  const slot = new Map(vars.map((v, k) => [v, k]));
+  const state = equations.map((e) => ({ count: e.count, placed: 0, open: e.vars.length }));
+  const of: number[][] = vars.map(() => []);
+  equations.forEach((e, ei) => e.vars.forEach((v) => of[slot.get(v)!].push(ei)));
+  const achievable = Array<boolean>(n + 1).fill(false);
+  const mineAt = Array.from({ length: n + 1 }, () => Array<boolean>(n).fill(false));
+  const safeAt = Array.from({ length: n + 1 }, () => Array<boolean>(n).fill(false));
+  const assignment = Array<boolean>(n).fill(false);
+  let nodes = 0;
+  let exhausted = false;
+  const search = (k: number, mines: number): void => {
+    if (exhausted) return;
+    if (++nodes > NODE_BUDGET) {
+      exhausted = true;
+      return;
+    }
+    if (k === n) {
+      achievable[mines] = true;
+      for (let j = 0; j < n; j++) (assignment[j] ? mineAt : safeAt)[mines][j] = true;
+      return;
+    }
+    for (const mine of [false, true]) {
+      let feasible = true;
+      for (const ei of of[k]) {
+        const eq = state[ei];
+        eq.open--;
+        if (mine) eq.placed++;
+        if (eq.placed > eq.count || eq.placed + eq.open < eq.count) feasible = false;
+      }
+      if (feasible) {
+        assignment[k] = mine;
+        search(k + 1, mine ? mines + 1 : mines);
+      }
+      for (const ei of of[k]) {
+        const eq = state[ei];
+        eq.open++;
+        if (mine) eq.placed--;
+      }
+    }
+  };
+  search(0, 0);
+  return exhausted ? relaxedGroup(vars) : { vars, achievable, mineAt, safeAt };
+}
+
+/** The sums of mine counts reachable by `reach` plus one more group's `achievable`, capped at `cap`. */
+function addGroup(
+  reach: readonly boolean[],
+  achievable: readonly boolean[],
+  cap: number
+): boolean[] {
+  const out = Array<boolean>(cap + 1).fill(false);
+  for (let have = 0; have <= cap; have++) {
+    if (!reach[have]) continue;
+    for (let c = 0; c < achievable.length && have + c <= cap; c++)
+      if (achievable[c]) out[have + c] = true;
+  }
+  return out;
+}
+
+/**
+ * The cells the numbers AND the mines counter force, as the generator's "global" reasoning does: every
+ * group's possible mine counts are combined with the unconstrained cells' (the sea), a total no combination
+ * reaches is impossible, and what only an impossible total allowed is forced. Null when the position
+ * contradicts itself.
+ */
+function forcedByCount(
+  equations: readonly Equation[],
+  sea: readonly number[],
+  remaining: number
+): { safe: number[]; mine: number[] } | null {
+  const seaSize = sea.length;
+  const parent = new Map<number, number>();
+  const find = (v: number): number => {
+    let r = v;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(v, r);
+    return r;
+  };
+  for (const e of equations) for (const v of e.vars) if (!parent.has(v)) parent.set(v, v);
+  for (const e of equations) for (const v of e.vars) parent.set(find(v), find(e.vars[0]));
+  const members = new Map<number, number[]>();
+  for (const v of [...parent.keys()].sort((a, b) => a - b)) {
+    const r = find(v);
+    members.set(r, [...(members.get(r) ?? []), v]);
+  }
+  const owned = new Map<number, Equation[]>();
+  for (const e of equations) owned.set(find(e.vars[0]), [...(owned.get(find(e.vars[0])) ?? []), e]);
+  const groups = [...members].map(([root, vars]) =>
+    vars.length <= ENUM_CAP ? enumerateGroup(vars, owned.get(root) ?? []) : relaxedGroup(vars)
+  );
+
+  const start = Array.from({ length: remaining + 1 }, (_, i) => i === 0);
+  const before: boolean[][] = [start];
+  for (const g of groups) before.push(addGroup(before[before.length - 1], g.achievable, remaining));
+  const after: boolean[][] = Array.from({ length: groups.length + 1 }, () => start);
+  for (let i = groups.length - 1; i >= 0; i--)
+    after[i] = addGroup(after[i + 1], groups[i].achievable, remaining);
+  const totals = before[groups.length];
+  const seaFits = (total: number) => remaining - total >= 0 && remaining - total <= seaSize;
+  if (!totals.some((reachable, total) => reachable && seaFits(total))) return null;
+
+  const safe: number[] = [];
+  const mine: number[] = [];
+  // The sea holds whatever the groups leave: none of it is a mine when every reachable total leaves it none,
+  // all of it when every reachable total leaves it full.
+  let seaCanMine = false;
+  let seaCanSafe = false;
+  totals.forEach((reachable, total) => {
+    if (!reachable || !seaFits(total)) return;
+    if (remaining - total >= 1) seaCanMine = true;
+    if (remaining - total <= seaSize - 1) seaCanSafe = true;
+  });
+  if (seaSize > 0 && seaCanMine && !seaCanSafe) mine.push(...sea);
+  else if (seaSize > 0 && seaCanSafe && !seaCanMine) safe.push(...sea);
+  groups.forEach((g, i) => {
+    // What the OTHER groups can add up to; a count of this one is possible when some such total, with the
+    // count, leaves the sea a number of mines it can hold.
+    const rest = convolveBool(before[i], after[i + 1], remaining);
+    const feasible = g.achievable.map((achievable, c) => {
+      if (!achievable) return false;
+      for (let t = Math.max(0, remaining - seaSize - c); t <= remaining - c; t++)
+        if (rest[t]) return true;
+      return false;
+    });
+    g.vars.forEach((cell, k) => {
+      let canMine = false;
+      let canSafe = false;
+      feasible.forEach((ok, c) => {
+        if (!ok) return;
+        canMine ||= g.mineAt[c][k];
+        canSafe ||= g.safeAt[c][k];
+      });
+      if (canMine && !canSafe) mine.push(cell);
+      else if (canSafe && !canMine) safe.push(cell);
+    });
+  });
+  return { safe, mine };
+}
+
+/** The sums reachable by one array plus another, capped. */
+function convolveBool(a: readonly boolean[], b: readonly boolean[], cap: number): boolean[] {
+  const out = Array<boolean>(cap + 1).fill(false);
+  for (let i = 0; i < a.length && i <= cap; i++) {
+    if (!a[i]) continue;
+    for (let j = 0; j < b.length && i + j <= cap; j++) if (b[j]) out[i + j] = true;
+  }
+  return out;
+}
+
+/**
+ * What a person could work out from the numbers on the screen, the way the generator's solver does and the
+ * way people play: a number whose mines are all its unknown cells (or none of them), one number's cells
+ * inside another's (the 1-2 and 1-2-1), and every assignment the numbers allow, closed by the mines counter. Each deduction
+ * is a FACT about the position - nothing is opened, so no new number is read - and facts feed the next
+ * deduction. The cells no number touches share what the mines counter leaves. A cell told safe has odds 0;
+ * one the numbers leave open has the density of the numbers around it, which on average is its true one.
+ * Flags are a claim, not information: they are unknown cells here.
+ */
+export function analyse(board: WatchedBoard): Analysis {
+  const { cells } = board;
+  const originals: Equation[] = [];
+  for (let i = 0; i < cells.length; i++) {
+    if (cells[i].state !== 'revealed' || cells[i].adjacent === 0) continue;
+    const vars = around(board, i).filter((n) => cells[n].state !== 'revealed');
+    if (vars.length > 0) originals.push({ vars, count: cells[i].adjacent });
+  }
+  const safe = new Set<number>();
+  const mine = new Set<number>();
+  /** The equations restated over the cells still unknown, or null when the position contradicts itself. */
+  const restate = (): Equation[] | null => {
+    const out: Equation[] = [];
+    for (const e of originals) {
+      const vars = e.vars.filter((v) => !safe.has(v) && !mine.has(v));
+      const count = e.count - e.vars.filter((v) => mine.has(v)).length;
+      if (count < 0 || count > vars.length) return null;
+      if (vars.length > 0) out.push({ vars, count });
+    }
+    return out;
+  };
+
+  let equations = restate();
+  for (let guard = 0; equations && guard < cells.length * 2; guard++) {
+    const before = safe.size + mine.size;
+    for (const e of equations) {
+      if (e.count === 0) e.vars.forEach((v) => safe.add(v));
+      else if (e.count === e.vars.length) e.vars.forEach((v) => mine.add(v));
+    }
+    if (safe.size + mine.size === before) {
+      const byCell = new Map<number, number[]>();
+      equations.forEach((e, ei) =>
+        e.vars.forEach((v) => byCell.set(v, [...(byCell.get(v) ?? []), ei]))
+      );
+      for (const small of equations) {
+        for (const ei of byCell.get(small.vars[0]) ?? []) {
+          const big = equations[ei];
+          if (big.vars.length <= small.vars.length) continue;
+          if (!small.vars.every((v) => big.vars.includes(v))) continue;
+          const rest = big.vars.filter((v) => !small.vars.includes(v));
+          const diff = big.count - small.count;
+          if (diff === 0) rest.forEach((v) => safe.add(v));
+          else if (diff === rest.length) rest.forEach((v) => mine.add(v));
+        }
+      }
+    }
+    if (safe.size + mine.size === before) {
+      // Every assignment the numbers allow, with the mines counter closing the sum.
+      const touched = new Set(equations.flatMap((e) => e.vars));
+      const sea = cells.flatMap((c, i) =>
+        c.state !== 'revealed' && !safe.has(i) && !mine.has(i) && !touched.has(i) ? [i] : []
+      );
+      const forced = forcedByCount(equations, sea, board.mineCount - mine.size);
+      if (!forced) return UNKNOWN;
+      forced.safe.forEach((v) => safe.add(v));
+      forced.mine.forEach((v) => mine.add(v));
+    }
+    if (safe.size + mine.size === before) break;
+    equations = restate();
+  }
+  equations = restate();
+  if (!equations) return UNKNOWN;
+
+  const unknownCells = cells.reduce(
+    (n, c, i) => n + (c.state !== 'revealed' && !safe.has(i) && !mine.has(i) ? 1 : 0),
+    0
+  );
+  const leftMines = board.mineCount - mine.size;
+  if (leftMines < 0) return UNKNOWN;
+  // The mines counter at its simplest: none left, or as many as there are unknown cells.
+  const allSafe = leftMines === 0;
+  const touched = new Set<number>();
+  const density = new Map<number, number>();
+  for (const e of equations) {
+    for (const v of e.vars) {
+      touched.add(v);
+      const here = e.count / e.vars.length;
+      density.set(v, Math.min(density.get(v) ?? 1, here));
+    }
+  }
+  const sea = unknownCells - touched.size;
+  // The cells no number touches share what the numbers cannot hold: at least `left - touched` of them are mines.
+  const seaDensity = sea > 0 ? Math.max(0, leftMines - touched.size) / sea : 0;
+
+  return {
+    toldSafe: (index) =>
+      cells[index].state !== 'revealed' && !mine.has(index) && (safe.has(index) || allSafe),
+    oddsOf(index) {
+      if (cells[index].state === 'revealed') return null;
+      if (mine.has(index)) return 1;
+      if (safe.has(index) || allSafe) return 0;
+      return density.get(index) ?? seaDensity;
+    },
+  };
+}
+
+/** What one game has shown so far. */
+export interface CheatWatch {
+  /** The timestamps of the last {@link PACE_LIMIT_MOVES} + 1 moves. */
+  recent: number[];
+  paceBreach: boolean;
+  /** Natural log of the probability that an honest player survived every guess seen: 0 is no doubt. */
+  logOdds: number;
+  guesses: number;
+  /** The analysis of the position the last reveal was made in, kept while no cell opens. */
+  seen: { opened: number; analysis: Analysis } | null;
+}
+
+export function createCheatWatch(): CheatWatch {
+  return { recent: [], paceBreach: false, logOdds: 0, guesses: 0, seen: null };
+}
+
+/** Records a move (a dig or a flag) made `t` ms after the first dig. */
+export function watchMove(watch: CheatWatch, t: number): void {
+  watch.recent.push(t);
+  if (watch.recent.length > PACE_LIMIT_MOVES + 1) watch.recent.shift();
+  if (
+    watch.recent.length === PACE_LIMIT_MOVES + 1 &&
+    watch.recent[PACE_LIMIT_MOVES] - watch.recent[0] < PACE_WINDOW_MS
+  ) {
+    watch.paceBreach = true;
+  }
+}
+
+/**
+ * Looks at a reveal BEFORE it is applied to `board`. A hidden cell the numbers could not tell safe is a
+ * guess; its survival (one minus its mine probability) joins the odds. A cell told safe, or one the analysis
+ * could not judge, adds nothing.
+ */
+export function watchReveal(watch: CheatWatch, board: WatchedBoard, index: number): void {
+  if (board.minesPlaced === false || board.cells[index]?.state !== 'hidden') return;
+  const opened = board.revealedCount ?? board.cells.filter((c) => c.state === 'revealed').length;
+  if (opened === 0) return;
+  if (watch.seen?.opened !== opened) watch.seen = { opened, analysis: analyse(board) };
+  const odds = watch.seen.analysis.oddsOf(index);
+  if (odds === null || odds <= 0) return;
+  watch.guesses++;
+  watch.logOdds += Math.log(Math.max(0.001, 1 - odds));
+}
+
+/** Why the game is judged a cheat, or null when it is not. */
+export function cheatVerdict(watch: CheatWatch): 'pace' | 'odds' | null {
+  if (watch.paceBreach) return 'pace';
+  return watch.logOdds < LOG_ODDS_FLOOR ? 'odds' : null;
+}

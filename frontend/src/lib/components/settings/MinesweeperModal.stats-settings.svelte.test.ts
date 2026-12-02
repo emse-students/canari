@@ -19,6 +19,7 @@ vi.mock('$lib/minesweeper/api', () => ({
 
 import MinesweeperModal from './MinesweeperModal.svelte';
 import { startMinesweeperChallenge, submitMinesweeperChallenge } from '$lib/minesweeper/api';
+import { analyse } from '$lib/minesweeper/cheat';
 import { CHALLENGE, createBoard, revealCell } from '$lib/minesweeper/game';
 import { flushMacrotask } from '../../../test/flush';
 import { setCurrentUserId } from '$lib/stores/userState.svelte';
@@ -237,9 +238,19 @@ describe('the timed move log of a ranked game', () => {
       previousRank: null,
       ranksGained: 0,
     });
+    // An HONEST win: the cells the numbers tell safe, one at a time, 150 ms apart. Opening every safe cell in
+    // reading order, instantly, is what a cheat does (`cheat.ts`), and the trap would lose that game.
     const reference = createBoard(CHALLENGE, seed, 2);
     revealCell(reference, 9, 16);
-    const safe = reference.cells.flatMap((c, i) => (c.mine ? [] : [i]));
+    const safe: number[] = [];
+    while (reference.status === 'playing') {
+      const told = analyse(reference);
+      const next = reference.cells.findIndex((c, i) => c.state === 'hidden' && told.toldSafe(i));
+      safe.push(next);
+      revealCell(reference, next % reference.width, Math.floor(next / reference.width));
+    }
+    let now = 10_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
 
     await open();
     const cell = (i: number) => document.querySelector<HTMLButtonElement>(`[data-cell="${i}"]`)!;
@@ -250,6 +261,7 @@ describe('the timed move log of a ranked game', () => {
     }
     for (const i of safe) {
       if (cell(i).className.includes('ms-hidden')) {
+        now += 150;
         cell(i).click();
         flushSync();
       }
