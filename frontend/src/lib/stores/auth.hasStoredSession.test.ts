@@ -28,7 +28,8 @@ vi.mock('$lib/stores/nativeRefreshToken', async (orig) => ({
   readNativeRefreshToken: () => carried(),
 }));
 
-const { clearAuth, hasStoredSession } = await import('$lib/stores/auth');
+const { clearAuth, hasStoredSession, recoverSessionWithoutSavedUser } =
+  await import('$lib/stores/auth');
 
 const fetchMock = vi.fn<(...args: unknown[]) => Promise<Response>>();
 
@@ -38,6 +39,36 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+// BEFORE the sign-out case below: a sign-out in this module's process is permanent for it.
+describe('recoverSessionWithoutSavedUser - the root load asks the same question', () => {
+  // The root `load` of a cold start with no saved user calls this, not `refresh`: until 2026-12-02
+  // it called `refresh` directly, so a signed-out iPhone sent a refresh with no credential at every
+  // launch, and production logged `Refresh refused for the NATIVE app ... x-canari-refresh=absent`.
+  it('sends nothing where only a carried credential can exist and none is held (iOS)', async () => {
+    onlyCarried.mockReturnValue(true);
+    carried.mockResolvedValue(null);
+    await expect(recoverSessionWithoutSavedUser()).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends the refresh there when a carried credential is held, and carries it', async () => {
+    onlyCarried.mockReturnValue(true);
+    carried.mockResolvedValue('rt-1');
+    fetchMock.mockResolvedValue(new Response('', { status: 401 }));
+    await expect(recoverSessionWithoutSavedUser()).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the refresh where a cookie may carry the session, through the fetch it is handed', async () => {
+    const handed = vi.fn<(...args: unknown[]) => Promise<Response>>(
+      async () => new Response('', { status: 401 })
+    );
+    await expect(recoverSessionWithoutSavedUser(handed as typeof fetch)).rejects.toThrow();
+    expect(handed).toHaveBeenCalledTimes(1);
+    expect(String(handed.mock.calls[0][0])).toContain('/api/auth/refresh');
+  });
 });
 
 describe('hasStoredSession - the recovery refresh of a wiped identity', () => {

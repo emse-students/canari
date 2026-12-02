@@ -1682,6 +1682,38 @@ async function carriesNoCredentialWhereOnlyOneCanExist(): Promise<boolean> {
 }
 
 /**
+ * The silent refresh a process with NO saved user sends to recover a session it may still hold, and
+ * the ONE place that decides whether it is sent - the root `load` at a cold start and
+ * {@link hasStoredSession} on the login screen both ask here.
+ *
+ * Nothing is sent when the answer is already known, on a native shell:
+ * - **a sign-out ran in THIS process.** The identity was emptied on purpose and the credential
+ *   revoked (`refresh✗401` ~100 ms after every `logout✓200`, both phones, 2026-11-08);
+ * - **no cookie can carry the session and no credential is carried** (iOS,
+ *   `onlyCarriedCredentialCanExist`): the server could only refuse. Until 2026-12-02 only the login
+ *   screen asked this; the root `load` did not, so every signed-out iPhone cold start sent a refresh
+ *   with no `X-Canari-Refresh`, and production logged `Refresh refused for the NATIVE app ...
+ *   x-canari-refresh=absent` for it - 54 of that line's 62 in 48 h came from iPhones and iPads
+ *   (docs/wiki/sessions.md, "The credential a client carries itself").
+ *
+ * Resolves with nothing sent in those cases (the caller reads `currentUserId()`, still null);
+ * otherwise resolves or throws what {@link refresh} does.
+ */
+export async function recoverSessionWithoutSavedUser(
+  fetchImpl: typeof fetch = fetch
+): Promise<void> {
+  if (isTauri() && _signOutGeneration > 0) {
+    alog('session: signed out in this process - no recovery refresh');
+    return;
+  }
+  if (isTauri() && (await carriesNoCredentialWhereOnlyOneCanExist())) {
+    alog('session: no carried credential and no cookie on this platform - no recovery refresh');
+    return;
+  }
+  await refresh(fetchImpl);
+}
+
+/**
  * Check if we have a session: try a silent refresh.
  * Returns true if the refresh cookie exists and is valid,
  * AND we have a saved user in localStorage (prevents loops after logout).
@@ -1692,21 +1724,11 @@ export async function hasStoredSession(): Promise<boolean> {
   if (!uid) {
     // On Tauri mobile, localStorage may be wiped after an OS process kill while
     // the HttpOnly refresh cookie survives in the WebView cookie store. Attempt a
-    // silent refresh - _doRefresh will restore userId from the JWT sub claim.
-    //
-    // ONLY IN A PROCESS THAT HAS NOT SIGNED OUT. That wipe is the work of an OS process kill, so the
-    // question is only ever open at a cold start. A process that ran `clearAuth` emptied the identity
-    // ON PURPOSE and revoked the credential: asking the server would be a request whose answer is
-    // known (`refresh✗401` ~100 ms after every `logout✓200`, both phones, 2026-11-08).
-    if (isTauri() && _signOutGeneration > 0) {
-      alog('session: signed out in this process - no recovery refresh');
-    } else if (isTauri() && (await carriesNoCredentialWhereOnlyOneCanExist())) {
-      // THE ANSWER IS KNOWN HERE TOO: where no cookie can survive (iOS), the credential this app
-      // carries is the only one there is, and there is none - the server could only refuse.
-      alog('session: no carried credential and no cookie on this platform - no recovery refresh');
-    } else if (isTauri()) {
+    // silent refresh - _doRefresh will restore userId from the JWT sub claim - unless its answer
+    // is already known (`recoverSessionWithoutSavedUser`).
+    if (isTauri()) {
       try {
-        await refresh();
+        await recoverSessionWithoutSavedUser();
         uid = currentUserId();
       } catch {
         /* cookie absent or expired */
