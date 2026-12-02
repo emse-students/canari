@@ -93,9 +93,15 @@ never a candidate.
   **The answer withdraws the stored ask (2026-12-02).** Any accepted commit that admits the device -
   that background Add, or a member's foreground one - removes its `pending_welcome:<group>` entry
   and the frames queued for the routed members (`withdrawAnsweredWelcomeRequests`, logged
-  `ASK_ANSWERED`). Before, the frames outlived the answer: members connecting later drained them and
+  `ASK_ANSWERED`), but ONLY an ask it answered: each stored ask is dated with the group's epoch in
+  `pending_welcome_at:<group>`, and one script (`welcome-request-store.ts`) removes it only when that
+  date is at or before the commit's base epoch. An ask the device made after the commit, before its
+  Welcome was queued, is dated later and kept (`ASK_KEPT`); an undated one (stored by an older server)
+  is kept too. Before, the frames outlived the answer: members connecting later drained them and
   replaced the device's seconds-old leaf (`ADMIT_REFUSED ... reason=already_active` with
-  `EXCLUSION_DROPPED`, three times in 26 minutes for one web device on production `1.8.4`).
+  `EXCLUSION_DROPPED`, three times in 26 minutes for one web device on production `1.8.4`). **If the
+  admitting commit's Welcome never arrives, nothing stored asks for it any more: recovery rests on
+  the device's own re-ask cadence**, which stores a new, later-dated ask.
 - **iOS has no background path**: `canari_push.mm:3953` does not act on `welcome_request_pending`.
   A web member answers only while a tab is open.
 - **Durable side**: `registerDevice` writes a `pending` seat in every group of the user

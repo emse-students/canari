@@ -333,6 +333,8 @@ export const GROUP_REDIS_KEY_PREFIXES = [
   'history:',
   'group:members:',
   'pending_welcome:',
+  // The date of each stored ask (`welcome-request-store.ts`): a hash, never under `pending_welcome:`.
+  'pending_welcome_at:',
   'group:parting:',
 ] as const;
 

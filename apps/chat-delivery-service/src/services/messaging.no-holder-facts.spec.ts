@@ -49,7 +49,7 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
   const pipe = () => {
     const p: Record<string, unknown> = {};
     const queued: { op: string; args: unknown[] }[] = [];
-    for (const op of ['sadd', 'srem', 'rpush', 'lrem', 'expire']) {
+    for (const op of ['sadd', 'srem', 'rpush', 'lrem', 'expire', 'hset', 'hdel']) {
       p[op] = jest.fn((...args: unknown[]) => {
         pipelineCalls.push({ op, args });
         queued.push({ op, args });
@@ -419,6 +419,29 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
       redis.exists.mockResolvedValue(1);
       const res = await service.notifyWelcomeRequest('requ', { ...body, asANewPerson: true });
       expect(res.status).toBe('forwarded');
+    });
+  });
+
+  it("dates a stored ask with the group's epoch, BEFORE its entry - what an answering commit's withdrawal reads", async () => {
+    await service.notifyWelcomeRequest('requ', body);
+
+    const ops = pipelineCalls.map((c) => `${c.op} ${String(c.args[0])}`);
+    expect(pipelineCalls).toContainEqual({
+      op: 'hset',
+      args: [`pending_welcome_at:${G1}`, 'requ:reqd', '7'],
+    });
+    expect(ops.indexOf(`hset pending_welcome_at:${G1}`)).toBeLessThan(
+      ops.indexOf(`sadd pending_welcome:${G1}`)
+    );
+  });
+
+  it('withdraws the date with the ask when a further device joins by itself', async () => {
+    openTheDoor();
+    groupInfoRepo.findOne.mockResolvedValue({ groupId: G1, groupInfo: 'AAA', baseEpoch: 7 });
+    await service.notifyWelcomeRequest('requ', { ...body, selfJoinIfNobody: true });
+    expect(pipelineCalls).toContainEqual({
+      op: 'hdel',
+      args: [`pending_welcome_at:${G1}`, 'requ:reqd'],
     });
   });
 

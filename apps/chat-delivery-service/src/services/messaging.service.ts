@@ -37,6 +37,7 @@ import {
   publishIfAddressable,
   type Addressability,
 } from './addressing';
+import { pendingWelcomeAtKey, recordAskEpoch, withdrawAnsweredAsk } from './welcome-request-store';
 import { getApps } from 'firebase-admin/app';
 import { getMessaging, type Message } from 'firebase-admin/messaging';
 import { QueuedMessage } from '../entities/queued-message.entity';
@@ -3556,8 +3557,9 @@ export class MessagingService {
         // so neither the next commit nor this answer waits on them.
         this.announceAdmitted(groupId, acceptedAsks, committer);
         // And the welcome requests it ANSWERED stop being stored: left, a member connecting later
-        // drains one and replaces the leaf this commit just gave the device (`withdrawAnsweredWelcomeRequests`).
-        void this.withdrawAnsweredWelcomeRequests(groupId, acceptedAdmits, traceId);
+        // drains one and replaces the leaf this commit just gave the device - only an ask stored at
+        // or before this commit's base, never a newer one (`withdrawAnsweredWelcomeRequests`).
+        void this.withdrawAnsweredWelcomeRequests(groupId, baseEpoch, acceptedAdmits, traceId);
         // The admission count is an INSERT the lock has no reason to wait on: written after the
         // release, and only for a commit the gate accepted.
         if (admissionToCount) await this.countServerAdmission(admissionToCount);
@@ -7244,7 +7246,6 @@ export class MessagingService {
         groupId,
         requesterUserId,
         requesterDeviceId,
-        senderKey,
         members,
         traceId
       );
@@ -7266,8 +7267,19 @@ export class MessagingService {
     }
 
     // No peer online - persist so the request is replayed when a peer connects.
+    // DATED with the group's epoch, written before the entry and the frames, so the withdrawal of
+    // a commit that admitted the device removes this ask only if that commit answered it
+    // (`welcome-request-store.ts`). An unreadable epoch leaves the ask undated, which no withdrawal
+    // removes.
+    const askedAt = await this.groupRepo.findOne({
+      where: { id: groupId },
+      select: { id: true, activeEpoch: true },
+    });
     const pendingSetKey = `pending_welcome:${groupId}`;
     const pipeline = this.redis.pipeline();
+    if (typeof askedAt?.activeEpoch === 'number') {
+      recordAskEpoch(pipeline, groupId, senderKey, askedAt.activeEpoch);
+    }
     pipeline.sadd(pendingSetKey, senderKey);
     pipeline.expire(pendingSetKey, 86400); // 24 h TTL
     await pipeline.exec();
@@ -7348,44 +7360,52 @@ export class MessagingService {
   }
 
   /**
-   * Withdraws a `welcome_request` an earlier pass stored for `senderKey`: its entry in
-   * `pending_welcome:{groupId}` and the frame queued for each member in
-   * `pending_welcome_notify:{userId}` - built by {@link welcomeRequestFrame}, the same bytes the store
-   * pushed, so `LREM` finds it.
-   * Best-effort and logged: what it misses is a stale ask a member's device answers with an Add the
-   * gate refuses for a seat already active.
+   * Withdraws a `welcome_request` an earlier pass stored for the requesting device itself, at the
+   * moment it asks again as a further device that joins by itself: its entry in
+   * `pending_welcome:{groupId}`, its date, and the frame queued for each member in
+   * `pending_welcome_notify:{userId}` - built by {@link welcomeRequestFrame}, the same bytes the
+   * store pushed, so `LREM` finds it.
    *
-   * @returns how many stored copies were removed (the set entry and the queued frames); 0 when the
-   *   withdrawal failed.
+   * UNCONDITIONAL, unlike {@link withdrawAnsweredWelcomeRequests}: it runs inside the device's NEWEST
+   * ask, so nothing it removes can be newer than the request that removes it.
+   * Best-effort and logged, per command: what it misses is a stale ask a member's device answers
+   * with an Add the gate refuses for a seat already active.
    */
   private async withdrawStoredWelcomeRequest(
     groupId: string,
     requesterUserId: string,
     requesterDeviceId: string,
-    senderKey: string,
     members: string[],
     traceId: string
-  ): Promise<number> {
+  ): Promise<void> {
+    const storedKey = `${requesterUserId}:${requesterDeviceId}`;
     const frame = welcomeRequestFrame(groupId, requesterUserId, requesterDeviceId);
     try {
       const pipeline = this.redis.pipeline();
-      pipeline.srem(`pending_welcome:${groupId}`, senderKey);
-      for (const memberUserId of memberUserIdsOtherThan(members, senderKey)) {
+      pipeline.srem(`pending_welcome:${groupId}`, storedKey);
+      pipeline.hdel(pendingWelcomeAtKey(groupId), storedKey);
+      for (const memberUserId of memberUserIdsOtherThan(members, storedKey)) {
         pipeline.lrem(`pending_welcome_notify:${memberUserId}`, 0, frame);
       }
-      const results = (await pipeline.exec()) ?? [];
-      return results.reduce((n, [, removed]) => n + (typeof removed === 'number' ? removed : 0), 0);
+      const failed = ((await pipeline.exec()) ?? []).filter(([err]) => err !== null);
+      for (const [err] of failed) {
+        this.logger.warn(
+          `[WELCOME_REQ][${traceId}] one withdrawal command for the stored ask of ${storedKey} in group=${groupId} failed: ${String(err)}`
+        );
+      }
     } catch (e) {
       this.logger.warn(
-        `[WELCOME_REQ][${traceId}] a stored ask of ${senderKey} for group=${groupId} could not be withdrawn: ${String(e)}`
+        `[WELCOME_REQ][${traceId}] a stored ask of ${storedKey} for group=${groupId} could not be withdrawn: ${String(e)}`
       );
-      return 0;
     }
   }
 
   /**
-   * Withdraws the stored `welcome_request` of every device an accepted commit ADMITTED to `groupId`:
-   * the commit answered it, so no member may answer it again.
+   * Withdraws the stored `welcome_request` of every device an accepted commit ADMITTED to `groupId`,
+   * if that commit answered it: the ask was stored at an epoch at or before the commit's
+   * `baseEpoch`. An ask stored later - the device admitted, then asking again before its Welcome
+   * was queued - is a newer ask this commit did not answer, and is kept (`welcome-request-store.ts`:
+   * the date is read and the copies removed in one script).
    *
    * THE OVERLAP THIS DELETES (production `1.8.4`, 2026-12-02). A new device asks each group for its
    * Welcome; with no member online the ask is stored - `pending_welcome:{groupId}` and one frame per
@@ -7396,39 +7416,57 @@ export class MessagingService {
    * three times in 26 minutes for one web device - two more epochs, two more Welcomes, its fresh leaf
    * replaced twice. Until now only the self-join path withdrew a stored ask.
    *
-   * The members are the routing set as it stands (`group:members:{groupId}`), read without the
-   * rebuild `routableMembers` runs: a member it does not name keeps its copy, which its drain then
-   * replays as before - never worse than without this. Started after the lock is released and never
-   * awaited by the commit; it logs its own failure.
+   * The members are {@link routableMembers}: the routing set or, when it is empty, its rebuild from
+   * the active rows. A member the store reached that it no longer names keeps its frame, which its
+   * next connection replays - the replacement this exists to stop, for that one member.
+   *
+   * THE SAME BYTES ON BOTH SIDES, NOT RE-CASED: the store keys the ask by the id the device asked
+   * under, and an admit is kept only when it matches the device's key-package row byte for byte
+   * (`resolveAdmittedDevices`) - the row the same device published under the same id. Re-casing
+   * either side would change the frame a member's client reads. Started after the lock is released and never awaited by the commit;
+   * each device's withdrawal logs its own failure, and one failing never skips the next.
    */
   private async withdrawAnsweredWelcomeRequests(
     groupId: string,
+    baseEpoch: number,
     admitted: readonly { userId: string; deviceId: string }[],
     traceId: string
   ): Promise<void> {
     if (admitted.length === 0) return;
+    let members: string[];
     try {
-      const members: string[] = await this.redis.smembers(`group:members:${groupId}`);
-      for (const a of admitted) {
-        const senderKey = `${a.userId}:${a.deviceId}`;
-        const removed = await this.withdrawStoredWelcomeRequest(
-          groupId,
-          a.userId,
-          a.deviceId,
-          senderKey,
-          members,
-          traceId
-        );
-        if (removed > 0) {
-          this.logger.log(
-            `[COMMIT][${traceId}] ASK_ANSWERED group=${groupId} device=${senderKey} - ${removed} stored welcome_request copy(ies) withdrawn, no member answers it again`
-          );
-        }
-      }
+      members = await this.routableMembers(groupId, traceId, 'COMMIT');
     } catch (e) {
       this.logger.warn(
-        `[COMMIT][${traceId}] the stored welcome_requests this commit answered could not be withdrawn group=${groupId} - a member connecting later may re-add the device: ${String(e)}`
+        `[COMMIT][${traceId}] the stored welcome_requests this commit answered could not be withdrawn group=${groupId} - its members are unreadable, so a member connecting later may re-add the device: ${String(e)}`
       );
+      return;
+    }
+    for (const a of admitted) {
+      const storedKey = `${a.userId}:${a.deviceId}`;
+      try {
+        const outcome = await withdrawAnsweredAsk(
+          this.redis,
+          groupId,
+          storedKey,
+          baseEpoch,
+          welcomeRequestFrame(groupId, a.userId, a.deviceId),
+          memberUserIdsOtherThan(members, storedKey)
+        );
+        if (outcome.kind === 'withdrawn' && outcome.removed > 0) {
+          this.logger.log(
+            `[COMMIT][${traceId}] ASK_ANSWERED group=${groupId} device=${storedKey} baseEpoch=${baseEpoch} - ${outcome.removed} stored welcome_request copy(ies) withdrawn, no member answers it again`
+          );
+        } else if (outcome.kind === 'newer') {
+          this.logger.log(
+            `[COMMIT][${traceId}] ASK_KEPT group=${groupId} device=${storedKey} askedAt=${outcome.askedAt} baseEpoch=${baseEpoch} - asked after this commit's base, so not the ask it answered`
+          );
+        }
+      } catch (e) {
+        this.logger.warn(
+          `[COMMIT][${traceId}] the stored welcome_request of ${storedKey} this commit answered could not be withdrawn group=${groupId} - a member connecting later may re-add the device: ${String(e)}`
+        );
+      }
     }
   }
 

@@ -177,7 +177,7 @@ describe('deleteGroupRedisKeys', () => {
     return { redis, calls };
   };
 
-  it('deletes the three keys a group owns', async () => {
+  it('deletes the keys a group owns, one per shape', async () => {
     const { redis, calls } = makeRedis();
 
     await deleteGroupRedisKeys(redis, ['g1']);
@@ -186,6 +186,7 @@ describe('deleteGroupRedisKeys', () => {
       'history:g1',
       'group:members:g1',
       'pending_welcome:g1',
+      'pending_welcome_at:g1',
       'group:parting:g1',
     ]);
   });
