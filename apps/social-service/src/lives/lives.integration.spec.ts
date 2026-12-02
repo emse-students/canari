@@ -72,6 +72,7 @@ import {
   LIVES_ERASURE_STATEMENTS,
   runErasureStatements,
 } from '../internal/account-erasure';
+import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 /** The usage dashboard's daily count (`usage/usage-activity.ts`): the metrics it was told of. */
@@ -529,6 +530,9 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(POSTER_PREVIOUS);
     await q(CHAT_MENTIONS);
     await q(CHAT_MENTIONS);
+    // A cut, a withdrawal, a removal and a replay's moderation read journal themselves (migration 195).
+    await createModerationJournal(ds);
+    await createModerationJournal(ds);
     // Core's switch (its migration 021), in the column the start reads, and the `posts` table
     // migration 156 extends with the replay shape - applied TWICE, as every file here.
     await q(
@@ -3719,6 +3723,19 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         newlyCut: true,
         priorCuts: 0,
       });
+      // ONE journal row, in the cut's transaction, naming the moderator and the place (decision 13);
+      // a repeat cut is no new act and writes none.
+      const journaled = () =>
+        q(
+          `SELECT act, "actedAs", "actorId", "placeAuthorId" FROM moderation_journal
+            WHERE "targetKind" = 'live' AND "targetId" = $1`,
+          [live.id]
+        );
+      expect(await journaled()).toEqual([
+        { act: 'live_cut', actedAs: 'moderator', actorId: MOD, placeAuthorId: ALICE },
+      ]);
+      await lives.cut(MOD, live.id, { reason: 'harassment' });
+      expect(await journaled()).toHaveLength(1);
 
       // Purged at once: the segments, the row and every seat.
       expect(store.countFor(live.id)).toBe(0);

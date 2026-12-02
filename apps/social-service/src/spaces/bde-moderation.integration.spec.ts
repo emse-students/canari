@@ -21,6 +21,13 @@ import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { ModerationController } from '../moderation/moderation.controller';
 import { ModerationService } from '../moderation/moderation.service';
+import {
+  journalModerationAct,
+  readJournal,
+  type JournalEntry,
+} from '../moderation/moderation-journal';
+import { ERASURE_STATEMENTS, erasureParams } from '../internal/account-erasure';
+import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 import { AdminQueueSignal } from '../admin-queues/admin-queue-signal.service';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
 import { PG_SESSION_OPTIONS } from '../common/pg-session-options';
@@ -253,6 +260,25 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         "userId" varchar(255) NOT NULL, "roleIds" text NOT NULL DEFAULT '',
         nickname varchar(100), "nicknameSetBy" varchar(255), "nicknameSetAt" timestamptz);
     `);
+    // The moderation journal (migration 195), and the bio erasures it adopts (core-service 035):
+    // every act below journals itself, and the journal's scope is proven on this very fixture.
+    await createModerationJournal(client);
+    await client.query(
+      readFileSync(
+        join(
+          __dirname,
+          '..',
+          '..',
+          '..',
+          'core-service',
+          'src',
+          'migrations',
+          '035_bio_erasures.sql'
+        ),
+        'utf8'
+      )
+    );
+    await client.query(`ALTER TABLE users ADD COLUMN "displayName" varchar`);
     for (const [key, id] of Object.entries(A)) {
       const type = INSTITUTIONS.has(id) ? 'institution' : key === 'listSe' ? 'list' : 'association';
       await client.query(
@@ -1803,6 +1829,250 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       } finally {
         await ds.destroy();
       }
+    });
+  });
+  describe('THE MODERATION JOURNAL: each act is read by its peers (owner, 2026-11-15, decision 13)', () => {
+    const { POST_AS_ASSO } = AssociationPermissionFlag;
+    const db = {
+      query: (sql: string, params?: unknown[]) => client.query(sql, params).then((r) => r.rows),
+    };
+    const read = (userId: string, isGlobalAdmin = false) =>
+      readJournal(db, { userId, isGlobalAdmin }, { limit: 200, offset: 0 });
+    const acts = async (userId: string, isGlobalAdmin = false) =>
+      (await read(userId, isGlobalAdmin)).map((r) => `${r.act}:${r.actorId}`).sort();
+
+    beforeAll(async () => {
+      await client.query(`DELETE FROM moderation_journal`);
+      // A second moderator of each place, and two holders of the club's bureau.
+      const peers: [string, string, number][] = [
+        ['seMod2', A.bdeSe, MODERATE],
+        ['instMod2', A.instSe, MODERATE],
+        ['clubHolder', A.clubSe, POST_AS_ASSO],
+        ['clubHolder2', A.clubSe, POST_AS_ASSO],
+      ];
+      for (const [userId, asso, permissions] of peers) {
+        await client.query(
+          `INSERT INTO association_members ("associationId", "userId", permissions) VALUES ($1, $2, $3)`,
+          [asso, userId, permissions]
+        );
+      }
+      await client.query(`UPDATE users SET "displayName" = id`);
+      const entries: JournalEntry[] = [
+        {
+          act: 'post_hidden',
+          capacity: 'moderator',
+          actorId: 'seMod',
+          target: { kind: 'post', id: P.seStudentPost },
+        },
+        {
+          act: 'post_unmasked',
+          capacity: 'moderator',
+          actorId: 'seMod',
+          target: { kind: 'post', id: P.clubSePost },
+        },
+        {
+          act: 'user_muted',
+          capacity: 'moderator',
+          actorId: 'gaMod',
+          target: { kind: 'user', id: 'gaStudent' },
+          reason: 'spam',
+        },
+        {
+          act: 'post_hidden',
+          capacity: 'moderator',
+          actorId: 'instMod',
+          target: { kind: 'post', id: P.instSePost },
+        },
+        {
+          act: 'comment_hidden',
+          capacity: 'owner',
+          actorId: 'clubHolder',
+          target: { kind: 'comment', id: 'cm-se', postId: P.clubSePost },
+        },
+        {
+          act: 'comment_hidden',
+          capacity: 'owner',
+          actorId: 'seStudent',
+          target: { kind: 'comment', id: 'cm-ga', postId: P.gaStudentPost },
+        },
+        {
+          act: 'user_muted',
+          capacity: 'platform',
+          actorId: 'admin',
+          target: { kind: 'user', id: 'pdisStudent' },
+        },
+        // A moderator row about a student of the space the INSTITUTION governs: no BDE there, so no
+        // institution member is its peer (decision 3) - the platform admin alone reads it.
+        {
+          act: 'user_unmuted',
+          capacity: 'moderator',
+          actorId: 'someone',
+          target: { kind: 'user', id: 'pdisStudent' },
+        },
+      ];
+      for (const entry of entries) await journalModerationAct(db, entry);
+      await client.query(
+        `INSERT INTO bio_erasures ("targetUserId", "actorUserId", "actorRole", "erasedBio", reason)
+         VALUES ('seStudent', 'seMod', 'bde-moderator', 'old bio', 'insult'),
+                ('gaStudent', 'admin', 'platform-admin', 'old bio', 'insult')`
+      );
+    });
+
+    it('stores the place the act was taken for, and the capacity it was taken in', async () => {
+      const rows = (
+        await client.query(
+          `SELECT act, "actedAs", "actorId", "placeAssociationId"::text AS assoc, "placeAuthorId" AS author
+           FROM moderation_journal ORDER BY "createdAt", id`
+        )
+      ).rows;
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          {
+            act: 'post_hidden',
+            actedAs: 'moderator',
+            actorId: 'seMod',
+            assoc: null,
+            author: 'seStudent',
+          },
+          {
+            act: 'post_unmasked',
+            actedAs: 'moderator',
+            actorId: 'seMod',
+            assoc: A.clubSe,
+            author: 'seStudent',
+          },
+          {
+            act: 'comment_hidden',
+            actedAs: 'bureau',
+            actorId: 'clubHolder',
+            assoc: A.clubSe,
+            author: 'seStudent',
+          },
+          {
+            act: 'comment_hidden',
+            actedAs: 'author',
+            actorId: 'seStudent',
+            assoc: null,
+            author: 'gaStudent',
+          },
+          {
+            act: 'user_muted',
+            actedAs: 'platform',
+            actorId: 'admin',
+            assoc: null,
+            author: 'pdisStudent',
+          },
+        ])
+      );
+    });
+
+    it("a BDE moderator reads its BDE's acts and its own, never another BDE's, an institution's, a bureau's or the platform's", async () => {
+      expect(await acts('seMod2')).toEqual([
+        'bio_erased:seMod',
+        'post_hidden:seMod',
+        'post_unmasked:seMod',
+      ]);
+      expect(await acts('gaMod')).toEqual(['user_muted:gaMod']);
+    });
+
+    it("an institution's moderator reads its own content's acts and never an act on a student (decision 3, owner 2026-12-01)", async () => {
+      expect(await acts('instMod2')).toEqual(['post_hidden:instMod']);
+      expect(await acts('govMod')).toEqual([]);
+    });
+
+    it("a holder reads its bureau's acts; a person their own; the platform admin every row, the adopted bio erasures included", async () => {
+      expect(await acts('clubHolder2')).toEqual(['comment_hidden:clubHolder']);
+      expect(await acts('seStudent')).toEqual(['comment_hidden:seStudent']);
+      expect(await acts('nobody')).toEqual([]);
+      expect(await acts('admin', true)).toEqual([
+        'bio_erased:admin',
+        'bio_erased:seMod',
+        'comment_hidden:clubHolder',
+        'comment_hidden:seStudent',
+        'post_hidden:instMod',
+        'post_hidden:seMod',
+        'post_unmasked:seMod',
+        'user_muted:admin',
+        'user_muted:gaMod',
+        'user_unmuted:someone',
+      ]);
+    });
+
+    it('names the actor, and only a person who was the TARGET - never the author behind a post', async () => {
+      const rows = await read('admin', true);
+      const mute = rows.find((r) => r.act === 'user_muted' && r.actorId === 'gaMod')!;
+      expect(mute).toMatchObject({
+        actorName: 'gaMod',
+        targetUserId: 'gaStudent',
+        targetUserName: 'gaStudent',
+        reason: 'spam',
+      });
+      const hide = rows.find((r) => r.act === 'post_hidden' && r.actorId === 'seMod')!;
+      expect(hide).toMatchObject({ targetUserId: null, targetUserName: null });
+      const unmask = rows.find((r) => r.act === 'post_unmasked')!;
+      expect(unmask).toMatchObject({ placeName: 'clubSe' });
+    });
+
+    it('journals a moderation read ONCE per moderator and target, and an act that rolls back leaves no row', async () => {
+      const read1 = {
+        act: 'moderation_read',
+        capacity: 'moderator',
+        actorId: 'seMod',
+        target: { kind: 'post', id: P.seStudentPost },
+      } as const;
+      await journalModerationAct(db, read1);
+      await journalModerationAct(db, read1);
+      const count = async (act: string) =>
+        (
+          await client.query(`SELECT count(*)::int AS n FROM moderation_journal WHERE act = $1`, [
+            act,
+          ])
+        ).rows[0].n;
+      expect(await count('moderation_read')).toBe(1);
+
+      await client.query('BEGIN');
+      await journalModerationAct(db, {
+        act: 'post_deleted',
+        capacity: 'moderator',
+        actorId: 'seMod',
+        target: { kind: 'post', id: P.seStudentPost },
+      });
+      await client.query('ROLLBACK');
+      expect(await count('post_deleted')).toBe(0);
+    });
+
+    it('the erasure anonymises the actor per row (two erased readers of one post never collide) and the person acted on', async () => {
+      await journalModerationAct(db, {
+        act: 'moderation_read',
+        capacity: 'moderator',
+        actorId: 'seMod2',
+        target: { kind: 'post', id: P.seStudentPost },
+      });
+      const journalStatements = ERASURE_STATEMENTS.filter((st) =>
+        st.label.startsWith('moderation_journal')
+      );
+      expect(journalStatements.map((st) => st.label)).toEqual([
+        'moderation_journal_actor',
+        'moderation_journal_place_author',
+        'moderation_journal_target_person',
+      ]);
+      for (const erased of ['seMod', 'seMod2', 'gaStudent']) {
+        for (const st of journalStatements) await client.query(st.sql, erasureParams(st, erased));
+      }
+      const left = (
+        await client.query(
+          `SELECT count(*)::int AS n FROM moderation_journal
+          WHERE "actorId" IN ('seMod', 'seMod2', 'gaStudent') OR "placeAuthorId" = 'gaStudent' OR "targetId" = 'gaStudent'`
+        )
+      ).rows[0].n;
+      expect(left).toBe(0);
+      expect(
+        (
+          await client.query(
+            `SELECT count(*)::int AS n FROM moderation_journal WHERE act = 'moderation_read'`
+          )
+        ).rows[0].n
+      ).toBe(2);
     });
   });
 });

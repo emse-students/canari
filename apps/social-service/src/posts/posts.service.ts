@@ -153,6 +153,7 @@ import {
   type PostAccessIntent,
 } from '../spaces/reader-spaces';
 import { POST_EDIT_PUBLISHER_ONLY, bdeModerationReadsPostSql } from '../spaces/bde-moderation';
+import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 import { sameSideOfReviewCohort } from '../review-cohort';
 import { PINNED_FOR_VIEWER_IDS_SQL, pinnedForViewerSql, type PinSpace } from './space-pins';
 import { SpacePinsService } from './space-pins.service';
@@ -1377,7 +1378,7 @@ export class PostsService {
     postId: string,
     viewerId: string | undefined,
     intent: PostAccessIntent,
-    opts: { allowHidden?: boolean } = {}
+    opts: { allowHidden?: boolean; isGlobalAdmin?: boolean } = {}
   ): Promise<{ post: Post; blockedIds: string[] }> {
     const post = await this.postRepo.findOne({ where: { id: postId } });
     if (!post) {
@@ -2678,8 +2679,14 @@ export class PostsService {
     return served;
   }
 
-  /** Hides a post from public feeds pending review. Moderators of it only (`mayModeratePost`). */
-  async hidePostByModeration(postId: string): Promise<{ ok: boolean }> {
+  /**
+   * Hides a post from public feeds pending review. Moderators of it only (`mayModeratePost`). The
+   * act is journaled in its transaction (decision 13); a post already hidden is no act.
+   */
+  async hidePostByModeration(
+    postId: string,
+    actor: { userId: string; isGlobalAdmin: boolean }
+  ): Promise<{ ok: boolean }> {
     const post = await this.postRepo.findOne({ where: { id: postId } });
     if (!post) throw new NotFoundException('Post not found');
     if (!post.hiddenByModeration) {
@@ -2688,6 +2695,12 @@ export class PostsService {
         await manager.save(post);
         // D38: a hidden post loses every republication and pending repost proposal.
         const dropped = await dropRepublicationsOf(manager, postId);
+        await journalModerationAct(manager, {
+          act: 'post_hidden',
+          capacity: staffCapacity(actor.isGlobalAdmin),
+          actorId: actor.userId,
+          target: { kind: 'post', id: postId },
+        });
         this.logger.log(
           `[MODERATION] post ${postId} hidden: ${dropped.republications} republication(s), ` +
             `${dropped.proposals} pending proposal(s) removed`
@@ -2698,22 +2711,70 @@ export class PostsService {
     return { ok: true };
   }
 
-  /** Restores a moderation-hidden post to the feeds. Moderators of it only (`mayModeratePost`). */
-  async unhidePost(postId: string): Promise<{ ok: boolean }> {
-    await this.postRepo.manager.query(
-      `UPDATE posts SET "hiddenByModeration" = false WHERE id = $1`,
-      [postId]
+  /**
+   * Restores a moderation-hidden post to the feeds. Moderators of it only (`mayModeratePost`).
+   * Journaled when it changed something: a post that was not hidden is no act.
+   */
+  async unhidePost(
+    postId: string,
+    actor: { userId: string; isGlobalAdmin: boolean }
+  ): Promise<{ ok: boolean }> {
+    await this.moderatePostFlag(
+      postId,
+      actor,
+      'post_unhidden',
+      `"hiddenByModeration" = false`,
+      `"hiddenByModeration" = true`
     );
-    await this.invalidateListCache();
     return { ok: true };
   }
 
   /** Clears the anonymous flag, revealing the post's author again. One-directional: an author who
-   *  did not choose anonymity at creation has no route back into it later. */
-  async clearAnonymousFlag(postId: string): Promise<{ ok: boolean }> {
-    await this.postRepo.manager.query(`UPDATE posts SET anonymous = false WHERE id = $1`, [postId]);
-    await this.invalidateListCache();
+   *  did not choose anonymity at creation has no route back into it later. Journaled (decision 13). */
+  async clearAnonymousFlag(
+    postId: string,
+    actor: { userId: string; isGlobalAdmin: boolean }
+  ): Promise<{ ok: boolean }> {
+    await this.moderatePostFlag(
+      postId,
+      actor,
+      'post_unmasked',
+      `anonymous = false`,
+      `anonymous = true`
+    );
     return { ok: true };
+  }
+
+  /**
+   * One moderation write of a post's flag and its journal row, in ONE transaction: `set` is applied
+   * where `was` holds, and only a row that changed is an act to journal (a repeat changes nothing and
+   * says nothing).
+   */
+  private async moderatePostFlag(
+    postId: string,
+    actor: { userId: string; isGlobalAdmin: boolean },
+    act: 'post_unhidden' | 'post_unmasked',
+    set: string,
+    was: string
+  ): Promise<void> {
+    const changed = await this.postRepo.manager.transaction(async (manager) => {
+      const [, affected] = (await manager.query(
+        `UPDATE posts SET ${set} WHERE id = $1 AND ${was}`,
+        [postId]
+      )) as [unknown, number];
+      if (affected === 0) return false;
+      await journalModerationAct(manager, {
+        act,
+        capacity: staffCapacity(actor.isGlobalAdmin),
+        actorId: actor.userId,
+        target: { kind: 'post', id: postId },
+      });
+      return true;
+    });
+    this.logger.log(
+      `[MODERATION] post ${postId} ${act} by ${actor.userId.slice(0, 8)}: ${changed ? 'changed' : 'already so'}`
+    );
+    await this.invalidateListCache();
   }
 
   /**
@@ -2850,7 +2911,7 @@ export class PostsService {
     const allowHidden = opts?.allowHidden ?? (await this.moderatesPost(post.id, opts));
     const blockedIds = await this.assertOpenable(
       post,
-      { viewerId: opts?.viewerId, allowHidden },
+      { viewerId: opts?.viewerId, allowHidden, isGlobalAdmin: opts?.isGlobalAdmin === true },
       'READ_OR_REACT'
     );
     return this.serveToReader(
@@ -2889,7 +2950,7 @@ export class PostsService {
    */
   private async assertOpenable(
     post: Post,
-    opts: { allowHidden?: boolean; viewerId?: string },
+    opts: { allowHidden?: boolean; viewerId?: string; isGlobalAdmin?: boolean },
     intent: PostAccessIntent
   ): Promise<string[]> {
     const verdict = await readPostOpenVerdict(this.postRepo.manager, post, opts, intent);
@@ -3022,6 +3083,7 @@ export class PostsService {
         viewerId,
         isGlobalAdmin: opts.isGlobalAdmin === true,
       }),
+      isGlobalAdmin: opts.isGlobalAdmin === true,
     });
     const page = pageComments((post.comments ?? []) as any[], { ...opts, blockedIds });
     const isGlobalAdmin = opts.isGlobalAdmin === true;
@@ -3324,7 +3386,19 @@ export class PostsService {
     // The repository's remove clears `post.id` on the entity it was given, so the id is kept here
     // for the reel log lines below (they read `delete of undefined`).
     const removedPostId = post.id;
-    await this.postRepo.remove(post);
+    // A moderator's delete is an act its peers read (decision 13): journaled in the delete's own
+    // transaction, BEFORE the row goes, so the place is read from it. The publisher's is not moderation.
+    await this.postRepo.manager.transaction(async (manager) => {
+      if (capacity === 'moderator') {
+        await journalModerationAct(manager, {
+          act: 'post_deleted',
+          capacity: staffCapacity(isAdmin),
+          actorId: userId,
+          target: { kind: 'post', id: removedPostId },
+        });
+      }
+      await manager.withRepository(this.postRepo).remove(post);
+    });
     // After the delete has committed, and never gating it. The post is gone either way; the worst
     // a failure here costs is objects kept past the moment they stopped being referenced, which
     // the next `release` or a manual sweep still reaches.

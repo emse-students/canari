@@ -248,6 +248,50 @@ The lazy purge is gone, the cron is the only mechanism, and its clock is `review
 `createdAt` - keying it on filing would purge an old report the day after it was finally handled.
 **A mechanism can be correct and still be dead if something upstream empties its population first.**
 
+The moderation journal follows the same policy, by its own weekly cron (`purgeModerationJournal`,
+Sunday 04:35): a row is deleted 90 days after the act. ONE constant, `HANDLED_MODERATION_RECORD_DAYS`
+(`moderation/moderation-journal.ts`), is both clocks - the cron of the reports reads it too.
+
+### The moderation journal (decision 13)
+
+Built 2026-12-02 (migration 195, [the entry](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)).
+Every moderation act writes ONE row of `moderation_journal`, append-only, **in the act's own
+transaction**, through ONE helper, `journalModerationAct` (`moderation/moderation-journal.ts`): a
+failed or refused act writes none, and a journal write that fails takes the act down with it.
+
+- **The acts**: a report reviewed or dismissed; a mute and an unmute; a post hidden, unhidden,
+  unmasked (anonymity lifted) or deleted by staff; a comment removed, hidden or restored; a live cut,
+  a viewer removed, a chat line hidden; a broadcaster withdrawn or reinstated; a game score removed, a
+  game ban and its lift; a reported community nickname cleared by the platform admin; a moderation
+  READ of unpublished content (a post, its comments, a live's replay, a report's preview) - one row
+  per actor and target, deduplicated by a partial unique index, so reading again adds nothing. The
+  bio erasure is ADOPTED, not rewritten: the journal's read joins `bio_erasures` within the window.
+- **The capacity** is stored per row: `platform` (a global admin), `moderator` (a BDE's or an
+  institution's `MODERATE` member), `bureau` (a `POST_AS_ASSO` holder acting for its association's
+  place), `author` (a person on their own post or live). A caller states `owner`; the helper resolves
+  it to `bureau` or `author` from the place it reads in the same transaction.
+- **The place** is read AT the act and stored (association, place author, publisher), so a target
+  deleted since keeps its scope.
+- **Who reads a row** (`journalVisibleSql`, the lead's reading of 2026-11-15, reversible): its actor;
+  for a `moderator` row, whoever moderates the same place with the same authority - the BDE's
+  `MODERATE` members over a student's content (`bdeModeratesContentSql`), the institution's over its
+  own (`moderatesPublisherSql`), and an institution never reads a BDE's acts on students (**the red
+  line, owner 2026-12-01: an institution never moderates students**); for a `bureau` row, the
+  association's `POST_AS_ASSO` holders; a `platform` row only the platform admins, who read every row.
+  `GET /api/moderation/journal` has no door beyond sign-in: the scope IS the filter.
+- **What a row names**: the actor (that is the point), the place, and a person only when the person
+  was the act's TARGET (as the queue names a reported account). The person behind a post or comment is
+  never named - an anonymous post stays anonymous. The person acted on never reads the journal; the
+  notice is [its own entry](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md).
+- **Proof**: `moderation-journal.spec.ts` lists every route guarded by a moderation predicate or the
+  global-admin guard against the journal (a new act cannot forget it), checks every act literal is
+  written somewhere, and that nothing but the cron, the erasure and the helper writes the table;
+  `bde-moderation.integration.spec.ts` ("THE MODERATION JOURNAL") asserts the scope per place, the
+  dedupe, the rollback and the erasure against PostgreSQL.
+- **Exempt, deliberately**: the read of a queue's own lists (the hidden posts, the withdrawn
+  broadcasters, the standings, the bans) - they show state, not content; and a community's own
+  moderators renaming in their community ([parked](open-questions.md#is-a-communitys-own-moderation-journaled-parked-2026-12-02)).
+
 ### Who may read the queue
 
 `isContentModerator` (`MODERATES_SOMEWHERE_SQL`): a platform admin, a member holding `MODERATE` in a

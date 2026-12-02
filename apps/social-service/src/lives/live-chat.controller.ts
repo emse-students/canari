@@ -95,9 +95,8 @@ export class LiveChatController {
     // The route-params guard accepts either case; the stored ids are lowercase, so the id is normalised ONCE
     // here, as `cut` does, and every comparison below reads the same value.
     const liveId = id.toLowerCase();
-    const staff = await this.associations.mayModerateLive(caller, liveId, {
-      isGlobalAdmin: globalAdmin === 'true',
-    });
-    return this.chat.hide(caller, staff, liveId, messageId.toLowerCase());
+    const isGlobalAdmin = globalAdmin === 'true';
+    const staff = await this.associations.mayModerateLive(caller, liveId, { isGlobalAdmin });
+    return this.chat.hide(caller, staff, liveId, messageId.toLowerCase(), isGlobalAdmin);
   }
 }

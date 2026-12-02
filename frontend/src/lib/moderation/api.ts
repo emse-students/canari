@@ -286,6 +286,68 @@ export async function listMutedUsers(): Promise<MutedUser[]> {
   return request<MutedUser[]>('/api/moderation/muted');
 }
 
+/** Every act the moderation journal records (`moderation/moderation-journal.ts`, migration 195). */
+export type ModerationJournalAct =
+  | 'report_reviewed'
+  | 'report_dismissed'
+  | 'user_muted'
+  | 'user_unmuted'
+  | 'post_hidden'
+  | 'post_unhidden'
+  | 'post_unmasked'
+  | 'post_deleted'
+  | 'comment_removed'
+  | 'comment_hidden'
+  | 'comment_restored'
+  | 'live_cut'
+  | 'live_viewer_removed'
+  | 'live_chat_line_hidden'
+  | 'broadcaster_withdrawn'
+  | 'broadcaster_reinstated'
+  | 'game_score_removed'
+  | 'game_banned'
+  | 'game_unbanned'
+  | 'nickname_cleared'
+  | 'moderation_read'
+  | 'bio_erased';
+
+/** The authority an act was taken with: a platform admin, a `MODERATE` member, a bureau, an author. */
+export type ModerationJournalActedAs = 'platform' | 'moderator' | 'bureau' | 'author';
+
+/**
+ * One row of the moderation journal, as the server scoped it to the caller's peers (decision 13).
+ * The person behind a post or a comment is never named: only a person who was the act's TARGET.
+ */
+export interface ModerationJournalRow {
+  id: string;
+  act: ModerationJournalAct;
+  actedAs: ModerationJournalActedAs;
+  targetKind: 'post' | 'comment' | 'live' | 'live_chat' | 'user' | 'report' | 'game_score';
+  targetId: string;
+  parentId: string | null;
+  placeAssociationId: string | null;
+  placeName: string | null;
+  actorId: string;
+  actorName: string | null;
+  targetUserId: string | null;
+  targetUserName: string | null;
+  reason: string | null;
+  createdAt: string;
+}
+
+/** How many journal rows one read asks for; a full page means there may be more. */
+export const MODERATION_JOURNAL_PAGE = 50;
+
+/**
+ * One page of the moderation journal, newest first. No moderation flag is required: the server
+ * returns only the rows the caller may read - their own acts and their peers'.
+ */
+export async function listModerationJournal(offset = 0): Promise<ModerationJournalRow[]> {
+  return request<ModerationJournalRow[]>(
+    `/api/moderation/journal?limit=${MODERATION_JOURNAL_PAGE}&offset=${offset}`
+  );
+}
+
 /** Mute status returned to the restricted user (banner in the app). */
 export interface UserMuteStatus {
   isMuted: boolean;

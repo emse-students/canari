@@ -33,6 +33,7 @@ import {
 import { LivesService, liveEnded, type LiveOwners } from './lives.service';
 import { short } from './live-log';
 import { liveMentionRecipientsSql, parseChatMentions } from './live-mention';
+import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 
 /** A message as the poll serves it: ciphertext under the live key, base64 (C12). */
 export interface LiveChatMessageView {
@@ -529,7 +530,8 @@ export class LiveChatService {
     callerId: string,
     isStaff: boolean,
     liveId: string,
-    messageId: string
+    messageId: string,
+    isGlobalAdmin = false
   ): Promise<{ liveId: string; messageId: string; hidden: true; closedReports: number }> {
     const id = messageId.toLowerCase();
     // WHO the caller speaks as is asked BEFORE the lock, from the owners as stored - `mayAct` reads
@@ -546,7 +548,9 @@ export class LiveChatService {
       if (!live) {
         const cut = await this.lives.cutOf(tx, liveId);
         // Purged: no row stands, so staff's report closing is all that is left to do.
-        const closed = isStaff ? await this.closeReportsAsStaff(tx, liveId, id, callerId) : [];
+        const closed = isStaff
+          ? await this.closeReportsAsStaff(tx, liveId, id, callerId, isGlobalAdmin)
+          : [];
         if (closed.length > 0) return { by: null, closed, ended: true };
         // A live STAFF CUT and then purged answers its 410 `cut` (WP-L8's record), to the
         // callers who may moderate it; anyone else gets the 404.
@@ -572,7 +576,9 @@ export class LiveChatService {
       if (live.endedAt) {
         // Decision 18, as narrowed: staff close the line's open reports; the bureau hides a line that
         // still stands and closes nothing.
-        closed = isStaff ? await this.closeReportsAsStaff(tx, liveId, id, callerId) : [];
+        closed = isStaff
+          ? await this.closeReportsAsStaff(tx, liveId, id, callerId, isGlobalAdmin)
+          : [];
         // A staff member who also holds the live's association hides as its bureau too.
         const bureauHides = bureau && rows[0] !== undefined;
         if (closed.length === 0 && !bureauHides) {
@@ -593,8 +599,17 @@ export class LiveChatService {
           WHERE id = $1 AND "liveId" = $2`,
         [id, liveId, seq]
       );
+      // The act its peers read (decision 13): whoever speaks for the live hides as its owner (the
+      // bureau after the end included) unless this call closed reports, which only staff do.
+      const asOwner = (side === 'broadcaster' || side === 'association') && closed.length === 0;
+      await journalModerationAct(tx, {
+        act: 'live_chat_line_hidden',
+        capacity: asOwner ? 'owner' : staffCapacity(isGlobalAdmin),
+        actorId: callerId,
+        target: { kind: 'live_chat', id, liveId },
+      });
       return {
-        by: side === 'broadcaster' || side === 'association' ? side : 'staff',
+        by: asOwner ? side : 'staff',
         closed,
         ended: live.endedAt !== null,
       };
@@ -647,7 +662,8 @@ export class LiveChatService {
     tx: EntityManager,
     liveId: string,
     messageId: string,
-    reviewerId: string
+    reviewerId: string,
+    isGlobalAdmin: boolean
   ): Promise<string[]> {
     const own: unknown[] = await tx.query(
       `SELECT 1 FROM live_chat_reported_lines
@@ -668,6 +684,16 @@ export class LiveChatService {
         RETURNING r.id::text AS id`,
       [liveId, messageId, reviewerId]
     )) as [{ id: string }[], number];
+    // Each report closed is a review its peers read (decision 13), in the same transaction - the
+    // live purged included: the kept line still names the live's owners (migration 194).
+    for (const r of closed) {
+      await journalModerationAct(tx, {
+        act: 'report_reviewed',
+        capacity: staffCapacity(isGlobalAdmin),
+        actorId: reviewerId,
+        target: { kind: 'report', id: r.id },
+      });
+    }
     return closed.map((r) => r.id);
   }
 

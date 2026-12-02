@@ -223,6 +223,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // accounting trail, kept, its author anonymised.
   'payment_delegation_acceptances.acceptedByUserId': { action: 'anonymise' },
   'user_moderation.mutedBy': { action: 'anonymise' },
+  // The moderation journal (migration 195) keeps WHAT was done for its 90 days; who did it, and the
+  // person it was done to or whose content was the place, are anonymised. The read's own column of
+  // the target person is `targetId` (an act on a person), anonymised by the same rule.
+  'moderation_journal.actorId': { action: 'anonymise' },
+  'moderation_journal.placeAuthorId': { action: 'anonymise' },
   'document_reviewer_grants.grantedBy': { action: 'anonymise' },
   'minesweeper_bans.bannedBy': { action: 'anonymise' },
   'channels.allowedUsers': { action: 'anonymise' },
@@ -917,6 +922,20 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'moderation_muted',
     sql: `UPDATE user_moderation SET "mutedBy" = $2 WHERE "mutedBy" = $1`,
+  },
+  // Unique per row: `UQ_moderation_journal_read` is UNIQUE (actorId, targetKind, targetId) for the
+  // moderation reads, so two erased moderators who read the same post would collide on a constant.
+  {
+    label: 'moderation_journal_actor',
+    sql: `UPDATE moderation_journal SET "actorId" = '[deleted]:' || id::text WHERE "actorId" = $1`,
+  },
+  {
+    label: 'moderation_journal_place_author',
+    sql: `UPDATE moderation_journal SET "placeAuthorId" = $2 WHERE "placeAuthorId" = $1`,
+  },
+  {
+    label: 'moderation_journal_target_person',
+    sql: `UPDATE moderation_journal SET "targetId" = $2 WHERE "targetKind" = 'user' AND "targetId" = $1`,
   },
   {
     label: 'reviewer_granted',

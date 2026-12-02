@@ -105,7 +105,7 @@ export class LivesController {
   ) {
     const caller = await this.assertStaff(userId, globalAdmin, 'LIVE_WITHDRAWAL_FORBIDDEN');
     await this.assertModeratesBroadcaster(caller, globalAdmin, target);
-    return this.lives.withdraw(caller, target, body ?? {});
+    return this.lives.withdraw(caller, target, body ?? {}, globalAdmin === 'true');
   }
 
   /**
@@ -152,7 +152,7 @@ export class LivesController {
   ) {
     const caller = await this.assertStaff(userId, globalAdmin, 'LIVE_WITHDRAWAL_FORBIDDEN');
     await this.assertModeratesBroadcaster(caller, globalAdmin, target);
-    return this.lives.liftWithdrawal(caller, target);
+    return this.lives.liftWithdrawal(caller, target, globalAdmin === 'true');
   }
 
   /**
@@ -427,6 +427,6 @@ export class LivesController {
     if (!(await this.associations.mayModerateLive(caller, liveId, { isGlobalAdmin }))) {
       await this.associations.refuseModeration(caller, { kind: 'live', id: liveId });
     }
-    return this.lives.cut(caller, liveId, body ?? {});
+    return this.lives.cut(caller, liveId, body ?? {}, isGlobalAdmin);
   }
 }

@@ -32,6 +32,7 @@ import { UserProfileService } from '../associations/user-profile.service';
 import type { AssociationMember } from '../associations/entities/association-member.entity';
 import type { Association } from '../associations/entities/association.entity';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -51,12 +52,15 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
   /**
    * Runs `hook` once, at the first moment a concurrent writer can land between the service's read
    * of `repo` and its write: right after its next `findOne` has answered, or right before its
-   * next `update`/`save`/`query` when it reads nothing first. Every spy is gone before `hook` runs, so
-   * the hook's own calls are real. Answers whether it ran, so a case proves its interleaving.
+   * next `update`/`save`/`query` when it reads nothing first - or, with `opts.transaction`, right before
+   * the transaction it opens on the repository's manager (a mute and an unmute journal themselves in
+   * one, decision 13). Every spy is gone before `hook` runs, so the hook's own calls are real. Answers
+   * whether it ran, so a case proves its interleaving.
    */
   const interleave = <T extends object>(
     repo: Repository<T>,
-    hook: () => Promise<unknown>
+    hook: () => Promise<unknown>,
+    opts: { transaction?: boolean } = {}
   ): (() => boolean) => {
     let ran = false;
     const spies: jest.SpyInstance[] = [];
@@ -83,8 +87,30 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
         }) as never)
       );
     }
+    if (opts.transaction) {
+      const manager = repo.manager as unknown as Record<
+        string,
+        (...a: unknown[]) => Promise<unknown>
+      >;
+      const open = manager.transaction.bind(repo.manager);
+      spies.push(
+        jest.spyOn(repo.manager, 'transaction').mockImplementation((async (...args: unknown[]) => {
+          await fire();
+          return open(...args);
+        }) as never)
+      );
+    }
     return () => ran;
   };
+
+  /** The journal rows naming `userId` as their target, oldest first (`act:actor`). */
+  const journaled = async (userId: string): Promise<string[]> =>
+    (
+      (await ds.query(
+        `SELECT act, "actorId" FROM moderation_journal WHERE "targetId" = $1 ORDER BY "createdAt", act`,
+        [userId]
+      )) as { act: string; actorId: string }[]
+    ).map((r) => `${r.act}:${r.actorId}`);
 
   // ONE issuer for every grant: a renewal is a grant by the association that issued the row (a
   // grant never renews a row another association issued).
@@ -119,6 +145,7 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
     });
     await ds.initialize();
     await ds.synchronize();
+    await createModerationJournal(ds);
     tags = ds.getRepository(UserTag);
     mutes = ds.getRepository(UserModeration);
     tagService = new UserTagService(tags);
@@ -166,14 +193,16 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
   it('an unmute across a deletion of the record is refused and leaves no record', async () => {
     const userId = crypto.randomUUID();
     await moderation.muteUser(userId, 'moderator', 'reason');
-    const ran = interleave(mutes, () => mutes.delete({ userId }));
-    const outcome = await moderation.unmuteUser(userId).then(
+    const ran = interleave(mutes, () => mutes.delete({ userId }), { transaction: true });
+    const outcome = await moderation.unmuteUser(userId, 'moderator').then(
       () => 'unmuted',
       (e: unknown) => e
     );
     expect(ran()).toBe(true);
     expect(outcome).toBeInstanceOf(NotFoundException);
     expect(await mutes.findOne({ where: { userId } })).toBeNull();
+    // The refused unmute rolled back with its journal row: the mute alone is journaled.
+    expect(await journaled(userId)).toEqual(['user_muted:moderator']);
 
     takeLogged(
       'warn',
@@ -190,12 +219,18 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
       mutedBy: 'moderator-2',
       mutedReason: 'again',
     });
-    await moderation.unmuteUser(userId);
+    await moderation.unmuteUser(userId, 'moderator');
     expect(await mutes.findOne({ where: { userId } })).toMatchObject({
       isMuted: false,
       mutedBy: null,
       mutedReason: null,
     });
+    // A mute row keeps only its last writer; the journal keeps every act, each with its actor.
+    expect(await journaled(userId)).toEqual([
+      'user_muted:moderator',
+      'user_muted:moderator-2',
+      'user_unmuted:moderator',
+    ]);
   });
 
   it('two first grants of one tag leave ONE row and neither fails', async () => {
@@ -209,7 +244,9 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
 
   it('two first mutes of one user leave ONE record holding the later mute', async () => {
     const userId = crypto.randomUUID();
-    const ran = interleave(mutes, () => moderation.muteUser(userId, 'inner', 'first'));
+    const ran = interleave(mutes, () => moderation.muteUser(userId, 'inner', 'first'), {
+      transaction: true,
+    });
     await moderation.muteUser(userId, 'outer', 'second');
     expect(ran()).toBe(true);
     expect(await mutes.count({ where: { userId } })).toBe(1);
@@ -224,7 +261,8 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
     reports.save(
       reports.create({
         reporterId: crypto.randomUUID(),
-        contentType: 'post',
+        // About a person: the journal places a person's report without reading the post tables.
+        contentType: 'user',
         contentId: crypto.randomUUID(),
         reason: 'spam',
         reportedUserId: crypto.randomUUID(),
@@ -233,8 +271,11 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
 
   it('a review writes its three columns and keeps a party rewritten since its read', async () => {
     const filed = await report();
-    const ran = interleave(reports, () =>
-      reports.update({ id: filed.id }, { reporterId: '[deleted]', reportedUserId: '[deleted]' })
+    const ran = interleave(
+      reports,
+      () =>
+        reports.update({ id: filed.id }, { reporterId: '[deleted]', reportedUserId: '[deleted]' }),
+      { transaction: true }
     );
     const reviewed = await moderation.reviewReport(filed.id, 'moderator', 'reviewed');
     expect(ran()).toBe(true);
@@ -249,7 +290,7 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
 
   it('a review of a report deleted since is refused and leaves no report', async () => {
     const filed = await report();
-    const ran = interleave(reports, () => reports.delete({ id: filed.id }));
+    const ran = interleave(reports, () => reports.delete({ id: filed.id }), { transaction: true });
     const outcome = await moderation.reviewReport(filed.id, 'moderator', 'dismissed').then(
       () => 'reviewed',
       (e: unknown) => e
