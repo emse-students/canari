@@ -590,6 +590,7 @@
   "call_group_calls_disabled": "Group calls are not available yet. Call one person instead.",
   "call_room_full": "This group call is full.",
   "call_group_relay_unavailable": "Group calls are unavailable for now. Try again later.",
+  "call_group_already_over": "This group call has already ended.",
   "call_group_client_too_old": "Update the app to join this group call.",
   "call_setup_failed": "The call could not start. Try again in a moment.",
   "call_e2e_key_mismatch": "The call's sound or video cannot be decrypted: your device and the other person's are out of sync. Hang up, make sure both of you have the latest version of the app, open the conversation, then call again.",

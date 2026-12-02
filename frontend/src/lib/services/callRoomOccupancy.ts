@@ -1,0 +1,65 @@
+/**
+ * WHO ELSE HOLDS A SEAT IN THIS CALL'S ROOM, as the relay (`apps/call-service`) says it - never as
+ * this device's peer connections say it. A leg that failed to connect, or one still negotiating,
+ * is not a participant gone: the relay's seat is the fact, and its frames are the only source.
+ *
+ * - `Joined { others }` seats this device and states how many seats OTHER users hold, an away seat
+ *   counted (it may resume). Those seats are then named one by one by the `PeerAway` / `PeerReady`
+ *   frames the relay sends right behind the `Joined`, on the same socket, so until each is named it
+ *   is counted as `unnamed` - the count never dips below the truth between two frames.
+ * - `PeerReady` / `PeerAway { peer }` names a seat; `PeerLeft { peer }` frees one.
+ *
+ * A group call reads it twice (gate of the `group_calls_mode` flip, 2026-11-16): an ANSWER told
+ * `others: 0` joined a room every other participant already left, and a hangup that leaves the room
+ * empty says so (`roomEmpty`), which stops the ring of a member still rung for it. A relay older
+ * than the count says nothing (`statedAtJoin === null`): nothing is inferred from its silence.
+ */
+export class CallRoomOccupancy {
+  private seated = false;
+  private others = new Set<string>();
+  private unnamed = 0;
+  private stated: number | null = null;
+
+  /** This device's `Joined` (a first join or a resume): `others` as the relay stated it, if it did. */
+  joined(others: number | undefined): void {
+    this.seated = true;
+    this.others.clear();
+    this.stated = typeof others === 'number' ? others : null;
+    this.unnamed = this.stated ?? 0;
+  }
+
+  /** `PeerReady` / `PeerAway` named the seat of `user` (lowercased by the caller). */
+  named(user: string): void {
+    if (this.others.has(user)) return;
+    this.others.add(user);
+    if (this.unnamed > 0) this.unnamed -= 1;
+  }
+
+  /** `PeerLeft` freed the seat of `user`. */
+  left(user: string): void {
+    this.others.delete(user);
+  }
+
+  /** The seats other users hold now, as far as the relay has said. */
+  get count(): number {
+    return this.others.size + this.unnamed;
+  }
+
+  /** The `others` of the last `Joined`, or null when this device is not seated or the relay is older than the count. */
+  get statedAtJoin(): number | null {
+    return this.stated;
+  }
+
+  /** This device holds a seat and no other user does: leaving it leaves the room empty. */
+  get leavesEmpty(): boolean {
+    return this.seated && this.count === 0;
+  }
+
+  /** The call is over: nothing is seated any more. */
+  reset(): void {
+    this.seated = false;
+    this.others.clear();
+    this.unnamed = 0;
+    this.stated = null;
+  }
+}

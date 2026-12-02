@@ -635,6 +635,7 @@
   "call_group_calls_disabled": "Les appels de groupe ne sont pas encore disponibles. Appelez une seule personne.",
   "call_room_full": "Cet appel de groupe est complet.",
   "call_group_relay_unavailable": "Les appels de groupe sont momentanément indisponibles. Réessayez plus tard.",
+  "call_group_already_over": "Cet appel de groupe est déjà terminé.",
   "call_group_client_too_old": "Mettez l'application à jour pour rejoindre cet appel de groupe.",
   "call_setup_failed": "L'appel n'a pas pu démarrer. Réessayez dans un instant.",
   "call_e2e_key_mismatch": "Le son ou la vidéo de l'appel ne peut pas être déchiffré : votre appareil et celui de votre correspondant ne sont pas synchronisés. Raccrochez, vérifiez que vous avez tous les deux la dernière version de l'application, ouvrez la conversation, puis rappelez.",

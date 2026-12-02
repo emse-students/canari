@@ -6126,12 +6126,71 @@ describe('a group call, client side (WP-GC2)', () => {
     carol.remoteOfferAdds('audio');
     expect([...get(service.remoteStreams).keys()]).toContain('bob');
 
-    ws.deliver({ type: 'PeerReady', initiator: true, peer: 'bob:seat-b2' });
+    // The relay's wire (WP-GC8): the SAME `peer`, a user id, and no `resumed`.
+    ws.deliver({ type: 'PeerReady', initiator: true, peer: 'bob' });
     await settle();
 
     expect(bob.closed).toBe(true);
     expect([...get(service.remoteStreams).keys()]).not.toContain('bob');
     expect([...get(service.remoteStreams).keys()]).toContain('carol');
+  });
+
+  /**
+   * One device per user (WP-GC8, decided 2026-11-13): bob's second device replaces his first. The
+   * relay announces it to every present participant as ONE `PeerReady { peer: "bob" }` without
+   * `resumed` - the same `peer` as before, a USER id, never a seat id - and no `PeerLeft`.
+   */
+  it("a participant's second device replaces the first on the relay's wire: that leg is rebuilt, the others and the call stay", async () => {
+    const service = new CallService(fakeMls);
+    const { ws, bob, carol } = await groupCallWithTwo(service);
+    const heldBefore = FakePeerConnection.instances.length;
+
+    // The relay's wire names a user id: the replaced and the new device share it.
+    ws.deliver({ type: 'PeerReady', initiator: true, peer: 'bob' });
+    await settle();
+
+    // bob's leg to the OLD device is closed and a new one is built; carol's is untouched.
+    expect(bob.closed).toBe(true);
+    expect(carol.closed).toBe(false);
+    expect(FakePeerConnection.instances).toHaveLength(heldBefore + 1);
+    const fresh = FakePeerConnection.instances[FakePeerConnection.instances.length - 1];
+    expect(fresh.closed).toBe(false);
+    expect(get(service.callState)).toBe('incall');
+    expect(
+      get(service.groupTiles)
+        .map((t) => t.userId)
+        .sort()
+    ).toEqual(['bob', 'carol']);
+    // The role is read from THIS `PeerReady` (the pair's sides may flip), never kept from the old
+    // leg: as the initiator the new leg offers, addressed to bob's user id (the first pairing's
+    // offer went to the seat id this fixture paired under).
+    await fresh.onnegotiationneeded?.();
+    await settle();
+    expect(ws.framesOfType('Offer').filter((f) => f.to === 'bob')).toHaveLength(1);
+
+    // A frame the replaced device sent for the old leg and that reaches the NEW leg anyway must be
+    // survived as a logged, ignored answer - never a failed leg or an ended call.
+    ws.deliver({ type: 'Answer', sdp: answerSdp, from: 'bob' });
+    await settle();
+    expect(get(service.callState)).toBe('incall');
+    expect(fresh.closed).toBe(false);
+
+    // The call goes on with carol: bob's departure closes the new leg only, and the call stays.
+    ws.deliver({ type: 'PeerLeft', peer: 'bob' });
+    await settle();
+    expect(fresh.closed).toBe(true);
+    expect(carol.closed).toBe(false);
+    expect(get(service.callState)).toBe('incall');
+  });
+
+  it('the replaced device itself is told with a PeerLeft naming nobody and ends its call', async () => {
+    const service = new CallService(fakeMls);
+    const { ws } = await groupCallWithTwo(service);
+
+    ws.deliver({ type: 'PeerLeft' });
+    await settle();
+
+    expect(get(service.callState)).toBe('ended');
   });
 
   it('a PeerAway pauses only that leg', async () => {
@@ -6357,6 +6416,178 @@ describe('a group call, client side (WP-GC2)', () => {
     expect(new URL(token!).searchParams.get('groupCallVersion')).toBe('1');
     // The callee's own answered notice travels as the group call's kind.
     expect(sentGroupFrames().some((m) => m?.groupCall?.answered)).toBe(true);
+  });
+
+  /**
+   * A member rung by bob's group call, answering it. The relay's `Joined` carries `joined` - its
+   * `others` count, or nothing (a relay older than the count).
+   */
+  async function answeredMember(service: CallService, joined: Record<string, unknown>) {
+    server.seats = 4;
+    await service.handleCallSignal(
+      'bob',
+      'group-1',
+      mkCallInvite('room-1', false, 'device-b', 60_000).call!,
+      'alice',
+      'device-1',
+      true
+    );
+    const before = FakeSocket.instances.length;
+    const accepted = service.acceptCall('group-1', 'room-1');
+    await settle();
+    const ws = FakeSocket.instances[before];
+    ws.open();
+    ws.deliver({ type: 'Joined', room_id: 'room-1', ...joined });
+    await accepted;
+    await settle();
+    return ws;
+  }
+
+  /** The group hangups this device sent since `from` (an index into the sent MLS messages). */
+  const groupHangupsSince = (from: number) =>
+    vi
+      .mocked(fakeMls.sendMessage)
+      .mock.calls.slice(from)
+      .map((c) => decodeAppMessage((c as unknown as [string, Uint8Array])[1]))
+      .filter((m) => m?.groupCall?.hangup)
+      .map((m) => m!.groupCall!);
+
+  it('an answer into a room every other participant already left ends the call, saying the room is empty, with no missed record', async () => {
+    const chat = { onCallStarted: vi.fn(), onCallEnded: vi.fn() };
+    const service = new CallService(fakeMls);
+    service.setChatNotifier(chat);
+    const { showToast } = await import('$lib/stores/toast.svelte');
+    vi.mocked(showToast).mockClear();
+    const sentBefore = vi.mocked(fakeMls.sendMessage).mock.calls.length;
+
+    await answeredMember(service, { others: 0 });
+
+    expect(get(service.callState)).toBe('ended');
+    expect(showToast).toHaveBeenCalledWith(m.call_group_already_over(), 'info');
+    const hangups = groupHangupsSince(sentBefore);
+    expect(hangups).toHaveLength(1);
+    expect(hangups[0].roomEmpty).toBe(true);
+    expect(hangups[0].endReason ?? 0).toBe(0);
+    // This device answered: its record is an answered call's (no outcome), never a missed one.
+    expect(chat.onCallEnded).toHaveBeenCalledTimes(1);
+    expect(chat.onCallEnded.mock.calls[0][3]).toBeUndefined();
+  });
+
+  it('an answer into a room others still hold waits for their pairings', async () => {
+    const service = new CallService(fakeMls);
+
+    await answeredMember(service, { others: 2 });
+
+    expect(get(service.callState)).toBe('incall');
+  });
+
+  it('an answer through a relay older than the seat count waits for a pairing, as before, and says why', async () => {
+    const service = new CallService(fakeMls);
+    const { appendLog } = await import('$lib/utils/sessionLog');
+    vi.mocked(appendLog).mockClear();
+
+    await answeredMember(service, {});
+
+    expect(get(service.callState)).toBe('incall');
+    expect(
+      vi.mocked(appendLog).mock.calls.some(([l]) => String(l).includes('states no seat count'))
+    ).toBe(true);
+  });
+
+  it("the caller's own empty room ends nothing: it is empty by design until someone answers", async () => {
+    const service = new CallService(fakeMls);
+    server.seats = 4;
+    const started = service.startCall('group-1', false);
+    await settle();
+    const ws = FakeSocket.instances[0];
+    ws.open();
+    ws.deliver({ type: 'Joined', room_id: 'room-1', others: 0 });
+    await started;
+    await settle();
+
+    expect(get(service.callState)).toBe('calling');
+  });
+
+  it("a leg that failed is not a participant gone: its seat still holds the room, so the call's end sends no ring-end and claims no empty room", async () => {
+    const service = new CallService(fakeMls);
+    const ws = await groupCaller(service);
+    // Bob is seated and paired, but no media path to him ever connects.
+    ws.deliver({ type: 'PeerReady', initiator: true, peer: BOB });
+    await settle();
+    order.length = 0;
+    const sentBefore = vi.mocked(fakeMls.sendMessage).mock.calls.length;
+
+    FakePeerConnection.instances[0].setIce('failed');
+    await settle();
+
+    // The last leg closed, so the call ends here - but bob still holds his seat (no PeerLeft):
+    // members still rung may join him, and nobody is told the room is empty.
+    expect(get(service.callState)).toBe('ended');
+    expect(order).not.toContain('api:/api/calls/ring-end');
+    const hangups = groupHangupsSince(sentBefore);
+    expect(hangups).toHaveLength(1);
+    expect(hangups[0].roomEmpty ?? false).toBe(false);
+  });
+
+  it("a ringing member's ring stops on the LAST participant's hangup of an answered call, not on the first", async () => {
+    // The first to leave: a member who answered, paired with bob (the caller), and hangs up while
+    // bob is still in the room.
+    const first = new CallService(fakeMls);
+    const firstWs = await answeredMember(first, { others: 1 });
+    firstWs.deliver({ type: 'PeerReady', initiator: false, peer: 'bob' });
+    await settle();
+    let sentBefore = vi.mocked(fakeMls.sendMessage).mock.calls.length;
+    first.endCall();
+    await settle();
+    const [firstHangup] = groupHangupsSince(sentBefore);
+    expect(firstHangup.roomEmpty ?? false).toBe(false);
+
+    // The last to leave: another member, whose last other participant leaves the room.
+    const last = new CallService(fakeMls);
+    const lastWs = await answeredMember(last, { others: 1 });
+    lastWs.deliver({ type: 'PeerReady', initiator: false, peer: 'bob' });
+    await settle();
+    const { apiFetch } = await import('$lib/utils/apiFetch');
+    vi.mocked(apiFetch).mockClear();
+    sentBefore = vi.mocked(fakeMls.sendMessage).mock.calls.length;
+    lastWs.deliver({ type: 'PeerLeft', peer: 'bob' });
+    await settle();
+    const [lastHangup] = groupHangupsSince(sentBefore);
+    expect(lastHangup.roomEmpty).toBe(true);
+    // The server's ring-end names the fact that closed the ring (WP-GC7, the client line).
+    const ringEnds = vi
+      .mocked(apiFetch)
+      .mock.calls.filter(([url]) => String(url).includes('/api/calls/ring-end'))
+      .map(([, init]) => JSON.parse(String(init?.body)).reason);
+    expect(ringEnds).toEqual(['room-empty']);
+
+    // A third member, still rung by bob's call.
+    const chat = { onCallStarted: vi.fn(), onCallEnded: vi.fn() };
+    const rung = new CallService(fakeMls);
+    rung.setChatNotifier(chat);
+    await rung.handleCallSignal(
+      'bob',
+      'group-1',
+      mkCallInvite('room-1', false, 'device-b', 60_000).call!,
+      'carol',
+      'device-c',
+      true
+    );
+    expect(get(rung.callState)).toBe('incoming');
+
+    await rung.handleCallSignal('dave', 'group-1', firstHangup, 'carol', 'device-c', true);
+    expect(get(rung.callState)).toBe('incoming');
+
+    await rung.handleCallSignal('erin', 'group-1', lastHangup, 'carol', 'device-c', true);
+    expect(get(rung.callState)).toBe('idle');
+    // Nobody else writes this member's record of a call others answered: it writes its missed one.
+    expect(chat.onCallEnded).toHaveBeenCalledWith(
+      'group-1',
+      'room-1',
+      ENDED_AT,
+      'not-answered',
+      'bob'
+    );
   });
 
   it('refuses an answer whose token says 1:1 for an invite that rang as a group call', async () => {
