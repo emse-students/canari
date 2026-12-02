@@ -1987,6 +1987,10 @@ export async function loginImpl(
         // A PIN-DERIVED KEY THE STATE REFUSES: reset elsewhere, or changed elsewhere? The salt the
         // state was sealed under says, and only it (`pinSaltSealedUnder.ts`).
         if (unlockSalt !== null && atRestScheme === 'pin-derived') {
+          // The lock is asked only for a failure the refinement reads - the two sealed-state codes.
+          const sealedState =
+            failure.code === 'local_state_sealed_under_old_pin' ||
+            failure.code === 'local_state_unopenable';
           throw refineSealedStateFailure(
             failure,
             sealedStateCause(
@@ -1994,7 +1998,7 @@ export async function loginImpl(
               await pinSaltFingerprint(unlockSalt)
             ),
             cb.log,
-            await resealOwedElsewhere(ctx.getUserId(), cb.log)
+            sealedState && (await resealOwedElsewhere(ctx.getUserId(), cb.log))
           );
         }
         throw failure;
@@ -3633,6 +3637,10 @@ export async function runResealKeyChange(
 ): Promise<void> {
   const userId = ctx.getUserId();
   heldResealKey = { userId, key: oldKeyB64 };
+  // PUBLISHED BEFORE THE MOVE, for as long as the key is held: a sibling queued behind the move's
+  // device-key lock must find the marker the moment it can look, and every exit that drops the key
+  // (`forgetHeldResealKey`) withdraws it - an unexpected throw keeps both.
+  holdResealOwed(userId, log);
   try {
     await performPinChange(
       {
@@ -3648,8 +3656,9 @@ export async function runResealKeyChange(
   } catch (e) {
     if (e instanceof KeyChangeSupersededError) {
       // Nothing moved in THIS ATTEMPT. On a first attempt the other realm moved from the same old key
-      // and holds it; on a retry after an interruption here, what that realm did with stores left
-      // partly under each key is its own move's to finish - this tab cannot know more, and reloads.
+      // and holds it. On a retry after an interruption here, the reload drops this tab's only copy of
+      // the old key over stores partly moved - parked as a principle-2 question
+      // (docs/wiki/open-questions.md, "A re-seal superseded on its retry").
       forgetHeldResealKey('another realm moved the key first');
       endIntoKeyRecovery('another tab moved the device key first, during a re-seal');
       throw new LocalizedError(m.auth_pin_reseal_superseded());
@@ -3666,8 +3675,6 @@ export async function runResealKeyChange(
         `[PIN_RESEAL] ERROR: interrupted at the ${e.stage} step with data moved - the session runs on ` +
           'with the old key held in memory, and the re-seal is asked again'
       );
-      // Other tabs must not offer the restart over stores this tab can still finish moving.
-      holdResealOwed(userId, log);
       throw new LocalizedError(m.auth_pin_reseal_interrupted());
     }
     throw e;

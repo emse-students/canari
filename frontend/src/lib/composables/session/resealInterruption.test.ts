@@ -139,6 +139,28 @@ describe('runResealKeyChange - the re-seal ending', () => {
     expect(releaseResealOwed).toHaveBeenCalledWith('user-1');
   });
 
+  it('publishes the marker BEFORE the move and keeps it for the whole move', async () => {
+    const ctx = fakeCtx();
+    holdResealOwed.mockClear();
+    releaseResealOwed.mockClear();
+    performPinChange.mockImplementationOnce(async () => {
+      // Inside the move: a sibling queued behind the device-key lock already finds the marker.
+      expect(holdResealOwed).toHaveBeenCalledWith('user-1');
+      expect(releaseResealOwed).not.toHaveBeenCalled();
+    });
+    await runResealKeyChange(ctx, vi.fn(), 'OLD', 'NEW');
+    expect(releaseResealOwed).toHaveBeenCalledWith('user-1');
+  });
+
+  it('an unexpected throw keeps the held key AND the marker - they live and go together', async () => {
+    const ctx = fakeCtx();
+    releaseResealOwed.mockClear();
+    performPinChange.mockRejectedValueOnce(new Error('untyped'));
+    await expect(runResealKeyChange(ctx, vi.fn(), 'OLD', 'NEW')).rejects.toThrow('untyped');
+    expect(resealOldKeyFor(ctx)).toBe('OLD');
+    expect(releaseResealOwed).not.toHaveBeenCalled();
+  });
+
   it('an interruption that moved nothing runs on and drops the held key', async () => {
     const ctx = fakeCtx();
     performPinChange.mockRejectedValueOnce(

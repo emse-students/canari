@@ -2135,24 +2135,35 @@ After a reset, no PIN derives the old key, and ending the session would drop the
     reads with the old key, so the rows already moved are hidden from it, and an outbox entry already
     moved waits. Interrupted at the `mls` stage, the session key is already the new one, so the rows
     NOT yet moved are the hidden ones. The retry ends both cases.
-  - **Other tabs are told, with no key.** While the key is held, the tab holds a Web Lock named
-    after the account (`resealOwedLock.ts`). Another tab reloaded meanwhile meets a state the new PIN
-    does not open, which would offer the restart ALONE, and the restart wipes the shared stores this
-    tab can still finish moving. The gate reads the lock and answers `reseal_owed_elsewhere`:
-    neither the restart nor the old-PIN recovery is offered, and the message says to finish in the
-    other tab. The restart re-reads the lock at the click.
+  - **Other tabs are told, with no key.** For as long as the key is held, the tab holds a Web Lock
+    named after the account (`resealOwedLock.ts`). It is published BEFORE the move starts, so a
+    sibling queued behind the move's device-key lock finds it as soon as it can look. Every exit that
+    drops the key withdraws it, and an unexpected throw keeps both.
+    - **Why it matters.** Another tab reloaded meanwhile meets a state the new PIN does not open,
+      which would offer the restart ALONE. The restart wipes the shared stores this tab can still
+      finish moving.
+    - **What the gate does.** It reads the lock and answers `reseal_owed_elsewhere`. It offers no
+      restart, no old-PIN recovery, and no forgot-PIN reset. The forgot-PIN reset would wipe the same
+      stores AND reset the account's PIN a second time; `GateFacts.resealOwedElsewhere` withholds it.
+      The message says to finish in the other tab.
+    - **Checked again at the click.** Both the restart and the forgot-PIN reset re-read the lock
+      when clicked.
   - **Why a lock and not a stored flag.** The browser releases a dead or reloaded tab's locks, so
-    the marker never outlives the held key, and no clock decides when it is stale. Without Web Locks
-    (an old WebView), the holder says so at ERROR, and the gate decides as before.
+    the marker never outlives the held key, and no clock decides when it is stale.
+    - **No Web Locks:** in practice a single-realm WebView, with no other tab to tell. The holder
+      says so at ERROR, once per page.
+    - **A rejected lock request:** said at ERROR. Only the other tabs' warning is missing; the held
+      key is unaffected.
   The retry moves from the held key, even if the session key is already the new one (the MLS step
   comes after it). It skips what already moved: `resealDeviceKeyStores` counts those rows
   `alreadyNew`, and the MLS step re-runs from the live client.
 - **Interrupted with nothing moved:** the session runs on unchanged.
 - **Another realm moved the key first** (`KeyChangeSupersededError`): this is the one ending.
   Nothing moved in THIS ATTEMPT. On a first attempt, the other realm moved from the same old key and
-  holds it. On a retry after an interruption here, what the other realm did with stores left partly
-  under each key is for its own move to finish; this tab cannot know more. It reloads to the gate,
-  which the account's current PIN opens.
+  holds it. It reloads to the gate, which the account's current PIN opens. On a RETRY after an
+  interruption here, that reload drops this tab's only copy of the old key over stores partly moved.
+  This is parked as a principle-2 question in
+  [open-questions](../../open-questions.md#a-re-seal-superseded-on-its-retry-parked-2026-12-02-principle-2).
 - **Wording:** no message of the re-seal mentions the old PIN.
 - **The held key is dropped** when the move finishes, when nothing had moved, and when the session
   ends (`endSessionImpl`).

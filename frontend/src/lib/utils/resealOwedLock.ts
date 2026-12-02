@@ -13,8 +13,10 @@
  * can never leave a restart withheld forever, and no clock decides when it is stale. The lock carries
  * the account id and nothing else - no key material.
  *
- * No Web Locks (an old WebView): the marker cannot be published, said at ERROR once by the holder;
- * the gate then decides as before.
+ * No Web Locks: in practice a single-realm WebView (an old shell), where no other tab exists to be
+ * told - so "not owed elsewhere" is the true answer there. The holder says it at ERROR once per page.
+ * A REJECTED request (the lock manager refused it) publishes nothing and is said at ERROR; the held
+ * key itself is unaffected, only the other tabs' warning is missing.
  */
 
 const LOCK_PREFIX = 'canari-reseal-owed:';
@@ -31,6 +33,8 @@ function webLocks(): LockManager | null {
 
 /** The release of the lock this realm holds, by account. */
 const held = new Map<string, () => void>();
+/** Whether the missing Web Locks were already said this page. */
+let saidNoLocks = false;
 
 /**
  * Publishes that `userId`'s re-seal is owed in THIS realm, until {@link releaseResealOwed}.
@@ -40,7 +44,10 @@ export function holdResealOwed(userId: string, log: (msg: string) => void): void
   if (held.has(userId)) return;
   const locks = webLocks();
   if (!locks) {
-    log('[PIN_RESEAL] ERROR: no Web Locks here - other tabs cannot be told a re-seal is owed');
+    if (!saidNoLocks) {
+      saidNoLocks = true;
+      log('[PIN_RESEAL] ERROR: no Web Locks here - other tabs cannot be told a re-seal is owed');
+    }
     return;
   }
   let release: () => void = () => {};
@@ -73,6 +80,7 @@ export async function resealOwedElsewhere(
   log: (msg: string) => void
 ): Promise<boolean> {
   const locks = webLocks();
+  // No Web Locks: a single realm in practice, so nothing is owed ELSEWHERE.
   if (!locks || typeof locks.query !== 'function') return false;
   if (held.has(userId)) return false;
   try {

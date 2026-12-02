@@ -539,6 +539,11 @@
    */
   let restartOffered = $state(false);
   /**
+   * Another tab holds an interrupted re-seal of this state (`reseal_owed_elsewhere`): neither the
+   * restart nor the forgot-PIN reset is offered - both would wipe what that tab can still finish.
+   */
+  let resealOwedInOtherTab = $state(false);
+  /**
    * The accounts this page has restarted as a new device ({@link restartThisDevice}). A second
    * proven-gone key right after a restart is not restarted again: it could only loop, so it is
    * accused and shown instead. A fact of this page, which a reload starts empty.
@@ -583,6 +588,7 @@
     if (globalSession.isLoggedIn) {
       keyReadRefused = false;
       restartOffered = false;
+      resealOwedInOtherTab = false;
     }
   });
   // THE NOTEPAD MOVES INTO "MES NOTES" (`notepadMigration.ts`): once per signed-in account whose
@@ -799,6 +805,7 @@
       // no keypad - see `noKeypadNoticeFor`. The way on is the gate's "Se deconnecter".
       canRecoverPin = false;
       restartOffered = false;
+      resealOwedInOtherTab = false;
       pinError = '';
       pinGateRetry = null;
       pinGateNotice = removedNotice;
@@ -831,6 +838,7 @@
     if (code === 'pin_mismatch') isFirstPinSetup = false;
     keyReadRefused = withholdsResetForUnreadKey(code);
     restartOffered = offersDeviceRestart(code);
+    resealOwedInOtherTab = code === 'reseal_owed_elsewhere';
     // A TYPED PIN CAN MEET ANOTHER ACCOUNT'S STATE TOO, not only a saved unlock: `mls.owner` names
     // that account when this one's key does not open `mls.bin`. Read on every path, or the keypad
     // path offered the reset the saved-unlock path withheld.
@@ -1115,6 +1123,7 @@
     deviceHoldsOtherAccount = false;
     keyReadRefused = false;
     restartOffered = false;
+    resealOwedInOtherTab = false;
     _loginInProgress = false;
     globalSession.isLoginInProgress = false;
 
@@ -1248,6 +1257,7 @@
     deviceHoldsOtherAccount = false;
     keyReadRefused = false;
     restartOffered = false;
+    resealOwedInOtherTab = false;
     appendLog('[AUTH] Sign-out from the PIN gate - ending the session, keeping the local state.');
     // A failure here is a failure to REVOKE, never a reason to strand the user on a gate they asked
     // to leave - and a swallowed one would leave nothing behind, so it is accused by name.
@@ -2894,6 +2904,7 @@
         '[DEVICE_RESTART] REFUSED - another tab holds an interrupted re-seal of this state.'
       );
       restartOffered = false;
+      resealOwedInOtherTab = true;
       pinError = m.auth_reseal_owed_elsewhere();
       return;
     }
@@ -2973,6 +2984,14 @@
       appendLog(
         "[PIN_RESET] REFUSED - the PIN was accepted and only this device's state is broken: the device restart is the remedy, not the account's PIN."
       );
+      return;
+    }
+    // Read at the act too: another tab may hold an interrupted re-seal of this state, whose stores
+    // this reset would wipe while resetting the account's PIN a second time (`resealOwedLock.ts`).
+    if (resealOwedInOtherTab || (await resealOwedElsewhere(uid, appendLog))) {
+      appendLog('[PIN_RESET] REFUSED - another tab holds an interrupted re-seal of this state.');
+      resealOwedInOtherTab = true;
+      pinError = m.auth_reseal_owed_elsewhere();
       return;
     }
     pinError = '';
@@ -3119,6 +3138,7 @@
     otherAccountState: deviceHoldsOtherAccount,
     keyReadRefused,
     restartOffered,
+    resealOwedElsewhere: resealOwedInOtherTab,
   })
     ? handlePinReset
     : undefined}

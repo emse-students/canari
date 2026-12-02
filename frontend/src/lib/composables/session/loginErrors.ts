@@ -421,6 +421,12 @@ export interface GateFacts {
   keyReadRefused: boolean;
   /** The PIN was accepted and this device's state opens under no key (`offersDeviceRestart`). */
   restartOffered: boolean;
+  /**
+   * Another tab holds an interrupted re-seal of this state (`reseal_owed_elsewhere`,
+   * `resealOwedLock.ts`): the reset would wipe the stores that tab can still finish moving AND reset
+   * the account's PIN a second time.
+   */
+  resealOwedElsewhere: boolean;
 }
 
 /**
@@ -431,7 +437,12 @@ export interface GateFacts {
  * every other device for a fault that is this one's.
  */
 export function offersForgotPinReset(facts: GateFacts): boolean {
-  return !facts.otherAccountState && !facts.keyReadRefused && !facts.restartOffered;
+  return (
+    !facts.otherAccountState &&
+    !facts.keyReadRefused &&
+    !facts.restartOffered &&
+    !facts.resealOwedElsewhere
+  );
 }
 
 /**
