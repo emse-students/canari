@@ -1,5 +1,6 @@
 import { apiFetch } from '$lib/utils/apiFetch';
 import { socialUrl } from '$lib/utils/apiUrl';
+import { withClientVersionHeader } from '$lib/utils/appVersion';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
 import type { ReplaySource, TimedMove } from './replay';
@@ -126,11 +127,14 @@ function minesweeperBase(): string {
 
 /**
  * Starts a ranked seeded challenge (server clock begins). Names the newest generator this build can
- * produce; the server answers with the one it will replay with, which may be older.
+ * produce; the server answers with the one it will replay with, which may be older. It also NAMES THIS
+ * BUILD: the server judges a player's unstarted boards only for a build that reports first digs, and
+ * tells that build by this header (an earlier one never sends it).
  */
 export async function startMinesweeperChallenge(): Promise<MinesweeperChallengeResponse> {
   const res = await apiFetch(`${minesweeperBase()}/challenges`, {
     method: 'POST',
+    headers: withClientVersionHeader(),
     body: JSON.stringify({ maxGeneratorVersion: LATEST_GENERATOR_VERSION }),
   });
   if (res.status === 403) throw new MinesweeperBannedError();

@@ -400,12 +400,12 @@ describe('issuing and starting challenges: nothing is voided, shopping is visibl
   });
 
   /** A start whose "issued in the last hour without a score" count is `n`. */
-  async function startWithRecentCount(n: number) {
+  async function startWithRecentCount(n: number, build_: string | null = '1.8.5') {
     const { service, challenges } = build();
     challenges.query.mockResolvedValue([{ n }]);
     const warn = jest.spyOn(Logger.prototype, 'warn');
     warn.mockClear();
-    await service.startChallenge('user-1', 2);
+    await service.startChallenge('user-1', 2, build_ ?? undefined);
     return { warn, challenges };
   }
 
@@ -413,6 +413,30 @@ describe('issuing and starting challenges: nothing is voided, shopping is visibl
     const { challenges } = await startWithRecentCount(0);
     const updates = challenges.query.mock.calls.filter(([sql]) => /UPDATE/i.test(String(sql)));
     expect(updates).toEqual([]);
+  });
+
+  it('warns ONCE per episode: only the issue that crosses the limit writes the line', async () => {
+    const twelve = await startWithRecentCount(12);
+    expect(twelve.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('many unstarted challenges issued')
+    );
+    const fifty = await startWithRecentCount(50);
+    expect(fifty.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('many unstarted challenges issued')
+    );
+  });
+
+  it('does not judge a build that does not report starts: it looks like a shopper and is not one', async () => {
+    for (const old of [null, '1.8.3', 'latest']) {
+      const r = await startWithRecentCount(11, old);
+      expect(r.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('many unstarted challenges issued')
+      );
+      // The count is not even read for a build it cannot judge.
+      expect(r.challenges.query).not.toHaveBeenCalled();
+    }
+    const r = await startWithRecentCount(11, '1.8.4-alpha.9');
+    expect(r.warn).toHaveBeenCalledWith(expect.stringContaining('build=1.8.4-alpha.9'));
   });
 
   it('stays quiet for 10 challenges without a score in the hour, warns at 11', async () => {
@@ -434,7 +458,7 @@ describe('issuing and starting challenges: nothing is voided, shopping is visibl
       });
       const warn = jest.spyOn(Logger.prototype, 'warn');
       warn.mockClear();
-      await service.startChallenge('user-1', 2);
+      await service.startChallenge('user-1', 2, '1.8.5');
       return warn;
     };
     expect(await run(Array(30).fill('played'))).not.toHaveBeenCalledWith(

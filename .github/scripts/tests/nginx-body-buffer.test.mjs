@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 /**
- * THE TWO ROUTES THAT CARRY MID-SIZED JSON BODIES KEEP THEM IN MEMORY (2026-11-13).
+ * THE ROUTES THAT CARRY MEASURED BODIES KEEP THEM IN MEMORY (2026-11-13, widened 2026-12-02).
  *
  * nginx writes a request body above `client_body_buffer_size` (16k by default) to a temp file and
- * logs a warning each time: about 4300 a day on production, all from `/api/mls/` (commits,
- * Welcomes, KeyPackages) and `/api/channels`. Both take `128k`. The upload routes
- * (`/api/media`, `/api/posts`, ...) are left as they are on purpose: a large body there is
- * SUPPOSED to be spooled, and a bigger buffer would hold it per connection in memory.
+ * logs a warning each time: about 4300 a day on production from `/api/mls/` and `/api/channels`,
+ * then the last few from the routes below. `/api/mls/` (1m), `/api/channels` and `/api/minesweeper`
+ * (128k) and `/api/media` (10m: a request carries at most 8 MiB, so nothing is ever spooled) are sized
+ * to the bodies they really carry. `/api/posts` keeps the default on purpose, and no route turns
+ * request buffering off.
  *
  * Static, like the other nginx shape tests: CI has no Docker daemon to run nginx in.
  *
@@ -34,23 +35,39 @@ function block(name) {
   return body;
 }
 
+/** The buffer each route keeps, and why (see docs/wiki/infrastructure/nginx.md). */
+const EXPECTED = {
+  '/api/mls/': '1m',
+  '/api/channels': '128k',
+  '/api/minesweeper': '128k',
+  '/api/media': '10m',
+};
+/** Upload routes left on nginx's default on purpose: a large body there is supposed to be spooled. */
+const DEFAULT_BUFFER = ['/api/posts'];
+
 const failures = [];
-for (const name of ['/api/mls/', '/api/channels']) {
+for (const [name, size] of Object.entries(EXPECTED)) {
   const body = block(name);
   if (!body) failures.push(`location ${name} not found`);
-  else if (!body.includes('client_body_buffer_size 128k;'))
-    failures.push(`location ${name} must set client_body_buffer_size 128k`);
+  else if (!body.includes(`client_body_buffer_size ${size};`))
+    failures.push(`location ${name} must set client_body_buffer_size ${size}`);
 }
-for (const name of ['/api/media', '/api/posts']) {
+for (const name of DEFAULT_BUFFER) {
   const body = block(name);
   if (!body) failures.push(`location ${name} not found (the upload control is blind)`);
   else if (body.some((l) => l.startsWith('client_body_buffer_size')))
     failures.push(`location ${name} is an upload route: it must keep nginx's default buffer`);
 }
+// Buffering stays ON for the media upload: turning it off hands a half-sent body to media-service.
+const media = block('/api/media');
+if (media?.some((l) => l.startsWith('proxy_request_buffering')))
+  failures.push(
+    'location /api/media must keep proxy_request_buffering on (an aborted upload would reach media-service)'
+  );
 
 if (failures.length > 0) {
   console.error(`nginx-body-buffer: ${failures.length} problem(s)\n`);
   for (const f of failures) console.error(`  FAIL  ${f}`);
   process.exit(1);
 }
-console.log('nginx-body-buffer: /api/mls/ and /api/channels keep a 128k body buffer');
+console.log('nginx-body-buffer: every measured body route keeps a buffer sized to its bodies');
