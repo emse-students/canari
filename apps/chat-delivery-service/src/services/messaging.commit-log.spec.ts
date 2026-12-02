@@ -211,7 +211,24 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
     hdel: jest.fn(() => Promise.resolve(0)),
     // Presence of a Welcome's target, asked once before its delivery.
     exists: jest.fn(() => Promise.resolve(0)),
+    // The routing set an accepted Add reads to withdraw the welcome requests it answered.
+    smembers: jest.fn((_key: string) => Promise.resolve([] as string[])),
+    // ...and the withdrawal itself: every command recorded, each answering one removal.
+    pipeline: jest.fn(() => {
+      const ops: unknown[][] = [];
+      const p = {
+        srem: (...a: unknown[]) => (ops.push(['srem', ...a]), p),
+        lrem: (...a: unknown[]) => (ops.push(['lrem', ...a]), p),
+        exec: () => {
+          pipelines.push(ops);
+          return Promise.resolve(ops.map(() => [null, 1]));
+        },
+      };
+      return p;
+    }),
   };
+  /** The commands of every pipeline `exec`uted, in order. */
+  const pipelines: unknown[][][] = [];
 
   /**
    * A repository that holds nothing - which is NOT the same as one that answers `undefined`.
@@ -232,6 +249,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
 
   beforeEach(async () => {
     txAsks = [];
+    pipelines.length = 0;
     jest.clearAllMocks();
     // Default: the committer is already an active member, so the promotion path stays inert
     // unless a test explicitly makes the row absent.
@@ -2358,6 +2376,52 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         undefined,
         []
       );
+    });
+
+    it('withdraws the stored welcome request of the device it admits, so no member answers it again', async () => {
+      // Production 1.8.4: a phone's background Add admitted a new web device, the ask stayed stored,
+      // and two members connecting later replaced the device's fresh leaf (`already_active`) twice.
+      tables({
+        keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
+        devices: [ownDevice],
+      });
+      fanOut();
+      redis.smembers.mockImplementation((key: string) =>
+        Promise.resolve(
+          key === 'group:members:group-1' ? ['user-1:device-1', 'user-3:laptop-3'] : []
+        )
+      );
+
+      await commit({ admits: [{ userId: 'user-2', deviceId: 'phone-2' }] }, 'user-1');
+      await new Promise((r) => setImmediate(r));
+
+      const frame = JSON.stringify({
+        type: 'welcome_request',
+        groupId: 'group-1',
+        requesterUserId: 'user-2',
+        requesterDeviceId: 'phone-2',
+      });
+      expect(pipelines).toContainEqual([
+        ['srem', 'pending_welcome:group-1', 'user-2:phone-2'],
+        ['lrem', 'pending_welcome_notify:user-1', 0, frame],
+        ['lrem', 'pending_welcome_notify:user-3', 0, frame],
+      ]);
+    });
+
+    it('withdraws nothing for a device it did not admit', async () => {
+      tables({
+        keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
+        devices: [
+          ownDevice,
+          { groupId: 'group-1', userId: 'user-2', deviceId: 'phone-2', status: 'active' },
+        ],
+      });
+      fanOut();
+
+      await commit({ admits: [{ userId: 'user-2', deviceId: 'phone-2' }] }, 'user-1');
+      await new Promise((r) => setImmediate(r));
+
+      expect(pipelines).toEqual([]);
     });
 
     it('does not admit - so cannot exclude - a device the group already routes to', async () => {

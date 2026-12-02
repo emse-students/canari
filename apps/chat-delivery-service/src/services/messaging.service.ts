@@ -2840,6 +2840,8 @@ export class MessagingService {
 
     /** The asks this commit answered, set only once it is accepted - announced after the release. */
     let acceptedAsks: AnsweredAsk[] = [];
+    /** The devices this commit admitted, set only once it is accepted - their stored asks withdrawn after the release. */
+    let acceptedAdmits: { userId: string; deviceId: string }[] = [];
     /** The server's admission reading of an accepted external commit, counted after the release. */
     let admissionToCount: ServerAdmissionCount | null = null;
     try {
@@ -3438,6 +3440,7 @@ export class MessagingService {
       // Taken now, so a throw in the fan-out cannot lose the announcement; sent once the lock below
       // is released, never while it is held.
       acceptedAsks = admittedAsks;
+      acceptedAdmits = admitted;
       if (admitted.length > 0) {
         this.logger.log(
           `[COMMIT][${traceId}] ADMITS group=${groupId} atEpoch=${group.activeEpoch} ` +
@@ -3552,6 +3555,9 @@ export class MessagingService {
         // transaction answered go out now - even when a later step threw - started and not awaited,
         // so neither the next commit nor this answer waits on them.
         this.announceAdmitted(groupId, acceptedAsks, committer);
+        // And the welcome requests it ANSWERED stop being stored: left, a member connecting later
+        // drains one and replaces the leaf this commit just gave the device (`withdrawAnsweredWelcomeRequests`).
+        void this.withdrawAnsweredWelcomeRequests(groupId, acceptedAdmits, traceId);
         // The admission count is an INSERT the lock has no reason to wait on: written after the
         // release, and only for a commit the gate accepted.
         if (admissionToCount) await this.countServerAdmission(admissionToCount);
@@ -7348,6 +7354,9 @@ export class MessagingService {
    * pushed, so `LREM` finds it.
    * Best-effort and logged: what it misses is a stale ask a member's device answers with an Add the
    * gate refuses for a seat already active.
+   *
+   * @returns how many stored copies were removed (the set entry and the queued frames); 0 when the
+   *   withdrawal failed.
    */
   private async withdrawStoredWelcomeRequest(
     groupId: string,
@@ -7356,7 +7365,7 @@ export class MessagingService {
     senderKey: string,
     members: string[],
     traceId: string
-  ): Promise<void> {
+  ): Promise<number> {
     const frame = welcomeRequestFrame(groupId, requesterUserId, requesterDeviceId);
     try {
       const pipeline = this.redis.pipeline();
@@ -7364,10 +7373,61 @@ export class MessagingService {
       for (const memberUserId of memberUserIdsOtherThan(members, senderKey)) {
         pipeline.lrem(`pending_welcome_notify:${memberUserId}`, 0, frame);
       }
-      await pipeline.exec();
+      const results = (await pipeline.exec()) ?? [];
+      return results.reduce((n, [, removed]) => n + (typeof removed === 'number' ? removed : 0), 0);
     } catch (e) {
       this.logger.warn(
         `[WELCOME_REQ][${traceId}] a stored ask of ${senderKey} for group=${groupId} could not be withdrawn: ${String(e)}`
+      );
+      return 0;
+    }
+  }
+
+  /**
+   * Withdraws the stored `welcome_request` of every device an accepted commit ADMITTED to `groupId`:
+   * the commit answered it, so no member may answer it again.
+   *
+   * THE OVERLAP THIS DELETES (production `1.8.4`, 2026-12-02). A new device asks each group for its
+   * Welcome; with no member online the ask is stored - `pending_welcome:{groupId}` and one frame per
+   * member in `pending_welcome_notify:{userId}` - and members' phones are woken. One phone's
+   * background Add admitted it within seconds, but the stored frames stayed, and each member device
+   * that connected later drained one and answered it with `replaceMember` (Remove and Add in one
+   * commit) of a leaf seconds old: `ADMIT_REFUSED ... reason=already_active` and `EXCLUSION_DROPPED`
+   * three times in 26 minutes for one web device - two more epochs, two more Welcomes, its fresh leaf
+   * replaced twice. Until now only the self-join path withdrew a stored ask.
+   *
+   * The members are the routing set as it stands (`group:members:{groupId}`), read without the
+   * rebuild `routableMembers` runs: a member it does not name keeps its copy, which its drain then
+   * replays as before - never worse than without this. Started after the lock is released and never
+   * awaited by the commit; it logs its own failure.
+   */
+  private async withdrawAnsweredWelcomeRequests(
+    groupId: string,
+    admitted: readonly { userId: string; deviceId: string }[],
+    traceId: string
+  ): Promise<void> {
+    if (admitted.length === 0) return;
+    try {
+      const members: string[] = await this.redis.smembers(`group:members:${groupId}`);
+      for (const a of admitted) {
+        const senderKey = `${a.userId}:${a.deviceId}`;
+        const removed = await this.withdrawStoredWelcomeRequest(
+          groupId,
+          a.userId,
+          a.deviceId,
+          senderKey,
+          members,
+          traceId
+        );
+        if (removed > 0) {
+          this.logger.log(
+            `[COMMIT][${traceId}] ASK_ANSWERED group=${groupId} device=${senderKey} - ${removed} stored welcome_request copy(ies) withdrawn, no member answers it again`
+          );
+        }
+      }
+    } catch (e) {
+      this.logger.warn(
+        `[COMMIT][${traceId}] the stored welcome_requests this commit answered could not be withdrawn group=${groupId} - a member connecting later may re-add the device: ${String(e)}`
       );
     }
   }
