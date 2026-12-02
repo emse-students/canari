@@ -154,7 +154,22 @@ describe('which sections a reader may open', () => {
     expect(
       mayOpenEditSection('members', editRights({ ...none, isSuperAdmin: true }, 'institution'))
     ).toBe(false);
-    expect(mayOpenEditSection('danger', editRights(manager, 'institution'))).toBe(true);
+    // Its archive stays the platform admin's (lead, 2026-12-02): the roster is not the danger zone.
+    expect(mayOpenEditSection('danger', editRights(manager, 'institution'))).toBe(false);
+    expect(
+      mayOpenEditSection('danger', editRights({ ...none, isGlobalAdmin: true }, 'institution'))
+    ).toBe(true);
+    expect(mayOpenEditSection('danger', editRights(manager, 'association'))).toBe(true);
+  });
+
+  it("keeps an institution's BDE-only flags out of its manager's reach, even when it holds them", () => {
+    const F = AssociationPermissionFlag;
+    const holder = withFlags(F.MANAGE_MEMBERS, F.MODERATE, F.VALIDATE_EVENTS, F.MANAGE_ASSO);
+    expect(editRights(holder, 'institution').grantable).toBe(F.MANAGE_MEMBERS);
+    expect(editRights(holder, 'association').grantable & F.MODERATE).toBe(F.MODERATE);
+    expect(editRights({ ...none, isGlobalAdmin: true }, 'institution').grantable & F.MODERATE).toBe(
+      F.MODERATE
+    );
   });
 
   it("caps what an institution's manager may grant at its own row, never at the BDE tier", () => {

@@ -5,6 +5,7 @@
     addMember,
     updateMemberRole,
     reorderMembers,
+    INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY,
     LEAVE_REFUSAL,
     MEMBER_FLAGS_BEYOND_GRANTER,
     PUBLISHER_PRESET,
@@ -87,6 +88,9 @@
   function memberWriteError(err: unknown, fallback: string): string {
     const code = err instanceof SocialApiError ? err.code : null;
     if (code === MEMBER_FLAGS_BEYOND_GRANTER) return m.asso_member_flags_beyond_granter_error();
+    if (code === INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY) {
+      return m.asso_institution_flag_platform_admin_error();
+    }
     // Removing or demoting the last holder of "manage members", from the roster editor.
     if (code === LEAVE_REFUSAL.LAST_MEMBER_MANAGER) return m.asso_member_last_manager_error();
     // Removing the association's Lydia Responsable: they hand the role over first.

@@ -2048,6 +2048,7 @@
   "asso_member_access_some": "Can manage {count} of {total}",
   "asso_member_remove_title": "Remove this member",
   "asso_member_flags_beyond_granter_error": "You can only grant or revoke the rights you hold yourself.",
+  "asso_institution_flag_platform_admin_error": "On an institution, only a platform administrator grants or removes the BDE rights (moderate, validate the agenda, manage associations).",
   "asso_member_remove_confirm": "Remove {member} from the association?",
   "asso_flag_post_as": "Post on behalf of the association",
   "asso_flag_propose_event": "Propose events",

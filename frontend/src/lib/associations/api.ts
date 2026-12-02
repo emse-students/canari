@@ -148,6 +148,19 @@ export const ALL_PERMISSION_FLAGS = Object.values(AssociationPermissionFlag)
   .filter((value): value is AssociationPermissionFlag => typeof value === 'number')
   .reduce<number>((mask, flag) => mask | flag, 0);
 
+/**
+ * The flags an institution's own managers never write (lead, 2026-12-02): granted, revoked and
+ * removed with their holder by the platform administrator alone - the mirror of the server's
+ * `INSTITUTION_PLATFORM_ADMIN_FLAGS`. On an institution governing a space they reach beyond it.
+ */
+export const INSTITUTION_PLATFORM_ADMIN_FLAGS =
+  AssociationPermissionFlag.VALIDATE_EVENTS |
+  AssociationPermissionFlag.MANAGE_ASSO |
+  AssociationPermissionFlag.MODERATE;
+
+/** The refusal of a non-admin member write on an institution touching one of those flags. */
+export const INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY = 'INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY';
+
 /** The refusal of a member write that changes a flag the writer does not hold itself. */
 export const MEMBER_FLAGS_BEYOND_GRANTER = 'MEMBER_FLAGS_BEYOND_GRANTER';
 

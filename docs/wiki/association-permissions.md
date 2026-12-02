@@ -464,30 +464,42 @@ member writes go through the SAME three writers as every kind (`insertMembership
 | Grant ceiling | the granter's own row; the platform admin uncapped. No super-admin tier exists over an institution, so nobody inside it grants a right none of them holds |
 | Last-manager guard | the same: its last `MANAGE_MEMBERS` holder can neither leave, nor be removed, nor drop the right until it hands it on; the BDE bypass of the guard never applies (no BDE over it) |
 | Kind filter (`TYPE_EXCLUDED_FLAGS`) | unchanged: `MANAGE_PRODUCTS` and `MANAGE_PAYOUT_ACCOUNT` are stripped on write |
+| BDE-only flags (`INSTITUTION_PLATFORM_ADMIN_FLAGS`: `VALIDATE_EVENTS`, `MODERATE`, `MANAGE_ASSO`) | the platform admin ALONE grants them, revokes them, or removes a member holding one - even a manager holding them meets the typed 403 `INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY` (`assertInstitutionReachFlagsByPlatformAdmin`, judged before the ceiling); the client draws no such box (`editRights(...).grantable`) |
+| `archived` (`PATCH :id`) | the platform admin alone (`INSTITUTION_PLATFORM_ADMIN_FIELDS`, typed 403 `ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY`); the `danger` section does not open on `MANAGE_MEMBERS` for an institution (`updateFields.ts` mirrors it) |
+| Trace | every non-admin member write on an institution logs at INFO the association and the flags added and removed, never a user (`logInstitutionMemberWrite`) |
 
 **The red line - an institution never moderates students - holds by construction.** Membership of
 the institution is all these routes write. `MODERATE` held in an institution moderates its OWN
 content only, never a person ([moderation-authority](moderation-authority.md#the-decisions-of-2026-11-15-owner),
-decisions 3 and 4, unchanged), and the ceiling means an institution's manager cannot hand
-`MODERATE` - nor `VALIDATE_EVENTS`, which reaches the agenda of a space the institution governs
-(D3) - to anyone, itself included, unless it already holds it, which only the platform admin can
-first grant. A holder passing one on inside its institution is what a BDE's officers already do with
-theirs. `MANAGE_MEMBERS` also carries the `archived` field and the cotisants and tags routes on every
-kind; an institution collects nothing, so the cotisants have nothing to act on there.
+decisions 3 and 4, unchanged). `VALIDATE_EVENTS` on an institution that GOVERNS a space reaches that
+space's agenda, the associations' events targeting it included (`holdsBdeAgendaRightOverSql`, D3 as
+the owner decided it: agenda validation, not moderation); `MODERATE`, `VALIDATE_EVENTS` and
+`MANAGE_ASSO` are therefore never written by an institution's own hand, holder or not (the row
+above), so every seat of them is the platform admin's act. `POST_AS_ASSO` IS handed out by its
+managers within the ceiling: a holder speaks in the institution's name, as an association's bureau
+does. The cotisants and tags routes stay `MANAGE_MEMBERS`; an institution collects nothing, so the
+cotisants have nothing to act on there.
 
-**Nothing on deploy**: no institution member holds `MANAGE_MEMBERS` (the old rule refused it to all),
-so no migration and no backfill. The platform admin names each institution's first member manager
-from its roster, once.
+**On deploy** (measured read-only 2026-12-02, [decisions](decisions/owner-decisions-of-2026-12-02-institution-members.md)
+item 6): production holds 5 institutions, 6 institution rows already carrying `MANAGE_MEMBERS` (in 4
+of them, written before the rule of 2026-11-02, which rewrote no row) and 0 carrying a BDE-only flag;
+no space is governed by an institution. Those 6 managers manage their roster from the deploy on; an
+institution with none gets its first from the platform admin's roster editor. No migration, no
+backfill.
 
 **Proof**: `member-flag-ceiling.spec.ts` ("an institution manages its own members": its manager adds,
-re-rights and removes within its rights, hands `MANAGE_MEMBERS` on, is refused `MODERATE`,
-`VALIDATE_EVENTS` and any flag it lacks for another or itself, cannot remove a member holding a right
-it lacks, is refused leaving or dropping the right as the last manager; a BDE officer who is not a
-member grants nothing); `admin-create.integration.spec.ts` (an institution's first admin, created
-with the full preset, seats a colleague through the one writer on PostgreSQL and is refused
-`MODERATE`); `editSections.test.ts` (the section opens on `MANAGE_MEMBERS` for an institution, the
-`grantable` ceiling drops the BDE tier there, and `newMemberDefaultFor` never defaults to a preset
-the viewer cannot grant).
+re-rights and removes within its rights, hands `MANAGE_MEMBERS` on, is refused any flag it lacks, is
+refused each BDE-only flag - grant, revoke and removal of a holder - even when it holds it while the
+platform admin does all three, is refused leaving or dropping the right as the last manager, and its
+writes leave the INFO trace; a BDE officer who is not a member grants nothing);
+`admin-create.integration.spec.ts` on PostgreSQL (an institution's first admin, created with the full
+preset, adds, re-rights and removes a colleague, is refused `MODERATE` on a grant, a revocation and a
+removal, and as the last manager can neither leave nor drop the right);
+`associations.controller.edit-profile.spec.ts` (an institution's archive refused to its manager,
+written by the platform admin); `editSections.test.ts` and `updateFields.test.ts` (the section opens on
+`MANAGE_MEMBERS`, `grantable` drops the BDE tier and the BDE-only flags there, `danger` stays closed,
+the client list of admin-only fields is the server's, and `newMemberDefaultFor` never defaults to a
+preset the viewer cannot grant).
 
 ## What is deliberately NOT `mayAct`
 

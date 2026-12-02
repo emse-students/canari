@@ -86,7 +86,9 @@ Une **institution** (l'Ecole, la ME...) gere ses membres elle-meme, comme une as
 ses membres qui ont *Gerer les membres* ajoutent, modifient et retirent les autres, avec les memes
 regles (on ne donne que les droits qu'on a soi-meme, et le dernier a pouvoir gerer les membres doit
 passer la main avant de partir). Le premier gestionnaire est nomme par l'administrateur de la
-plateforme. Aucun BDE ne gere une institution : il ne peut ni l'administrer,
+plateforme. Deux choses restent a l'administrateur de la plateforme seul : les droits reserves aux BDE
+(moderer, valider l'agenda, gerer les associations), qu'un gestionnaire ne peut ni donner, ni retirer,
+ni enlever avec la personne qui les a, et l'archivage de l'institution. Aucun BDE ne gere une institution : il ne peut ni l'administrer,
 ni l'archiver, ni toucher a ses membres ou a son profil. En revanche l'agenda reste celui du BDE : un
 evenement d'une institution est valide par le BDE des formations qu'il vise (ou par l'administrateur
 de la plateforme), comme n'importe quel autre evenement.

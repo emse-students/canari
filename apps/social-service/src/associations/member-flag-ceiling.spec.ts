@@ -8,6 +8,7 @@ import {
   SUPER_ADMIN_EXCLUDED_FLAGS,
 } from './entities/association-member.entity';
 import {
+  INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY,
   LAST_MEMBER_MANAGER,
   MEMBER_FLAGS_BEYOND_GRANTER,
   flagNames,
@@ -433,16 +434,17 @@ describe('AssociationsService - an institution manages its own members', () => {
   });
 
   it.each([
-    ['MODERATE', MODERATE],
-    ['VALIDATE_EVENTS', VALIDATE_EVENTS],
-    ['MANAGE_DOCUMENTS', MANAGE_DOCUMENTS],
+    ['MODERATE', MODERATE, INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY],
+    ['VALIDATE_EVENTS', VALIDATE_EVENTS, INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY],
+    ['MANAGE_ASSO', MANAGE_ASSO, INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY],
+    ['MANAGE_DOCUMENTS', MANAGE_DOCUMENTS, MEMBER_FLAGS_BEYOND_GRANTER],
   ])(
     'refuses its manager granting %s, to another or to itself, when it lacks it',
-    async (_n, flag) => {
+    async (_n, flag, code) => {
       const { service, update } = makeService(rows());
       expect(
         await settle(service.updateMemberRole(SCHOOL, 'target', undefined, flag, DIRECTOR_OPTS))
-      ).toBe(MEMBER_FLAGS_BEYOND_GRANTER);
+      ).toBe(code);
       expect(
         await settle(
           service.updateMemberRole(
@@ -453,7 +455,7 @@ describe('AssociationsService - an institution manages its own members', () => {
             DIRECTOR_OPTS
           )
         )
-      ).toBe(MEMBER_FLAGS_BEYOND_GRANTER);
+      ).toBe(code);
       expect(
         await settle(
           service.addMember(
@@ -461,18 +463,73 @@ describe('AssociationsService - an institution manages its own members', () => {
             DIRECTOR
           )
         )
-      ).toBe(MEMBER_FLAGS_BEYOND_GRANTER);
+      ).toBe(code);
       expect(update).not.toHaveBeenCalled();
     }
   );
 
-  it('refuses its manager removing a member holding a right it lacks', async () => {
+  it.each([
+    ['MODERATE', MODERATE],
+    ['VALIDATE_EVENTS', VALIDATE_EVENTS],
+    ['MANAGE_ASSO', MANAGE_ASSO],
+  ])(
+    'keeps %s to the platform admin even when the manager holds it: grant, revoke, remove (lead, 2026-12-02)',
+    async (_n, flag) => {
+      const holder = {
+        userId: 'director',
+        associationId: SCHOOL,
+        permissions: MANAGE_MEMBERS | flag,
+      };
+      const held = { userId: 'held', associationId: SCHOOL, permissions: flag };
+      const { service, update, remove } = makeService([
+        superAdmin,
+        holder,
+        held,
+        { userId: 'target', associationId: SCHOOL, permissions: 0 },
+      ]);
+      expect(
+        await settle(service.updateMemberRole(SCHOOL, 'target', undefined, flag, DIRECTOR_OPTS))
+      ).toBe(INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY);
+      expect(
+        await settle(service.updateMemberRole(SCHOOL, 'held', undefined, 0, DIRECTOR_OPTS))
+      ).toBe(INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY);
+      expect(await settle(service.removeMember(SCHOOL, 'held', DIRECTOR_OPTS))).toBe(
+        INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY
+      );
+      expect(update).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      // The platform admin does all three.
+      expect(
+        await settle(
+          service.updateMemberRole(SCHOOL, 'target', undefined, flag, { granter: PLATFORM })
+        )
+      ).toBe('written');
+      expect(await settle(service.removeMember(SCHOOL, 'held', { granter: PLATFORM }))).toBe(
+        'written'
+      );
+    }
+  );
+
+  it('traces a non-admin write on an institution at INFO, naming the flags and no user', async () => {
+    const { service } = makeService(rows());
+    await settle(
+      service.updateMemberRole(SCHOOL, 'target', undefined, POST_AS_ASSO, DIRECTOR_OPTS)
+    );
+    const lines = logSpy.mock.calls
+      .map((c: unknown[]) => String(c[0]))
+      .filter((l: string) => l.includes('on institution'));
+    expect(lines).toEqual([
+      `[MEMBER-CEILING] updateMemberRole on institution ${SCHOOL}: added=POST_AS_ASSO removed=-`,
+    ]);
+  });
+
+  it('refuses its manager removing a member holding a BDE-only flag', async () => {
     const { service, remove } = makeService([
       ...rows(),
       { userId: 'moderator', associationId: SCHOOL, permissions: MODERATE },
     ]);
     expect(await settle(service.removeMember(SCHOOL, 'moderator', DIRECTOR_OPTS))).toBe(
-      MEMBER_FLAGS_BEYOND_GRANTER
+      INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY
     );
     expect(remove).not.toHaveBeenCalled();
   });
@@ -594,7 +651,7 @@ describe('AssociationsService.leaveAssociation - the "Quitter" button (owner, 20
     expect(remove).toHaveBeenCalledWith({ id: undefined, permissions: PROPOSE_EVENT });
   });
 
-  it("lets a member of an institution leave, though its members are the platform admin's", async () => {
+  it('lets a member of an institution leave, without asking its managers', async () => {
     const { service, remove } = makeService([
       { userId: 'staff', associationId: SCHOOL, permissions: POST_AS_ASSO },
     ]);

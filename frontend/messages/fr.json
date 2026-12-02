@@ -2084,6 +2084,7 @@
   "asso_member_access_some": "Peut gérer {count} sur {total}",
   "asso_member_remove_title": "Retirer ce membre",
   "asso_member_flags_beyond_granter_error": "Vous ne pouvez accorder ou retirer que les droits que vous détenez vous-même.",
+  "asso_institution_flag_platform_admin_error": "Sur une institution, seul un administrateur de la plateforme donne ou retire les droits réservés aux BDE (modérer, valider l'agenda, gérer les associations).",
   "asso_member_remove_confirm": "Retirer {member} de l'association ?",
   "asso_flag_post_as": "Publier au nom de l'asso",
   "asso_flag_propose_event": "Proposer des événements",

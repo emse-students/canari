@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AssociationPermissionFlag as F } from '$lib/associations/api';
 import {
+  INSTITUTION_PLATFORM_ADMIN_FIELDS,
   PLATFORM_ADMIN_ONLY,
   PROFILE_FORM_FIELDS,
   UPDATE_FIELD_RIGHTS,
@@ -50,6 +51,19 @@ describe('the PATCH :id field table', () => {
     for (const field of PROFILE_FORM_FIELDS) {
       expect(UPDATE_FIELD_RIGHTS[field], field).not.toBe(PLATFORM_ADMIN_ONLY);
     }
+  });
+
+  it("keeps an institution's archive to the platform admin, as the server does (2026-12-02)", () => {
+    const source = readFileSync(fileURLToPath(new URL(SERVER_REL, import.meta.url)), 'utf8');
+    const list = source.slice(source.indexOf('export const INSTITUTION_PLATFORM_ADMIN_FIELDS'));
+    const server = [...list.slice(0, list.indexOf('];')).matchAll(/'(\w+)'/g)].map((m) => m[1]);
+    expect(server).toEqual([...INSTITUTION_PLATFORM_ADMIN_FIELDS]);
+    const manager = { ...holding(F.MANAGE_MEMBERS), assoType: 'institution' as const };
+    expect(mayWriteFields(['archived'], manager)).toBe(false);
+    expect(mayWriteFields(['archived'], { ...manager, assoType: 'association' })).toBe(true);
+    expect(
+      mayWriteFields(['archived'], { ...none, isGlobalAdmin: true, assoType: 'institution' })
+    ).toBe(true);
   });
 
   it('gives the cotisation settings to MANAGE_PRODUCTS alone', () => {

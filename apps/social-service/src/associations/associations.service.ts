@@ -27,9 +27,11 @@ import {
   writablePermissions,
 } from './collection-policy';
 import {
+  assertInstitutionReachFlagsByPlatformAdmin,
   assertWithinGrantCeiling,
   grantCeiling,
   LAST_MEMBER_MANAGER,
+  logInstitutionMemberWrite,
   logSuperAdminExcludedGrant,
   type GranterStanding,
   type MemberGranter,
@@ -1228,7 +1230,14 @@ export class AssociationsService {
   ): Promise<AssociationMember> {
     const permissions = writablePermissions(association.type, member.permissions);
     const ctx = { associationId: association.id, what };
-    const standing = await this.judgeMemberFlags(granter, association.id, 0, permissions, what);
+    const standing = await this.judgeMemberFlags(
+      granter,
+      association.id,
+      association.type,
+      0,
+      permissions,
+      what
+    );
     await assertRosterStaysOnOneSide(manager, association.id, member.userId);
     const saved = await manager.save(
       manager.create(AssociationMember, {
@@ -1241,6 +1250,14 @@ export class AssociationsService {
       })
     );
     logSuperAdminExcludedGrant(this.logger, standing, 0, permissions, ctx);
+    logInstitutionMemberWrite(
+      this.logger,
+      association.type,
+      granter.isGlobalAdmin,
+      0,
+      permissions,
+      ctx
+    );
     return saved;
   }
 
@@ -2111,6 +2128,7 @@ export class AssociationsService {
         standing: await this.judgeMemberFlags(
           opts.granter,
           associationId,
+          kind,
           before,
           permissions,
           'updateMemberRole'
@@ -2167,6 +2185,14 @@ export class AssociationsService {
         what: 'updateMemberRole',
       });
     }
+    logInstitutionMemberWrite(
+      this.logger,
+      kind,
+      opts.granter.isGlobalAdmin,
+      before,
+      permissions ?? before,
+      { associationId, what: 'updateMemberRole' }
+    );
     return { ...membership, ...changes };
   }
 
@@ -2202,10 +2228,12 @@ export class AssociationsService {
     // ELSE; removing oneself writes no right onto anyone. Only the last-member-manager guard below
     // can refuse it.
     const leaving = opts.granter.userId === targetUserId;
+    const kind = leaving ? null : await this.kindOf(associationId);
     if (!leaving) {
       await this.judgeMemberFlags(
         opts.granter,
         associationId,
+        kind,
         membership.permissions,
         0,
         'removeMember'
@@ -2241,6 +2269,19 @@ export class AssociationsService {
         code: MEMBER_CHANGED_MEANWHILE,
         message: 'This member changed meanwhile, retry.',
       });
+    }
+    if (!leaving) {
+      logInstitutionMemberWrite(
+        this.logger,
+        kind,
+        opts.granter.isGlobalAdmin,
+        membership.permissions,
+        0,
+        {
+          associationId,
+          what: 'removeMember',
+        }
+      );
     }
     // The reverse of `addMember`'s sweep: the posts the membership opened (D21) must leave the feed.
     await this.invalidatePostListCaches();
@@ -2343,10 +2384,21 @@ export class AssociationsService {
   private async judgeMemberFlags(
     granter: MemberGranter,
     associationId: string,
+    kind: Association['type'] | null,
     before: number,
     after: number,
     what: string
   ): Promise<GranterStanding> {
+    // An institution's BDE-only flags are the platform admin's alone, holder or not (2026-12-02):
+    // judged first, so the refusal names that rule and not the ceiling.
+    assertInstitutionReachFlagsByPlatformAdmin(
+      this.logger,
+      kind,
+      granter.isGlobalAdmin,
+      before,
+      after,
+      { associationId, what }
+    );
     const standing = await this.granterStanding(granter, associationId);
     const ceiling = grantCeiling(standing);
     this.logger.debug(

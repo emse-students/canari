@@ -28,7 +28,7 @@ import { AssociationMember, AssociationPermissionFlag } from './entities/associa
 import { AssociationAudience } from '../spaces/association-audience.entity';
 import { Space } from '../spaces/space.entity';
 import { ADMIN_ASSOCIATION_ERROR } from './admin-catalogue';
-import { MEMBER_FLAGS_BEYOND_GRANTER } from './member-flag-ceiling';
+import { INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY, LAST_MEMBER_MANAGER } from './member-flag-ceiling';
 import { AUDIENCE_ERROR } from '../spaces/audience-policy';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
@@ -200,7 +200,7 @@ maybe('platform admin create and catalogue against PostgreSQL', () => {
       },
       officer
     );
-    // ... and is refused one it lacks: the institution's own manager never hands out MODERATE.
+    // ... and is refused MODERATE: on an institution the BDE-only flags are the platform admin's.
     await expect(
       service.addMember(
         {
@@ -211,13 +211,69 @@ maybe('platform admin create and catalogue against PostgreSQL', () => {
         },
         officer
       )
-    ).rejects.toMatchObject({ status: 403, response: { code: MEMBER_FLAGS_BEYOND_GRANTER } });
+    ).rejects.toMatchObject({
+      status: 403,
+      response: { code: INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY },
+    });
     const roster = await members.find({ where: { associationId: school.id } });
     expect(roster.map((r) => r.userId).sort()).toEqual(['colleague', 'officer']);
 
     takeLogged(
       'warn',
-      /^\[MEMBER-CEILING\] addMember refused: association=[0-9a-f-]{36} beyond=MODERATE$/
+      /^\[MEMBER-CEILING\] addMember refused: institution [0-9a-f-]{36} flags=MODERATE are the platform admin's$/
+    );
+  });
+
+  it("an institution's manager updates and removes, and never touches a BDE-only flag (lead, 2026-12-02)", async () => {
+    const school = await adminCreate('Mines Instit Roster', {
+      type: 'institution',
+      firstAdmin: { userId: 'officer', permissions: ADMIN_PRESET },
+    });
+    const officer = { userId: 'officer', isGlobalAdmin: false };
+    // A removal settles the Lydia cashiers' departures, registered at boot in the real module.
+    service.registerCashierDepartures({ settleDepartures: () => Promise.resolve() } as never);
+    const add = (userId: string, permissions: number, granter = officer) =>
+      service.addMember({ associationId: school.id, userId, role: 'x', permissions }, granter);
+    const flagsOf = async (userId: string) =>
+      (await members.findOneOrFail({ where: { associationId: school.id, userId } })).permissions;
+    const { POST_AS_ASSO, PROPOSE_EVENT, MODERATE } = AssociationPermissionFlag;
+
+    // Update and remove, through the real lock and the conditioned writes.
+    await add('colleague', POST_AS_ASSO);
+    await service.updateMemberRole(school.id, 'colleague', 'Direction', PROPOSE_EVENT, {
+      granter: officer,
+    });
+    expect(await flagsOf('colleague')).toBe(PROPOSE_EVENT);
+    await service.removeMember(school.id, 'colleague', { granter: officer });
+    expect(await members.count({ where: { associationId: school.id, userId: 'colleague' } })).toBe(
+      0
+    );
+
+    // A MODERATE holder seated by the platform admin: the manager neither revokes nor removes it,
+    // and cannot grant it to anyone else.
+    await add('moderator', MODERATE, PLATFORM_ADMIN);
+    const typed = { response: { code: INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY } };
+    await expect(
+      service.updateMemberRole(school.id, 'moderator', undefined, 0, { granter: officer })
+    ).rejects.toMatchObject(typed);
+    await expect(
+      service.removeMember(school.id, 'moderator', { granter: officer })
+    ).rejects.toMatchObject(typed);
+    await expect(add('newcomer', MODERATE)).rejects.toMatchObject(typed);
+    expect(await flagsOf('moderator')).toBe(MODERATE);
+
+    // The last manager: neither leaves nor drops the right until it hands it on.
+    const lastManager = { response: { code: LAST_MEMBER_MANAGER } };
+    await expect(service.leaveAssociation(school.id, 'officer')).rejects.toMatchObject(lastManager);
+    await expect(
+      service.updateMemberRole(school.id, 'officer', undefined, POST_AS_ASSO, { granter: officer })
+    ).rejects.toMatchObject(lastManager);
+    expect(await flagsOf('officer')).toBe(ADMIN_PRESET);
+
+    takeLogged(
+      'warn',
+      /^\[MEMBER-CEILING\] (updateMemberRole|removeMember|addMember) refused: institution [0-9a-f-]{36} flags=MODERATE are the platform admin's$/,
+      3
     );
   });
 

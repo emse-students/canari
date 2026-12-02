@@ -16,6 +16,7 @@ import {
   AssociationPermissionFlag,
   TYPE_EXCLUDED_FLAGS,
   grantableFlags,
+  INSTITUTION_PLATFORM_ADMIN_FLAGS,
   mayActOnAssociation,
   PUBLISHER_PRESET,
   type Association,
@@ -106,13 +107,19 @@ export function editRights(
   assoType: Association['type'] = 'association'
 ): EditRights {
   const ctx = assoType === 'institution' ? { ...given, isSuperAdmin: false } : given;
-  const may = (flag: AssociationPermissionFlag) => mayActOnAssociation(flag, { ...ctx, assoType });
+  const typed = { ...ctx, assoType };
+  const may = (flag: AssociationPermissionFlag) => mayActOnAssociation(flag, typed);
   const members = may(AssociationPermissionFlag.MANAGE_MEMBERS);
   return {
-    profile: mayWriteFields(PROFILE_FORM_FIELDS, ctx),
-    parent: mayWriteFields(['parentAssociationId'], ctx),
+    profile: mayWriteFields(PROFILE_FORM_FIELDS, typed),
+    parent: mayWriteFields(['parentAssociationId'], typed),
     members,
-    grantable: grantableFlags(ctx),
+    // On an institution the BDE-only flags are the platform admin's alone, holder or not
+    // (`INSTITUTION_PLATFORM_ADMIN_FLAGS`, the server's `assertInstitutionReachFlagsByPlatformAdmin`).
+    grantable:
+      assoType === 'institution' && !ctx.isGlobalAdmin
+        ? grantableFlags(ctx) & ~INSTITUTION_PLATFORM_ADMIN_FLAGS
+        : grantableFlags(ctx),
     documents: may(AssociationPermissionFlag.MANAGE_DOCUMENTS),
     products: may(AssociationPermissionFlag.MANAGE_PRODUCTS),
     forms: may(AssociationPermissionFlag.MANAGE_FORMS),
@@ -122,7 +129,7 @@ export function editRights(
     proposals:
       may(AssociationPermissionFlag.POST_AS_ASSO) || may(AssociationPermissionFlag.PROPOSE_EVENT),
     payoutAccount: may(AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT),
-    archive: mayWriteFields(['archived'], ctx),
+    archive: mayWriteFields(['archived'], typed),
     audience: ctx.isGlobalAdmin || ctx.isSuperAdmin,
     delete: ctx.isGlobalAdmin || ctx.isSuperAdmin,
   };
