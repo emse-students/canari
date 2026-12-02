@@ -11,7 +11,7 @@ Production 1:1 calls go peer to peer through TURN ([calls](../frontend/modules/c
 
 **2026-12-02 - call-service is built, media-service stays open.** call-service is now `overlap`
 ([call-service](../services/call-service.md#a-release-replaces-this-service-beside-the-old-one-2026-12-02)):
-the contract option, a release ends the calls it carries, was taken because a room holds live peer
+the contract option, a release ends the calls it carries (and a ringing call straddling the take-out fails, [its own entry](p2-a-ringing-call-straddling-a-release-fails.md)), was taken because a room holds live peer
 connections that cannot move; what closed is the failure of a call SET UP during a release. Reading owed
 on the first release carrying it: the old replica's `Draining` / `Drained` lines and a call placed during
 the deploy.

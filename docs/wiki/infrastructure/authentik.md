@@ -1578,15 +1578,15 @@ printed in full (the rollback):**
   info). **Applied the same day**: the file copied to `<miconnect-dir>/` (the previous one kept as
 `compose.yml.bak-2026-09-29`), `docker compose up -d`, both containers read back `info`, the
 `/authorize` probe answered `302` to `miconnect-auth` and no warning or error followed.
-- **Some CAS returns reach MiConnect with no code and no state (measured 2026-09-29, OPEN, a request
-  is with the DSI)**: `State check failed` on the OAuth callback, from a BARE callback URL (no `code`,
+- **Some CAS returns reach MiConnect with no code and no state (measured 2026-09-29, CLOSED 2026-12-02: a request was
+  with the DSI)**: `State check failed` on the OAuth callback, from a BARE callback URL (no `code`,
   no `state`), i.e. the CAS sends the browser to the callback without answering the authorization
   request. The first reading ("1 in 6 users") was an over-count: about half of the failures are
   non-browser callers (server-to-server probes, the school's own test of the replaced callback), the
   rest are real browsers, where the flow heals itself once on most clients and a client CAN stay out
   after repeated failures. The log stops at a NUL byte, so nothing after the container restart can be
   counted and the events table records only successes. Nothing was changed on MiConnect or the CAS.
-  Open: [backlog](../backlog.d/p2-some-cas-returns-reach-miconnect-with-no-code-and-no-state-and-a-client-can.md).
+  Closed by the owner 2026-12-02, no change on our side: [cas-callback-state](cas-callback-state.md#closed-again-by-the-project-owner-2026-12-02-no-change-on-our-side).
 - The CAS source sends no PKCE although the CAS advertises `S256`; application launch URLs still name
   `mitv.fr` and `canari-emse.fr` hosts; names mix French and English (`Personnel de l'école`,
   `School Worker`, `Provider for Sky`); the Cercle's tokens live 30 s / 2 min where every other

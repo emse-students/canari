@@ -1044,6 +1044,19 @@ costs ONE site-wide reset window of a few milliseconds: 1.6.2's `edge/nginx.conf
 list, and the reload onto it starts the edge's worker with a `resolve` server it has never resolved -
 the very window this section closes, crossed once, at that reload.
 
+**A rollback to 1.8.3 or any release before call-service's side file (2026-12-02).** That library
+rewrites `targets/frontend.conf` from a plan with no call-service route, and drops every line it does
+not know. call-service's target is therefore NOT a line of that list: the image's configuration
+declares `map "" $target_call_service { default call-service:3004; include .../frontend-call-service.*; }`,
+and the library writes a side file `targets/frontend-call-service.entries` holding either nothing (the
+default, the DNS name) or one `"" <container>:3004;` entry during a take-out. A glob matching nothing is
+not an error, so the configuration loads whatever the older library leaves, and the older library never
+touches that file. Two costs, said: a take-out left behind by a killed deploy stays in the side file
+(the next deploy of this release rewrites it at rest, `rotation_seed`), and an older release's own
+frontend image does not read it (it names call-service by DNS and is drained the old way).
+`deploy-rolling.test.sh` freezes 1.8.3's library (`rolling-fixture/rolling-v1-8-3.sh`), seeds with it over a
+directory this release wrote and an empty one, and runs `nginx -T` on the real frontend image.
+
 **Re-running an older release's deploy runs THAT release's `rolling.sh`**, and a release from before
 2026-11-01 never rewrites the lists. Had the lists rested naming containers, that rollback would
 remove the containers they name - the frontend's list pointing at a gateway that no longer exists,

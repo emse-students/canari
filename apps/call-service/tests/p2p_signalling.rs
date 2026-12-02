@@ -1524,3 +1524,50 @@ async fn a_token_signing_a_mode_refuses_a_join_in_the_other() {
         );
     }
 }
+
+/// A replica told to stop by the deploy (SIGTERM) refuses what is new, keeps the call it carries, and
+/// exits once that call is over - `src/drain.rs`. UNIX ONLY: the signal does not exist elsewhere,
+/// and CI is Linux.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room() {
+    let mut svc = start().await;
+    let mut alice = join(&svc, "alice", "drain-room").await;
+    joined(&mut alice, "drain-room").await;
+
+    let status = Command::new("kill")
+        .args(["-TERM", &svc.child.id().to_string()])
+        .status()
+        .expect("send SIGTERM");
+    assert!(status.success());
+    svc.logged(&["Draining", "1 room(s) still open"]).await;
+
+    // Nothing new reaches it: the listener is closed.
+    let url = format!(
+        "ws://127.0.0.1:{}/ws?token={}",
+        svc.port,
+        session_token("bob")
+    );
+    assert!(
+        connect_async(url).await.is_err(),
+        "a new socket opened on a draining replica"
+    );
+    // The call it carries is still there, and so is the process.
+    assert!(
+        svc.child.try_wait().expect("poll").is_none(),
+        "the process left with a room still open"
+    );
+
+    // The last room ends with its last socket: the process exits.
+    alice.close(None).await.expect("close alice's socket");
+    svc.logged(&["Drained"]).await;
+    let mut child = std::mem::replace(
+        &mut svc.child,
+        Command::new("true").spawn().expect("a placeholder child"),
+    );
+    let exit = tokio::task::spawn_blocking(move || child.wait())
+        .await
+        .unwrap()
+        .expect("wait for the drained replica");
+    assert!(exit.success(), "a drained replica exits cleanly: {exit:?}");
+}

@@ -16,24 +16,38 @@
 //! memory by design).
 
 use std::time::Duration;
-use tracing::info;
+use tracing::{error, info};
 
 /// Resolves when the process is asked to stop: SIGTERM (what `docker stop` and the deploy send) or
-/// Ctrl-C. On a platform with no SIGTERM only Ctrl-C ends it.
+/// Ctrl-C. A handler that cannot be installed is ACCUSED at `error` and never read as a request to
+/// stop: the replica then simply lacks that way of leaving gracefully (Docker's kill still ends it).
 pub async fn termination_requested() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
-        let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
-        tokio::select! {
-            _ = term.recv() => info!("SIGTERM received"),
-            _ = tokio::signal::ctrl_c() => info!("Ctrl-C received"),
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => tokio::select! {
+                _ = term.recv() => info!("SIGTERM received"),
+                _ = ctrl_c() => {},
+            },
+            Err(err) => {
+                error!("cannot listen for SIGTERM ({err}): only Ctrl-C will drain this replica");
+                ctrl_c().await;
+            }
         }
     }
     #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
-        info!("Ctrl-C received");
+    ctrl_c().await;
+}
+
+/// Ctrl-C, or never when its handler cannot be installed (said at `error`, once).
+async fn ctrl_c() {
+    match tokio::signal::ctrl_c().await {
+        Ok(()) => info!("Ctrl-C received"),
+        Err(err) => {
+            error!("cannot listen for Ctrl-C ({err})");
+            std::future::pending::<()>().await;
+        }
     }
 }
 

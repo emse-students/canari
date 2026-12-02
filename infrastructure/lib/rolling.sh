@@ -231,11 +231,34 @@ rotation_existing_block() {
   awk -v s="map \"\" \$$(rotation_var "$2") {" 'index($0, s) == 1 { print; exit }' "$1"
 }
 
+# Services whose target is NOT a line of the proxy's list but an optional side file, read by a `map`
+# of the proxy's own configuration through a glob `include` (2026-12-02, review of #4372). WHY: a
+# ROLLBACK runs an older release's library against THIS release's running frontend; that library
+# rewrites `targets/<proxy>.conf` from ITS plan, which does not know the service, so a list-defined
+# variable the configuration needs would vanish and `nginx -T` would refuse the whole configuration.
+# A glob that matches nothing is not an error, and the map's own `default` is the resting form, so an
+# absent file (what an older library leaves behind, or never wrote) loads and names the service by
+# its DNS name.
+ROTATION_SIDE_SERVICES="call-service"
+
+# rotation_is_side <service> - whether <service>'s target lives in its side file, not in the list.
+rotation_is_side() {
+  case " $ROTATION_SIDE_SERVICES " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+# rotation_side_file <proxy> <service> - where the optional target of <service> behind <proxy> is
+# written; the proxy's configuration includes `targets/<proxy>-<service>.*`.
+rotation_side_file() {
+  printf '%s/%s-%s.entries\n' "$ROTATION_DIR" "$1" "$2"
+}
+
 # rotation_write <proxy> <service> <line> - rewrites the list of <proxy>: <service>'s line becomes
 # <line>, every other line is carried over as the file holds it (written in the resting form only
 # when the file has none). An empty <service> writes EVERY line in the resting form. Written to a
 # temporary file and renamed, so a reload never reads half a file. Sets ROTATION_TOKEN and
-# ROTATION_CHANGED.
+# ROTATION_CHANGED. A service of ROTATION_SIDE_SERVICES has no line here: its side file is written
+# by rotation_side_write.
 rotation_write() {
   local proxy="$1" target="$2" block="$3" file tmp svc via port existing
   file="$(rotation_file "$proxy")"
@@ -247,6 +270,7 @@ rotation_write() {
     printf '# render %s\n' "$ROTATION_TOKEN"
     while read -r svc via port; do
       [ "$via" = "$proxy" ] || continue
+      ! rotation_is_side "$svc" || continue
       printf '\n'
       if [ -n "$target" ] && [ "$svc" = "$target" ]; then
         printf '%s\n' "$block"
@@ -267,6 +291,33 @@ rotation_write() {
     ROTATION_CHANGED=yes
   fi
   mv -f "$tmp" "$file" || return 1
+  rotation_side_write "$proxy" "$target" "$block"
+}
+
+# rotation_side_write <proxy> <service> <line> - the side files of <proxy>, after its list is written:
+# the target service's gets its entry (the host of <line>), an empty <service> puts every one back to
+# the resting form (no entry: the map's default names the service), the others are left as they are
+# and created at rest when missing. A changed side file sets ROTATION_CHANGED, so it is reloaded.
+rotation_side_write() {
+  local proxy="$1" target="$2" block="$3" svc via port sfile entry tmp
+  while read -r svc via port; do
+    [ "$via" = "$proxy" ] || continue
+    rotation_is_side "$svc" || continue
+    sfile="$(rotation_side_file "$proxy" "$svc")"
+    entry=""
+    if [ -n "$target" ] && [ "$svc" = "$target" ]; then
+      entry="$(printf '%s\n' "$block" | sed -n 's/.*default \(.*\);.*/"" \1;/p')"
+    elif [ -n "$target" ] && [ -f "$sfile" ]; then
+      continue
+    fi
+    tmp="$sfile.tmp"
+    {
+      printf '# WRITTEN BY infrastructure/lib/rolling.sh - the optional target of %s behind %s (an entry of a map).\n' "$svc" "$proxy"
+      [ -z "$entry" ] || printf '%s\n' "$entry"
+    } >"$tmp" || return 1
+    if [ ! -f "$sfile" ] || ! cmp -s "$sfile" "$tmp"; then ROTATION_CHANGED=yes; fi
+    mv -f "$tmp" "$sfile" || return 1
+  done <<<"$ROTATION_ROUTES"
 }
 
 # Run INSIDE a proxy container (busybox sh, as root). Shared by the three scripts below: the

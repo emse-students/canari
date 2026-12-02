@@ -97,7 +97,7 @@ RUN printf 'default_type application/json;\nadd_header Access-Control-Allow-Orig
 # rotation_block. THIS IMAGE NAMES NO `rotation` DIRECTORY ANYWHERE in what `nginx -T` prints: the
 # deploy library of 1.6.2, run by a rollback, takes an image that does for one reading its `upstream`
 # lists, and refuses it (deploy-rolling.test.sh runs that library against this image).
-RUN mkdir -p /etc/nginx/targets && printf 'map "" $target_chat_gateway { default chat-gateway:3000; }\nmap "" $target_chat_delivery_service { default chat-delivery-service:3010; }\nmap "" $target_core_service { default core-service:3012; }\nmap "" $target_social_service { default social-service:3014; }\nmap "" $target_call_service { default call-service:3004; }\nmap "" $target_frontend_ssr { default frontend-ssr:3000; }\n' > /etc/nginx/targets/frontend.conf
+RUN mkdir -p /etc/nginx/targets && printf 'map "" $target_chat_gateway { default chat-gateway:3000; }\nmap "" $target_chat_delivery_service { default chat-delivery-service:3010; }\nmap "" $target_core_service { default core-service:3012; }\nmap "" $target_social_service { default social-service:3014; }\nmap "" $target_frontend_ssr { default frontend-ssr:3000; }\n' > /etc/nginx/targets/frontend.conf
 
 # SPA fallback + reverse proxy WebSocket/API vers les services Docker
 RUN printf '# THE ACCESS LOG NEVER RECORDS A BEARER TOKEN (prod 2026-10-06: every `GET /api/ws` line carried the\n\
@@ -323,6 +323,15 @@ limit_req_zone $miconnect_hook_key zone=miconnect_hook:1m rate=1r/s;\n\
 limit_req_zone $binary_remote_addr zone=mail_relay:1m rate=10r/s;\n\
 \n\
 include /etc/nginx/targets/frontend.conf;\n\
+\n\
+# call-service's target is NOT a line of that list (rolling.sh, ROTATION_SIDE_SERVICES): an older\n\
+# release's library, run by a rollback, rewrites the list without a line it does not know, and a\n\
+# variable the list had to define would refuse this whole configuration. The resting form is the\n\
+# default; a take-out adds one entry through the glob, which matches nothing when no file exists.\n\
+map "" $target_call_service {\n\
+    default call-service:3004;\n\
+    include /etc/nginx/targets/frontend-call-service.*;\n\
+}\n\
 \n\
 server {\n\
     listen 80;\n\

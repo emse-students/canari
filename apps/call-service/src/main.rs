@@ -1065,6 +1065,7 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(listener, app)
         .with_graceful_shutdown(drain::termination_requested())
         .await?;
+    info!("The listener is closed; waiting for the open rooms");
     drain::wait_until_drained(
         || state.rooms.len() + state.p2p_rooms.len(),
         std::time::Duration::from_millis(500),
