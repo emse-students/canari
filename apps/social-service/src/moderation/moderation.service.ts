@@ -22,7 +22,7 @@ import { commentMediaIds } from '../posts/post-media-retention.service';
 import { applyMediaRetentionClass } from '../internal/media-retention-class';
 import { HttpService } from '@nestjs/axios';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, QueryFailedError, Repository } from 'typeorm';
+import { EntityManager, Not, QueryFailedError, Repository } from 'typeorm';
 import { DELETED_ACCOUNT } from '../internal/account-erasure';
 import type { LiveChatReportedLine } from '../lives/entities/live-chat-reported-line.entity';
 import { openLiveChatLine } from '../lives/live-chat-seal';
@@ -1070,13 +1070,21 @@ export class ModerationService {
     // The three review columns of the row, never a save of a report read first: a save writes back
     // every column changed since the read (an anonymised party included) and re-inserts a report
     // deleted since. 0 rows means the report is gone. The journal row joins the same transaction.
-    await this.reportRepo.manager.transaction(async (m) => {
+    // CONDITIONAL on the decision changing: the same decision again is no new act - it keeps its
+    // first reviewer and writes no second journal row; a changed decision (dismissed to reviewed) is.
+    const changed = await this.reportRepo.manager.transaction(async (m) => {
       const updated = await m.update(
         ContentReport,
-        { id: reportId },
+        { id: reportId, status: Not(action) },
         { status: action, reviewedBy: moderatorId, reviewedAt: new Date() }
       );
       if (updated.affected !== 1) {
+        if (await m.exists(ContentReport, { where: { id: reportId } })) {
+          this.logger.debug(
+            `[REPORT] report=${reportId.slice(0, 8)} already ${action}: no new act`
+          );
+          return false;
+        }
         this.logger.warn(
           `[REPORT] review refused: report=${reportId.slice(0, 8)} gone affected=${updated.affected ?? 'unknown'}`
         );
@@ -1088,10 +1096,13 @@ export class ModerationService {
         actorId: moderatorId,
         target: { kind: 'report', id: reportId },
       });
+      return true;
     });
-    this.logger.log(
-      `[REPORT] report=${reportId.slice(0, 8)} ${action} by=${moderatorId.slice(0, 8)}`
-    );
+    if (changed) {
+      this.logger.log(
+        `[REPORT] report=${reportId.slice(0, 8)} ${action} by=${moderatorId.slice(0, 8)}`
+      );
+    }
     const report = await this.reportRepo.findOne({ where: { id: reportId } });
     if (!report) throw new NotFoundException('Report not found');
     return report;

@@ -297,7 +297,16 @@ failed or refused act writes none, and a journal write that fails takes the act 
   every source fails is a row written with no place, at warn.
 - **An institution's place never names a student to its bureau**: a `bureau` row on a person in an
   institution's place (a viewer removed from its live) is read by its actor and the platform admin
-  only - an institution never moderates students (owner, 2026-12-01).
+  only - an institution never moderates students (owner, 2026-12-01). The red line is read as acts on
+  a PERSON (the lead, 2026-12-02, reversible, [decision 13](moderation-authority.md#the-decisions-of-2026-11-15-owner)):
+  acts on content in the institution's own place - its posts, its lives - are read by its moderators
+  and bureau, the authority they already hold there.
+- **A tombstone is gone**: a comment a moderator removed under replies stays as a tombstone with its
+  id and no publisher; the place lookups skip it, so a report on it takes the removal's journaled
+  place rather than the bare post's.
+- **A repeated decision is no new act**: reviewing a report already in that state changes nothing and
+  writes no row (a conditional UPDATE); changing the decision is a new act. A cut journals one
+  `report_reviewed` per report it closes, as staff closing a chat line's reports do.
 - **Proof**: `moderation-journal.spec.ts` lists every route guarded by a moderation predicate or the
   global-admin guard against the journal (a new act cannot forget it), checks every act literal is
   written somewhere, and that nothing but the cron, the erasure and the helper writes the table;

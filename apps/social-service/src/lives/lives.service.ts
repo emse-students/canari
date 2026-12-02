@@ -2176,6 +2176,15 @@ export class LivesService implements OnModuleDestroy {
             WHERE "contentType" = 'live' AND "contentId" = $1 AND status = 'pending' RETURNING id`,
           [liveId, reviewerId]
         )) as [{ id: string }[], number];
+        // Each report the cut closes is a review its peers read, as `closeReportsAsStaff` journals.
+        for (const r of closed) {
+          await journalModerationAct(tx, {
+            act: 'report_reviewed',
+            capacity: staffCapacity(isGlobalAdmin),
+            actorId: reviewerId,
+            target: { kind: 'report', id: r.id },
+          });
+        }
         closedReportIds = closed.map((r) => r.id);
       }
       return {

@@ -3737,6 +3737,14 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       ]);
       await lives.cut(MOD, live.id, { reason: 'harassment' });
       expect(await journaled()).toHaveLength(1);
+      // ...and one review per report the cut closed (BOB's and CAROL's), as staff closing by hand.
+      expect(
+        await q(
+          `SELECT count(*)::int AS n FROM moderation_journal
+            WHERE act = 'report_reviewed' AND "actorId" = $1 AND "placeAuthorId" = $2`,
+          [MOD, ALICE]
+        )
+      ).toEqual([{ n: 2 }]);
 
       // Purged at once: the segments, the row and every seat.
       expect(store.countFor(live.id)).toBe(0);

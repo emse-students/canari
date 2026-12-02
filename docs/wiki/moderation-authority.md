@@ -132,6 +132,13 @@ questions the first draft of this page left open, the same day.
     visible des pairs"*. Who counts as a peer for each kind of act is the lead's reading, reversible
     ([the journal table](#the-journal-and-the-notice)).
     [WP](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md).
+    **The red line in the journal, read by the lead (2026-12-02, reversible):** *"an institution never
+    moderates students"* is read as **acts on a PERSON**. An institution's moderators and bureau read
+    the acts on CONTENT within the institution's own place - its posts, its lives, the lines and
+    comments there - because that is the authority they already hold there (decision 4, decision 7);
+    they never read an act whose target is a person (a mute, a viewer removed from their live, a bio),
+    and never a BDE's act on a student's content (`journalVisibleSql`,
+    [mechanism](moderation-and-blocking.md#the-moderation-journal-decision-13)).
 14. **The person whose content was hidden or deleted: "Savoir seulement".** They see WHICH PLACE
     acted (the association, the BDE, the institution or the platform admin), never the person, and
     the reason when one was given. There is no appeal inside the app.

@@ -2100,14 +2100,24 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     });
 
     it("a report reviewed after its content is gone takes the place its deletion journaled; a nickname report, its setter's", async () => {
-      // The queue removes the comment (journaled with its place), then reviews its report: the
-      // comment is in no post any more.
+      // The queue removes the comment (journaled with its place while it stands), then reviews its
+      // report: the comment is in no post any more.
+      const before = (
+        await client.query(`SELECT comments FROM posts WHERE id = $1`, [P.clubSePost])
+      ).rows[0].comments as unknown[] | null;
+      const setComments = (list: unknown[]) =>
+        client.query(`UPDATE posts SET comments = $2::jsonb WHERE id = $1`, [
+          P.clubSePost,
+          JSON.stringify(list),
+        ]);
+      await setComments([...(before ?? []), { id: 'cm-gone', userId: 'gaStudent', text: 'x' }]);
       await journalModerationAct(db, {
         act: 'comment_removed',
         capacity: 'moderator',
         actorId: 'seMod',
         target: { kind: 'comment', id: 'cm-gone', postId: P.clubSePost },
       });
+      await setComments(before ?? []);
       const gone = '00000000-0000-4000-8000-00000000c0de';
       const nick = '00000000-0000-4000-8000-0000000041c4';
       await client.query(
@@ -2146,6 +2156,62 @@ maybe('BDE moderation scope against PostgreSQL', () => {
           `DELETE FROM moderation_journal WHERE act IN ('report_reviewed', 'comment_removed')`
         );
         await client.query(`DELETE FROM content_reports WHERE id IN ($1, $2)`, [gone, nick]);
+      }
+    });
+
+    it("a TOMBSTONE is gone: an institution's comment under a student's post, removed then reviewed, stays the institution's (review of 89be6358)", async () => {
+      const before = (
+        await client.query(`SELECT comments FROM posts WHERE id = $1`, [P.seStudentPost])
+      ).rows[0].comments;
+      const standing = { id: 'cm-inst', associationId: A.instSe, userId: 'instMod', text: 'x' };
+      const tombstone = { id: 'cm-inst', parentId: null, text: '', removedByModeration: true };
+      const setComments = (list: unknown[]) =>
+        client.query(`UPDATE posts SET comments = $2::jsonb WHERE id = $1`, [
+          P.seStudentPost,
+          JSON.stringify(list),
+        ]);
+      const report = '00000000-0000-4000-8000-0000000070b5';
+      try {
+        await setComments([...(before ?? []), standing]);
+        // The removal is journaled while the comment stands (as `writeComments` does), then the
+        // moderator's delete leaves a tombstone under its replies.
+        await journalModerationAct(db, {
+          act: 'comment_removed',
+          capacity: 'moderator',
+          actorId: 'instMod',
+          target: { kind: 'comment', id: 'cm-inst', postId: P.seStudentPost },
+        });
+        await setComments([...(before ?? []), tombstone]);
+        await client.query(
+          `INSERT INTO content_reports (id, "contentType", "contentId") VALUES ($1, 'comment', 'cm-inst')`,
+          [report]
+        );
+        await journalModerationAct(db, {
+          act: 'report_reviewed',
+          capacity: 'moderator',
+          actorId: 'instMod',
+          target: { kind: 'report', id: report },
+        });
+        expect(
+          (
+            await client.query(
+              `SELECT "placeAuthorId" AS author, "publisherAssociationId"::text AS publisher
+                 FROM moderation_journal WHERE "targetId" = $1`,
+              [report]
+            )
+          ).rows
+        ).toEqual([{ author: 'seStudent', publisher: A.instSe }]);
+        // The institution's moderators read it; the student's BDE does not.
+        expect(await acts('instMod2')).toEqual(
+          expect.arrayContaining(['comment_removed:instMod', 'report_reviewed:instMod'])
+        );
+        expect(await acts('seMod2')).not.toContain('report_reviewed:instMod');
+      } finally {
+        await setComments(before ?? []);
+        await client.query(
+          `DELETE FROM moderation_journal WHERE "actorId" = 'instMod' AND act IN ('comment_removed', 'report_reviewed')`
+        );
+        await client.query(`DELETE FROM content_reports WHERE id = $1`, [report]);
       }
     });
 

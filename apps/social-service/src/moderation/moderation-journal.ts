@@ -110,11 +110,21 @@ const POST_PLACE_SQL = `SELECT p."associationId"::text AS "associationId", p."au
     NULL::text AS "publisherAssociationId"
   FROM posts p WHERE p.id = ${asUuidOrNullSql('$1::text')}`;
 
+/**
+ * A STANDING comment's place: the post it sits under and its own publisher. A moderation TOMBSTONE
+ * (`removedByModeration`, `posts/comment-removal.ts`) keeps the id and drops the publisher, so it
+ * counts as gone - its place is then the one the removal journaled, never the bare post's.
+ */
+const STANDING_COMMENT_SQL = `c->>'id' = $2::text
+        AND NOT COALESCE((c->>'removedByModeration')::boolean, false)`;
+
 const COMMENT_PLACE_SQL = `SELECT p."associationId"::text AS "associationId", p."authorId",
     (SELECT ${asUuidOrNullSql(`c->>'associationId'`)}::text
        FROM jsonb_array_elements(COALESCE(p.comments, '[]'::jsonb)) c
-      WHERE c->>'id' = $2::text LIMIT 1) AS "publisherAssociationId"
-  FROM posts p WHERE p.id = ${asUuidOrNullSql('$1::text')}`;
+      WHERE ${STANDING_COMMENT_SQL} LIMIT 1) AS "publisherAssociationId"
+  FROM posts p WHERE p.id = ${asUuidOrNullSql('$1::text')}
+   AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(p.comments, '[]'::jsonb)) c
+                WHERE ${STANDING_COMMENT_SQL})`;
 
 /**
  * A live's owners, from its row; once purged, from its cut (`live_cuts` repeats both); else from a
@@ -139,7 +149,7 @@ const REPORT_SQL = `SELECT r."contentType", r."contentId", r."reportedUserId"
 /** The post holding a reported comment: a comment is an element of its post's `comments` array. */
 const COMMENT_POST_SQL = `SELECT p.id::text AS id FROM posts p
     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(p.comments, '[]'::jsonb)) c
-   WHERE c->>'id' = $1 LIMIT 1`;
+   WHERE c->>'id' = $1 AND NOT COALESCE((c->>'removedByModeration')::boolean, false) LIMIT 1`;
 
 /** The live of a reported chat line, from the line the report keeps (migration 099). */
 const CHAT_LINE_LIVE_SQL = `SELECT k."liveId"::text AS id FROM live_chat_reported_lines k
@@ -272,11 +282,13 @@ function parentOf(target: JournalTarget): string | null {
  *   committed unjournaled.
  */
 export async function journalModerationAct(db: Queryable, entry: JournalEntry): Promise<void> {
+  // The journal's own latest row stands in for CONTENT gone since; a person or a game score always
+  // has its place (the person), and a report resolves its own content above.
+  const k = entry.target.kind;
+  const content = k === 'post' || k === 'comment' || k === 'live' || k === 'live_chat';
   const place =
     (await placeOf(db, entry.target)) ??
-    (entry.target.kind === 'report'
-      ? null
-      : await lastJournaledPlace(db, entry.target.kind, entry.target.id));
+    (content ? await lastJournaledPlace(db, k, entry.target.id) : null);
   if (!place) {
     logger.warn(
       `[JOURNAL] ${entry.act} on ${entry.target.kind} ${entry.target.id.slice(0, 12)}: no place left to scope it, only the platform admin and the actor will read it`

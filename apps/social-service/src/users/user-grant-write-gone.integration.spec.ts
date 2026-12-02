@@ -288,6 +288,22 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
     expect(reviewed.reporterId).toBe('[deleted]');
   });
 
+  it('the same decision again is no new act: no second journal row, the first reviewer kept; a changed one is', async () => {
+    const filed = await report();
+    await moderation.reviewReport(filed.id, 'moderator', 'reviewed');
+    await moderation.reviewReport(filed.id, 'moderator-2', 'reviewed');
+    expect(await reports.findOne({ where: { id: filed.id } })).toMatchObject({
+      status: 'reviewed',
+      reviewedBy: 'moderator',
+    });
+    expect(await journaled(filed.id)).toEqual(['report_reviewed:moderator']);
+    await moderation.reviewReport(filed.id, 'moderator-2', 'dismissed');
+    expect(await journaled(filed.id)).toEqual([
+      'report_reviewed:moderator',
+      'report_dismissed:moderator-2',
+    ]);
+  });
+
   it('a review of a report deleted since is refused and leaves no report', async () => {
     const filed = await report();
     const ran = interleave(reports, () => reports.delete({ id: filed.id }), { transaction: true });
