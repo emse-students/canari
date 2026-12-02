@@ -41,6 +41,15 @@ vi.mock('$lib/stores/userState.svelte', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/userState.svelte')>()),
   currentUserId: () => 'a'.repeat(64),
 }));
+const ending = vi.hoisted(() => ({
+  endLive: vi.fn(async () => ({})),
+  showConfirm: vi.fn(async () => true),
+}));
+vi.mock('$lib/live/api', async (orig) => ({
+  ...(await orig<typeof import('$lib/live/api')>()),
+  endLive: ending.endLive,
+}));
+vi.mock('$lib/stores/confirm.svelte', () => ({ showConfirm: ending.showConfirm }));
 vi.mock('$lib/utils/historyOverlayStack', async (orig) => ({
   ...(await orig<typeof import('$lib/utils/historyOverlayStack')>()),
   pushHistoryOverlay: vi.fn(),
@@ -341,6 +350,23 @@ describe('LiveViewer', () => {
       expect(actions.querySelector(`[data-live-${sel}]`), sel).not.toBeNull();
     }
     expect(identity.contains(document.querySelector('[data-live-report]'))).toBe(false);
+  });
+
+  it("a holder of the live's association gets the end, asks first, and ends it; a viewer gets none (decision 7)", async () => {
+    await render();
+    expect(document.querySelector('[data-live-end-for-association]')).toBeNull();
+    for (const t of mounted.splice(0)) unmount(t);
+    await render({ ...LIVE, viewerSpeaksFor: true });
+    const end = document.querySelector<HTMLButtonElement>('[data-live-end-for-association]')!;
+    expect(end.getAttribute('aria-label')).toBe(m.live_viewer_end_label());
+    ending.showConfirm.mockResolvedValueOnce(false);
+    end.click();
+    await settle();
+    expect(ending.endLive).not.toHaveBeenCalled();
+    end.click();
+    await settle();
+    expect(ending.showConfirm).toHaveBeenCalledTimes(2);
+    expect(ending.endLive).toHaveBeenCalledWith(LIVE.id);
   });
 
   it('carries the report flag in the top bar, outside the video and the status layer', async () => {

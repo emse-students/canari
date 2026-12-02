@@ -2,6 +2,17 @@
 
 target: 1.8.6
 
+_2026-12-02, built in one pull request (migration 194, additive): `LivesService.speaksFor` is the one
+predicate; the end (reason `association`, no cut, no strike), the removal and the chat hide ask it;
+the viewer screen is served `viewerSpeaksFor` and draws the end (with a confirmation) and the hide; the
+broadcaster's end screen says the association stopped it. After the end the hide is staff's or the
+bureau's on a line an open report names, and reviews those reports; the kept line copies the live's
+owners so a purged live keeps its regulator; the queue draws "Masquer la ligne". Proven in
+`lives.integration.spec.ts` ("co-holders"). **Left: the bureau's queue** - a holder who is not a
+content moderator still sees no `live_chat` report of its lives (the moderation page's door is
+`isContentModerator`); that is the last `[LIVE]` cell. Readings owed: a co-holder ends a live and
+hides a line on a phone; a moderator hides a reported line after the end from the queue._
+
 **Owner, 2026-11-15** ([moderation-authority](../moderation-authority.md), decision 7): an
 association's live can be ended and moderated (chat lines, viewers) by the association's other
 `POST_AS_ASSO` holders, not only by the broadcaster.

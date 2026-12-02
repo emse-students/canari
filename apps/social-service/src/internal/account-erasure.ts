@@ -308,16 +308,16 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   ),
   'channel_members.notifLevels': NO_ACCOUNT('channel id -> notification level of one member'),
   'calendar_month_projects.settings': NO_ACCOUNT(
-    "a month sheet's numbers and colours (migration 190), sanitised against calendar-sheet-settings.json"
+    "a month sheet's numbers and colours (migration 194), sanitised against calendar-sheet-settings.json"
   ),
   'calendar_month_projects.photo': NO_ACCOUNT(
-    "a month sheet's photo reference (migration 190): media id, key, iv, type and size"
+    "a month sheet's photo reference (migration 194): media id, key, iv, type and size"
   ),
   'calendar_month_publications.pdf': NO_ACCOUNT(
-    "a published month sheet's PDF reference (migration 190): media id, key, iv, type and size"
+    "a published month sheet's PDF reference (migration 194): media id, key, iv, type and size"
   ),
   'calendar_month_publications.png': NO_ACCOUNT(
-    "a published month sheet's PNG reference (migration 190): media id, key, iv, type and size"
+    "a published month sheet's PNG reference (migration 194): media id, key, iv, type and size"
   ),
   // A map names people: a bubble's `selectedBureau` lists member ids in the layout, and the
   // published document carries one card per shown member (`userId`, name, role) and a directory
@@ -400,6 +400,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // A REPORTED chat line stays until its report is handled or the 90-day bound, even once its
   // author erased their account (owner, 2026-10-20): the author's id goes, the words stay for staff.
   'live_chat_reported_lines.authorId': { action: 'anonymise' },
+  // The live's broadcaster, copied onto the kept line to name its regulator after the purge
+  // (migration 194): the id goes with the account, the line stays until handled.
+  'live_chat_reported_lines.liveBroadcasterId': { action: 'anonymise' },
   'live_chat_reported_lines.authorSignature': NO_ACCOUNT(
     'an HMAC over the report id and the author id, never an id itself; it reads erased once anonymised'
   ),
@@ -586,6 +589,10 @@ export const LIVES_ERASURE_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'live_chat_reported_lines_author',
     sql: `UPDATE live_chat_reported_lines SET "authorId" = $2 WHERE "authorId" = $1`,
+  },
+  {
+    label: 'live_chat_reported_lines_broadcaster',
+    sql: `UPDATE live_chat_reported_lines SET "liveBroadcasterId" = $2 WHERE "liveBroadcasterId" = $1`,
   },
   {
     label: 'live_broadcast_withdrawals',

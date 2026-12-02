@@ -127,6 +127,11 @@ const CHAT_MENTIONS = readFileSync(
   'utf8'
 );
 const REELS = readFileSync(join(__dirname, '..', 'migrations', '069_posts_reels.sql'), 'utf8');
+/** Migration 194: the `association` end reason and the reported line's live owners (decisions 7, 18). */
+const ENDED_BY_ASSOCIATION = readFileSync(
+  join(__dirname, '..', 'migrations', '194_live_ended_by_its_association.sql'),
+  'utf8'
+);
 const LIVE_REPLAYS = readFileSync(
   join(__dirname, '..', 'migrations', '156_live_replays.sql'),
   'utf8'
@@ -551,6 +556,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(REELS);
     await q(LIVE_REPLAYS);
     await q(LIVE_REPLAYS);
+    await q(ENDED_BY_ASSOCIATION);
+    await q(ENDED_BY_ASSOCIATION);
     process.env.LIVE_ENABLED = 'true';
     process.env[LIVE_KEY_ENCRYPTION_SECRET_ENV] = KEY_SECRET;
   });
@@ -597,6 +604,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       {
         mayAct: async (userId: string, associationId: string) =>
           mayActAs.has(`${userId}:${associationId}`),
+        mayActOnAny: async (userId: string, associationIds: string[]) =>
+          new Set(associationIds.filter((id) => mayActAs.has(`${userId}:${id}`))),
         // The REAL post moderation scope (`moderatedPostIds`, `BDE_MODERATED_POST_IDS_SQL`) on this
         // database: what the replay's moderation read asks.
         mayModeratePost: (userId: string, postId: string, opts?: { isGlobalAdmin?: boolean }) =>
@@ -5291,6 +5300,161 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       expect(await refusal(reportLine(CAROL, line.id, 'une insulte 🐤'))).toEqual({
         status: HttpStatus.CONFLICT,
         code: 'ALREADY_REPORTED',
+      });
+    });
+
+    describe("an association's live is moderated by its co-holders (owner, 2026-11-15, decisions 7 and 18)", () => {
+      const OTHER_ASSO = '22222222-2222-4222-8222-222222222222';
+      const BDE_SE = '00000000-0000-4000-8000-0000000bde01';
+      /** ALICE broadcasts for ASSO; CAROL holds it too; DAVE holds another association. */
+      const associationLive = async () => {
+        await q(
+          `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, 'ICM', ${SE})`,
+          [ASSO]
+        );
+        mayActAs.add(`${ALICE}:${ASSO}`);
+        mayActAs.add(`${CAROL}:${ASSO}`);
+        mayActAs.add(`${DAVE}:${OTHER_ASSO}`);
+        return lives.start(ALICE, { key: KEY, associationId: ASSO });
+      };
+      const status = async (reportId: string) =>
+        (
+          (await q(`SELECT status, "reviewedBy" FROM content_reports WHERE id = $1`, [
+            reportId,
+          ])) as { status: string; reviewedBy: string | null }[]
+        )[0];
+
+      it('a co-holder ends it, removes a viewer and hides a line; another holder and a personal live answer 404; no cut is recorded', async () => {
+        const live = await associationLive();
+        const line = await say(BOB, live.id, 'une ligne');
+        // The screen is served the capability: the co-holder draws the controls, a viewer does not.
+        await expect(lives.get(CAROL, live.id)).resolves.toMatchObject({ viewerSpeaksFor: true });
+        await expect(lives.get(BOB, live.id)).resolves.toMatchObject({ viewerSpeaksFor: false });
+        expect((await lives.listOpen(CAROL)).map((l) => l.viewerSpeaksFor)).toEqual([true]);
+        expect((await lives.listOpen(BOB)).map((l) => l.viewerSpeaksFor)).toEqual([false]);
+
+        // A holder of ANOTHER association: the 404 of a live that does not exist, everywhere.
+        const NOT_FOUND = { status: HttpStatus.NOT_FOUND, code: 'LIVE_NOT_FOUND' };
+        expect(await refusal(lives.removeViewer(DAVE, live.id, BOB))).toEqual(NOT_FOUND);
+        expect(await refusal(chat.hide(DAVE, false, live.id, line.id))).toEqual(NOT_FOUND);
+        expect(await refusal(lives.end(DAVE, live.id))).toEqual(NOT_FOUND);
+
+        // The co-holder: never themselves, never the broadcaster, anyone else.
+        expect((await refusal(lives.removeViewer(CAROL, live.id, CAROL))).code).toBe(
+          'LIVE_VIEWER_IS_SELF'
+        );
+        expect((await refusal(lives.removeViewer(CAROL, live.id, ALICE))).code).toBe(
+          'LIVE_VIEWER_IS_BROADCASTER'
+        );
+        await expect(lives.removeViewer(CAROL, live.id, BOB)).resolves.toEqual({
+          liveId: live.id,
+          viewerId: BOB,
+        });
+        await expect(chat.hide(CAROL, false, live.id, line.id)).resolves.toEqual({
+          liveId: live.id,
+          messageId: line.id,
+          hidden: true,
+        });
+
+        // A member's own live: the association's holders are nobody there.
+        const own = await start(EVE);
+        expect(await refusal(lives.removeViewer(CAROL, own.id, BOB))).toEqual(NOT_FOUND);
+        expect(await refusal(lives.end(CAROL, own.id))).toEqual(NOT_FOUND);
+
+        // The end: the place's own act - its reason says the association, no strike is recorded.
+        await expect(lives.end(CAROL, live.id)).resolves.toMatchObject({
+          endReason: 'association',
+        });
+        expect(await q(`SELECT 1 FROM live_cuts`)).toEqual([]);
+      });
+
+      it('after the end, a holder, a BDE moderator in scope and the platform admin hide a REPORTED line; an unreported one is 410, a personal broadcaster keeps the 410', async () => {
+        const MOD = '9'.repeat(64);
+        const live = await associationLive();
+        const first = await say(BOB, live.id, 'premiere');
+        const second = await say(BOB, live.id, 'deuxieme');
+        const quiet = await say(BOB, live.id, 'calme');
+        const r1 = await reportLine(EVE, first.id, 'premiere', live.id);
+        const r2 = await reportLine(EVE, second.id, 'deuxieme', live.id);
+        // The kept line names the live's owners, so it keeps a regulator past the purge (194).
+        expect(
+          await q(
+            `SELECT DISTINCT "liveAssociationId"::text AS a, "liveBroadcasterId" AS b FROM live_chat_reported_lines`
+          )
+        ).toEqual([{ a: ASSO, b: ALICE }]);
+
+        store.failPurge = true;
+        await lives.end(ALICE, live.id);
+        // No open report on it: the 410 of the end, to the holder and to staff alike.
+        for (const [who, staff] of [
+          [CAROL, false],
+          [MOD, true],
+        ] as const) {
+          expect(await refusal(chat.hide(who, staff, live.id, quiet.id))).toEqual({
+            status: HttpStatus.GONE,
+            code: 'LIVE_ENDED',
+          });
+        }
+        // A holder, the row still standing: the line erased, its report reviewed by them.
+        await expect(chat.hide(CAROL, false, live.id, first.id)).resolves.toMatchObject({
+          hidden: true,
+        });
+        expect(await q(`SELECT sealed FROM live_chat_messages WHERE id = $1`, [first.id])).toEqual([
+          { sealed: null },
+        ]);
+        await expect(status(r1.id)).resolves.toEqual({ status: 'reviewed', reviewedBy: CAROL });
+        // Reviewed, so the door is closed again for that line.
+        expect((await refusal(chat.hide(CAROL, false, live.id, first.id))).code).toBe('LIVE_ENDED');
+
+        // Purged: the BDE governing the broadcaster's space still finds the live through the kept
+        // line, and hides the second line - its report is reviewed.
+        store.failPurge = false;
+        await sweeper.sweepOnce();
+        expect(await q(`SELECT 1 FROM lives WHERE id = $1`, [live.id])).toEqual([]);
+        // The association's parent BDE, governing the broadcaster's space (WP-D2's publisher scope).
+        await q(`DELETE FROM associations WHERE id = $1`, [ASSO]);
+        await q(
+          `INSERT INTO associations (id, name, "parentAssociationId") VALUES ($1, 'BDE SE', NULL), ($2, 'Asso', $1)`,
+          [BDE_SE, ASSO]
+        );
+        await q(`UPDATE spaces SET "bdeAssociationId" = $1 WHERE formation = 'ICM'`, [BDE_SE]);
+        await q(
+          `INSERT INTO association_members ("associationId", "userId", permissions) VALUES ($1, $2, $3)`,
+          [BDE_SE, MOD, AssociationPermissionFlag.MODERATE]
+        );
+        try {
+          const scoped = await realModerationScope.mayModerateLive(MOD, live.id);
+          expect(scoped).toBe(true);
+          await expect(chat.hide(MOD, scoped, live.id, second.id)).resolves.toMatchObject({
+            hidden: true,
+          });
+          await expect(status(r2.id)).resolves.toEqual({ status: 'reviewed', reviewedBy: MOD });
+          // Nothing left open on the live: the 404 of a live that does not exist, even to staff.
+          expect((await refusal(chat.hide(MOD, true, live.id, quiet.id))).code).toBe(
+            'LIVE_NOT_FOUND'
+          );
+        } finally {
+          await q(`UPDATE spaces SET "bdeAssociationId" = NULL`);
+        }
+
+        // The platform admin, on another association live ended with an open report.
+        const again = await associationLive();
+        const third = await say(BOB, again.id, 'troisieme');
+        const r3 = await reportLine(EVE, third.id, 'troisieme', again.id);
+        store.failPurge = true;
+        await lives.end(CAROL, again.id);
+        await expect(chat.hide(FRANK, true, again.id, third.id)).resolves.toMatchObject({
+          hidden: true,
+        });
+        await expect(status(r3.id)).resolves.toEqual({ status: 'reviewed', reviewedBy: FRANK });
+
+        // A member's OWN live: its broadcaster is not named by decision 18 and keeps the 410.
+        const own = await start(EVE);
+        const said = await say(BOB, own.id, 'perso');
+        await reportLine(CAROL, said.id, 'perso', own.id);
+        await lives.end(EVE, own.id);
+        expect((await refusal(chat.hide(EVE, false, own.id, said.id))).code).toBe('LIVE_ENDED');
+        takeLogged('warn', /^\[LIVE\] [0-9a-f-]{36}: purge at end failed, the sweep retries: /, 3);
       });
     });
 

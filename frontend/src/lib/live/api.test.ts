@@ -40,6 +40,7 @@ import {
   fetchLivePoster,
   fetchLiveSegment,
   isLiveCut,
+  isLiveEndedByAssociation,
   hideLiveMessage,
   isLiveRefusal,
   leaveLiveSeat,
@@ -426,6 +427,14 @@ describe('refusals, typed at the throw', () => {
     const hour = await refusal(fetchLive(LIVE));
     expect(hour.endReason).toBe('dropped');
     expect(isLiveCut(hour)).toBe(false);
+    expect(isLiveEndedByAssociation(hour)).toBe(false);
+
+    // Another holder of the association ended it (decision 7): its own reason, not a cut.
+    apiFetch.mockResolvedValueOnce(json(410, { code: 'LIVE_ENDED', endReason: 'association' }));
+    const byAssociation = await refusal(fetchLive(LIVE));
+    expect(byAssociation.endReason).toBe('association');
+    expect(isLiveEndedByAssociation(byAssociation)).toBe(true);
+    expect(isLiveCut(byAssociation)).toBe(false);
   });
 
   it('an endReason this build does not know, or none, is null - never a guess', async () => {
