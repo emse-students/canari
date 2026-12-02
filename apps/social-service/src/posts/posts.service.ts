@@ -23,7 +23,7 @@ import {
 import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { Post } from './entities/post.entity';
 import { isUnsafeObjectKey } from '../common/object-keys';
 import { RedisService } from '../common/redis/redis.service';
@@ -2687,27 +2687,25 @@ export class PostsService {
     postId: string,
     actor: { userId: string; isGlobalAdmin: boolean }
   ): Promise<{ ok: boolean }> {
-    const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
-    if (!post.hiddenByModeration) {
-      post.hiddenByModeration = true;
-      await this.postRepo.manager.transaction(async (manager) => {
-        await manager.save(post);
+    const exists = await this.postRepo.exists({ where: { id: postId } });
+    if (!exists) throw new NotFoundException('Post not found');
+    // A CONDITIONAL write, as an unhide's: of two concurrent hides one changes the row, and only that
+    // one drops the republications and is journaled.
+    await this.moderatePostFlag(
+      postId,
+      actor,
+      'post_hidden',
+      `"hiddenByModeration" = true`,
+      `"hiddenByModeration" = false`,
+      async (manager) => {
         // D38: a hidden post loses every republication and pending repost proposal.
         const dropped = await dropRepublicationsOf(manager, postId);
-        await journalModerationAct(manager, {
-          act: 'post_hidden',
-          capacity: staffCapacity(actor.isGlobalAdmin),
-          actorId: actor.userId,
-          target: { kind: 'post', id: postId },
-        });
         this.logger.log(
           `[MODERATION] post ${postId} hidden: ${dropped.republications} republication(s), ` +
             `${dropped.proposals} pending proposal(s) removed`
         );
-      });
-      await this.invalidateListCache();
-    }
+      }
+    );
     return { ok: true };
   }
 
@@ -2753,9 +2751,11 @@ export class PostsService {
   private async moderatePostFlag(
     postId: string,
     actor: { userId: string; isGlobalAdmin: boolean },
-    act: 'post_unhidden' | 'post_unmasked',
+    act: 'post_hidden' | 'post_unhidden' | 'post_unmasked',
     set: string,
-    was: string
+    was: string,
+    /** What else the change does, in its transaction - run only when this call changed the row. */
+    alsoOnChange?: (manager: EntityManager) => Promise<void>
   ): Promise<void> {
     const changed = await this.postRepo.manager.transaction(async (manager) => {
       const [, affected] = (await manager.query(
@@ -2763,6 +2763,7 @@ export class PostsService {
         [postId]
       )) as [unknown, number];
       if (affected === 0) return false;
+      if (alsoOnChange) await alsoOnChange(manager);
       await journalModerationAct(manager, {
         act,
         capacity: staffCapacity(actor.isGlobalAdmin),

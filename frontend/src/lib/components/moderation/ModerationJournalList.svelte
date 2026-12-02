@@ -42,6 +42,7 @@
     comment_hidden: m.moderation_journal_act_comment_hidden,
     comment_restored: m.moderation_journal_act_comment_restored,
     live_cut: m.moderation_journal_act_live_cut,
+    live_ended: m.moderation_journal_act_live_ended,
     live_viewer_removed: m.moderation_journal_act_live_viewer_removed,
     live_chat_line_hidden: m.moderation_journal_act_live_chat_line_hidden,
     broadcaster_withdrawn: m.moderation_journal_act_broadcaster_withdrawn,

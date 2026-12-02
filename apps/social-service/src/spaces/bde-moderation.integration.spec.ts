@@ -2041,6 +2041,114 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(await count('post_deleted')).toBe(0);
     });
 
+    it('never shows a person the acts on their own account or content, even when they are a peer of its place', async () => {
+      // seStudent becomes a moderator of BDE SE: a peer of the place of every act on their content.
+      await client.query(
+        `INSERT INTO association_members ("associationId", "userId", permissions) VALUES ($1, 'seStudent', $2)`,
+        [A.bdeSe, MODERATE]
+      );
+      try {
+        // seMod2, a peer, reads the acts on seStudent's post and bio; seStudent reads only their own act.
+        expect(await acts('seMod2')).toEqual(
+          expect.arrayContaining(['bio_erased:seMod', 'post_hidden:seMod', 'post_unmasked:seMod'])
+        );
+        expect(await acts('seStudent')).toEqual(['comment_hidden:seStudent']);
+      } finally {
+        await client.query(
+          `DELETE FROM association_members WHERE "associationId" = $1 AND "userId" = 'seStudent'`,
+          [A.bdeSe]
+        );
+      }
+    });
+
+    it('serves no row past the 90-day window, whether or not the weekly purge reached it yet', async () => {
+      await client.query(
+        `INSERT INTO moderation_journal (act, "actedAs", "targetKind", "targetId", "placeAuthorId", "actorId", "createdAt")
+         VALUES ('post_hidden', 'moderator', 'post', $1, 'seStudent', 'oldMod', now() - interval '91 days')`,
+        [P.seStudentPost]
+      );
+      try {
+        expect(await acts('admin', true)).not.toContain('post_hidden:oldMod');
+        expect(await acts('oldMod')).toEqual([]);
+      } finally {
+        await client.query(`DELETE FROM moderation_journal WHERE "actorId" = 'oldMod'`);
+      }
+    });
+
+    it("an institution's bureau never reads a student named by its act; an association's bureau does (owner, 2026-12-01)", async () => {
+      await client.query(
+        `INSERT INTO association_members ("associationId", "userId", permissions) VALUES ($1, 'instHolder2', $2)`,
+        [A.instSe, POST_AS_ASSO]
+      );
+      await client.query(
+        `INSERT INTO moderation_journal (act, "actedAs", "targetKind", "targetId", "placeAssociationId", "placeAuthorId", "actorId")
+         VALUES ('live_viewer_removed', 'bureau', 'user', 'seStudent', $1, 'instHolder', 'instHolder'),
+                ('live_viewer_removed', 'bureau', 'user', 'seStudent', $2, 'clubHolder', 'clubHolder')`,
+        [A.instSe, A.clubSe]
+      );
+      try {
+        expect(await acts('instHolder2')).toEqual([]);
+        expect(await acts('instHolder')).toEqual(['live_viewer_removed:instHolder']);
+        expect(await acts('clubHolder2')).toContain('live_viewer_removed:clubHolder');
+      } finally {
+        await client.query(`DELETE FROM moderation_journal WHERE act = 'live_viewer_removed'`);
+        await client.query(
+          `DELETE FROM association_members WHERE "associationId" = $1 AND "userId" = 'instHolder2'`,
+          [A.instSe]
+        );
+      }
+    });
+
+    it("a report reviewed after its content is gone takes the place its deletion journaled; a nickname report, its setter's", async () => {
+      // The queue removes the comment (journaled with its place), then reviews its report: the
+      // comment is in no post any more.
+      await journalModerationAct(db, {
+        act: 'comment_removed',
+        capacity: 'moderator',
+        actorId: 'seMod',
+        target: { kind: 'comment', id: 'cm-gone', postId: P.clubSePost },
+      });
+      const gone = '00000000-0000-4000-8000-00000000c0de';
+      const nick = '00000000-0000-4000-8000-0000000041c4';
+      await client.query(
+        `INSERT INTO content_reports (id, "contentType", "contentId", "reportedUserId")
+         VALUES ($1, 'comment', 'cm-gone', NULL), ($2, 'nickname', 'member:1', 'seStudent')`,
+        [gone, nick]
+      );
+      try {
+        for (const id of [gone, nick]) {
+          await journalModerationAct(db, {
+            act: 'report_reviewed',
+            capacity: 'moderator',
+            actorId: 'seMod',
+            target: { kind: 'report', id },
+          });
+        }
+        const places = (
+          await client.query(
+            `SELECT "targetId", "placeAssociationId"::text AS assoc, "placeAuthorId" AS author
+               FROM moderation_journal WHERE act = 'report_reviewed' ORDER BY "targetId"`
+          )
+        ).rows;
+        expect(places).toEqual(
+          expect.arrayContaining([
+            { targetId: gone, assoc: A.clubSe, author: 'seStudent' },
+            { targetId: nick, assoc: null, author: 'seStudent' },
+          ])
+        );
+        expect(places).toHaveLength(2);
+        // Scoped, so its peers read both.
+        expect(await acts('seMod2')).toEqual(
+          expect.arrayContaining(['report_reviewed:seMod', 'comment_removed:seMod'])
+        );
+      } finally {
+        await client.query(
+          `DELETE FROM moderation_journal WHERE act IN ('report_reviewed', 'comment_removed')`
+        );
+        await client.query(`DELETE FROM content_reports WHERE id IN ($1, $2)`, [gone, nick]);
+      }
+    });
+
     it('the erasure anonymises the actor per row (two erased readers of one post never collide) and the person acted on', async () => {
       await journalModerationAct(db, {
         act: 'moderation_read',

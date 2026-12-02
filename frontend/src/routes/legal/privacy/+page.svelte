@@ -660,8 +660,10 @@
           un journal : l'acte, qui l'a fait et à quel titre, le contenu ou la personne visés, le
           lieu (l'association, le BDE ou l'institution), le motif s'il y en a un, la date. Ce
           journal est lu par les autres modérateurs du même lieu et par l'administration de la
-          plateforme, jamais par la personne visée ; il est supprimé au bout de 90 jours, et votre
-          nom en sort à la suppression de votre compte.
+          plateforme. Une personne ne lit pas les actes qui visent son compte ou ses publications et
+          directs ; pour un commentaire, le journal ne garde pas son auteur mais la publication où
+          il se trouvait, que seul son auteur ne lit pas. Il est supprimé au bout de 90 jours, et
+          votre nom en sort à la suppression de votre compte.
         </dd>
       </div>
       <div>

@@ -585,6 +585,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(`DELETE FROM live_broadcast_withdrawals`);
     await q(`DELETE FROM live_chat_reported_lines`);
     await q(`DELETE FROM content_reports`);
+    await q(`DELETE FROM moderation_journal`);
     await q(`DELETE FROM live_rules_acceptances`);
     // Every member accepted the first-live rules, as a member who broadcast once has (L11); the
     // rules' own tests take an acceptance away.
@@ -5341,6 +5342,14 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
             reportId,
           ])) as { status: string; reviewedBy: string | null }[]
         )[0];
+      /** The journal, oldest first: `act:actor:capacity:place association`. */
+      const journal = async () =>
+        (
+          (await q(
+            `SELECT act, "actorId", "actedAs", "placeAssociationId"::text AS assoc
+               FROM moderation_journal ORDER BY "createdAt", id`
+          )) as { act: string; actorId: string; actedAs: string; assoc: string | null }[]
+        ).map((r) => `${r.act}:${r.actorId}:${r.actedAs}:${r.assoc}`);
 
       it('a co-holder ends it, removes a viewer and hides a line; another holder and a personal live answer 404; no cut is recorded', async () => {
         const live = await associationLive();
@@ -5385,6 +5394,13 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
           endReason: 'association',
         });
         expect(await q(`SELECT 1 FROM live_cuts`)).toEqual([]);
+        // Each act is the co-holder's, as its bureau (decision 13); a repeated end is no new act.
+        await lives.end(CAROL, live.id).catch(() => undefined);
+        expect(await journal()).toEqual([
+          `live_viewer_removed:${CAROL}:bureau:${ASSO}`,
+          `live_chat_line_hidden:${CAROL}:bureau:${ASSO}`,
+          `live_ended:${CAROL}:bureau:${ASSO}`,
+        ]);
       });
 
       it('after the end, the bureau hides a line that still stands and closes NO report; staff close reports, never on their own line; a personal broadcaster keeps the 410', async () => {
@@ -5446,6 +5462,14 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
           closedReports: 1,
         });
         await expect(status(r1.id)).resolves.toEqual({ status: 'reviewed', reviewedBy: FRANK });
+        // The bureau's hides are journaled as the bureau's; staff's review as staff's, with the place.
+        expect(await journal()).toEqual([
+          `live_chat_line_hidden:${CAROL}:bureau:${ASSO}`,
+          `live_chat_line_hidden:${CAROL}:bureau:${ASSO}`,
+          `live_chat_line_hidden:${CAROL}:bureau:${ASSO}`,
+          `live_chat_line_hidden:${ALICE}:bureau:${ASSO}`,
+          `report_reviewed:${FRANK}:moderator:${ASSO}`,
+        ]);
 
         // Purged: the bureau has nothing left that stands (the 404 of a live that does not exist,
         // the report untouched); the BDE governing the broadcaster's space still finds the live
@@ -5475,6 +5499,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
             hidden: true,
           });
           await expect(status(r2.id)).resolves.toEqual({ status: 'reviewed', reviewedBy: MOD });
+          // Reviewed after the purge: the place still comes from the kept line (migration 194).
+          expect((await journal()).slice(-1)[0]).toBe(`report_reviewed:${MOD}:moderator:${ASSO}`);
           // Nothing left open on the live: the 404 of a live that does not exist, even to staff.
           expect((await refusal(chat.hide(MOD, true, live.id, quiet.id))).code).toBe(
             'LIVE_NOT_FOUND'

@@ -6886,6 +6886,7 @@
   "moderation_journal_act_comment_hidden": "a masqué un commentaire",
   "moderation_journal_act_comment_restored": "a rétabli un commentaire",
   "moderation_journal_act_live_cut": "a coupé un live",
+  "moderation_journal_act_live_ended": "a arrêté un live pour son association",
   "moderation_journal_act_live_viewer_removed": "a retiré un spectateur d'un live",
   "moderation_journal_act_live_chat_line_hidden": "a masqué une ligne de chat d'un live",
   "moderation_journal_act_broadcaster_withdrawn": "a retiré le droit de diffuser",

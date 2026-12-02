@@ -5,6 +5,7 @@ import {
   asUuidOrNullSql,
   bdeModeratesContentSql,
   moderatesPublisherSql,
+  institutionModeratesOwnSql,
 } from '../spaces/bde-moderation';
 
 /**
@@ -36,6 +37,7 @@ export const MODERATION_ACTS = [
   'comment_hidden',
   'comment_restored',
   'live_cut',
+  'live_ended',
   'live_viewer_removed',
   'live_chat_line_hidden',
   'broadcaster_withdrawn',
@@ -114,7 +116,10 @@ const COMMENT_PLACE_SQL = `SELECT p."associationId"::text AS "associationId", p.
       WHERE c->>'id' = $2::text LIMIT 1) AS "publisherAssociationId"
   FROM posts p WHERE p.id = ${asUuidOrNullSql('$1::text')}`;
 
-/** A live's owners, from its row or, once purged, from its cut (`live_cuts` repeats both). */
+/**
+ * A live's owners, from its row; once purged, from its cut (`live_cuts` repeats both); else from a
+ * kept reported line of it (migration 194 copies the owners onto `live_chat_reported_lines`).
+ */
 const LIVE_PLACE_SQL = `SELECT "associationId", "broadcasterId" AS "authorId",
     NULL::text AS "publisherAssociationId" FROM (
     SELECT l."associationId"::text AS "associationId", l."broadcasterId", 0 AS rank
@@ -122,9 +127,13 @@ const LIVE_PLACE_SQL = `SELECT "associationId", "broadcasterId" AS "authorId",
     UNION ALL
     SELECT c."associationId"::text, c."broadcasterId", 1
       FROM live_cuts c WHERE c."liveId" = ${asUuidOrNullSql('$1::text')}
+    UNION ALL
+    SELECT k."liveAssociationId"::text, k."liveBroadcasterId", 2
+      FROM live_chat_reported_lines k
+     WHERE k."liveId" = ${asUuidOrNullSql('$1::text')} AND k."liveBroadcasterId" IS NOT NULL
   ) owners ORDER BY rank LIMIT 1`;
 
-const REPORT_SQL = `SELECT r."contentType", r."contentId"
+const REPORT_SQL = `SELECT r."contentType", r."contentId", r."reportedUserId"
   FROM content_reports r WHERE r.id = ${asUuidOrNullSql('$1::text')}`;
 
 /** The post holding a reported comment: a comment is an element of its post's `comments` array. */
@@ -141,36 +150,80 @@ async function firstPlace(db: Queryable, sql: string, params: unknown[]): Promis
   return rows[0] ?? null;
 }
 
-/** A report's target, resolved to the content it is about (the report itself is never a place). */
-async function reportTarget(db: Queryable, reportId: string): Promise<JournalTarget | null> {
-  const rows: { contentType: string; contentId: string }[] = await db.query(REPORT_SQL, [reportId]);
+/**
+ * The place the LATEST journal row on the same content recorded - what a report reviewed after its
+ * content is gone falls back to: the queue deletes a post or a comment and then reviews its report,
+ * and the deletion was journaled moments before, with the place read while the content stood.
+ */
+const LAST_JOURNALED_PLACE_SQL = `SELECT "placeAssociationId"::text AS "associationId",
+    "placeAuthorId" AS "authorId", "publisherAssociationId"::text AS "publisherAssociationId"
+  FROM moderation_journal
+ WHERE "targetKind" = $1 AND "targetId" = $2
+   AND ("placeAssociationId" IS NOT NULL OR "placeAuthorId" IS NOT NULL)
+ ORDER BY "createdAt" DESC, id DESC LIMIT 1`;
+
+/** The kinds of content a report can be about, as the journal names them. */
+type ReportedKind = 'post' | 'comment' | 'live' | 'live_chat' | 'user';
+
+/** The journal's kind for a reported content type; null for one the journal has no kind for. */
+function contentKind(contentType: string): ReportedKind | null {
+  switch (contentType) {
+    case 'post':
+    case 'comment':
+    case 'live':
+    case 'live_chat':
+    case 'user':
+      return contentType;
+    default:
+      return null;
+  }
+}
+
+/**
+ * The place of a report: the place of the content it is about while that content can be read, else
+ * the place the journal recorded for it (a deletion journaled before the review). A `nickname` report
+ * is about a member's name in a community, which is no association's place: its place is the person
+ * who SET the name (`reportedUserId`), so the BDE moderators of that person are its peers.
+ */
+async function reportPlace(db: Queryable, reportId: string): Promise<Place | null> {
+  const rows: { contentType: string; contentId: string; reportedUserId: string | null }[] =
+    await db.query(REPORT_SQL, [reportId]);
   const r = rows[0];
   if (!r) return null;
+  if (r.contentType === 'nickname') {
+    return r.reportedUserId ? { ...NO_PLACE, authorId: r.reportedUserId } : null;
+  }
+  const kind = contentKind(r.contentType);
+  if (!kind) {
+    logger.warn(`[JOURNAL] report ${reportId.slice(0, 8)}: unknown content type ${r.contentType}`);
+    return null;
+  }
   // Only the table the content type names is read: a parent is looked up for a comment and a chat
   // line alone, never for every report.
   const parent = async (sql: string, param: string): Promise<string | null> =>
     ((await db.query(sql, [param])) as { id: string }[])[0]?.id ?? null;
-  switch (r.contentType) {
-    case 'post':
-      return { kind: 'post', id: r.contentId };
-    case 'live':
-      return { kind: 'live', id: r.contentId };
-    case 'user':
-      return { kind: 'user', id: r.contentId };
-    case 'comment': {
-      const postId = await parent(COMMENT_POST_SQL, r.contentId);
-      return postId ? { kind: 'comment', id: r.contentId, postId } : null;
-    }
-    case 'live_chat': {
-      const liveId = await parent(CHAT_LINE_LIVE_SQL, reportId);
-      return liveId ? { kind: 'live_chat', id: r.contentId, liveId } : null;
-    }
-    default:
-      logger.warn(
-        `[JOURNAL] report ${reportId.slice(0, 8)}: unknown content type ${r.contentType}`
-      );
-      return null;
+  let about: JournalTarget | null = null;
+  if (kind === 'comment') {
+    const postId = await parent(COMMENT_POST_SQL, r.contentId);
+    about = postId ? { kind, id: r.contentId, postId } : null;
+  } else if (kind === 'live_chat') {
+    const liveId = await parent(CHAT_LINE_LIVE_SQL, reportId);
+    about = liveId ? { kind, id: r.contentId, liveId } : null;
+  } else {
+    about = { kind: kind, id: r.contentId } satisfies {
+      kind: 'post' | 'live' | 'user';
+      id: string;
+    };
   }
+  return (about && (await placeOf(db, about))) ?? (await lastJournaledPlace(db, kind, r.contentId));
+}
+
+async function lastJournaledPlace(
+  db: Queryable,
+  kind: JournalTarget['kind'],
+  id: string
+): Promise<Place | null> {
+  return firstPlace(db, LAST_JOURNALED_PLACE_SQL, [kind, id]);
 }
 
 /** The place of a target, in the caller's transaction; null when nothing names it any more. */
@@ -190,10 +243,8 @@ async function placeOf(db: Queryable, target: JournalTarget): Promise<Place | nu
         : { ...NO_PLACE, authorId: target.id };
     case 'game_score':
       return { ...NO_PLACE, authorId: target.playerId };
-    case 'report': {
-      const about = await reportTarget(db, target.id);
-      return about ? placeOf(db, about) : null;
-    }
+    case 'report':
+      return reportPlace(db, target.id);
   }
 }
 
@@ -211,15 +262,21 @@ function parentOf(target: JournalTarget): string | null {
  * act was taken for, and an act that rolls back leaves no row. A moderation read (no transaction to
  * join) is written before what it serves, once per actor and target (`UQ_moderation_journal_read`).
  *
- * A target whose place cannot be read any more (a report about content already gone) is still
- * journaled, with no place: the platform admin and the actor read it, no peer can be named. Logged at
- * warn, because a caller that journals after its own delete is what produces it.
+ * The place is read from the target; for content gone since (a report reviewed after the queue
+ * deleted its post, a purged live), from the journal's own latest row on it, then - for a live - from
+ * its cut and its kept reported lines. Only when every source fails is the row written with no place
+ * (the platform admin and the actor read it, no peer can be named), logged at warn: nothing on the
+ * ordinary paths produces it.
  *
  * @throws whatever the insert throws - the caller's transaction rolls back with it: an act is never
  *   committed unjournaled.
  */
 export async function journalModerationAct(db: Queryable, entry: JournalEntry): Promise<void> {
-  const place = await placeOf(db, entry.target);
+  const place =
+    (await placeOf(db, entry.target)) ??
+    (entry.target.kind === 'report'
+      ? null
+      : await lastJournaledPlace(db, entry.target.kind, entry.target.id));
   if (!place) {
     logger.warn(
       `[JOURNAL] ${entry.act} on ${entry.target.kind} ${entry.target.id.slice(0, 12)}: no place left to scope it, only the platform admin and the actor will read it`
@@ -263,35 +320,49 @@ export const HANDLED_MODERATION_RECORD_DAYS = 90;
 const POST_AS_ASSO = String(AssociationPermissionFlag.POST_AS_ASSO);
 
 /**
- * WHO READS A JOURNAL ROW (the lead's reading of decision 13, reversible): its actor; for a
- * `moderator` act, whoever holds the same authority over the same place - the BDE's `MODERATE`
- * members for content of its spaces or a person of them, the institution's `MODERATE` members for its
- * own content (`bdeModeratesContentSql`, the queue's predicate), and for a comment in an association's
- * name, that publisher's moderators too; for a `bureau` act, the place association's `POST_AS_ASSO`
- * holders. A `platform` or `author` act has no peer but the platform admin, who reads every row and is
- * never asked this. An institution's member never reads an act on a person: `bdeModeratesUserSql`
- * requires a BDE (owner, 2026-12-01: an institution never moderates students).
+ * WHO READS A JOURNAL ROW (the lead's reading of decision 13, reversible), never the person acted on:
+ * - its ACTOR, always;
+ * - a `moderator` row: whoever holds the same authority over the same content, by the act's own
+ *   predicate (`bdeModeratesCommentSql`'s shape): the place in scope (`bdeModeratesContentSql`: the
+ *   BDE's `MODERATE` members over a student's content or person, the institution's over its own) AND
+ *   the publisher of a comment in an association's name in scope too - or that publisher is an
+ *   institution the viewer moderates (its own comment, wherever it sits);
+ * - a `bureau` row: the place association's `POST_AS_ASSO` holders - except an act on a PERSON in an
+ *   institution's place (a viewer removed from its live), which its actor and the platform admin
+ *   alone read: an institution never moderates students (owner, 2026-12-01);
+ * - a `platform` or `author` row: no peer but the platform admin, who reads every row and is never
+ *   asked this.
+ * The person acted on never reads a row about them: neither one whose target is their account, nor
+ * one whose place is their own content, unless they took the act. The author of a COMMENT is not
+ * stored (the place is the post), so a comment's writer is kept out only through the place.
  *
  * @param row the alias of a row with the journal's columns; `viewer` a SQL expression.
  */
 export function journalVisibleSql(row: string, viewer: string): string {
+  const publisher = `${row}."publisherAssociationId"`;
   return `(${row}."actorId" = ${viewer}
-    OR (${row}."actedAs" = 'moderator' AND (
-      ${bdeModeratesContentSql(viewer, `${row}."placeAssociationId"`, `${row}."placeAuthorId"`)}
-      OR (${row}."publisherAssociationId" IS NOT NULL
-        AND ${moderatesPublisherSql(viewer, `${row}."publisherAssociationId"`)})))
-    OR (${row}."actedAs" = 'bureau' AND EXISTS (SELECT 1 FROM association_members jb
-      WHERE jb."associationId" = ${row}."placeAssociationId" AND jb."userId" = ${viewer}
-        AND (jb.permissions & ${POST_AS_ASSO}) <> 0)))`;
+    OR (${row}."targetId" IS DISTINCT FROM ${viewer}
+      AND ${row}."placeAuthorId" IS DISTINCT FROM ${viewer}
+      AND ((${row}."actedAs" = 'moderator' AND (
+          (${bdeModeratesContentSql(viewer, `${row}."placeAssociationId"`, `${row}."placeAuthorId"`)}
+            AND (${publisher} IS NULL OR ${moderatesPublisherSql(viewer, publisher)}))
+          OR (${publisher} IS NOT NULL AND ${institutionModeratesOwnSql(viewer, publisher)})))
+        OR (${row}."actedAs" = 'bureau'
+          AND NOT (${row}."targetKind" = 'user' AND EXISTS (SELECT 1 FROM associations ji
+            WHERE ji.id = ${row}."placeAssociationId" AND ji.type = 'institution'))
+          AND EXISTS (SELECT 1 FROM association_members jb
+            WHERE jb."associationId" = ${row}."placeAssociationId" AND jb."userId" = ${viewer}
+              AND (jb.permissions & ${POST_AS_ASSO}) <> 0)))))`;
 }
 
 /**
- * Every journal row with the adopted bio erasures (core's `bio_erasures`, within the window), in the
- * journal's columns. `$1` is the window in days.
+ * Every journal row within the window (a row the weekly purge has not reached yet is not served past
+ * it) with the adopted bio erasures (core's `bio_erasures`, same window), in the journal's columns.
+ * `$1` is the window in days.
  */
 const JOURNAL_ROWS_SQL = `SELECT id::text, act, "actedAs", "targetKind", "targetId", "parentId",
       "placeAssociationId", "placeAuthorId", "publisherAssociationId", "actorId", reason, "createdAt"
-    FROM moderation_journal
+    FROM moderation_journal WHERE "createdAt" > now() - make_interval(days => $1)
   UNION ALL
   SELECT b.id::text, 'bio_erased', CASE b."actorRole" WHEN 'platform-admin' THEN 'platform' ELSE 'moderator' END,
       'user', b."targetUserId", NULL, NULL::uuid, b."targetUserId", NULL::uuid, b."actorUserId", b.reason,

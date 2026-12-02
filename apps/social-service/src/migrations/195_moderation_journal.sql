@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS moderation_journal (
     'user_muted', 'user_unmuted',
     'post_hidden', 'post_unhidden', 'post_unmasked', 'post_deleted',
     'comment_removed', 'comment_hidden', 'comment_restored',
-    'live_cut', 'live_viewer_removed', 'live_chat_line_hidden',
+    'live_cut', 'live_ended', 'live_viewer_removed', 'live_chat_line_hidden',
     'broadcaster_withdrawn', 'broadcaster_reinstated',
     'game_score_removed', 'game_banned', 'game_unbanned',
     'nickname_cleared',

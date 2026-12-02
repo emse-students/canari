@@ -6877,6 +6877,7 @@
   "moderation_journal_act_comment_hidden": "hid a comment",
   "moderation_journal_act_comment_restored": "restored a comment",
   "moderation_journal_act_live_cut": "cut a live",
+  "moderation_journal_act_live_ended": "ended a live for its association",
   "moderation_journal_act_live_viewer_removed": "removed a viewer from a live",
   "moderation_journal_act_live_chat_line_hidden": "hid a live chat line",
   "moderation_journal_act_broadcaster_withdrawn": "withdrew the right to broadcast",

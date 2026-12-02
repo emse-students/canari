@@ -98,8 +98,9 @@ export class ModerationController {
    * first - every act for a platform admin; otherwise the caller's own, a moderator's on the places
    * the caller moderates with the same authority, a bureau's on the associations the caller speaks
    * for (`journalVisibleSql`). No door beyond sign-in: the scope IS the filter, so a member who is
-   * no one's peer reads only their own acts, and a bureau holder with no moderation flag reads their
-   * bureau's.
+   * no one's peer reads only their own acts. A bureau holder with no moderation flag is answered their
+   * bureau's rows through this route, but the moderation PAGE sends them away (its door is
+   * `isContentModerator`): they read it through the API only, until the bureau has a page of its own.
    */
   @UseGuards(NginxAuthGuard)
   @Get('journal')

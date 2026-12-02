@@ -300,6 +300,7 @@ export type ModerationJournalAct =
   | 'comment_hidden'
   | 'comment_restored'
   | 'live_cut'
+  | 'live_ended'
   | 'live_viewer_removed'
   | 'live_chat_line_hidden'
   | 'broadcaster_withdrawn'

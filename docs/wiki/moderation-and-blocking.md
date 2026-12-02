@@ -276,13 +276,28 @@ failed or refused act writes none, and a journal write that fails takes the act 
   for a `moderator` row, whoever moderates the same place with the same authority - the BDE's
   `MODERATE` members over a student's content (`bdeModeratesContentSql`), the institution's over its
   own (`moderatesPublisherSql`), and an institution never reads a BDE's acts on students (**the red
-  line, owner 2026-12-01: an institution never moderates students**); for a `bureau` row, the
+  line, owner 2026-12-01: an institution never moderates students**). The test mirrors the act's own
+  predicate (`bdeModeratesCommentSql`'s shape): the place in scope AND a comment's association
+  publisher in scope, or that publisher an institution the viewer moderates; for a `bureau` row, the
   association's `POST_AS_ASSO` holders; a `platform` row only the platform admins, who read every row.
-  `GET /api/moderation/journal` has no door beyond sign-in: the scope IS the filter.
+  `GET /api/moderation/journal` has no door beyond sign-in: the scope IS the filter. A bureau holder
+  with no moderation flag is answered their bureau's rows by the route, but the moderation page's
+  door (`isContentModerator`) sends them away: today they read it through the API only.
 - **What a row names**: the actor (that is the point), the place, and a person only when the person
   was the act's TARGET (as the queue names a reported account). The person behind a post or comment is
-  never named - an anonymous post stays anonymous. The person acted on never reads the journal; the
-  notice is [its own entry](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md).
+  never named - an anonymous post stays anonymous. The person acted on does not read a row about them
+  unless they took the act: `journalVisibleSql` drops a row whose target is their account or whose
+  place author is them (their post, their live, their game score). A COMMENT's author is not stored -
+  the place is the post - so a comment's writer who is also a peer of the post's place reads the act on
+  it; the privacy policy says so. The notice is [its own entry](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md).
+- **Where the place comes from, once the content is gone**: a report reviewed after the queue deleted
+  its post or comment takes the place of the deletion journaled moments before (the journal's latest
+  row on the same content); a purged live's, from its cut, then from its kept reported lines (the
+  owners migration 194 copies). A `nickname` report's place is the member who set the name. Only when
+  every source fails is a row written with no place, at warn.
+- **An institution's place never names a student to its bureau**: a `bureau` row on a person in an
+  institution's place (a viewer removed from its live) is read by its actor and the platform admin
+  only - an institution never moderates students (owner, 2026-12-01).
 - **Proof**: `moderation-journal.spec.ts` lists every route guarded by a moderation predicate or the
   global-admin guard against the journal (a new act cannot forget it), checks every act literal is
   written somewhere, and that nothing but the cron, the erasure and the helper writes the table;

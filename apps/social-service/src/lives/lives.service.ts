@@ -950,51 +950,50 @@ export class LivesService implements OnModuleDestroy {
     // replay's post (`mayReadToModeratePost`: a platform admin, a BDE `MODERATE` holder within its scope)
     // reads it to judge it, past the viewer's gate - a removal or a block by the broadcaster, the
     // "Entre etudiants" switch. It hands out the replay's key, so it is logged.
-    const moderates =
-      read.moderate === true &&
-      (await this.associations.mayReadToModeratePost(viewerId, found.postId, {
-        isGlobalAdmin: read.isGlobalAdmin === true,
-      }));
-    if (moderates) {
+    // THE ORDINARY GATE first (the live's own, `WATCH_ONLY`): a platform admin is an ordinary viewer,
+    // but for a review account's replay - never wider than the live was.
+    const verdict = await readPostOpenVerdict(
+      this.db.manager,
+      {
+        id: found.postId,
+        authorId: found.authorId,
+        associationId: found.associationId,
+        anonymous: found.anonymous,
+        hiddenByModeration: found.hiddenByModeration,
+        scheduledAt: found.scheduledAt,
+        kind: 'replay',
+        expiresAt: found.expiresAt,
+      },
+      { viewerId, adminSeesCohort: true },
+      'READ_OR_REACT'
+    );
+    if (verdict.refusal !== null) {
+      // THE MODERATION READ has the post's own regulator (owner, 2026-11-15): whoever MODERATES the
+      // replay's post (`mayReadToModeratePost`: a platform admin, a BDE `MODERATE` holder within its
+      // scope) reads it to judge it, past the viewer's gate - a removal or a block by the
+      // broadcaster, the "Entre etudiants" switch. Only a read the gate would have refused is one:
+      // it hands out the replay's key, so it is logged and journaled (decision 13), once per
+      // moderator and replay post, before the key is served - as a post's moderation read is.
+      const moderates =
+        read.moderate === true &&
+        (await this.associations.mayReadToModeratePost(viewerId, found.postId, {
+          isGlobalAdmin: read.isGlobalAdmin === true,
+        }));
+      if (!moderates) {
+        this.logger.debug(
+          `[LIVE_REPLAY] ${liveId} withheld from ${short(viewerId)}: ${verdict.why}${read.moderate === true ? ' (asked a moderation read, does not moderate its post)' : ''}`
+        );
+        throw new NotFoundException({ code: 'LIVE_NOT_FOUND' });
+      }
       this.logger.log(
-        `[LIVE_REPLAY] ${liveId} (post ${short(found.postId)}) MODERATION READ by ${short(viewerId)}: moderates its post${read.isGlobalAdmin === true ? ' (platform admin)' : ' (BDE moderator in scope)'}`
+        `[LIVE_REPLAY] ${liveId} (post ${short(found.postId)}) MODERATION READ by ${short(viewerId)} past ${verdict.why}${read.isGlobalAdmin === true ? ' (platform admin)' : ' (BDE moderator in scope)'}`
       );
-      // Journaled before the key is served (decision 13), once per moderator and replay post.
       await journalModerationAct(this.db.manager, {
         act: 'moderation_read',
         capacity: staffCapacity(read.isGlobalAdmin === true),
         actorId: viewerId,
         target: { kind: 'post', id: found.postId },
       });
-    } else {
-      if (read.moderate === true) {
-        this.logger.debug(
-          `[LIVE_REPLAY] ${liveId}: ${short(viewerId)} asked a moderation read and does not moderate its post, the ordinary gate decides`
-        );
-      }
-      const verdict = await readPostOpenVerdict(
-        this.db.manager,
-        {
-          id: found.postId,
-          authorId: found.authorId,
-          associationId: found.associationId,
-          anonymous: found.anonymous,
-          hiddenByModeration: found.hiddenByModeration,
-          scheduledAt: found.scheduledAt,
-          kind: 'replay',
-          expiresAt: found.expiresAt,
-        },
-        // The live's own gate (`WATCH_ONLY`): a platform admin is an ordinary viewer, but for a
-        // review account's replay - never wider than the live was.
-        { viewerId, adminSeesCohort: true },
-        'READ_OR_REACT'
-      );
-      if (verdict.refusal !== null) {
-        this.logger.debug(
-          `[LIVE_REPLAY] ${liveId} withheld from ${short(viewerId)}: ${verdict.why}`
-        );
-        throw new NotFoundException({ code: 'LIVE_NOT_FOUND' });
-      }
     }
     const key = openLiveKeyOr503(liveId, found);
     const listed: { index: number; name: string; bytes: number; atMs: string }[] =
@@ -1887,14 +1886,27 @@ export class LivesService implements OnModuleDestroy {
       typeof endFacts
     >[0];
     // An UPDATE ... RETURNING answers `[rows, affected]` through TypeORM's postgres driver.
+    // A holder ending the live for its association is a place owner's act its bureau reads
+    // (decision 13), journaled in the end's transaction; the broadcaster ending their own is not.
     const [rows] = side
-      ? ((await this.db.query(
-          `UPDATE lives SET "endedAt" = now(), "endReason" = $2,
-                  "keepsReplay" = "keepsReplay" AND ${replayLongEnoughSql('$3')}
-            WHERE id = $1 AND "endedAt" IS NULL
-            RETURNING id, "endedAt", "endReason", ${END_FACTS_SQL}`,
-          [liveId, side, LIVE_REPLAY_MIN_MS]
-        )) as [EndedRow[], number])
+      ? await this.db.transaction(async (tx) => {
+          const answer = (await tx.query(
+            `UPDATE lives SET "endedAt" = now(), "endReason" = $2,
+                    "keepsReplay" = "keepsReplay" AND ${replayLongEnoughSql('$3')}
+              WHERE id = $1 AND "endedAt" IS NULL
+              RETURNING id, "endedAt", "endReason", ${END_FACTS_SQL}`,
+            [liveId, side, LIVE_REPLAY_MIN_MS]
+          )) as [EndedRow[], number];
+          if (side === 'association' && answer[0].length > 0) {
+            await journalModerationAct(tx, {
+              act: 'live_ended',
+              capacity: 'owner',
+              actorId: callerId,
+              target: { kind: 'live', id: liveId },
+            });
+          }
+          return answer;
+        })
       : [[] as EndedRow[]];
     const first = rows[0];
     let ended: LiveEndResult | undefined = first && {
@@ -2000,7 +2012,7 @@ export class LivesService implements OnModuleDestroy {
         await journalModerationAct(tx, {
           act: 'live_viewer_removed',
           capacity: 'owner',
-          actorId: broadcasterId,
+          actorId: callerId,
           target: { kind: 'user', id: viewer, inLive: liveId },
         });
       }
