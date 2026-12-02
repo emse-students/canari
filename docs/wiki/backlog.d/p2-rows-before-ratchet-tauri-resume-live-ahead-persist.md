@@ -15,7 +15,7 @@ in the same order), keeping its refusal semantics; a test that a resume's live-a
 owed row. **Size: half a day**, Opus review (native).
 
 
-**Built 2026-12-02 (#PRNUM)** - the `live-ahead` write is `persistCheckpoint` (both holds, ledgers staged
+**Built 2026-12-02 (#4375)** - the `live-ahead` write is `persistCheckpoint` (both holds, ledgers staged
 in the same write), taken once the hand-off is released
 ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
 **Owed: the reading** - on the Mi 9T, receive a burst, background the app, resume: a

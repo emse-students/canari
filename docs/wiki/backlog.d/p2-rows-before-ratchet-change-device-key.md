@@ -14,7 +14,7 @@ refuse the change while a row stands unstored (as a checkpoint is refused); a te
 asked while a row is owed waits for it. **Size: half a day**, Opus review.
 
 
-**Built 2026-12-02 (#PRNUM)** - `changeDeviceKey` takes both holds in `persistCheckpoint`'s order and is
+**Built 2026-12-02 (#4375)** - `changeDeviceKey` takes both holds in `persistCheckpoint`'s order and is
 refused at `rows` while a row stands unstored
 ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
 **Owed: the reading** - a PIN change on the web and on the Mi 9T while a conversation is receiving, then

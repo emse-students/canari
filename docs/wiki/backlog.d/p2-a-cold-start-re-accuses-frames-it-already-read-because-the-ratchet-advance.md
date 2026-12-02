@@ -8,7 +8,7 @@ generations, and the ~62 s timer before an offline device is handed a held messa
 bounds shipped (#1592)
 ([argument](../protocols/history-reconciliation.md#a-cold-start-re-accuses-frames-it-already-read-the-mark-must-be-one-write-with-the-advance-tab-3b-measured-2026-09-08)).
 
-**2026-12-02 (#PRNUM):** the last write of `mls.bin` that left its marks for a later checkpoint - the
+**2026-12-02 (#4375):** the last write of `mls.bin` that left its marks for a later checkpoint - the
 Tauri resume's `live-ahead` persist - goes through `persistCheckpoint` now, so every state write but the
 device-key re-seal carries its marks. What is left is the MEASUREMENT: a TAB-3b cold start on this build
 that still re-accuses names a path not yet found.
