@@ -143,7 +143,7 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 | POST | `/api/mls/users/:userId/dismissed-groups` | Mark group dismissed |
 | DELETE | `/api/mls/users/:userId/dismissed-groups/:groupId` | Un-dismiss group |
 | POST | `/api/mls/groups/:groupId/members` | Write an ADMITTED person's device rows (`409 MEMBER_NOT_ADMITTED` otherwise); enrols only the group's recorded creator (`createdBy`), into an empty roster |
-| GET | `/api/mls/groups/:groupId/user-members` | Get user-level members, each with `hasDevice` (an `active` device row in the group; the panel mutes a seat without one) (`?withSeatGeneration=1`: `{ seatGeneration, members }`, the generation read first) |
+| GET | `/api/mls/groups/:groupId/user-members` | Get user-level members, each with `deviceState` (`active` / `joining` = only `pending` unkicked device rows / `none`; the panel mutes `none` only) (`?withSeatGeneration=1`: `{ seatGeneration, members }`, the generation read first) |
 | GET | `/api/mls/groups/:groupId/exclusions` | Exclusion windows of every current member (current members only) |
 | POST | `/api/mls/group-rosters` | User-level rosters of up to 200 groups in one read |
 | GET | `/api/mls/groups/:groupId/revoked-leaves` | `{ revoked, held }`: the group's own device keys and the revoked devices among them (and among those recorded as held when revoked); the client intersects it with its tree, no tree sent |

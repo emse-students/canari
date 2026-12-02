@@ -3,7 +3,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { MembersController } from './members.controller';
+import { MembersController, seatDeviceStates } from './members.controller';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { GroupMember } from '../entities/group-member.entity';
 import { UserDismissedGroup } from '../entities/user-dismissed-group.entity';
@@ -26,10 +26,18 @@ describe('MembersController.getGroupUserMembers - hasDevice', () => {
   let deviceRepo: { find: jest.Mock };
 
   beforeEach(async () => {
-    deviceRepo = { find: jest.fn().mockResolvedValue([{ userId: 'alice' }]) };
+    deviceRepo = {
+      find: jest.fn().mockResolvedValue([
+        { userId: 'Alice', status: 'active', kickedAt: null },
+        { userId: 'newbie', status: 'pending', kickedAt: null },
+        { userId: 'kicked', status: 'pending', kickedAt: new Date() },
+      ]),
+    };
     const seats = [
       { id: 's1', groupId: 'g', userId: 'alice', awaitingAdmission: false },
       { id: 's2', groupId: 'g', userId: 'gone', awaitingAdmission: false },
+      { id: 's3', groupId: 'g', userId: 'newbie', awaitingAdmission: false },
+      { id: 's4', groupId: 'g', userId: 'kicked', awaitingAdmission: false },
     ];
     const groupMemberRepo = {
       findOne: jest.fn().mockResolvedValue(seats[0]),
@@ -62,17 +70,30 @@ describe('MembersController.getGroupUserMembers - hasDevice', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('flags the seat whose user holds no active device, and keeps listing it', async () => {
+  it('names each seat active, joining or none, and keeps listing every one', async () => {
     const rows = await controller.getGroupUserMembers(
       '00000000-0000-4000-8000-000000000001',
       'alice'
     );
 
-    expect(rows.map((r) => [r.userId, r.hasDevice])).toEqual([
-      ['alice', true],
-      ['gone', false],
+    expect(rows.map((r) => [r.userId, r.deviceState])).toEqual([
+      ['alice', 'active'],
+      ['gone', 'none'],
+      ['newbie', 'joining'],
+      ['kicked', 'none'],
     ]);
     expect(deviceRepo.find).toHaveBeenCalledTimes(1);
-    expect(deviceRepo.find.mock.calls[0][0].where.status).toBe('active');
+  });
+});
+
+describe('seatDeviceStates', () => {
+  it('lets active win over a pending row of the same person, whatever the order or case', () => {
+    const states = seatDeviceStates([
+      { userId: 'Bob', status: 'pending', kickedAt: null },
+      { userId: 'bob', status: 'active', kickedAt: null },
+      { userId: 'BOB', status: 'pending', kickedAt: null },
+    ]);
+
+    expect(states.get('bob')).toBe('active');
   });
 });

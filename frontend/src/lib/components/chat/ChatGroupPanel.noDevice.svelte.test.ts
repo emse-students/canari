@@ -31,7 +31,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-async function render(membersWithoutDevice: string[] | undefined) {
+async function render(membersWithoutDevice: string[] | undefined, membersJoining: string[] = []) {
   const c = mount(ChatGroupPanel, {
     target: document.body,
     props: {
@@ -42,6 +42,7 @@ async function render(membersWithoutDevice: string[] | undefined) {
       groupId: 'g1',
       groupMembers: ['me', 'beta', 'gone'],
       membersWithoutDevice,
+      membersJoining,
       onClose: () => {},
       onRemoveMember: () => {},
     },
@@ -50,6 +51,11 @@ async function render(membersWithoutDevice: string[] | undefined) {
   for (let i = 0; i < 12; i++) await tick();
   flushSync();
 }
+
+const joiningFlag = () =>
+  [...document.querySelectorAll<HTMLElement>('[data-member-joining]')].map(
+    (e) => e.dataset.memberJoining
+  );
 
 const flagged = () =>
   [...document.querySelectorAll<HTMLElement>('[data-member-no-device]')].map(
@@ -63,6 +69,15 @@ describe('ChatGroupPanel - a seat with no active device', () => {
     expect(flagged()).toEqual(['gone']);
     expect(document.querySelector('button[data-remove-member="gone"]')).not.toBeNull();
     expect(document.querySelector('button[data-remove-member="beta"]')).not.toBeNull();
+  });
+
+  it('labels a member whose Welcome is not opened without muting it', async () => {
+    await render(['gone'], ['beta']);
+
+    expect(joiningFlag()).toEqual(['beta']);
+    expect(flagged()).toEqual(['gone']);
+    const remove = document.querySelector('button[data-remove-member="beta"]');
+    expect(remove?.getAttribute('aria-describedby')).toBe('member-state-beta');
   });
 
   it('marks nobody when the answer names no such seat (an older server)', async () => {

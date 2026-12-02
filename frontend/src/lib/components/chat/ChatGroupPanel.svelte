@@ -77,6 +77,8 @@
      * appareil actif" (owner, 2026-11-19) - never hidden, never removed by the panel.
      */
     membersWithoutDevice?: string[];
+    /** The members of `groupMembers` whose Add landed and whose device has not opened its Welcome yet. */
+    membersJoining?: string[];
     /** User IDs with an invite currently in flight, shown as optimistic pending rows. */
     pendingInvites?: string[];
     /** Callback to close the panel (parent clears showPanel). */
@@ -110,6 +112,7 @@
     currentUserId,
     groupMembers,
     membersWithoutDevice = [],
+    membersJoining = [],
     pendingInvites = [],
     onClose,
     onRename,
@@ -145,6 +148,7 @@
   const memberOrder = membersByFamilyName(() => groupMembers);
   const orderedMembers = $derived(memberOrder.current);
   const withoutDevice = $derived(new Set(membersWithoutDevice));
+  const joiningDevice = $derived(new Set(membersJoining));
 
   // Decided by what the list RENDERS, never by what the roster holds: see `joiningRows`.
   const pendingDisplay = $derived(joiningRows(pendingInvites, groupMembers, orderedMembers));
@@ -550,20 +554,23 @@
             {/if}
             {#each orderedMembers as member, index (member)}
               <li
-                class="flex items-center justify-between gap-3 px-4 py-3.5 {withoutDevice.has(
-                  member
-                )
-                  ? 'opacity-60'
-                  : ''} {index !== orderedMembers.length - 1 || pendingDisplay.length > 0
+                class="flex items-center justify-between gap-3 px-4 py-3.5 {index !==
+                  orderedMembers.length - 1 || pendingDisplay.length > 0
                   ? 'border-b border-black/5 dark:border-white/5'
                   : ''}"
               >
                 <div class="flex min-w-0 items-center gap-3">
-                  <ProfileLink userId={member}><Avatar userId={member} size="sm" /></ProfileLink>
+                  <ProfileLink userId={member}
+                    ><span class={withoutDevice.has(member) ? 'opacity-60' : ''}
+                      ><Avatar userId={member} size="sm" /></span
+                    ></ProfileLink
+                  >
                   <UserName
                     userId={member}
                     scope={groupId || null}
-                    class="text-text-main truncate text-sm font-semibold"
+                    class={withoutDevice.has(member)
+                      ? 'text-text-muted truncate text-sm font-semibold'
+                      : 'text-text-main truncate text-sm font-semibold'}
                   />
                   {#if currentUserId && member.toLowerCase() === currentUserId.toLowerCase()}
                     <span
@@ -573,9 +580,18 @@
                   {/if}
                   {#if withoutDevice.has(member)}
                     <span
+                      id="member-state-{member}"
                       data-member-no-device={member}
                       class="text-text-muted text-2xs shrink-0 rounded-md bg-black/5 px-1.5 py-0.5 font-bold dark:bg-white/10"
                       >{m.chat_group_member_no_device_label()}</span
+                    >
+                  {/if}
+                  {#if joiningDevice.has(member)}
+                    <span
+                      id="member-state-{member}"
+                      data-member-joining={member}
+                      class="text-text-muted text-2xs shrink-0 rounded-md bg-black/5 px-1.5 py-0.5 font-bold dark:bg-white/10"
+                      >{m.chat_group_member_joining_label()}</span
                     >
                   {/if}
                 </div>
@@ -602,6 +618,9 @@
                         -->
                   <button
                     data-remove-member={member}
+                    aria-describedby={withoutDevice.has(member) || joiningDevice.has(member)
+                      ? `member-state-${member}`
+                      : undefined}
                     disabled={removeControlDisabled(false, memberOrder.pending)}
                     onclick={() => onRemoveMember?.(member)}
                     aria-label={m.chat_group_remove_member_label({
