@@ -54,7 +54,7 @@ export function createMlsServiceStub(
     oweRow: vi.fn().mockResolvedValue(() => {}),
     createDecryptSession: vi.fn().mockResolvedValue({
       decryptPage: vi.fn().mockResolvedValue([]),
-      finish: vi.fn().mockResolvedValue(undefined),
+      finish: vi.fn().mockResolvedValue(true),
     }),
     runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
     exportSecret: vi.fn().mockResolvedValue(new Uint8Array(32)),

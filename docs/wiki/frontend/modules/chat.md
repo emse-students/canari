@@ -4520,7 +4520,7 @@ window, the orphan buffer, by [the one after it](#rows-before-ratchet-the-orphan
 
 The step above stores what the BUFFERS hold. Its first follow-up, a poison row told from a
 transient failure, is built [below](#a-poison-row-is-dropped-not-kept-2026-11-19); the other, a metric
-for the withheld acks, is [a backlog entry](../../backlog.d/p2-rows-before-ratchet-withheld-ack-metric.md). Two windows of the same class were left (the
+for the withheld acks, is [built below](#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02). Two windows of the same class were left (the
 backlog entry, raised by the review of #3786), each
 milliseconds long - and the [charter](../../../principes.md)'s second principle does not count in
 milliseconds.
@@ -4740,6 +4740,84 @@ while a hold's step runs is settled by that step without spending the failing-st
 a window's close; one key holding both kinds; a settle whose write fails or that throws keeps the row
 and refuses the hold; the cap does not refuse a framed orphan.
 
+#### Rows before ratchet: the redelivered dispatch, the walk's marks, and the rate (2026-12-02)
+
+Three follow-ups of the reviews of #3851, one pull request.
+
+**1. A frame whose dispatch threw is redelivered as a LOSS, not a duplicate.** A frame that decrypted
+and whose dispatch threw is not acknowledged ([below](#a-poison-row-is-dropped-not-kept-2026-11-19)).
+But its generation is spent and its fingerprint was noted consumed before the dispatch. So the next
+copy failed `SecretReuseError`, and `handleUnreadableFrame` acknowledged it as a duplicate: its effect
+was lost. A MESSAGE is safe, because its add keeps the row with its `frameId`. A frame carrying no
+message (a reaction, a system event, a call signal) had nothing keeping it.
+
+Now, for such a frame, the handler TAKES BACK its consumption (`retractFrameConsumed`,
+`utils/chat/history.ts`):
+
+- the ring entry becomes a failed dispatch (`noteFrameDispatchFailed`, `inboundFrameLedger.ts`);
+- the durable mark leaves the seen set, which is re-registered so the next checkpoint writes it
+  without the mark.
+
+The next copy is then judged a loss and raises the id-addressed reconcile (`raiseReconcile`). In this
+session it is read once by `takeFrameDispatchFailed` and said `its dispatch threw`; after a reload no
+ledger holds it. Removing a mark is the survivable direction: at worst a re-accusation.
+
+**2. The archive walk's marks wait for its rows and its install.** The walk added its marks to the
+SHARED seen set as it decrypted. That was before the replay wrote the rows and, for the crypto-worker
+session, before `finish` installed the worker's state into the live client. A checkpoint taken
+mid-walk sealed marks ahead of both, and a kill then a reload SKIPPED those frames as read. A refused
+install (`installUnlessOvertaken`, `swapClientMonotonic`, a failed `finalize`) left them pending too.
+
+Now the walk keeps its marks in a set of its own (`markSeen`). `publishWalkMarks` adds them to the
+shared set at the end, and only when both hold:
+
+- every row write returned;
+- `MlsDecryptSession.finish()` resolved `true`, meaning the advance is the live client's. That is
+  always true for a sequential session, and the install's verdict for a worker one.
+
+Otherwise they are dropped, said once, and the next replay walks those rows again. The live copy of a
+frame decrypted mid-walk still reads as already read, because the walk notes the in-memory ring at
+the decrypt (WP-FALSELOSS-2).
+
+**The sequential session, decided (2026-12-02, reversible).** On Tauri and the web fallback the session
+decrypts IN PLACE: the live client's ratchet advances at `decryptPage`, before the rows are written.
+Two ways to cover that were refused:
+
+- **A row mark held for the whole session.** Between its first decrypt and its write, the walk awaits
+  network page fetches and HTTP lookups. A checkpoint waiting on it closes the decrypt gate, so one
+  hung request would stop every checkpoint and every live decrypt.
+- **Refusing checkpoints during the walk.** It would refuse commits and joins too.
+
+So a checkpoint mid-walk may still make that advance durable without its rows. With the marks
+deferred, a kill there costs a RE-ACCUSATION, not a silent loss. The next replay finds those frames
+spent and says `frame never read here and unreadable for good`. `escalateReconciliation` then asks a
+peer, which re-sends what this device lacks. If a reading shows it matters, the way to close it is to
+write the rows per PAGE ([backlog](../../backlog.d/p2-rows-before-ratchet-history-catch-up-decrypt.md)).
+
+**3. The rate, on the server.** The withheld-ack episodes and the poison rows used to show only in the
+device's console and in `logMlsMetric` (behind `canari_mls_debug`). Both now reach
+`POST mls/row-health` (`rowHealthReport.ts`, wired by `BaseMlsService` with its platform). The
+endpoint stores nothing and logs one WARN line per report:
+
+- `[ROW_HEALTH] kind=acks-withheld reporter=... platform=... count=N phase=opened|closed`: an episode
+  is reported when it opens, then with its count when it closes. An `opened` with no `closed` is a
+  failure that never clears.
+- `kind=poison-row ... errorName=...`: one line per dropped row.
+
+The rate against the population is one query of the chat-delivery-service log.
+
+**Pinned by:**
+
+- `setupMessageHandler.lostFrame.test.ts`, "a frame redelivered after its dispatch threw": a call
+  signal's copy is a loss, reconciled once, with its durable mark gone; a message's copy is a
+  duplicate.
+- `history.checkpointBoundMarks.test.ts`: a checkpoint before `finish` carries none of the walk's
+  marks, and a refused install drops them.
+- `mlsDecryptSession.test.ts` and `rowHealthReport.test.ts`.
+- `BaseMlsService.leadLostAck.test.ts`: the episode is reported opened, then closed with its count.
+- `useMessaging.rowsBeforeRatchet.svelte.test.ts`: a poison drop is reported.
+- `messaging.controller.row-health.spec.ts`: the line, and no field forging one.
+
 #### A poison row is dropped, not kept (2026-11-19)
 
 **The defect (review of #3851).** A kept write is retried by every checkpoint's hold, and while it
@@ -4791,7 +4869,7 @@ history exchange for the conversation that names what this device holds would ca
 meet the same refusal. The alternative was the stall: no checkpoint (no commit, no join, no send's
 durable state) and a frame never acknowledged, for good, for one row nothing on this device can ever
 store. A poison row is a defect in the row's construction, so it is said where a reader sees it, and
-its rate is owed ([the metric](../../backlog.d/p2-rows-before-ratchet-withheld-ack-metric.md)).
+its rate is read on the server ([the metric](#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)).
 
 **A frame that decrypted and whose DISPATCH threw is not a decrypt failure** (review of #3851).
 `handleKnownGroup`'s `catch` was written for decrypt failures; a throw from `addMessageToChat`,

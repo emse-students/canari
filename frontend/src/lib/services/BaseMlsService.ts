@@ -75,6 +75,7 @@ import {
   activeMlsStatePersister,
 } from '$lib/mls-client/mlsStatePersisterRegistry';
 import { RowsOwedLedger, type RowOwed } from '$lib/mls-client/rowsOwed';
+import { reportRowHealth, setRowHealthReporter } from '$lib/mls-client/rowHealthReport';
 import {
   MAX_BURN_GENERATIONS,
   OwedSendBurnFailedError,
@@ -1097,6 +1098,11 @@ export abstract class BaseMlsService implements IMlsService {
     // The same for a fork or forged history (`[INTEGRITY]`): seen on a device, read on the server.
     setIntegrityFindingReporter((finding) =>
       this.delivery.deliveryPost('integrity-finding', { ...finding })
+    );
+    // The same for the rows-before-ratchet events (`[ROW_HEALTH]`): withheld-ack episodes and poison
+    // rows, counted against the population by the server's log, with this client's platform.
+    setRowHealthReporter((report) =>
+      this.delivery.deliveryPost('row-health', { ...report, platform: this.platform })
     );
   }
 
@@ -6068,7 +6074,7 @@ export abstract class BaseMlsService implements IMlsService {
       decryptPage: (msgs) => session.decryptPage(msgs),
       finish: async () => {
         try {
-          await session.finish();
+          return await session.finish();
         } finally {
           this.endCatchUp(groupId);
         }
@@ -6350,6 +6356,7 @@ export abstract class BaseMlsService implements IMlsService {
   ): void {
     if (this.acksWithheldForRows === null) {
       this.acksWithheldForRows = withheld;
+      reportRowHealth({ kind: 'acks-withheld', phase: 'opened', count: withheld });
       const what =
         framesLeft === 'unknown'
           ? 'a row observer could not say which frames left rows unstored'
@@ -6368,6 +6375,7 @@ export abstract class BaseMlsService implements IMlsService {
     console.info(
       `[ACK] every row of an applied frame is stored again - ${this.acksWithheldForRows} ack(s) had been withheld meanwhile; their frames are acknowledged as the pulls list them again`
     );
+    reportRowHealth({ kind: 'acks-withheld', phase: 'closed', count: this.acksWithheldForRows });
     this.acksWithheldForRows = null;
   }
 

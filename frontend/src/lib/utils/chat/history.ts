@@ -30,7 +30,11 @@ import {
 } from '$lib/utils/chat/messageUtils';
 import { parseServerTimestampMs } from '$lib/mls-client/incomingDelivery';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
-import { frameFingerprint, noteFrameProcessed } from '$lib/mls-client/inboundFrameLedger';
+import {
+  frameFingerprint,
+  noteFrameDispatchFailed,
+  noteFrameProcessed,
+} from '$lib/mls-client/inboundFrameLedger';
 import { checkVerifiedSender } from '$lib/mls-client/verifiedSender';
 import { isFrameFromThisDevice } from '$lib/mls-client/ownDeviceFrame';
 import { classifyIncomingDecryptError } from '$lib/mls-client/mlsDecryptError';
@@ -337,6 +341,22 @@ export function noteFrameConsumed(userId: string, groupId: string, frame: Uint8A
 }
 
 /**
+ * TAKES BACK {@link noteFrameConsumed} for a frame that decrypted and whose DISPATCH THREW (review of
+ * #3851): its generation is spent, its effect never landed. Without this the server's next copy
+ * failed `SecretReuseError`, found the marks, and was acknowledged as a duplicate - the effect lost
+ * for good. With the ring entry turned into a failed dispatch and the durable mark removed (the set
+ * re-registered, so the next checkpoint writes it without the mark), that copy - in this session or
+ * after a reload - is judged a LOSS and raises the id-addressed reconcile.
+ *
+ * Removing a mark is the survivable direction: at worst a frame read is re-accused, never skipped.
+ */
+export function retractFrameConsumed(userId: string, groupId: string, fingerprint: string): void {
+  noteFrameDispatchFailed(groupId, fingerprint);
+  if (!userId || !groupId) return;
+  if (loadSeenCipherHashes(userId, groupId).delete(fingerprint)) noteMarksPending(userId, groupId);
+}
+
+/**
  * Has this device already consumed this exact ciphertext, in ANY session?
  *
  * The mirror of {@link markHistoryFrameConsumed}, and it exists because the ledger was one-way.
@@ -432,6 +452,36 @@ export function stagePendingHistoryMarks(userId: string): number {
     staged++;
   }
   return staged;
+}
+
+/**
+ * The end of an archive walk: its marks join the shared seen set - registered for the next
+ * checkpoint - when `publish` (its rows were written AND its session's advance is the live client's),
+ * and are dropped otherwise, said once with the count (2026-12-02).
+ *
+ * WHAT A DROP COSTS, by session kind. A WORKER session whose install was refused discarded its
+ * advance: the frames are unspent in the live client, and the next replay decrypts them again. A
+ * SEQUENTIAL session (Tauri, the web fallback) advanced the live client IN PLACE as it decrypted, so
+ * a walk that threw before its rows leaves an advance with neither rows nor marks: the next replay
+ * finds those frames spent (`SecretReuseError`), accuses them and reconciles - a peer re-sends what
+ * this device lacks. A re-accusation, never the silent loss a mark ahead of its rows was.
+ */
+function publishWalkMarks(
+  userId: string,
+  groupId: string,
+  marks: ReadonlySet<string>,
+  publish: boolean
+): void {
+  if (marks.size === 0) return;
+  if (!publish) {
+    console.warn(
+      `[History] ${marks.size} mark(s) of the walk of ${groupId.slice(0, 8)}... dropped: its rows were not all written or its advance was not installed - the next replay walks those rows again`
+    );
+    return;
+  }
+  const seen = loadSeenCipherHashes(userId, groupId);
+  for (const key of marks) seen.add(key);
+  noteMarksPending(userId, groupId);
 }
 
 /** @internal Drops the shared sets between Vitest cases, so one case cannot answer another's question. */
@@ -790,6 +840,10 @@ export async function replayConversationHistory(params: {
   const UNREADABLE_SAMPLE_MAX = 5;
 
   let session: MlsDecryptSession | null = null;
+  /** The walk's marks, published only once its rows are written and its advance installed. */
+  const walkMarks = new Set<string>();
+  /** Set once every row the walk decrypted has been handed to the store. */
+  let walkRowsWritten = false;
   try {
     // Incremental fetch: only retrieve messages after the last processed stream ID.
     // This avoids re-delivering messages whose ratchet keys have already been consumed
@@ -843,16 +897,18 @@ export async function replayConversationHistory(params: {
 
     const seenCipherHashes = loadSeenCipherHashes(userId, id);
     /**
-     * Tell the checkpoint it owes the shared set's new marks a write - the ONLY writer of the walk's
-     * marks since 2026-10-21 (the thunk below no longer writes the set).
+     * Records one of the walk's marks - IN THE WALK'S OWN SET, never the shared one (2026-12-02).
      *
-     * ONE GESTURE RATHER THAN TWO AT EIGHT CALL SITES, because "remember to register it too" is
-     * precisely the obligation that produced the defect this whole seam is about - see
-     * {@link stagePendingHistoryMarks}. A site that sets the flag and forgets the registration is a
-     * site whose marks wait for the end of the walk again, which is the behaviour being replaced.
+     * A mark staged before the rows of the frames it covers are stored, or before the advance it
+     * describes is the live client's, is a mark AHEAD of what a checkpoint holds: a checkpoint taken
+     * mid-walk sealed it, a kill then a reload restored it, and the next replay SKIPPED frames whose
+     * rows were never written - or whose advance a refused install discarded. So the walk's marks
+     * join the shared set only once its rows are written and its session's advance is installed
+     * ({@link publishWalkMarks}, in the `finally`), and are dropped otherwise: the next replay walks
+     * those rows again. ONE gesture at every site, for the reason the old one was.
      */
-    const markSeenUpdated = (): void => {
-      noteMarksPending(userId, id);
+    const markSeen = (key: string): void => {
+      walkMarks.add(key);
     };
 
     // Per-ciphertext retry ledger: how many prior replay runs left this frame un-seen because it
@@ -1092,8 +1148,7 @@ export async function replayConversationHistory(params: {
           )
         ) {
           ownFramesSkipped++;
-          seenCipherHashes.add(rowKey);
-          markSeenUpdated();
+          markSeen(rowKey);
           advancePast(msg.id);
           continue;
         }
@@ -1104,8 +1159,7 @@ export async function replayConversationHistory(params: {
         // sight, so every later replay answers from the cheap check above and the position keeps
         // moving past it without decoding anything.
         if (seenCipherHashes.has(frameFingerprint(bytes))) {
-          seenCipherHashes.add(rowKey);
-          markSeenUpdated();
+          markSeen(rowKey);
           advancePast(msg.id);
           continue;
         }
@@ -1159,8 +1213,11 @@ export async function replayConversationHistory(params: {
        */
       for (let workIdx = 0; workIdx < pageDecryptWork.length; workIdx++) {
         if (!batchResults[workIdx]?.ok) continue;
-        seenCipherHashes.add(frameFingerprint(pageDecryptWork[workIdx].bytes));
-        markSeenUpdated();
+        const fingerprint = frameFingerprint(pageDecryptWork[workIdx].bytes);
+        markSeen(fingerprint);
+        // THE IN-MEMORY RING ANSWERS THE LIVE COPY NOW: the durable mark waits for the rows, but a
+        // live copy of this frame arriving meanwhile must still read as already read, not as lost.
+        noteFrameProcessed(id, fingerprint);
       }
 
       for (let workIdx = 0; workIdx < pageDecryptWork.length; workIdx++) {
@@ -1295,8 +1352,7 @@ export async function replayConversationHistory(params: {
             // exactly as long as such rows can exist - one `RETENTION_WINDOW_MS` past the deploy,
             // after which the stream cannot hold one. See `docs/wiki/legacy-compatibility.md`.
             ownFramesSkipped++;
-            seenCipherHashes.add(rowKey);
-            markSeenUpdated();
+            markSeen(rowKey);
             continue;
           }
           if (kind === 'evicted') {
@@ -1307,8 +1363,7 @@ export async function replayConversationHistory(params: {
             // removed from the group. Marked seen so the replay stops re-offering it, and silent
             // past one line: an evicted group's whole backlog reaches here, one frame at a time.
             evictedFramesSkipped++;
-            seenCipherHashes.add(rowKey);
-            markSeenUpdated();
+            markSeen(rowKey);
             continue;
           }
           if (
@@ -1349,8 +1404,7 @@ export async function replayConversationHistory(params: {
              * failed to decrypt - never on the hot path.
              */
             if (seenCipherHashes.has(frameKey)) {
-              seenCipherHashes.add(rowKey);
-              markSeenUpdated();
+              markSeen(rowKey);
               console.debug(
                 `[History] frame already read live while this page was decrypting - not a loss (group ${id}, frame ${frameKey})`
               );
@@ -1360,8 +1414,7 @@ export async function replayConversationHistory(params: {
             // Nothing here has read these bytes, at either moment asked. That is real loss, and a
             // reconciliation is the only thing that can recover it. A false positive costs exactly
             // one comparison, which is what makes reconciling on suspicion safe.
-            seenCipherHashes.add(rowKey);
-            markSeenUpdated();
+            markSeen(rowKey);
             sawUnreadableFrame = true;
             // The FRAME key, not the row key: the live path's `LOST frame` line names the ciphertext,
             // and a line naming the Redis stream id instead cannot be compared with it. That is not a
@@ -1438,8 +1491,7 @@ export async function replayConversationHistory(params: {
           }
         } finally {
           if (!skipSeenHash) {
-            seenCipherHashes.add(rowKey);
-            markSeenUpdated();
+            markSeen(rowKey);
             advanceStreamCursor = true;
             // Frame resolved (decrypted) or given up on: drop any retry counter so it can never
             // linger and re-trigger a give-up on a later, unrelated cursor position.
@@ -1619,6 +1671,8 @@ export async function replayConversationHistory(params: {
       log(`[HISTORY] ${id.slice(0, 8)}… epoch gap during replay - flagged for recovery`);
     }
 
+    // Every write above has returned: the marks may follow the rows (`publishWalkMarks`).
+    walkRowsWritten = true;
     if (!fetchedAnyPage) return undefined;
 
     // Durable progress is committed by `withMlsBulkIngest` once a checkpoint covering this walk
@@ -1627,8 +1681,8 @@ export async function replayConversationHistory(params: {
     // NOT THE SEEN SET (2026-10-21). That set is the LIVE one shared with live delivery, so writing
     // it here also wrote every mark live delivery added while the covering checkpoint was sealing -
     // a live commit's fingerprint durable before the checkpoint holding its epoch, and a cold replay
-    // then SKIPS that commit. The walk's own marks need no write here: each was registered pending
-    // (`markSeenUpdated`) before the helper marked the state dirty, so the covering checkpoint's
+    // then SKIPS that commit. The walk's own marks need no write here: they join the shared set in
+    // the `finally` below, registered pending, so the covering checkpoint's
     // `stagePendingHistoryMarks` stages every one of them into the state it exports.
     return () => {
       if (latestStreamId) saveLastStreamId(userId, id, latestStreamId);
@@ -1640,7 +1694,8 @@ export async function replayConversationHistory(params: {
     return undefined;
   } finally {
     // Commit the accumulated ratchet to the live client and release the worker / mutex.
-    await session?.finish();
+    const installed = session ? await session.finish() : true;
+    publishWalkMarks(userId, id, walkMarks, walkRowsWritten && installed);
 
     /**
      * AND ONLY THEN ASK A PEER - the SESSION has to be closed, not merely the page walked.

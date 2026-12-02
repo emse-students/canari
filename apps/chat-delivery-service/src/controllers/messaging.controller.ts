@@ -502,6 +502,51 @@ export class MessagingController {
    * `proven` field and never from `detail` (free text): `proven: false` (a fork it could not
    * attribute) is a warn, as in mls-core; `true` is ERROR, and so is a report carrying no boolean.
    */
+  /**
+   * A client stating an event of its rows-before-ratchet order (`rowHealthReport.ts` in the frontend,
+   * review of #3851): an EPISODE of application acks withheld because their rows are shown and not
+   * stored (`acks-withheld`, reported when it opens and when it closes, with its count), or a row its
+   * store refused for what it is and dropped (`poison-row`, with the refusal's DOMException name).
+   *
+   * A MEASUREMENT, like `mls/sender-mismatch`: stores nothing, one WARN line per report, so the RATE
+   * against the population - how many devices, how often, which `errorName`, an episode opened and
+   * never closed - is one query of this service's log, not a support ticket. Every field is an
+   * allowlist, a bounded integer or goes through `sanitizeLogValue`, so no body writes a line of its
+   * own. The reporter is the authenticated user and device, never a field of the body.
+   */
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
+  @Post('mls/row-health')
+  reportRowHealth(
+    @Headers('x-user-id') authUserId: string | undefined,
+    @Headers('x-canari-device') reporterDeviceId: string | undefined,
+    @Body()
+    body: {
+      kind?: unknown;
+      phase?: unknown;
+      count?: unknown;
+      errorName?: unknown;
+      platform?: unknown;
+    }
+  ): { recorded: true } {
+    const kind =
+      body.kind === 'acks-withheld' || body.kind === 'poison-row' ? body.kind : 'invalid';
+    const platform =
+      body.platform === 'web' || body.platform === 'tauri' ? body.platform : 'invalid';
+    const count =
+      Number.isSafeInteger(body.count) && (body.count as number) >= 0
+        ? String(body.count)
+        : 'invalid';
+    const detail =
+      kind === 'acks-withheld'
+        ? `phase=${body.phase === 'opened' || body.phase === 'closed' ? body.phase : 'invalid'}`
+        : `errorName=${sanitizeLogValue(body.errorName)}`;
+    this.logger.warn(
+      `[ROW_HEALTH] kind=${kind} reporter=${sanitizeDevicePairLogValue(authUserId, reporterDeviceId)} ` +
+        `platform=${platform} count=${count} ${detail}`
+    );
+    return { recorded: true };
+  }
+
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/integrity-finding')
   async reportIntegrityFinding(

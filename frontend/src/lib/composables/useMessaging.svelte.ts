@@ -192,6 +192,7 @@ import {
   writeRowsIsolatingRefused,
 } from '$lib/db/rowWriteFailure';
 import { logMlsMetric } from '$lib/mls-client/mlsRecoveryMetrics';
+import { reportRowHealth } from '$lib/mls-client/rowHealthReport';
 import {
   keepPendingMutation,
   keepPendingMutationForUnreadable,
@@ -1165,6 +1166,8 @@ export function useMessaging() {
       cause
     );
     logMlsMetric({ kind: 'row_write_poison', errorName, total: poisonRowsDropped });
+    // The rate against the population is read on the server (`[ROW_HEALTH]`), not in this console.
+    reportRowHealth({ kind: 'poison-row', count: 1, errorName });
   }
 
   /**

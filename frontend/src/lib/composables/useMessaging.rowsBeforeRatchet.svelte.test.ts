@@ -52,6 +52,7 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 
 /** The poison metric is read by the tests that must - or must not - count a dropped row. */
 vi.mock('$lib/mls-client/mlsRecoveryMetrics', () => ({ logMlsMetric: vi.fn() }));
+vi.mock('$lib/mls-client/rowHealthReport', () => ({ reportRowHealth: vi.fn() }));
 
 // The account's settings, answered: this file is not about them (`test/answeredPreferences.ts`).
 vi.mock('$lib/notifications/preferencesApi', async (orig) =>
@@ -60,6 +61,7 @@ vi.mock('$lib/notifications/preferencesApi', async (orig) =>
 
 const { useMessaging, BufferedRowsNotStoredError } = await import('./useMessaging.svelte');
 const { logMlsMetric } = await import('$lib/mls-client/mlsRecoveryMetrics');
+const { reportRowHealth } = await import('$lib/mls-client/rowHealthReport');
 const { RowRefusedError } = await import('$lib/db/rowWriteFailure');
 const { notificationPreferences } = await import('$lib/stores/notificationPreferences.svelte');
 await (await import('../../test/answeredPreferences')).answerPreferences();
@@ -387,6 +389,12 @@ describe('a checkpoint during a bulk-ingest window (rows before ratchet)', () =>
     expect(logMlsMetric).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'row_write_poison', errorName: 'DataError' })
     );
+    // And reaches the server, where its rate against the population is read (`[ROW_HEALTH]`).
+    expect(reportRowHealth).toHaveBeenCalledWith({
+      kind: 'poison-row',
+      count: 1,
+      errorName: 'DataError',
+    });
   });
 
   /**
