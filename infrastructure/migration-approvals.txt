@@ -111,3 +111,9 @@ apps/social-service/src/migrations/179_cash_hold_reminder.sql 23735d98f022721e61
 # (one defect fixed: form_drafts re-based). It runs on dev through the next pre-release before any
 # stable. Any edit holds it again.
 apps/social-service/src/migrations/187_formation_fsss_is_fisa.sql d96b5606a6635d07a6ea653eb20ff5886680a6426cb8208369549a79bd2445a0
+# 2026-12-02, lead under the 2026-11-03 delegation: 193 holds the triggers that forget an admin-queue
+# "seen" marker when its item leaves the queue (#4361, the dashboard dot means new, not pending). The
+# DELETE only touches admin_queue_seen, the table 192 created. Its adversarial Opus review and re-review
+# passed (no must-fix). It runs on dev through the next pre-release, with its backup, before any stable.
+# Any edit holds it again.
+apps/social-service/src/migrations/193_admin_queue_seen_triggers.sql dbb749c2b9a155d6f9ed64ce2ea940c0c7963c6024958e9bfad1c293803ebb78
