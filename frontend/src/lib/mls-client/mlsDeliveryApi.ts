@@ -108,6 +108,11 @@ export type GroupUserMemberRow = {
   userId: string;
   /** As {@link PendingInvitationRow.awaitingAdmission}, for the roster read. */
   awaitingAdmission?: boolean;
+  /**
+   * Whether the user holds an ACTIVE device in the group (`false`: a seat nobody can receive on - the
+   * panel shows it muted). Absent from a server older than the field, read as "has one".
+   */
+  hasDevice?: boolean;
   /** As {@link PendingInvitationRow.askId}. */
   askId?: string | null;
 };

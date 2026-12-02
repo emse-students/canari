@@ -136,6 +136,13 @@ export interface UserMemberRow {
   displayName: string | null;
   awaitingAdmission: boolean;
   askId: string | null;
+  /**
+   * Whether the user holds an `active` device row in THIS group. `false` is a seat nobody can
+   * receive on today: a person whose devices are all gone, or a join no device completed. The
+   * panel shows it muted (owner, 2026-11-19, charter principle 2: shown, never hidden, never
+   * reaped); nothing else reads it. Absent from a server older than the field.
+   */
+  hasDevice: boolean;
 }
 
 /** Group membership management: add/remove members, list members, list user groups. */
@@ -817,8 +824,15 @@ export class MembersController {
     });
     const userIds = [...new Set(rows.map((r) => r.userId))];
     const nameMap = await resolveUserDisplayNamesBatch(this.dataSource.manager, userIds);
+    // ONE read on the (groupId, status) index: who holds an active device in this group.
+    const activeRows = await this.deviceGroupRepo.find({
+      where: { groupId: safeGroupId, status: 'active' },
+      select: { userId: true },
+    });
+    const withDevice = new Set(activeRows.map((d) => d.userId));
+    const noDevice = userIds.filter((u) => !withDevice.has(u)).length;
     this.logger.log(
-      `[GET_USER_MEMBERS] group=${safeGroupId} count=${rows.length}` +
+      `[GET_USER_MEMBERS] group=${safeGroupId} count=${rows.length} noActiveDevice=${noDevice}` +
         (seatGeneration === null ? '' : ` seatGeneration=${seatGeneration}`)
     );
     const members = rows.map<UserMemberRow>((r) => ({
@@ -828,6 +842,7 @@ export class MembersController {
       // with its identity - the seat's id - which every member's screen settles the ask by.
       awaitingAdmission: r.awaitingAdmission === true,
       askId: r.awaitingAdmission === true ? r.id : null,
+      hasDevice: withDevice.has(r.userId),
     }));
     return seatGeneration === null ? members : { seatGeneration, members };
   }

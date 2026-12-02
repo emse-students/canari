@@ -72,6 +72,11 @@
     currentUserId: string;
     /** List of member user IDs in the group. */
     groupMembers: string[];
+    /**
+     * The members of `groupMembers` holding no active device in the group: listed, muted, with "aucun
+     * appareil actif" (owner, 2026-11-19) - never hidden, never removed by the panel.
+     */
+    membersWithoutDevice?: string[];
     /** User IDs with an invite currently in flight, shown as optimistic pending rows. */
     pendingInvites?: string[];
     /** Callback to close the panel (parent clears showPanel). */
@@ -104,6 +109,7 @@
     imageMediaId = null,
     currentUserId,
     groupMembers,
+    membersWithoutDevice = [],
     pendingInvites = [],
     onClose,
     onRename,
@@ -138,6 +144,7 @@
   // Read by family name (user, 2026-10-05), each row frozen in place once its profile settles.
   const memberOrder = membersByFamilyName(() => groupMembers);
   const orderedMembers = $derived(memberOrder.current);
+  const withoutDevice = $derived(new Set(membersWithoutDevice));
 
   // Decided by what the list RENDERS, never by what the roster holds: see `joiningRows`.
   const pendingDisplay = $derived(joiningRows(pendingInvites, groupMembers, orderedMembers));
@@ -543,8 +550,11 @@
             {/if}
             {#each orderedMembers as member, index (member)}
               <li
-                class="flex items-center justify-between gap-3 px-4 py-3.5 {index !==
-                  orderedMembers.length - 1 || pendingDisplay.length > 0
+                class="flex items-center justify-between gap-3 px-4 py-3.5 {withoutDevice.has(
+                  member
+                )
+                  ? 'opacity-60'
+                  : ''} {index !== orderedMembers.length - 1 || pendingDisplay.length > 0
                   ? 'border-b border-black/5 dark:border-white/5'
                   : ''}"
               >
@@ -559,6 +569,13 @@
                     <span
                       class="text-2xs bg-accent/10 text-accent-text shrink-0 rounded-md px-1.5 py-0.5 font-bold"
                       >{m.common_you_label()}</span
+                    >
+                  {/if}
+                  {#if withoutDevice.has(member)}
+                    <span
+                      data-member-no-device={member}
+                      class="text-text-muted text-2xs shrink-0 rounded-md bg-black/5 px-1.5 py-0.5 font-bold dark:bg-white/10"
+                      >{m.chat_group_member_no_device_label()}</span
                     >
                   {/if}
                 </div>

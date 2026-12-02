@@ -216,8 +216,28 @@ export async function fetchGroupRoster(
   groupId: string,
   opts?: { fresh?: boolean }
 ): Promise<string[]> {
-  const rows = await mlsService.getGroupUserMembers(groupId, opts);
-  return [...new Set(rows.filter((r) => r.awaitingAdmission !== true).map((r) => r.userId))];
+  return (await fetchGroupRosterView(mlsService, groupId, opts)).members;
+}
+
+/**
+ * {@link fetchGroupRoster}'s people, and WHICH of them hold no active device in the group
+ * (`withoutDevice`, a subset of `members`): the group panel shows those muted, never hidden (owner,
+ * 2026-11-19, principle 2 - the person may come back). A server that predates `hasDevice` answers
+ * none, so nobody is muted by its silence.
+ */
+export async function fetchGroupRosterView(
+  mlsService: Pick<IMlsService, 'getGroupUserMembers'>,
+  groupId: string,
+  opts?: { fresh?: boolean }
+): Promise<{ members: string[]; withoutDevice: string[] }> {
+  const rows = (await mlsService.getGroupUserMembers(groupId, opts)).filter(
+    (r) => r.awaitingAdmission !== true
+  );
+  const members = [...new Set(rows.map((r) => r.userId))];
+  const withoutDevice = [
+    ...new Set(rows.filter((r) => r.hasDevice === false).map((r) => r.userId)),
+  ];
+  return { members, withoutDevice };
 }
 
 /**

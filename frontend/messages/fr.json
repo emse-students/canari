@@ -2019,6 +2019,7 @@
   "chat_group_invite_description_suffix": "en une seule opération.",
   "chat_group_send_invite_button": "Envoyer l'invitation",
   "chat_group_invite_pending_label": "Invitation en cours…",
+  "chat_group_member_no_device_label": "Aucun appareil actif",
   "chat_group_no_group_error": "Groupe introuvable.",
   "chat_group_link_generation_error": "Échec de la génération du lien",
   "asso_unfollow_button": "Ne plus suivre",

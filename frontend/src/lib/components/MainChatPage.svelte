@@ -1988,6 +1988,7 @@
             imageMediaId={activeConversation?.imageMediaId ?? null}
             currentUserId={session.userId ?? ''}
             groupMembers={convs.groupMembers}
+            membersWithoutDevice={convs.groupMembersWithoutDevice}
             pendingInvites={convs.pendingGroupInvites}
             onClose={convs.closeSidePanel}
             onRename={(name) => void convs.handleRenameGroup(name, convCtx())}

@@ -1983,6 +1983,7 @@
   "chat_group_invite_description_suffix": "in one operation.",
   "chat_group_send_invite_button": "Send invitation",
   "chat_group_invite_pending_label": "Inviting…",
+  "chat_group_member_no_device_label": "No active device",
   "chat_group_no_group_error": "Group not found.",
   "chat_group_link_generation_error": "Failed to generate link",
   "asso_unfollow_button": "Unfollow",
