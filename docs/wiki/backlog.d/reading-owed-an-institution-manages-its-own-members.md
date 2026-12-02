@@ -13,6 +13,9 @@ the platform admin gives one member of a test institution `Gerer les membres` fr
 member (not an admin) opens the institution's Membres section, adds a colleague as `Publie en son
 nom`, changes the colleague's rights, removes them, and sees no box for a right it does not hold
 (`Moderer` in particular), and no Danger (archive) section; the platform admin gives the colleague
-`Moderer`, and the manager's attempt to remove that colleague shows the "platform admin only"
-sentence; then the manager tries to leave as the last manager and is refused with the "hand the
-right on first" sentence. Nothing owed to the owner.
+`Moderer`, and the manager's roster then draws no remove button for that colleague; then the
+manager tries to leave as the last manager and is refused with the "hand the right on first"
+sentence. On production, read-only and in aggregate, count the institution rows holding
+`POST_AS_ASSO` (1) and `MODERATE` (128) on the day the stable ships and a week later: a rise in the
+first is the institutions' managers using the right; any row in the second must be one the platform
+admin seated. Nothing owed to the owner.

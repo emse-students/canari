@@ -182,6 +182,16 @@ export function grantableFlags(ctx: {
 }
 
 /**
+ * Whether a viewer who may change `grantable` may remove a member holding `held`: removing is a
+ * revocation of everything held (the server's `removeMember` judges `held -> 0` against the same
+ * ceiling, and an institution's BDE-only flags against the platform admin), so a member holding
+ * any flag outside `grantable` is not offered the button the server would refuse.
+ */
+export function mayRemoveMember(held: number, grantable: number): boolean {
+  return (held & ~grantable) === 0;
+}
+
+/**
  * The user's BDE association granting `flag`, or undefined. The id matters as much as the verdict:
  * a BDE-wide right is exercised through the route of the BDE association that carries it, so the
  * caller needs to know WHICH one.

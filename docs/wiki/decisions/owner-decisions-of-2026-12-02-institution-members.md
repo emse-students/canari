@@ -24,7 +24,11 @@ review of the first draft. Each is reversible: a code change, with no data writt
 3. **The BDE-only flags stay the platform admin's on an institution** (lead, after the review).
    `VALIDATE_EVENTS`, `MODERATE` and `MANAGE_ASSO` (`INSTITUTION_PLATFORM_ADMIN_FLAGS`) are granted,
    revoked, and taken away by removing their holder, by the platform admin ALONE. This holds even
-   for a manager who holds them: the typed 403 is `INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY`. On an
+   for a manager who holds them, and for a holder's own row: a holder parts with one only by
+   leaving the institution (the "Quitter" button) or by erasing its account, never by a PATCH of
+   its own rights. That is the simpler rule (one refusal, no self-write exception), and the platform
+   admin removes the flag on request. The typed 403 is `INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY`; the
+   roster draws no remove button on a member holding a right the viewer cannot grant. On an
    institution that governs a space, `VALIDATE_EVENTS` reaches the agenda of every association
    whose events target that space (`holdsBdeAgendaRightOverSql`), which goes beyond the institution
    itself. So such a right never spreads by the institution's own hand, and its seat is always the
@@ -58,14 +62,12 @@ review of the first draft. Each is reversible: a code change, with no data writt
    | Institution rows holding `MANAGE_MEMBERS` | 6, in 4 institutions | 1 (a test fixture) |
    | Institution rows holding a BDE-only flag | 0 | 1 (the same test fixture) |
 
-   - **Production `MANAGE_MEMBERS` rows by institution**: `representants-de-promotion-icm` 3,
-     `ecole-des-mines` 1, `communication-ecole-des-mines` 1, `mines-saint-etienne-alumni` 1, and
-     `maison-des-eleves-saint-etienne` none. These are rows written before the rule of 2026-11-02,
-     which never rewrote existing rows. **Those 6 managers can manage their institution's roster as
-     soon as this ships**, under the ceiling. That is the owner's decision applied to the people the
-     platform admin had already seated.
-   - **An institution with no manager** (Maison des eleves) gets its first one from the platform
-     admin's roster editor, once.
+   - **Production `MANAGE_MEMBERS` rows**: 6 rows in 4 of the 5 institutions. These are rows
+     written before the rule of 2026-11-02, which never rewrote existing rows. **Those 6 managers
+     can manage their institution's roster as soon as this ships**, under the ceiling. That is the
+     owner's decision applied to the people the platform admin had already seated.
+   - **The one institution with no manager** gets its first one from the platform admin's roster
+     editor, once.
    - **No migration and no backfill.**
 7. **Principle 1, "Vos messages sont a vous", and the posts a student let an institution carry**
    (lead).
@@ -83,7 +85,11 @@ review of the first draft. Each is reversible: a code change, with no data writt
      - Every member write a non-admin makes on an institution is traced at INFO (item 8).
 8. **`POST_AS_ASSO` may now be handed out by an institution's managers** (lead, stated
    explicitly). Only a manager holding it can hand it on, and a holder speaks in the institution's
-   name, as an association's bureau does. The platform admin keeps recourse. Traceability:
+   name, as an association's bureau does. The platform admin keeps recourse. **A report on a post
+   made in an institution's name is answered by the platform admin alone**: the institution's
+   `MODERATE` holders could answer it too, but only the platform admin seats that flag there
+   (item 3) and none is seated today (item 6). The reading owed counts the institution rows holding
+   `POST_AS_ASSO` before and after the deploy. Traceability:
    - **Now**: every non-admin write on an institution's member logs, at INFO, the association and
      the flags added and removed, never a user (`logInstitutionMemberWrite`).
    - **Later**: when the moderation journal (PR #4386) covers member writes, that line becomes its

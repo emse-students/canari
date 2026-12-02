@@ -45,9 +45,11 @@ import {
  *
  * ONE NARROWING ON AN INSTITUTION (the lead's decision, 2026-12-02, reversible): the three BDE-only
  * flags (`INSTITUTION_PLATFORM_ADMIN_FLAGS`) are granted, revoked and removed with their holder by the
- * platform administrator ALONE, even by a manager who holds them. On an institution that governs a
- * space they reach beyond the institution itself (the agenda of that space's associations), so they
- * never spread by its own hand (`assertInstitutionReachFlagsByPlatformAdmin`).
+ * platform administrator ALONE, even by a manager who holds them, and even on the holder's own row:
+ * a holder parts with one only by leaving the institution (or by erasing its account), never by a
+ * PATCH, which keeps ONE rule with no self-write exception. On an institution that governs a space
+ * they reach beyond the institution itself (the agenda of that space's associations), so they never
+ * spread by its own hand (`assertInstitutionReachFlagsByPlatformAdmin`).
  */
 
 /**
