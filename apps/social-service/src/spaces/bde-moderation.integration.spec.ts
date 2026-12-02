@@ -241,7 +241,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         reason varchar(50) NOT NULL DEFAULT 'spam', details text, status varchar(20) NOT NULL
         DEFAULT 'pending', "reviewedBy" varchar, "reviewedAt" timestamptz, "reportedUserId" varchar,
         "createdAt" timestamp NOT NULL DEFAULT now());
-      CREATE TABLE live_chat_reported_lines ("reportId" uuid PRIMARY KEY, "liveId" uuid NOT NULL);
+      CREATE TABLE live_chat_reported_lines ("reportId" uuid PRIMARY KEY, "liveId" uuid NOT NULL,
+        "liveAssociationId" uuid, "liveBroadcasterId" varchar(255));
       CREATE TABLE post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
         "commentId" varchar(255), text varchar NOT NULL);
       -- A community's members and roles, as production stores them: two simple-array columns of
