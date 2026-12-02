@@ -1406,9 +1406,10 @@ export class PushController {
     );
     if (!validation.accepted) {
       // `admit_redundant` is the gate answering a stale ask, already said once at LOG by the gate
-      // (`ADMIT_REDUNDANT`): not a defect of this phone's, so not a WARN here.
+      // (`ADMIT_REDUNDANT`, with the devices and their cause): a second line here would say it twice,
+      // so it is a debug detail; every other refusal accuses.
       const line = `[BG_WELCOME][${traceId}] REJECT commit ${validation.reason} (server epoch: ${validation.currentEpoch}, sent base: ${body.baseEpoch}) - no Welcome, answered 409`;
-      if (validation.reason === 'admit_redundant') this.logger.log(line);
+      if (validation.reason === 'admit_redundant') this.logger.debug(line);
       else this.logger.warn(line);
       throw backgroundWelcomeRefusal({
         status: 'rejected',

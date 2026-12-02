@@ -6,6 +6,7 @@ import type {
   DeviceMembershipRow,
   BaseRefreshOutcome,
   WelcomeRequestAnswer,
+  InvitationReportOutcome,
 } from '$lib/mls-client/IMlsService';
 import { NotAGroupMemberError } from '$lib/mls-client/mlsDeliveryApi';
 import type { IStorage } from '$lib/db';
@@ -1449,12 +1450,23 @@ async function endOnTheGroupsOwnAnswer(
  * member's admission, one because the external join was refused. `context` is what keeps the log
  * honest: the same request sent for those two reasons means different things. A Welcome a member
  * already OWES us is never asked for here - it is waited for (`requestReAdd`, DUP-2).
+ *
+ * AN ASK THE SERVER ANSWERS ITSELF (`answered`) reached no member, because this device's seat
+ * already holds what a member's Add would give it - and the commit gate would refuse that Add
+ * (`admit_redundant`). `welcome_queued`: the Welcome is in our own mailbox, and the drain delivers
+ * it. `active`: the server says we joined, and we are asking because we cannot open the group - so
+ * the seat is wrong about us, and only we know it. We DEMOTE OUR OWN SEAT (the self-report of
+ * `pending`, the same door a device uses to say it can no longer open a group) and ask once more in
+ * this pass: a `pending` seat no commit admitted is the ordinary Add, which the gate lets through and
+ * every member's pending sweep also serves. Without this, an active seat that lost its state was
+ * re-added by nobody, for ever: each member's answer claimed a KeyPackage and was refused.
  */
 async function askAMemberToReAddUs(
   groupId: string,
   deps: RecoveryDeps,
   context: string,
-  opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string }
+  opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string },
+  afterSelfDemotion = false
 ): Promise<WelcomeRequestAnswer> {
   const short = groupId.slice(0, 8);
   deps.log(`[READD] ${short}... sendWelcomeRequest… (${context})`);
@@ -1478,6 +1490,9 @@ async function askAMemberToReAddUs(
   // WHAT THE SERVER DID, NOT "SENT": a request that reached nobody used to read exactly like one a
   // member holds. Neither answer is a durable ask - a forwarded one lives on one member's screen, a
   // stored one is drained to a member's screen at its next connection - so the cadence asks again.
+  if (answer?.status === 'answered') {
+    return answeredBySeat(groupId, deps, context, opts, answer.cause, afterSelfDemotion);
+  }
   deps.log(
     answer?.status === 'refused'
       ? `[READD] welcome_request for ${short}... REFUSED (${answer.reason}) - nothing was put to any member`
@@ -1494,6 +1509,67 @@ async function askAMemberToReAddUs(
           : `[READD] welcome_request for ${short}... forwarded to one online member (cadence ${RECOVERY_TIMEOUT_MS / 1000}s)`
   );
   return answer;
+}
+
+/**
+ * Acts on an ask the server answered itself ({@link askAMemberToReAddUs}): waits for a queued
+ * Welcome, or demotes this device's `active` seat and asks again - ONCE per pass. A second `active`
+ * answer after a demotion the server confirmed is a seat written active again in between (a member's
+ * vouch, a report); it is said, and the cadence asks again.
+ */
+async function answeredBySeat(
+  groupId: string,
+  deps: RecoveryDeps,
+  context: string,
+  opts: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string } | undefined,
+  cause: 'active' | 'welcome_queued',
+  afterSelfDemotion: boolean
+): Promise<WelcomeRequestAnswer> {
+  const short = groupId.slice(0, 8);
+  const answer: WelcomeRequestAnswer = { status: 'answered', cause };
+  if (cause === 'welcome_queued') {
+    deps.log(
+      `[READD] welcome_request for ${short}... answered by the server: a Welcome for this device is already queued - no member asked; the drain delivers it`
+    );
+    return answer;
+  }
+  if (afterSelfDemotion) {
+    deps.log(
+      `[WARN] [READD] welcome_request for ${short}... answered 'active' again right after this device demoted its seat - written active again in between; asked again on the cadence (${RECOVERY_TIMEOUT_MS / 1000}s)`
+    );
+    return answer;
+  }
+  deps.log(
+    `[READD] welcome_request for ${short}... answered by the server: our seat is ACTIVE while we cannot open the group - demoting our own seat, then asking again`
+  );
+  let demoted: InvitationReportOutcome;
+  try {
+    demoted = await deps.mlsService.updateInvitationStatus(
+      deps.mlsService.getDeviceId(),
+      deps.userId,
+      groupId,
+      'pending'
+    );
+  } catch (e) {
+    deps.log(
+      `[WARN] [READD] ${short}... our seat could not be demoted (${e instanceof Error ? e.name : typeof e}) - asked again on the cadence: ${String(e).slice(0, 120)}`
+    );
+    return answer;
+  }
+  if (demoted.kind !== 'reported') {
+    // Said by the report itself (`updateInvitationStatus`), with the status and the reason.
+    deps.log(
+      `[WARN] [READD] ${short}... our seat was not demoted (${demoted.kind}) - asked again on the cadence (${RECOVERY_TIMEOUT_MS / 1000}s)`
+    );
+    return answer;
+  }
+  return askAMemberToReAddUs(
+    groupId,
+    deps,
+    `${context}; after demoting our active seat`,
+    opts,
+    true
+  );
 }
 
 /**

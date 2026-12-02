@@ -290,6 +290,38 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
     await expect(addWeb(LATE, 2)).resolves.toMatchObject({ accepted: true, newEpoch: 3 });
   });
 
+  it('AN ACTIVE SEAT THAT LOST ITS STATE: its ask is answered, it demotes its own seat, and the re-Add lands', async () => {
+    const askAnswered = () =>
+      (
+        service as unknown as {
+          askAlreadyAnswered: (
+            g: string,
+            u: string,
+            d: string,
+            t: string
+          ) => Promise<string | null>;
+        }
+      ).askAlreadyAnswered(GROUP, WEB.userId, WEB.deviceId, 'it');
+    await expect(addWeb(PHONE, 1)).resolves.toMatchObject({ accepted: true, newEpoch: 2 });
+    await welcomeWeb(PHONE);
+    await expect(webReportsJoin()).resolves.toEqual({ ok: true });
+    await webAcknowledgesWelcome();
+
+    // The device lost the group: its ask is answered from the seat, put to no member.
+    await expect(askAnswered()).resolves.toBe('active');
+    // ...so it reports itself `pending` (`POST invitations/status`), the self-report's own writer.
+    await expect(
+      service.deactivateDeviceMembership(WEB.userId, WEB.deviceId, GROUP, {
+        removedFromTreeAt: null,
+        tag: 'INVITATION_STATUS',
+      })
+    ).resolves.toBe(true);
+    await expect(askAnswered()).resolves.toBeNull();
+
+    await expect(addWeb(LATE, 2)).resolves.toMatchObject({ accepted: true, newEpoch: 3 });
+    expect(await webSeat()).toEqual({ status: 'pending', admittedAtEpoch: 3 });
+  });
+
   it('a resubmission of the admitting commit itself is still answered as its acceptance', async () => {
     await expect(addWeb(PHONE, 1)).resolves.toMatchObject({ accepted: true, newEpoch: 2 });
     await welcomeWeb(PHONE);

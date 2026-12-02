@@ -85,7 +85,7 @@ import {
   externalCommitAwaitsVerdict,
 } from '$lib/utils/chat/externalCommitVerdict';
 import { isDistributionGroupMeta } from '$lib/utils/chat/groupLifecycle';
-import type { GroupMeta, IMlsService } from '../IMlsService';
+import type { GroupMeta, IMlsService, InvitationReportOutcome } from '../IMlsService';
 import type { RowOwed } from '../rowsOwed';
 import { channelScope, workspaceScope } from '../distributionScope';
 import { workspaceForChannel } from '$lib/utils/graine/runtime';
@@ -521,7 +521,8 @@ async function settleOwnExternalCommit(
  * owed" and its own next load joins by external commit - the door it had before section 20. Opening
  * that door from here would be a second path for one failure.
  *
- * Always ACKed, like every Welcome: its KeyPackage is consumed and it cannot be reprocessed.
+ * ACKed once its join report is answered ({@link reportOwnSeatActive}), or on a failed install: its
+ * KeyPackage is consumed and it cannot be reprocessed.
  */
 async function handleDistributionWelcome(args: {
   content: Uint8Array;
@@ -545,12 +546,8 @@ async function handleDistributionWelcome(args: {
   // No row: the session's own registration is what classified the group, and it stays untouched.
   if (groupMeta) registerFromServerRow(mlsService, groupId, groupMeta);
 
-  const promote = () =>
-    mlsService
-      .updateInvitationStatus(mlsService.getDeviceId(), userId, groupId, 'active')
-      .catch((e: unknown) =>
-        log(`[WELCOME] key group ${short}... membership not promoted: ${String(e).slice(0, 120)}`)
-      );
+  // Answered before the ACK, as a conversation's join ({@link reportOwnSeatActive}).
+  const promote = () => reportOwnSeatActive(mlsService, userId, groupId, log, 'key-group Welcome');
 
   // SETTLED BEFORE IT IS READ: a group this device's own external commit holds while the gate has
   // not answered is not joined yet, and a refusal drops it - so the Welcome waits for that answer
@@ -566,9 +563,8 @@ async function handleDistributionWelcome(args: {
       log,
     })) !== false;
   if (live) {
-    void promote();
     log(`[WELCOME] key group ${short}... already held - redelivered Welcome ignored (idempotent)`);
-    return true;
+    return promote();
   }
 
   const installed = await mlsService.runUnderMlsLock(async () => {
@@ -600,18 +596,70 @@ async function handleDistributionWelcome(args: {
   }
   if (!installed) return true;
 
-  void promote();
   log(
     `[WELCOME] key group ${short}... installed at epoch ${mlsService.getEpoch(groupId)} - seeds on it now open here`
   );
+  return promote();
+}
+
+/**
+ * Reports this device's seat in `groupId` as `active` - the join a Welcome just gave it - and says
+ * whether the Welcome may now be ACKNOWLEDGED.
+ *
+ * THE REPORT IS ANSWERED BEFORE THE WELCOME LEAVES THE QUEUE, and that order is what the commit gate
+ * relies on: it refuses a member's Add of a device whose seat is `active` or whose admission's
+ * Welcome is still queued (`admit_redundant`), and lets one through for an admitted `pending` seat
+ * with NO Welcome queued - the shape of a Welcome spent without a join. A device that ACKed after a
+ * report nobody answered would wear that shape while holding a fresh leaf, and a stale ask drained
+ * then would replace it. So:
+ *
+ * - `reported`, `refused` (an answer no retry changes - said by the report itself): ACK;
+ * - `unanswered` (transport, 5xx) or a throw (an unresolved identity, `assertResolvedIdentity`):
+ *   HOLD the ACK. The Welcome stays queued - the gate keeps refusing a re-Add as `welcome_queued` -
+ *   and is redelivered at the next drain, where the held group takes the idempotent path and reports
+ *   again.
+ */
+async function reportOwnSeatActive(
+  mlsService: MessageHandlerDeps['mlsService'],
+  userId: string,
+  groupId: string,
+  log: (message: string) => void,
+  context: string
+): Promise<boolean> {
+  let outcome: InvitationReportOutcome;
+  try {
+    outcome = await mlsService.updateInvitationStatus(
+      mlsService.getDeviceId(),
+      userId,
+      groupId,
+      'active'
+    );
+  } catch (e) {
+    log(
+      `[WARN] [WELCOME] ${groupId.slice(0, 8)}... ${context}: the join could not be reported (${e instanceof Error ? e.name : typeof e}) - Welcome NOT acknowledged, redelivered and reported again: ${String(e).slice(0, 120)}`
+    );
+    return false;
+  }
+  if (outcome.kind === 'unanswered') {
+    log(
+      `[WARN] [WELCOME] ${groupId.slice(0, 8)}... ${context}: the join report got no answer (status ${outcome.status ?? 'none'}) - Welcome NOT acknowledged, redelivered and reported again`
+    );
+    return false;
+  }
+  if (outcome.kind === 'refused') {
+    log(
+      `[WELCOME] ${groupId.slice(0, 8)}... ${context}: the join report was refused (${outcome.reason ?? outcome.code ?? outcome.status}) - an answer; Welcome acknowledged`
+    );
+  }
   return true;
 }
 
 /**
  * Processes a Welcome message - for a known or unknown group.
  *
- * Always ACKed: a failing Welcome cannot be reprocessed
- * (key package consumed). We request a re-invitation if needed.
+ * ACKed once the join's report is ANSWERED ({@link reportOwnSeatActive}) - held while it is not - and
+ * always on a failing Welcome, which cannot be reprocessed (key package consumed); a re-invitation is
+ * requested if needed.
  */
 async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
   const {
@@ -733,11 +781,15 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     // the foreground the Welcome is redelivered but the group is already local -> we land here.
     // Without this call its dm_device_group_memberships row stays 'pending', so recipient
     // resolution (status='active') EXCLUDES it: it never receives messages in realtime or by push
-    // (only through the history catch-up on reload). Idempotent, and AWAITED BEFORE THE ACK like the
-    // install's own report below (`reportJoined`): it never throws.
-    await mlsService
-      .updateInvitationStatus(mlsService.getDeviceId(), userId, terminalId, 'active')
-      .catch(() => {});
+    // (only through the history catch-up on reload). Idempotent, and ANSWERED BEFORE THE ACK like the
+    // install's own report below ({@link reportOwnSeatActive}): unanswered, the Welcome is held.
+    const heldReported = await reportOwnSeatActive(
+      mlsService,
+      userId,
+      terminalId,
+      log,
+      'redelivered Welcome of a held group'
+    );
     // HELD BECAUSE THE PUSH SERVICE JOINED IT, which the app was told at its start
     // (`backgroundJoins.ts`): this redelivery is the first Welcome the page sees for the group, so it
     // is the admission the background join made - the inviter's push solicited (from the user this
@@ -754,7 +806,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     log(
       `[WELCOME] ${terminalId.slice(0, 8)}… already held - redelivered Welcome ignored (idempotent)`
     );
-    return true;
+    return heldReported;
   }
 
   // Critical WASM section under the MLS lock. The recovery checks above run outside the lock
@@ -768,14 +820,10 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
   // failure into `deferredRecovery`; it is executed once the lock is released. [[recovery-outside-lock]]
   // A 1:1 re-keyed by this Welcome: its stored rows move AFTER the lock (`runPendingRekey` below).
   let pendingRekey: PendingRekey | null = null;
-  // THE JOIN IS REPORTED BEFORE THE WELCOME IS ACKNOWLEDGED. Started under the lock with the install,
-  // awaited after it (network is never awaited under the MLS mutex), and before this handler returns
-  // `true` - the drain's ACK. The commit gate reads an admitted `pending` seat with NO Welcome queued
-  // as one whose Welcome was spent without a join, and lets a member re-Add it (`admit_redundant` is
-  // refused only for an `active` seat or a queued Welcome): reported after the ACK, a joined device
-  // would read as that for the length of the report, and a stale ask drained then would replace its
-  // fresh leaf. `updateInvitationStatus` never throws.
-  let reportJoined: Promise<void> | null = null;
+  // THE JOIN IS REPORTED AND ANSWERED BEFORE THE WELCOME IS ACKNOWLEDGED ({@link
+  // reportOwnSeatActive}). Started under the lock with the install, awaited after it (network is never
+  // awaited under the MLS mutex), and an unanswered report HOLDS the ACK.
+  let reportJoined: Promise<boolean> | null = null;
   const deferredRecovery = await mlsService.runUnderMlsLock<
     DeferredRecovery | null | typeof OWN_JOIN_TOOK_THE_LOCK
   >(async () => {
@@ -886,9 +934,13 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       // THE RESIDUAL RISK IS NAMED RATHER THAN PAPERED OVER: an inviter that dies between sending
       // the Welcome and registering the joiner leaves a member in the MLS tree with no server-side
       // membership. This line did not protect against that and could not; it is in the backlog.
-      reportJoined = mlsService
-        .updateInvitationStatus(mlsService.getDeviceId(), userId, joinedGroupId, 'active')
-        .catch(() => {});
+      reportJoined = reportOwnSeatActive(
+        mlsService,
+        userId,
+        joinedGroupId,
+        log,
+        'installed Welcome'
+      );
 
       // groupMeta already fetched above - no second HTTP call.
       // H3: under the per-group lock so it does not interleave with a concurrent operation on the
@@ -1124,10 +1176,10 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
   // behind it under the lock.
   await runPendingRekey(pendingRekey, deps);
 
-  // The join's report lands before the ACK (`reportJoined`).
-  if (reportJoined) await reportJoined;
+  // The join's report is ANSWERED before the ACK, or the Welcome is held (`reportJoined`).
+  if (reportJoined) return await reportJoined;
 
-  return true; // Always ACKed
+  return true; // ACKed: a Welcome that failed cannot be reprocessed (its KeyPackage is consumed)
 }
 
 interface UnknownGroupArgs {

@@ -45,13 +45,16 @@ export class CommitRefusedError extends Error {
    *   when the server named no wait.
    * @param userIds - `admit_refused` only: the people the gate may not admit, whom the commit is
    *   rebuilt without ({@link refusedAdmits}); null for every other reason.
+   * @param devices - `admit_redundant` only: the devices whose seat already holds the Add's answer,
+   *   whom a bulk Add is rebuilt without ({@link redundantAdmits}); null for every other reason.
    */
   constructor(
     readonly reason: string,
     readonly baseEpoch: number,
     readonly currentEpoch: number | undefined,
     readonly retryAfterMs: number | null = null,
-    readonly userIds: string[] | null = null
+    readonly userIds: string[] | null = null,
+    readonly devices: ReadonlyArray<{ userId: string; deviceId: string }> | null = null
   ) {
     super(`Staged commit rejected: ${reason}`);
     this.name = 'CommitRefusedError';
@@ -141,6 +144,17 @@ export const ADMIT_REDUNDANT_REASON = 'admit_redundant';
  */
 export function isRedundantAdmit(error: unknown): error is CommitRefusedError {
   return error instanceof CommitRefusedError && error.reason === ADMIT_REDUNDANT_REASON;
+}
+
+/**
+ * The devices an `admit_redundant` refusal names ({@link isRedundantAdmit}), or `null` when `error`
+ * is not that refusal. Nothing advanced; a bulk Add rebuilt WITHOUT them may be submitted again, as
+ * for {@link refusedAdmits}. An empty list names nobody, so it proves nothing a rebuild could drop.
+ */
+export function redundantAdmits(
+  error: unknown
+): ReadonlyArray<{ userId: string; deviceId: string }> | null {
+  return isRedundantAdmit(error) ? (error.devices ?? []) : null;
 }
 
 /**

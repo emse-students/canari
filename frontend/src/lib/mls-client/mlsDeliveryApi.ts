@@ -11,6 +11,7 @@ import type {
   DismissedGroupsRead,
   DistributionSeat,
   GroupMeta,
+  InvitationReportOutcome,
   UserGroupRow,
 } from './IMlsService';
 import { parseSeat } from '$lib/utils/chat/noHolder.svelte';
@@ -2173,6 +2174,8 @@ export class MlsDeliveryApi {
     refusedAdmits?: RefusedAdmit[];
     /** A refusal `admit_refused` only: the people the gate may not admit (`refusedAdmits`). */
     userIds?: string[];
+    /** A refusal `admit_redundant` only: the devices whose seat already holds the Add's answer. */
+    devices?: Array<{ userId: string; deviceId: string; cause?: string }>;
   }> {
     // UNDER THE `write` HEAD DEADLINE (`requestDeadline.ts`: 30 s plus the time the body needs to
     // leave), because a commit transaction awaits this while it HOLDS THE MLS MUTEX, from its stage to
@@ -2221,6 +2224,7 @@ export class MlsDeliveryApi {
       duplicate?: boolean;
       refusedAdmits?: RefusedAdmit[];
       userIds?: string[];
+      devices?: Array<{ userId: string; deviceId: string; cause?: string }>;
     };
   }
 
@@ -3777,35 +3781,56 @@ export class MlsDeliveryApi {
   }
 
   /**
-   * Marks a device's group invitation as `pending` or `active`. Best-effort, non-throwing.
+   * Marks a device's group invitation as `pending` or `active`, and says what became of it
+   * ({@link InvitationReportOutcome}). Never throws.
    *
-   * A REFUSAL IS SAID HERE, because no caller reads it. A report of `active` promotes an existing
-   * seat only, and the server refuses it (`403 NOT_A_MEMBER`, `reason` `no_seat`, `kicked` or
-   * `not_on_roster`) otherwise - a device whose pending row was purged before it processed its
-   * Welcome then stays unrouted, and without this line its own log never said so.
+   * A REFUSAL IS SAID HERE, because it is an answer no retry changes. A report of `active` promotes
+   * an existing seat only, and the server refuses it (`403 NOT_A_MEMBER`, `reason` `no_seat`,
+   * `kicked` or `not_on_roster`) otherwise - a device whose pending row was purged before it
+   * processed its Welcome then stays unrouted, and without this line its own log never said so.
+   *
+   * NO ANSWER IS NOT A REFUSAL, and it is returned as its own kind: a transport failure or a 5xx
+   * leaves the seat unknown, and the Welcome handler holds its ACK on exactly that
+   * (`setupMessageHandler`, `reportOwnSeatActive`).
    */
   async updateInvitationStatus(
     deviceId: string,
     userId: string,
     groupId: string,
     status: 'pending' | 'active'
-  ): Promise<void> {
+  ): Promise<InvitationReportOutcome> {
+    let res: Response;
     try {
-      const res = await this.f(`${this.historyUrl}/api/mls/invitations/status`, {
+      res = await this.f(`${this.historyUrl}/api/mls/invitations/status`, {
         method: 'POST',
         headers: await this.auth({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ deviceId, userId, groupId, status }),
       });
-      if (!res.ok) {
-        const refusal = await refusalFromResponse(res, 'invitation status report');
-        console.warn(
-          `[MEMBERSHIP] report of ${status} REFUSED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
-            `status=${refusal.status} code=${refusal.code ?? 'none'} reason=${refusal.reason ?? 'none'}`
-        );
-      }
     } catch (e) {
-      console.error('Failed to update invitation status', e);
+      console.warn(
+        `[MEMBERSHIP] report of ${status} UNANSWERED for group ${groupId.slice(0, 8)}... device ${deviceId}: no response (${e instanceof Error ? e.name : typeof e}) - the seat is unknown: ${String(e)}`
+      );
+      return { kind: 'unanswered', status: null };
     }
+    if (res.ok) return { kind: 'reported' };
+    const refusal = await refusalFromResponse(res, 'invitation status report');
+    if (refusal.status >= 500) {
+      console.warn(
+        `[MEMBERSHIP] report of ${status} UNANSWERED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
+          `status=${refusal.status} code=${refusal.code ?? 'none'} - the server did not say what became of the seat`
+      );
+      return { kind: 'unanswered', status: refusal.status };
+    }
+    console.warn(
+      `[MEMBERSHIP] report of ${status} REFUSED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
+        `status=${refusal.status} code=${refusal.code ?? 'none'} reason=${refusal.reason ?? 'none'}`
+    );
+    return {
+      kind: 'refused',
+      status: refusal.status,
+      code: refusal.code,
+      reason: refusal.reason,
+    };
   }
 
   /** Notifies the server to remove a stale leaf from the MLS tree (device lost its local state). Used alongside `removeMemberDevice` when a `DuplicateSignature` error is detected. */

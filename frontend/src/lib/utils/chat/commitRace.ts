@@ -2,6 +2,7 @@ import type { IMlsService } from '$lib/mls-client/IMlsService';
 import {
   CommitRefusedError,
   rebuildableRefusal,
+  redundantAdmits,
   refusedAdmits,
 } from '$lib/mls-client/CommitRefusedError';
 import type { CommitInvitation } from '$lib/mls-client/commitSubmission';
@@ -113,7 +114,8 @@ export type RacedAddResult =
     }
   /**
    * Every candidate holds a leaf in the tree CONFIRMED at the server's epoch - by the commit that
-   * won a race, or before: no commit.
+   * won a race, or before - or a seat the gate answered as already holding its admission
+   * (`admit_redundant`): no commit.
    */
   | { kind: 'already-in-tree'; notAdmitted: string[] };
 
@@ -173,6 +175,10 @@ export interface RacedAddOptions {
  * candidate, and a refusal naming none of them leaves as thrown. None left, and the Add is
  * abandoned (`not-admitted`). The dropped people are returned (`notAdmitted`), so the caller reports
  * them not added.
+ *
+ * **A COMMIT REFUSED FOR DEVICES WHOSE SEAT ALREADY HOLDS ITS ANSWER IS REBUILT WITHOUT THEM**
+ * (`admit_redundant`, {@link redundantAdmits}): the same proof - each pass drops at least one
+ * device; none left, and nothing is owed (`already-in-tree`).
  *
  * @param actingUserId - this device's user, for the catch-up that confirms the tree.
  * @throws {@link AddAbortedError} before any stage; otherwise what the last attempt threw when it
@@ -251,6 +257,27 @@ export async function addDevicesRebuildingOnRace(
       );
       return { ...result, notAdmitted: [...refused] };
     } catch (e) {
+      // THE SEAT ALREADY HOLDS THE ANSWER FOR SOME DEVICES (`admit_redundant`): they joined, or their
+      // admission's Welcome is queued for them. Nothing advanced; the Add is rebuilt WITHOUT them, as
+      // for a refused person - a proof of progress too, since each such pass drops at least one.
+      const redundant = redundantAdmits(e);
+      if (redundant !== null) {
+        const named = new Set(redundant.map((d) => `${d.userId}:${d.deviceId}`));
+        const left = pool.filter((d) => !named.has(`${d.userId}:${d.deviceId}`));
+        // A refusal naming no device this commit offered proves nothing a rebuild could change.
+        if (left.length === pool.length) throw e;
+        offered = left;
+        if (offered.length === 0) {
+          log(
+            `[COMMIT_RACE] ${groupId.slice(0, 8)}... every device the Add offered is already answered by its seat (admit_redundant) - no Add`
+          );
+          return { kind: 'already-in-tree', notAdmitted: [...refused] };
+        }
+        log(
+          `[COMMIT_RACE] ${groupId.slice(0, 8)}... ${pool.length - left.length} device(s) already answered by their seat (admit_redundant) - rebuilding the Add without them (${offered.length} device(s) left)`
+        );
+        continue;
+      }
       const named = refusedAdmits(e);
       if (named === null) throw e;
       const dropped = new Set(named.filter((u) => pool.some((d) => d.userId === u)));

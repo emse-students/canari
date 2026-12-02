@@ -1067,6 +1067,16 @@ export async function processPendingInvitations(params: {
             );
             continue;
           }
+          // THE SEAT ALREADY HOLDS THIS ADD'S ANSWER (`admit_redundant`): the device turned active
+          // since this sweep read the row, or its admission's Welcome is still in its mailbox. Nothing
+          // advanced. Skipped - never rebuilt, never retried: an active seat is not served again, and
+          // a queued Welcome is the device's to take (or to name as spent when it asks again).
+          if (isRedundantAdmit(e)) {
+            log(
+              `[PENDING] Add of ${inv.deviceId} to ${groupId.slice(0, 8)}... already answered (its seat holds the join or a queued Welcome) - skipped, nothing committed`
+            );
+            continue;
+          }
           // THE PREMISE WENT BEFORE ANY STAGE: nothing committed, nothing registered, no history.
           // The row is left as the server holds it - the next sweep reads it again, or finds it gone.
           if (e instanceof AddAbortedError) {
@@ -1082,9 +1092,7 @@ export async function processPendingInvitations(params: {
           // row on every sync (root cause of the repeated "already a member" reprocessing every
           // login). Best-effort; on failure it is simply retried next cycle. Do not kick.
           if (errStr.includes('ALREADY_MEMBER')) {
-            void mlsService
-              .updateInvitationStatus(inv.deviceId, inv.userId, inv.groupId, 'active')
-              .catch(() => {});
+            vouchInvitationFulfilled(mlsService, inv, inv.groupId, log);
             log(
               `[PENDING] ${inv.deviceId} already a member of ${groupId.slice(0, 8)}... - invitation fulfilled, marked active`
             );

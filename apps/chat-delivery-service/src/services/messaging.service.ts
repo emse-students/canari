@@ -38,7 +38,11 @@ import {
   type Addressability,
 } from './addressing';
 import { isUuidShaped } from '../common/route-params';
-import { redundantAdmissions, type RedundantAdmission } from '../utils/redundant-admission';
+import {
+  redundantAdmissions,
+  type RedundancyCause,
+  type RedundantAdmission,
+} from '../utils/redundant-admission';
 import { getApps } from 'firebase-admin/app';
 import { getMessaging, type Message } from 'firebase-admin/messaging';
 import { QueuedMessage } from '../entities/queued-message.entity';
@@ -7123,7 +7127,13 @@ export class MessagingService {
   async notifyWelcomeRequest(
     authUserIdRaw: string | undefined,
     body: NotifyWelcomeRequestBody
-  ): Promise<{ status: string; target?: string; facts?: NoHolderFacts; selfJoin?: boolean }> {
+  ): Promise<{
+    status: string;
+    target?: string;
+    facts?: NoHolderFacts;
+    selfJoin?: boolean;
+    cause?: RedundancyCause;
+  }> {
     const traceId = this.makeTraceId('welcome-req');
     const groupId = sanitizeQueryValue(body.groupId, 'groupId');
     const requesterUserId = sanitizeQueryValue(body.requesterUserId, 'requesterUserId');
@@ -7183,6 +7193,31 @@ export class MessagingService {
     // invitation.
     const members = await this.routableMembers(groupId, traceId, 'WELCOME_REQ');
     const senderKey = `${requesterUserId}:${requesterDeviceId}`;
+
+    // A LIVE ASK WHOSE ANSWER THE SEAT ALREADY HOLDS IS ANSWERED HERE, never put to a member: a
+    // member's Add would claim a KeyPackage and be refused at the gate (`admit_redundant`) - on every
+    // cadence, for ever, for an `active` seat that lost its state. The requester is told which
+    // (`cause`) and acts on it: `welcome_queued`, its Welcome is in its own mailbox; `active`, it
+    // demotes its own seat (`POST mls/invitations/status`, `pending`) and asks again, after which a
+    // member's re-Add is legitimate. ADVISORY: read outside the seat lock, so a stale copy of an ask
+    // is still proved at the gate, which stays the one judge.
+    const answered = await this.askAlreadyAnswered(
+      groupId,
+      requesterUserId,
+      requesterDeviceId,
+      traceId
+    );
+    if (answered) {
+      await this.withdrawStoredWelcomeRequest(
+        groupId,
+        requesterUserId,
+        requesterDeviceId,
+        senderKey,
+        members,
+        traceId
+      );
+      return { status: 'answered', cause: answered };
+    }
     // AN ASK OF A SEAT AWAITING A MEMBER is relayed exactly as before, and said only at its 1st,
     // 10th, 100th... repeat for this device ({@link awaitingAskRepeats}): every line below is the
     // same sentence on every cadence of a wait that may last the 14 days of the ask.
@@ -7395,6 +7430,39 @@ export class MessagingService {
   }
 
   /**
+   * Whether the requesting device's seat already holds the answer to its ask ({@link
+   * redundantAdmissions}): the cause when it does, `null` when a member's Add is owed - or when the
+   * seat could not be read, said at WARN, since the ask is then put as any other and the gate proves
+   * the Add it leads to.
+   */
+  private async askAlreadyAnswered(
+    groupId: string,
+    requesterUserId: string,
+    requesterDeviceId: string,
+    traceId: string
+  ): Promise<RedundancyCause | null> {
+    const who = `${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)}`;
+    try {
+      const [redundant] = await redundantAdmissions(this.groupRepo.manager, groupId, [
+        { userId: canonicalUserId(requesterUserId), deviceId: requesterDeviceId },
+      ]);
+      if (!redundant) return null;
+      this.logger.log(
+        `[WELCOME_REQ][${traceId}] ANSWERED cause=${redundant.cause} group=${groupId} requester=${who} - ` +
+          (redundant.cause === 'active'
+            ? 'the seat is active: no member is asked; the device demotes its own seat to be re-added'
+            : "the admission's Welcome is still in the device's mailbox: no member is asked")
+      );
+      return redundant.cause;
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_REQ][${traceId}] seat of ${who} in group=${groupId} unreadable - the ask is put to a member, and the gate judges the Add: ${String(e)}`
+      );
+      return null;
+    }
+  }
+
+  /**
    * Acknowledges the one Welcome a requesting device names as spent ({@link
    * NotifyWelcomeRequestBody.spentWelcomeId}): deletes that queue row when it is a Welcome for THIS
    * group addressed to THIS device of the caller - the bounds `acknowledgeMessages` holds an ACK to,
@@ -7417,10 +7485,14 @@ export class MessagingService {
       return;
     }
     try {
+      // THE REQUESTER'S OWN IDENTITY, in both spellings this route accepts as the caller
+      // (`assertRequesterMatchesCaller` compares case-insensitively): the one it sent - the one its
+      // drain's ACK names (`acknowledgeMessages`) - and the canonical one a Welcome row is written
+      // under. Nobody else's row can match either.
       const result = await this.queuedMessageRepo.delete({
         id,
         groupId,
-        recipientId: requesterUserId,
+        recipientId: In([...new Set([requesterUserId, canonicalUserId(requesterUserId)])]),
         deviceId: requesterDeviceId,
         isWelcome: true,
       });

@@ -98,7 +98,32 @@ export type WelcomeRequestAnswer =
     }
   /** The server REFUSED the ask on membership (`DeliveryRefusal`): no seat, so nothing was put. */
   | { status: 'refused'; reason: DeliveryRefusalReason }
+  /**
+   * The server ANSWERED the ask itself: this device's seat already holds what a member's Add would
+   * give it, so no member was asked (the commit gate would refuse that Add, `admit_redundant`).
+   * `welcome_queued`: the admission's Welcome is in this device's own mailbox - the drain delivers
+   * it. `active`: the seat says this device joined; a device asking anyway has lost the group, so it
+   * demotes its own seat and asks again (`askAMemberToReAddUs`).
+   */
+  | { status: 'answered'; cause: 'active' | 'welcome_queued' }
   | null;
+
+/**
+ * What became of a device's report of its own seat (`POST mls/invitations/status`), as a value the
+ * caller DECIDES on - the report itself never throws.
+ *
+ * - `reported`: the server wrote the seat.
+ * - `refused`: the server ANSWERED no (a 4xx: `no_seat`, `kicked`, `not_on_roster`...). A refusal is
+ *   an answer; repeating the same report cannot change it.
+ * - `unanswered`: nobody said what became of the seat - a transport failure, or a 5xx (the report
+ *   may or may not have been written). The one outcome a caller holding a Welcome's ACK must NOT
+ *   acknowledge on: the commit gate reads an admitted `pending` seat whose Welcome is gone as a lost
+ *   Welcome and lets a member re-Add it, so the Welcome stays queued until the report is answered.
+ */
+export type InvitationReportOutcome =
+  | { kind: 'reported' }
+  | { kind: 'refused'; status: number; code: string | null; reason: string | null }
+  | { kind: 'unanswered'; status: number | null };
 
 /**
  * What a `no_peer_online` answer says about the requester's group, read by the server IN THAT SAME
@@ -2165,13 +2190,16 @@ export interface IMlsService {
    * See the implementation for why one caller cannot live with the two collapsed.
    */
   getDeviceMemberships(userId: string, deviceId: string): Promise<DeviceMembershipRow[]>;
-  /** Update the status of a device-group membership on the server */
+  /**
+   * Update the status of a device-group membership on the server. Never rejects on the network: what
+   * became of the report is the returned {@link InvitationReportOutcome}.
+   */
   updateInvitationStatus(
     deviceId: string,
     userId: string,
     groupId: string,
     status: 'pending' | 'active'
-  ): Promise<void>;
+  ): Promise<InvitationReportOutcome>;
 
   /** Reset a specific device in a group to pending (after MLS remove commit for that device). */
   kickStaleDevice(deviceId: string, userId: string, groupId: string): Promise<void>;

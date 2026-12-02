@@ -237,6 +237,7 @@ import type {
   DistributionFrameHandler,
   DistributionGroupInfoTransport,
   WelcomeRequestAnswer,
+  InvitationReportOutcome,
   DistributionSeat,
   DistributionGapListener,
   DistributionGapVerdict,
@@ -4441,6 +4442,12 @@ export abstract class BaseMlsService implements IMlsService {
       ...(opts?.spentWelcomeId ? { spentWelcomeId: opts.spentWelcomeId } : {}),
     });
     if (answer instanceof DeliveryRefusal) return { status: 'refused', reason: answer.reason };
+    if (
+      answer?.status === 'answered' &&
+      (answer.cause === 'active' || answer.cause === 'welcome_queued')
+    ) {
+      return { status: 'answered', cause: answer.cause };
+    }
     if (answer?.status === 'forwarded' && typeof answer.target === 'string') {
       return { status: 'forwarded', target: answer.target };
     }
@@ -6009,7 +6016,7 @@ export abstract class BaseMlsService implements IMlsService {
     userId: string,
     groupId: string,
     status: 'pending' | 'active'
-  ): Promise<void> {
+  ): Promise<InvitationReportOutcome> {
     assertResolvedIdentity('updateInvitationStatus', userId, deviceId);
     return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status);
   }
@@ -7307,7 +7314,12 @@ export abstract class BaseMlsService implements IMlsService {
         baseEpoch,
         validation.currentEpoch,
         null,
-        Array.isArray(validation.userIds) ? validation.userIds : null
+        Array.isArray(validation.userIds) ? validation.userIds : null,
+        Array.isArray(validation.devices)
+          ? validation.devices.filter(
+              (d) => typeof d?.userId === 'string' && typeof d?.deviceId === 'string'
+            )
+          : null
       );
     }
     return validation;

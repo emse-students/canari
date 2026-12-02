@@ -101,27 +101,58 @@ never a candidate.
   the answer. So the answer is judged where the commit is ordered, from durable state:
   `redundantAdmissions` (`apps/chat-delivery-service/src/utils/redundant-admission.ts`), read in the
   advance's transaction under the seat lock, refuses the WHOLE commit - `200 {accepted: false,
-  reason: 'admit_redundant', devices}`, logged once at LOG (`ADMIT_REDUNDANT`) - when an admitted
-  device (declared, or the inline Welcome's target) is
+  reason: 'admit_redundant', devices}`, logged once at LOG (`ADMIT_REDUNDANT`) - when a device the
+  commit admits is
   - `active`: it reported its join, so it holds its leaf; a device that loses its state later re-enters
-    by its own commit on its own seat (the doors table), never by a member replacing its leaf; or
+    by its own commit on its own seat (the doors table), or demotes its own seat first (below); or
   - `pending`, admitted (`admittedAtEpoch`, not kicked) with that admission's **Welcome still queued**
     for it: the device takes it from its mailbox.
+
+  **The gate judges only what the commit declares**: the devices in `admits`, plus the inline
+  Welcome's target (the background Add). An Add whose admits are not declared is not judged - every
+  current client declares them (`commitSubmission.ts`).
 
   **The genuine "my Welcome was lost" re-Add still lands**: an admitted `pending` seat with no Welcome
   queued - the device acknowledged a Welcome it could not install (`NoMatchingKeyPackage`,
   `GroupAlreadyExists`), or the adder died between its commit and its Welcome. Two client rules make
   "no Welcome queued" mean exactly that, by order rather than by timing:
-  - **the join is reported before the Welcome is acknowledged** (`setupMessageHandler.ts`,
-    `reportJoined`): a joined device never reads as a consumed-but-not-joined seat;
+  - **the join is reported, and ANSWERED, before the Welcome is acknowledged**
+    (`setupMessageHandler.ts`, `reportOwnSeatActive`): `updateInvitationStatus` returns a typed
+    `InvitationReportOutcome` - `reported`, `refused` (an answer: ACKed) or `unanswered` (transport
+    or 5xx). An unanswered report HOLDS the ACK: the Welcome stays queued (the gate keeps refusing a
+    re-Add as `welcome_queued`), is redelivered, and the held group's idempotent path reports again.
+    A joined device never reads as a consumed-but-not-joined seat;
   - **the ask after a failed Welcome names it** (`spentWelcomeId`, from `ReAddOptions`), and the server
     acknowledges that one row - the caller's own device, this group, a Welcome - before the ask is
     forwarded or stored (`acknowledgeSpentWelcome`), so no member's re-Add can reach the gate before it.
 
-  The member that receives `admit_redundant` drops the ask (`isRedundantAdmit`, `actions.ts`) and
-  `rebuildableRefusal` never rebuilds it; a phone's background Add clears its stage as for any typed
-  refusal. What a stale copy still costs is one refused commit per member that drains it (and the
-  requester's KeyPackage it claimed) - no epoch, no Welcome, no replaced leaf. **A client older than
+  **A live ask is answered before any member sees it.** `notifyWelcomeRequest` reads the same
+  `redundantAdmissions` for the requester, as advice (outside the seat lock), and when the seat
+  already holds the answer it asks nobody: `{status: 'answered', cause}` (`ANSWERED` at LOG), and the
+  ask's stored copies are withdrawn. The requester acts on the cause (`askAMemberToReAddUs`,
+  `recovery.ts`): `welcome_queued`, it waits for the drain; `active`, it is asking because it cannot
+  open the group, so it **demotes its own seat** (the self-report of `pending`, which clears
+  `admittedAtEpoch` and the route) and asks again once in the same pass - the ordinary Add of an
+  unadmitted `pending` seat, which the gate lets through and every member's pending sweep also
+  serves. Before this, an `active` seat whose device lost its state was re-added by nobody: its own
+  external commit could fail, and every member's answer was refused `active`, one KeyPackage per
+  cadence. The gate stays the one judge: a copy of an ask that goes stale after the advisory read is
+  still refused there.
+
+  The member that receives `admit_redundant` drops the ask (`isRedundantAdmit`, `actions.ts`), its
+  pending sweep skips the device, and `rebuildableRefusal` never rebuilds it; a bulk Add
+  (`addDevicesRebuildingOnRace`) is rebuilt WITHOUT the devices the refusal names (`redundantAdmits`),
+  as for `admit_refused`; a phone's background Add clears its stage and records the target
+  (`BackgroundWelcomeAnswer.kt`, `ADMIT_REDUNDANT`). What a stale copy still costs is one refused
+  commit per member that drains it (and the requester's KeyPackage it claimed) - no epoch, no
+  Welcome, no replaced leaf.
+
+  **One window is open, for a foreground Add**: its Welcome is stored by a second call after the
+  commit (`sendWelcome`), so for one round trip the admitted seat has no Welcome queued and reads as a
+  lost Welcome - a stale ask drained in that round trip passes the gate. The background Add has no
+  such window (its Welcome is written in the advance's transaction). Closing it needs the Welcome
+  inline with the foreground commit, and that commit's ratchet tree is exported only after the merge
+  (`exportTree`); it is tracked in the PR that introduced this gate. **A client older than
   this change** keeps two windows the gate cannot close for it: its join is reported after the ACK
   (a re-Add in that window replaces a leaf, as before), and its failed-Welcome ask names nothing (the
   gate may refuse the re-Add once, until the drain's ACK lands; the cadence asks again). Neither

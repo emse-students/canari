@@ -14,6 +14,7 @@ import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { FURTHER_DEVICE_SELF_JOIN_OPEN } from '../utils/device-seat';
+import { In } from 'typeorm';
 
 /** A group id the routes accept: they refuse an id that is not a uuid before any query. */
 const G1 = '11111111-1111-4111-8111-111111111111';
@@ -89,7 +90,13 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
   let keyPackageRepo: ReturnType<typeof repo>;
   let fcmWake: jest.SpyInstance;
   /** The group's device rows: the requester's pending seat, a member's live device by default. */
-  let deviceRows: { userId: string; deviceId: string; status: string }[];
+  let deviceRows: {
+    userId: string;
+    deviceId: string;
+    status: string;
+    admittedAtEpoch?: number | null;
+    kickedAt?: Date | null;
+  }[];
   /** The devices with a KeyPackage inside the retention window. */
   let liveKeyPackages: { userId: string; deviceId: string }[];
   const openTheDoor = () =>
@@ -129,6 +136,15 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
         )
     );
     keyPackageRepo.find.mockImplementation(async () => liveKeyPackages);
+    // The seat and the mailbox the ask route reads as advice (`redundantAdmissions`).
+    (groupRepo as unknown as { manager: unknown }).manager = {
+      getRepository: (entity: unknown) =>
+        entity === DeviceGroupMembership
+          ? deviceGroupRepo
+          : entity === QueuedMessage
+            ? queuedMessageRepo
+            : repo(),
+    };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         MessagingService,
@@ -443,7 +459,7 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
       expect(queuedMessageRepo.delete).toHaveBeenCalledWith({
         id: SPENT,
         groupId: G1,
-        recipientId: 'requ',
+        recipientId: In(['requ']),
         deviceId: 'reqd',
         isWelcome: true,
       });
@@ -462,6 +478,57 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
     it('acknowledges nothing for an ask that names no spent Welcome', async () => {
       await service.notifyWelcomeRequest('requ', body);
       expect(queuedMessageRepo.delete).not.toHaveBeenCalled();
+    });
+
+    it('matches the requester in the spelling it sent AND the canonical one, nobody else', async () => {
+      await service.notifyWelcomeRequest('requ', {
+        ...body,
+        requesterUserId: 'Requ',
+        spentWelcomeId: SPENT,
+      });
+      expect(queuedMessageRepo.delete).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: In(['Requ', 'requ']), deviceId: 'reqd' })
+      );
+    });
+
+    it("an admitted seat whose spent Welcome it names is ASKED for, not answered 'welcome_queued'", async () => {
+      deviceRows[0] = { ...deviceRows[0], admittedAtEpoch: 6 };
+      // The row the acknowledgement deletes is the only one: none is left for the advisory read.
+      queuedMessageRepo.find.mockResolvedValue([]);
+      const res = await service.notifyWelcomeRequest('requ', { ...body, spentWelcomeId: SPENT });
+      expect(res.status).toBe('no_peer_online');
+    });
+  });
+
+  describe('a live ask whose seat already holds its answer is answered, never put to a member', () => {
+    it("an ACTIVE seat: answered 'active', nothing forwarded, stored or woken, its old copies withdrawn", async () => {
+      deviceRows[0] = { ...deviceRows[0], status: 'active' };
+      redis.exists.mockResolvedValue(1);
+      sets.set(`pending_welcome:${G1}`, new Set(['requ:reqd']));
+
+      const res = await service.notifyWelcomeRequest('requ', body);
+
+      expect(res).toEqual({ status: 'answered', cause: 'active' });
+      expect(redis.publish).not.toHaveBeenCalled();
+      expect(fcmWake).not.toHaveBeenCalled();
+      expect(sets.get(`pending_welcome:${G1}`)?.has('requ:reqd')).toBe(false);
+    });
+
+    it("an admitted seat whose Welcome is still queued: answered 'welcome_queued'", async () => {
+      deviceRows[0] = { ...deviceRows[0], admittedAtEpoch: 6 };
+      queuedMessageRepo.find.mockResolvedValue([{ recipientId: 'requ', deviceId: 'reqd' }]);
+
+      const res = await service.notifyWelcomeRequest('requ', body);
+
+      expect(res).toEqual({ status: 'answered', cause: 'welcome_queued' });
+      expect(redis.publish).not.toHaveBeenCalled();
+      expect(fcmWake).not.toHaveBeenCalled();
+    });
+
+    it('a seat that could not be read: the ask is put as any other, and the gate judges the Add', async () => {
+      deviceGroupRepo.find.mockRejectedValueOnce(new Error('db down'));
+      const res = await service.notifyWelcomeRequest('requ', body);
+      expect(res.status).toBe('no_peer_online');
     });
   });
 

@@ -2731,3 +2731,79 @@ describe('requestReAdd - the no-holder banner (D5)', () => {
     expect(isUnopenableHere('g1')).toBe(false);
   });
 });
+
+describe('requestReAdd - an ask the server answers from our own seat (admit_redundant)', () => {
+  // M2 of the review of #4392: an ACTIVE seat whose device lost its state was re-added by nobody -
+  // each member's Add was refused `admit_redundant` (active), one KeyPackage per cadence, for ever.
+  // The ask route now answers it itself, and the device demotes its own seat and asks once more.
+  const answering = (...answers: unknown[]) => {
+    const deps = makeDeps();
+    const ask = vi.fn();
+    for (const a of answers) ask.mockResolvedValueOnce(a);
+    deps.mlsService.sendWelcomeRequest = ask;
+    return deps;
+  };
+
+  beforeEach(() => {
+    resetNoHolderReadings();
+    resetReAddCooldowns();
+  });
+
+  it("'active': demotes its own seat, then asks again in the same pass", async () => {
+    const deps = answering(
+      { status: 'answered', cause: 'active' },
+      { status: 'forwarded', target: 'ua:da' }
+    );
+    deps.mlsService.updateInvitationStatus = vi.fn().mockResolvedValue({ kind: 'reported' });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.updateInvitationStatus).toHaveBeenCalledWith(
+      'self-device',
+      'user-a',
+      'g1',
+      'pending'
+    );
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("'active' again right after the demotion: said, and left to the cadence - one demotion per pass", async () => {
+    const deps = answering(
+      { status: 'answered', cause: 'active' },
+      { status: 'answered', cause: 'active' }
+    );
+    deps.mlsService.updateInvitationStatus = vi.fn().mockResolvedValue({ kind: 'reported' });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.updateInvitationStatus).toHaveBeenCalledTimes(1);
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining("answered 'active' again"));
+  });
+
+  it('a demotion that was not reported is not followed by a second ask', async () => {
+    const deps = answering({ status: 'answered', cause: 'active' });
+    deps.mlsService.updateInvitationStatus = vi
+      .fn()
+      .mockResolvedValue({ kind: 'unanswered', status: null });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('our seat was not demoted'));
+  });
+
+  it("'welcome_queued': waits for its mailbox - no demotion, no second ask", async () => {
+    const deps = answering({ status: 'answered', cause: 'welcome_queued' });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.updateInvitationStatus).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'g1',
+      'pending'
+    );
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+  });
+});
