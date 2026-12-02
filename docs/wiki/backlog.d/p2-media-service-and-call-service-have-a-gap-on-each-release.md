@@ -8,3 +8,18 @@ Every other service is started beside its old replica and drained ([cicd](../cic
 - **call-service** keeps its rooms in memory. Closing it means either accepting that a release ends a call, written down as the contract, or handing rooms over from the old replica to the new one.
 
 Production 1:1 calls go peer to peer through TURN ([calls](../frontend/modules/calls.md)), so what a release cuts is the signalling seat; the call's own resume path is what would carry it.
+
+**2026-12-02 - call-service is built, media-service stays open.** call-service is now `overlap`
+([call-service](../services/call-service.md#a-release-replaces-this-service-beside-the-old-one-2026-12-02)):
+the contract option, a release ends the calls it carries, was taken because a room holds live peer
+connections that cannot move; what closed is the failure of a call SET UP during a release. Reading owed
+on the first release carrying it: the old replica's `Draining` / `Drained` lines and a call placed during
+the deploy.
+
+What is left is media-service alone, and it is larger than one index file: `overlap` needs no writable
+volume, and the service writes THREE stores - `media_meta` (the index, 55 synchronous reads and writes of
+one in-memory map in `media.service.ts`), `media_upload_sessions` (per-session files plus an in-memory
+ledger of open sessions and staged bytes per owner) and `live_segments`. Moving the index to Postgres is
+not a storage swap: two replicas each holding the map in memory would read each other's writes stale, so
+every site becomes a row-level read or write. It is not planned as one slice; the order is its own
+decision, to be taken with the owner before any code.

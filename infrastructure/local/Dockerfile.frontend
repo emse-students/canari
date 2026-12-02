@@ -97,7 +97,7 @@ RUN printf 'default_type application/json;\nadd_header Access-Control-Allow-Orig
 # rotation_block. THIS IMAGE NAMES NO `rotation` DIRECTORY ANYWHERE in what `nginx -T` prints: the
 # deploy library of 1.6.2, run by a rollback, takes an image that does for one reading its `upstream`
 # lists, and refuses it (deploy-rolling.test.sh runs that library against this image).
-RUN mkdir -p /etc/nginx/targets && printf 'map "" $target_chat_gateway { default chat-gateway:3000; }\nmap "" $target_chat_delivery_service { default chat-delivery-service:3010; }\nmap "" $target_core_service { default core-service:3012; }\nmap "" $target_social_service { default social-service:3014; }\nmap "" $target_frontend_ssr { default frontend-ssr:3000; }\n' > /etc/nginx/targets/frontend.conf
+RUN mkdir -p /etc/nginx/targets && printf 'map "" $target_chat_gateway { default chat-gateway:3000; }\nmap "" $target_chat_delivery_service { default chat-delivery-service:3010; }\nmap "" $target_core_service { default core-service:3012; }\nmap "" $target_social_service { default social-service:3014; }\nmap "" $target_call_service { default call-service:3004; }\nmap "" $target_frontend_ssr { default frontend-ssr:3000; }\n' > /etc/nginx/targets/frontend.conf
 
 # SPA fallback + reverse proxy WebSocket/API vers les services Docker
 RUN printf '# THE ACCESS LOG NEVER RECORDS A BEARER TOKEN (prod 2026-10-06: every `GET /api/ws` line carried the\n\
@@ -895,10 +895,9 @@ server {\n\
     proxy_set_header X-Global-Admin $global_admin;\n\
     proxy_set_header X-Internal-Token $internal_token;\n\
     proxy_set_header X-Session-Id $session_id;\n\
-    set $upstream_call call-service:3004;\n\
     rewrite ^/api/call(.*) /ws$1 break;\n\
     proxy_set_header X-Internal-Secret "";\n\
-    proxy_pass http://$upstream_call;\n\
+    proxy_pass http://$target_call_service;\n\
     proxy_http_version 1.1;\n\
     proxy_set_header Upgrade $http_upgrade;\n\
     proxy_set_header Connection "upgrade";\n\
