@@ -59,6 +59,13 @@ export type LoginErrorCode =
    */
   | 'local_state_sealed_before_reset'
   /**
+   * PIN accepted, the state does not open, and ANOTHER TAB of this account holds a re-seal it was
+   * interrupted in (`resealOwedLock.ts`): the stores sit partly under each key and that tab holds the
+   * old one in memory. Neither the old-PIN recovery nor the restart is offered - the restart would
+   * wipe what that tab can still finish moving; the sentence says to finish there (review of #4381).
+   */
+  | 'reseal_owed_elsewhere'
+  /**
    * PIN accepted, and the browser's WebCrypto refused this device's v2 state on every read of this
    * start, while nothing PROVED the bytes altered (`MlsStateUnreadableNowError`: WebKit names an
    * engine fault and a failed tag alike). Nothing was rotated or written; the next start reads it
@@ -268,6 +275,8 @@ export function isRecoverableWithOldPin(code: LoginErrorCode): boolean {
   if (code === 'hardware_key_unavailable') return false;
   // Nor a state sealed before a reset: its salt is gone, so no old PIN derives its key either.
   if (code === 'local_state_sealed_before_reset') return false;
+  // Nor one another tab is still re-sealing: that tab finishes it, under the new PIN.
+  if (code === 'reseal_owed_elsewhere') return false;
   return provesLocalStateExists(code);
 }
 
@@ -291,6 +300,7 @@ export function provesLocalStateExists(code: LoginErrorCode): boolean {
     code === 'local_state_unopenable' ||
     code === 'local_state_sealed_under_old_pin' ||
     code === 'local_state_sealed_before_reset' ||
+    code === 'reseal_owed_elsewhere' ||
     code === 'hardware_key_unavailable'
   );
 }
@@ -465,11 +475,16 @@ export function hardwareKeyLoginFailure(
 export function refineSealedStateFailure(
   failure: LoginFailure,
   cause: 'reset_elsewhere' | 'changed_elsewhere' | 'unknown',
-  log: (msg: string) => void
+  log: (msg: string) => void,
+  resealOwedInAnotherTab = false
 ): LoginFailure {
   const code = failure.code;
   if (code !== 'local_state_sealed_under_old_pin' && code !== 'local_state_unopenable') {
     return failure;
+  }
+  if (resealOwedInAnotherTab) {
+    log('[PIN] another tab holds an interrupted re-seal of this state - no restart offered here');
+    return new LoginFailure('reseal_owed_elsewhere', m.auth_reseal_owed_elsewhere());
   }
   if (cause === 'reset_elsewhere') {
     log(

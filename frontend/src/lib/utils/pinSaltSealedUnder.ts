@@ -24,6 +24,16 @@ export function notePinSaltSealedUnder(
   storage.setItem(ACCOUNT_KEY.pinSaltSealedUnder(userId), saltFingerprint);
 }
 
+/**
+ * Drops `userId`'s record - the at-rest key settled on the hardware-held key, which no salt seals.
+ */
+export function forgetPinSaltSealedUnder(
+  storage: Pick<Storage, 'removeItem'>,
+  userId: string
+): void {
+  storage.removeItem(ACCOUNT_KEY.pinSaltSealedUnder(userId));
+}
+
 /** The fingerprint `userId`'s local state was last opened under, or `null` when none was recorded. */
 export function readPinSaltSealedUnder(
   storage: Pick<Storage, 'getItem'>,

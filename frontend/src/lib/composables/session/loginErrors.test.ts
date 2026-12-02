@@ -35,6 +35,7 @@ const EVERY_CODE: LoginErrorCode[] = [
   'local_state_unopenable',
   'local_state_sealed_under_old_pin',
   'local_state_sealed_before_reset',
+  'reseal_owed_elsewhere',
   'keystore_empty',
   'biometric_dismissed',
   'device_revoked',
@@ -115,6 +116,7 @@ describe('isExpectedLoginOutcome', () => {
       'local_state_unopenable',
       'local_state_sealed_under_old_pin',
       'local_state_sealed_before_reset',
+      'reseal_owed_elsewhere',
       'keystore_empty',
       'biometric_dismissed',
       'server_unreachable',
@@ -148,6 +150,7 @@ describe('provesLocalStateExists - is this device new, which is a different ques
       'local_state_unopenable',
       'local_state_sealed_under_old_pin',
       'local_state_sealed_before_reset',
+      'reseal_owed_elsewhere',
       'hardware_key_unavailable',
     ]);
   });
@@ -247,5 +250,25 @@ describe('refineSealedStateFailure - reset elsewhere or changed elsewhere, from 
   it('never touches a failure that is not about a sealed state', () => {
     const failure = new LoginFailure('pin_mismatch', 'nope');
     expect(refineSealedStateFailure(failure, 'reset_elsewhere', () => {})).toBe(failure);
+  });
+});
+
+describe('a state another tab is still re-sealing (review of #4381)', () => {
+  it('offers neither the restart nor the old-PIN recovery - that tab finishes the move', () => {
+    expect(offersDeviceRestart('reseal_owed_elsewhere')).toBe(false);
+    expect(isRecoverableWithOldPin('reseal_owed_elsewhere')).toBe(false);
+    expect(provesLocalStateExists('reseal_owed_elsewhere')).toBe(true);
+    expect(isExpectedLoginOutcome('reseal_owed_elsewhere')).toBe(true);
+  });
+
+  it('wins over a reset elsewhere, with its own sentence', () => {
+    const refined = refineSealedStateFailure(
+      new LoginFailure('local_state_sealed_under_old_pin', 'old pin'),
+      'reset_elsewhere',
+      () => {},
+      true
+    );
+    expect(refined.code).toBe('reseal_owed_elsewhere');
+    expect(refined.message).toBe(m.auth_reseal_owed_elsewhere());
   });
 });

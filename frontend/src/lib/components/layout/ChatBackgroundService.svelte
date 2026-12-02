@@ -224,6 +224,7 @@
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
   import { forgetDeliveredSalonSend } from '$lib/utils/chat/messaging';
+  import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 
   /** Who is on the other end of the call - from the CALL's conversation, never the one on screen. */
@@ -702,11 +703,19 @@
    */
   async function checkPinResetElsewhere(trigger: string) {
     if (!globalSession.isLoggedIn || showResealModal) return;
-    if (await globalSession.pinResetElsewhereSuspected(appendLog)) {
-      appendLog(`[PIN_RESEAL] a reset elsewhere found on ${trigger} - offering the re-seal`);
-      await offerResealAfterReset();
+    // A reconnect and a return to the screen fire together: one check at a time.
+    if (resealCheckInFlight) return;
+    resealCheckInFlight = true;
+    try {
+      if (await globalSession.pinResetElsewhereSuspected(appendLog)) {
+        appendLog(`[PIN_RESEAL] a reset elsewhere found on ${trigger} - offering the re-seal`);
+        await offerResealAfterReset();
+      }
+    } finally {
+      resealCheckInFlight = false;
     }
   }
+  let resealCheckInFlight = false;
 
   /** Runs the re-seal with the typed NEW PIN; the modal stays open on every outcome but success. */
   async function handleResealSubmit(_unused: string, newPin: string) {
@@ -2878,6 +2887,16 @@
    */
   async function restartThisDevice(uid: string, pin: string | null, cause: string) {
     if (!uid) return;
+    // Read at the act, not only at the unlock: another tab may have been interrupted in a re-seal
+    // since, and its stores are what this restart would wipe (`resealOwedLock.ts`).
+    if (await resealOwedElsewhere(uid, appendLog)) {
+      appendLog(
+        '[DEVICE_RESTART] REFUSED - another tab holds an interrupted re-seal of this state.'
+      );
+      restartOffered = false;
+      pinError = m.auth_reseal_owed_elsewhere();
+      return;
+    }
     // The second lock, on the act itself: never another account's state, never a key that may exist.
     if (deviceHoldsOtherAccount || keyReadRefused) {
       appendLog('[DEVICE_RESTART] REFUSED - another account state, or a key that may still exist.');

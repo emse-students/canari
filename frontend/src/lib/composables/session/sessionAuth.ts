@@ -206,10 +206,12 @@ import {
 } from './pinSessionRefusal';
 import { notePinProven } from '$lib/utils/pinFirstSetup';
 import {
+  forgetPinSaltSealedUnder,
   notePinSaltSealedUnder,
   readPinSaltSealedUnder,
   sealedStateCause,
 } from '$lib/utils/pinSaltSealedUnder';
+import { holdResealOwed, releaseResealOwed, resealOwedElsewhere } from '$lib/utils/resealOwedLock';
 import { pinSaltFingerprint } from './pinReset';
 import { resealAfterResetElsewhere, type ResealOutcome } from './pinResetReseal';
 import {
@@ -1991,7 +1993,8 @@ export async function loginImpl(
               readPinSaltSealedUnder(localStorage, ctx.getUserId()),
               await pinSaltFingerprint(unlockSalt)
             ),
-            cb.log
+            cb.log,
+            await resealOwedElsewhere(ctx.getUserId(), cb.log)
           );
         }
         throw failure;
@@ -3606,6 +3609,7 @@ export function resealOldKeyFor(ctx: SessionContext): string {
 function forgetHeldResealKey(why: string): void {
   if (heldResealKey === null) return;
   appendLog(`[PIN_RESEAL] the held old key is dropped: ${why}`);
+  releaseResealOwed(heldResealKey.userId, appendLog);
   heldResealKey = null;
 }
 
@@ -3643,6 +3647,9 @@ export async function runResealKeyChange(
     );
   } catch (e) {
     if (e instanceof KeyChangeSupersededError) {
+      // Nothing moved in THIS ATTEMPT. On a first attempt the other realm moved from the same old key
+      // and holds it; on a retry after an interruption here, what that realm did with stores left
+      // partly under each key is its own move's to finish - this tab cannot know more, and reloads.
       forgetHeldResealKey('another realm moved the key first');
       endIntoKeyRecovery('another tab moved the device key first, during a re-seal');
       throw new LocalizedError(m.auth_pin_reseal_superseded());
@@ -3659,6 +3666,8 @@ export async function runResealKeyChange(
         `[PIN_RESEAL] ERROR: interrupted at the ${e.stage} step with data moved - the session runs on ` +
           'with the old key held in memory, and the re-seal is asked again'
       );
+      // Other tabs must not offer the restart over stores this tab can still finish moving.
+      holdResealOwed(userId, log);
       throw new LocalizedError(m.auth_pin_reseal_interrupted());
     }
     throw e;
@@ -3697,6 +3706,9 @@ export async function resealAppliesImpl(
   return true;
 }
 
+/** Accounts whose missing sealing-salt record was already said this page - said once, not per check. */
+const saidNoRecord = new Set<string>();
+
 /**
  * Whether the account's PIN was reset since this device's state was last sealed - asked on a
  * reconnect and a return to the screen, because the `pin_reset_elsewhere` frame is sent once and an
@@ -3717,11 +3729,26 @@ export async function pinResetElsewhereSuspectedImpl(
     log('[PIN_RESEAL] a re-seal interrupted with data moved is still owed');
     return true;
   }
+  // LOCAL FACTS FIRST, AND QUIETLY: this runs on every reconnect and return to the screen, so a
+  // follower tab or a phone on the hardware-held key asks the server nothing and logs nothing.
+  if (!thisTabMayChangeDeviceKey(() => {})) return false;
+  const scheme = await resealSchemeOf(userId);
+  if (scheme !== 'pin-derived') {
+    // Settled on the hardware-held key: the state is sealed under no salt any more.
+    if (scheme === 'hardware' && readPinSaltSealedUnder(localStorage, userId) !== null) {
+      forgetPinSaltSealedUnder(localStorage, userId);
+      log('[PIN_RESEAL] the at-rest key is hardware-held - the sealing-salt record is dropped');
+    }
+    return false;
+  }
   const recorded = readPinSaltSealedUnder(localStorage, userId);
   if (recorded === null) {
-    log(
-      '[PIN_RESEAL] no record of the salt this state is sealed under - a reset cannot be told here'
-    );
+    if (!saidNoRecord.has(userId)) {
+      saidNoRecord.add(userId);
+      log(
+        '[PIN_RESEAL] no record of the salt this state is sealed under - a reset cannot be told here'
+      );
+    }
     return false;
   }
   try {
@@ -3741,6 +3768,9 @@ export async function pinResetElsewhereSuspectedImpl(
       log('[PIN_RESEAL] no PIN on the account yet - the re-seal waits for one');
       return false;
     }
+    // A reset landing between the two requests makes `GET pin-salt` mint a salt for a PIN-less
+    // account: harmless - it is the salt the next PIN chosen is registered under - and the answer
+    // is then "another salt", which the re-seal itself re-checks (`pin-status` again, `pin-check`).
     const current = await pinSaltFingerprint(await fetchPinSalt(ctx, userId, token));
     if (current === recorded) return false;
     log(

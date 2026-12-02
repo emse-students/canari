@@ -6,9 +6,28 @@ vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }));
 
 const performPinChange = vi.fn();
+/** Whether this tab is the account's leader - the only one that may move the device key. */
+let leader = true;
 vi.mock('$lib/utils/chat/pinChange', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/chat/pinChange')>()),
   performPinChange: (...args: unknown[]) => performPinChange(...args),
+  thisTabMayChangeDeviceKey: () => leader,
+}));
+const holdResealOwed = vi.fn();
+const releaseResealOwed = vi.fn();
+vi.mock('$lib/utils/resealOwedLock', () => ({
+  holdResealOwed: (userId: string) => holdResealOwed(userId),
+  releaseResealOwed: (userId: string) => releaseResealOwed(userId),
+  resealOwedElsewhere: async () => false,
+}));
+// The derivations, by name: the decisions under test are which key moves where, not PBKDF2.
+vi.mock('$lib/crypto/deviceKey', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/crypto/deviceKey')>()),
+  deriveDeviceKeyB64: async (_u: string, pin: string, salt: string) => `key(${pin},${salt})`,
+}));
+vi.mock('$lib/utils/chat/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/chat/auth')>()),
+  computePinVerifier: async (_u: string, pin: string, salt: string) => `verifier(${pin},${salt})`,
 }));
 const endIntoKeyRecovery = vi.fn();
 vi.mock('$lib/db/deviceKeyGate', async (importOriginal) => ({
@@ -34,6 +53,7 @@ import type { SessionContext } from './sessionTypes';
 import {
   endSessionImpl,
   pinResetElsewhereSuspectedImpl,
+  resealAfterResetElsewhereImpl,
   resealOldKeyFor,
   runResealKeyChange,
 } from './sessionAuth';
@@ -55,9 +75,35 @@ function fakeCtx(): SessionContext & { key: string } {
       ctx.key = k;
     },
     ensureMls: () => ({}),
+    getHistoryBaseUrl: () => 'https://h.test',
+    retireMls: async () => {},
   };
   return ctx as unknown as SessionContext & { key: string };
 }
+
+/** Ends a session, which drops any held re-seal key: no test leaks one into the next. */
+function endSession(): void {
+  endSessionImpl(
+    { ...fakeCtx(), isLoggedIn: () => false } as unknown as SessionContext,
+    { log: vi.fn() } as never
+  );
+}
+
+const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+function stubLocalStorage(): void {
+  const map = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => void map.set(k, v),
+    removeItem: (k: string) => void map.delete(k),
+  });
+}
+
+afterEach(() => {
+  endSession();
+  leader = true;
+});
 
 describe('runResealKeyChange - the re-seal ending', () => {
   beforeEach(() => {
@@ -77,6 +123,8 @@ describe('runResealKeyChange - the re-seal ending', () => {
       m.auth_pin_reseal_interrupted()
     );
     expect(endIntoKeyRecovery).not.toHaveBeenCalled();
+    // Other tabs are told a re-seal is owed here, so none offers the restart over these stores.
+    expect(holdResealOwed).toHaveBeenCalledWith('user-1');
     expect(ctx.getDeviceKey()).toBe('NEW');
     // The retry moves from the HELD old key, not the session's (already new) one.
     expect(resealOldKeyFor(ctx)).toBe('OLD');
@@ -86,8 +134,9 @@ describe('runResealKeyChange - the re-seal ending', () => {
     performPinChange.mockResolvedValueOnce(undefined);
     await runResealKeyChange(ctx, log, resealOldKeyFor(ctx), 'NEW');
     expect(performPinChange).toHaveBeenLastCalledWith(expect.anything(), 'OLD', 'NEW');
-    // Finished: the held key is gone, the session's is the reference again.
+    // Finished: the held key is gone, the session's is the reference again, the marker withdrawn.
     expect(resealOldKeyFor(ctx)).toBe('NEW');
+    expect(releaseResealOwed).toHaveBeenCalledWith('user-1');
   });
 
   it('an interruption that moved nothing runs on and drops the held key', async () => {
@@ -124,35 +173,69 @@ describe('runResealKeyChange - the re-seal ending', () => {
 
   it('the session ending drops the held key - no key outlives it in memory', async () => {
     const ctx = fakeCtx();
+    // The second argument is `keystoreMoved`, a different fact: `dataMoved` is read from the STAGE,
+    // and `stores` is a stage that moved data.
     performPinChange.mockRejectedValueOnce(
       new KeyChangeInterruptedError('stores', false, new Error('cut'))
     );
-    // `stores` moved data:
     await expect(runResealKeyChange(ctx, vi.fn(), 'OLD', 'NEW')).rejects.toThrow();
     ctx.setDeviceKey('NEW');
     expect(resealOldKeyFor(ctx)).toBe('OLD');
-    endSessionImpl(
-      { ...ctx, isLoggedIn: () => false, retireMls: async () => {} } as unknown as SessionContext,
-      { log: vi.fn() } as never
-    );
+    endSession();
     expect(resealOldKeyFor(ctx)).toBe('NEW');
   });
 });
 
-describe('pinResetElsewhereSuspectedImpl - the check a reconnect and a return to the screen make', () => {
-  const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-  function ctxWithRecord(): SessionContext {
+describe('resealAfterResetElsewhereImpl - a retry over stores partly under each key', () => {
+  beforeEach(() => {
+    performPinChange.mockReset();
+    pinServerRequest.mockReset();
+    stubLocalStorage();
+  });
+
+  it('moves from the HELD old key when the session key is already the new one', async () => {
     const ctx = fakeCtx();
-    return { ...ctx, getHistoryBaseUrl: () => 'https://h.test' } as unknown as SessionContext;
-  }
+    const newKey = 'key(1234,new-salt)';
+    // First attempt: the stores moved and the session adopted the new key, then the MLS step stopped.
+    performPinChange.mockImplementationOnce(async (opts: { setDeviceKey: (k: string) => void }) => {
+      opts.setDeviceKey(newKey);
+      throw new KeyChangeInterruptedError('mls', true, new Error('cut'));
+    });
+    await expect(runResealKeyChange(ctx, vi.fn(), 'OLD', newKey)).rejects.toThrow();
+    expect(ctx.getDeviceKey()).toBe(newKey);
+
+    // The retry through the whole flow: proven with the server, then the move from the held key.
+    const route = (r: string) => (c: unknown[]) => (c[0] as { route: string }).route === r;
+    pinServerRequest.mockImplementation(async (args: { route: string }) =>
+      args.route === 'pin-status'
+        ? answer({ registered: true })
+        : args.route === 'pin-salt'
+          ? answer({ salt: 'new-salt' })
+          : answer({ status: 'ok' })
+    );
+    performPinChange.mockResolvedValueOnce(undefined);
+    expect(await resealAfterResetElsewhereImpl(ctx, vi.fn(), '1234')).toBe('resealed');
+    expect(performPinChange).toHaveBeenLastCalledWith(expect.anything(), 'OLD', newKey);
+    expect(pinServerRequest.mock.calls.filter(route('pin-check'))).toHaveLength(1);
+    expect(resealOldKeyFor(ctx)).toBe(newKey);
+  });
+});
+
+describe('pinResetElsewhereSuspectedImpl - the check a reconnect and a return to the screen make', () => {
+  const ctxWithRecord = (): SessionContext => fakeCtx();
 
   beforeEach(() => {
     pinServerRequest.mockReset();
-    const map = new Map<string, string>();
-    vi.stubGlobal('localStorage', {
-      getItem: (k: string) => map.get(k) ?? null,
-      setItem: (k: string, v: string) => void map.set(k, v),
-    });
+    stubLocalStorage();
+  });
+
+  it('a follower tab asks the server nothing and logs nothing', async () => {
+    leader = false;
+    notePinSaltSealedUnder(localStorage, 'user-1', 'fp');
+    const log = vi.fn();
+    expect(await pinResetElsewhereSuspectedImpl(ctxWithRecord(), log)).toBe(false);
+    expect(pinServerRequest).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
   });
 
   it('asks pin-status BEFORE the salt - reading the salt of an account with no PIN mints one', async () => {

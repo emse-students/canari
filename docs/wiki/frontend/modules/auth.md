@@ -2087,6 +2087,16 @@ What is built instead, in four parts.
     state. Another salt means a reset elsewhere. So a device asleep or offline when the frame went
     out is offered the re-seal too, and so is one whose modal was closed.
   - No answer from the server decides nothing.
+  - **Local facts first, quietly.** The check runs on every reconnect and every return to the
+    screen, so it first asks what costs nothing: the leader tab, and the SETTLED scheme. A follower
+    tab, or a phone on the hardware-held key, asks the server nothing and logs nothing. A phone found
+    settled on the hardware-held key drops its sealing-salt record, because no salt seals its state
+    any more. A missing record is said once per page, not on every check. `ChatBackgroundService`
+    runs one check at a time, since a reconnect and a return to the screen fire together.
+  - **The window between the two requests.** A reset landing between `pin-status` and `pin-salt`
+    makes `GET pin-salt` mint a salt for an account with no PIN. That is harmless: it is the salt
+    the next chosen PIN is registered under. The answer is then "another salt", and the re-seal checks
+    again itself (`pin-status`, then `pin-check`).
 - **The re-seal.**
   - Who is offered it: only the account's leader tab (`thisTabMayChangeDeviceKey`) on a PIN-derived
     key. The phone's scheme is read SETTLED (`resealApplies`); the platform having the hardware is
@@ -2121,22 +2131,42 @@ After a reset, no PIN derives the old key, and ending the session would drop the
 
 - **Interrupted after data moved:** the session runs on and the old key stays held in memory
   (`heldResealKey`). The re-seal is asked again, and the check above keeps asking until it is done.
+  - **What the user sees until the retry.** Interrupted at the `stores` stage, the session still
+    reads with the old key, so the rows already moved are hidden from it, and an outbox entry already
+    moved waits. Interrupted at the `mls` stage, the session key is already the new one, so the rows
+    NOT yet moved are the hidden ones. The retry ends both cases.
+  - **Other tabs are told, with no key.** While the key is held, the tab holds a Web Lock named
+    after the account (`resealOwedLock.ts`). Another tab reloaded meanwhile meets a state the new PIN
+    does not open, which would offer the restart ALONE, and the restart wipes the shared stores this
+    tab can still finish moving. The gate reads the lock and answers `reseal_owed_elsewhere`:
+    neither the restart nor the old-PIN recovery is offered, and the message says to finish in the
+    other tab. The restart re-reads the lock at the click.
+  - **Why a lock and not a stored flag.** The browser releases a dead or reloaded tab's locks, so
+    the marker never outlives the held key, and no clock decides when it is stale. Without Web Locks
+    (an old WebView), the holder says so at ERROR, and the gate decides as before.
   The retry moves from the held key, even if the session key is already the new one (the MLS step
   comes after it). It skips what already moved: `resealDeviceKeyStores` counts those rows
   `alreadyNew`, and the MLS step re-runs from the live client.
 - **Interrupted with nothing moved:** the session runs on unchanged.
-- **Another realm moved the key first** (`KeyChangeSupersededError`): this is the one ending. Nothing
-  moved HERE, and the other realm holds its own copy of the old key. This tab reloads to the gate,
-  which the new PIN opens.
+- **Another realm moved the key first** (`KeyChangeSupersededError`): this is the one ending.
+  Nothing moved in THIS ATTEMPT. On a first attempt, the other realm moved from the same old key and
+  holds it. On a retry after an interruption here, what the other realm did with stores left partly
+  under each key is for its own move to finish; this tab cannot know more. It reloads to the gate,
+  which the account's current PIN opens.
 - **Wording:** no message of the re-seal mentions the old PIN.
 - **The held key is dropped** when the move finishes, when nothing had moved, and when the session
   ends (`endSessionImpl`).
 
 **The kill window, and what it does not cover, said rather than hidden.**
 
-- **A kill during the move.** The held key lives in memory only. If the page or the app is killed
-  after data moved and before the move finished, the stores not yet moved stay under a key nothing
-  derives. The durable fix is to persist the old key, wrapped under the new key, before the move, so
+- **A kill or a reload during the move.** The held key lives in memory only. If the page or app is
+  killed, or RELOADED, after data moved and before the move finished, the stores not yet moved stay
+  under a key nothing derives. The app reloads the leader itself on three paths:
+  - the demotion after a freeze or a back-forward cache restore (`useChatSession.svelte.ts`);
+  - the promotion reload;
+  - `goStale` (`db/deviceKeyGate.ts`), when another tab changes the device key.
+
+  Each of these drops the held key exactly as a kill does. The durable fix is to persist the old key, wrapped under the new key, before the move, so
   that a new-PIN unlock finishes it. It is deferred to its own entry
   ([backlog](../../backlog.d/p2-a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives.md)).
 - **A device locked or offline during the reset.** It holds no key in memory, so its history stays
