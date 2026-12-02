@@ -19,9 +19,10 @@ import {
   ensureBlocksLoaded,
   ensurePersonStatus,
   personChipState,
+  recordPersonStatus,
   resetFollowState,
 } from './followState.svelte';
-import { noteServedFollows } from './servedFollows';
+import { noteServedFollows, SERVED_FOLLOW_MAX_AGE_MS } from './servedFollows';
 
 const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -37,6 +38,7 @@ describe('follow chips fed by the feed page', () => {
     await turn();
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     calls.length = 0;
     resetFollowState();
     setCurrentUserId(null);
@@ -97,6 +99,37 @@ describe('follow chips fed by the feed page', () => {
     noteServedFollows([{ authorId: 'ann', authorFollow: 'accepted' }], 'me');
     ensurePersonStatus('ann');
     noteServedFollows([{ authorId: 'ann', authorFollow: 'none' }], 'me');
+    ensurePersonStatus('ann');
+    await turn();
+
+    expect(calls).toEqual([]);
+    expect(personChipState('ann')).toBe('accepted');
+  });
+
+  it('a ledger write that landed before the take wins over the hint', async () => {
+    noteServedFollows([{ authorId: 'ann', authorFollow: 'none' }], 'me');
+    // The reader tapped Suivre on another surface first: the ledger holds the optimistic status.
+    recordPersonStatus('ann', 'pending');
+    ensurePersonStatus('ann');
+    await turn();
+
+    expect(calls).toEqual([]);
+    expect(personChipState('ann')).toBe('pending');
+  });
+
+  it('discards a hint older than the page window and asks instead (time only discards)', async () => {
+    noteServedFollows([{ authorId: 'ann', authorFollow: 'none' }], 'me', 1_000);
+    // The chip mounts after the window: the take is given the later instant explicitly.
+    vi.spyOn(Date, 'now').mockReturnValue(1_000 + SERVED_FOLLOW_MAX_AGE_MS + 1);
+    ensurePersonStatus('ann');
+    await turn();
+
+    expect(calls).toEqual([['ann']]);
+  });
+
+  it('keeps a hint inside the window', async () => {
+    noteServedFollows([{ authorId: 'ann', authorFollow: 'accepted' }], 'me', 1_000);
+    vi.spyOn(Date, 'now').mockReturnValue(1_000 + SERVED_FOLLOW_MAX_AGE_MS);
     ensurePersonStatus('ann');
     await turn();
 

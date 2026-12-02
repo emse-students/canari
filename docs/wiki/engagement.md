@@ -1787,7 +1787,10 @@ A post header does not know whether its association is archived (the feed payloa
   (`follows/servedFollows.ts`: keyed by the reader the page was asked for, consumed by the first chip
   that asks, cleared by the ledger's reset), so the chips draw with the posts and a feed page costs no
   `follow-statuses` request; a stored copy of a page never feeds it, and a row without the field (an
-  older server) asks as before.
+  older server) asks as before. A held hint older than the page cache window (30 s) is discarded at take
+  time (the time only discards, never asserts). **Cost, deliberate:** a cache-hit serve now costs one
+  `user_follows` read (the fact must be fresh per serve). **Suggested posts** (`decorateListRows` via
+  `listSuggestedPosts`) do not carry the field; their chips ask as before.
 
 **The ledger** (`follows/followState.svelte.ts`) is the ONE source of truth in the session, and every
 writer goes through it: the chips, the profile page (`askPerson`, `withdrawPerson`, `leavePerson`,

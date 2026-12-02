@@ -309,7 +309,7 @@ export interface PostEntity {
   /**
    * Where the READER stands with the author, as the server stated it when it served the page:
    * `accepted`, `pending` or `none`. Absent from an older server, from a post with no person
-   * author and from the reader's own. Never read from a stored copy of a page - it is handed to the
+   * author and from the reader's own. Never read from a stored copy of a page (a copy kept on the device may carry it and is never read for it) - it is handed to the
    * follow ledger at the live answer (`follows/servedFollows.ts`).
    */
   authorFollow?: 'accepted' | 'pending' | 'none';
