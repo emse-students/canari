@@ -159,6 +159,14 @@ questions the first draft of this page left open, the same day.
     Built: [moderation-and-blocking](moderation-and-blocking.md#a-hidden-comment).
 18. **A live chat line is hidden by the live's moderators (the BDE, the bureau, the platform admin)
     after the live ended**, as long as a report on it is open. Built 2026-12-02 (L4); decision 7's WP.
+    **Narrowed by the lead, 2026-12-02 (review of #4378, reversible):** two acts, never one. STAFF (the
+    AP, a BM in scope, an IM on its institution's live) close the line's open reports - never on their
+    own line (403 `LIVE_CHAT_OWN_LINE`). THE BUREAU hides a line whose row still stands and touches NO
+    report: the reports and the kept text they carry stay with staff. Otherwise a holder would close the
+    reports on their own line or their own live and the sweep would erase the evidence, and an
+    institution's holders would decide reports on students' lines - which an institution never does
+    (owner, 2026-12-01: *"le BDE modère les étudiants"*; decision 3). The bureau's answer never depends
+    on a report being open, so its hide is no oracle of one.
 
 "The bureau" is an association's (or institution's) `POST_AS_ASSO` holders - the **HO** column below.
 
@@ -264,7 +272,7 @@ the table above defines it.
 | End the live | via a cut | via a cut | via a cut | **yes**, no strike (L2) | yes | no |
 | Cut (ends it, records a strike) | yes | yes in scope (L3) | yes (L3) | no | - | no |
 | Hide a chat line, live open | yes | yes in scope (L4) | yes (L4) | **yes** (L4) | yes | no |
-| Hide a chat line after the live ended, while a report on it is open (decision 18) | **yes** (L4) | **yes in scope** (L4) | **yes** (L4) | **yes** (L4) | no, the lead's reading (decision 18 does not name a personal live's broadcaster), reversible | no |
+| Hide a chat line after the live ended (decision 18, narrowed 2026-12-02): staff close its open reports (never on their own line); the bureau hides a line that still stands and closes no report | **yes** (L4) | **yes in scope** (L4) | **yes** (L4) | **yes, the line only, no report** (L4) | no, the lead's reading (decision 18 does not name a personal live's broadcaster), reversible | no |
 | Remove a viewer | no | no | no | **yes** (L5) | yes | no |
 | Withdraw or restore the right to broadcast (a person) | yes | yes, a person of its spaces (L6) | no (L6) | no | no | no |
 | Hide / delete a replay | as a post | as a post | as a post | delete | delete | no |

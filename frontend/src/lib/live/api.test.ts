@@ -636,7 +636,9 @@ describe('the chat routes (WP-L6)', () => {
       body: JSON.stringify({ burstId: CLIENT, counts: { like: 2 } }),
     });
 
-    apiFetch.mockResolvedValueOnce(json(200, { liveId: LIVE, messageId: 'm1', hidden: true }));
+    apiFetch.mockResolvedValueOnce(
+      json(200, { liveId: LIVE, messageId: 'm1', hidden: true, closedReports: 0 })
+    );
     await hideLiveMessage(LIVE, 'm1');
     expect(apiFetch).toHaveBeenLastCalledWith(
       `https://social.test/api/lives/${LIVE}/messages/m1/hide`,

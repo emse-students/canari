@@ -537,8 +537,14 @@
   async function handleChatLineHide(line: ReportedLiveChatLine) {
     Log.d('admin.moderation.handleChatLineHide', `${line.messageId} on ${line.liveId}`);
     try {
-      await hideLiveMessage(line.liveId, line.messageId);
-      showToast(m.moderation_chat_line_hidden(), 'info');
+      const hidden = await hideLiveMessage(line.liveId, line.messageId);
+      // An open live's hide closes no report: the toast says what the server did.
+      showToast(
+        hidden.closedReports > 0
+          ? m.moderation_chat_line_hidden_closed()
+          : m.moderation_chat_line_hidden(),
+        'info'
+      );
     } catch (e) {
       Log.w('admin.moderation.handleChatLineHide', `refused: ${String(e)}`);
       showToast(m.moderation_chat_line_hide_failed(), 'error');

@@ -101,6 +101,7 @@ beforeEach(() => {
       liveId,
       messageId,
       hidden: true as const,
+      closedReports: 0,
     })),
     seal: vi.fn(async (_k, _l, _c, _a, text: string) => `S:${text}`),
     open: vi.fn(async (_k, _l, _c, _a, sealed: string) => {

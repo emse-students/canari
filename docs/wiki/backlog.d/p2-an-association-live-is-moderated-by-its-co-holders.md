@@ -46,3 +46,5 @@ a viewer and hides a line; a holder of another association, and anyone on a pers
 404; a holder's end writes no `live_cuts` row; after the end, a BDE moderator in scope, a holder and the
 platform admin hide a reported line, and get the 410 on a line with no open report. The `[LIVE]` rows of the
 [grid spec](the-moderation-authority-grid-is-asserted-by-table-driven-specs.md).
+
+_2026-12-02 (review of #4378): decision 18 narrowed by the lead, reversible - after the end, staff close a line's open reports (never on their own line, 403 `LIVE_CHAT_OWN_LINE`) and the bureau hides a line that still stands and closes no report, so the evidence stays with staff and an institution's holders never decide a report on a student's line ([moderation-authority](../moderation-authority.md#the-decisions-of-2026-11-15-owner), decision 18)._

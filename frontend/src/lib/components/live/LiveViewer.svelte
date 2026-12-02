@@ -17,6 +17,7 @@
    */
   import { onMount, tick } from 'svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import { showToast } from '$lib/stores/toast.svelte';
   import { focusTrap } from '$lib/actions/focusTrap.svelte';
   import {
     CircleStop,
@@ -170,6 +171,7 @@
       console.log(`[LIVE] ${live.id} ended by this holder for its association`);
     } catch (e) {
       console.warn(`[LIVE] end of ${live.id} for its association failed: ${String(e)}`);
+      showToast(m.live_viewer_end_failed(), 'error');
     } finally {
       ending = false;
     }

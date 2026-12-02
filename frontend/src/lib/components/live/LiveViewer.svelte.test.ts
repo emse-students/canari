@@ -44,7 +44,9 @@ vi.mock('$lib/stores/userState.svelte', async (orig) => ({
 const ending = vi.hoisted(() => ({
   endLive: vi.fn(async () => ({})),
   showConfirm: vi.fn(async () => true),
+  showToast: vi.fn(),
 }));
+vi.mock('$lib/stores/toast.svelte', () => ({ showToast: ending.showToast }));
 vi.mock('$lib/live/api', async (orig) => ({
   ...(await orig<typeof import('$lib/live/api')>()),
   endLive: ending.endLive,
@@ -367,6 +369,14 @@ describe('LiveViewer', () => {
     await settle();
     expect(ending.showConfirm).toHaveBeenCalledTimes(2);
     expect(ending.endLive).toHaveBeenCalledWith(LIVE.id);
+  });
+
+  it('a refused end reaches the holder as a toast, never only the console', async () => {
+    await render({ ...LIVE, viewerSpeaksFor: true });
+    ending.endLive.mockRejectedValueOnce(new Error('503'));
+    document.querySelector<HTMLButtonElement>('[data-live-end-for-association]')!.click();
+    await settle();
+    expect(ending.showToast).toHaveBeenCalledWith(m.live_viewer_end_failed(), 'error');
   });
 
   it('carries the report flag in the top bar, outside the video and the status layer', async () => {
@@ -785,6 +795,7 @@ describe('LiveViewer', () => {
       liveId,
       messageId,
       hidden: true as const,
+      closedReports: 0,
     }));
     await render({ ...LIVE, viewerModerates: true });
     document

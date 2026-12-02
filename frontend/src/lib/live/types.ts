@@ -188,6 +188,8 @@ export interface LiveChatHidden {
   liveId: string;
   messageId: string;
   hidden: true;
+  /** How many reports this hide closed: staff's after-the-end hide closes them, nobody else's does. */
+  closedReports: number;
 }
 
 /** `PUT /api/lives/:id/segments/:index` - and its idempotent repeat with the same bytes. */

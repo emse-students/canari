@@ -504,26 +504,32 @@ export class LiveChatService {
    * WHO, while the live is open: whoever speaks for it (`LivesService.speaksFor`: its broadcaster, or
    * a holder of its association - decision 7) or staff (`mayModerateLive`, asked by the controller).
    *
-   * AFTER THE END (owner, 2026-11-15, decision 18): the live's moderators - staff, and the holders of
-   * its association - still hide a line AS LONG AS A REPORT ON IT IS OPEN. The open report is the fact
-   * that keeps the door open (durable state, never a clock): the line's row is erased where it still
-   * stands (a viewer still draining reads its tombstone), and every pending report naming it is
-   * marked `reviewed` by this caller - the report's own trail, after which the sweep erases the kept
-   * text as for any handled report. A personal live's broadcaster is not named by the decision and
-   * keeps the 410 (the lead's reading, reversible). The live's owners come from its row, else its
-   * cut, else the kept line (migration 194), so a purged live still has a regulator.
+   * AFTER THE END (owner, 2026-11-15, decision 18; narrowed by the lead after the review of #4378,
+   * reversible, docs/wiki/moderation-authority.md decision 18): two different acts, never one.
+   * - STAFF close the line's open reports: every pending report naming the line is marked `reviewed`
+   *   by this caller and the row is erased where it still stands. The open report is the fact that
+   *   keeps the door open (durable state, never a clock). Nobody closes the reports on their OWN line
+   *   (403 `LIVE_CHAT_OWN_LINE`).
+   * - The BUREAU (a holder of the live's association) hides a line whose row still STANDS and touches
+   *   no report: the reports, and the kept text they carry, stay with staff. A holder could otherwise
+   *   close the reports on their own line or on their own live, and the sweep would erase the evidence
+   *   - and an institution's holders would decide reports on students' lines, which an institution
+   *   never does (owner, 2026-12-01: "le BDE modere les etudiants"; decision 3). Whether a report is
+   *   open never changes the bureau's answer, so its hide is no oracle of a report either.
+   * A personal live's broadcaster is not named by the decision and keeps the 410 (the lead's reading,
+   * reversible). The live's owners come from its row, else its cut, else the kept line (migration 194).
    *
    * Refusals: a caller with no standing gets 404 `LIVE_NOT_FOUND`, the answer to a live that does
-   * not exist (no oracle); an ended live with no open report on the line gets its 410.
+   * not exist (no oracle); an ended live where the caller's act has nothing to act on gets its 410.
    *
-   * @returns the hide, and the reports it closed (empty while the live is open).
+   * @returns the hide, and how many reports it closed (0 while the live is open, and for the bureau).
    */
   async hide(
     callerId: string,
     isStaff: boolean,
     liveId: string,
     messageId: string
-  ): Promise<{ liveId: string; messageId: string; hidden: true }> {
+  ): Promise<{ liveId: string; messageId: string; hidden: true; closedReports: number }> {
     const id = messageId.toLowerCase();
     // WHO the caller speaks as is asked BEFORE the lock, from the owners as stored - `mayAct` reads
     // memberships on its own connection. The owners never change but to the erased tombstone.
@@ -534,14 +540,12 @@ export class LiveChatService {
     const bureau =
       side === 'association' ||
       (side === 'broadcaster' && (await this.lives.holdsAssociationOf(callerId, owners!)));
-    const moderatesAfterEnd = bureau || isStaff;
     const outcome = await this.db.transaction(async (tx) => {
       const live = await this.lock(tx, liveId);
       if (!live) {
         const cut = await this.lives.cutOf(tx, liveId);
-        const closed = moderatesAfterEnd
-          ? await this.reviewOpenReports(tx, liveId, id, callerId)
-          : [];
+        // Purged: no row stands, so staff's report closing is all that is left to do.
+        const closed = isStaff ? await this.closeReportsAsStaff(tx, liveId, id, callerId) : [];
         if (closed.length > 0) return { by: null, closed, ended: true };
         // A live STAFF CUT and then purged answers its 410 `cut` (WP-L8's record), to the
         // callers who may moderate it; anyone else gets the 404.
@@ -565,11 +569,13 @@ export class LiveChatService {
       );
       let closed: string[] = [];
       if (live.endedAt) {
-        // Decision 18: the live's moderators only, and only on a line an open report names.
-        closed = moderatesAfterEnd ? await this.reviewOpenReports(tx, liveId, id, callerId) : [];
-        if (closed.length === 0) {
+        // Decision 18, as narrowed: staff close the line's open reports; the bureau hides a line that
+        // still stands and closes nothing.
+        closed = isStaff ? await this.closeReportsAsStaff(tx, liveId, id, callerId) : [];
+        const bureauHides = !isStaff && bureau && rows[0] !== undefined;
+        if (closed.length === 0 && !bureauHides) {
           this.logger.debug(
-            `[LIVE_CHAT] hide on ended ${liveId} refused to ${short(callerId)}: no open report on ${id}${side === 'broadcaster' ? ' (a personal live broadcaster)' : ''}`
+            `[LIVE_CHAT] hide on ended ${liveId} refused to ${short(callerId)}: ${isStaff ? `no open report on ${id}` : bureau ? `${id} no longer stands` : 'not of its bureau'}`
           );
           throw liveEnded(live.endedAt, live.endReason);
         }
@@ -604,7 +610,7 @@ export class LiveChatService {
       this.logger.debug(`[LIVE_CHAT] message ${id} on ${liveId} already hidden`);
     }
     this.lives.reportsClosed(outcome.closed);
-    return { liveId, messageId: id, hidden: true };
+    return { liveId, messageId: id, hidden: true, closedReports: outcome.closed.length };
   }
 
   /**
@@ -614,29 +620,44 @@ export class LiveChatService {
    */
   private async ownersOf(liveId: string, messageId: string): Promise<LiveOwners | null> {
     const rows: LiveOwners[] = await this.db.query(
-      `SELECT "broadcasterId", "associationId"::text FROM lives WHERE id = $1
-       UNION ALL
-       SELECT "broadcasterId", "associationId"::text FROM live_cuts WHERE "liveId" = $1
-       UNION ALL
-       SELECT "liveBroadcasterId", "liveAssociationId"::text FROM live_chat_reported_lines
-        WHERE "liveId" = $1 AND "messageId" = $2 AND "liveBroadcasterId" IS NOT NULL
-       LIMIT 1`,
+      `SELECT "broadcasterId", "associationId" FROM (
+         SELECT "broadcasterId", "associationId"::text AS "associationId", 0 AS rank
+           FROM lives WHERE id = $1
+         UNION ALL
+         SELECT "broadcasterId", "associationId"::text, 1 FROM live_cuts WHERE "liveId" = $1
+         UNION ALL
+         SELECT "liveBroadcasterId", "liveAssociationId"::text, 2 FROM live_chat_reported_lines
+          WHERE "liveId" = $1 AND "messageId" = $2 AND "liveBroadcasterId" IS NOT NULL
+       ) owners ORDER BY rank LIMIT 1`,
       [liveId, messageId]
     );
     return rows[0] ?? null;
   }
 
   /**
-   * Marks `reviewed`, by `reviewerId`, every PENDING report whose kept line is message `messageId`
-   * of live `liveId` (decision 18) - the trail a moderator closing it by hand leaves. Returns the
-   * reports closed: an empty list is what refuses the hide after the end.
+   * STAFF CLOSE A LINE'S REPORTS after the end (decision 18): marks `reviewed`, by `reviewerId`,
+   * every PENDING report whose kept line is message `messageId` of live `liveId` - the trail a
+   * moderator closing it by hand leaves. Returns the reports closed: an empty list is what refuses
+   * the hide. Never on the reviewer's OWN line (403 `LIVE_CHAT_OWN_LINE`): nobody judges a report
+   * about themself.
    */
-  private async reviewOpenReports(
+  private async closeReportsAsStaff(
     tx: EntityManager,
     liveId: string,
     messageId: string,
     reviewerId: string
   ): Promise<string[]> {
+    const own: unknown[] = await tx.query(
+      `SELECT 1 FROM live_chat_reported_lines
+        WHERE "liveId" = $1 AND "messageId" = $2 AND "authorId" = $3 LIMIT 1`,
+      [liveId, messageId, reviewerId]
+    );
+    if (own.length > 0) {
+      this.logger.warn(
+        `[LIVE_CHAT] ${short(reviewerId)} refused the reports on their own line ${messageId} of ${liveId}`
+      );
+      throw new ForbiddenException({ code: 'LIVE_CHAT_OWN_LINE' });
+    }
     const [closed] = (await tx.query(
       `UPDATE content_reports r SET status = 'reviewed', "reviewedBy" = $3, "reviewedAt" = now()
          FROM live_chat_reported_lines k
