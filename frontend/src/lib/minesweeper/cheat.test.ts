@@ -9,7 +9,7 @@ import {
   leapFault,
   paceFault,
   REGULAR_WINDOW,
-  regularityFault,
+  rhythmFault,
   watchMove,
   watchReveal,
 } from './cheat';
@@ -39,39 +39,66 @@ describe('the pace test', () => {
   });
 });
 
-describe('the regularity test', () => {
-  /** Moves whose gaps average 150 ms, spread by `spread` (0 is a metronome): the golden-ratio sequence. */
-  const rhythm = (count: number, spread: number) => {
+describe('the rhythm tests', () => {
+  /** A deterministic standard normal, so no run differs from another. */
+  let seed = 4242;
+  const noise = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    const u = (seed + 1) / 4294967297;
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos((2 * Math.PI * (seed + 1)) / 4294967297);
+  };
+  /** Moves whose gap `i` is `gap(i)` ms. */
+  const rhythm = (count: number, gap: (i: number) => number) => {
     let t = 0;
-    return Array.from({ length: count }, (_, i) => {
-      t += 150 * (1 + spread * (((i * 0.6180339887) % 1) - 0.5) * 2);
-      return { t };
-    });
+    return Array.from({ length: count + 1 }, (_, i) => ({ t: i === 0 ? 0 : (t += gap(i - 1)) }));
   };
 
-  it('refuses a metronome: a program sleeping a fixed time between clicks', () => {
-    expect(regularityFault(rhythm(REGULAR_WINDOW + 5, 0))).toBe(true);
+  it('refuses a metronome, and a fixed sleep with a small random jitter: the spread is too narrow', () => {
+    expect(rhythmFault(rhythm(REGULAR_WINDOW + 5, () => 150))).toBe('regular');
+    expect(rhythmFault(rhythm(REGULAR_WINDOW + 5, () => 150 * (1 + 0.05 * noise())))).toBe(
+      'regular'
+    );
   });
 
-  it('refuses a small random jitter on a fixed sleep: a spread of about 6 percent is no hand', () => {
-    expect(regularityFault(rhythm(REGULAR_WINDOW + 5, 0.1))).toBe(true);
+  it('lets a hand through: heavy-tailed gaps, bursts and pauses, are neither narrow nor periodic', () => {
+    // Independent log-normal draws: the shape of a hand's gaps, with no rhythm in them.
+    expect(rhythmFault(rhythm(600, () => Math.exp(Math.log(300) + noise())))).toBeNull();
   });
 
-  it('lets a hand through: gaps spread across a half to one and a half times the mean are not a metronome', () => {
-    expect(regularityFault(rhythm(400, 0.5))).toBe(false);
+  it('refuses alternating a slow and a fast gap - the spread cannot see it, the series does', () => {
+    const alternating = rhythm(300, (i) => (i % 2 ? 400 : 80) * (1 + 0.2 * noise()));
+    expect(rhythmFault(alternating)).toBe('periodic');
+    // Even drowned in 40 percent noise: the strongest line is still the period of two.
+    expect(rhythmFault(rhythm(300, (i) => (i % 2 ? 400 : 80) * (1 + 0.4 * noise())))).toBe(
+      'periodic'
+    );
   });
 
-  it('judges nothing before a full window of gaps, and finds an even stretch anywhere in the game', () => {
-    expect(regularityFault(rhythm(REGULAR_WINDOW - 1, 0))).toBe(false);
-    const irregular = rhythm(80, 0.9);
-    const even = rhythm(REGULAR_WINDOW + 5, 0).map((m) => ({ t: m.t + irregular[79].t }));
-    expect(regularityFault([...irregular, ...even])).toBe(true);
+  it('refuses a cycle of five gaps and a slow breathing of the pace: any one frequency, however noisy', () => {
+    const cycle = [100, 100, 100, 900, 250];
+    expect(rhythmFault(rhythm(300, (i) => cycle[i % 5] * (1 + 0.15 * noise())))).toBe('periodic');
+    const breathing = rhythm(300, (i) => 250 * (1 + 0.8 * Math.sin((2 * Math.PI * i) / 40)));
+    expect(rhythmFault(breathing)).toBe('periodic');
   });
 
-  it('turns the watch to "regular" as the game goes, the same verdict as on the log', () => {
-    const watch = createCheatWatch();
-    rhythm(REGULAR_WINDOW + 5, 0).forEach((m, i) => watchMove(watch, m.t, i % 18, 0));
-    expect(cheatVerdict(watch)).toBe('regular');
+  it('judges nothing before a full window of gaps, and finds the rhythm anywhere in the game', () => {
+    expect(rhythmFault(rhythm(REGULAR_WINDOW - 1, () => 150))).toBeNull();
+    const human = rhythm(80, () => Math.exp(Math.log(300) + noise()));
+    const bot = rhythm(300, (i) => (i % 2 ? 400 : 80));
+    const lastHuman = human[human.length - 1].t;
+    expect(rhythmFault([...human, ...bot.map((m) => ({ t: m.t + lastHuman }))])).not.toBeNull();
+  });
+
+  it('turns the watch to "regular" or "periodic" as the game goes, the same verdict as on the log', () => {
+    const regular = createCheatWatch();
+    rhythm(REGULAR_WINDOW + 5, () => 150).forEach((m, i) => watchMove(regular, m.t, i % 18, 0));
+    expect(cheatVerdict(regular)).toBe('regular');
+    const periodic = createCheatWatch();
+    rhythm(300, (i) => (i % 2 ? 400 : 80) * (1 + 0.2 * noise())).forEach((m, i) =>
+      watchMove(periodic, m.t, i % 18, 0)
+    );
+    expect(cheatVerdict(periodic)).toBe('periodic');
   });
 });
 

@@ -22,7 +22,7 @@ import {
   createCheatWatch,
   leapFault,
   paceFault,
-  regularityFault,
+  rhythmFault,
   watchReveal,
 } from './cheat';
 import { implausiblePace, timingsFault, type TimedMove } from './minesweeper.timings';
@@ -280,15 +280,16 @@ export class MinesweeperService {
       throw new BadRequestException(`Move timings do not match the game: ${fault}`);
     }
 
-    // A pace, hops between distant regions, or a rhythm too even, that no hand holds (`cheat.ts`, owner 2026-12-02): a loop opening
+    // A pace, hops between distant regions, or a rhythm no hand makes, that no hand holds (`cheat.ts`, owner 2026-12-02): a loop opening
     // the board from the console. Checked before the replay, which is the expensive part, and refused
     // whatever the board says.
+    const rhythm = rhythmFault(dto.moves);
     const handFault = paceFault(dto.moves.map((m) => m.t))
       ? 'impossible_pace'
       : leapFault(dto.moves)
         ? 'impossible_leaps'
-        : regularityFault(dto.moves)
-          ? 'impossible_regular'
+        : rhythm
+          ? `impossible_${rhythm}`
           : null;
     if (handFault) {
       challenge.status = 'rejected';

@@ -419,6 +419,25 @@ describe('submitting a timed log', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('reject impossible_regular'));
     }, 60_000);
 
+    it('REFUSES a rhythm that alternates a slow and a fast gap: the spread is wide, the series is a program', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      let t = 0;
+      const moves = winningLog().map((mv, i) => ({
+        ...mv,
+        t: i === 0 ? 0 : (t += i % 2 ? 700 : 120),
+      }));
+      await expect(
+        service.submit('user-1', 'challenge-1', {
+          moves,
+          claimedDurationMs: moves[moves.length - 1].t,
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('reject impossible_periodic'));
+    }, 60_000);
+
     it('REFUSES a win made of guesses nobody survives, however slowly it is played (the loop, slowed)', async () => {
       const { service, challenges, savedChallenges } = build();
       challenges.findOne.mockResolvedValue(challengeRow());

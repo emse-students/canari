@@ -262,7 +262,7 @@ describe('the timed move log of a ranked game', () => {
     for (const i of safe) {
       if (cell(i).className.includes('ms-hidden')) {
         // 150 ms on average, never evenly: a metronome is a cheat (`cheat.ts`).
-        now += 75 + ((safe.indexOf(i) * 61) % 150);
+        now += 75 + Math.floor(((Math.imul(safe.indexOf(i), 2654435761) >>> 0) / 4294967296) * 150);
         cell(i).click();
         flushSync();
       }

@@ -11,12 +11,14 @@ import type { TimedMove } from './minesweeper.timings';
 
 /**
  * The time of move `n` when moves average `gapMs` apart but, as a hand's do, never evenly: the gap of each move
- * is between half and one and a half times the mean, by a fixed sequence (the golden ratio), so a log is the
- * same every run. A fixed gap is a metronome, which `cheat.ts` refuses.
+ * is between half and one and a half times the mean, by a hash of its index (white to the eye of `cheat.ts`, and
+ * the same every run). A fixed gap is a metronome, and a sawtooth such as the golden ratio's is one frequency:
+ * both are refused.
  */
 export function handTime(n: number, gapMs: number): number {
   let t = 0;
-  for (let i = 1; i <= n; i++) t += Math.round(gapMs * (0.5 + ((i * 0.6180339887) % 1)));
+  for (let i = 1; i <= n; i++)
+    t += Math.round(gapMs * (0.5 + (Math.imul(i, 2654435761) >>> 0) / 4294967296));
   return t;
 }
 
