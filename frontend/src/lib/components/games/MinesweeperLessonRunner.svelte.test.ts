@@ -382,3 +382,36 @@ describe('the solve is announced once, and both bars share one height', () => {
     expect(testId('tutorial-solved')!.className).toContain('min-h-20');
   });
 });
+
+/**
+ * TWO LAYOUT DEFECTS READ ON 2026-12-02 (`1.8.5-alpha.5`). happy-dom has no layout, so what is pinned here is the
+ * structure that carries the fix; the capture on a short window / at text 130 % is the gate.
+ */
+describe('the first-choice card on a short window', () => {
+  it('lets the lesson take its natural height while the card is up, and gives the room back at the choice', async () => {
+    localStorage.clear();
+    open('reveal');
+    const section = document.querySelector<HTMLElement>('section[data-choosing]')!;
+    expect(section).not.toBeNull();
+    expect(section.className).toContain('[@media(max-height:44rem)]:h-auto');
+    expect(testId('tutorial-board-region')!.className).toContain(
+      '[@media(max-height:44rem)]:min-h-80'
+    );
+
+    await press(document.querySelector<HTMLElement>('[data-choice="dig"]')!);
+
+    expect(document.querySelector('section[data-choosing]')).toBeNull();
+    expect(testId('tutorial-board-region')!.className).not.toContain('min-h-80');
+  });
+});
+
+describe('the solved summary row at a large text size', () => {
+  it('wraps instead of squeezing the title: a truncating pill, a rem floor on the title, the count on the right', () => {
+    expect(source).toMatch(/data-testid="tutorial-solved-summary"/);
+    const row = source.slice(source.indexOf('{#snippet solvedSummary()}'));
+    expect(row).toContain('flex flex-wrap');
+    expect(row).toMatch(/max-w-full min-w-0 truncate[^"]*"\s+data-testid="tutorial-solved-name"/);
+    expect(row).toContain('min-w-40');
+    expect(row).toContain('ms-auto shrink-0');
+  });
+});
