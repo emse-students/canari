@@ -248,7 +248,7 @@ rotation_is_side() {
 }
 
 # rotation_side_file <proxy> <service> - where the optional target of <service> behind <proxy> is
-# written; the proxy's configuration includes `targets/<proxy>-<service>.*`.
+# written; the proxy's configuration includes `targets/<proxy>-<service>.entrie[s]` (EXACT: a temporary name must never match it; the write goes through `.<proxy>-<service>.entries.tmp`).
 rotation_side_file() {
   printf '%s/%s-%s.entries\n' "$ROTATION_DIR" "$1" "$2"
 }
@@ -307,10 +307,12 @@ rotation_side_write() {
     entry=""
     if [ -n "$target" ] && [ "$svc" = "$target" ]; then
       entry="$(printf '%s\n' "$block" | sed -n 's/.*default \(.*\);.*/"" \1;/p')"
+      # The resting form is the map's default: a block naming the service by its own DNS name is NO entry.
+      [ "$entry" != "\"\" $svc:$port;" ] || entry=""
     elif [ -n "$target" ] && [ -f "$sfile" ]; then
       continue
     fi
-    tmp="$sfile.tmp"
+    tmp="$ROTATION_DIR/.$proxy-$svc.entries.tmp" # a name the proxy's glob include can never match
     {
       printf '# WRITTEN BY infrastructure/lib/rolling.sh - the optional target of %s behind %s (an entry of a map).\n' "$svc" "$proxy"
       [ -z "$entry" ] || printf '%s\n' "$entry"

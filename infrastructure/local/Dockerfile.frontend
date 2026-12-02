@@ -330,7 +330,7 @@ include /etc/nginx/targets/frontend.conf;\n\
 # default; a take-out adds one entry through the glob, which matches nothing when no file exists.\n\
 map "" $target_call_service {\n\
     default call-service:3004;\n\
-    include /etc/nginx/targets/frontend-call-service.*;\n\
+    include /etc/nginx/targets/frontend-call-service.entrie[s];\n\
 }\n\
 \n\
 server {\n\

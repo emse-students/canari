@@ -1047,7 +1047,7 @@ the very window this section closes, crossed once, at that reload.
 **A rollback to 1.8.3 or any release before call-service's side file (2026-12-02).** That library
 rewrites `targets/frontend.conf` from a plan with no call-service route, and drops every line it does
 not know. call-service's target is therefore NOT a line of that list: the image's configuration
-declares `map "" $target_call_service { default call-service:3004; include .../frontend-call-service.*; }`,
+declares `map "" $target_call_service { default call-service:3004; include .../frontend-call-service.entrie[s]; }` (an EXACT optional include: a leftover temporary file can never match it; the write goes through a dot-file),
 and the library writes a side file `targets/frontend-call-service.entries` holding either nothing (the
 default, the DNS name) or one `"" <container>:3004;` entry during a take-out. A glob matching nothing is
 not an error, so the configuration loads whatever the older library leaves, and the older library never

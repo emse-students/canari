@@ -1578,8 +1578,8 @@ printed in full (the rollback):**
   info). **Applied the same day**: the file copied to `<miconnect-dir>/` (the previous one kept as
 `compose.yml.bak-2026-09-29`), `docker compose up -d`, both containers read back `info`, the
 `/authorize` probe answered `302` to `miconnect-auth` and no warning or error followed.
-- **Some CAS returns reach MiConnect with no code and no state (measured 2026-09-29, CLOSED 2026-12-02: a request was
-  with the DSI)**: `State check failed` on the OAuth callback, from a BARE callback URL (no `code`,
+- **Some CAS returns reach MiConnect with no code and no state (measured 2026-09-29, closed 2026-12-02; a request had gone
+  to the DSI)**: `State check failed` on the OAuth callback, from a BARE callback URL (no `code`,
   no `state`), i.e. the CAS sends the browser to the callback without answering the authorization
   request. The first reading ("1 in 6 users") was an over-count: about half of the failures are
   non-browser callers (server-to-server probes, the school's own test of the replaced callback), the

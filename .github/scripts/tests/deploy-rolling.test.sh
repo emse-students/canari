@@ -322,11 +322,35 @@ done < <(
     if [ "$where" = fresh ] && grep -q 'default call-service:3004;' <<<"$dump_1_8_3"; then
       echo ok "with no side file, call-service is named by its DNS name"
     elif [ "$where" = after-this-release ] && grep -q '"" canari-call-service-2:3004;' <<<"$dump_1_8_3"; then
-      echo ok "the take-out of this release stays in its side file, which the older library does not touch"
+      # THE DOCUMENTED COST, STATED AS ONE (cicd.md): the older library does not touch the side file, so a
+      # take-out this release left behind is still named after the rollback's seed. It is not a pass of
+      # the side file; the next deploy of this release puts it at rest, which is asserted below.
+      echo ok "STALE TAKE-OUT, as documented: the older library leaves this release's take-out in the side file"
+      (
+        # shellcheck disable=SC2030,SC2031 # this subshell's own
+        ROTATION_DIR="$rb/$where"
+        # shellcheck disable=SC2030 # this subshell's own
+        PROJECT="canari-rolltest-render"
+        rotation_seed <<<"$prod_plan" >/dev/null 2>&1 && ! grep -q '^"" ' "$ROTATION_DIR/frontend-call-service.entries"
+      ) && echo ok "this release's rotation_seed puts the stale take-out back at rest (no entry)" ||
+        echo fail "this release's rotation_seed did not clear the stale take-out"
     else
       echo fail "the side file of call-service is not what the dump shows ($where)"
     fi
   done
+  # A TEMPORARY FILE LEFT BY A KILLED WRITE NEVER REACHES THE CONFIGURATION: the include names the side
+  # file exactly (`entrie[s]`) and the write goes through a dot-file the glob cannot match. A planted
+  # `frontend-call-service.entries.tmp` (a conflicting key) beside a real entry must not stop nginx.
+  mkdir -p "$rb/killed-write"
+  cp "$rb/after-this-release/frontend.conf" "$rb/killed-write/frontend.conf"
+  printf '"" canari-call-service-2:3004;\n' >"$rb/killed-write/frontend-call-service.entries"
+  printf '"" x:3004;\n' >"$rb/killed-write/frontend-call-service.entries.tmp"
+  if dump_tmp="$(nopath docker run --rm -v "$(host_path "$rb/killed-write"):/etc/nginx/targets:ro" rolltest/frontend-real nginx -T -q 2>&1)" &&
+    ! grep -q '"" x:3004;' <<<"$dump_tmp"; then
+    echo ok "a leftover frontend-call-service.entries.tmp is not read: nginx loads, and its entry is not in the configuration"
+  else
+    echo fail "a leftover temporary file reaches the frontend configuration: $(tail -2 <<<"$dump_tmp" | tr '\n' ' ')"
+  fi
   # NO `upstream` BLOCK, so no idle upstream connection is ever cached: the pairing check counts every
   # upstream connection of an old worker as a request that has chosen, which a cached one is not.
   if grep -qE '^[[:space:]]*upstream[[:space:]]' <<<"$rest"; then

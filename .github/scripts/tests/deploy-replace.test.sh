@@ -156,7 +156,7 @@ for v in json.load(sys.stdin)["services"]["frontend"].get("volumes") or []:
         # that includes the service's optional side file.
         if { grep -qF "map \"\" \$$var { default $svc:${rot#*:}; }" "$FRONTEND_NGINX" ||
           { grep -qF "map \"\" \$$var {" "$FRONTEND_NGINX" && grep -qF "    default $svc:${rot#*:};" "$FRONTEND_NGINX" &&
-            grep -qF "include /etc/nginx/targets/frontend-$svc.*;" "$FRONTEND_NGINX"; }; } &&
+            grep -qF "include /etc/nginx/targets/frontend-$svc.entrie[s];" "$FRONTEND_NGINX"; }; } &&
           grep -qF "proxy_pass http://\$$var" "$FRONTEND_NGINX"; then
           ok "$file: $svc is proxied to through \$$var, $svc:${rot#*:} at rest in the frontend image"
         else
@@ -396,12 +396,13 @@ side_out="$(
   rotation_write frontend chat-gateway "$(rotation_block chat-gateway 3000 canari-chat-gateway-2)"
   printf 'sibling-keeps-entry:%s\n' "$(grep -c '^"" canari-call-service-2:3004;$' "$sf")"
   rotation_write frontend call-service "$(rotation_block call-service 3004)"
+  printf 'restored-entry:%s\n' "$(grep -c '^"" ' "$sf")"
   rotation_write frontend "" ""
   printf 'back-entry:%s\n' "$(grep -c '^"" ' "$sf")"
 )"
 rm -rf "$side_dir"
-if [ "$side_out" = "$(printf 'rest-list:0 rest-entry:0\nout-entry:1 changed:yes\nsibling-keeps-entry:1\nback-entry:0')" ]; then
-  ok "call-service's target is a side file: absent from the list, an entry during a take-out, kept by a sibling's write, empty at rest"
+if [ "$side_out" = "$(printf 'rest-list:0 rest-entry:0\nout-entry:1 changed:yes\nsibling-keeps-entry:1\nrestored-entry:0\nback-entry:0')" ]; then
+  ok "call-service's target is a side file: absent from the list, an entry during a take-out, kept by a sibling's write, no entry once restored or at rest"
 else
   fail "the side file of call-service misbehaves: $(tr '\n' ' ' <<<"$side_out")"
 fi
