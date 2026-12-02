@@ -470,3 +470,5 @@ No brotli: the stock `nginx:stable-alpine` ships no such module. The cache heade
 `.github/scripts/tests/static-compression.test.mjs`. It reaches users only with a pre-release or stable
 (an nginx image change), and the first thing to read afterwards is a `content-encoding: gzip` on a
 hashed `.wasm` through the host proxy.
+
+**The body-buffer sizes were checked with a real nginx (2026-12-02):** building `Dockerfile.frontend` locally runs its own `RUN nginx -t` on the generated config (nginx 1.30.8), which accepted `client_body_buffer_size` 1m (`/api/mls/`), 10m (`/api/media`) and 128k (`/api/channels`, `/api/minesweeper`).
