@@ -322,7 +322,7 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
          CREATE TABLE IF NOT EXISTS live_cuts ("liveId" uuid PRIMARY KEY,
            "broadcasterId" varchar(255) NOT NULL, "associationId" uuid);
          CREATE TABLE IF NOT EXISTS live_chat_reported_lines ("reportId" uuid PRIMARY KEY,
-           "liveId" uuid NOT NULL)`
+           "liveId" uuid NOT NULL, "liveAssociationId" uuid, "liveBroadcasterId" varchar(255))`
       );
       await client.query(
         `INSERT INTO associations (id, name) VALUES ($1, 'BDE SE'), ($2, 'BDE GA')`,
