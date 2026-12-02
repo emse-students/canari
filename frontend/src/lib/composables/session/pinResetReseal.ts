@@ -38,9 +38,15 @@ export interface ResealSteps {
  * What {@link resealAfterResetElsewhere} did: `resealed`; `pin_not_chosen` - no PIN on the account
  * yet (the other device has not chosen it), nothing moved; `pin_mismatch` - the typed PIN is not the
  * new one, nothing moved; `salt_moved` - the salt changed between the read and the check (another
- * reset), nothing moved, asked again.
+ * reset), nothing moved, asked again; `not_needed` - the new PIN derives the key the state is
+ * already sealed under (a re-seal that finished in another way, or a frame received twice).
  */
-export type ResealOutcome = 'resealed' | 'pin_not_chosen' | 'pin_mismatch' | 'salt_moved';
+export type ResealOutcome =
+  | 'resealed'
+  | 'not_needed'
+  | 'pin_not_chosen'
+  | 'pin_mismatch'
+  | 'salt_moved';
 
 /** Runs the re-seal - see {@link ResealSteps}. Nothing moves before the server accepted the PIN. */
 export async function resealAfterResetElsewhere(steps: ResealSteps): Promise<ResealOutcome> {
@@ -66,8 +72,28 @@ export async function resealAfterResetElsewhere(steps: ResealSteps): Promise<Res
     return 'pin_mismatch';
   }
   const newKey = await steps.deriveNewKey(salt);
-  await steps.reseal(steps.currentKey(), newKey);
-  await steps.recordSalt(salt);
+  const oldKey = steps.currentKey();
+  if (newKey === oldKey) {
+    steps.log('[PIN_RESEAL] the state is already sealed under the new PIN - nothing to move');
+    await recordSaltLogged(steps, salt);
+    return 'not_needed';
+  }
+  await steps.reseal(oldKey, newKey);
+  await recordSaltLogged(steps, salt);
   steps.log('[PIN_RESEAL] complete - this device keeps its history under the new PIN');
   return 'resealed';
+}
+
+/**
+ * Records the salt once the stores are under it. A failed record does NOT undo a finished move: it is
+ * accused, and only costs the gate its "reset elsewhere" reading until the next unlock writes it.
+ */
+async function recordSaltLogged(steps: ResealSteps, salt: string): Promise<void> {
+  try {
+    await steps.recordSalt(salt);
+  } catch (e) {
+    steps.log(
+      `[PIN_RESEAL] ERROR: the salt the state is now sealed under was not recorded: ${String(e)}`
+    );
+  }
 }

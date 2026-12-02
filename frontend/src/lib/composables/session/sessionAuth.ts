@@ -3533,8 +3533,10 @@ export async function changePinImpl(
 
 /**
  * Moves the LIVE session's stores from `oldKeyB64` to `newKeyB64` ({@link performPinChange}) and
- * turns its typed interruptions into the user's sentence - the one ending of the in-session PIN
- * change and of the re-seal after a reset elsewhere, which differ only in where the old key comes from.
+ * turns its typed interruptions into the user's sentence, for the in-session PIN change: an
+ * interruption that moved data ends the session into the recovery, which the OLD PIN finishes (the
+ * salt is kept by a change). The re-seal after a reset elsewhere has its own ending,
+ * {@link runResealKeyChange}: there no PIN derives the old key, so the session must never end.
  */
 async function runSessionKeyChange(
   ctx: SessionContext,
@@ -3582,6 +3584,176 @@ async function runSessionKeyChange(
 }
 
 /**
+ * THE OLD KEY A RE-SEAL MOVES FROM, HELD IN MEMORY ACROSS ITS RETRIES (review of #4381). After a PIN
+ * reset elsewhere no PIN derives this key any more (the salt it came from is gone), so it is the
+ * only way to the stores still sealed under it. It is set when a move starts and dropped only when
+ * the move finished, when nothing had moved, or when the session ends - never on an interruption
+ * that moved data, whose retry needs it even though the session key may already be the new one.
+ */
+let heldResealKey: { userId: string; key: string } | null = null;
+
+/**
+ * The key a re-seal of `ctx`'s account moves FROM: the held one after an interruption that moved
+ * data (the session key may already be the new one - the MLS step comes after it), else the
+ * session's own.
+ */
+export function resealOldKeyFor(ctx: SessionContext): string {
+  const userId = ctx.getUserId();
+  return heldResealKey?.userId === userId ? heldResealKey.key : ctx.getDeviceKey();
+}
+
+/** Drops the held re-seal key ({@link heldResealKey}), logged when one was held. */
+function forgetHeldResealKey(why: string): void {
+  if (heldResealKey === null) return;
+  appendLog(`[PIN_RESEAL] the held old key is dropped: ${why}`);
+  heldResealKey = null;
+}
+
+/**
+ * The re-seal's own ending of {@link performPinChange}: THE SESSION NEVER ENDS ON AN INTERRUPTION.
+ * Ending it would drop the old key, and after a reset no PIN derives it again - everything not yet
+ * moved would be lost (principle 2). So an interruption keeps the session and the held key and asks
+ * for the re-seal again; a retry is the same move, which skips what already moved
+ * (`resealDeviceKeyStores` counts those rows `alreadyNew`, the MLS step re-runs from the live client).
+ *
+ * A {@link KeyChangeSupersededError} is the one ending: nothing moved HERE, another realm of this
+ * account moved the key first and holds its own copy of the old key, and this tab's key is the
+ * retired one - it reloads to the gate, which the account's current (new) PIN opens.
+ */
+export async function runResealKeyChange(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  oldKeyB64: string,
+  newKeyB64: string,
+  onProgress?: PinProgressCallback
+): Promise<void> {
+  const userId = ctx.getUserId();
+  heldResealKey = { userId, key: oldKeyB64 };
+  try {
+    await performPinChange(
+      {
+        userId,
+        mls: ctx.ensureMls(),
+        setDeviceKey: (k: string) => ctx.setDeviceKey(k),
+        log,
+        onProgress,
+      },
+      oldKeyB64,
+      newKeyB64
+    );
+  } catch (e) {
+    if (e instanceof KeyChangeSupersededError) {
+      forgetHeldResealKey('another realm moved the key first');
+      endIntoKeyRecovery('another tab moved the device key first, during a re-seal');
+      throw new LocalizedError(m.auth_pin_reseal_superseded());
+    }
+    if (e instanceof KeyChangeInterruptedError) {
+      if (!e.dataMoved) {
+        forgetHeldResealKey('nothing had moved');
+        log(
+          `[PIN_RESEAL] Interrupted at the ${e.stage} step - no data moved, the session runs on.`
+        );
+        throw new LocalizedError(m.auth_pin_reseal_not_applied());
+      }
+      log(
+        `[PIN_RESEAL] ERROR: interrupted at the ${e.stage} step with data moved - the session runs on ` +
+          'with the old key held in memory, and the re-seal is asked again'
+      );
+      throw new LocalizedError(m.auth_pin_reseal_interrupted());
+    }
+    throw e;
+  }
+  forgetHeldResealKey('the move finished');
+}
+
+/**
+ * The at-rest scheme a re-seal would move this device from: `pin-derived` on the web and desktop,
+ * the SETTLED scheme on a phone (a phone whose move to the hardware-held key is unfinished is still
+ * pin-derived - `hardwareHeldKeyApplies` alone says only that the platform has the hardware).
+ */
+async function resealSchemeOf(userId: string): Promise<AtRestKeyScheme> {
+  return hardwareHeldKeyApplies()
+    ? await settledAtRestScheme(tauriHardwareKeyPort, userId)
+    : 'pin-derived';
+}
+
+/**
+ * Whether THIS tab may offer the re-seal: the account's leader tab (the only one that may move the
+ * device key, `thisTabMayChangeDeviceKey`) on a PIN-derived key. A hardware-held key is no function
+ * of the PIN - nothing to re-seal.
+ */
+export async function resealAppliesImpl(
+  ctx: SessionContext,
+  log: (msg: string) => void
+): Promise<boolean> {
+  const userId = ctx.getUserId();
+  if (!ctx.isLoggedIn() || !userId.trim()) return false;
+  if (!thisTabMayChangeDeviceKey(log)) return false;
+  const scheme = await resealSchemeOf(userId);
+  if (scheme !== 'pin-derived') {
+    log(`[PIN_RESEAL] not offered: the at-rest key is ${scheme}`);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Whether the account's PIN was reset since this device's state was last sealed - asked on a
+ * reconnect and a return to the screen, because the `pin_reset_elsewhere` frame is sent once and an
+ * unlocked device asleep or offline at that moment never receives it.
+ *
+ * `pin-status` FIRST: `GET pin-salt` MINTS a salt for an account with no PIN. Then the salt's
+ * fingerprint against the record beside the state (`pinSaltSealedUnder.ts`): another one is a reset.
+ * No record (a vault login writes none - it derives no key) cannot be decided and says so; a
+ * transport failure is no answer, and nothing is offered on it.
+ */
+export async function pinResetElsewhereSuspectedImpl(
+  ctx: SessionContext,
+  log: (msg: string) => void
+): Promise<boolean> {
+  const userId = ctx.getUserId();
+  if (!ctx.isLoggedIn() || !userId.trim()) return false;
+  if (heldResealKey?.userId === userId) {
+    log('[PIN_RESEAL] a re-seal interrupted with data moved is still owed');
+    return true;
+  }
+  const recorded = readPinSaltSealedUnder(localStorage, userId);
+  if (recorded === null) {
+    log(
+      '[PIN_RESEAL] no record of the salt this state is sealed under - a reset cannot be told here'
+    );
+    return false;
+  }
+  try {
+    const token = await getToken();
+    const res = await pinServerRequest({
+      baseUrl: ctx.getHistoryBaseUrl(),
+      route: 'pin-status',
+      userId,
+      init: { headers: { Authorization: `Bearer ${token}` } },
+      unreachable: m.auth_server_unreachable(),
+    });
+    if (!res.ok) {
+      log(`[PIN_RESEAL] pin-status answered ${res.status} - nothing decided`);
+      return false;
+    }
+    if (((await res.json()) as { registered?: unknown }).registered !== true) {
+      log('[PIN_RESEAL] no PIN on the account yet - the re-seal waits for one');
+      return false;
+    }
+    const current = await pinSaltFingerprint(await fetchPinSalt(ctx, userId, token));
+    if (current === recorded) return false;
+    log(
+      '[PIN_RESEAL] the account salt is not the one this state is sealed under - reset elsewhere'
+    );
+    return true;
+  } catch (e) {
+    log(`[PIN_RESEAL] the reset check got no answer: ${String(e)}`);
+    return false;
+  }
+}
+
+/**
  * Records that `userId`'s local state opened under `salt` (`pinSaltSealedUnder.ts`). Best effort -
  * a missing record only makes a later reset elsewhere undecidable at the gate - and logged when it
  * fails, never swallowed.
@@ -3617,9 +3789,7 @@ export async function resealAfterResetElsewhereImpl(
   const userId = ctx.getUserId();
   if (!userId.trim()) throw new LocalizedError(m.auth_no_user_signed_in());
   if (!thisTabMayChangeDeviceKey(log)) throw new LocalizedError(m.auth_pin_change_follower_tab());
-  const atRestScheme: AtRestKeyScheme = hardwareHeldKeyApplies()
-    ? await settledAtRestScheme(tauriHardwareKeyPort, userId)
-    : 'pin-derived';
+  const atRestScheme = await resealSchemeOf(userId);
   if (atRestScheme === 'hardware') {
     log('[PIN_RESEAL] the at-rest key is hardware-held - nothing to re-seal');
     return 'not_needed';
@@ -3661,8 +3831,8 @@ export async function resealAfterResetElsewhereImpl(
       return ((await res.json()) as PinCheckAnswer).status;
     },
     deriveNewKey: (salt) => deriveDeviceKeyB64(userId, newPin, salt),
-    currentKey: () => ctx.getDeviceKey(),
-    reseal: (oldKey, newKey) => runSessionKeyChange(ctx, log, oldKey, newKey, onProgress),
+    currentKey: () => resealOldKeyFor(ctx),
+    reseal: (oldKey, newKey) => runResealKeyChange(ctx, log, oldKey, newKey, onProgress),
     recordSalt: async (salt) =>
       notePinSaltSealedUnder(localStorage, userId, await pinSaltFingerprint(salt)),
     log,
@@ -4077,6 +4247,8 @@ export function tearDownLiveSession(
  *
  */
 export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): void {
+  // No key outlives the session in memory, the re-seal's held one included.
+  forgetHeldResealKey('the session ended');
   if (!ctx.isLoggedIn()) {
     // A LOGIN IN FLIGHT HOLDS A CLIENT THAT IS NOW THE SIGNED-OUT ACCOUNT'S. The holder lets go of it
     // now, so the next sign-in cannot be handed it (it waits for this retirement, then builds its

@@ -49,6 +49,8 @@ import {
   recoverPinImpl,
   changePinImpl,
   resealAfterResetElsewhereImpl,
+  resealAppliesImpl,
+  pinResetElsewhereSuspectedImpl,
 } from './session/sessionAuth';
 import {
   dismissBiometricPromptImpl,
@@ -702,5 +704,13 @@ export function useChatSession() {
       log: (msg: string) => void,
       onProgress?: import('$lib/utils/chat/pinChange').PinProgressCallback
     ) => resealAfterResetElsewhereImpl(ctx, log, newPin, onProgress),
+    /** Whether this tab may offer the re-seal: the leader tab, on a PIN-derived key. */
+    resealApplies: (log: (msg: string) => void) => resealAppliesImpl(ctx, log),
+    /**
+     * Whether the account's PIN was reset since this state was sealed - asked on a reconnect and a
+     * return to the screen, since the `pin_reset_elsewhere` frame reaches only a connected device.
+     */
+    pinResetElsewhereSuspected: (log: (msg: string) => void) =>
+      pinResetElsewhereSuspectedImpl(ctx, log),
   };
 }

@@ -28,7 +28,8 @@ sealing-salt fingerprint beside the state lets the gate tell "reset elsewhere" f
 elsewhere", and the "ancien PIN" path is no longer offered where it cannot work
 ([decision](../frontend/modules/auth.md#a-pin-reset-elsewhere-is-re-sealed-never-lost-owner-decision-2026-12-02)).
 Still owed: a device locked or offline during the reset keeps an unopenable history (nothing to
-re-seal with); the production count of members in that state.
+re-seal with); the production count of members in that state; a re-seal KILLED half way
+([its own entry](p2-a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives.md), 1.8.7).
 
 _Context, from the former backlog section "The harness itself":_ Open findings about the instrument; the reasoning is on
 [cross-client-harness-findings](../cross-client-harness-findings.md). **DECIDED 2026-10-18: the whole test tooling is reformed NOW, not after a wholesale rig change** (user: "on est a un nombre de test aberrant") - [WP-TEST-TOOLING-REFORM](../decisions/decided-by-the-user-on-2026-10-18-every-design-question-answered.md); the "waits for a wholesale rig change" lines below are that reform's scope.

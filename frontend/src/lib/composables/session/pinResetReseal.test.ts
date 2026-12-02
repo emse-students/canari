@@ -56,4 +56,18 @@ describe('resealAfterResetElsewhere', () => {
     await expect(resealAfterResetElsewhere(s)).rejects.toThrow('interrupted');
     expect(s.recordSalt).not.toHaveBeenCalled();
   });
+
+  it('moves nothing when the new PIN derives the key the state is already under', async () => {
+    const s = steps({ currentKey: () => 'key-under-new-salt' });
+    expect(await resealAfterResetElsewhere(s)).toBe('not_needed');
+    expect(s.reseal).not.toHaveBeenCalled();
+    expect(s.recordSalt).toHaveBeenCalledWith('new-salt');
+  });
+
+  it('a failed salt record after a finished move is accused, never thrown', async () => {
+    const log = vi.fn();
+    const s = steps({ recordSalt: vi.fn(async () => Promise.reject(new Error('quota'))), log });
+    expect(await resealAfterResetElsewhere(s)).toBe('resealed');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('ERROR'));
+  });
 });

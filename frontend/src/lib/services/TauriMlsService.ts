@@ -564,7 +564,8 @@ export class TauriMlsService extends BaseMlsService {
     if (msgType === 'pin_reset_elsewhere') {
       // The account's PIN was reset from another device, which purged this device's footprint. The
       // session, if it is still unlocked on a PIN-derived key, re-seals its history under the new PIN
-      // (owner, 2026-12-02); the salt the reset deleted is the durable half, read at the next unlock.
+      // (owner, 2026-12-02). The frame is sent once: a device that misses it finds the reset on its
+      // next reconnect or return to the screen (`pinResetElsewhereSuspected`).
       console.warn('[WS RCV] pin_reset_elsewhere - the account PIN was reset on another device');
       this.pinResetElsewhereCallback?.();
       return;

@@ -678,21 +678,34 @@
   );
 
   /**
-   * Offers the re-seal when the server says the account's PIN was reset on another device
-   * (`pin_reset_elsewhere`). Only to a live session: a gate holds no key to re-seal with, and a
-   * phone whose key is hardware-held has nothing sealed under the PIN.
+   * Offers the re-seal when the account's PIN was reset on another device - told by the server
+   * (`pin_reset_elsewhere`), or found on a reconnect or a return to the screen
+   * ({@link checkPinResetElsewhere}). Only to a live session in the leader tab on a PIN-derived key
+   * (`resealApplies`, which reads the SETTLED scheme: a phone mid-move to the hardware key is still
+   * pin-derived): a gate holds no key to re-seal with, and a hardware-held key is no function of the PIN.
    */
-  function offerResealAfterReset() {
+  async function offerResealAfterReset() {
     if (!globalSession.isLoggedIn) {
       appendLog('[PIN_RESEAL] no live session - nothing held to re-seal, the next unlock decides');
       return;
     }
-    if (hardwareHeldKeyApplies()) {
-      appendLog('[PIN_RESEAL] the at-rest key is hardware-held here - nothing to re-seal');
-      return;
-    }
+    if (showResealModal) return;
+    if (!(await globalSession.resealApplies(appendLog))) return;
     resealError = '';
     showResealModal = true;
+  }
+
+  /**
+   * Asks whether the account's PIN was reset since this state was sealed, and offers the re-seal when
+   * it was. The frame is sent once, to the devices connected at that moment; this is how one asleep
+   * or offline then - or whose modal was closed - is asked again.
+   */
+  async function checkPinResetElsewhere(trigger: string) {
+    if (!globalSession.isLoggedIn || showResealModal) return;
+    if (await globalSession.pinResetElsewhereSuspected(appendLog)) {
+      appendLog(`[PIN_RESEAL] a reset elsewhere found on ${trigger} - offering the re-seal`);
+      await offerResealAfterReset();
+    }
   }
 
   /** Runs the re-seal with the typed NEW PIN; the modal stays open on every outcome but success. */
@@ -705,6 +718,7 @@
         resealProgress = p;
       });
       if (outcome === 'resealed' || outcome === 'not_needed') {
+        // Both mean the stores are under the new PIN; the recorded salt says so to the next check.
         showResealModal = false;
         if (outcome === 'resealed') showToast(m.auth_pin_reseal_done(), 'info');
         return;
@@ -1411,7 +1425,7 @@
     const base = {
       conversations: globalConvs.conversations,
       loadAndRestoreConversations: () => globalConvs.loadAndRestoreConversations(convCtx()),
-      onPinResetElsewhere: () => offerResealAfterReset(),
+      onPinResetElsewhere: () => void offerResealAfterReset(),
       invalidateRestores: () => globalConvs.invalidateRestores(),
       forgetUnconfirmedSalonDraws: () => globalConvs.forgetUnconfirmedSalonDraws(),
       beginConversationSource: () => globalConvs.beginConversationSource(),
@@ -1862,6 +1876,7 @@
     function handleReconnect(trigger: ListingRetryTrigger) {
       if (!globalSession.isLoggedIn) return;
       globalChannels.retryFailedListing(channelsCtx(), trigger);
+      void checkPinResetElsewhere(trigger);
     }
 
     const stopReconnect = connectivity.onReconnect(() => handleReconnect('reconnect'));

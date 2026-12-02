@@ -396,7 +396,8 @@ export function restartsAsNewDevice(code: LoginErrorCode | undefined): boolean {
  * was accepted and this device's saved state opens under no key it holds (`local_state_unopenable`).
  * The old-PIN recovery stays beside it (a PIN changed elsewhere is one of the two causes); the
  * restart is also offered, ALONE, for a state sealed before a reset elsewhere
- * (`local_state_sealed_before_reset`), which no PIN opens any more. The restart discards this device's state only - the account's PIN and its other devices are untouched.
+ * (`local_state_sealed_before_reset`), which no PIN opens any more. The restart discards this
+ * device's state only - the account's PIN and its other devices are untouched.
  */
 export function offersDeviceRestart(code: LoginErrorCode | undefined): boolean {
   return code === 'local_state_unopenable' || code === 'local_state_sealed_before_reset';

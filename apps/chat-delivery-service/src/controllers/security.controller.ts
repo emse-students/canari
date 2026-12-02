@@ -599,7 +599,9 @@ export class SecurityController {
         await this.messagingService.purgeDeviceFootprint(safeUserId, deviceId);
         devicesPurged++;
         if (deviceId !== askingDeviceId) {
-          // Best effort and logged inside: the salt the reset deleted is the durable half.
+          // Best effort and logged inside. The durable half is the client's own check on its next
+          // reconnect (the account salt against the one its state is sealed under). Only devices
+          // holding a key package are listed here: one without is told by that check alone.
           await this.messagingService.notifyPinResetElsewhere(safeUserId, deviceId);
         }
       } catch (e) {

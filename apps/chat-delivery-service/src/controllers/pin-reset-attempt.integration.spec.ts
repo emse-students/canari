@@ -91,6 +91,8 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
   const purge = jest.fn(async (userId: string, deviceId: string) => {
     await q(`DELETE FROM key_package WHERE "userId" = $1 AND "deviceId" = $2`, [userId, deviceId]);
   });
+  /** The `pin_reset_elsewhere` signal (#4381): a replay must not tell any device again. */
+  const notify = jest.fn(async () => true);
   const seedDevice = (userId: string, deviceId: string) =>
     q(`INSERT INTO key_package ("userId", "deviceId", "keyPackage") VALUES ($1, $2, 'kp')`, [
       userId,
@@ -135,7 +137,10 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       ds.getRepository(PinVerifier),
       ds.getRepository(RevokedDevice),
       ds.getRepository(KeyPackage),
-      { purgeDeviceFootprint: purge } as unknown as MessagingService
+      {
+        purgeDeviceFootprint: purge,
+        notifyPinResetElsewhere: notify,
+      } as unknown as MessagingService
     );
   });
 
@@ -193,6 +198,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     await seedDevice('u-replay', 'd-after');
     await seedRevocation('u-replay', 'd-stolen');
     purge.mockClear();
+    notify.mockClear();
 
     await expect(reset('u-replay', attempt)).resolves.toEqual({
       ok: true,
@@ -203,6 +209,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     expect(await countOf('key_package', 'u-replay')).toBe(1);
     expect(await countOf('revoked_device', 'u-replay')).toBe(1);
     expect(purge).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it('the retention prune deletes only attempts past the window', async () => {
