@@ -10,7 +10,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
-import { clientVersionAtLeast } from '../common/client-version';
+import { clientVersionAtLeast, clientVersionCore } from '../common/client-version';
 import { isUniqueViolation } from '../common/pg-errors';
 import { inReviewCohortSql, isInReviewCohort, sameSideOfReviewCohort } from '../review-cohort';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
@@ -39,8 +39,11 @@ const CLIENT_CLOCK_SKEW_MS = 1_500;
 /** Challenges without a score a user may be issued in an hour before it is logged as board shopping. */
 const MAX_ISSUED_PER_HOUR = 10;
 const ISSUE_WINDOW_MS = 60 * 60 * 1000;
-/** The first build that reports a first dig (#4326, `1.8.4`) and names itself on the issue. */
-const FIRST_BUILD_REPORTING_STARTS = '1.8.4';
+/**
+ * The first build whose unstarted boards mean something: it reports a first dig (#4326, `1.8.4`) and
+ * names itself on the issue. A build below it (or one that names nothing) is never judged.
+ */
+const FIRST_BUILD_JUDGED_BY_STARTS = '1.8.4';
 /**
  * `stats` counts an `open` challenge issued BEFORE this instant as played: until then every challenge
  * was issued at the first dig (no spare), so an old `open` row WAS a started game. The deploy of the
@@ -144,30 +147,42 @@ export class MinesweeperService {
    * the first-dig report (#4326) plays every game on a fresh challenge it never marks `played`, so an
    * honest player looks exactly like a shopper. Such a build is told apart by what it says of itself:
    * it names its build on the issue (`X-Canari-Client-Version`) only from the build that also reports
-   * starts, so an absent or older version is not judged at all.
+   * starts, so an absent or older version is not judged at all. Its rows still sit in the count a
+   * judged build reads (no column says who issued a row), which can bring a crossing forward or, when
+   * they overshoot, mask it; that is the documented residue, not a clock.
    *
-   * ONE WARNING PER EPISODE, read from the table and never a clock or a memory: the line is written
-   * by the issue that CROSSES the limit (the count is exactly one above it), so fifty more unstarted
-   * boards add nothing, and an episode that ends (the player starts boards again) and begins anew
-   * crosses it again. The hour is a window for a signal, not a timer anything depends on.
+   * ONE WARNING PER EPISODE, DECIDED BY THE TABLE, never a clock or a memory: the line is written by the
+   * issue that CROSSES the limit (the count is exactly one above it). The save and the count run in ONE
+   * transaction serialised per user (`pg_advisory_xact_lock`), so two concurrent issues cannot both read
+   * the count after both saved: exactly one sees `MAX_ISSUED_PER_HOUR + 1`. Fifty more unstarted boards
+   * add nothing, and an episode that ends (the player starts boards again) and begins anew crosses it
+   * again. The hour is a window for a signal, not a timer anything depends on.
    */
-  private async warnIssuedWithoutScore(
+  private async saveIssued(
+    row: MinesweeperChallenge,
     userId: string,
     now: Date,
     clientVersion: string | undefined
   ): Promise<void> {
-    if (clientVersionAtLeast(clientVersion, FIRST_BUILD_REPORTING_STARTS) !== true) return;
+    if (clientVersionAtLeast(clientVersion, FIRST_BUILD_JUDGED_BY_STARTS) !== true) {
+      await this.challenges.save(row);
+      return;
+    }
     const since = new Date(now.getTime() - ISSUE_WINDOW_MS);
-    const rows = (await this.challenges.query(
-      `SELECT COUNT(*)::int AS n FROM minesweeper_challenges c
-       WHERE c."userId" = $1 AND c."startedAt" > $2 AND c.status IN ('open', 'expired')
-         AND NOT EXISTS (SELECT 1 FROM minesweeper_scores s WHERE s."challengeId" = c.id)`,
-      [userId, since]
-    )) as Array<{ n: number | string }>;
-    const issued = Number(rows[0]?.n ?? 0);
+    const issued = await this.challenges.manager.transaction(async (em) => {
+      await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`minesweeper-issue:${userId}`]);
+      await em.save(MinesweeperChallenge, row);
+      const rows = (await em.query(
+        `SELECT COUNT(*)::int AS n FROM minesweeper_challenges c
+         WHERE c."userId" = $1 AND c."startedAt" > $2 AND c.status IN ('open', 'expired')
+           AND NOT EXISTS (SELECT 1 FROM minesweeper_scores s WHERE s."challengeId" = c.id)`,
+        [userId, since]
+      )) as Array<{ n: number | string }>;
+      return Number(rows[0]?.n ?? 0);
+    });
     if (issued === MAX_ISSUED_PER_HOUR + 1) {
       this.logger.warn(
-        `minesweeper many unstarted challenges issued user=${userId} last_hour=${issued} build=${clientVersion}`
+        `minesweeper many unstarted challenges issued user=${userId} last_hour=${issued} build=${clientVersionCore(clientVersion)}`
       );
     }
   }
@@ -208,8 +223,7 @@ export class MinesweeperService {
       expiresAt: new Date(now.getTime() + CHALLENGE_TTL_MS),
       status: 'open',
     });
-    await this.challenges.save(row);
-    await this.warnIssuedWithoutScore(userId, now, clientVersion);
+    await this.saveIssued(row, userId, now, clientVersion);
     this.logger.log(
       `minesweeper challenge started user=${userId} id=${row.id} generator=${generatorVersion}`
     );

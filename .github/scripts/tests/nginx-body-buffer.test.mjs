@@ -58,6 +58,18 @@ for (const name of DEFAULT_BUFFER) {
   else if (body.some((l) => l.startsWith('client_body_buffer_size')))
     failures.push(`location ${name} is an upload route: it must keep nginx's default buffer`);
 }
+// The 10m buffer is only right if a request may be that big at all: the limit that applies (the
+// location's own, else the server's) must be at least the buffer, or the buffer is dead config.
+const MIB = { k: 1024, m: 1024 * 1024 };
+const bytes = (v) => Number.parseInt(v, 10) * MIB[v.slice(-1)];
+const limitOf = (body) => {
+  const own = body?.find((l) => l.startsWith('client_max_body_size '));
+  const server = lines.find((l) => l.startsWith('client_max_body_size '));
+  const value = (own ?? server)?.replace(/^client_max_body_sizes+/, '').replace(/;$/, '');
+  return value ? bytes(value) : 0;
+};
+if (limitOf(block('/api/media')) < 10 * MIB.m)
+  failures.push('location /api/media must accept a body of at least 10m (client_max_body_size)');
 // Buffering stays ON for the media upload: turning it off hands a half-sent body to media-service.
 const media = block('/api/media');
 if (media?.some((l) => l.startsWith('proxy_request_buffering')))

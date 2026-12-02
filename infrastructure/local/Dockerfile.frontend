@@ -1444,7 +1444,7 @@ server {\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
     \n\
-    # Minesweeper ranked leaderboard (core-service)
+    # Minesweeper ranked leaderboard and game API (social-service): challenges, submits, stats
     location /api/minesweeper {\n\
     # A submit carries the move log of a game: 22 kB at the median and 48 kB at the largest of 343 stored\n\
     # on production (2026-12-02), above the 16k default nearly every time. 128k holds them in memory.\n\
