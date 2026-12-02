@@ -63,6 +63,7 @@ skip apps/chat-delivery-service/src/migrations/056_dm_groups_self_kind.sql DO $$
 replay apps/chat-delivery-service/src/migrations/057_dm_group_last_message.sql SET timeout, CREATE TABLE, CREATE INDEX
 replay apps/chat-delivery-service/src/migrations/058_queued_message_delivery_ran.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/chat-delivery-service/src/migrations/059_push_token_destination_indexes.sql SET timeout, transaction wrapper, CREATE INDEX
+replay apps/chat-delivery-service/src/migrations/060_pin_reset_attempt.sql SET timeout, transaction wrapper, CREATE TABLE
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql DO $$ is not schema-only

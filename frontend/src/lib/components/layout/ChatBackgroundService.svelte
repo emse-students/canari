@@ -53,7 +53,8 @@
     decideAutomaticRestart,
     DeviceRestartUnfinishedError,
     oneSettlePerAccount,
-    PinResetRefusedError,
+    fencePinResetAttempt,
+    pinResetAnswerOf,
     runDeviceRestart,
     runPinReset,
     serverPinSaltFingerprint,
@@ -2748,6 +2749,8 @@
         adopt: () => globalSession.adoptUnsettledDeviceReset(uid),
         serverSaltFingerprint: async () =>
           serverPinSaltFingerprint(uid, { baseUrl: deliveryUrl(), token: await getToken() }),
+        fence: async (attempt) =>
+          fencePinResetAttempt(uid, attempt, { baseUrl: deliveryUrl(), token: await getToken() }),
         commit: () => globalSession.resetDeviceAsFresh(uid, sessionCb()),
         rollback: () => globalSession.rollbackDeviceReset(uid),
         log: appendLog,
@@ -2876,29 +2879,32 @@
     let serverReset = false;
     try {
       await runPinReset({
-        // The server's salt NOW is journalled with the stage, so a page that is gone before it
-        // settled the reset is settled from the server's answer (round 9 of the review of #2919).
+        // The attempt, minted from the server's salt NOW, is journalled with the stage, so a page
+        // that is gone before it settled the reset is settled from the server's answer (round 9 of
+        // the review of #2919; the attempt fence, 2026-12-02).
         serverSaltFingerprint: async () =>
           serverPinSaltFingerprint(uid, { baseUrl: deliveryUrl(), token: await getToken() }),
-        stage: (basis) => globalSession.stageDeviceReset(uid, basis),
-        askServer: async () => {
+        fence: async (attempt) =>
+          fencePinResetAttempt(uid, attempt, { baseUrl: deliveryUrl(), token: await getToken() }),
+        stage: (attempt) => globalSession.stageDeviceReset(uid, attempt),
+        askServer: async (attempt) => {
           // The reset deletes the account's salt; one asked before it can only be stale.
           forgetPinSaltAhead('PIN reset', appendLog);
           const token = await getToken();
-          // Under the request deadline: a reset that never answers is "no answer", settled by the salt.
+          // Under the request deadline: a reset that never answers is "no answer", settled by the
+          // attempt's fence.
           const res = await pinServerRequest({
             baseUrl: deliveryUrl(),
             route: 'pin-reset',
             init: {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ userId: uid }),
+              body: JSON.stringify({ userId: uid, attempt }),
             },
           });
-          // A 4xx is a definite refusal; a 5xx (and a rejected fetch) is no answer, decided by
-          // the salt (round 10 of the review of #2919: the server may have reset and then failed).
-          if (res.status >= 400 && res.status < 500) throw new PinResetRefusedError(res.status);
-          if (!res.ok) throw new Error(`Server-side PIN reset answered ${res.status}.`);
+          // A 4xx is a definite refusal; a 5xx (and a rejected fetch) is no answer (round 10 of the
+          // review of #2919: the server may have reset and then failed).
+          return pinResetAnswerOf(res);
         },
         rollback: () => globalSession.rollbackDeviceReset(uid),
         handOver: async () => {

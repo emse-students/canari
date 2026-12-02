@@ -631,9 +631,10 @@ async function invokeResetStep<T>(command: string, args: Record<string, unknown>
  * A rejection means nothing was moved: the server must not be asked. The web keeps one store per
  * account and stages nothing - its removal is the commit.
  *
- * `serverBasis` is the fingerprint of the account's PIN salt NOW, before the server is asked (round 9):
- * journalled with the stage, it is what a later page compares the server's salt with when this page
- * is gone before it settled the reset ({@link adoptUnsettledMlsReset}).
+ * `serverBasis` is the reset's ATTEMPT, minted from the account's PIN salt NOW before the server is
+ * asked (round 9; `newPinResetAttempt`, 2026-12-02): journalled with the stage, it is what a later
+ * page fences on the server and compares the server's salt with when this page is gone before it
+ * settled the reset ({@link adoptUnsettledMlsReset}).
  */
 export async function stageMlsStateReset(userId: string, serverBasis: string): Promise<void> {
   if (!isTauriRuntime()) return;

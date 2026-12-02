@@ -1243,8 +1243,10 @@ renamed, never read or rewritten** - no MLS byte and no key is touched by a swit
   6). It used to end the native session WITH A SWEEP, which removes the slot whoever it belongs to:
   B's reset, from B's PIN gate with A in the slot, deleted A's state. Now (`runPinReset`,
   `composables/session/pinReset.ts`):
-  0. **The server's salt first** (round 10): its fingerprint is the basis the stage journals. No
-     answer: nothing moves. **No PIN on the server**: there is nothing to reset there, so the local
+  0. **The server's salt first** (round 10): the reset's ATTEMPT is minted from its fingerprint and is
+     the basis the stage journals (`newPinResetAttempt`, 2026-12-02: the fingerprint's first 32 hex,
+     then 32 hex of randomness - the 64-hex shape the native journal already keeps, so nothing native
+     changed). No answer: nothing moves. **No PIN on the server**: there is nothing to reset there, so the local
      state is reset alone - staged under the fingerprint of an empty salt (`noServerPinBasis`, which
      no minted salt has) and committed at once, logged. Round 9 refused it, a dead end.
   1. **Stage**, once a signed-out session's final checkpoint has landed (`stageDeviceResetImpl`): the
@@ -1258,9 +1260,12 @@ renamed, never read or rewritten** - no MLS byte and no key is touched by a swit
      puts everything back - B's state into the slot when it came from there, the unproven state
      likewise, B off the declined list - so the old PIN still opens it. **Anything else is NO ANSWER,
      never a refusal** (round 10): a transport failure or a 5xx may follow a reset the server did. It is
-     decided as a page that is gone is - the salt asked again: the same one rolls back, none or another
-     commits; a salt the server will not say either HANDS THE RESET OVER (`adopt_unsettled_user_mls_reset`
-     with `handOver`) to the settle every sign-in attempt runs.
+     decided as a page that is gone is ([`decideStagedReset`](#the-attempt-fence-2026-12-02)); a server
+     that will not say HANDS THE RESET OVER (`adopt_unsettled_user_mls_reset` with `handOver`) to the
+     settle every sign-in attempt runs. The server answers a 2xx with an `outcome`: `applied`;
+     `superseded` - the salt the attempt names is already gone, another device reset first, nothing
+     done, and the reset goes on to its commit (the old PIN opens nothing); `fenced` - a settle closed
+     it, nothing done, rolled back and accused (only a settle fences).
      **The server's commit point is the salt** (`security.controller.ts` `resetPin`, round 10): it
      deletes the `PinVerifier` (and the revocations) FIRST, then purges each device's footprint,
      every purge in its own `try`; a failed purge answers a 5xx, which the page reads as no answer -
@@ -1270,11 +1275,10 @@ renamed, never read or rewritten** - no MLS byte and no key is touched by a swit
      device while the PIN stayed; a revocations delete that fails after it keeps the devices revoked
      and is accused like a failed purge.
      **"Same salt" proves only that nothing was done YET** (round 11): a proxy that answers 504 while
-     the upstream still runs, or a request still queued, can reset the PIN AFTER the page read the
-     salt and rolled back. The page then holds its old state under a PIN the server no longer has:
-     the unlock fails as a rotated PIN, and a second "forgot PIN" - which now meets no PIN on the
-     server, so it resets the local state alone (step 0) - recovers it. Accepted: the window is one
-     request long, and the way out is the one the gate already offers.
+     the upstream still runs, or a request still queued, could reset the PIN AFTER the page read the
+     salt and rolled back - accepted in round 11 as one request long. CLOSED 2026-12-02 by
+     [the attempt fence](#the-attempt-fence-2026-12-02): the attempt is fenced before the salt is read,
+     so a late arrival is refused.
      **The local commit point is one atomic rename** (round 11): `commit_user_mls_reset` renames
      `<hash>.resetting` to `<hash>.committed` before removing anything, and forgets the registry entry
      only once its step succeeded. Removed in place, a cut `remove_dir_all` could take `reset.journal`
@@ -1310,15 +1314,18 @@ renamed, never read or rewritten** - no MLS byte and no key is touched by a swit
   registered after the clear and escaped it, and an old page's late commit after the undo removed B's
   residues and marker over a restored state.
   **A reset whose page is gone is settled from the SERVER'S ANSWER, never guessed** (round 9). The
-  stage journals the server's basis - the SHA-256 of B's PIN salt before the ask (`server_basis`) - and
-  answers the page only once its journal is down. A `<hash>.resetting` of a page that is gone:
+  stage journals the server's basis - the reset's attempt, minted from the SHA-256 of B's PIN salt
+  before the ask (`server_basis`; a build before 2026-12-02 journalled the bare SHA-256, which the
+  settle reads the same way) - and answers the page only once its journal is down. A `<hash>.resetting` of a page that is gone:
   - with a basis, the server MAY have been asked: it waits, and B's sign-in is refused meanwhile (it
     would start fresh over B's state). The next sign-in flow adopts it before any unlock
     (`settleUnsettledPinReset` in `startLoginFlow`, `adopt_unsettled_user_mls_reset`) and asks the
     server (`serverPinSaltFingerprint`: `pin-status` first, since `GET pin-salt` writes for a user with
-    no salt). No PIN: the server reset it - COMMIT, and the gate opens at once in first setup. Another
-    salt: a new PIN was chosen since, elsewhere - COMMIT, and the gate opens at once to UNLOCK it
-    (round 10, as the live commit ends). The same salt: it did not - ROLL BACK. No answer: nothing is
+    no salt), after FENCING the attempt ([below](#the-attempt-fence-2026-12-02)). Applied, or no PIN:
+    the server reset it - COMMIT, and the gate opens at once in first setup. Another salt: a new PIN
+    was chosen since, elsewhere - COMMIT, and the gate opens at once to UNLOCK it (round 10, as the
+    live commit ends). Fenced and the same salt: it did not, and now never will - ROLL BACK. No
+    answer: nothing is
     guessed; the reset stays ADOPTED, and an adopted entry answers its basis to the next adopt, so the
     next attempt - of this same page too - asks again (round 10). Meanwhile B's sign-in is refused as
     its OWN type (`SelectionRefused::ResetUnsettled` -> `RESET_UNSETTLED` -> `MlsResetUnsettledError`
@@ -1333,6 +1340,36 @@ renamed, never read or rewritten** - no MLS byte and no key is touched by a swit
     PIN that opens nothing - the loop the reset exists to leave;
   - with no journal, the server was never asked: the next look UNDOES it - B's state parked (no journal
     says it came from the slot; B's next sign-in unparks it), nothing else was done yet.
+
+#### The attempt fence (2026-12-02)
+
+The salt alone could not answer two questions a lost `pin-reset` answer raises
+([backlog](../../backlog.d/p2-pin-salt-two-devices-what-the-code-does-and-does-not-show.md)): is the
+request still IN FLIGHT (it could land after the rollback and delete the PIN under the state just
+put back), and did a changed salt come from THIS attempt or from another device's reset? Each reset
+is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_attempt`, migration
+060, `PinResetAttempt`):
+
+- `POST pin-reset` with `attempt` runs ONE transaction: insert the attempt as `applied` (a row
+  already there is its fate: `applied` is a replay, nothing redone - a PIN chosen since is never
+  deleted again; `fenced` is refused), then lock the verifier row and delete it ONLY when its salt's
+  fingerprint prefix is the attempt's - otherwise `superseded`, the attempt's row removed again.
+- `POST pin-reset-fence` inserts the attempt as `fenced` (`ON CONFLICT DO NOTHING`) and reads its
+  fate back. The primary key `("userId", attempt)` orders it against a concurrent application: one
+  fate, final.
+- `decideStagedReset` (`pinReset.ts`), for the live no-answer path and the settle alike: FENCE first,
+  then read the salt. `applied` - commit. `fenced` with the same salt - roll back, and nothing can
+  land later. `fenced` with another salt or none - ANOTHER device's reset: commit, said as such. The
+  action is the same as before for that case on purpose: that reset deleted the PIN this state was
+  asked against and purged this device's footprint, and the person asked for a reset here too.
+- A basis staged with no PIN on the server (`noServerPinBasis`, a device restart) is never fenced:
+  no attempt was ever sent.
+- A server older than the fence answers the fence `404` (`unfenced`): the salt alone decides, as
+  before, logged as the gap ([legacy](../../legacy-compatibility.md#a-pin-reset-with-no-attempt-resets-unconditionally-2026-12-02)).
+
+What the server learns is unchanged: a hash prefix of a salt it served, and a random nonce. Nothing
+about the PIN. Proven by `pin-reset-attempt.integration.spec.ts` (PostgreSQL: applied, superseded,
+fenced-then-late, replay, the reset/fence race, legacy) and `pinReset.test.ts`.
   Round 6 put back only B's state: B stayed declined and the unproven state aside, its owner stranded.
   Removing the account (`remove_account_state`) mid-reset removes `<hash>.resetting`, cancels the
   reset (a late commit or rollback is refused) and prunes B's declined entry; the unproven residue

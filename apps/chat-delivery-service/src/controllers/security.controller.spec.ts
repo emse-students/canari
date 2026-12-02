@@ -552,12 +552,20 @@ describe('SecurityController - resetPin', () => {
     await expect(controller.resetPin({ userId: 'u1' }, 'u1')).resolves.toEqual({
       ok: true,
       devicesPurged: 2,
+      outcome: 'applied',
     });
     expect(order.indexOf('delete verifier')).toBeLessThan(order.indexOf('purge d1'));
     expect(order.indexOf('delete verifier')).toBeLessThan(order.indexOf('find devices'));
   });
 
   // Round 11 (N2): the revocations are cleared only AFTER the verifier, never beside it.
+  it('an attempt that is not 64 hex is refused before anything is touched', async () => {
+    await expect(controller.resetPin({ userId: 'u1', attempt: 'nope' }, 'u1')).rejects.toThrow(
+      'attempt format invalid'
+    );
+    expect(order).toEqual([]);
+  });
+
   it('a verifier delete that fails clears no revocation - a revoked device stays revoked', async () => {
     verifierDelete.mockImplementation(async () => {
       throw new Error('db down');
