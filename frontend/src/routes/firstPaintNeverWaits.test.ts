@@ -321,7 +321,7 @@ describe('first paint never waits on the network', () => {
         );
       }
       hoisted.userId = 'user-1';
-      return Promise.resolve('token');
+      return Promise.resolve('sent');
     };
     mountGate();
     await load(event());
