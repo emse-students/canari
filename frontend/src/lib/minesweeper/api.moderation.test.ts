@@ -11,6 +11,12 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const apiFetch = vi.hoisted(() => vi.fn());
 vi.mock('$lib/utils/apiFetch', () => ({ apiFetch }));
 vi.mock('$lib/utils/apiUrl', () => ({ socialUrl: () => '' }));
+vi.mock('$lib/utils/appVersion', () => ({
+  withClientVersionHeader: (h: Record<string, string> = {}) => ({
+    ...h,
+    'X-Canari-Client-Version': '9.9.9',
+  }),
+}));
 
 import { LATEST_GENERATOR_VERSION } from './game';
 import {
@@ -126,11 +132,12 @@ describe('minesweeper leaderboard and stats client', () => {
 });
 
 describe('starting a ranked game', () => {
-  it('names the newest generator this build can make, so the server can decide whether to rank it', async () => {
+  it('names its build and the newest generator it can make, so the server can decide whether to rank it', async () => {
     apiFetch.mockResolvedValue(ok({ challengeId: 'c1', seed: 's', generatorVersion: 2 }));
     await startMinesweeperChallenge();
     expect(apiFetch).toHaveBeenLastCalledWith('/api/minesweeper/challenges', {
       method: 'POST',
+      headers: { 'X-Canari-Client-Version': '9.9.9' },
       body: JSON.stringify({ maxGeneratorVersion: LATEST_GENERATOR_VERSION }),
     });
   });
