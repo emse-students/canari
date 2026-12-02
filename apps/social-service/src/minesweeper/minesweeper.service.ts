@@ -17,7 +17,14 @@ import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
-import { cheatVerdict, createCheatWatch, leapFault, paceFault, watchReveal } from './cheat';
+import {
+  cheatVerdict,
+  createCheatWatch,
+  leapFault,
+  paceFault,
+  regularityFault,
+  watchReveal,
+} from './cheat';
 import { implausiblePace, timingsFault, type TimedMove } from './minesweeper.timings';
 import {
   CHALLENGE as BOARD_CONFIG,
@@ -273,14 +280,16 @@ export class MinesweeperService {
       throw new BadRequestException(`Move timings do not match the game: ${fault}`);
     }
 
-    // A pace, or hops between distant regions, no hand holds (`cheat.ts`, owner 2026-12-02): a loop opening
+    // A pace, hops between distant regions, or a rhythm too even, that no hand holds (`cheat.ts`, owner 2026-12-02): a loop opening
     // the board from the console. Checked before the replay, which is the expensive part, and refused
     // whatever the board says.
     const handFault = paceFault(dto.moves.map((m) => m.t))
       ? 'impossible_pace'
       : leapFault(dto.moves)
         ? 'impossible_leaps'
-        : null;
+        : regularityFault(dto.moves)
+          ? 'impossible_regular'
+          : null;
     if (handFault) {
       challenge.status = 'rejected';
       await this.challenges.save(challenge);

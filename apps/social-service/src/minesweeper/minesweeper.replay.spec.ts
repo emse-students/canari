@@ -403,6 +403,22 @@ describe('submitting a timed log', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('reject impossible_leaps'));
     }, 60_000);
 
+    it('REFUSES a rhythm as even as a metronome, though every move is one a person could make', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      // The honest win, its moves exactly 150 ms apart: a program sleeping a fixed time between clicks.
+      const moves = winningLog().map((mv, i) => ({ ...mv, t: i * 150 }));
+      await expect(
+        service.submit('user-1', 'challenge-1', {
+          moves,
+          claimedDurationMs: moves[moves.length - 1].t,
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('reject impossible_regular'));
+    }, 60_000);
+
     it('REFUSES a win made of guesses nobody survives, however slowly it is played (the loop, slowed)', async () => {
       const { service, challenges, savedChallenges } = build();
       challenges.findOne.mockResolvedValue(challengeRow());

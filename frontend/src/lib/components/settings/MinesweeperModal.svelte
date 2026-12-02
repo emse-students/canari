@@ -616,7 +616,7 @@
   }
 
   /**
-   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace or leaps no hand holds, or reveals
+   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace, leaps or rhythm no hand holds, or reveals
    * the numbers could not have told safe, past one chance in a million) has a mine put under the cell it is
    * about to open (`trap.ts`), so the game is lost the way an unlucky one is. Nothing is said, and the line below
    * is deliberately plain: the console is where a cheater reads. The server judges the same evidence on the

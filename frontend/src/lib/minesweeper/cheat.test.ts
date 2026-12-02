@@ -8,6 +8,8 @@ import {
   createCheatWatch,
   leapFault,
   paceFault,
+  REGULAR_WINDOW,
+  regularityFault,
   watchMove,
   watchReveal,
 } from './cheat';
@@ -34,6 +36,42 @@ describe('the pace test', () => {
 
   it('has nothing to say about a short game', () => {
     expect(paceFault([0, 1, 2, 3])).toBe(false);
+  });
+});
+
+describe('the regularity test', () => {
+  /** Moves whose gaps average 150 ms, spread by `spread` (0 is a metronome): the golden-ratio sequence. */
+  const rhythm = (count: number, spread: number) => {
+    let t = 0;
+    return Array.from({ length: count }, (_, i) => {
+      t += 150 * (1 + spread * (((i * 0.6180339887) % 1) - 0.5) * 2);
+      return { t };
+    });
+  };
+
+  it('refuses a metronome: a program sleeping a fixed time between clicks', () => {
+    expect(regularityFault(rhythm(REGULAR_WINDOW + 5, 0))).toBe(true);
+  });
+
+  it('refuses a small random jitter on a fixed sleep: a spread of about 6 percent is no hand', () => {
+    expect(regularityFault(rhythm(REGULAR_WINDOW + 5, 0.1))).toBe(true);
+  });
+
+  it('lets a hand through: gaps spread across a half to one and a half times the mean are not a metronome', () => {
+    expect(regularityFault(rhythm(400, 0.5))).toBe(false);
+  });
+
+  it('judges nothing before a full window of gaps, and finds an even stretch anywhere in the game', () => {
+    expect(regularityFault(rhythm(REGULAR_WINDOW - 1, 0))).toBe(false);
+    const irregular = rhythm(80, 0.9);
+    const even = rhythm(REGULAR_WINDOW + 5, 0).map((m) => ({ t: m.t + irregular[79].t }));
+    expect(regularityFault([...irregular, ...even])).toBe(true);
+  });
+
+  it('turns the watch to "regular" as the game goes, the same verdict as on the log', () => {
+    const watch = createCheatWatch();
+    rhythm(REGULAR_WINDOW + 5, 0).forEach((m, i) => watchMove(watch, m.t, i % 18, 0));
+    expect(cheatVerdict(watch)).toBe('regular');
   });
 });
 

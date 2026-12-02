@@ -800,6 +800,15 @@ game are no hand (`leapFault` on the log, the same count kept move by move on th
 distant regions makes dozens; a person with two thumbs makes a few. **The three constants are a judgement, not a
 measurement** - they sit well clear of what two hands do - and the stored replays are what to tune them from.
 
+**Regularity** (owner, 2026-12-02: *"une mesure de variance entre les coups"*). A hand is irregular, a program is not.
+Over any 100 consecutive gaps between moves, a spread (standard deviation over the mean) under 0.2 is a metronome
+(`regularityFault` on the log; the same window kept move by move on the client, so both reach the same verdict). A
+bot sleeping a fixed time between clicks, or that time plus a small random one (a spread of about 6 percent), is
+caught; a player thinking, hesitating and flicking a thumb has a spread several times that. A person tapping a
+steady rhythm for a hundred moves in a row is the one false positive to watch for. As the leaps, the two constants
+are a judgement to tune from the stored replays. **Test fixtures never tap evenly** for the same reason
+(`handTime` in `honest-play.it-fixture.ts`).
+
 **Odds.** A reveal the numbers could not have told safe is a GUESS, and a guess survives with the probability of
 not being a mine; the survivals multiply, and below **one chance in a million** (`HONEST_ODDS_FLOOR`, about 46
 guesses at a quarter mine density) the player was not guessing. "Could the numbers have told" is `analyse`: the
@@ -825,7 +834,7 @@ changes no ranking, and a player practising with the lamp opens deducible cells 
 is deliberately plain ("reveal settled"): the console is where a cheater reads. **It is a deterrent, not a lock**:
 the client's code is the cheater's to read.
 
-**The server's net.** `submit` refuses a log whose pace or leaps are impossible (`impossible_pace`, `impossible_leaps`, before the replay, the cheap tests) and a
+**The server's net.** `submit` refuses a log whose pace, leaps or rhythm are impossible (`impossible_pace`, `impossible_leaps`, `impossible_regular`, before the replay, the cheap tests) and a
 won replay whose guesses are past the floor (`verifySolve` takes an `observe` callback, told of each move on the
 board as the player saw it, before it is applied; it cannot change the replay). Both store the challenge as
 `rejected`, say `implausible` to the client and log the evidence (`reject impossible_pace`, `reject cheat_odds`,

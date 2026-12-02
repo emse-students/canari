@@ -11,6 +11,11 @@
  *   (owner, 2026-12-02). A bot hopping between distant regions makes them by the dozen; a person with two
  *   thumbs makes a few. The three constants are a judgement, not a measurement: they sit well clear of what a
  *   pair of hands does, and the stored replays are what to tune them from.
+ * - **REGULARITY** (owner, 2026-12-02: *"une mesure de variance entre les coups"*): a hand is irregular, a
+ *   program is not. Over any {@link REGULAR_WINDOW} consecutive gaps between moves, a spread (standard deviation
+ *   over the mean) under {@link REGULAR_CV_FLOOR} is a metronome. A person thinking, hesitating and flicking a
+ *   thumb has a spread several times that; a bot sleeping a fixed time, or a small random one, does not. As the
+ *   leaps, the two constants are a judgement and the stored replays are what to tune them from.
  * - **ODDS**: a reveal the numbers could not have told safe is a GUESS, and a guess survives with the
  *   probability of not being a mine. Surviving many in a row has a probability, and below
  *   {@link HONEST_ODDS_FLOOR} the player was not guessing.
@@ -35,6 +40,11 @@ export const LEAP_GAP_MS = 100;
 export const LEAP_CELLS = 15;
 /** This many leaps in a game are no hand. */
 export const LEAP_LIMIT = 10;
+
+/** Over this many consecutive gaps between moves... */
+export const REGULAR_WINDOW = 100;
+/** ...a spread (standard deviation over the mean) under this is a metronome, not a hand. */
+export const REGULAR_CV_FLOOR = 0.2;
 
 /** The probability below which a run of unexplained survivals is no longer luck: one chance in a million. */
 export const HONEST_ODDS_FLOOR = 1e-6;
@@ -83,6 +93,42 @@ export function leapFault(moves: readonly PlacedMove[]): boolean {
   let leaps = 0;
   for (let i = 1; i < moves.length; i++)
     if (isLeap(moves[i - 1], moves[i]) && ++leaps >= LEAP_LIMIT) return true;
+  return false;
+}
+
+/** The last {@link REGULAR_WINDOW} gaps between moves, with their running sums. */
+interface GapWindow {
+  gaps: number[];
+  sum: number;
+  sumSq: number;
+}
+
+function createGapWindow(): GapWindow {
+  return { gaps: [], sum: 0, sumSq: 0 };
+}
+
+/** Adds a gap; true when the window is full and its spread is under the floor. */
+function pushGap(window: GapWindow, gap: number): boolean {
+  window.gaps.push(gap);
+  window.sum += gap;
+  window.sumSq += gap * gap;
+  if (window.gaps.length > REGULAR_WINDOW) {
+    const old = window.gaps.shift()!;
+    window.sum -= old;
+    window.sumSq -= old * old;
+  }
+  if (window.gaps.length < REGULAR_WINDOW) return false;
+  const mean = window.sum / REGULAR_WINDOW;
+  if (mean <= 0) return false;
+  const variance = Math.max(0, window.sumSq / REGULAR_WINDOW - mean * mean);
+  return Math.sqrt(variance) / mean < REGULAR_CV_FLOOR;
+}
+
+/** Whether some {@link REGULAR_WINDOW} consecutive gaps of the log are as even as a metronome's. */
+export function regularityFault(moves: readonly { t: number }[]): boolean {
+  const window = createGapWindow();
+  for (let i = 1; i < moves.length; i++)
+    if (pushGap(window, moves[i].t - moves[i - 1].t)) return true;
   return false;
 }
 
@@ -405,6 +451,9 @@ export interface CheatWatch {
   /** The last move seen, and how many leaps (`isLeap`) the game has made so far. */
   last: PlacedMove | null;
   leaps: number;
+  /** The gaps between moves, and whether a window of them was ever as even as a metronome's. */
+  gapWindow: GapWindow;
+  regular: boolean;
   /** Natural log of the probability that an honest player survived every guess seen: 0 is no doubt. */
   logOdds: number;
   guesses: number;
@@ -418,6 +467,8 @@ export function createCheatWatch(): CheatWatch {
     paceBreach: false,
     last: null,
     leaps: 0,
+    gapWindow: createGapWindow(),
+    regular: false,
     logOdds: 0,
     guesses: 0,
     seen: null,
@@ -428,6 +479,7 @@ export function createCheatWatch(): CheatWatch {
 export function watchMove(watch: CheatWatch, t: number, x: number, y: number): void {
   const move = { x, y, t };
   if (watch.last && isLeap(watch.last, move)) watch.leaps++;
+  if (watch.last && pushGap(watch.gapWindow, t - watch.last.t)) watch.regular = true;
   watch.last = move;
   watch.recent.push(t);
   if (watch.recent.length > PACE_LIMIT_MOVES + 1) watch.recent.shift();
@@ -456,8 +508,9 @@ export function watchReveal(watch: CheatWatch, board: WatchedBoard, index: numbe
 }
 
 /** Why the game is judged a cheat, or null when it is not. */
-export function cheatVerdict(watch: CheatWatch): 'pace' | 'leaps' | 'odds' | null {
+export function cheatVerdict(watch: CheatWatch): 'pace' | 'leaps' | 'regular' | 'odds' | null {
   if (watch.paceBreach) return 'pace';
   if (watch.leaps >= LEAP_LIMIT) return 'leaps';
+  if (watch.regular) return 'regular';
   return watch.logOdds < LOG_ODDS_FLOOR ? 'odds' : null;
 }

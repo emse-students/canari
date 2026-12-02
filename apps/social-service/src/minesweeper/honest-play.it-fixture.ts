@@ -9,6 +9,17 @@ import type { TimedMove } from './minesweeper.timings';
  * safe, so no reveal of it is a guess.
  */
 
+/**
+ * The time of move `n` when moves average `gapMs` apart but, as a hand's do, never evenly: the gap of each move
+ * is between half and one and a half times the mean, by a fixed sequence (the golden ratio), so a log is the
+ * same every run. A fixed gap is a metronome, which `cheat.ts` refuses.
+ */
+export function handTime(n: number, gapMs: number): number {
+  let t = 0;
+  for (let i = 1; i <= n; i++) t += Math.round(gapMs * (0.5 + ((i * 0.6180339887) % 1)));
+  return t;
+}
+
 /** A log that clears the board of `seed`: the first click, then each cell the numbers tell safe, `gapMs` apart. */
 export function honestWin(
   seed: string,
@@ -25,7 +36,7 @@ export function honestWin(
     if (index < 0) throw new Error(`honestWin: nothing is told safe after ${moves.length} moves`);
     const [x, y] = [index % board.width, Math.floor(index / board.width)];
     revealCell(board, x, y);
-    moves.push({ type: 'reveal', x, y, t: moves.length * gapMs });
+    moves.push({ type: 'reveal', x, y, t: handTime(moves.length, gapMs) });
   }
   return moves;
 }
@@ -46,7 +57,7 @@ export function readingOrderCheat(
         type: 'reveal',
         x: i % board.width,
         y: Math.floor(i / board.width),
-        t: moves.length * gapMs,
+        t: handTime(moves.length, gapMs),
       });
     }
   });
