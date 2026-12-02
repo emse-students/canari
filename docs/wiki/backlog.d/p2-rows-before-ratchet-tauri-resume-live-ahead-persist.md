@@ -13,3 +13,10 @@ advance durable whose row is only in memory - the loss the two holds exist to pr
 **What closing it needs.** Route that write through `persistCheckpoint` (or through the same two holds
 in the same order), keeping its refusal semantics; a test that a resume's live-ahead write waits for an
 owed row. **Size: half a day**, Opus review (native).
+
+
+**Built 2026-12-02 (#PRNUM)** - the `live-ahead` write is `persistCheckpoint` (both holds, ledgers staged
+in the same write), taken once the hand-off is released
+([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
+**Owed: the reading** - on the Mi 9T, receive a burst, background the app, resume: a
+`Resume reload SKIPPED` line is followed by a checkpoint that lands, with no `checkpoint not written`.

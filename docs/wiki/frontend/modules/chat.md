@@ -4740,6 +4740,34 @@ while a hold's step runs is settled by that step without spending the failing-st
 a window's close; one key holding both kinds; a settle whose write fails or that throws keeps the row
 and refuses the hold; the cap does not refuse a framed orphan.
 
+#### Rows before ratchet: the re-seal and the resume write (2026-12-02)
+
+Two writes of the MLS state ran outside `persistCheckpoint`, so outside both holds above (reviews of
+#3851). Each could make durable a ratchet advance whose row was only in memory.
+
+- **The device-key change** (`BaseMlsService.changeDeviceKey`) re-seals the live state under the new
+  key, which is an export. It now takes the two holds a checkpoint takes, in the same order: the owed
+  rows (`RowsOwedLedger.hold`), then the buffered rows (`holdRowsForExport`). Both are kept until the
+  re-seal settled. A row that cannot be stored REFUSES the change as it refuses a checkpoint
+  (`MlsCheckpointNotWrittenError` at `rows`): nothing is re-sealed, the key does not move, and the
+  PIN change ends `interrupted at the mls step`, which the recovery finishes. The re-seal stages no
+  ledger. Marks left pending ride the next checkpoint, which is the survivable direction.
+- **The Tauri resume's `live-ahead` write** (`TauriMlsService.reloadStateFromDisk`) was a bare
+  `persistState`. It is now `persistCheckpoint`: both holds, and the ledgers staged in the same
+  write. Before, that write left the seen marks for a later checkpoint, so a kill in between
+  re-accused frames already read
+  ([cold start](../../protocols/history-reconciliation.md#a-cold-start-re-accuses-frames-it-already-read-the-mark-must-be-one-write-with-the-advance-tab-3b-measured-2026-09-08)).
+  **The hand-off is released BEFORE the write.** A row mark could otherwise wait on an operation the
+  hand-off parks, while the write waits on that mark. The reload has answered, so the parked work
+  runs against the live state, and the write takes it too. A refusal is logged and the resume goes
+  on, as a failed persist did: the file stays behind frames the server still lists.
+
+**Pinned by** `BaseMlsService.rowsBeforeRatchet.test.ts` ("changeDeviceKey - rows before ratchet":
+owed row, then buffered rows, then re-seal, then release; a decrypt asked during the re-seal waits;
+refused while a row cannot be stored, key unmoved; both holds released on a failed re-seal) and
+`TauriMlsService.resumeReload.test.ts` (a live-ahead write waits for an owed row, and is taken only
+once the hand-off is released).
+
 #### A poison row is dropped, not kept (2026-11-19)
 
 **The defect (review of #3851).** A kept write is retried by every checkpoint's hold, and while it

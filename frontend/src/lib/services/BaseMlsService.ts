@@ -6442,12 +6442,31 @@ export abstract class BaseMlsService implements IMlsService {
    * how they re-encrypt, and the bookkeeping either happens for both or is forgotten by one. The
    * field moves only AFTER the impl resolves - a re-seal that threw leaves the durable blob under
    * the old key, so the old key is what still describes it.
+   *
+   * THE RE-SEAL IS AN EXPORT, SO IT TAKES THE TWO HOLDS A CHECKPOINT TAKES, IN ITS ORDER (rows before
+   * ratchet, review of #3851): first the frames between their decrypt and their row
+   * ({@link RowsOwedLedger}), then the rows the observers hold in memory ({@link holdRowsForExport}),
+   * both kept until the re-seal settled. Without them a key change during a drain made durable an
+   * advance whose row was only in memory. A row that cannot be stored REFUSES the change as it
+   * refuses a checkpoint ({@link MlsCheckpointNotWrittenError} at `rows`): nothing was re-sealed, the
+   * key does not move, and the caller's interrupted change is finished by the recovery. The ledgers
+   * are not staged here: marks left pending ride the next checkpoint, the survivable direction.
    */
   async changeDeviceKey(newDeviceKeyB64: string): Promise<void> {
     if (this.stateWritesEnded === true) throw new MlsStateWriteRefusedError('ended');
-    await this.changeDeviceKeyImpl(newDeviceKeyB64, {
-      isEnded: () => this.stateWritesEnded === true,
-    });
+    const releaseOwed = await this.rowsOwed.hold();
+    try {
+      const releaseRows = await this.holdRowsForExport();
+      try {
+        await this.changeDeviceKeyImpl(newDeviceKeyB64, {
+          isEnded: () => this.stateWritesEnded === true,
+        });
+      } finally {
+        releaseRows();
+      }
+    } finally {
+      releaseOwed();
+    }
     this.currentDeviceKeyB64 = newDeviceKeyB64;
   }
 

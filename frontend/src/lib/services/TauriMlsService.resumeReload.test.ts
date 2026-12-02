@@ -16,6 +16,7 @@ import { TauriMlsService } from './TauriMlsService';
 import { MlsReloadFailedError, MlsSessionVacantError } from '$lib/mls-client';
 import { StagedCommitPendingError } from '$lib/mls-client/commitSubmission';
 import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
+import type { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
 
 /**
  * The resume reload must not put a ratchet BACK, and the refusal is decided natively.
@@ -163,6 +164,36 @@ describe('TauriMlsService.reloadStateFromDisk - the resume that must not rewind 
     invoke.mockRejectedValue('MLS_RELOAD_UNREADABLE: reload mls.bin: decrypt failed');
     await expect(svc.reloadStateFromDisk()).rejects.toBeInstanceOf(MlsSessionVacantError);
     expect(reportMlsSessionLost).toHaveBeenCalledWith('resume could not open the saved state');
+  });
+
+  // ROWS BEFORE RATCHET (review of #3851): the live-ahead write is a checkpoint, so it waits for a
+  // frame between its decrypt and its row before it exports - and the hand-off is released first, so
+  // a mark can never wait on work the hand-off parks while the write waits on that mark.
+  it('a live-ahead write waits for an owed row, and is taken only once the hand-off is released', async () => {
+    const svc = makeService();
+    await svc.holdForHandOff();
+    const rowsOwed = (svc as unknown as { rowsOwed: RowsOwedLedger }).rowsOwed;
+    // A handler that decrypted and has not stored its row yet.
+    const settleRow = await rowsOwed.owe();
+    let handedOffAtPersist: boolean | undefined;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'sauvegarder_mls_et_persister') handedOffAtPersist = svc.isHandedOff;
+      return cmd === 'recharger_mls_au_resume' ? 'live-ahead' : 8;
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const resumed = svc.reloadStateFromDisk();
+    await vi.waitFor(() => expect(svc.isHandedOff).toBe(false));
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    // The row is owed: nothing is exported.
+    expect(commands()).not.toContain('sauvegarder_mls_et_persister');
+
+    settleRow();
+    await resumed;
+    expect(commands()).toContain('sauvegarder_mls_et_persister');
+    expect(handedOffAtPersist).toBe(false);
+    error.mockRestore();
   });
 
   it('survives a failed persist after live-ahead without aborting the resume', async () => {

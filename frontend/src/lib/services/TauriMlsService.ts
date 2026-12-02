@@ -1190,7 +1190,8 @@ export class TauriMlsService extends BaseMlsService {
    *
    * `live-ahead` OBLIGES US to persist the live state: that is what makes the NEXT resume safe and
    * the only ordering under which a background engine starting later reads a state that is not
-   * already behind. Web keeps its own counter (`installUnlessOvertaken`) because its swap runs
+   * already behind. It is written THROUGH {@link persistCheckpoint} - rows before ratchet, and the
+   * ledgers in the same write - once the hand-off is released. Web keeps its own counter (`installUnlessOvertaken`) because its swap runs
    * off-thread; the two stay separate for that reason, not for lack of a shared one.
    */
   override async reloadStateFromDisk(): Promise<void> {
@@ -1233,9 +1234,22 @@ export class TauriMlsService extends BaseMlsService {
             `${line} The state was handed off at the leave, so an UNGATED path advanced the ratchet after its export.`
           );
         } else console.warn(line);
-        await this.persistState(this._deviceKeyB64).catch((e) => {
+        // THE HAND-OFF ENDS FIRST, THEN THE LIVE STATE IS WRITTEN AS A CHECKPOINT (review of #3851).
+        // It used to be a bare `persistState`, outside both holds of rows before ratchet: it waited
+        // neither for a frame between its decrypt and its row (`RowsOwedLedger`) nor stored the
+        // buffered rows first, so it could make durable an advance whose row was only in memory -
+        // and it staged no ledger, so the advance landed without its seen marks (a re-accusation at
+        // the next cold start). `persistCheckpoint` takes both holds in their order and stages the
+        // ledgers in the same write. Released BEFORE it, because a row mark could otherwise wait on
+        // an operation the hand-off parks while the checkpoint waits on that mark: the reload has
+        // answered, so the parked work runs against the live state, and the checkpoint takes it too.
+        this.releaseHandOff(`resume reload: ${outcome}`);
+        await this.persistCheckpoint().catch((e) => {
+          // REFUSED KEEPS ITS MEANING: a refusal at `rows` leaves the file behind the frames whose
+          // rows are not stored, which the server still lists - the next checkpoint writes the rest.
           console.error('[MLS][Tauri] Persist of the live state after a skipped reload failed:', e);
         });
+        return;
       } else {
         console.log(`[MLS][Tauri] Resume reload not applied (${outcome}) - live state kept.`);
       }

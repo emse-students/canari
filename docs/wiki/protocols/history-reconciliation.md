@@ -3214,8 +3214,11 @@ no longer writes on its own microtask, it registers with the same checkpoint-bou
 EVERY fingerprint now becomes durable with the checkpoint holding its advance and never before it. Found
 through cost rather than correctness - a drain awaits between frames, so the microtask re-stringified the
 whole set per frame ([performance-audit](../frontend/performance-audit-2026-10-12.md#findings-5-9-and-10---built-2026-10-17-draft-pr-perfpk13-message-storage)).
-One path still writes `mls.bin` outside `persistCheckpoint` - Tauri's `live-ahead` resume persist - and
-leaves its marks for the next checkpoint: the survivable direction, a re-accusation if killed in between.
+The last path that wrote `mls.bin` outside `persistCheckpoint` - Tauri's `live-ahead` resume persist,
+which left its marks for the next checkpoint - goes through it since 2026-12-02
+([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
+The device-key re-seal still stages no ledger, deliberately: it is rare, and its marks ride the next
+checkpoint (the survivable direction).
 
 **Still unmeasured**: which path spends the generations - live delivery, the queue drain, or the archive
 replay's own successful pages. A console tailer cannot answer it (the row destroys the CDP target it would
