@@ -32,6 +32,11 @@ const MIGRATION = readFileSync(
   join(__dirname, '..', 'migrations', '037_auth_session_token_received.sql'),
   'utf8'
 );
+/** The backfill: a rotation older than the old 60 s clock keeps today's verdict across the deploy. */
+const BACKFILL = readFileSync(
+  join(__dirname, '..', 'migrations', '038_auth_session_token_received_backfill.sql'),
+  'utf8'
+);
 const PUSH_END_MIGRATION = readFileSync(
   join(__dirname, '..', 'migrations', '016_session_push_endings.sql'),
   'utf8'
@@ -55,15 +60,20 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
-    // The column is the MIGRATION's, not `synchronize`'s: dropped, then 037 applied over a table with
-    // live rows - TWICE, as the deploy ledger replays a file whose successor failed.
+    // The column is the MIGRATION's, not `synchronize`'s: dropped, then 037 and 038 applied over a
+    // table with live rows - each TWICE, as the deploy ledger replays a file whose successor failed.
+    // Three pre-deploy rows: rotated a day ago, rotated 10 s ago, never rotated.
     await ds.query(`ALTER TABLE auth_sessions DROP COLUMN "tokenReceivedAt"`);
     await ds.query(
-      `INSERT INTO auth_sessions (id, "userId", "tokenId", "previousTokenId", "rotatedAt", "expiresAt")
-       VALUES (gen_random_uuid(), 'pre-deploy', gen_random_uuid(), gen_random_uuid(), now() - interval '1 day', now() + interval '1 day')`
+      `INSERT INTO auth_sessions (id, "userId", "tokenId", "previousTokenId", "rotatedAt", "expiresAt") VALUES
+       (gen_random_uuid(), 'pre-deploy-old', gen_random_uuid(), gen_random_uuid(), now() - interval '1 day', now() + interval '1 day'),
+       (gen_random_uuid(), 'pre-deploy-fresh', gen_random_uuid(), gen_random_uuid(), now() - interval '10 seconds', now() + interval '1 day'),
+       (gen_random_uuid(), 'pre-deploy-unrotated', gen_random_uuid(), NULL, NULL, now() + interval '1 day')`
     );
     await ds.query(MIGRATION);
     await ds.query(MIGRATION);
+    await ds.query(BACKFILL);
+    await ds.query(BACKFILL);
     await ds.query(PUSH_END_MIGRATION);
     for (const level of ['log', 'warn', 'error', 'debug'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
@@ -83,14 +93,14 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
 
   beforeEach(async () => {
     await ds.query(`DELETE FROM session_push_endings`);
-    await ds.query(`DELETE FROM auth_sessions WHERE "userId" <> 'pre-deploy'`);
+    await ds.query(`DELETE FROM auth_sessions WHERE "userId" NOT LIKE 'pre-deploy-%'`);
   });
 
   async function row(id: string): Promise<AuthSession | null> {
     return ds.getRepository(AuthSession).findOne({ where: { id } });
   }
 
-  it('adds the column as nullable with no backfill: a row from before the deploy reads as not yet received', async () => {
+  it('adds the column as nullable, and backfills only a rotation older than the old 60 s clock', async () => {
     const [col] = await ds.query(
       `SELECT is_nullable, column_default, data_type FROM information_schema.columns
        WHERE table_schema = $1 AND table_name = 'auth_sessions' AND column_name = 'tokenReceivedAt'`,
@@ -101,10 +111,17 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
       column_default: null,
       data_type: 'timestamp with time zone',
     });
-    const [old] = await ds.query(
-      `SELECT "tokenReceivedAt" FROM auth_sessions WHERE "userId" = 'pre-deploy'`
+    const rows: Array<{ userId: string; received: boolean }> = await ds.query(
+      `SELECT "userId", "tokenReceivedAt" IS NOT NULL AS received FROM auth_sessions
+       WHERE "userId" LIKE 'pre-deploy-%' ORDER BY "userId"`
     );
-    expect(old.tokenReceivedAt).toBeNull();
+    // A day-old rotation keeps today's verdict (its previous token is a replay); a 10 s old one is
+    // answered until the receipt, as the clock would have; an unrotated row has no previous token.
+    expect(rows).toEqual([
+      { userId: 'pre-deploy-fresh', received: false },
+      { userId: 'pre-deploy-old', received: true },
+      { userId: 'pre-deploy-unrotated', received: false },
+    ]);
   });
 
   it('answers the previous token a day after the rotation while the current one was never used', async () => {

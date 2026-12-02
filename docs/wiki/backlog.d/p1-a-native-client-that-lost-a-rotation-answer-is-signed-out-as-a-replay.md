@@ -6,8 +6,10 @@ Built 2026-12-02 ([sessions](../sessions.md#the-previous-token-is-answered-until
 the previous `jti` is answered with the CURRENT token, rotating nothing, until the current one is
 proven RECEIVED - the first use of the access token minted beside it, which now carries `rti` (the
 refresh `jti`); `sessionOfToken` records it in `auth_sessions."tokenReceivedAt"` (migration 037,
-additive, `lock_timeout`, idempotent, NOT held - the hold judge says `plain`), and the rotation clears it in
-the statement that changes `tokenId`. The client publishes the access token only after the awaited
+additive, `lock_timeout`, idempotent; migration 038 backfills rotations older than 60 s so the deploy
+keeps today's verdict for them; the hold judge says `plain` for both), and the rotation clears it in
+the statement that changes `tokenId`. On the web, one refresh runs across tabs under a Web Lock, so a
+second tab presents the cookie the first one left, never the previous token. The client publishes the access token only after the awaited
 store write and the Android flush, so "received" means durable. `ROTATION_GRACE_SECONDS` is deleted.
 A repeated presentation of the previous token gets the SAME current `jti`, never a newly minted one.
 Server specs (unit and PostgreSQL 18 integration), a client spec. What remains is the reading below,

@@ -106,7 +106,9 @@ awaited `writeNativeRefreshToken` (iOS) and `flushAndroidCookies` (Android). A c
 mid-write joins the refresh in flight. Published first, a request could prove a receipt that a
 process death during the write then undoes; and a write that throws now leaves no access token
 published, so the next refresh presents the stored token, is answered from the grace, and writes
-again - it converges.
+again - it converges. **A native client older than this release** published the access token BEFORE
+its awaited write, so on those builds a receipt can precede durability; they keep that window until
+they update.
 
 **Why not the refresh token's own next presentation as the proof.** Presenting the current token
 ROTATES it, so "previous answerable until the current is presented" collapses into "one generation
@@ -139,19 +141,49 @@ rotate, made by whoever actually received the answer.
   as before. If the legitimate client refreshes first it is reissued the thief's token, as inside
   today's 60 s; the next rotation's first use then refuses whichever holder is behind, so the two
   never stay in lockstep for more than one round.
+- **The receipt belongs to the token LINEAGE, not to a holder.** Whichever holder first uses the
+  current token ends the previous token's acceptance for every holder - a thief's own use included,
+  which therefore kills the copy of the previous token the thief kept as well as the owner's.
+- **The durable-state bound.** However long nobody uses the current token, the previous one is
+  answerable at most until the session's `expiresAt` - 7 days idle (`SESSION_TTL_SECONDS`). A reissue
+  WRITES NOTHING, so it does not push `expiresAt` forward: only a rotation does. A stolen previous
+  token is therefore never worth more than the idle session it belongs to, and an idle session dies
+  on its own clock as before.
+- **`rti` sits in every access token, and that is harmless.** It is the `jti` of a refresh token, but
+  no endpoint accepts a bare `jti`: the refresh endpoint verifies a SIGNED refresh JWT
+  (`type: 'refresh'`, `sid`, `jti`), and the access token's `rti` is only compared with the row's
+  `tokenId` to record a receipt. Reading it from an access token grants nothing a holder of that
+  access token did not already have.
 - **Binding the grace to the device (`deviceId`) narrows nothing**: the refresh carries no device
   proof, and the device id lives beside the credential in the same storage - a thief holding one holds
   the other.
 
-**Concurrent tabs (web), and the cookie.** Two tabs that refresh with one cookie at the same moment:
-the loser's request was SENT before the winner's answer reached the shared jar (otherwise it would
-carry the new cookie), and the receipt needs the winner's answer to arrive, its access token to be
-used and that request to reach the server - one more round trip. The loser is therefore answered
-unless its request is overtaken by a whole later exchange of the winner, the same class as the
-re-send case below. The cookie and the `X-Canari-Refresh` header are two transports of one `jti`;
-the rule reads the `jti`, so both behave alike. The desktop browser that loses its cookie COMMIT after
-using the new token ([KILL-2](backlog.d/p2-an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out.md))
-is NOT covered: it proved receipt, then reverted on disk - still a replay, as with the clock.
+**Concurrent tabs (web): ONE refresh across tabs, by a Web Lock.** Two tabs that refreshed at the
+same moment presented one cookie; the winner rotated, and if it USED its answer before the loser's
+request was read, the loser was a second holder and the session died. That is a race the grace would
+only heal, so it is removed instead: `refresh()` runs `_doRefresh` inside
+`navigator.locks.request('canari-refresh', ...)` (`withRefreshLock`, `frontend/src/lib/stores/auth.ts`).
+A second tab waits for the first to finish; its request then leaves after the winner's `Set-Cookie`
+reached the shared jar, so it presents the CURRENT token and rotates normally - no tab ever presents
+the previous one. ONE lock name for the origin, not one per account: what it guards is the refresh
+COOKIE, and a browser profile holds one whatever account each tab shows. `_pendingRefresh` stays the
+single flight inside a realm. The hold is bounded by the refresh's own deadlines and the awaited
+write, never a clock of its own, and the browser releases a lock whose tab is closed or discarded. A
+waiting tab says so (`refresh lock: another realm is refreshing`), from the lock manager's own answer
+(`ifAvailable`), not from a measured delay. **Without `navigator.locks`** (an engine predating it, a
+non-secure context) the refresh runs unlocked and says so once per realm: correct for a single realm,
+and two tabs then keep the race, answered only while the winner has not used its token.
+**Native shells are a single realm**: Tauri runs one webview, and no worker, Rust or Swift/Kotlin
+path calls `/api/auth/refresh` (the paths cleared by reading on 2026-10-06, below) - the lock costs
+them nothing and decides nothing. `auth.crossTab.test.ts` runs two module instances of the store over
+one jar and one lock manager, and its control shows both presenting one cookie without the lock.
+
+**The cookie and the `X-Canari-Refresh` header** are two transports of one `jti`; the rule reads the
+`jti`, so both behave alike. **The desktop browser that loses its cookie COMMIT after using the new
+token** ([KILL-2](backlog.d/p2-an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out.md))
+is NOT covered: it proved receipt, then reverted on disk - a replay. For a relaunch inside 60 s of
+such a rotation this is slightly WORSE than the clock, which answered it: every web browser, and a
+native client older than this release (which published its access token before the awaited write).
 
 **The answer to a repeated presentation is the SAME current token, never a newly minted one.** Minting
 on each presentation of the previous token would orphan the current one - held by the winning tab, or
@@ -161,14 +193,24 @@ nothing (the row is untouched, so a receipt racing the read serializes either wa
 the one that came first), every retry of a lost answer converges on one token, and the access token
 of the reissue carries that same `rti`, so its use proves the receipt like the original's would.
 
-**The migration (037) is not held.** One nullable `TIMESTAMPTZ` with no default - a catalog change,
-no table rewrite - under `SET lock_timeout = '5s'` (every verify reads `auth_sessions`), idempotent
-(`ADD COLUMN IF NOT EXISTS`), rollback-safe (an older release never reads it); the hold judge
-(`migration-hold.sh`) returns `plain`. **No backfill:** nothing records whether an existing row's
-current token was received, so a NULL row reads as "not yet proven" until its next rotation - a
-session idle since before the deploy keeps its previous token answerable until then, which is the
-case the change exists for. Within one access-token lifetime of the deploy every active session is
-under the rule again.
+**The migrations, 037 and 038; the hold judge (`migration-hold.sh`) returns `plain` for both.**
+037 adds one nullable `TIMESTAMPTZ` with no default - a catalog change, no table rewrite - under
+`SET lock_timeout = '5s'` (every verify reads `auth_sessions`), idempotent (`ADD COLUMN IF NOT
+EXISTS`), rollback-safe (an older release never reads it). 038 is its BACKFILL, kept apart so 037
+stays schema-only for the local replay: `SET "tokenReceivedAt" = now()` where the last rotation is
+more than 60 s old and nothing is recorded yet - one statement under the same `lock_timeout`,
+idempotent (NULL rows only), measured read-only on production on 2026-12-02 at 552 rows, 494 of them
+matching, so no batching.
+
+**Both sides of the backfill.** WITHOUT it, NULL reads as "not yet proven", so every session's spent
+previous token would become answerable again at the deploy - for an idle session up to its 7-day
+expiry: a deploy resurrecting credentials the clock had already retired. WITH it, a rotation made
+before the deploy keeps exactly today's verdict: older than 60 s, its previous token is a replay; younger,
+it is answered until the receipt, as the clock would have answered it. **The accepted cost:** a phone
+already stranded before the deploy (its answer lost more than 60 s earlier) is signed out once, as it
+would have been without the fix. The receipt is then written by `/api/auth/verify` and every session
+route (`requireAccessToken`), so an active session is under the rule within one request of the new
+release, and an idle one at its next rotation.
 
 **How it is measured.** A previous token answered past a race is said at `log`: `Refresh answered
 from the previous token sid=... rotatedAgo=<s>` - each line is a sign-out the clock would have

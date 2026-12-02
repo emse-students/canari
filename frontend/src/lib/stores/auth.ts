@@ -1207,11 +1207,73 @@ export async function refresh(fetchImpl: typeof fetch = fetch, why?: string): Pr
     throw _noNetworkSpellFailure;
   }
   if (_pendingRefresh) return _pendingRefresh;
-  _pendingRefresh = _doRefresh(fetchImpl, why).finally(() => {
+  _pendingRefresh = withRefreshLock(() => _doRefresh(fetchImpl, why)).finally(() => {
     _pendingRefresh = null;
   });
   return _pendingRefresh;
 }
+
+/**
+ * The Web Lock every realm of this origin takes around a refresh - see {@link withRefreshLock}. ONE
+ * name for the origin, not one per account: what it guards is the refresh COOKIE, and a browser
+ * profile holds exactly one whatever account each tab believes it shows.
+ */
+export const REFRESH_LOCK_NAME = 'canari-refresh';
+
+/**
+ * Runs `run` holding {@link REFRESH_LOCK_NAME}, so two tabs never refresh at once.
+ *
+ * WHY: the server answers the PREVIOUS refresh token only until the current one is proven received
+ * (docs/wiki/sessions.md). Two tabs that refreshed side by side used to present the same cookie: one
+ * won the rotation, and the other - if the winner had already USED its answer - was read as a second
+ * holder and the session was revoked. Under the lock the second tab waits for the first to finish;
+ * its request leaves after the winner's `Set-Cookie` reached the shared jar, so it presents the
+ * CURRENT token and rotates normally. The race is removed, not healed. `_pendingRefresh` stays the
+ * single flight inside one realm; this is the one across realms.
+ *
+ * The hold is bounded by the refresh's own deadlines (`REFRESH_DEADLINE_MS`, one re-send) and the
+ * awaited credential write - no clock of its own - and the browser releases a lock whose realm is
+ * closed or discarded.
+ *
+ * WITHOUT `navigator.locks` (an engine predating it, or a non-secure context) the refresh runs
+ * unlocked: correct in one realm, which is every native shell - Tauri runs ONE webview and no other
+ * JS context refreshes (`sessions.md`, "A replay line says WHICH replay it was") - and a browser
+ * without the API keeps the race the server's grace answers whenever the winner has not yet used
+ * its token. Said once per realm, so the gap is visible in a log.
+ */
+async function withRefreshLock<T>(run: () => Promise<T>): Promise<T> {
+  const locks =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { locks?: LockManager }).locks
+      : undefined;
+  if (!locks) {
+    if (!_refreshLockAbsenceSaid) {
+      _refreshLockAbsenceSaid = true;
+      alog(
+        'refresh lock: navigator.locks unavailable - refreshes are serialized in this realm only'
+      );
+    }
+    return run();
+  }
+  // Asked first WITHOUT waiting, so the log says when another realm held it - a fact the lock
+  // manager states, not a duration guessed from a clock.
+  const NOT_TAKEN = Symbol('not-taken');
+  const immediate = (await locks.request(REFRESH_LOCK_NAME, { ifAvailable: true }, (lock) =>
+    lock ? run() : NOT_TAKEN
+  )) as T | typeof NOT_TAKEN;
+  if (immediate !== NOT_TAKEN) return immediate;
+  const asked = Date.now();
+  alog(
+    'refresh lock: another realm is refreshing - waiting for it, then presenting the cookie it left'
+  );
+  return (await locks.request(REFRESH_LOCK_NAME, async () => {
+    alog(`refresh lock: taken after ${Date.now() - asked}ms`);
+    return run();
+  })) as T;
+}
+
+/** Whether the absence of `navigator.locks` was already said in this realm. */
+let _refreshLockAbsenceSaid = false;
 
 async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string> {
   // The build doing the asking, carried the way `users/me/announcement` already carries it: as a

@@ -9,10 +9,8 @@
 -- `/api/auth/verify`. Until then the previous token is answered with the current one; from then on it
 -- is a replay, as before.
 --
--- Nullable, and NO BACKFILL: no record says whether an existing row's current token was received. A
--- NULL row behaves as "not yet proven" - its previous token stays answerable - until its next rotation,
--- after which the access token carries `rti` and the first use records the fact. Within one access
--- token lifetime of the deploy every active session is back under the rule.
+-- Nullable. Its BACKFILL is migration 038, kept apart so this file stays schema-only (the local
+-- estate replays it) and the data step is judged on its own.
 --
 -- ADDITIVE ONLY: a release that predates it never reads the column, so a rollback is safe.
 --
