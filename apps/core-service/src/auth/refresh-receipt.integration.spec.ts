@@ -124,6 +124,30 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     ]);
   });
 
+  // THE OLD RELEASE STILL SERVES between the migrations and `up -d`, and after a rollback: its rotation
+  // changes `tokenId`, `previousTokenId` and `rotatedAt` and never touches `tokenReceivedAt`. The
+  // receipt the backfill wrote is then OLDER than the rotation, and must not count for the new token.
+  it('ignores a backfilled receipt once an older release has rotated the row without clearing it', async () => {
+    const [pre] = await ds.query(
+      `SELECT id, "tokenId" FROM auth_sessions WHERE "userId" = 'pre-deploy-old'`
+    );
+    const next = '7f000000-0000-4000-8000-000000000001';
+    // The old release's rotation, as its UPDATE wrote it: the receipt column left as the backfill set it.
+    await ds.query(
+      `UPDATE auth_sessions SET "previousTokenId" = "tokenId", "tokenId" = $2, "rotatedAt" = now() + interval '1 second' WHERE id = $1`,
+      [pre.id, next]
+    );
+    expect((await row(pre.id))?.tokenReceivedAt).toBeInstanceOf(Date);
+
+    // A client that lost that rotation's answer comes back with the token it sent: answered.
+    const back = await sessions.rotate(pre.id, pre.tokenId);
+    expect(back.status === 'reissued' && back.tokenId).toBe(next);
+
+    // The new token's first use records a fresh receipt over the stale one; the previous is then a replay.
+    await sessions.isLive(pre.id, 'pre-deploy-old', new Date(Date.now() + 2_000), next);
+    expect((await sessions.rotate(pre.id, pre.tokenId)).status).toBe('replayed');
+  });
+
   it('answers the previous token a day after the rotation while the current one was never used', async () => {
     const opened = await sessions.create('user-1');
     const lost = await sessions.rotate(opened.sessionId, opened.tokenId);

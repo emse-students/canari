@@ -7,7 +7,7 @@ the previous `jti` is answered with the CURRENT token, rotating nothing, until t
 proven RECEIVED - the first use of the access token minted beside it, which now carries `rti` (the
 refresh `jti`); `sessionOfToken` records it in `auth_sessions."tokenReceivedAt"` (migration 037,
 additive, `lock_timeout`, idempotent; migration 038 backfills rotations older than 60 s so the deploy
-keeps today's verdict for them; the hold judge says `plain` for both), and the rotation clears it in
+keeps today's verdict for them; 037 is plain, 038 is HELD for the owner's line after a dev pass), and the rotation clears it in
 the statement that changes `tokenId`. On the web, one refresh runs across tabs under a Web Lock, so a
 second tab presents the cookie the first one left, never the previous token. The client publishes the access token only after the awaited
 store write and the Android flush, so "received" means durable. `ROTATION_GRACE_SECONDS` is deleted.

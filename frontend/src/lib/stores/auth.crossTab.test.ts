@@ -28,20 +28,32 @@ vi.mock('$lib/stores/nativeRefreshToken', () => ({
   clearNativeRefreshToken: vi.fn(async () => {}),
 }));
 
-/** A FIFO lock manager with the two shapes `withRefreshLock` uses: plain, and `ifAvailable`. */
+/**
+ * A FIFO lock manager with the shapes `withRefreshLock` uses: plain, `ifAvailable`, and `signal` -
+ * an aborted waiter leaves the queue and rejects, as the platform's does.
+ */
 class FakeLockManager {
-  private held = false;
+  held = false;
   private queue: Array<() => void> = [];
   async request<T>(
     _name: string,
-    optionsOrCb: { ifAvailable?: boolean } | ((lock: unknown) => Promise<T> | T),
+    optionsOrCb:
+      | { ifAvailable?: boolean; signal?: AbortSignal }
+      | ((lock: unknown) => Promise<T> | T),
     maybeCb?: (lock: unknown) => Promise<T> | T
   ): Promise<T> {
     const cb = (typeof optionsOrCb === 'function' ? optionsOrCb : maybeCb)!;
-    const ifAvailable = typeof optionsOrCb === 'object' && optionsOrCb.ifAvailable;
+    const options = typeof optionsOrCb === 'object' ? optionsOrCb : {};
     if (this.held) {
-      if (ifAvailable) return cb(null);
-      await new Promise<void>((resolve) => this.queue.push(resolve));
+      if (options.ifAvailable) return cb(null);
+      await new Promise<void>((resolve, reject) => {
+        const turn = (): void => resolve();
+        this.queue.push(turn);
+        options.signal?.addEventListener('abort', () => {
+          this.queue = this.queue.filter((t) => t !== turn);
+          reject(new DOMException('The request was aborted.', 'AbortError'));
+        });
+      });
     }
     this.held = true;
     try {
@@ -107,6 +119,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
 });
@@ -145,5 +158,59 @@ describe('two tabs refreshing at once', () => {
     release.shift()!();
     release.shift()!();
     await Promise.all([a, b]);
+  });
+});
+
+describe('the lock is bounded on both sides', () => {
+  // THE HOLD: the head deadline stops at the head, so a body that never finishes used to hold the
+  // lock - and every other tab - for ever. It is a deadline now, a transport failure.
+  it('a body that never arrives fails the holder with a deadline, and the waiting tab then refreshes', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, 'locks', { value: new FakeLockManager(), configurable: true });
+    const tabA = await openTab();
+    const tabB = await openTab();
+    const fetchMock = vi.fn(async () => {
+      presented.push(jar);
+      if (presented.length === 1) {
+        // A head, then a body that never comes.
+        return new Response(new ReadableStream({ start() {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ access_token: liveToken(1) }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const a = tabA.refresh();
+    const aFailed = a.catch((e: unknown) => e);
+    const b = tabB.refresh();
+    await vi.advanceTimersByTimeAsync(tabA.REFRESH_BODY_DEADLINE_MS + 1);
+
+    // Each tab is its own module graph, so the class is matched by its name.
+    expect(((await aFailed) as Error).name).toBe('RequestDeadlineError');
+    await expect(b).resolves.toContain('.');
+    expect(presented).toHaveLength(2);
+  });
+
+  // THE WAIT: a holder stuck past every bound a refresh has (a frozen tab) leaves the waiter with a
+  // typed deadline - a transport failure, never a sign-out - and its next caller asks again.
+  it('a waiter gives up with a deadline when the holder outlives every bound of a refresh', async () => {
+    vi.useFakeTimers();
+    const manager = new FakeLockManager();
+    manager.held = true; // another realm holds it and never lets go
+    Object.defineProperty(navigator, 'locks', { value: manager, configurable: true });
+    const tab = await openTab();
+
+    const waited = tab.refresh().catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(tab.REFRESH_LOCK_WAIT_MS + 1);
+
+    const failure = await waited;
+    expect((failure as Error).name).toBe('RequestDeadlineError');
+    expect(presented).toEqual([]);
+    expect(tab.isRefreshCredentialProvenDead()).toBe(false);
   });
 });

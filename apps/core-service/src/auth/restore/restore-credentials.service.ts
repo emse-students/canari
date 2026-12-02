@@ -235,6 +235,7 @@ export class RestoreCredentialsService implements OnModuleInit, OnModuleDestroy 
         tokenId: true,
         previousTokenId: true,
         tokenReceivedAt: true,
+        rotatedAt: true,
       },
     });
     if (!row || row.expiresAt.getTime() <= now.getTime()) return false;

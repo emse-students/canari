@@ -239,7 +239,10 @@ class FakeQueryBuilder {
     if (this.mode === 'update' && this.whereSql === RECEIPT_WHERE) {
       const { id, tokenId } = this.params as { id: string; tokenId: string };
       const row = this.repo.rows.find(
-        (r) => r.id === id && r.tokenId === tokenId && !r.tokenReceivedAt
+        (r) =>
+          r.id === id &&
+          r.tokenId === tokenId &&
+          (!r.tokenReceivedAt || (!!r.rotatedAt && r.tokenReceivedAt < r.rotatedAt))
       );
       if (!row) return Promise.resolve({ affected: 0 });
       Object.assign(row, this.patch);
@@ -527,6 +530,36 @@ describe('AuthSessionsService', () => {
       expect(isPreviousTokenAnswerable({ previousTokenId: null, tokenReceivedAt: null }, 'a')).toBe(
         false
       );
+    });
+
+    // AN ORDER OF EVENTS, NOT A DURATION: a release that predates the column rotates without clearing
+    // it (the old core-service serving between the migrations and `up -d`, or after a rollback), so a
+    // receipt older than the last rotation speaks for a token that is no longer current.
+    it('reads a receipt older than the last rotation as no receipt at all', async () => {
+      const t = Date.now();
+      expect(
+        isPreviousTokenAnswerable(
+          { previousTokenId: 'a', tokenReceivedAt: new Date(t - 1000), rotatedAt: new Date(t) },
+          'a'
+        )
+      ).toBe(true);
+      expect(
+        isPreviousTokenAnswerable(
+          { previousTokenId: 'a', tokenReceivedAt: new Date(t), rotatedAt: new Date(t - 1000) },
+          'a'
+        )
+      ).toBe(false);
+
+      // And the next use of the current token records a fresh receipt over the stale one.
+      const { service, repo } = makeService();
+      const opened = await service.create('user-1');
+      const first = await service.rotate(opened.sessionId, opened.tokenId);
+      if (first.status !== 'rotated') throw new Error('setup');
+      repo.rows[0].tokenReceivedAt = new Date(t - 60_000);
+      expect((await service.rotate(opened.sessionId, opened.tokenId)).status).toBe('reissued');
+      await service.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
+      expect(repo.rows[0].tokenReceivedAt!.getTime()).toBeGreaterThan(t - 60_000);
+      expect((await service.rotate(opened.sessionId, opened.tokenId)).status).toBe('replayed');
     });
 
     it('refuses a token whose session was revoked', async () => {

@@ -1221,6 +1221,25 @@ export async function refresh(fetchImpl: typeof fetch = fetch, why?: string): Pr
 export const REFRESH_LOCK_NAME = 'canari-refresh';
 
 /**
+ * How long reading the refresh answer's BODY may take once its head is in. The head deadline stops
+ * at the head ({@link fetchUnderDeadline}), which is right for a transfer of any size - but this body
+ * is a few hundred bytes read INSIDE {@link REFRESH_LOCK_NAME}, so an unbounded read would hold every
+ * other tab. The read class's number, like the head's.
+ */
+export const REFRESH_BODY_DEADLINE_MS = DEADLINE_MS.read;
+
+/**
+ * How long a refresh HOLDING {@link REFRESH_LOCK_NAME} can last at most, by its own bounds: every
+ * head it may send ({@link REFRESH_DEADLINE_RESENDS} re-sends, each under
+ * {@link REFRESH_DEADLINE_MS}) plus the read of the answer's body ({@link REFRESH_BODY_DEADLINE_MS}).
+ * A realm WAITING for the lock waits exactly that long, so it gives up only on a holder that has
+ * outlived every bound it has - one stuck in something unbounded (the native credential write, which
+ * no second realm shares, or a tab the engine froze mid-refresh).
+ */
+export const REFRESH_LOCK_WAIT_MS =
+  (REFRESH_DEADLINE_RESENDS + 1) * REFRESH_DEADLINE_MS + REFRESH_BODY_DEADLINE_MS;
+
+/**
  * Runs `run` holding {@link REFRESH_LOCK_NAME}, so two tabs never refresh at once.
  *
  * WHY: the server answers the PREVIOUS refresh token only until the current one is proven received
@@ -1231,15 +1250,19 @@ export const REFRESH_LOCK_NAME = 'canari-refresh';
  * CURRENT token and rotates normally. The race is removed, not healed. `_pendingRefresh` stays the
  * single flight inside one realm; this is the one across realms.
  *
- * The hold is bounded by the refresh's own deadlines (`REFRESH_DEADLINE_MS`, one re-send) and the
- * awaited credential write - no clock of its own - and the browser releases a lock whose realm is
- * closed or discarded.
+ * BOTH SIDES ARE BOUNDED. The hold: every head under its deadline, and the body read under
+ * {@link REFRESH_BODY_DEADLINE_MS} (`readRefreshBody`) - the head deadline alone stops at the head.
+ * The wait: {@link REFRESH_LOCK_WAIT_MS}, the holder's own worst case, after which the waiting realm
+ * fails with a {@link RequestDeadlineError} - a transport failure, never a sign-out - and its next
+ * caller asks again. Refreshes are SERIAL across tabs, so N tabs opening at once complete in at most
+ * N x {@link REFRESH_LOCK_WAIT_MS} for the last of them, and in N round trips on a live link. The
+ * browser releases a lock whose realm is closed or discarded.
  *
- * WITHOUT `navigator.locks` (an engine predating it, or a non-secure context) the refresh runs
- * unlocked: correct in one realm, which is every native shell - Tauri runs ONE webview and no other
- * JS context refreshes (`sessions.md`, "A replay line says WHICH replay it was") - and a browser
- * without the API keeps the race the server's grace answers whenever the winner has not yet used
- * its token. Said once per realm, so the gap is visible in a log.
+ * WITHOUT `navigator.locks` the refresh runs unlocked, correct in ONE realm. Said once per realm, and
+ * said for what it is: in a native shell (WebKitGTK on Linux lacks the API) it is EXPECTED - Tauri
+ * runs one webview and no other JS context refreshes (`sessions.md`, "A replay line says WHICH replay
+ * it was"); on a web origin it is a real gap - two tabs keep the race, answered by the server only
+ * while the winner has not used its token.
  */
 async function withRefreshLock<T>(run: () => Promise<T>): Promise<T> {
   const locks =
@@ -1249,9 +1272,15 @@ async function withRefreshLock<T>(run: () => Promise<T>): Promise<T> {
   if (!locks) {
     if (!_refreshLockAbsenceSaid) {
       _refreshLockAbsenceSaid = true;
-      alog(
-        'refresh lock: navigator.locks unavailable - refreshes are serialized in this realm only'
-      );
+      if (isTauri()) {
+        alog(
+          'refresh lock: navigator.locks unavailable in this native shell - one realm, expected'
+        );
+      } else {
+        awarn(
+          'refresh lock: navigator.locks unavailable on a web origin - two tabs may refresh at once and present one cookie'
+        );
+      }
     }
     return run();
   }
@@ -1266,14 +1295,60 @@ async function withRefreshLock<T>(run: () => Promise<T>): Promise<T> {
   alog(
     'refresh lock: another realm is refreshing - waiting for it, then presenting the cookie it left'
   );
-  return (await locks.request(REFRESH_LOCK_NAME, async () => {
-    alog(`refresh lock: taken after ${Date.now() - asked}ms`);
-    return run();
-  })) as T;
+  const wait = new AbortController();
+  let expired = false;
+  const timer = setTimeout(() => {
+    expired = true;
+    wait.abort();
+  }, REFRESH_LOCK_WAIT_MS);
+  try {
+    return (await locks.request(REFRESH_LOCK_NAME, { signal: wait.signal }, async () => {
+      clearTimeout(timer);
+      alog(`refresh lock: taken after ${Date.now() - asked}ms`);
+      return run();
+    })) as T;
+  } catch (e) {
+    if (!expired) throw e;
+    awarn(
+      `refresh✗lock not granted after ${REFRESH_LOCK_WAIT_MS}ms - another realm holds it past every bound of a refresh`
+    );
+    throw new RequestDeadlineError(
+      'read',
+      REFRESH_LOCK_WAIT_MS,
+      'POST',
+      '/api/auth/refresh (waiting for another tab)',
+      0
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Whether the absence of `navigator.locks` was already said in this realm. */
 let _refreshLockAbsenceSaid = false;
+
+/**
+ * Reads the refresh answer's body under {@link REFRESH_BODY_DEADLINE_MS}: on expiry the exchange is
+ * aborted (releasing the stream where the engine honours the signal) and the read rejects with a
+ * {@link RequestDeadlineError} - a transport failure, never an answer, so no caller logs anyone out.
+ * The race against the timer is what makes it hold on an engine whose body ignores the signal.
+ */
+async function readRefreshBody<T>(exchange: AbortController, read: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expiry = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      exchange.abort();
+      reject(
+        new RequestDeadlineError('read', REFRESH_BODY_DEADLINE_MS, 'POST', '/api/auth/refresh', 0)
+      );
+    }, REFRESH_BODY_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([read(), expiry]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string> {
   // The build doing the asking, carried the way `users/me/announcement` already carries it: as a
@@ -1327,6 +1402,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // copy where we carry it (`carried` is read once above), the jar's current cookie otherwise (an
   // aborted request delivered no `Set-Cookie`) - inside this shared promise so
   // the single flight holds - see `REFRESH_DEADLINE_MS` for why that can never rotate twice.
+  const exchange = new AbortController();
   const send = (): Promise<Response> =>
     trackedFetch(
       fetchImpl,
@@ -1337,6 +1413,8 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
         // credential, and where it does not the header carries it and the flag costs nothing.
         credentials: 'include',
         headers: carried ? { [REFRESH_HEADER]: carried } : undefined,
+        // Alive past the head: `readRefreshBody` aborts it when the body overruns its deadline.
+        signal: exchange.signal,
       },
       { requestClass: 'read', deadlineMs: REFRESH_DEADLINE_MS }
     );
@@ -1390,12 +1468,14 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     // ...and only when core-service SAID it: an edge's HTML 403 (a WAF ban page, a portal) is a
     // verdict on the network path, never on the credential, so it is transient like a 5xx. Read
     // from Nest's error envelope, not the header alone: an edge can answer in JSON too.
-    const origin = await refusalOrigin(res);
+    const origin = await readRefreshBody(exchange, () => refusalOrigin(res));
     if ((res.status === 401 || res.status === 403) && origin === 'gateway') {
       // The proof, latched: only a new credential can change this answer. WHY it is dead is latched
       // with it, from the refusal's CODE and the device it NAMES - the one cause a device answers
       // with a full reset, and only when the device named is itself.
-      const revoked = revokedDeviceOfRefusal(await readRefusalBody(res));
+      const revoked = revokedDeviceOfRefusal(
+        await readRefreshBody(exchange, () => readRefusalBody(res))
+      );
       _refreshCredentialProvenDead = true;
       _sessionEndedByDeviceRevocation = revoked;
       // The session is PROVEN gone, so the server refuses its avatar token too - drop it. A transport
@@ -1416,7 +1496,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
       // `refusalOrigin` - built for destructive readings - calls it the edge's.
       const coded =
         responseOrigin(res) === 'gateway'
-          ? codedRefusalOf(await readRefusalBody(res))
+          ? codedRefusalOf(await readRefreshBody(exchange, () => readRefusalBody(res)))
           : { code: null, maintenanceMessage: null };
       throw new TransientAnswerError(res.status, coded.code, coded.maintenanceMessage);
     }
@@ -1431,11 +1511,17 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // sending the user to login on a `SyntaxError`.
   let data: { access_token: string; refresh_token?: string; avatar_token?: string };
   try {
-    data = (await readApiJson(res, 'POST /api/auth/refresh')) as typeof data;
+    data = (await readRefreshBody(exchange, () =>
+      readApiJson(res, 'POST /api/auth/refresh')
+    )) as typeof data;
   } catch (e) {
     _accessToken = null;
     clearWsSessionCookie();
-    awarn(`refresh✗not the API ${Date.now() - t0}ms: ${String(e)}`);
+    awarn(
+      e instanceof RequestDeadlineError
+        ? `refresh✗body deadline ${Date.now() - t0}ms - the head came, the body did not: no answer`
+        : `refresh✗not the API ${Date.now() - t0}ms: ${String(e)}`
+    );
     throw e;
   }
   // The body is read across an await too.

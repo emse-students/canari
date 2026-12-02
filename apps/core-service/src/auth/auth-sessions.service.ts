@@ -24,15 +24,32 @@ export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
  * it. From that use on, a second holder of the previous token is a fork, and a replay as before.
  */
 export function isPreviousTokenAnswerable(
-  row: Pick<AuthSession, 'previousTokenId' | 'tokenReceivedAt'>,
+  row: Pick<AuthSession, 'previousTokenId' | 'tokenReceivedAt' | 'rotatedAt'>,
   presented: string
 ): boolean {
   return (
     row.previousTokenId !== null &&
     row.previousTokenId !== undefined &&
     row.previousTokenId === presented &&
-    (row.tokenReceivedAt === null || row.tokenReceivedAt === undefined)
+    !isCurrentTokenReceived(row)
   );
+}
+
+/**
+ * Whether the receipt on the row speaks for its CURRENT token: one is recorded, and it is not older
+ * than the last rotation. A receipt counts only for the rotation it FOLLOWS - an order of events,
+ * not a duration. This release clears the receipt in the rotating statement, but a release that
+ * predates the column rotates without touching it: the old core-service still serving between the
+ * deploy's migrations and its `up -d`, or after a rollback. Without the order, a row backfilled by
+ * migration 038 and then rotated by that code would carry a stale receipt, and its previous token -
+ * a client whose answer was lost - would be an immediate replay.
+ */
+export function isCurrentTokenReceived(
+  row: Pick<AuthSession, 'tokenReceivedAt' | 'rotatedAt'>
+): boolean {
+  if (row.tokenReceivedAt === null || row.tokenReceivedAt === undefined) return false;
+  if (row.rotatedAt === null || row.rotatedAt === undefined) return true;
+  return row.tokenReceivedAt.getTime() >= row.rotatedAt.getTime();
 }
 
 /**
@@ -46,10 +63,12 @@ export function isPreviousTokenAnswerable(
 export const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
- * The one WHERE of the receipt write: the token named is still current, and no receipt is recorded.
+ * The one WHERE of the receipt write: the token named is still current, and no receipt recorded since
+ * its rotation ({@link isCurrentTokenReceived}).
  * Exported so the in-memory spec can recognise it.
  */
-export const RECEIPT_WHERE = 'id = :id AND "tokenId" = :tokenId AND "tokenReceivedAt" IS NULL';
+export const RECEIPT_WHERE =
+  'id = :id AND "tokenId" = :tokenId AND ("tokenReceivedAt" IS NULL OR "tokenReceivedAt" < "rotatedAt")';
 
 /** Whole seconds from `then` to `now`, as the replay and reissue lines print it; `never` when unset. */
 function secondsSince(then: Date | null | undefined, now: Date): string {
@@ -320,10 +339,10 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
     if (receivedTokenId === undefined) return this.liveRow({ id: sessionId, userId }, now);
     const row = await this.sessions.findOne({
       where: { id: sessionId, userId },
-      select: { id: true, expiresAt: true, tokenId: true, tokenReceivedAt: true },
+      select: { id: true, expiresAt: true, tokenId: true, tokenReceivedAt: true, rotatedAt: true },
     });
     if (row === null || row.expiresAt.getTime() <= now.getTime()) return false;
-    if (row.tokenId === receivedTokenId && !row.tokenReceivedAt) {
+    if (row.tokenId === receivedTokenId && !isCurrentTokenReceived(row)) {
       await this.recordReceipt(sessionId, receivedTokenId, now);
     }
     return true;
@@ -332,7 +351,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
   /**
    * Records that the session's CURRENT refresh token has reached its holder - the fact that ends the
    * previous token's acceptance ({@link isPreviousTokenAnswerable}). Once per rotation: conditional on
-   * the token still being current and on no receipt being recorded yet, so a receipt for a token a
+   * the token still being current and on no receipt being recorded since its rotation, so a receipt for a token a
    * concurrent rotation has replaced writes nothing, and a second request carrying the same access
    * token writes nothing either.
    *

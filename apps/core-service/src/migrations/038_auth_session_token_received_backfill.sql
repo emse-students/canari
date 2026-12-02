@@ -1,3 +1,6 @@
+-- canari:hold-for-owner - a data backfill of every session row; the owner's yes (or the lead's under
+-- the 2026-11-03 delegation) after a pass on dev.
+--
 -- Migration 038: the backfill of 037, so the deploy changes nothing for a rotation made before it
 -- (docs/wiki/sessions.md, "The previous token is answered until the current one is proven received").
 --
@@ -16,6 +19,11 @@
 -- One statement, no batching: production held 552 rows, 494 of them matching, on 2026-12-02
 -- (read-only count). It runs before the new release's containers start (`deploy-environment.sh`
 -- applies migrations first), while the old release - which never reads the column - still serves.
+--
+-- THE TWO CLOCKS: `now()` here is the DATABASE's clock, `rotatedAt` was written by core-service's.
+-- Both run on the same host, and a skew of a few milliseconds moves only a rotation made in the 60 s
+-- edge. A rotation the OLD release makes after this statement leaves the receipt older than itself,
+-- which the new code reads as no receipt (`isCurrentTokenReceived`, an order of events).
 --
 -- Idempotent: it touches only NULL rows. The ledger records the file once applied, so it is re-run
 -- only when a later file of the same deploy failed, which is before the new code starts.

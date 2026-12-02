@@ -167,12 +167,27 @@ A second tab waits for the first to finish; its request then leaves after the wi
 reached the shared jar, so it presents the CURRENT token and rotates normally - no tab ever presents
 the previous one. ONE lock name for the origin, not one per account: what it guards is the refresh
 COOKIE, and a browser profile holds one whatever account each tab shows. `_pendingRefresh` stays the
-single flight inside a realm. The hold is bounded by the refresh's own deadlines and the awaited
-write, never a clock of its own, and the browser releases a lock whose tab is closed or discarded. A
-waiting tab says so (`refresh lock: another realm is refreshing`), from the lock manager's own answer
-(`ifAvailable`), not from a measured delay. **Without `navigator.locks`** (an engine predating it, a
-non-secure context) the refresh runs unlocked and says so once per realm: correct for a single realm,
-and two tabs then keep the race, answered only while the winner has not used its token.
+single flight inside a realm. A waiting tab says so (`refresh lock: another realm is refreshing`),
+from the lock manager's own answer (`ifAvailable`), not from a measured delay.
+
+**Both sides of the lock are bounded, by the deadline classes every request already has.** THE HOLD:
+each head under `REFRESH_DEADLINE_MS` (one re-send), and - since the head deadline stops at the head -
+the body read under `REFRESH_BODY_DEADLINE_MS` (`readRefreshBody`: the exchange's signal stays alive
+through the read and is aborted on expiry, and the read races the timer so an engine that ignores the
+signal is bounded too). A body that never comes is a `RequestDeadlineError`: a transport failure, the
+answer unreceived, so the server keeps answering the previous token. THE WAIT:
+`REFRESH_LOCK_WAIT_MS`, the holder's own worst case (two heads and a body, 60 s), passed to
+`locks.request` as a signal; a waiter that outlives it fails with a `RequestDeadlineError`, never a
+sign-out, and its next caller asks again. Refreshes are SERIAL across tabs: N tabs opening at once take
+N round trips on a live link, and at worst N x `REFRESH_LOCK_WAIT_MS` for the last one. The browser
+releases a lock whose tab is closed or discarded. **A sign-in in another tab while one waits** changes
+nothing here: the waiting tab's refresh then answers for another account than its local identity and
+is refused as an `IdentitySplitError`, as it already was without the lock.
+
+**Without `navigator.locks`** the refresh runs unlocked, correct for a single realm, and says so once
+per realm, for what it is: in a native shell (WebKitGTK on Linux lacks the API) it is EXPECTED, said
+at `log`; on a web origin it is a real gap, said at `warn` - two tabs then keep the race, answered only
+while the winner has not used its token.
 **Native shells are a single realm**: Tauri runs one webview, and no worker, Rust or Swift/Kotlin
 path calls `/api/auth/refresh` (the paths cleared by reading on 2026-10-06, below) - the lock costs
 them nothing and decides nothing. `auth.crossTab.test.ts` runs two module instances of the store over
@@ -193,14 +208,27 @@ nothing (the row is untouched, so a receipt racing the read serializes either wa
 the one that came first), every retry of a lost answer converges on one token, and the access token
 of the reissue carries that same `rti`, so its use proves the receipt like the original's would.
 
-**The migrations, 037 and 038; the hold judge (`migration-hold.sh`) returns `plain` for both.**
-037 adds one nullable `TIMESTAMPTZ` with no default - a catalog change, no table rewrite - under
-`SET lock_timeout = '5s'` (every verify reads `auth_sessions`), idempotent (`ADD COLUMN IF NOT
-EXISTS`), rollback-safe (an older release never reads it). 038 is its BACKFILL, kept apart so 037
-stays schema-only for the local replay: `SET "tokenReceivedAt" = now()` where the last rotation is
-more than 60 s old and nothing is recorded yet - one statement under the same `lock_timeout`,
+**The migrations: 037 is plain, 038 is HELD.** 037 adds one nullable `TIMESTAMPTZ` with no default -
+a catalog change, no table rewrite - under `SET lock_timeout = '5s'` (every verify and every session
+route reads `auth_sessions`), idempotent (`ADD COLUMN IF NOT EXISTS`). 038 is its BACKFILL, kept apart
+so 037 stays schema-only for the local replay: `SET "tokenReceivedAt" = now()` where the last rotation
+is more than 60 s old and nothing is recorded yet - one statement under the same `lock_timeout`,
 idempotent (NULL rows only), measured read-only on production on 2026-12-02 at 552 rows, 494 of them
-matching, so no batching.
+matching, so no batching. The judge does not match an `UPDATE`, so 038 carries
+`-- canari:hold-for-owner` by the author's call ([cicd](cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)):
+it is approved after a pass on dev. `now()` is the database's clock and `rotatedAt` core-service's,
+on the same host: a skew moves only a rotation at the 60 s edge.
+
+**A receipt counts only for the rotation it follows - an order of events, not a duration.** A
+release that predates the column ROTATES without clearing it: the old core-service still serving
+between the deploy's migrations and its `up -d`, or after a rollback. A row backfilled by 038 and then
+rotated by that code would carry a receipt OLDER than its rotation, and its previous token - a client
+whose answer was lost - would be an immediate replay. So `isCurrentTokenReceived` reads a receipt only
+when it is not older than `rotatedAt`, and the receipt write's `WHERE` re-records one that is
+(`"tokenReceivedAt" IS NULL OR "tokenReceivedAt" < "rotatedAt"`). This release clears the column in its
+rotating statement anyway; the order is what makes the overlap and a rollback safe
+(`refresh-receipt.integration.spec.ts`: a backfilled row rotated by a plain `UPDATE` that leaves the
+column, whose previous token is still answered).
 
 **Both sides of the backfill.** WITHOUT it, NULL reads as "not yet proven", so every session's spent
 previous token would become answerable again at the deploy - for an idle session up to its 7-day
