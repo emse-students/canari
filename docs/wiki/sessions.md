@@ -44,11 +44,14 @@ solved together.
 **A replayed token is TWO holders of one cookie: revoke the session.** Detecting a replay and only
 LOGGING it rotates the token for whoever presented it - the theft succeeds, with an alarm attached.
 
-**But that rule is unsafe without a grace window.** Two tabs share one cookie, so exactly one wins the
-rotation and the loser is one generation behind through nobody's fault. Keep the replaced `jti` valid
-for ~60 s and hand back the CURRENT token, rotating nothing. Rejecting a replay without revoking is
-not a safer middle ground: it signs out whoever LOST the race and leaves the session to whoever won,
-and the loser is as likely to be the real user.
+**But that rule is unsafe without a grace.** Two tabs share one cookie, so exactly one wins the
+rotation and the loser is one generation behind through nobody's fault; and a client whose rotation
+ANSWER was lost still holds the token it sent. Keep the replaced `jti` answerable and hand back the
+CURRENT token, rotating nothing. Rejecting a replay without revoking is not a safer middle ground: it
+signs out whoever LOST the race and leaves the session to whoever won, and the loser is as likely to be
+the real user. **How long the replaced `jti` stays answerable is decided by a FACT, not a clock** - see
+[the next section](#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02).
+In Canari, Sky, MiGallery and the Cercle it was ~60 s until 2026-12-02; Canari no longer is.
 
 **Settle the race in SQL** - one conditional `UPDATE ... WHERE "tokenId" = :presented` - never by
 reading the row and then writing it. Read-then-write is not a narrow window when something SLOW sits
@@ -57,7 +60,7 @@ between the halves: the Cercle had a network call to Canari there.
 **Put revocation and expiry in that same `WHERE`**, or a session revoked mid-request is rotated back
 to life by the request that was already in flight.
 
-**The grace window is also what makes claiming the rotation BEFORE issuing the token safe:** if
+**The grace is also what makes claiming the rotation BEFORE issuing the token safe:** if
 signing then fails, the browser still holds the `jti` just recorded as previous, so the next request
 is reissued instead of being read as a replay.
 
@@ -66,6 +69,113 @@ sign-out** - the token does not verify (with the error's class), the wrong token
 the token, a replay, and the session row missing or expired. Until 2026-09-28 three of them were
 silent, and a dev sign-out right after dev's database was replaced from production's could only be
 explained by correlating the 401's body length with the refresh job's clock.
+
+## The previous token is answered until the current one is proven received (2026-12-02)
+
+**Measured (production `1.8.4`, 48 h to 2026-12-02):** nine `Refresh token replay detected ...
+presented=previous` lines, none `older`, `rotatedAgo` from 728 s to 237006 s - six iPhones, one
+Android phone, two web devices. `previous` with a large `rotatedAgo` is a client exactly ONE
+generation behind: the server rotated, the answer never reached the awaited store write, and the
+device came back - when the user next opened the app, hours later - with the token it had sent. The
+60 s grace (`ROTATION_GRACE_SECONDS`) read that as a theft and revoked the session: a real sign-out,
+about 4 % of the iPhones on `1.8.3` in two days ([entry](backlog.d/p1-a-native-client-that-lost-a-rotation-answer-is-signed-out-as-a-replay.md)).
+iOS freezes the process with the request in flight; nothing on the client can guarantee a next
+refresh inside any fixed window.
+
+**The rule.** The replaced `jti` (`previousTokenId`) is answered with the current token, rotating
+nothing, **until the current token has been proven RECEIVED**; from then on it is a replay, as before.
+A token two or more rotations old (`older`) stays a replay unconditionally. One predicate,
+`isPreviousTokenAnswerable` (`apps/core-service/src/auth/auth-sessions.service.ts`), shared by the
+refresh and a restore-key registration racing it ([account-restore](account-restore.md)).
+
+**The proof is the first USE of the access token minted beside it.** A refresh answers ONE response
+carrying both tokens, and every access token now carries `rti` - the `jti` of the refresh token
+minted with it. `sessionOfToken` (`/api/auth/verify` and every session route) already reads the row
+by `sid`; when the token's `rti` equals the row's `tokenId` and no receipt is recorded, it writes
+`tokenReceivedAt` (migration 037) with ONE conditional `UPDATE ... WHERE id = :id AND "tokenId" =
+:rti AND "tokenReceivedAt" IS NULL`. Once per rotation; the rotating `UPDATE` clears it in the SAME
+statement that changes `tokenId`, so a receipt can only ever name the token it was written for - a
+receipt racing a rotation either lands first (and is cleared) or matches no row
+(`refresh-receipt.integration.spec.ts`, 25 concurrent rounds on a real PostgreSQL). A failed receipt
+write is logged at `warn` and swallowed: its only consequence is the safe one, the previous token
+stays answerable until the next use.
+
+**Received means DURABLE, and the client makes it so.** `_doRefresh` (`frontend/src/lib/stores/auth.ts`)
+publishes the new access token - to `getToken`, the socket cookie, the avatar token - only AFTER the
+awaited `writeNativeRefreshToken` (iOS) and `flushAndroidCookies` (Android). A caller arriving
+mid-write joins the refresh in flight. Published first, a request could prove a receipt that a
+process death during the write then undoes; and a write that throws now leaves no access token
+published, so the next refresh presents the stored token, is answered from the grace, and writes
+again - it converges.
+
+**Why not the refresh token's own next presentation as the proof.** Presenting the current token
+ROTATES it, so "previous answerable until the current is presented" collapses into "one generation
+behind is always answerable" - and a reissue hands the current token to whoever presented the previous
+one. Two holders then stay in LOCKSTEP for ever: each rotation's loser is reissued the winner's token,
+and only a holder who misses two rotations is ever caught. The access token is a use that does NOT
+rotate, made by whoever actually received the answer.
+
+**Threat model.**
+
+- **A copy of the previous token used AFTER the receipt** is a replay at once - not after 60 s. The
+  receipt arrives within one round trip of a live client's rotation, so for a live client this is
+  strictly tighter than the clock.
+- **A copy used BEFORE the receipt** (the gap between the rotation and the legitimate client's first
+  use of its answer) is answered with the current token. Inside the gap the two holders are
+  indistinguishable - exactly as they were inside the 60 s - and the gap is now as long as the
+  legitimate client stays away: milliseconds for a live client, hours for a suspended phone. **What the
+  thief gains is bounded by the next use of either copy:** the first holder to USE the current token
+  records the receipt, and the other's next refresh with the previous token is a replay that revokes
+  the session - the thief cannot ride along in lockstep, because the reissue it got is the same `jti`
+  the legitimate client holds, and the legitimate client's previous token (if its answer was lost) is
+  refused once the thief has used it. Either way the fork is detected at the latest at the
+  legitimate client's next refresh, and the session dies for both. Today's clock gave a thief who
+  stole the previous token and presented it within 60 s the same reissue; the change extends that
+  window only while nobody has used the current token, which is precisely the case where the clock
+  signed the real user out.
+- **A thief holding the CURRENT token** (stolen after the receipt): its rotation makes the legitimate
+  client's copy the previous one, and the thief's first use of its access token records the receipt,
+  so the legitimate client's next refresh is a replay that revokes the session - the same detection
+  as before. If the legitimate client refreshes first it is reissued the thief's token, as inside
+  today's 60 s; the next rotation's first use then refuses whichever holder is behind, so the two
+  never stay in lockstep for more than one round.
+- **Binding the grace to the device (`deviceId`) narrows nothing**: the refresh carries no device
+  proof, and the device id lives beside the credential in the same storage - a thief holding one holds
+  the other.
+
+**Concurrent tabs (web), and the cookie.** Two tabs that refresh with one cookie at the same moment:
+the loser's request was SENT before the winner's answer reached the shared jar (otherwise it would
+carry the new cookie), and the receipt needs the winner's answer to arrive, its access token to be
+used and that request to reach the server - one more round trip. The loser is therefore answered
+unless its request is overtaken by a whole later exchange of the winner, the same class as the
+re-send case below. The cookie and the `X-Canari-Refresh` header are two transports of one `jti`;
+the rule reads the `jti`, so both behave alike. The desktop browser that loses its cookie COMMIT after
+using the new token ([KILL-2](backlog.d/p2-an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out.md))
+is NOT covered: it proved receipt, then reverted on disk - still a replay, as with the clock.
+
+**The answer to a repeated presentation is the SAME current token, never a newly minted one.** Minting
+on each presentation of the previous token would orphan the current one - held by the winning tab, or
+by an answer still in flight - and turn the race into a sign-out; it would also let a holder of the
+previous token displace the current holder at will while unproven. Returning the same `jti` writes
+nothing (the row is untouched, so a receipt racing the read serializes either way: the answer is then
+the one that came first), every retry of a lost answer converges on one token, and the access token
+of the reissue carries that same `rti`, so its use proves the receipt like the original's would.
+
+**The migration (037) is not held.** One nullable `TIMESTAMPTZ` with no default - a catalog change,
+no table rewrite - under `SET lock_timeout = '5s'` (every verify reads `auth_sessions`), idempotent
+(`ADD COLUMN IF NOT EXISTS`), rollback-safe (an older release never reads it); the hold judge
+(`migration-hold.sh`) returns `plain`. **No backfill:** nothing records whether an existing row's
+current token was received, so a NULL row reads as "not yet proven" until its next rotation - a
+session idle since before the deploy keeps its previous token answerable until then, which is the
+case the change exists for. Within one access-token lifetime of the deploy every active session is
+under the rule again.
+
+**How it is measured.** A previous token answered past a race is said at `log`: `Refresh answered
+from the previous token sid=... rotatedAgo=<s>` - each line is a sign-out the clock would have
+caused. A replay line now carries `currentReceivedAgo=<s>|never`, which separates a fork after receipt
+from an `older` token. The reading after the stable: two days of `grep -c 'presented=previous'`
+against the nine above, and the count of `answered from the previous token` lines with `rotatedAgo`
+over 60 s.
 
 ## Every first-party request has a deadline, the refresh and the sign-out included (2026-10-16)
 
@@ -79,14 +189,12 @@ never an answer, so it can never log anyone out.
 
 **The refresh's number comes from the rotation, not from the link.** The server rotates on RECEIPT,
 so a deadline can abandon a refresh it already executed and lose the new token. That loses the
-response, not the session: the replaced `jti` is answered with the CURRENT token for
-`ROTATION_GRACE_SECONDS` (60 s, see above), rotating nothing - **provided the old token is presented
-again inside that window.** "The next `getToken` caller is the retry" does not guarantee that,
-because there may be no next caller: a cold start's `hasStoredSession` swallows the failure and
-leaves the user on the login screen, the no-network gate holds refreshes until a reconnect, and a
-backgrounded app makes no call. A slow-but-alive refresh abandoned at its deadline could then be
-followed by nothing until the grace ran out, and the next refresh would revoke the session as a
-replay - where before the deadline it simply succeeded (adversarial review of #1966, 2026-10-16).
+response, not the session: the replaced `jti` is answered with the CURRENT token, rotating nothing,
+until that current token is proven received - and an abandoned answer never is (see
+[above](#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02); until
+2026-12-02 this held only for 60 s, and a cold start's swallowed failure, the no-network gate or a
+backgrounded app could let the window pass and turn the next refresh into a replay - adversarial
+review of #1966, 2026-10-16).
 
 **So a refresh whose head missed its deadline is re-sent ONCE, at once, with the SAME credential**
 (the stored copy where the client carries it in `X-Canari-Refresh`, the jar's current cookie
@@ -94,14 +202,12 @@ otherwise), inside the shared single-flight promise. The server makes that safe 
 the first request never arrived, the re-send rotates normally; if it did, the re-send gets the grace
 answer. Never a double rotation. `REFRESH_DEADLINE_MS` is the read class's 20 s, and the call is
 labelled `read`, because what the policy needs is a call that may be re-sent once without a second
-effect - what a GET is, and what this POST is inside the grace. The bound that must fit in the 60 s
-grace is the RE-SEND'S ARRIVAL, about one deadline (20 s) after the rotation the first request
-caused - not the 40 s the two deadlines take in total. **One case is accepted:** an abandoned
-original delivered to the server MORE than 60 s after the re-send rotated would read as a replay
-and revoke the session; any retry of a rotating request has that case, and no deadline removes it. A
-second deadline rejects as a `RequestDeadlineError`, and a 401 on the re-send is the dead session it
-always was. No deadline is the worse case: an engine giving up after minutes has lost the same
-response AND spent the grace.
+effect - what a GET is, and what this POST is while its answer is unreceived. The re-send is kept
+since the receipt rule: it is what spares a merely slow link a trip to the login screen. **One case
+is accepted:** an abandoned original delivered to the server AFTER the re-send rotated AND the client
+used that answer reads as a second holder and revokes the session; any retry of a rotating request
+has that case, and no deadline removes it. A second deadline rejects as a `RequestDeadlineError`, and
+a 401 on the re-send is the dead session it always was.
 
 **The sign-out is awaited, under `LOGOUT_DEADLINE_MS` (the write class's 30 s), and the local sign-out
 completes whatever the server did.** The button says it is busy for that wait and ignores a second
@@ -114,10 +220,10 @@ the native transport (iOS) the stored copy is cleared locally either way.
 
 ## The rotation has to reach DISK, and on Android nothing guarantees that
 
-Rotation makes the credential's durability part of the protocol: from the instant the server answers,
-the ONLY acceptable token is the one it just set, and the previous one becomes a replay 60 s later.
-A client that loses the new value therefore does not merely fail to refresh - it gets its session
-revoked.
+Rotation makes the credential's durability part of the protocol: from the first use of the access
+token the server answered with, the ONLY acceptable token is the one it just set, and the previous one
+is a replay (60 s after the answer until 2026-12-02). A client that uses the answer and then loses the
+new value therefore does not merely fail to refresh - it gets its session revoked.
 
 On Android the refresh token lives in exactly one place: the WebView's Chromium cookie store, which
 is committed to disk on a lazy timer. `CookieManager.flush()` is the only way to force it, and
@@ -228,7 +334,7 @@ offline launch, and Tauri has no https-origin mode on iOS anyway).
 **A replay line says WHICH replay it was (2026-10-06).** Three `Refresh token replay detected` events in
 30 h of production came from one native iPhone, and nothing could separate the two causes that end in
 that revocation. The line now carries `presented=previous|older` and `rotatedAgo=<s>`:
-`previous` outside the 60 s window is a client that LOST the response of its last rotation (iOS
+`previous` outside the then 60 s window is a client that LOST the response of its last rotation (iOS
 suspended between the server's rotation and the client's awaited store write, so the stored copy is
 one generation behind); `older` is a token spent two or more rotations ago, a real fork. **Paths
 cleared by reading, 2026-10-06:** no second JS context refreshes (the Rust side and the Swift/Kotlin
@@ -237,7 +343,8 @@ synchronously and cleared only after the awaited store write, every other caller
 `refresh()`. **Open, by construction and not yet observed:** a lost response older than the grace
 window is revoked as a replay; if the next replay line reads `presented=previous` with a large
 `rotatedAgo`, the fix is to end the grace on proof of receipt rather than on a clock. Not built before
-that line has been seen.
+that line has been seen. **Seen 2026-12-02 (nine lines in 48 h) and built:**
+[the previous token is answered until the current one is proven received](#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02).
 
 ## The cookie's own attributes are a DEPLOYMENT fact, not a per-request one
 
@@ -324,8 +431,9 @@ infers the other's platform, and nothing is learnt by being refused.
 - **The header wins when both are present.** A client that sends one is maintaining its own copy and
   rotating it; the cookie beside it is a value it stopped updating.
 - **The write is AWAITED, and that is the whole design.** Rotation makes durability part of the
-  protocol, exactly as it does on Android: from the instant the server answers, the previous value is
-  spent and becomes a replay 60 s later, which deletes the session row. So `autoSave` is OFF on that
+  protocol, exactly as it does on Android: from the first use of the access token the server
+  answered with, the previous value is a replay, which deletes the session row - and the client
+  publishes that access token only once this write has returned. So `autoSave` is OFF on that
   store - a debounced write is precisely the hazard - and `writeNativeRefreshToken` does not return
   until `save()` has. The Android incident above is what this is copying.
 - **An empty store is NOT proof of no session.** On the same origin a desktop build may hold a working

@@ -392,11 +392,23 @@ export class AuthController {
    * chat-delivery-service stores it on the push registration it makes, which is how ending the
    * session ends exactly that registration (`docs/wiki/sessions.md`). It authorises nothing: the
    * refresh credential stays the only thing that names the login for the session's own endpoints.
+   *
+   * `rti` is the `jti` of the refresh token minted in the SAME response. The access token's first use
+   * is therefore the proof that the response - and the refresh token in it - reached the client, which
+   * is what ends the previous refresh token's acceptance (`AuthSessionsService.isLive`,
+   * `docs/wiki/sessions.md`). Like `sid`, a label: it authorises nothing.
    */
-  private signAccessToken(userId: string, admin: boolean, sessionId: string): string {
-    return jwt.sign({ sub: userId, admin, type: 'access', sid: sessionId }, this.jwtSecret, {
-      expiresIn: ACCESS_TOKEN_TTL_SECONDS,
-    });
+  private signAccessToken(
+    userId: string,
+    admin: boolean,
+    sessionId: string,
+    refreshTokenId: string
+  ): string {
+    return jwt.sign(
+      { sub: userId, admin, type: 'access', sid: sessionId, rti: refreshTokenId },
+      this.jwtSecret,
+      { expiresIn: ACCESS_TOKEN_TTL_SECONDS }
+    );
   }
 
   /**
@@ -439,7 +451,7 @@ export class AuthController {
     const token = parts.length > 1 ? parts[1] : parts[0];
     if (!token) throw new UnauthorizedException('Missing bearer token');
 
-    let payload: { sub?: string; admin?: boolean; type?: string; sid?: unknown };
+    let payload: { sub?: string; admin?: boolean; type?: string; sid?: unknown; rti?: unknown };
     try {
       payload = jwt.verify(token, this.jwtSecret, {
         algorithms: ['HS256'],
@@ -452,7 +464,11 @@ export class AuthController {
     if (payload.type === 'refresh')
       throw new UnauthorizedException('Refresh token is not an access token');
     if (!payload.sub) throw new UnauthorizedException('Token carries no subject');
-    const session = await this.sessionOfToken({ sub: payload.sub, sid: payload.sid });
+    const session = await this.sessionOfToken({
+      sub: payload.sub,
+      sid: payload.sid,
+      rti: payload.rti,
+    });
     if (session.state === 'ended') throw new UnauthorizedException('Session has ended');
     return { userId: payload.sub, isAdmin: !!payload.admin };
   }
@@ -757,7 +773,7 @@ export class AuthController {
         `[AUTH] admin flag changed during the sign-in user=${user.id.slice(0, 8)} admin=${admin}`
       );
     }
-    const access_token = this.signAccessToken(user.id, admin, session.sessionId);
+    const access_token = this.signAccessToken(user.id, admin, session.sessionId, session.tokenId);
     const refresh_token = this.signRefreshToken(user.id, session.sessionId, session.tokenId);
 
     // The race the check before the mint cannot close: a `DELETE /users/me` that committed after it.
@@ -955,12 +971,12 @@ export class AuthController {
     }
     const nextTokenId = result.tokenId;
 
-    const access_token = this.signAccessToken(payload.sub, isAdmin, sessionId);
+    const access_token = this.signAccessToken(payload.sub, isAdmin, sessionId, nextTokenId);
     const new_refresh = this.signRefreshToken(payload.sub, sessionId, nextTokenId);
 
-    // Rotate on BOTH transports the caller can hold, for the reason above. From this moment the old
-    // value is spent, and 60 s from now it reads as a replay that revokes the row - so a client
-    // carrying its own copy must persist the new one before relying on it.
+    // Rotate on BOTH transports the caller can hold, for the reason above. From the first use of the
+    // access token minted here the old value reads as a replay that revokes the row - so a client
+    // carrying its own copy must persist the new one before it publishes that access token.
     this.setRefreshCookie(res, new_refresh);
     if (this.carriesOwnRefreshCredential(req.get('origin'))) {
       return { access_token, refresh_token: new_refresh, ...avatarTokenField(sessionId) };
@@ -1402,7 +1418,7 @@ export class AuthController {
       return res.status(200).send();
     }
 
-    let payload: { sub: string; admin?: boolean; type?: string; sid?: unknown };
+    let payload: { sub: string; admin?: boolean; type?: string; sid?: unknown; rti?: unknown };
     try {
       payload = jwt.verify(token, this.jwtSecret, {
         algorithms: ['HS256'],
@@ -1466,10 +1482,15 @@ export class AuthController {
    *
    * A database failure is NOT an answer and is not turned into one: it propagates, nginx's
    * `auth_request` then fails the request with a 5xx, and a client keeps its session on a 5xx.
+   *
+   * A token carrying `rti` (every one minted since migration 037) is also the proof that the refresh
+   * token minted beside it was received - `isLive` records it, which ends the previous refresh token's
+   * acceptance (`docs/wiki/sessions.md`). A token without it proves nothing, and is still live.
    */
   private async sessionOfToken(payload: {
     sub: string;
     sid?: unknown;
+    rti?: unknown;
   }): Promise<{ state: 'live'; sessionId: string } | { state: 'ended' }> {
     if (typeof payload.sid !== 'string' || payload.sid.length === 0) {
       this.logger.warn(
@@ -1479,7 +1500,10 @@ export class AuthController {
     }
     let live: boolean;
     try {
-      live = await this.authSessions.isLive(payload.sid, payload.sub);
+      live =
+        typeof payload.rti === 'string' && payload.rti.length > 0
+          ? await this.authSessions.isLive(payload.sid, payload.sub, new Date(), payload.rti)
+          : await this.authSessions.isLive(payload.sid, payload.sub);
     } catch (e) {
       this.logger.error(
         `Access check FAILED: could not read session sid=${payload.sid}: ${e instanceof Error ? e.message : String(e)}`

@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * is the cookie, so on those runtimes the credential is carried explicitly - and the two things that
  * make that safe are pinned here: it is SENT, and the rotated value is on DISK before the refresh
  * resolves. The second is not a detail. Rotation makes durability part of the protocol: a lost write
- * hands the next cold start a spent token, which the server reads as a replay 60 s later and answers
+ * hands the next cold start a spent token, which the server reads as a replay once the new one is used and answers
  * by deleting the session row (WP-ANDROID-SESS-1).
  */
 
@@ -35,7 +35,7 @@ vi.mock('$lib/stores/user', () => ({
   clearUserLocally: vi.fn(),
 }));
 
-const { refresh, setToken } = await import('$lib/stores/auth');
+const { refresh, setToken, getToken } = await import('$lib/stores/auth');
 
 function jwtWith(exp: number): string {
   return 'h.' + btoa(JSON.stringify({ sub: 'user-1', exp })) + '.s';
@@ -93,6 +93,41 @@ describe('the refresh credential a native runtime carries itself', () => {
     // Order, not merely occurrence: returning first would let a caller act on a session whose only
     // durable credential is the one the server has just stopped accepting.
     expect(events).toEqual(['request', 'write:rotated-credential']);
+  });
+
+  // THE SERVER READS THE ACCESS TOKEN'S FIRST USE AS THE PROOF THE ROTATED CREDENTIAL WAS RECEIVED,
+  // and stops answering the previous one from then on (docs/wiki/sessions.md). Handed out while the
+  // write is still pending, a request could prove a receipt that a process death then undoes.
+  it('hands the new access token to no caller until the rotated credential is on disk', async () => {
+    let finishWrite: () => void = () => {};
+    writeNativeRefreshToken.mockImplementationOnce(
+      (token: string) =>
+        new Promise<void>((resolve) => {
+          events.push('write-start:' + token);
+          finishWrite = () => {
+            events.push('write-done');
+            resolve();
+          };
+        })
+    );
+    const fresh = rotation(true);
+    const freshToken = ((await fresh.clone().json()) as { access_token: string }).access_token;
+    fetchMock.mockResolvedValue(fresh);
+
+    const pending = refresh();
+    await vi.waitFor(() => expect(events).toContain('write-start:rotated-credential'));
+    // A caller arriving mid-write joins the refresh in flight instead of reading the token early.
+    const caller = getToken().then((t) => {
+      events.push('caller');
+      return t;
+    });
+    await Promise.resolve();
+    expect(events).not.toContain('caller');
+
+    finishWrite();
+    await expect(pending).resolves.toBe(freshToken);
+    await expect(caller).resolves.toBe(freshToken);
+    expect(events).toEqual(['write-start:rotated-credential', 'write-done', 'caller']);
   });
 
   it('does not touch the store on a runtime whose cookie works', async () => {

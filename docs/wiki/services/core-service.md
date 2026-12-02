@@ -62,7 +62,7 @@ The refresh JWT carries two new claims:
 Verifying the signature is therefore no longer enough to be let in - the token must also name a
 live session **and** be the one that session expects.
 
-#### Replay detection, and the grace window that keeps it honest
+#### Replay detection, and the grace that keeps it honest
 
 A `jti` that is neither current nor freshly rotated has already been spent, which means the cookie
 exists in two places. The session is **destroyed**, not merely refused: logging the event and
@@ -72,9 +72,12 @@ succeeds and the alarm is decorative. Le Cercle shipped that weaker version and 
 
 That rule cannot be applied naively. Two tabs of the same browser share one cookie, so a
 double refresh is routine: exactly one wins, and the loser presents a token one generation old
-through no fault of anyone. `previousTokenId` + `rotatedAt` keep the replaced token acceptable for
-`ROTATION_GRACE_SECONDS` (60 s), during which the server hands back the **current** token without
-rotating again. Only a token older than that, or reused after the window, counts as theft.
+through no fault of anyone, and a phone whose rotation answer was lost comes back hours later with
+the token it sent. `previousTokenId` keeps the replaced token answerable - the server hands back the
+**current** token without rotating again - until `tokenReceivedAt` records that the current one was
+RECEIVED: the first use of an access token whose `rti` claim names it (migration 037, since
+2026-12-02; a 60 s clock until then). Only a token two rotations old, or the previous one after that
+receipt, counts as theft ([sessions](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)).
 
 The rotation itself is a single conditional `UPDATE ... WHERE "tokenId" = :presented`, so the race
 is settled by the database rather than by a read-then-write in the service.

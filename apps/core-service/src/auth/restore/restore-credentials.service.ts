@@ -13,7 +13,7 @@ import {
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import { AuthSession } from '../entities/auth-session.entity';
-import { isPreviousTokenInGrace, SWEEP_INTERVAL_MS } from '../auth-sessions.service';
+import { isPreviousTokenAnswerable, SWEEP_INTERVAL_MS } from '../auth-sessions.service';
 import { EndedSession, SessionPushEndService } from '../session-push-end.service';
 import { RestoreChallengeSpent, RestoreCredential } from './restore-credential.entity';
 import {
@@ -214,7 +214,7 @@ export class RestoreCredentialsService implements OnModuleInit, OnModuleDestroy 
    * (exists, belongs to the caller, not past `expiresAt`), because a key is worth no more than it.
    *
    * With `tokenId`, also that it is the session's CURRENT refresh id - or the one its last rotation
-   * replaced, inside the SAME grace window a refresh grants ({@link isPreviousTokenInGrace}). A
+   * replaced, for as long as a refresh still answers it ({@link isPreviousTokenAnswerable}). A
    * registration demands it: a refresh credential the rotation has moved past is one somebody else
    * may hold, and accepting it would let a thief plant a key without ever rotating - so the fork
    * detection never fires. The grace token is accepted because a start runs its refresh and this
@@ -229,13 +229,19 @@ export class RestoreCredentialsService implements OnModuleInit, OnModuleDestroy 
   ): Promise<boolean> {
     const row = await this.sessions.findOne({
       where: { id: sessionId, userId },
-      select: { id: true, expiresAt: true, tokenId: true, previousTokenId: true, rotatedAt: true },
+      select: {
+        id: true,
+        expiresAt: true,
+        tokenId: true,
+        previousTokenId: true,
+        tokenReceivedAt: true,
+      },
     });
     if (!row || row.expiresAt.getTime() <= now.getTime()) return false;
     if (
       tokenId !== undefined &&
       row.tokenId !== tokenId &&
-      !isPreviousTokenInGrace(row, tokenId, now)
+      !isPreviousTokenAnswerable(row, tokenId)
     ) {
       this.logger.warn(
         `[RESTORE] sid=${sessionId} presented a refresh credential that is not its current one`

@@ -297,9 +297,35 @@ describe('AuthController sessions', () => {
 
       const access = jwt.verify(body.access_token, JWT_SECRET) as { sub: string; sid?: string };
       // `type: 'access'` is what every websocket handshake checks: losing it breaks them silently.
+      // `rti` is the refresh `jti` minted in the same response: its first use proves the receipt.
       expect(access).toEqual(
-        expect.objectContaining({ sub: 'user-1', sid: 'sid-1', type: 'access' })
+        expect.objectContaining({ sub: 'user-1', sid: 'sid-1', type: 'access', rti: 'jti-2' })
       );
+    });
+
+    // The previous token answered: the access token names the CURRENT refresh jti handed back, so its
+    // use is the proof that the client finally received it.
+    it('mints the access token of a reissue against the current refresh jti it hands back', async () => {
+      sessions.rotate.mockResolvedValue({
+        status: 'reissued',
+        tokenId: 'jti-current',
+        expiresAt: new Date(Date.now() + 1000),
+      });
+      const req = makeReq({
+        cookies: {
+          canari_refresh: signRefresh({
+            sub: 'user-1',
+            type: 'refresh',
+            sid: 'sid-1',
+            jti: 'jti-previous',
+          }),
+        },
+      });
+
+      const body = await controller.refreshToken(req, makeRes().res);
+
+      const access = jwt.verify(body.access_token, JWT_SECRET) as { rti?: string };
+      expect(access.rti).toBe('jti-current');
     });
 
     it('hands back the avatar token of the SAME session beside the access token', async () => {
@@ -843,6 +869,8 @@ describe('AuthController sessions', () => {
       const access = jwt.verify(body.access_token, JWT_SECRET) as { sid?: string };
       // `type: 'access'` is what every websocket handshake checks: losing it breaks them silently.
       expect(access).toEqual(expect.objectContaining({ sid: 'sid-new', type: 'access' }));
+      const cookieJti = (jwt.decode(out.cookies['canari_refresh']) as { jti?: string }).jti;
+      expect(access).toEqual(expect.objectContaining({ rti: cookieJti }));
       const cookie = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as { type?: string };
       expect(cookie.type).toBe('refresh');
       expect(cookie).not.toHaveProperty('admin');
@@ -1388,6 +1416,23 @@ describe('AuthController sessions', () => {
       expect(out.headers['X-User-Id']).toBe('user-1');
       expect(out.headers['X-Global-Admin']).toBe('true');
       expect(out.headers['X-Session-Id']).toBe(SID);
+    });
+
+    // THE PROOF OF RECEIPT: an access token naming the refresh jti minted beside it hands that jti to
+    // the liveness read, which records the first use - and the previous refresh token stops being
+    // answered from then on (docs/wiki/sessions.md).
+    it('hands the refresh jti an access token was minted beside to the liveness read, as its receipt', async () => {
+      const out = makeRes();
+      const bearer = jwt.sign(
+        { sub: 'user-1', admin: false, type: 'access', sid: SID, rti: 'jti-current' },
+        JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+
+      await controller.verify(makeReq({ bearer }), out.res);
+
+      expect(sessions.isLive).toHaveBeenCalledWith(SID, 'user-1', expect.any(Date), 'jti-current');
+      expect(out.headers['X-Logged-In']).toBe('true');
     });
 
     /**

@@ -1,0 +1,176 @@
+/// <reference types="jest" />
+
+/**
+ * THE PREVIOUS REFRESH TOKEN IS ANSWERED UNTIL THE CURRENT ONE IS PROVEN RECEIVED - against a real
+ * PostgreSQL, through a real TypeORM DataSource (docs/wiki/sessions.md, "The previous token is answered
+ * until the current one is proven received"). Migration 037 applied over the table an older release
+ * built and replayed; the rotation clearing the receipt in the SAME statement that changes `tokenId`;
+ * the receipt write conditional on the token it names, so a receipt and a rotation racing on one row
+ * can never mark the token the rotation just issued - none of which the in-memory spec can vouch for.
+ *
+ * GATED ON `CORE_IT_DATABASE_URL`, like `session-push-end.integration.spec.ts`: skipped without it, and
+ * run by the `boot-nest-apps` job in `ci.yml` against the database the boot just used. Its tables live
+ * in a throwaway schema.
+ *
+ *   CORE_IT_DATABASE_URL=postgres://user:pass@localhost:5432/auth_db bun run test -- refresh-receipt.integration
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Logger } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { AuthSession } from './entities/auth-session.entity';
+import { DeviceRevokedSession } from './entities/device-revoked-session.entity';
+import { AuthSessionsService } from './auth-sessions.service';
+import { SessionPushEndService } from './session-push-end.service';
+
+jest.mock('axios');
+
+const URL = process.env.CORE_IT_DATABASE_URL;
+const maybe = URL ? describe : describe.skip;
+
+const MIGRATION = readFileSync(
+  join(__dirname, '..', 'migrations', '037_auth_session_token_received.sql'),
+  'utf8'
+);
+const PUSH_END_MIGRATION = readFileSync(
+  join(__dirname, '..', 'migrations', '016_session_push_endings.sql'),
+  'utf8'
+);
+
+maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
+  const schema = `refresh_receipt_it_${Date.now()}`;
+  let ds: DataSource;
+  let sessions: AuthSessionsService;
+
+  beforeAll(async () => {
+    const admin = new DataSource({ type: 'postgres', url: URL });
+    await admin.initialize();
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    await admin.destroy();
+    ds = new DataSource({
+      type: 'postgres',
+      url: URL,
+      entities: [AuthSession, DeviceRevokedSession],
+      synchronize: true,
+      extra: { options: `-c search_path=${schema}` },
+    });
+    await ds.initialize();
+    // The column is the MIGRATION's, not `synchronize`'s: dropped, then 037 applied over a table with
+    // live rows - TWICE, as the deploy ledger replays a file whose successor failed.
+    await ds.query(`ALTER TABLE auth_sessions DROP COLUMN "tokenReceivedAt"`);
+    await ds.query(
+      `INSERT INTO auth_sessions (id, "userId", "tokenId", "previousTokenId", "rotatedAt", "expiresAt")
+       VALUES (gen_random_uuid(), 'pre-deploy', gen_random_uuid(), gen_random_uuid(), now() - interval '1 day', now() + interval '1 day')`
+    );
+    await ds.query(MIGRATION);
+    await ds.query(MIGRATION);
+    await ds.query(PUSH_END_MIGRATION);
+    for (const level of ['log', 'warn', 'error', 'debug'] as const) {
+      jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+    }
+    sessions = new AuthSessionsService(
+      ds.getRepository(AuthSession),
+      new SessionPushEndService(ds),
+      ds.getRepository(DeviceRevokedSession)
+    );
+  }, 60_000);
+
+  afterAll(async () => {
+    await ds?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await ds?.destroy();
+    jest.restoreAllMocks();
+  }, 60_000);
+
+  beforeEach(async () => {
+    await ds.query(`DELETE FROM session_push_endings`);
+    await ds.query(`DELETE FROM auth_sessions WHERE "userId" <> 'pre-deploy'`);
+  });
+
+  async function row(id: string): Promise<AuthSession | null> {
+    return ds.getRepository(AuthSession).findOne({ where: { id } });
+  }
+
+  it('adds the column as nullable with no backfill: a row from before the deploy reads as not yet received', async () => {
+    const [col] = await ds.query(
+      `SELECT is_nullable, column_default, data_type FROM information_schema.columns
+       WHERE table_schema = $1 AND table_name = 'auth_sessions' AND column_name = 'tokenReceivedAt'`,
+      [schema]
+    );
+    expect(col).toEqual({
+      is_nullable: 'YES',
+      column_default: null,
+      data_type: 'timestamp with time zone',
+    });
+    const [old] = await ds.query(
+      `SELECT "tokenReceivedAt" FROM auth_sessions WHERE "userId" = 'pre-deploy'`
+    );
+    expect(old.tokenReceivedAt).toBeNull();
+  });
+
+  it('answers the previous token a day after the rotation while the current one was never used', async () => {
+    const opened = await sessions.create('user-1');
+    const lost = await sessions.rotate(opened.sessionId, opened.tokenId);
+    if (lost.status !== 'rotated') throw new Error('setup');
+    await ds.query(
+      `UPDATE auth_sessions SET "rotatedAt" = now() - interval '1 day' WHERE id = $1`,
+      [opened.sessionId]
+    );
+
+    const back = await sessions.rotate(opened.sessionId, opened.tokenId);
+
+    expect(back.status === 'reissued' && back.tokenId).toBe(lost.tokenId);
+    expect((await row(opened.sessionId))?.tokenId).toBe(lost.tokenId);
+  });
+
+  it('records the receipt once, and reads the previous token as a replay from then on', async () => {
+    const opened = await sessions.create('user-1');
+    const first = await sessions.rotate(opened.sessionId, opened.tokenId);
+    if (first.status !== 'rotated') throw new Error('setup');
+
+    expect(await sessions.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId)).toBe(true);
+    const recorded = (await row(opened.sessionId))?.tokenReceivedAt;
+    expect(recorded).toBeInstanceOf(Date);
+    await sessions.isLive(opened.sessionId, 'user-1', new Date(Date.now() + 5_000), first.tokenId);
+    expect((await row(opened.sessionId))?.tokenReceivedAt?.getTime()).toBe(recorded?.getTime());
+
+    expect((await sessions.rotate(opened.sessionId, opened.tokenId)).status).toBe('replayed');
+    expect(await row(opened.sessionId)).toBeNull();
+  });
+
+  it('clears the receipt in the rotating statement, and a receipt for the replaced token writes nothing', async () => {
+    const opened = await sessions.create('user-1');
+    const first = await sessions.rotate(opened.sessionId, opened.tokenId);
+    if (first.status !== 'rotated') throw new Error('setup');
+    await sessions.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
+    const second = await sessions.rotate(opened.sessionId, first.tokenId);
+    if (second.status !== 'rotated') throw new Error('setup');
+
+    expect((await row(opened.sessionId))?.tokenReceivedAt).toBeNull();
+    // A request still carrying the access token minted beside the replaced token.
+    await sessions.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
+    expect((await row(opened.sessionId))?.tokenReceivedAt).toBeNull();
+  });
+
+  // A receipt and a rotation of one row, concurrently, many times: whatever order the database picks,
+  // a recorded receipt only ever names the token that was current when it was written - never the
+  // one the racing rotation issued, which nobody has received yet.
+  it('never marks the token a racing rotation just issued as received', async () => {
+    for (let i = 0; i < 25; i++) {
+      const opened = await sessions.create(`racer-${i}`);
+      const first = await sessions.rotate(opened.sessionId, opened.tokenId);
+      if (first.status !== 'rotated') throw new Error('setup');
+
+      const [, second] = await Promise.all([
+        sessions.isLive(opened.sessionId, `racer-${i}`, new Date(), first.tokenId),
+        sessions.rotate(opened.sessionId, first.tokenId),
+      ]);
+      if (second.status !== 'rotated') throw new Error('setup');
+
+      const after = await row(opened.sessionId);
+      expect(after?.tokenId).toBe(second.tokenId);
+      expect(after?.tokenReceivedAt).toBeNull();
+      // So the token the racing rotation replaced is still answered: nobody has used the new one.
+      expect((await sessions.rotate(opened.sessionId, first.tokenId)).status).toBe('reissued');
+    }
+  });
+});

@@ -185,30 +185,29 @@ let _noNetworkSpellFailure: TransportFailureError | RequestDeadlineError | null 
  * How long a refresh waits for its response head before it is a transport failure
  * ({@link RequestDeadlineError}), never an answer - so it can never log anyone out.
  *
- * THE ROTATION IS WHAT PICKS THE NUMBER. The server rotates the refresh token on RECEIPT, so a
+ * THE ROTATION IS WHY A DEADLINE IS SAFE HERE. The server rotates the refresh token on RECEIPT, so a
  * deadline can abandon a refresh the server already executed and lose the new token. That loses the
- * RESPONSE, not the session: the replaced token stays valid for `ROTATION_GRACE_SECONDS` (60 s,
- * `apps/core-service/src/auth/auth-sessions.service.ts`), and presenting it again inside that window
- * is answered with the CURRENT token, rotating nothing - PROVIDED it is presented again inside
- * that window.
+ * RESPONSE, not the session: the replaced token is answered with the CURRENT one, rotating nothing,
+ * for as long as no access token minted beside the current one has been used
+ * (`isPreviousTokenAnswerable`, `apps/core-service/src/auth/auth-sessions.service.ts`) - and this
+ * client publishes that access token only once the refresh token is durable (`_doRefresh`), so a
+ * lost answer is never proven received. No clock: the grace ends on that fact, not after 60 s
+ * (docs/wiki/sessions.md).
  *
- * NOTHING ELSE GUARANTEES A NEXT REFRESH, so the refresh re-sends itself, ONCE, at once, with the
- * SAME credential ({@link REFRESH_DEADLINE_RESENDS}) - the stored copy where the client carries it
- * (`X-Canari-Refresh`), the jar's current cookie otherwise. A cold start's `hasStoredSession` swallows the
- * failure and leaves the user on the login screen, the no-network gate holds refreshes until a
- * reconnect, and a backgrounded app makes no call at all - so "the next caller is the retry" could
- * leave a rotation lost until the grace ran out and the next refresh revoked the session as a replay.
- * The re-send is safe by the server's construction: a first request that never arrived means the
- * re-send rotates normally; one that did arrive means the re-send gets the grace answer. Never a
- * double rotation. The bound that must fit in the 60 s grace is the RE-SEND'S ARRIVAL, which the
- * server sees about one deadline (20 s) after the rotation the first request caused - not the 40 s
- * the two deadlines take in total.
+ * The refresh still re-sends itself, ONCE, at once, with the SAME credential
+ * ({@link REFRESH_DEADLINE_RESENDS}) - the stored copy where the client carries it
+ * (`X-Canari-Refresh`), the jar's current cookie otherwise - because a cold start's
+ * `hasStoredSession` swallows the failure and would leave the user on the login screen for a link
+ * that is merely slow. The re-send is safe by the server's construction: a first request that never
+ * arrived means the re-send rotates normally; one that did arrive means the re-send is answered with
+ * the token it issued. Never a double rotation. **One case is accepted:** an abandoned original
+ * delivered to the server AFTER the re-send rotated AND this client used that answer reads as a
+ * second holder and revokes the session - any retry of a rotating request has that case.
  *
  * It is the read class's number and the call is labelled `read`, on purpose: what the deadline policy
  * needs is a call that may be re-sent once without a second effect, which is what a GET is and what
- * this POST is inside the grace. With NO deadline the same lost response is worse, not safer: an
- * engine that gives up after minutes has also spent the grace, and the next refresh is read as a
- * replay and revokes the session.
+ * this POST is while its answer is unreceived. With NO deadline a stalled link holds every request of
+ * a cold open behind this one for as long as the engine tolerates, minutes.
  */
 export const REFRESH_DEADLINE_MS = DEADLINE_MS.read;
 
@@ -1392,20 +1391,13 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // token for another account must never reach the socket cookie, or the gateway registers this
   // device's id under it (measured 2026-10-10, see `tokenIdentity.svelte.ts`).
   const identityOk = checkTokenIdentity(data.access_token, currentUserId());
-  if (identityOk) {
-    _accessToken = data.access_token;
-    setWsSessionCookie(data.access_token);
-    // The avatar token rides with the access token, minted for the same session (`avatarUrl.ts`).
-    setAvatarToken(data.avatar_token);
-  } else {
-    _accessToken = null;
-    clearWsSessionCookie();
-    setAvatarToken(null);
-  }
-  // The credential ROTATED. Where we carry it ourselves, the new value must be on disk before this
-  // function returns: the server will refuse the old one from now on, and 60 s later will read it as
-  // a REPLAY and delete the session row. A server that answered 200 without one would leave this
-  // device holding a token it has just invalidated, so say so rather than storing nothing.
+  // The credential ROTATED. Where we carry it ourselves, the new value must be on disk BEFORE the
+  // access token minted beside it is published below: the server reads the first use of that access
+  // token as the proof this client RECEIVED the new refresh token, and from then on reads the old one
+  // as a REPLAY that deletes the session row (docs/wiki/sessions.md). Published first, a request
+  // could prove a receipt that a process death during the write then undoes. A server that answered
+  // 200 without one would leave this device holding a token it has just invalidated, so say so
+  // rather than storing nothing.
   if (bodyTransport) {
     if (data.refresh_token) {
       await writeNativeRefreshToken(data.refresh_token);
@@ -1420,15 +1412,27 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
       );
     }
   }
-  // The refresh token ROTATED: the cookie the server just set is the only one it will accept from
-  // now on, and the previous one becomes a replay 60 s later. On Android that cookie is in WebView
-  // memory only, so a process death before Chromium's own commit timer would hand the next cold
-  // start the superseded value and get the session revoked (WP-ANDROID-SESS-1).
+  // The refresh token ROTATED: the cookie the server just set is the only one it will accept once the
+  // access token below is used. On Android that cookie is in WebView memory only, so a process death
+  // before Chromium's own commit timer would hand the next cold start the superseded value and get
+  // the session revoked (WP-ANDROID-SESS-1).
   await flushAndroidCookies('refresh');
-  // AND ACROSS THE TWO WRITES ABOVE: a sign-out begun during them has already dropped the token set
-  // above, and what follows (the credential declared alive, the identity restored) must not undo it.
+  // AND ACROSS THE TWO WRITES ABOVE: a sign-out begun during them must not see the token published,
+  // and what follows (the credential declared alive, the identity restored) must not undo it.
   const droppedAfterWrites = supersededBySignOut('answer');
   if (droppedAfterWrites) throw droppedAfterWrites;
+  // ONLY NOW, with the refresh token durable, is the access token handed to any caller: its first
+  // use is the receipt on which the server stops answering the previous refresh token.
+  if (identityOk) {
+    _accessToken = data.access_token;
+    setWsSessionCookie(data.access_token);
+    // The avatar token rides with the access token, minted for the same session (`avatarUrl.ts`).
+    setAvatarToken(data.avatar_token);
+  } else {
+    _accessToken = null;
+    clearWsSessionCookie();
+    setAvatarToken(null);
+  }
   // The session answered AND rotated, so both the verdict and the latch are void.
   noteRefreshCredentialAlive();
 
