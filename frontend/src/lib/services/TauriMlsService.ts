@@ -67,7 +67,12 @@ import {
 } from './notificationReport';
 import { pushOutcomeForReport, reconcilePushRegistration } from './PushNotificationService';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
-import { toBase64, toHex, type MlsStateWriteLatch } from '$lib/utils/hex';
+import {
+  MlsCheckpointNotWrittenError,
+  toBase64,
+  toHex,
+  type MlsStateWriteLatch,
+} from '$lib/utils/hex';
 import type { StateLedgerChanges } from '$lib/mls-client/stateLedgers';
 import { noteFrameKept } from '$lib/mls-client/keptKeyGroupFrames';
 import { isTauriRuntime } from '$lib/utils/openExternal';
@@ -1247,6 +1252,13 @@ export class TauriMlsService extends BaseMlsService {
         await this.persistCheckpoint().catch((e) => {
           // REFUSED KEEPS ITS MEANING: a refusal at `rows` leaves the file behind the frames whose
           // rows are not stored, which the server still lists - the next checkpoint writes the rest.
+          // That refusal was said at ERROR where it was decided (`holdRowsForExport`): one line.
+          if (e instanceof MlsCheckpointNotWrittenError && e.step === 'rows') {
+            console.info(
+              '[MLS][Tauri] The live state after a skipped reload is not written yet: its rows come first (said above)'
+            );
+            return;
+          }
           console.error('[MLS][Tauri] Persist of the live state after a skipped reload failed:', e);
         });
         return;
@@ -1442,9 +1454,14 @@ export class TauriMlsService extends BaseMlsService {
     return true;
   }
 
-  protected async changeDeviceKeyImpl(newDeviceKeyB64: string): Promise<void> {
+  protected async changeDeviceKeyImpl(
+    newDeviceKeyB64: string,
+    _latch: MlsStateWriteLatch,
+    ledgers?: StateLedgerChanges
+  ): Promise<void> {
     this._deviceKeyB64 = newDeviceKeyB64;
-    await this.persistState(newDeviceKeyB64);
+    // The ledgers ride the same command, applied before its export (`stateLedgers.ts`).
+    await this.persistState(newDeviceKeyB64, ledgers);
 
     // Always regenerate the keystore key for background push, regardless of the biometric flag.
     // The keystore key is required for FCM decryption even without biometrics.

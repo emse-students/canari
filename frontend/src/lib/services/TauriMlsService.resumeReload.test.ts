@@ -17,6 +17,12 @@ import { MlsReloadFailedError, MlsSessionVacantError } from '$lib/mls-client';
 import { StagedCommitPendingError } from '$lib/mls-client/commitSubmission';
 import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
 import type { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
+import {
+  hydrateStateLedgers,
+  resetStateLedgersForTests,
+  STATE_LEDGER,
+} from '$lib/mls-client/stateLedgers';
+import { markHistoryFrameConsumed, resetSeenCipherCacheForTests } from '$lib/utils/chat/history';
 
 /**
  * The resume reload must not put a ratchet BACK, and the refusal is decided natively.
@@ -194,6 +200,28 @@ describe('TauriMlsService.reloadStateFromDisk - the resume that must not rewind 
     expect(commands()).toContain('sauvegarder_mls_et_persister');
     expect(handedOffAtPersist).toBe(false);
     error.mockRestore();
+  });
+
+  // The live-ahead write is a CHECKPOINT: the seen marks staged since the last one ride the same
+  // command, so the advance never lands without them (a re-accusation at the next cold start).
+  it('the ledgers ride the live-ahead write', async () => {
+    const svc = makeService();
+    (svc as unknown as { userId: string }).userId = 'u-ledgers';
+    hydrateStateLedgers('u-ledgers', {});
+    markHistoryFrameConsumed('u-ledgers', 'g-read', 'fp-read');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'recharger_mls_au_resume') return 'live-ahead';
+      if (cmd === 'lire_emis') return {};
+      return 8;
+    });
+    await svc.reloadStateFromDisk();
+    const write = invoke.mock.calls.find((c) => c[0] === 'sauvegarder_mls_et_persister');
+    expect(write?.[1]).toMatchObject({
+      ledgers: expect.objectContaining({ [STATE_LEDGER.seen('g-read')]: expect.any(String) }),
+    });
+    resetStateLedgersForTests();
+    resetSeenCipherCacheForTests();
   });
 
   it('survives a failed persist after live-ahead without aborting the resume', async () => {

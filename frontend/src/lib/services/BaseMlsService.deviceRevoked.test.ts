@@ -4,6 +4,7 @@
 vi.mock('$lib/services/TauriMlsService', () => ({ TauriMlsService: class {} }));
 vi.mock('$lib/services/WebMlsService', () => ({ WebMlsService: class {} }));
 
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import { BaseMlsService } from './BaseMlsService';
 import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
 import {
@@ -260,6 +261,8 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
       const seams = {
         persistCheckpoint: BaseMlsService.prototype.persistCheckpoint,
         holdRowsForExport: BaseMlsService.prototype['holdRowsForExport'],
+        checkpointBody: BaseMlsService.prototype['checkpointBody'],
+        checkpointTurns: new CheckpointTurns(),
         rowsOwed: new RowsOwedLedger(),
         bulkIngestObservers: [],
         changeDeviceKey: BaseMlsService.prototype.changeDeviceKey,

@@ -17,6 +17,7 @@ vi.mock('$lib/utils/chat/history', () => ({
   noteFrameConsumed: vi.fn(),
 }));
 
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { closeMlsDb } from '$lib/utils/hex';
@@ -49,6 +50,8 @@ function makeCtx(observers: unknown[], overrides: Record<string, unknown> = {}) 
     stageCheckpointLedgers: BaseMlsService.prototype['stageCheckpointLedgers'],
     emittedForCheckpoint: BaseMlsService.prototype['emittedForCheckpoint'],
     holdRowsForExport: BaseMlsService.prototype['holdRowsForExport'],
+    checkpointBody: BaseMlsService.prototype['checkpointBody'],
+    checkpointTurns: new CheckpointTurns(),
     rowsOwed: new RowsOwedLedger(),
     ...overrides,
   };

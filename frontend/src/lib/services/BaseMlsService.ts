@@ -75,6 +75,7 @@ import {
   activeMlsStatePersister,
 } from '$lib/mls-client/mlsStatePersisterRegistry';
 import { RowsOwedLedger, type RowOwed } from '$lib/mls-client/rowsOwed';
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import {
   MAX_BURN_GENERATIONS,
   OwedSendBurnFailedError,
@@ -1059,6 +1060,12 @@ export abstract class BaseMlsService implements IMlsService {
    * checkpoint waits for before it exports ({@link oweRow}, {@link persistCheckpoint}).
    */
   private readonly rowsOwed = new RowsOwedLedger();
+
+  /**
+   * Checkpoints overlap, a re-seal under a new key overlaps nothing ({@link CheckpointTurns}): a
+   * checkpoint that read the old key must never land after the re-seal ({@link changeDeviceKey}).
+   */
+  private readonly checkpointTurns = new CheckpointTurns();
 
   /** See {@link IMlsService.oweRow}. */
   oweRow(): Promise<RowOwed> {
@@ -6183,6 +6190,31 @@ export abstract class BaseMlsService implements IMlsService {
    * sets the latch in the very transaction that refuses it.
    */
   async persistCheckpoint(options?: { endsDocumentOnRefusal?: boolean }): Promise<void> {
+    // A TURN BEFORE ANYTHING IS READ: a re-seal asked earlier runs first, and the key read below is
+    // the one it left ({@link CheckpointTurns}).
+    const endTurn = await this.checkpointTurns.shared();
+    try {
+      await this.checkpointBody(
+        // Read INSIDE the turn, at the write: a re-seal cannot move it until this checkpoint settled.
+        (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers),
+        options
+      );
+    } finally {
+      endTurn();
+    }
+  }
+
+  /**
+   * THE ONE CHECKPOINT BODY, shared by {@link persistCheckpoint} and the re-seal of
+   * {@link changeDeviceKey}: the follower and latch refusals, both holds of rows before ratchet in
+   * their order, the ledgers staged in the same write (restaged on a failure), the decrypt gate
+   * reopened at the capture where the platform has one. Only the WRITER differs - the current key's
+   * checkpoint, or the re-seal under the new key - so neither path can drift from the other.
+   */
+  private async checkpointBody(
+    write: (latch: MlsStateWriteLatch, ledgers?: StateLedgerChanges) => Promise<void>,
+    options?: { endsDocumentOnRefusal?: boolean }
+  ): Promise<void> {
     // A CHECKPOINT HOLDS THE LEAD FROM ITS EXPORT UNTIL ITS PUT SETTLED (`leadHolds.ts`): the
     // session it belongs to may end while it seals, and given up then, the latch refuses the put as a
     // follower's. NOT across the row waits before the export (second review of #4053): those end when
@@ -6242,8 +6274,7 @@ export abstract class BaseMlsService implements IMlsService {
         // applies the ledgers and exports in this same turn, so every mark staged describes an advance
         // the export holds.
         try {
-          const writing = this.writeCheckpoint(
-            this.currentDeviceKeyB64,
+          const writing = write(
             {
               isEnded: () => this.stateWritesEnded === true,
               holdsNoLead: refusesCommitsHere,
@@ -6443,31 +6474,28 @@ export abstract class BaseMlsService implements IMlsService {
    * field moves only AFTER the impl resolves - a re-seal that threw leaves the durable blob under
    * the old key, so the old key is what still describes it.
    *
-   * THE RE-SEAL IS AN EXPORT, SO IT TAKES THE TWO HOLDS A CHECKPOINT TAKES, IN ITS ORDER (rows before
-   * ratchet, review of #3851): first the frames between their decrypt and their row
-   * ({@link RowsOwedLedger}), then the rows the observers hold in memory ({@link holdRowsForExport}),
-   * both kept until the re-seal settled. Without them a key change during a drain made durable an
-   * advance whose row was only in memory. A row that cannot be stored REFUSES the change as it
-   * refuses a checkpoint ({@link MlsCheckpointNotWrittenError} at `rows`): nothing was re-sealed, the
-   * key does not move, and the caller's interrupted change is finished by the recovery. The ledgers
-   * are not staged here: marks left pending ride the next checkpoint, the survivable direction.
+   * THE RE-SEAL IS A CHECKPOINT UNDER ANOTHER KEY, AND RUNS THE SAME BODY ({@link checkpointBody},
+   * rows before ratchet, reviews of #3851 and #4375): the frames between their decrypt and their row,
+   * then the rows the observers hold in memory, are stored before the export; the ledgers are staged
+   * into the same write (restaged if it fails). A row that cannot be stored REFUSES the change
+   * ({@link MlsCheckpointNotWrittenError} at `rows`): nothing was re-sealed, the key does not move,
+   * and the caller's interrupted change is finished by the recovery. It runs in an EXCLUSIVE turn
+   * ({@link CheckpointTurns}), so no checkpoint holding the old key lands after it.
    */
   async changeDeviceKey(newDeviceKeyB64: string): Promise<void> {
     if (this.stateWritesEnded === true) throw new MlsStateWriteRefusedError('ended');
-    const releaseOwed = await this.rowsOwed.hold();
+    // AN EXCLUSIVE TURN: every checkpoint in flight settles under the old key first, and none starts
+    // until the key below has moved - a checkpoint landing after the re-seal under the old key left
+    // the state sealed under a key the vault no longer holds (review of #4375).
+    const endTurn = await this.checkpointTurns.exclusiveTurn();
     try {
-      const releaseRows = await this.holdRowsForExport();
-      try {
-        await this.changeDeviceKeyImpl(newDeviceKeyB64, {
-          isEnded: () => this.stateWritesEnded === true,
-        });
-      } finally {
-        releaseRows();
-      }
+      await this.checkpointBody((latch, ledgers) =>
+        this.changeDeviceKeyImpl(newDeviceKeyB64, latch, ledgers)
+      );
+      this.currentDeviceKeyB64 = newDeviceKeyB64;
     } finally {
-      releaseOwed();
+      endTurn();
     }
-    this.currentDeviceKeyB64 = newDeviceKeyB64;
   }
 
   /**
@@ -6776,7 +6804,8 @@ export abstract class BaseMlsService implements IMlsService {
   /** `latch`: as on {@link writeCheckpoint}, read at the put. */
   protected abstract changeDeviceKeyImpl(
     newDeviceKeyB64: string,
-    latch: MlsStateWriteLatch
+    latch: MlsStateWriteLatch,
+    ledgers?: StateLedgerChanges
   ): Promise<void>;
   protected abstract generateKeyPackageImpl(deviceKeyB64: string): Promise<DatedKeyPackage>;
   abstract publishKeyPackage(keyPackage: DatedKeyPackage): Promise<void>;

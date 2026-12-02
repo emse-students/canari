@@ -4746,12 +4746,23 @@ Two writes of the MLS state ran outside `persistCheckpoint`, so outside both hol
 #3851). Each could make durable a ratchet advance whose row was only in memory.
 
 - **The device-key change** (`BaseMlsService.changeDeviceKey`) re-seals the live state under the new
-  key, which is an export. It now takes the two holds a checkpoint takes, in the same order: the owed
-  rows (`RowsOwedLedger.hold`), then the buffered rows (`holdRowsForExport`). Both are kept until the
-  re-seal settled. A row that cannot be stored REFUSES the change as it refuses a checkpoint
-  (`MlsCheckpointNotWrittenError` at `rows`): nothing is re-sealed, the key does not move, and the
-  PIN change ends `interrupted at the mls step`, which the recovery finishes. The re-seal stages no
-  ledger. Marks left pending ride the next checkpoint, which is the survivable direction.
+  key, which is an export. It is now a CHECKPOINT UNDER ANOTHER KEY: it runs the same body as
+  `persistCheckpoint` (`checkpointBody`). The writer is the only difference: the re-seal instead of
+  the current key's write. The body does four things:
+  - it takes both holds, in their order;
+  - it stages the ledgers into the same write, and restages them if the write fails (review of #4375,
+    which caught the first build staging none);
+  - on the web, it reopens the decrypt gate at the capture;
+  - when a row cannot be stored, it REFUSES the change (`MlsCheckpointNotWrittenError` at `rows`).
+    Nothing is re-sealed, the key does not move, and the PIN change ends
+    `interrupted at the mls step`, which the recovery finishes.
+
+  **It runs in an EXCLUSIVE turn** (`CheckpointTurns`, review of #4375). A checkpoint that had read the
+  OLD key could otherwise land after the re-seal: native orders writes by the export lock, and the
+  web's version guard accepts a later capture. That left `mls.bin` sealed under a key the vault no
+  longer held, and a kill before the next checkpoint opened the recovery at the next launch. Now the
+  re-seal waits for every checkpoint in flight, every checkpoint asked meanwhile waits for it, and
+  the key moves inside the turn. Checkpoints still overlap one another.
 - **The Tauri resume's `live-ahead` write** (`TauriMlsService.reloadStateFromDisk`) was a bare
   `persistState`. It is now `persistCheckpoint`: both holds, and the ledgers staged in the same
   write. Before, that write left the seen marks for a later checkpoint, so a kill in between
@@ -4760,13 +4771,26 @@ Two writes of the MLS state ran outside `persistCheckpoint`, so outside both hol
   **The hand-off is released BEFORE the write.** A row mark could otherwise wait on an operation the
   hand-off parks, while the write waits on that mark. The reload has answered, so the parked work
   runs against the live state, and the write takes it too. A refusal is logged and the resume goes
-  on, as a failed persist did: the file stays behind frames the server still lists.
+  on, as a failed persist did: the file stays behind frames the server still lists. A refusal at
+  `rows` is said once, at ERROR, where it is decided; the resume adds one info line. **The resume can
+  wait on a hung row write**: the write waits for its rows like any checkpoint, and a row write that
+  never settles holds it (no timeout, for the reason given above).
 
-**Pinned by** `BaseMlsService.rowsBeforeRatchet.test.ts` ("changeDeviceKey - rows before ratchet":
-owed row, then buffered rows, then re-seal, then release; a decrypt asked during the re-seal waits;
-refused while a row cannot be stored, key unmoved; both holds released on a failed re-seal) and
-`TauriMlsService.resumeReload.test.ts` (a live-ahead write waits for an owed row, and is taken only
-once the hand-off is released).
+**Two more writers stay outside both holds**: the native `oublier_key_packages` and
+`generer_key_packages_et_persister` export `mls.bin` themselves, without ledgers
+([backlog](../../backlog.d/p2-the-native-key-package-writers-export-mls-bin-outside-the-checkpoint.md)).
+
+**Pinned by:**
+
+- `BaseMlsService.rowsBeforeRatchet.test.ts`, "changeDeviceKey - rows before ratchet": the owed row,
+  then the buffered rows, then the re-seal, then the release; a decrypt asked during the re-seal
+  waits; the change is refused while a row cannot be stored, and the key does not move; both holds
+  are released on a failed re-seal.
+- `BaseMlsService.checkpointLedgers.test.ts`, "changeDeviceKey": the ledgers ride the re-seal and are
+  restaged on failure; a checkpoint in flight settles before the re-seal, and one asked during it
+  writes under the NEW key, after it.
+- `TauriMlsService.resumeReload.test.ts`: a live-ahead write waits for an owed row, is taken only once
+  the hand-off is released, and carries the ledgers.
 
 #### A poison row is dropped, not kept (2026-11-19)
 
