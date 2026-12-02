@@ -20,14 +20,14 @@ _2026-12-02: line 2 is explained and fixed. The 21-byte frame after `disconnect`
 `{"type":"disconnect"}` (exactly 21 bytes), 2 to 4 ms after the first: one departure has two senders,
 the page's departure (`onPageDeparture`, `beforeunload` on `1.8.3`) and the screen's pause (`pauseSocket`,
 at the `visibilitychange` an unload fires, or the page-leaving release on the phone). 17 lines in 48 h of production `1.8.4`, each followed by a reconnect seconds later - a
-reload, never a client that stayed. The client now says it once per socket (`sayDepartureOnce` in
+reload, never a client that stayed. The client now says it once per socket (`departureAlreadySaid` and `noteDepartureSaid` in
 `BaseMlsService.ts`); the gateway's line stays, because any OTHER frame after `disconnect` is still
 a client that did not leave. The edge's one `recv() failed (104: Connection reset by peer)` of the
 same window (15:24:01 UTC) is the gateway ending one of those sockets, the same second. Line 3
 remains._
 
-3. **core-service: `CORS DENIED origin "null"`**, once. [nginx](../infrastructure/nginx.md) explains how
-   a `no-referrer` page makes a non-GET carry `Origin: null` and says WebKit and Firefox were never
-   measured - this is probably that. **Owed: that measurement on WebKit and Firefox (a POST from the
-   `no-referrer` receipt page), or the request's method and path in the line (four copies of
-   `cors-origins.ts`) so the next one names its page.**
+**Line 3 - core-service: `CORS DENIED origin "null"`**, once. [nginx](../infrastructure/nginx.md) explains how
+a `no-referrer` page makes a non-GET carry `Origin: null` and says WebKit and Firefox were never
+measured - this is probably that. **Owed: that measurement on WebKit and Firefox (a POST from the
+`no-referrer` receipt page), or the request's method and path in the line (four copies of
+`cors-origins.ts`) so the next one names its page.**

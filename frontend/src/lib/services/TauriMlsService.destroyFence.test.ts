@@ -47,6 +47,11 @@ function makeService() {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
+/** How many `disconnect` frames `socket` was handed. */
+const disconnectsOn = (socket: ReturnType<typeof nativeSocket>) =>
+  socket.send.mock.calls.filter(([f]: unknown[]) => f === JSON.stringify({ type: 'disconnect' }))
+    .length;
+
 describe('TauriMlsService - the native socket of a destroyed client', () => {
   beforeEach(() => {
     NativeWebSocket.connect.mockReset();
@@ -106,17 +111,41 @@ describe('TauriMlsService - the native socket of a destroyed client', () => {
     const socket = nativeSocket();
     NativeWebSocket.connect.mockResolvedValueOnce(socket);
     await svc.connect('token', svc.socketFence());
-    vi.spyOn(console, 'debug').mockImplementation(() => {});
 
     svc.sendDisconnect();
     svc.pauseSocket();
     await flush();
-    const disconnects = socket.send.mock.calls.filter(
-      ([f]: unknown[]) => f === JSON.stringify({ type: 'disconnect' })
-    );
-    expect(disconnects).toHaveLength(1);
+    expect(disconnectsOn(socket)).toBe(1);
     expect(socket.disconnect).toHaveBeenCalledTimes(1);
     expect(internals.ws).toBeNull();
+  });
+
+  it('the pause then the departure: one frame - the paused socket is gone', async () => {
+    const { svc } = makeService();
+    const socket = nativeSocket();
+    NativeWebSocket.connect.mockResolvedValueOnce(socket);
+    await svc.connect('token', svc.socketFence());
+
+    svc.pauseSocket();
+    svc.sendDisconnect();
+    await flush();
+    expect(disconnectsOn(socket)).toBe(1);
+  });
+
+  it('a socket opened after the pause says its own departure again', async () => {
+    const { svc } = makeService();
+    const first = nativeSocket();
+    const second = nativeSocket();
+    NativeWebSocket.connect.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    await svc.connect('token', svc.socketFence());
+    svc.pauseSocket();
+    await flush();
+
+    await svc.connect('token', svc.socketFence());
+    svc.sendDisconnect();
+    await flush();
+    expect(disconnectsOn(first)).toBe(1);
+    expect(disconnectsOn(second)).toBe(1);
   });
 
   it('no connect opens a socket on a destroyed client, and the attempt is accused', async () => {

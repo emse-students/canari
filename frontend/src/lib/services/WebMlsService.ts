@@ -759,9 +759,13 @@ export class WebMlsService extends BaseMlsService {
 
   /** Sends a disconnect control frame over the browser WebSocket so the gateway removes the presence key immediately. */
   sendDisconnect(): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.sayDepartureOnce(this.ws)) {
+    const ws = this.ws;
+    if (ws && ws.readyState === WebSocket.OPEN && !this.departureAlreadySaid(ws)) {
       try {
-        this.ws.send(JSON.stringify({ type: 'disconnect' }));
+        ws.send(JSON.stringify({ type: 'disconnect' }));
+        // Recorded only once the browser took the frame: `send` is synchronous here, so a send that
+        // threw leaves the socket free for the next sender to try.
+        this.noteDepartureSaid(ws);
       } catch {
         // Best-effort - ignore if the socket is already closing
       }

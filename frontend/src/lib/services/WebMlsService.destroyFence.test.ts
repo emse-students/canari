@@ -80,22 +80,68 @@ describe('WebMlsService - the gateway socket of a destroyed client', () => {
     expect(svc.isWsOpen()).toBe(false);
   });
 
-  it('says disconnect ONCE per socket: the departure and the pause that follows it share it', async () => {
-    // An unload fires `pagehide` (the departure says `disconnect`) and then `visibilitychange`
-    // (the screen's pause says it again): the gateway read the second as a client that stayed.
-    const svc = makeService();
-    const opened = svc.connect('token', svc.socketFence());
-    FakeSocket.all[0].open();
-    await opened;
-    vi.spyOn(console, 'debug').mockImplementation(() => {});
+  describe('disconnect is said once per socket', () => {
+    const DISCONNECT = JSON.stringify({ type: 'disconnect' });
+    const disconnectsOn = (s: FakeSocket) => s.sent.filter((f) => f === DISCONNECT).length;
 
-    svc.sendDisconnect();
-    svc.pauseSocket();
-    const disconnects = FakeSocket.all[0].sent.filter(
-      (f) => f === JSON.stringify({ type: 'disconnect' })
-    );
-    expect(disconnects).toHaveLength(1);
-    expect(FakeSocket.all[0].closed).toBe(true);
+    async function openSocket(svc: WebMlsService): Promise<FakeSocket> {
+      const opened = svc.connect('token', svc.socketFence());
+      const socket = FakeSocket.all[FakeSocket.all.length - 1];
+      socket.open();
+      await opened;
+      return socket;
+    }
+
+    it('the departure then the pause that follows it: one frame, the socket still closed', async () => {
+      // An unload fires `pagehide` (the departure says `disconnect`) and then `visibilitychange`
+      // (the screen's pause says it again): the gateway read the second as a client that stayed.
+      const svc = makeService();
+      const socket = await openSocket(svc);
+
+      svc.sendDisconnect();
+      svc.pauseSocket();
+      expect(disconnectsOn(socket)).toBe(1);
+      expect(socket.closed).toBe(true);
+    });
+
+    it('the pause then the departure: one frame - the paused socket is gone', async () => {
+      const svc = makeService();
+      const socket = await openSocket(svc);
+
+      svc.pauseSocket();
+      svc.sendDisconnect();
+      expect(disconnectsOn(socket)).toBe(1);
+    });
+
+    it('a socket opened after the pause says its own departure again', async () => {
+      const svc = makeService();
+      const first = await openSocket(svc);
+      svc.pauseSocket();
+
+      const second = await openSocket(svc);
+      expect(second).not.toBe(first);
+      svc.sendDisconnect();
+      expect(disconnectsOn(first)).toBe(1);
+      expect(disconnectsOn(second)).toBe(1);
+    });
+
+    it('a send the browser refused leaves the socket free for the next sender', async () => {
+      const svc = makeService();
+      const socket = await openSocket(svc);
+      const send = socket.send.bind(socket);
+      let refuse = true;
+      socket.send = (data: string) => {
+        if (refuse) {
+          refuse = false;
+          throw new Error('InvalidStateError');
+        }
+        send(data);
+      };
+
+      svc.sendDisconnect();
+      svc.sendDisconnect();
+      expect(disconnectsOn(socket)).toBe(1);
+    });
   });
 
   it('no connect opens a socket on a destroyed client', async () => {

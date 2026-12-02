@@ -622,11 +622,28 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Sends a disconnect control frame over the native WebSocket so the gateway removes the presence key immediately. */
   sendDisconnect(): void {
-    if (this.ws && this.sayDepartureOnce(this.ws)) {
+    if (this.ws && this.claimDeparture(this.ws)) {
       this.ws.send(JSON.stringify({ type: 'disconnect' })).catch(() => {
         // Best-effort - ignore if the socket is already closing
       });
     }
+  }
+
+  /**
+   * Whether this sender may say `disconnect` on `ws`, recorded AT THE DECISION, before the plugin has
+   * accepted the frame - unlike the web, which records after its synchronous `send`.
+   *
+   * Recording on acceptance would bring the duplicate back: the native `send` settles a tick or more
+   * later, and the second sender of one departure runs in the same task (the `pagehide` release right
+   * after the departure's frame), so it would ask before the first answer came and send again. And a
+   * frame the plugin REFUSES is a connection it has already dropped (`Trying to work with closed
+   * connection`), on which no later frame can be accepted either - so consuming the claim there loses
+   * nothing a retry could have delivered.
+   */
+  private claimDeparture(ws: object): boolean {
+    if (this.departureAlreadySaid(ws)) return false;
+    this.noteDepartureSaid(ws);
+    return true;
   }
 
   /**
@@ -693,8 +710,8 @@ export class TauriMlsService extends BaseMlsService {
       // not guaranteed: an answer to the frame that beat the close would still be forwarded, but it needs a
       // server round trip against two local IPC calls issued back to back. No watcher is registered, since nobody
       // is left to read what it would learn.
-      // Not a second time on a socket the page's departure already said it on (`sayDepartureOnce`).
-      const frame = this.sayDepartureOnce(ws)
+      // Not a second time on a socket the page's departure already said it on (`claimDeparture`).
+      const frame = this.claimDeparture(ws)
         ? ws.send(JSON.stringify({ type: 'disconnect' }))
         : Promise.resolve();
       // A CLOSE CODED 1001 ("going away"), NOT `disconnect()`'s 1000: the plugin's reader mutes the
@@ -727,9 +744,10 @@ export class TauriMlsService extends BaseMlsService {
     const unwatch = ws.addListener((msg: WsMessage) => {
       if (msg.type === 'Close') closedNatively = true;
     });
-    // A socket its departure was already said on skips the frame and goes straight to the release:
-    // the earlier send was the probe, and a refused release is read below as the peer's own end.
-    const said = this.sayDepartureOnce(ws)
+    // A socket its departure was already said on skips the frame, so this path has NO probe of its
+    // own: whether that earlier send was accepted is not known here. It goes straight to the release,
+    // and a refused release is read below as the peer having ended the connection already.
+    const said = this.claimDeparture(ws)
       ? ws.send(JSON.stringify({ type: 'disconnect' }))
       : Promise.resolve();
     void said.then(
