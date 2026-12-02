@@ -4779,6 +4779,10 @@ Two writes of the MLS state ran outside `persistCheckpoint`, so outside both hol
 **Two more writers stay outside both holds**: the native `oublier_key_packages` and
 `generer_key_packages_et_persister` export `mls.bin` themselves, without ledgers
 ([backlog](../../backlog.d/p2-the-native-key-package-writers-export-mls-bin-outside-the-checkpoint.md)).
+They DO take a shared turn now (`inSharedCheckpointTurn`, second review of #4375) and read the key
+inside it, so neither can seal under a key a re-seal is moving away from. The Tauri re-seal also
+moves its own key field (`_deviceKeyB64`) only once its write landed: set before it, a rejected
+write left the next forget sealing `mls.bin` under a key the vault never received.
 
 **Pinned by:**
 
@@ -4790,7 +4794,12 @@ Two writes of the MLS state ran outside `persistCheckpoint`, so outside both hol
   restaged on failure; a checkpoint in flight settles before the re-seal, and one asked during it
   writes under the NEW key, after it.
 - `TauriMlsService.resumeReload.test.ts`: a live-ahead write waits for an owed row, is taken only once
-  the hand-off is released, and carries the ledgers.
+  the hand-off is released, and carries the ledgers; the re-seal hands its new key and its ledgers to
+  the one native write, a failed re-seal leaves the key where the disk is, and a forget asked during
+  the re-seal runs after it under the new key.
+- `WebMlsService.changeDeviceKey.test.ts`: the ledgers are applied before the re-sealed export.
+- `checkpointTurns.test.ts`: two queued re-seals run one after the other, and a checkpoint and a
+  re-seal woken by the same release never overlap.
 
 #### A poison row is dropped, not kept (2026-11-19)
 

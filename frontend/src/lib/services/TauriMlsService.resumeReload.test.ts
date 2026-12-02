@@ -299,3 +299,85 @@ describe('TauriMlsService.encryptForSend - the state refuses a send its staged c
     warn.mockRestore();
   });
 });
+
+describe('TauriMlsService.changeDeviceKey - the re-seal and the native key-package writers', () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    reportMlsSessionLost.mockClear();
+  });
+
+  const reseal = (svc: ServiceInternals, key: string): Promise<void> =>
+    (svc as unknown as { changeDeviceKey(k: string): Promise<void> }).changeDeviceKey(key);
+  const forget = (svc: ServiceInternals): Promise<number> =>
+    (svc as unknown as { forgetKeyPackages(kps: Uint8Array[]): Promise<number> }).forgetKeyPackages(
+      [new Uint8Array([1])]
+    );
+  const quietPushContext = (svc: ServiceInternals): void => {
+    vi.spyOn(
+      svc as unknown as { storeSessionPushContext(): void },
+      'storeSessionPushContext'
+    ).mockImplementation(() => {});
+  };
+
+  // A REJECTED RE-SEAL MOVES NO KEY (review of #4375): the field moved before the write once, and the
+  // next forget sealed `mls.bin` under a key the vault never received.
+  it('a re-seal that failed leaves the key where the disk is, and a later forget seals under it', async () => {
+    const svc = makeService();
+    const old = svc._deviceKeyB64;
+    quietPushContext(svc);
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'sauvegarder_mls_et_persister') throw new Error('disk full');
+      return 1;
+    });
+    await expect(reseal(svc, 'n'.repeat(44))).rejects.toThrow('disk full');
+    expect(svc._deviceKeyB64).toBe(old);
+    await forget(svc);
+    const forgetCall = invoke.mock.calls.find((c) => c[0] === 'oublier_key_packages');
+    expect(forgetCall?.[1]).toMatchObject({ deviceKeyB64: old });
+  });
+
+  it('the re-seal hands its new key AND its ledgers to the one native write', async () => {
+    const svc = makeService();
+    (svc as unknown as { userId: string }).userId = 'u-reseal';
+    hydrateStateLedgers('u-reseal', {});
+    markHistoryFrameConsumed('u-reseal', 'g-reseal', 'fp-reseal');
+    quietPushContext(svc);
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'lire_emis' ? {} : 1));
+    const next = 'n'.repeat(44);
+    await reseal(svc, next);
+    const write = invoke.mock.calls.find((c) => c[0] === 'sauvegarder_mls_et_persister');
+    expect(write?.[1]).toMatchObject({
+      deviceKeyB64: next,
+      ledgers: expect.objectContaining({ [STATE_LEDGER.seen('g-reseal')]: expect.any(String) }),
+    });
+    expect(svc._deviceKeyB64).toBe(next);
+    resetStateLedgersForTests();
+    resetSeenCipherCacheForTests();
+  });
+
+  // THE OLD-KEY RACE, FOR A WRITER THAT IS NOT A CHECKPOINT: a forget asked while the re-seal writes
+  // waits for it, and reads the key it left - never the one it moved away from.
+  it('a forget asked during the re-seal runs after it, under the new key', async () => {
+    const svc = makeService();
+    quietPushContext(svc);
+    let landReseal!: () => void;
+    const order: string[] = [];
+    invoke.mockImplementation(async (cmd: string, args?: { deviceKeyB64?: string }) => {
+      if (cmd === 'sauvegarder_mls_et_persister') {
+        await new Promise<void>((r) => (landReseal = r));
+        order.push(`reseal:${args?.deviceKeyB64?.[0]}`);
+        return 1;
+      }
+      if (cmd === 'oublier_key_packages') order.push(`forget:${args?.deviceKeyB64?.[0]}`);
+      return 1;
+    });
+    const resealing = reseal(svc, 'n'.repeat(44));
+    await vi.waitFor(() => expect(landReseal).toBeTypeOf('function'));
+    const forgetting = forget(svc);
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    landReseal();
+    await Promise.all([resealing, forgetting]);
+    expect(order).toEqual(['reseal:n', 'forget:n']);
+  });
+});

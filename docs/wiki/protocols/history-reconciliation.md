@@ -3217,7 +3217,8 @@ whole set per frame ([performance-audit](../frontend/performance-audit-2026-10-1
 Since 2026-12-02 two app-side writes that left their marks for the next checkpoint go through the
 checkpoint body: Tauri's `live-ahead` resume persist, and the device-key re-seal
 ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
-**Two native writers still export `mls.bin` without ledgers**, possibly during a drain:
+**Two native writers still export `mls.bin` without ledgers or the row holds**, possibly during a drain
+(they take a checkpoint turn, so at least never under a stale key):
 `oublier_key_packages` and `generer_key_packages_et_persister`
 ([backlog](../backlog.d/p2-the-native-key-package-writers-export-mls-bin-outside-the-checkpoint.md)).
 

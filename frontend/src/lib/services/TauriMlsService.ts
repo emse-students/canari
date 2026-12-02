@@ -1459,9 +1459,12 @@ export class TauriMlsService extends BaseMlsService {
     _latch: MlsStateWriteLatch,
     ledgers?: StateLedgerChanges
   ): Promise<void> {
-    this._deviceKeyB64 = newDeviceKeyB64;
     // The ledgers ride the same command, applied before its export (`stateLedgers.ts`).
     await this.persistState(newDeviceKeyB64, ledgers);
+    // MOVED ONLY ONCE THE RE-SEAL LANDED (review of #4375): set before it, a rejected write left this
+    // field on the new key while the disk, the vault and the checkpoint key stayed on the old one,
+    // and the next key-package forget sealed `mls.bin` under a key nothing could open at the resume.
+    this._deviceKeyB64 = newDeviceKeyB64;
 
     // Always regenerate the keystore key for background push, regardless of the biometric flag.
     // The keystore key is required for FCM decryption even without biometrics.
@@ -1584,14 +1587,22 @@ export class TauriMlsService extends BaseMlsService {
       `[MLS][Tauri] generateKeyPackage native batch path needed=${needed}${counted ? '' : ' (no count - fallback only)'}`
     );
 
-    // Single native command: generate fallback + OTKPs + persist encrypted state.
-    const nativeBatch = await invoke<NativeKeyPackageBatchResult>(
-      'generer_key_packages_et_persister',
-      {
-        deviceKeyB64,
-        count: needed,
+    // Single native command: generate fallback + OTKPs + persist encrypted state. IN A SHARED
+    // CHECKPOINT TURN, with the key read inside it (`inSharedCheckpointTurn`): the caller's key may be
+    // one a re-seal is moving away from, and this command seals `mls.bin` with what it is handed.
+    const nativeBatch = await this.inSharedCheckpointTurn(() => {
+      const keyAtWrite = this._deviceKeyB64;
+      // Only a key that MOVED is said: biometric mode asks with '' and seals under the session key.
+      if (deviceKeyB64 && keyAtWrite !== deviceKeyB64) {
+        console.log(
+          '[MLS][Tauri] generateKeyPackage: the key changed since the round was asked - sealing under the current one'
+        );
       }
-    );
+      return invoke<NativeKeyPackageBatchResult>('generer_key_packages_et_persister', {
+        deviceKeyB64: keyAtWrite,
+        count: needed,
+      });
+    });
     const dated = (kp: NativeDatedKeyPackage): DatedKeyPackage => ({
       bytes: Uint8Array.from(kp.public),
       notAfterSecs: kp.notAfterSecs,
@@ -1620,10 +1631,13 @@ export class TauriMlsService extends BaseMlsService {
    * measurement was taken on.
    */
   protected async forgetKeyPackages(publicKeyPackages: Uint8Array[]): Promise<number> {
-    return invoke<number>('oublier_key_packages', {
-      deviceKeyB64: this._deviceKeyB64,
-      keyPackages: publicKeyPackages.map((kp) => Array.from(kp)),
-    });
+    // In a shared checkpoint turn, the key read inside it: see `generateKeyPackageImpl`.
+    return this.inSharedCheckpointTurn(() =>
+      invoke<number>('oublier_key_packages', {
+        deviceKeyB64: this._deviceKeyB64,
+        keyPackages: publicKeyPackages.map((kp) => Array.from(kp)),
+      })
+    );
   }
 
   /**

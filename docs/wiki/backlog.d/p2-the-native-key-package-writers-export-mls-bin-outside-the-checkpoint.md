@@ -15,6 +15,11 @@ drain. Two risks follow:
 - an advance lands without its seen marks (a re-accusation at the next cold start)
   ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
 
+**2026-12-02 (second review of #4375): the KEY race is closed, the holds and ledgers are not.** Both
+writers now run in a shared checkpoint turn (`BaseMlsService.inSharedCheckpointTurn`) and read the
+device key inside it, so neither can land under the key a re-seal moved away from. What this entry
+still owes is the rest: the two rows-before-ratchet holds and the staged ledgers.
+
 **What closing it needs.** Run both writes through the checkpoint body (`checkpointBody`, with a writer
 that performs the key-package change and its export in one command, ledgers included), or split them:
 the command mutates without writing, and a `persistCheckpoint` follows. Add a test per writer showing it

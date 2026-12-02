@@ -6195,10 +6195,32 @@ export abstract class BaseMlsService implements IMlsService {
     const endTurn = await this.checkpointTurns.shared();
     try {
       await this.checkpointBody(
+        'checkpoint',
         // Read INSIDE the turn, at the write: a re-seal cannot move it until this checkpoint settled.
         (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers),
         options
       );
+    } finally {
+      endTurn();
+    }
+  }
+
+  /**
+   * Runs a NATIVE WRITER OF `mls.bin` THAT IS NOT A CHECKPOINT (the key-package mint and forget,
+   * which export the state themselves) in a shared checkpoint turn ({@link CheckpointTurns}, review
+   * of #4375). Such a writer seals under a key it reads: read outside a turn, it could be the key a
+   * re-seal is moving away from, and its write land after the re-seal's - the state sealed under a
+   * key the vault no longer holds. So the writer reads its key INSIDE `write`, where no re-seal can
+   * move it until the write settled. What these writers still skip (the rows-before-ratchet holds and
+   * the ledgers) is an open entry of its own.
+   *
+   * NEVER NESTED: a writer calling this from inside a turn would wait for a re-seal queued behind
+   * that very turn.
+   */
+  protected async inSharedCheckpointTurn<T>(write: () => Promise<T>): Promise<T> {
+    const endTurn = await this.checkpointTurns.shared();
+    try {
+      return await write();
     } finally {
       endTurn();
     }
@@ -6212,6 +6234,7 @@ export abstract class BaseMlsService implements IMlsService {
    * checkpoint, or the re-seal under the new key - so neither path can drift from the other.
    */
   private async checkpointBody(
+    what: 'checkpoint' | 're-seal',
     write: (latch: MlsStateWriteLatch, ledgers?: StateLedgerChanges) => Promise<void>,
     options?: { endsDocumentOnRefusal?: boolean }
   ): Promise<void> {
@@ -6244,8 +6267,8 @@ export abstract class BaseMlsService implements IMlsService {
           Log.i(
             'MLS',
             leaderLockReleasedForUnload()
-              ? 'checkpoint not written: this tab released the leader lock to unload - a tab elected after it reads the state on disk, so nothing is written over it'
-              : `checkpoint not written: this tab does not own the MLS state (${getTabLeadership()}) - its copy is read-only and the leader tab writes it. Said once per page.`
+              ? `${what} not written: this tab released the leader lock to unload - a tab elected after it reads the state on disk, so nothing is written over it`
+              : `${what} not written: this tab does not own the MLS state (${getTabLeadership()}) - its copy is read-only and the leader tab writes it. Said once per page.`
           );
         }
         throw new MlsStateWriteRefusedError('follower-tab');
@@ -6265,7 +6288,7 @@ export abstract class BaseMlsService implements IMlsService {
       let releaseRows: () => void = () => {};
       try {
         releaseRows = await this.holdRowsForExport();
-        releaseLead = takeLeadHold('checkpoint');
+        releaseLead = takeLeadHold(what);
         const ledgers = emitted ? this.stageCheckpointLedgers(emitted) : undefined;
         // What this write holds of the inbound frames, read BEFORE it exports: a frame applied while it
         // seals is not in it ({@link durableApplied}).
@@ -6489,7 +6512,7 @@ export abstract class BaseMlsService implements IMlsService {
     // the state sealed under a key the vault no longer holds (review of #4375).
     const endTurn = await this.checkpointTurns.exclusiveTurn();
     try {
-      await this.checkpointBody((latch, ledgers) =>
+      await this.checkpointBody('re-seal', (latch, ledgers) =>
         this.changeDeviceKeyImpl(newDeviceKeyB64, latch, ledgers)
       );
       this.currentDeviceKeyB64 = newDeviceKeyB64;
