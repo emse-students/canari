@@ -226,36 +226,67 @@ fn mirror_dirs(app: &tauri::AppHandle) -> Result<Vec<std::path::PathBuf>, String
     Ok(dirs)
 }
 
-/// Restates the names of `user_id`'s groups (the signed-in account) into every copy a native reader
-/// opens: `names` maps each group id to the name its row shows.
+/// What [`store_group_names`] answers - typed, so the WebView never reads a reason out of prose.
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub(crate) enum GroupNamesStored {
+    /// Written, holding `held` names.
+    #[cfg_attr(not(mobile), allow(dead_code))]
+    Stored { held: usize },
+    /// The install's cache key cannot be read (the Keychain before the first unlock, a failed
+    /// creation): nothing written, the set stays owed. Rust says the transition (`KeyPresence`).
+    #[cfg_attr(not(mobile), allow(dead_code))]
+    NoKey,
+    /// No native reader exists off a phone: nothing written.
+    #[cfg_attr(mobile, allow(dead_code))]
+    NoReader,
+}
+
+/// Restates the names of `user_id`'s groups (the account the rows belong to) into every copy a
+/// native reader opens: `names` maps each group id to the name its row shows.
+///
+/// ASYNC, AND THE KEY READ AND THE WRITES RUN OFF THE MAIN THREAD (`spawn_blocking`, as
+/// `with_app_mirror` in `push.rs`): iOS runs a SYNC command inline on the main thread, and the key
+/// read goes through the keystore plugin (review of #4369).
 #[tauri::command]
-pub(crate) fn store_group_names(
+pub(crate) async fn store_group_names(
     app: tauri::AppHandle,
     user_id: String,
     names: BTreeMap<String, String>,
-) -> Result<usize, String> {
+) -> Result<GroupNamesStored, String> {
     log::debug!(
         "[GROUP_NAME_MIRROR] store_group_names: {} group(s)",
         names.len()
     );
-    #[cfg(mobile)]
-    {
-        // Sealed under the install's cache key; with none readable nothing is written, and the
-        // WebView keeps the set owed.
-        let key = crate::native_cache::app_cache_key(&app)?;
-        let mut held = 0;
-        for dir in mirror_dirs(&app)? {
-            held = replace_group_names(&dir, &user_id, &key, &names)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(mobile)]
+        {
+            // Sealed under the install's cache key; with none readable nothing is written.
+            let Ok(key) = crate::native_cache::app_cache_key(&app) else {
+                return Ok(GroupNamesStored::NoKey);
+            };
+            // Held across the writes into the App Group: an app suspended mid-write is killed
+            // (`0xdead10cc`, `app_group::BackgroundTime`).
+            #[cfg(target_os = "ios")]
+            let _background = crate::app_group::BackgroundTime::begin(c"canari-group-names");
+            let mut held = 0;
+            for dir in mirror_dirs(&app)? {
+                held = replace_group_names(&dir, &user_id, &key, &names)?;
+            }
+            Ok(GroupNamesStored::Stored { held })
         }
-        Ok(held)
-    }
-    #[cfg(not(mobile))]
-    {
-        // No native push reader exists off a phone; the WebView never asks there.
-        let _ = (app, user_id);
-        log::warn!("[GROUP_NAME_MIRROR] store_group_names called off a phone - nothing written");
-        Ok(0)
-    }
+        #[cfg(not(mobile))]
+        {
+            // No native push reader exists off a phone; the WebView never asks there.
+            let _ = (app, user_id, names);
+            log::warn!(
+                "[GROUP_NAME_MIRROR] store_group_names called off a phone - nothing written"
+            );
+            Ok(GroupNamesStored::NoReader)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Removes `user_id`'s copy at sign-out: a group's name is the members' word, and outlives the

@@ -596,45 +596,48 @@ async function createOwnedGroup(
     });
     // ITS SEND IS CLAIMED BEFORE THE RECORD IS VISIBLE: a connection sweep reading the row in the gap
     // before `stateCreatedGroupName` sends would otherwise send the same `messageId` too. Released
-    // by that send, or here if the save fails before it starts.
+    // by that send once handed to it, or here if anything from the claim to the hand-off throws -
+    // the save, but also a synchronous throw in the writes around it (review of #4369).
+    let claimHandedOff = false;
     if (createdStatement) claimNameStatementSend(groupId);
-    conversations.set(
-      conversationKey,
-      createdStatement ? withNameSync(createdRow, { statement: createdStatement }) : createdRow
-    );
-    selectConversation(conversationKey);
     try {
-      await saveConversation(conversationKey);
-    } catch (e) {
-      if (createdStatement) releaseNameStatementSend(groupId);
-      throw e;
-    }
-    dischargeCreatedGroupAudit(mlsService, userId, groupId);
-    // THE NAME IS DATED AT CREATION, by a silent statement in the group's first epoch (sealed-names.md,
-    // step 2). An invitee admitted after it lands is handed the name dated by the join push; one whose
-    // Add crossed it reads it live if it went out in the new epoch, and otherwise from the join push
-    // of whoever admitted it. The server's list never names it (sealed names, step 3), so no device
-    // restates it from there: only this device's recorded statement is re-sent.
-    if (createdStatement) {
-      // NOT AWAITED: the creation returns at once, and the statement's outcome is written on the row
-      // when it comes (`ownNameStatementOutcome`) - one that did not land is re-sent by the next sweep
-      // from the record written above.
-      void stateCreatedGroupName({
-        mlsService,
-        userId,
-        deviceKeyB64,
-        conversations,
+      conversations.set(
         conversationKey,
-        minted: createdStatement,
-        save: () => saveConversation(conversationKey!),
-        log,
-      }).catch((e: unknown) => {
-        // ONE WRITE, AT ERROR LEVEL: `log` is `appendLog` in production, which is `console.log`
-        // (utils/sessionLog.ts), so writing the line to both would store it twice in the in-app log.
-        console.error(
-          `[GROUP_NAME] creation's name statement for ${groupId!.slice(0, 8)}… threw - the next sweep states it: ${String(e).slice(0, 120)}`
-        );
-      });
+        createdStatement ? withNameSync(createdRow, { statement: createdStatement }) : createdRow
+      );
+      selectConversation(conversationKey);
+      await saveConversation(conversationKey);
+      dischargeCreatedGroupAudit(mlsService, userId, groupId);
+      // THE NAME IS DATED AT CREATION, by a silent statement in the group's first epoch
+      // (sealed-names.md, step 2). An invitee admitted after it lands is handed the name dated by the
+      // join push; one whose Add crossed it reads it live if it went out in the new epoch, and
+      // otherwise from the join push of whoever admitted it. The server's list never names it (sealed
+      // names, step 3), so no device restates it from there: only this device's recorded statement is
+      // re-sent.
+      if (createdStatement) {
+        // NOT AWAITED: the creation returns at once, and the statement's outcome is written on the
+        // row when it comes (`ownNameStatementOutcome`) - one that did not land is re-sent by the next
+        // sweep from the record written above. From here, the send owns the claim.
+        claimHandedOff = true;
+        void stateCreatedGroupName({
+          mlsService,
+          userId,
+          deviceKeyB64,
+          conversations,
+          conversationKey,
+          minted: createdStatement,
+          save: () => saveConversation(conversationKey!),
+          log,
+        }).catch((e: unknown) => {
+          // ONE WRITE, AT ERROR LEVEL: `log` is `appendLog` in production, which is `console.log`
+          // (utils/sessionLog.ts), so writing the line to both would store it twice in the in-app log.
+          console.error(
+            `[GROUP_NAME] creation's name statement for ${groupId!.slice(0, 8)}… threw - the next sweep states it: ${String(e).slice(0, 120)}`
+          );
+        });
+      }
+    } finally {
+      if (createdStatement && !claimHandedOff) releaseNameStatementSend(groupId);
     }
     log(`[OK] Group ${groupId} created.`);
     // MLS commits from group setup can leave the catch-up overlay stuck on mobile if begin/end desync.

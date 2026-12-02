@@ -407,6 +407,8 @@ describe('the one-time name statement of an undated group', () => {
       resend?: NameSyncSettler['resend'];
       /** What an owed answer's send comes to. */
       answer?: NameStatementOutcome;
+      /** Runs while the sweep reads the server's clock - what another path does in that await. */
+      duringClock?: () => void;
     } = {}
   ) {
     const state = vi.fn().mockResolvedValue(opts.state ?? STATED);
@@ -423,7 +425,10 @@ describe('the one-time name statement of an undated group', () => {
     await ensureConversationForServerGroup(listed(serverName), {
       mlsService: {
         getGroupMeta: vi.fn().mockResolvedValue(meta),
-        getGroupServerStatus: vi.fn().mockResolvedValue(meta),
+        getGroupServerStatus: vi.fn(async () => {
+          opts.duringClock?.();
+          return meta;
+        }),
         isGroupDrained: () =>
           typeof opts.drained === 'function' ? opts.drained() : (opts.drained ?? true),
         whenGroupDrained: () =>
@@ -537,6 +542,28 @@ describe('the one-time name statement of an undated group', () => {
     // Released, an unanswered record is the next sweep's to re-send.
     const after = await connect(phone, storage, '');
     expect(after.state).toHaveBeenCalledTimes(1);
+  });
+
+  it("the creation's send answered and released during the sweep's clock read is not sent again", async () => {
+    const storage = await sqliteStore();
+    const minted = { name: 'Les ROOTz', messageId: 'created-3', sentAt: T };
+    const phone = new Map([
+      [GROUP_ID, row({ name: 'Les ROOTz', nameSync: { statement: minted } })],
+    ]);
+    expect(claimNameStatementSend(GROUP_ID)).toBe(true);
+    const swept = await connect(phone, storage, '', {
+      // The sweep read `resend` before the clock; meanwhile the creation's send is answered, its
+      // outcome is on the row, and its claim released.
+      duringClock: () => {
+        const current = phone.get(GROUP_ID)!;
+        phone.set(GROUP_ID, { ...current, nameSync: { statement: { ...minted, answered: true } } });
+        releaseNameStatementSend(GROUP_ID);
+      },
+    });
+    expect(swept.state).not.toHaveBeenCalled();
+    expect(swept.log).toHaveBeenCalledWith(
+      expect.stringContaining('settled while the clock was read')
+    );
   });
 
   it('A1: an answer owed when the app stopped - drain never reached - is sent by the next connection, once', async () => {

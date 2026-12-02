@@ -178,7 +178,11 @@
     noteSalonCommunities,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
-  import { heldGroupNames, mirrorGroupNames } from '$lib/utils/chat/groupNameMirror';
+  import {
+    heldGroupNames,
+    mirrorGroupNames,
+    openGroupNameMirror,
+  } from '$lib/utils/chat/groupNameMirror';
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
@@ -653,11 +657,24 @@
       ? JSON.stringify([globalSession.userId, heldGroupNames(globalConvs.conversations)])
       : ''
   );
+  // The mirror is OPENED once per signed-in session of an account, never by a later row change: a
+  // sign-out retires the account's copy while the session still reads as signed in, and only a new
+  // session (the key emptied in between) writes it again.
+  let groupNameMirrorOpenFor: string | null = null;
   $effect(() => {
     const key = groupNamesKey;
-    if (!key) return;
+    if (!key) {
+      groupNameMirrorOpenFor = null;
+      return;
+    }
     const [account, names] = JSON.parse(key) as [string, Record<string, string>];
-    untrack(() => void mirrorGroupNames(account, names));
+    untrack(() => {
+      if (groupNameMirrorOpenFor !== account) {
+        groupNameMirrorOpenFor = account;
+        openGroupNameMirror(account);
+      }
+      void mirrorGroupNames(account, names);
+    });
   });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */

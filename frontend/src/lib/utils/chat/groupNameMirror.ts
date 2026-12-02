@@ -45,6 +45,20 @@ let owed: { owner: string; names: Record<string, string>; signature: string } | 
 let written: { owner: string; signature: string } | null = null;
 /** The write in flight, if any - there is never more than one. */
 let inFlight: Promise<void> | null = null;
+/**
+ * The accounts whose copy the sign-out removed: nothing more is written for them until a session of
+ * theirs opens again ({@link openGroupNameMirror}). The sign-out runs while the session still reads
+ * as signed in, so a row change in that window would otherwise write the copy back (review of #4369).
+ */
+const retired = new Set<string>();
+/** Whether the last write found no cache key - said on the transition only, as Rust's `KeyPresence`. */
+let keyMissing = false;
+
+/** What `store_group_names` answers (Rust `GroupNamesStored`). */
+type GroupNamesStored =
+  | { outcome: 'stored'; held: number }
+  | { outcome: 'noKey' }
+  | { outcome: 'noReader' };
 
 /** `account` in the form the copy names its owner, or null when there is no native reader. */
 function ownerOf(account: string | null | undefined): string | null {
@@ -74,6 +88,10 @@ export async function mirrorGroupNames(
 ): Promise<void> {
   const who = ownerOf(account);
   if (!who) return;
+  if (retired.has(who)) {
+    Log.d('GroupNameMirror', 'the account signed out - its copy is not written again');
+    return;
+  }
   const signature = signatureOf(names);
   if (written?.owner === who && written.signature === signature) {
     owed = null;
@@ -90,12 +108,33 @@ async function writeOwed(): Promise<void> {
   owed = null;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    const held = await invoke<number>('store_group_names', {
+    const answer = await invoke<GroupNamesStored>('store_group_names', {
       userId: batch.owner,
       names: batch.names,
     });
+    if (answer.outcome === 'noKey') {
+      // KEPT OWED, said on the transition only: Rust says the key's absence once too, and a line
+      // per name change is one its reader learns to skip.
+      owed ??= batch;
+      if (!keyMissing) {
+        keyMissing = true;
+        console.warn(
+          '[GROUP_NAME_MIRROR] no native cache key - nothing written, the set stays owed until the key is readable'
+        );
+      }
+      return;
+    }
+    if (keyMissing) {
+      keyMissing = false;
+      Log.i('GroupNameMirror', 'the native cache key is readable again - the set is written');
+    }
     written = { owner: batch.owner, signature: batch.signature };
-    Log.d('GroupNameMirror', `mirrored ${held} group name(s)`);
+    Log.d(
+      'GroupNameMirror',
+      answer.outcome === 'stored'
+        ? `mirrored ${answer.held} group name(s)`
+        : 'no native reader here - nothing mirrored'
+    );
   } catch (e) {
     // A newer set, noted while this one failed, wins.
     owed ??= batch;
@@ -125,6 +164,8 @@ export async function flushGroupNameMirror(): Promise<void> {
 export async function forgetGroupNameMirror(userId: string): Promise<void> {
   const who = userId.trim().toLowerCase();
   if (!who || !isMobileTauriRuntime()) return;
+  // RETIRED FIRST, synchronously: no write for this account is noted from here on.
+  retired.add(who);
   if (owed?.owner === who) owed = null;
   if (written?.owner === who) written = null;
   // A WRITE ALREADY IN FLIGHT LANDS BEFORE THE REMOVAL, never after it.
@@ -138,6 +179,15 @@ export async function forgetGroupNameMirror(userId: string): Promise<void> {
       `[GROUP_NAME_MIRROR] the native copy of ${who.slice(0, 8)} was NOT removed: ${String(e)}`
     );
   }
+}
+
+/**
+ * Opens `account`'s mirror for a new session: a copy its earlier sign-out retired is written again.
+ * Called once per signed-in session, before its first {@link mirrorGroupNames}.
+ */
+export function openGroupNameMirror(account: string): void {
+  const who = ownerOf(account);
+  if (who) retired.delete(who);
 }
 
 // Hiding the app is the last chance before a killed app's pushes read the copy.

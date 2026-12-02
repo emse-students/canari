@@ -1881,9 +1881,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             entry: JSONObject,
             messageId: String,
             groupId: String,
+            /** The install's cache key when the caller already read it for this push; read here otherwise. */
+            cacheKey: String? = null,
         ) {
             try {
-                val sealed = nativeSealCacheLine(NativeCacheKey.retrieve(context), entry.toString())
+                val sealed = nativeSealCacheLine(cacheKey ?: NativeCacheKey.retrieve(context), entry.toString())
                 if (sealed == null) {
                     Log.e(TAG, "writeFcmCache: no cache key - entry NOT written messageId=${messageId.take(8)}")
                     return
@@ -5751,6 +5753,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // Read once and used twice below: to render the mention tokens the decrypted body
         // carries, and to decide whether one of them names ME (which chooses the channel).
         val myUserId = MlsContextLoader.loadPushContext(this)?.userId
+        // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
+        // group's sealed name, so a missing key is said once, not once per reader.
+        val cacheKey = NativeCacheKey.retrieve(this)
         // THE MEMBER'S LEVEL FOR THIS CONVERSATION, DECIDED ONCE, HERE. `none` never arrives as a
         // visible frame (the server sends it silent); `mentions` arrives as `notifLevel=mentions`
         // because only this device can read who the message names. Decided BEFORE the fallback
@@ -5762,7 +5767,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         if (gate is NotificationLevelGate.Decision.Withhold) {
             Log.d(TAG, "[NOTIF] group=${ConversationRef.of(groupId)} withheld: ${gate.reason}")
             if (decrypted != null) {
-                writeFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, pushServerAt)
+                writeFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, pushServerAt, cacheKey)
             }
             if (outcome is PushDecrypt.Refused && !queuedMessageId.isNullOrEmpty()) {
                 enqueueRefusedFrameWorker()
@@ -5823,7 +5828,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         if (decrypted != null) {
-            writeFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, pushServerAt)
+            writeFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, pushServerAt, cacheKey)
         }
 
         // A GROUP IS TITLED BY THE NAME THE DEVICE HOLDS (sealed names, slice B): the server is never
@@ -5832,7 +5837,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // still carries (a server before slice C), else the members' first names (owner, 2026-11-17).
         // The cache row above keeps the push's name: the app resolves its own label.
         val titleName = if (isGroup == true) {
-            groupTitle(groupId, decrypted, groupName) ?: groupName
+            groupTitle(groupId, decrypted, groupName, cacheKey) ?: groupName
         } else {
             groupName
         }
@@ -7644,6 +7649,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         msg: DecryptedMessage,
         /** The push's `createdAt` in ms, 0 when unknown: the row's `serverTimestamp` (fcmCache.ts). */
         serverAt: Long,
+        /** The install's cache key, read ONCE for this push ([presentFrame]). */
+        cacheKey: String,
     ) {
         if (msg.messageId.isEmpty()) {
             Log.w(TAG, "writeFcmCache: messageId empty -> entry ignored")
@@ -7670,7 +7677,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             msg.replyTo?.let { put("replyTo", it) }
             msg.mediaKind?.let { put("mediaKind", it) }
         }
-        appendFcmCacheEntry(this, entry, msg.messageId, groupId)
+        appendFcmCacheEntry(this, entry, msg.messageId, groupId, cacheKey)
     }
 
     // --- Avatar ----------------------------------------------------------------
@@ -9177,7 +9184,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * has no tree, but its group's name is still read. Every reason there is none is said here, at
      * the level it deserves: Rust's own log reaches no logger in this process.
      */
-    private fun groupTitle(groupId: String, decrypted: DecryptedMessage?, serverName: String): String? {
+    private fun groupTitle(
+        groupId: String,
+        decrypted: DecryptedMessage?,
+        serverName: String,
+        /** The install's cache key, read once for this push by [presentFrame]. */
+        cacheKey: String,
+    ): String? {
         val tree: String? = decrypted?.treeMembersJson
         val members: String = when {
             tree != null -> tree
@@ -9198,7 +9211,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val answer = try {
             JSONObject(nativeUnnamedGroupTitle(
                 MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, members, ctx.locale,
-                NativeCacheKey.retrieve(this),
+                cacheKey,
             ))
         } catch (e: Exception) {
             Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the title answer is unreadable: ${e.javaClass.simpleName} - the generic title")

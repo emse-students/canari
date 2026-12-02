@@ -12,21 +12,30 @@ let me: string = 'a'.repeat(64);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock('$lib/utils/appVersion', () => ({ isMobileTauriRuntime: () => mobile }));
 
-const { heldGroupNames, mirrorGroupNames, flushGroupNameMirror, forgetGroupNameMirror } =
-  await import('./groupNameMirror');
+const {
+  heldGroupNames,
+  mirrorGroupNames,
+  flushGroupNameMirror,
+  forgetGroupNameMirror,
+  openGroupNameMirror,
+} = await import('./groupNameMirror');
+
+const STORED = { outcome: 'stored', held: 1 };
 
 const row = (over: Partial<Conversation>): Conversation =>
   ({ id: 'x', name: '', contactName: '', messages: [], ...over }) as Conversation;
 
 beforeEach(async () => {
   invoke.mockReset();
-  invoke.mockResolvedValue(1);
+  invoke.mockResolvedValue(STORED);
   mobile = true;
   me = 'a'.repeat(64);
   // Each test starts from no copy written.
   await forgetGroupNameMirror(me);
+  openGroupNameMirror(me);
+  openGroupNameMirror('b'.repeat(64));
   invoke.mockReset();
-  invoke.mockResolvedValue(1);
+  invoke.mockResolvedValue(STORED);
 });
 
 describe('heldGroupNames', () => {
@@ -87,15 +96,15 @@ describe('mirrorGroupNames', () => {
   });
 
   it('tags each write with the account its set belongs to, whatever runs the write', async () => {
-    let release: (v: number) => void = () => {};
-    const gate = new Promise<number>((r) => (release = r));
+    let release: (v: typeof STORED) => void = () => {};
+    const gate = new Promise<typeof STORED>((r) => (release = r));
     invoke.mockImplementationOnce(() => gate);
     const a = 'a'.repeat(64);
     const b = 'b'.repeat(64);
     const first = mirrorGroupNames(a, { g1: 'A' });
     // The switch: the next account's set is noted while the first write is in flight.
     const second = mirrorGroupNames(b, { g2: 'B' });
-    release(1);
+    release(STORED);
     await first;
     await second;
     expect(invoke.mock.calls).toEqual([
@@ -105,11 +114,36 @@ describe('mirrorGroupNames', () => {
   });
 });
 
+describe('a missing cache key', () => {
+  it('keeps the set owed, says so once, and writes it when the key is back', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    invoke.mockResolvedValue({ outcome: 'noKey' });
+    await mirrorGroupNames(me, { g1: 'A' });
+    await mirrorGroupNames(me, { g1: 'A2' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    invoke.mockResolvedValue(STORED);
+    await flushGroupNameMirror();
+    expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
+      userId: me,
+      names: { g1: 'A2' },
+    });
+    // Written: the same set again writes nothing.
+    const calls = invoke.mock.calls.length;
+    await mirrorGroupNames(me, { g1: 'A2' });
+    expect(invoke.mock.calls.length).toBe(calls);
+    warn.mockRestore();
+  });
+});
+
 describe('forgetGroupNameMirror', () => {
   it('removes the copy of the account leaving, and the next session writes again', async () => {
     await mirrorGroupNames(me, { g1: 'A' });
     await forgetGroupNameMirror(me);
     expect(invoke).toHaveBeenLastCalledWith('forget_group_names', { userId: me });
+    // The sign-out runs while the session still reads as signed in: a row change then writes nothing.
+    await mirrorGroupNames(me, { g1: 'A', g2: 'B' });
+    expect(invoke).toHaveBeenLastCalledWith('forget_group_names', { userId: me });
+    openGroupNameMirror(me);
     await mirrorGroupNames(me, { g1: 'A' });
     expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
       userId: me,

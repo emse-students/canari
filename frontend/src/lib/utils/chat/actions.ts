@@ -1591,8 +1591,21 @@ export async function discoverMissingGroups(params: {
   // A ROW READ BACK WITH AN OLDER BUILD'S OWED SERVER COPY is saved once, so the half, dropped on
   // read (sealed names, step 3), leaves the store and its `[LEGACY]` line goes quiet - every such
   // row, a group this account left included, which the pass above never visits.
-  const legacyRows = takeLegacyServerCopyRows().filter((key) => conversations.has(key));
-  if (legacyRows.length > 0 && saveConversation) {
+  const legacyNoted = takeLegacyServerCopyRows();
+  const legacyRows = legacyNoted.filter((key) => conversations.has(key));
+  if (legacyRows.length < legacyNoted.length) {
+    // A row read back but no longer in memory (removed since): its next read notes it again.
+    log(
+      `[LEGACY] ${legacyNoted.length - legacyRows.length} row(s) with an owed server copy are no longer in memory - not saved, noted again at their next read`
+    );
+  }
+  if (legacyRows.length > 0 && !saveConversation) {
+    // The set was emptied above: with no store to write to, these rows keep the half until the next
+    // start reads them again. A sweep with no store is a wiring fault, said as one.
+    console.error(
+      `[LEGACY] ${legacyRows.length} row(s) hold an owed server copy and this sweep has no store to save them - the next start drops it again`
+    );
+  } else if (legacyRows.length > 0 && saveConversation) {
     for (const key of legacyRows) {
       await saveConversation(key).catch((e: unknown) =>
         console.warn(

@@ -544,7 +544,12 @@ build created would carry no name on any build.
   name never re-runs it. **Each write is tagged with the account the rows belong to**, read with them
   in the same derivation, never the account signed in when the write runs: a set read during an
   account switch is never written under the next account, and that account's sign-out removes it
-  (review of #4369). The sign-out removes it
+  (review of #4369). **The sign-out retires the account first** (`forgetGroupNameMirror`, synchronously,
+  before its removal): it runs while the session still reads as signed in, and a row change in that
+  window writes nothing for that account until a new session of it opens the mirror again
+  (`openGroupNameMirror`, once per signed-in session). A missing cache key is a typed answer
+  (`GroupNamesStored`, `noKey`), never read out of an error's text: the set stays owed and the line is
+  said on the transition only, as Rust's `KeyPresence`. The sign-out removes it
   (`forget_group_names`, from `stores/user.ts` and `sessionAuth.ts`), as does an account deletion
   (`remove_account_push_and_name_files`) and the iOS wipe (`wipe_group_names`).
 - **The copy** (`commands/group_names.rs`) is **SEALED AT REST, exactly as the push cache**
@@ -553,9 +558,12 @@ build created would carry no name on any build.
   `{"userId", "groups": <base64 of the sealed {"userId", "groups": {id: name}}>}`: the owner in the
   clear lets the sign-out and the account deletion prove whose copy it is with no key, and the owner
   inside the seal is the one a reader compares, so a sealed set moved under another owner opens to
-  nothing. The app writes it with `app_cache_key`; the three native readers hand the key they already
+  nothing. The app writes it with `app_cache_key`, in an ASYNC command whose key read and writes run
+  in `spawn_blocking` (as `with_app_mirror`): iOS runs a sync command inline on the main thread, and
+  the key read goes through the keystore plugin. The three native readers hand the key they already
   read for the push cache (`NativeCacheKey.retrieve`, `retrieveNativeCacheKey`,
-  `CanariRetrieveNativeCacheKey`) to the rule, a new last argument of `nativeUnnamedGroupTitle` and
+  `CanariRetrieveNativeCacheKey`), read ONCE per push for the cache row and the title alike, to the
+  rule, a new last argument of `nativeUnnamedGroupTitle` and
   `canari_native_unnamed_group_title`. With no key (the iOS Keychain before the first unlock, where
   the push cache is unreadable too) nothing is written and nothing sealed is read
   (`group-names-no-key`), never anything in the clear. Written through a temporary file renamed over
@@ -577,8 +585,11 @@ build created would carry no name on any build.
   group, until slice C - a line per push is one its reader learns to skip), then the members' label,
   then the generic word.
 - **The creation's statement has ONE send** (`claimNameStatementSend`, `groupName.ts`): claimed
-  before the row holding the record is saved, released once its outcome is on the row; a connection
-  sweep reading the record in that gap leaves it, rather than sending the same `messageId` again.
+  before the row holding the record is written, released once its outcome is on the row (one `try`
+  from the claim to the hand-off, so any throw releases it); a connection sweep reading the record in
+  that gap leaves it, rather than sending the same `messageId` again. The sweep claims AFTER its
+  clock read and drain, then reads the row again and acts only on a verdict of the same kind and the
+  same frame: a creation answered and released during that await is not sent twice.
 - **A legacy `serverCopy` is dropped from EVERY row that held it** (`takeLegacyServerCopyRows`,
   saved once at the end of the discovery sweep in `actions.ts`), a group this account left included,
   which the per-group pass never visits: the `[LEGACY]` line goes quiet after one start.

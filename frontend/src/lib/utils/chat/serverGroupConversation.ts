@@ -592,24 +592,6 @@ async function stateGroupNameOnce(
   const serverNow = await provenServerNow(settler.clock, group.groupId, mlsService, userId);
   if (serverNow === null) return;
   const inBound = (sentAt: number) => inReceiversBound(serverNow, sentAt);
-  let minted: Omit<OwnNameStatement, 'answered'>;
-  if (due.due === 'resend' && inBound(due.statement.sentAt)) {
-    minted = {
-      name: due.statement.name,
-      messageId: due.statement.messageId,
-      sentAt: due.statement.sentAt,
-    };
-  } else {
-    // A fresh statement, signed with this device's clock: sent only when the server's clock read in
-    // this pass proves the receivers will take it. A recorded one past the bound is replaced by it.
-    const sentAt = Date.now();
-    if (!inBound(sentAt)) {
-      // ONCE PER SWEEP, not once per group: it is one fact about this device's clock.
-      saySkewedClock(settler.clock, sentAt, serverNow);
-      return;
-    }
-    minted = { name: start.name, messageId: crypto.randomUUID(), sentAt };
-  }
   // ONE SEND AT A TIME PER GROUP: the creation's own send may still be in flight (its statement is
   // on the row before it goes), and a second send would repeat its `messageId`.
   if (!claimNameStatementSend(group.groupId)) {
@@ -618,7 +600,44 @@ async function stateGroupNameOnce(
   }
   let next: Conversation | null = null;
   let outcome: Awaited<ReturnType<NameSyncSettler['state']>>;
+  let minted: Omit<OwnNameStatement, 'answered'>;
+  let restated: boolean;
   try {
+    // RE-READ UNDER THE CLAIM: `due` was read before the clock's round trip and the drain, and the
+    // creation's own send may have gone, been answered and released meanwhile (review of #4369).
+    // Only the verdict read now, of the same kind and the same frame, is acted on.
+    const held = conversations.get(key);
+    if (!held) return;
+    const now = nameStatementDue(held, group.name ?? '');
+    if (
+      'not' in now ||
+      now.due !== due.due ||
+      (now.due === 'resend' &&
+        due.due === 'resend' &&
+        now.statement.messageId !== due.statement.messageId)
+    ) {
+      log(`[GROUP_NAME] ${short} name statement settled while the clock was read - nothing sent`);
+      return;
+    }
+    if (now.due === 'resend' && inBound(now.statement.sentAt)) {
+      minted = {
+        name: now.statement.name,
+        messageId: now.statement.messageId,
+        sentAt: now.statement.sentAt,
+      };
+      restated = true;
+    } else {
+      // A fresh statement, signed with this device's clock: sent only when the server's clock read
+      // in this pass proves the receivers will take it. A recorded one past the bound is replaced.
+      const sentAt = Date.now();
+      if (!inBound(sentAt)) {
+        // ONCE PER SWEEP, not once per group: it is one fact about this device's clock.
+        saySkewedClock(settler.clock, sentAt, serverNow);
+        return;
+      }
+      minted = { name: held.name, messageId: crypto.randomUUID(), sentAt };
+      restated = false;
+    }
     outcome = await settler.state(minted, group.groupId);
     // Re-read: a frame read during the send may have dated the row already.
     const after = conversations.get(key);
@@ -636,7 +655,7 @@ async function stateGroupNameOnce(
     releaseNameStatementSend(group.groupId);
   }
   log(
-    `[GROUP_NAME] ${short} name ${due.due === 'resend' && minted.messageId === due.statement.messageId ? 're-stated (same frame)' : 'stated'} ${minted.messageId.slice(0, 8)}: ${Object.keys(outcome)[0]} - the row is ${next?.nameAt !== undefined ? 'dated' : 'undated'}`
+    `[GROUP_NAME] ${short} name ${restated ? 're-stated (same frame)' : 'stated'} ${minted.messageId.slice(0, 8)}: ${Object.keys(outcome)[0]} - the row is ${next?.nameAt !== undefined ? 'dated' : 'undated'}`
   );
 }
 

@@ -1375,7 +1375,10 @@ static CanariDecryptedMessage *_Nullable CanariTryDecryptWithCommitCatchup(
  * Each line is SEALED under the install's native cache key before it touches the disk. With no key
  * the entry is NOT written - never in the clear: the message is still on the server.
  */
-static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId) {
+// `cacheKey`: the install's cache key when the caller already read it for this push, nil to read it
+// here.
+static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId,
+                                      NSString *_Nullable cacheKey) {
   NSData *entryData = [NSJSONSerialization dataWithJSONObject:entry options:0 error:nil];
   if (entryData == nil) {
     NSLog(@"[CanariPush] writeFcmCache: JSON encoding failed");
@@ -1383,8 +1386,8 @@ static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId) 
   }
   NSString *plainLine =
       [[NSString alloc] initWithData:entryData encoding:NSUTF8StringEncoding];
-  char *sealedPtr = canari_native_seal_cache_line(CanariRetrieveNativeCacheKey().UTF8String,
-                                                  plainLine.UTF8String);
+  char *sealedPtr = canari_native_seal_cache_line(
+      (cacheKey ?: CanariRetrieveNativeCacheKey()).UTF8String, plainLine.UTF8String);
   if (sealedPtr == nil) {
     NSLog(@"[CanariPush] writeFcmCache: ERROR no cache key - entry NOT written messageId=%@",
           [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
@@ -1423,7 +1426,7 @@ static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId) 
 
 static void CanariWriteFcmCache(NSString *groupId, NSString *senderId, NSString *senderName,
                                 NSString *groupName, NSNumber *isGroup,
-                                CanariDecryptedMessage *msg) {
+                                CanariDecryptedMessage *msg, NSString *cacheKey) {
   if (msg.messageId.length == 0) {
     return;
   }
@@ -1448,7 +1451,7 @@ static void CanariWriteFcmCache(NSString *groupId, NSString *senderId, NSString 
   if (msg.mediaKind.length > 0) {
     entry[@"mediaKind"] = msg.mediaKind;
   }
-  CanariAppendFcmCacheEntry(entry, msg.messageId);
+  CanariAppendFcmCacheEntry(entry, msg.messageId, cacheKey);
 }
 
 /**
@@ -1486,7 +1489,7 @@ static void CanariWriteSentMessageToCache(NSString *groupId, NSString *selfUserI
           @"its sentAt until the app dates it",
           [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
   }
-  CanariAppendFcmCacheEntry(entry, messageId);
+  CanariAppendFcmCacheEntry(entry, messageId, nil);
 }
 
 /**
@@ -4867,7 +4870,7 @@ static void CanariCallKitSetup(void) {
 // Android's `CanariFirebaseMessagingService.groupTitle`.
 static NSString *_Nullable CanariGroupTitle(NSString *groupId,
                                             CanariDecryptedMessage *_Nullable decrypted,
-                                            NSString *serverName) {
+                                            NSString *serverName, NSString *cacheKey) {
   NSString *members = @"";
   if (decrypted == nil) {
     NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ unreadable message - no tree to name, only a name the device holds",
@@ -4892,7 +4895,7 @@ static NSString *_Nullable CanariGroupTitle(NSString *groupId,
                                                 groupId.UTF8String,
                                                 members.UTF8String,
                                                 (ctx.locale ?: @"").UTF8String,
-                                                CanariRetrieveNativeCacheKey().UTF8String);
+                                                cacheKey.UTF8String);
   if (raw == NULL) {
     NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR the title call returned nothing - the generic title",
           groupId);
@@ -5005,6 +5008,9 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
         CanariConversationNicknameLookup(CanariLoadPushContext().userId, NO, groupId,
                                          @"[NOTIF_NAME]")(senderId)
             ?: senderName;
+    // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
+    // group's sealed name, so a missing key is said once, not once per reader.
+    NSString *cacheKey = CanariRetrieveNativeCacheKey();
     NSString *body = decrypted.text;
     if (body.length == 0) {
       if (queuedMessageId.length > 0) {
@@ -5013,7 +5019,7 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
       }
       body = CanariBuildFallbackText(shownName, groupName, isGroup);
     } else {
-      CanariWriteFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted);
+      CanariWriteFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, cacheKey);
     }
 
     // A GROUP IS TITLED BY THE NAME THE DEVICE HOLDS (sealed names, slice B), for EVERY group push:
@@ -5021,7 +5027,7 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
     // else the members' first names (owner, 2026-11-17).
     NSString *titleName = groupName;
     if (isGroup != nil && isGroup.boolValue) {
-      titleName = CanariGroupTitle(groupId, decrypted, groupName) ?: groupName;
+      titleName = CanariGroupTitle(groupId, decrypted, groupName, cacheKey) ?: groupName;
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{

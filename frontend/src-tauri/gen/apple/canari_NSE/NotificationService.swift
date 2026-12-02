@@ -1356,13 +1356,16 @@ class NotificationService: UNNotificationServiceExtension {
       ?? Self.fallbackText(
         senderName: shownName, groupName: groupName, declared: isGroup, locale: ctx.locale)
 
+    // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
+    // group's sealed name, so a missing key is said once, not once per reader.
+    let cacheKey = Self.retrieveNativeCacheKey()
     // Cache decrypted messages so the app can pre-inject them at boot. Do not cache
     // call signaling or empty fallback bodies. Android twin: writeFcmCache after the
     // call branches.
     if let msg = decrypted, msg.type != "call_invite", msg.type != "call_control" {
       writeFcmCache(
         groupId: groupId, senderId: senderId, senderName: senderName, groupName: groupName,
-        isGroup: isGroup, result: msg)
+        isGroup: isGroup, result: msg, cacheKey: cacheKey)
     }
 
     // ONE NOTIFICATION PER MESSAGE: this banner is claimed in the ledger the app shares, keyed by
@@ -1377,7 +1380,8 @@ class NotificationService: UNNotificationServiceExtension {
     let titleName =
       isGroup == true
       ? (Self.groupTitle(
-        groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName) ?? groupName)
+        groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName,
+        cacheKey: cacheKey) ?? groupName)
       : groupName
     applyMessageContent(
       content: content, senderName: shownName, groupName: titleName, declaredGroup: isGroup,
@@ -1399,7 +1403,8 @@ class NotificationService: UNNotificationServiceExtension {
   /// said here: Rust's own log reaches no logger in the extension. Android twin:
   /// `CanariFirebaseMessagingService.groupTitle`.
   private static func groupTitle(
-    groupId: String, decrypted: DecryptResult?, ctx: PushContext, serverName: String
+    groupId: String, decrypted: DecryptResult?, ctx: PushContext, serverName: String,
+    cacheKey: String
   ) -> String? {
     var members = ""
     if let decrypted = decrypted {
@@ -1417,7 +1422,7 @@ class NotificationService: UNNotificationServiceExtension {
     }
     guard
       let raw = canari_native_unnamed_group_title(
-        dir.path, ctx.userId, groupId, members, ctx.locale, Self.retrieveNativeCacheKey())
+        dir.path, ctx.userId, groupId, members, ctx.locale, cacheKey)
     else {
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the title call returned nothing - the generic title")
       return nil
@@ -1998,7 +2003,7 @@ class NotificationService: UNNotificationServiceExtension {
   /// it at boot. Android twin: `CanariFirebaseMessagingService.writeFcmCache`.
   private func writeFcmCache(
     groupId: String, senderId: String, senderName: String, groupName: String, isGroup: Bool?,
-    result: DecryptResult
+    result: DecryptResult, cacheKey: String
   ) {
     guard !result.messageId.isEmpty else {
       NseLog.log.notice("[CanariNSE] writeFcmCache: messageId empty -> entry ignored")
@@ -2042,7 +2047,7 @@ class NotificationService: UNNotificationServiceExtension {
     // SEALED BEFORE IT TOUCHES THE DISK, under the install's native cache key (Rust
     // `native_cache`). With no key the entry is NOT written - never in the clear: the message is
     // still on the server, and the app's sync fetches it.
-    guard let sealedRaw = canari_native_seal_cache_line(Self.retrieveNativeCacheKey(), plainLine)
+    guard let sealedRaw = canari_native_seal_cache_line(cacheKey, plainLine)
     else {
       NseLog.log.error("[CanariNSE] writeFcmCache: ERROR no cache key - entry NOT written messageId=\(result.messageId.prefix(8), privacy: .public)")
       return
