@@ -44,3 +44,5 @@ surviving process is what keeps the banner records (and so the tap case) alive:
    above 0, none otherwise. The decision itself is the JVM suite's (`AlertedMessageTest`).
 
 **2026-12-01, `1.8.5-alpha.1`, Mi 9T: steps 1 and 2 PASS** (a push to the killed app, then a page cold start: `[FCM_CACHE]` injected before the boot pull, nothing re-posted, [sitting](../device-verification.md)). **Still owed:** steps 3 to 7 (a tapped banner, the undecryptable push, the catch-up banner).
+
+**2026-12-02, `1.8.5-alpha.5` (Mi 9T): steps 1 and 2 PASS** ([readings](../device-verification.md#the-phone-readings-of-2026-12-02-morning-185-alpha5-video-metadata-the-admin-dot-the-solved-minesweeper-summary-the-iphone-push)): two pushed group texts, the recents card swiped (the process died), a launch: `[FCM_CACHE] Injection done: 2/2` before `[PENDING] boot pull issued`, the previews upgraded not added, no `[NOTIF] ... asking`, no notification enqueued by Canari at the start. **Owed**: step 3 (the banner tap), steps 4 to 6 (a push the phone cannot decrypt).
