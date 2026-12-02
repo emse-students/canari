@@ -2054,6 +2054,48 @@ the whole "biometrics only work on the second try" report, and it is determinist
 Re-entrancy is guarded separately by the component-local `_loginInProgress`, which is why releasing
 the shared flag here is safe.
 
+### A PIN reset elsewhere is re-sealed, never lost (owner decision, 2026-12-02)
+
+**Principle 2 of the charter ([L'essentiel ne se perd pas](../../../principes.md#2-lessentiel-ne-se-perd-pas))
+decides it.** A "forgot PIN" reset on device A deletes the account's `PinVerifier`, salt included; the
+next PIN chosen mints a NEW salt. On a PIN-derived build (web, desktop) every other device B seals its
+stores under PBKDF2(PIN, OLD salt), a key no PIN can derive again - the old salt is cached nowhere, on
+purpose. So B's history became unopenable at its next lock, and its gate offered the "ancien PIN"
+recovery, which derives the old key from the CURRENT salt and can only fail after a reset
+([backlog](../../backlog.d/p2-re-registering-the-pin-verifier-strands-every-other-client-silently-and-only.md)).
+The alternative - restart B as a new device at once - loses that history; refused under principle 2.
+
+What is built instead, in three parts:
+
+- **The signal.** `resetPin` (`security.controller.ts`) is told which device asks (`deviceId` in the
+  body, read from `ACCOUNT_KEY.deviceId`), and after each OTHER device's footprint is purged it
+  publishes a `pin_reset_elsewhere` control frame to it (`notifyPinResetElsewhere`, the same channel
+  as `device_revoked`, through `publishControlFrame`). A request naming no device tells every device:
+  a device at its gate holds no key to re-seal and ignores it.
+- **The re-seal.** A LIVE session on a PIN-derived key (`ChatBackgroundService`
+  `offerResealAfterReset`; a phone whose key is hardware-held has nothing sealed under the PIN) opens
+  `ChangePinModal` in its `reseal` variant: the NEW PIN only, twice. `resealAfterResetElsewhere`
+  (`composables/session/pinResetReseal.ts`) asks `pin-status` first (`GET pin-salt` would MINT a
+  salt for an account with no PIN), reads the salt, proves the PIN with `pin-check` intent `unlock`
+  (never registers, so a typo cannot become the PIN), and only on `ok` moves every store from the key
+  held in memory to the new one - `performPinChange` itself, shared with the in-session PIN change
+  through `runSessionKeyChange`. `not-set`, `stale-salt` and a mismatch each move nothing and say so.
+  Nothing leaves the device: the server sees a verifier, as for any unlock.
+- **The sealing-salt record.** Beside the state, `ACCOUNT_KEY.pinSaltSealedUnder` keeps the
+  fingerprint (SHA-256, never the salt) of the salt the state last OPENED under - written when a
+  session goes live and when a re-seal finishes, never before (`utils/pinSaltSealedUnder.ts`). When a
+  PIN the server accepted meets a state that will not open, the gate compares it with the account's
+  salt now (`refineSealedStateFailure`, `loginErrors.ts`): another salt is a reset elsewhere -
+  `local_state_sealed_before_reset`, which offers the restart ALONE and no "ancien PIN"
+  (`isRecoverableWithOldPin` is false for it); the same salt is a change elsewhere, and the old-PIN
+  recovery stays; no record (a state sealed by an earlier build) keeps the old reading and logs a WARN
+  that it could not tell.
+
+**What it does not cover, said rather than hidden.** A device that was LOCKED (or offline) when the
+reset happened holds no key in memory: its history stays unopenable, and the gate now says so plainly
+instead of offering a recovery that cannot work. A reset is "forgot PIN" - the person had no PIN to
+type - so no derivation can rescue that case; only a live session can.
+
 ### When a state still refuses to open
 
 The PIN modal's "forgot PIN" (`handlePinReset`) wipes the server-side and local MLS state and

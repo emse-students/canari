@@ -668,6 +668,62 @@
     null
   );
 
+  // The account PIN was RESET on another device while this one is unlocked: re-seal this device's
+  // history under the new PIN while the old key is still in memory (owner, 2026-12-02).
+  let showResealModal = $state(false);
+  let resealError = $state('');
+  let resealLoading = $state(false);
+  let resealProgress = $state<import('$lib/utils/chat/pinChange').PinOperationProgress | null>(
+    null
+  );
+
+  /**
+   * Offers the re-seal when the server says the account's PIN was reset on another device
+   * (`pin_reset_elsewhere`). Only to a live session: a gate holds no key to re-seal with, and a
+   * phone whose key is hardware-held has nothing sealed under the PIN.
+   */
+  function offerResealAfterReset() {
+    if (!globalSession.isLoggedIn) {
+      appendLog('[PIN_RESEAL] no live session - nothing held to re-seal, the next unlock decides');
+      return;
+    }
+    if (hardwareHeldKeyApplies()) {
+      appendLog('[PIN_RESEAL] the at-rest key is hardware-held here - nothing to re-seal');
+      return;
+    }
+    resealError = '';
+    showResealModal = true;
+  }
+
+  /** Runs the re-seal with the typed NEW PIN; the modal stays open on every outcome but success. */
+  async function handleResealSubmit(_unused: string, newPin: string) {
+    resealError = '';
+    resealLoading = true;
+    resealProgress = { percent: 0, stage: 'verify' };
+    try {
+      const outcome = await globalSession.resealAfterResetElsewhere(newPin, appendLog, (p) => {
+        resealProgress = p;
+      });
+      if (outcome === 'resealed' || outcome === 'not_needed') {
+        showResealModal = false;
+        if (outcome === 'resealed') showToast(m.auth_pin_reseal_done(), 'info');
+        return;
+      }
+      resealError =
+        outcome === 'pin_not_chosen'
+          ? m.auth_pin_reseal_not_chosen()
+          : outcome === 'salt_moved'
+            ? m.auth_pin_reseal_salt_moved()
+            : m.auth_pin_reseal_mismatch();
+    } catch (e) {
+      resealError = localizedMessage(e, m.auth_pin_recovery_failed());
+      console.error('[PIN_RESEAL] the re-seal failed:', e);
+    } finally {
+      resealLoading = false;
+      resealProgress = null;
+    }
+  }
+
   /**
    * Enables the recovery link when a local MLS state exists and a PIN the server accepted did not
    * open it (`isRecoverableWithOldPin`): never on a plain mismatch, which is answered by retyping.
@@ -784,6 +840,20 @@
   function askSaltForNextTry() {
     if (isFirstPinSetup) return;
     globalSession.prefetchPinSalt(appendLog);
+  }
+
+  /**
+   * This install's device id for `uid` (`ACCOUNT_KEY.deviceId`), or `undefined` when none is stored
+   * or storage refuses - the server then tells every device, this one included, which holds no
+   * session to re-seal at its gate.
+   */
+  function thisInstallDeviceId(uid: string): string | undefined {
+    try {
+      return localStorage.getItem(ACCOUNT_KEY.deviceId(uid)) ?? undefined;
+    } catch (e) {
+      appendLog(`[PIN_RESET] this install's device id could not be read: ${String(e)}`);
+      return undefined;
+    }
   }
 
   /** Opens the recovery modal (old PIN → new PIN, no data loss). */
@@ -1341,6 +1411,7 @@
     const base = {
       conversations: globalConvs.conversations,
       loadAndRestoreConversations: () => globalConvs.loadAndRestoreConversations(convCtx()),
+      onPinResetElsewhere: () => offerResealAfterReset(),
       invalidateRestores: () => globalConvs.invalidateRestores(),
       forgetUnconfirmedSalonDraws: () => globalConvs.forgetUnconfirmedSalonDraws(),
       beginConversationSource: () => globalConvs.beginConversationSource(),
@@ -2899,7 +2970,8 @@
             init: {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ userId: uid, attempt }),
+              // This device is the one asking: every OTHER device is told the PIN was reset.
+              body: JSON.stringify({ userId: uid, attempt, deviceId: thisInstallDeviceId(uid) }),
             },
           });
           // A 4xx is a definite refusal; a 5xx (and a rejected fetch) is no answer (round 10 of the
@@ -3036,6 +3108,18 @@
 
 <!-- "Envoyer a...": where a share from another app goes (visible on all routes, after the PIN) -->
 <IncomingShareHost />
+
+<!-- Re-seal after a PIN reset on another device, while this one is unlocked -->
+<ChangePinModal
+  open={showResealModal}
+  gate="PinRecovery"
+  variant="reseal"
+  onSubmit={handleResealSubmit}
+  onClose={() => (showResealModal = false)}
+  externalError={resealError}
+  isLoading={resealLoading}
+  loadingProgress={resealProgress}
+/>
 
 <!-- PIN recovery after a cross-device PIN change -->
 <ChangePinModal

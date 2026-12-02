@@ -6926,23 +6926,12 @@ export class MessagingService {
    * from one that was never sent.
    */
   async notifyDeviceRevoked(userId: string, deviceId: string): Promise<boolean> {
-    const notification = JSON.stringify({
-      type: 'device_revoked',
-      userId,
-      deviceId,
-    });
     try {
-      const receivers = await this.redis.publish(
-        'chat:messages',
-        JSON.stringify({
-          recipientId: userId,
-          deviceId,
-          proto: Buffer.from(notification).toString('base64'),
-          isWelcomeRequest: true,
-          senderId: userId,
-          senderDeviceId: deviceId,
-        })
-      );
+      const receivers = await this.publishControlFrame(userId, deviceId, {
+        type: 'device_revoked',
+        userId,
+        deviceId,
+      });
       this.logger.log(
         `[DEVICE_REVOKED] signalled user=${userId} device=${deviceId} gatewaySubscribers=${receivers}`
       );
@@ -6954,6 +6943,60 @@ export class MessagingService {
       );
       return false;
     }
+  }
+
+  /**
+   * Tells one device of `userId`, right now, that the account's PIN was RESET from another device
+   * (`pin-reset` purged its footprint), so a client still unlocked can re-seal its local history
+   * under the new PIN while it still holds the old key in memory (owner, 2026-12-02, principle 2:
+   * nothing is lost). The durable half is the account's salt, which the reset deleted: a device that
+   * misses this frame finds out at its next unlock, where the gate tells a reset from a change by the
+   * salt its state was sealed under.
+   *
+   * BEST-EFFORT like {@link notifyDeviceRevoked}, and logged either way. The same generic control
+   * frame path, so the gateway needs no change.
+   */
+  async notifyPinResetElsewhere(userId: string, deviceId: string): Promise<boolean> {
+    try {
+      const receivers = await this.publishControlFrame(userId, deviceId, {
+        type: 'pin_reset_elsewhere',
+        userId,
+        deviceId,
+      });
+      this.logger.log(
+        `[PIN_RESET] signalled user=${userId} device=${deviceId} gatewaySubscribers=${receivers}`
+      );
+      return true;
+    } catch (e) {
+      this.logger.error(
+        `[PIN_RESET] could not signal user=${userId} device=${deviceId} - it will find out at its next unlock`,
+        e
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Publishes one control frame to ONE device over the gateway's generic control path
+   * (`isWelcomeRequest` is that flag's name; the inner `type` drives the client). Returns how many
+   * gateway subscribers received it. Throws when Redis refuses the publish.
+   */
+  private async publishControlFrame(
+    userId: string,
+    deviceId: string,
+    payload: Record<string, unknown>
+  ): Promise<number> {
+    return this.redis.publish(
+      'chat:messages',
+      JSON.stringify({
+        recipientId: userId,
+        deviceId,
+        proto: Buffer.from(JSON.stringify(payload)).toString('base64'),
+        isWelcomeRequest: true,
+        senderId: userId,
+        senderDeviceId: deviceId,
+      })
+    );
   }
 
   /**

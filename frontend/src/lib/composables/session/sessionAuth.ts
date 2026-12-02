@@ -67,6 +67,7 @@ import {
   isExpectedLoginOutcome,
   isVaultRefusal,
   loginErrorCode,
+  refineSealedStateFailure,
 } from './loginErrors';
 import {
   SavedStateUnopenedError,
@@ -204,6 +205,13 @@ import {
   throwIfPinSessionRefused,
 } from './pinSessionRefusal';
 import { notePinProven } from '$lib/utils/pinFirstSetup';
+import {
+  notePinSaltSealedUnder,
+  readPinSaltSealedUnder,
+  sealedStateCause,
+} from '$lib/utils/pinSaltSealedUnder';
+import { pinSaltFingerprint } from './pinReset';
+import { resealAfterResetElsewhere, type ResealOutcome } from './pinResetReseal';
 import {
   revokedWipeScope,
   wipeAccountOfRevokedDevice,
@@ -1695,6 +1703,9 @@ export async function loginImpl(
     // registration, `REGISTER_DEVICE` refuses a revoked id on the server's own authority. So the
     // overlap moves work, and moves no decision.
     let revocationAnswer: Promise<boolean> | null = null;
+    // The PIN salt this unlock derived its key with, kept for the sealing-salt record
+    // (`pinSaltSealedUnder.ts`): written once the state opened, read when it did not.
+    let unlockSalt: string | null = null;
 
     // Biometric mode & vault-based login: skip server-side PIN verification.
     // The keystore (retrieve_device_key → BiometricPrompt) or the encrypted
@@ -1743,6 +1754,7 @@ export async function loginImpl(
           // gate the derived key went through. A key the keystore lost is typed here, so a wrong PIN
           // is still reported as one (the read is awaited only after the check).
           deriveDeviceKey: async (salt) => {
+            unlockSalt = salt;
             if (atRestScheme !== 'hardware') return deriveDeviceKeyB64(userIdForPin, pin, salt);
             try {
               return await readHardwareHeldKey(tauriHardwareKeyPort, userIdForPin, cb.log);
@@ -1969,7 +1981,20 @@ export async function loginImpl(
         reason instanceof SavedStateOfAnotherAccountError ||
         reason instanceof MlsStateWriteRefusedError
       ) {
-        throw savedStateFailure(reason);
+        const failure = savedStateFailure(reason);
+        // A PIN-DERIVED KEY THE STATE REFUSES: reset elsewhere, or changed elsewhere? The salt the
+        // state was sealed under says, and only it (`pinSaltSealedUnder.ts`).
+        if (unlockSalt !== null && atRestScheme === 'pin-derived') {
+          throw refineSealedStateFailure(
+            failure,
+            sealedStateCause(
+              readPinSaltSealedUnder(localStorage, ctx.getUserId()),
+              await pinSaltFingerprint(unlockSalt)
+            ),
+            cb.log
+          );
+        }
+        throw failure;
       }
       // Empty keystore on biometric path: no key stored yet (first launch or
       // keystore was wiped). Surface a clean message and let the caller recover.
@@ -2091,6 +2116,10 @@ export async function loginImpl(
 
     ctx.setIsLoggedIn(true);
     thisLoginWentLive = true;
+    if (unlockSalt !== null && atRestScheme === 'pin-derived') {
+      // The state OPENED under this salt: the fact the gate reads after a reset elsewhere.
+      recordPinSaltSealedUnder(ctx.getUserId(), unlockSalt, cb.log);
+    }
     saveUserLocally({ id: ctx.getUserId(), admin: isGlobalAdmin() });
     ctx.setIsMessagingInitializing(true);
     // THE BOOT MEASUREMENT ENDS EXACTLY WHERE THE CATCH-UP ONE BEGINS, on the same line, so the two
@@ -2716,6 +2745,13 @@ export async function loginImpl(
         }
       });
     }
+
+    // Told, not guessed: the session decides (`ChatBackgroundService`) whether it holds a key to
+    // re-seal - a PIN-derived one, unlocked.
+    mlsService.onPinResetElsewhere(() => {
+      cb.log('[PIN_RESEAL] the server says the account PIN was reset on another device');
+      cb.onPinResetElsewhere?.();
+    });
 
     mlsService.onDeviceRevoked(() => {
       answerDeviceRevokedFrame(ctx, cb, mlsService).catch((e: unknown) => {
@@ -3491,17 +3527,33 @@ export async function changePinImpl(
 
   // The live client, whose state is already open under the current key - which the server verifier
   // has just proven, so no stored row can refuse it.
+  await runSessionKeyChange(ctx, log, currentDeviceKeyB64, newDeviceKeyB64, onProgress);
+  log('[PIN_CHANGE] Complete - local state re-encrypted under the new PIN.');
+}
+
+/**
+ * Moves the LIVE session's stores from `oldKeyB64` to `newKeyB64` ({@link performPinChange}) and
+ * turns its typed interruptions into the user's sentence - the one ending of the in-session PIN
+ * change and of the re-seal after a reset elsewhere, which differ only in where the old key comes from.
+ */
+async function runSessionKeyChange(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  oldKeyB64: string,
+  newKeyB64: string,
+  onProgress?: PinProgressCallback
+): Promise<void> {
   try {
     await performPinChange(
       {
-        userId,
+        userId: ctx.getUserId(),
         mls: ctx.ensureMls(),
         setDeviceKey: (k: string) => ctx.setDeviceKey(k),
         log,
         onProgress,
       },
-      currentDeviceKeyB64,
-      newDeviceKeyB64
+      oldKeyB64,
+      newKeyB64
     );
   } catch (e) {
     if (e instanceof KeyChangeSupersededError) {
@@ -3511,8 +3563,7 @@ export async function changePinImpl(
     }
     if (e instanceof KeyChangeInterruptedError) {
       if (!e.dataMoved) {
-        // Nothing here moved: the session's key still seals everything, so it runs on. The account
-        // already expects the new PIN, so the NEXT unlock is the one the recovery finishes.
+        // Nothing here moved: the session's key still seals everything, so it runs on.
         log(
           `[PIN_CHANGE] Interrupted at the ${e.stage} step - no data moved, the session runs on.`
         );
@@ -3528,7 +3579,94 @@ export async function changePinImpl(
     }
     throw e;
   }
-  log('[PIN_CHANGE] Complete - local state re-encrypted under the new PIN.');
+}
+
+/**
+ * Records that `userId`'s local state opened under `salt` (`pinSaltSealedUnder.ts`). Best effort -
+ * a missing record only makes a later reset elsewhere undecidable at the gate - and logged when it
+ * fails, never swallowed.
+ */
+export function recordPinSaltSealedUnder(
+  userId: string,
+  salt: string,
+  log: (msg: string) => void
+): void {
+  void pinSaltFingerprint(salt)
+    .then((fp) => notePinSaltSealedUnder(localStorage, userId, fp))
+    .catch((e: unknown) =>
+      log(`[PIN] ERROR: the salt this state is sealed under could not be recorded: ${String(e)}`)
+    );
+}
+
+/**
+ * The re-seal after this account's PIN was RESET on another device ({@link resealAfterResetElsewhere},
+ * owner 2026-12-02): the typed NEW PIN is proven with the server, then every store moves from the
+ * key this unlocked session holds in memory to the one the new PIN derives from the new salt.
+ *
+ * Refused up front, like the PIN change, on a follower tab and while a re-key is pending; a phone
+ * whose key is hardware-held has nothing to re-seal (`not_needed`).
+ *
+ * @throws a localized message when the server cannot be reached or the move is interrupted.
+ */
+export async function resealAfterResetElsewhereImpl(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  newPin: string,
+  onProgress?: PinProgressCallback
+): Promise<ResealOutcome | 'not_needed'> {
+  const userId = ctx.getUserId();
+  if (!userId.trim()) throw new LocalizedError(m.auth_no_user_signed_in());
+  if (!thisTabMayChangeDeviceKey(log)) throw new LocalizedError(m.auth_pin_change_follower_tab());
+  const atRestScheme: AtRestKeyScheme = hardwareHeldKeyApplies()
+    ? await settledAtRestScheme(tauriHardwareKeyPort, userId)
+    : 'pin-derived';
+  if (atRestScheme === 'hardware') {
+    log('[PIN_RESEAL] the at-rest key is hardware-held - nothing to re-seal');
+    return 'not_needed';
+  }
+  if (atRestScheme !== 'pin-derived') {
+    log(`[PIN_RESEAL] Refused: the at-rest key is ${atRestScheme}.`);
+    throw new LocalizedError(m.auth_pin_change_key_migration_pending());
+  }
+  const token = await getToken();
+  const authorization = { Authorization: `Bearer ${token}` };
+  onProgress?.({ percent: 2, stage: 'verify' });
+  return resealAfterResetElsewhere({
+    pinRegistered: async () => {
+      const res = await pinServerRequest({
+        baseUrl: ctx.getHistoryBaseUrl(),
+        route: 'pin-status',
+        userId,
+        init: { headers: authorization },
+        unreachable: m.auth_server_unreachable(),
+      });
+      if (!res.ok) throw new LocalizedError(m.auth_server_unreachable());
+      return ((await res.json()) as { registered?: unknown }).registered === true;
+    },
+    fetchSalt: () => fetchPinSalt(ctx, userId, token),
+    computeVerifier: (salt) => computePinVerifier(userId, newPin, salt),
+    checkPin: async (verifier, salt) => {
+      const res = await pinServerRequest({
+        baseUrl: ctx.getHistoryBaseUrl(),
+        route: 'pin-check',
+        init: {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authorization },
+          body: JSON.stringify({ userId, verifier, salt, intent: 'unlock' }),
+        },
+        unreachable: m.auth_pin_check_unreachable(),
+      });
+      await throwIfPinThrottled(res, log);
+      if (!res.ok) throw new LocalizedError(m.auth_pin_check_unreachable());
+      return ((await res.json()) as PinCheckAnswer).status;
+    },
+    deriveNewKey: (salt) => deriveDeviceKeyB64(userId, newPin, salt),
+    currentKey: () => ctx.getDeviceKey(),
+    reseal: (oldKey, newKey) => runSessionKeyChange(ctx, log, oldKey, newKey, onProgress),
+    recordSalt: async (salt) =>
+      notePinSaltSealedUnder(localStorage, userId, await pinSaltFingerprint(salt)),
+    log,
+  });
 }
 
 /**

@@ -711,6 +711,9 @@ export abstract class BaseMlsService implements IMlsService {
    */
   protected deviceRevokedCallback: (() => void) | null = null;
 
+  /** Called on a `pin_reset_elsewhere` frame - see `IMlsService.onPinResetElsewhere`. */
+  protected pinResetElsewhereCallback: (() => void) | null = null;
+
   // ── URLs & identity ───────────────────────────────────────────────────────
   protected baseUrl: string;
   protected historyUrl: string;
@@ -2011,6 +2014,11 @@ export abstract class BaseMlsService implements IMlsService {
   /** @see deviceRevokedCallback */
   onDeviceRevoked(callback: () => void): void {
     this.deviceRevokedCallback = callback;
+  }
+
+  /** @see pinResetElsewhereCallback */
+  onPinResetElsewhere(callback: () => void): void {
+    this.pinResetElsewhereCallback = callback;
   }
 
   /** Asks the server whether the named device is denylisted. `false` when the question cannot be reached. */

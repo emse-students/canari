@@ -651,6 +651,14 @@ export class WebMlsService extends BaseMlsService {
       this.deviceRevokedCallback?.();
       return;
     }
+    if (msg.type === 'pin_reset_elsewhere') {
+      // The account's PIN was reset from another device, which purged this device's footprint. The
+      // session, if it is still unlocked on a PIN-derived key, re-seals its history under the new PIN
+      // (owner, 2026-12-02); the salt the reset deleted is the durable half, read at the next unlock.
+      console.warn('[WS RCV] pin_reset_elsewhere - the account PIN was reset on another device');
+      this.pinResetElsewhereCallback?.();
+      return;
+    }
     if (msg.type === 'welcome_request') {
       const requesterUserId = (msg.requesterUserId as string) || '';
       const requesterDeviceId = (msg.requesterDeviceId as string) || '';

@@ -48,6 +48,7 @@ import {
   releaseDeletedAccountImpl,
   recoverPinImpl,
   changePinImpl,
+  resealAfterResetElsewhereImpl,
 } from './session/sessionAuth';
 import {
   dismissBiometricPromptImpl,
@@ -692,5 +693,14 @@ export function useChatSession() {
       newPin: string,
       onProgress?: import('$lib/utils/chat/pinChange').PinProgressCallback
     ) => recoverPinImpl(ctx, cb, oldPin, newPin, onProgress),
+    /**
+     * The account PIN was RESET on another device: proves the new PIN, then re-seals this device's
+     * history from the in-memory key to the new one (owner, 2026-12-02, principle 2).
+     */
+    resealAfterResetElsewhere: (
+      newPin: string,
+      log: (msg: string) => void,
+      onProgress?: import('$lib/utils/chat/pinChange').PinProgressCallback
+    ) => resealAfterResetElsewhereImpl(ctx, log, newPin, onProgress),
   };
 }
