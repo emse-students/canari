@@ -1699,7 +1699,7 @@ async function handleKnownGroup({
         // AND A CHECKPOINT AFTER IT (review of #4382): one taken during the dispatch's awaits may have
         // made the mark durable already, and the retraction is only in memory until the next one - a
         // kill before it, and the reload reads the mark back and acks the copy as a duplicate.
-        statePersister.persistNow();
+        statePersister.persistNow('retraction');
         log(
           `[MLS] Frame ${fingerprint} of ${convoKey.slice(0, 8)}… carried no message and its dispatch threw - its consumption is taken back, so its redelivery is judged a loss and reconciled`
         );

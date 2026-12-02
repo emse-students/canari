@@ -456,8 +456,12 @@ export function stagePendingHistoryMarks(userId: string): number {
 
 /**
  * The end of an archive walk: its marks join the shared seen set - registered for the next
- * checkpoint - when `publish` (its rows were written AND its session's advance is the live client's),
- * and are dropped otherwise, said once with the count (2026-12-02).
+ * checkpoint - when its rows were written AND its session's advance is the live client's
+ * (`installed`), and are dropped otherwise, said once with the count (2026-12-02).
+ *
+ * ONE LINE FOR A REFUSED INSTALL (review of #4382): the refusal itself was said at WARN where it was
+ * decided (`installUnlessOvertaken`, a failed finalize); here its two consequences - the marks
+ * dropped, the stream cursor not committed (`replayConversationHistory`) - are one INFO line.
  *
  * WHAT A DROP COSTS, by session kind. A WORKER session whose install was refused discarded its
  * advance: the frames are unspent in the live client, and the next replay decrypts them again. A
@@ -470,10 +474,17 @@ function publishWalkMarks(
   userId: string,
   groupId: string,
   marks: ReadonlySet<string>,
-  publish: boolean
+  rowsWritten: boolean,
+  installed: boolean
 ): void {
+  if (!installed) {
+    console.info(
+      `[History] the walk of ${groupId.slice(0, 8)}... was not installed (its refusal is said above): ${marks.size} mark(s) dropped and its stream cursor not committed - the next replay walks it again`
+    );
+    return;
+  }
   if (marks.size === 0) return;
-  if (!publish) {
+  if (!rowsWritten) {
     console.warn(
       `[History] ${marks.size} mark(s) of the walk of ${groupId.slice(0, 8)}... dropped: its rows were not all written or its advance was not installed - the next replay walks those rows again`
     );
@@ -1420,7 +1431,7 @@ export async function replayConversationHistory(params: {
             if (alreadySeen(frameKey)) {
               markSeen(rowKey);
               console.debug(
-                `[History] frame already read live while this page was decrypting - not a loss (group ${id}, frame ${frameKey})`
+                `[History] frame already read - live while this page was decrypting, or earlier in this walk - not a loss (group ${id}, frame ${frameKey})`
               );
               continue;
             }
@@ -1709,7 +1720,7 @@ export async function replayConversationHistory(params: {
   } finally {
     // Commit the accumulated ratchet to the live client and release the worker / mutex.
     walkInstalled = session ? await session.finish() : true;
-    publishWalkMarks(userId, id, walkMarks, walkRowsWritten && walkInstalled);
+    publishWalkMarks(userId, id, walkMarks, walkRowsWritten, walkInstalled);
 
     /**
      * AND ONLY THEN ASK A PEER - the SESSION has to be closed, not merely the page walked.
@@ -1746,13 +1757,9 @@ export async function replayConversationHistory(params: {
   }
   // DECIDED AFTER `finish`: a walk whose advance was not installed commits no cursor, so the next
   // replay walks those frames again - which is what dropping its marks promised.
-  // Reached only by a walk that built its commit: every other path returned inside the `try`.
-  if (!walkInstalled) {
-    console.warn(
-      `[History] the walk of ${id.slice(0, 8)}... was not installed - its stream cursor is NOT committed, so the next replay walks it again`
-    );
-    return undefined;
-  }
+  // Reached only by a walk that built its commit: every other path returned inside the `try`. Said
+  // once, with the dropped marks, by `publishWalkMarks`.
+  if (!walkInstalled) return undefined;
   return cursorCommit;
 }
 

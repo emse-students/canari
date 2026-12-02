@@ -1176,9 +1176,12 @@ export function useMessaging() {
    * refuses. The rate against the population is read on the server, not in this console.
    */
   function reportPoisonRows(errorNames: readonly string[]): void {
-    const byName = new SvelteMap<string, number>();
-    for (const name of errorNames) byName.set(name, (byName.get(name) ?? 0) + 1);
-    for (const [errorName, count] of byName) {
+    // A PLAIN RECORD, not a Map: a tally read once and dropped needs no reactivity, and a bare `Map`
+    // in a `.svelte.ts` module is what `svelte/prefer-svelte-reactivity` flags (a `SvelteMap` here
+    // would pay for signals nothing reads).
+    const byName: Record<string, number> = Object.create(null) as Record<string, number>;
+    for (const name of errorNames) byName[name] = (byName[name] ?? 0) + 1;
+    for (const [errorName, count] of Object.entries(byName)) {
       reportRowHealth({ kind: 'poison-row', count, errorName });
     }
   }

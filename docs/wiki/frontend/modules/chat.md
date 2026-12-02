@@ -4793,6 +4793,14 @@ is not decrypted twice. The live copy of a
 frame decrypted mid-walk still reads as already read, because the walk notes the in-memory ring at
 the decrypt (WP-FALSELOSS-2).
 
+**The ring entries are NOT taken back on a refused install** (review of #4382), and nothing is lost by
+it. A refused worker install discards the advance, so the frames are unspent in the live client: a
+live copy arriving in this session is acknowledged as already read, and its row was written by the
+walk. The ring lives only in memory, and the next walk, which commits no cursor past those frames,
+decrypts them again. A refused install logs once at WARN where it is decided
+(`installUnlessOvertaken`, a failed finalize). The walk then adds one INFO line for both of its
+consequences: the marks dropped and the cursor not committed.
+
 **The sequential session, decided (2026-12-02, reversible).** On Tauri and the web fallback the session
 decrypts IN PLACE: the live client's ratchet advances at `decryptPage`, before the rows are written.
 Two ways to cover that were refused:

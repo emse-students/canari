@@ -232,13 +232,20 @@ describe('the walk publishes its marks only once its rows are written and its ad
     expect(durable()).toContain(frameFingerprint(wire));
   });
 
+  // ONE LINE (review of #4382): the refusal was said where it was decided; the walk adds one INFO line
+  // for its two consequences, and no WARN of its own.
   it('a session whose install was REFUSED drops the walk marks, said once', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     await replayOnePage({ ok: true, plaintext: null }, row, async () => false);
 
     checkpoint();
     expect(disk.has(KEY)).toBe(false);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('dropped'));
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledWith(
+      expect.stringMatching(/mark\(s\) dropped and its stream cursor not committed/)
+    );
   });
 
   // THE CURSOR FOLLOWS THE INSTALL TOO (review of #4382): a cursor committed over a refused install

@@ -25,8 +25,11 @@ export interface MlsStatePersisterConfig {
  * Routine ratchet advances stay in WASM memory; only encrypted checkpoints hit disk.
  */
 export interface MlsStatePersister {
-  /** Marks state dirty and flushes encrypted soon (same-tick calls are merged). */
-  persistNow(): void;
+  /**
+   * Marks state dirty and flushes encrypted soon (same-tick calls are merged). `asker` names why on
+   * the checkpoint's line: `applied` by default, `retraction` for a consumption taken back.
+   */
+  persistNow(asker?: 'applied' | 'retraction'): void;
   /** Marks state dirty in RAM (no disk write until an encrypted checkpoint). */
   scheduleDeferred(): void;
   /**
@@ -57,14 +60,21 @@ export interface MlsStatePersister {
 
 /**
  * What asked for a checkpoint: `applied` is {@link MlsStatePersister.persistNow} (a Welcome or a
- * commit applied, a join), `replay` the close of a window that is not a live drain (a history
+ * commit applied, a join), `retraction` the same call after a failed dispatch's consumption was taken
+ * back (its mark must leave the disk before a kill brings it back), `replay` the close of a window that is not a live drain (a history
  * replay, a restore), `drain` the close of a live drain, `flush` an explicit flush (a send, a
  * commit's stage, background, logout).
  */
-export type CheckpointAsker = 'applied' | 'replay' | 'drain' | 'flush';
+export type CheckpointAsker = 'applied' | 'retraction' | 'replay' | 'drain' | 'flush';
 
 /** The order the askers are printed in, fixed so two lines compare by eye. */
-const ASKER_ORDER: readonly CheckpointAsker[] = ['applied', 'replay', 'drain', 'flush'];
+const ASKER_ORDER: readonly CheckpointAsker[] = [
+  'applied',
+  'retraction',
+  'replay',
+  'drain',
+  'flush',
+];
 
 /**
  * The clause a checkpoint line carries: ` Asked by: applied x3, replay x1.` - empty when nothing
@@ -253,8 +263,8 @@ export function createMlsStatePersister(config: MlsStatePersisterConfig): MlsSta
     else framesSinceCheckpoint += 1;
   }
 
-  function persistNow(): void {
-    noteAsker('applied');
+  function persistNow(asker: 'applied' | 'retraction' = 'applied'): void {
+    noteAsker(asker);
     dirtyEncrypted = true;
     urgentSinceCheckpoint = true;
     if (bulkIngestDepth > 0) return;
