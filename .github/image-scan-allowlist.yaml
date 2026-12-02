@@ -551,7 +551,10 @@ vulnerabilities:
       - "pkg:apk/alpine/busybox@1.37.0-r31"
       - "pkg:apk/alpine/busybox-binsh@1.37.0-r31"
       - "pkg:apk/alpine/ssl_client@1.37.0-r31"
-    statement: "BusyBox 1.37.0-r31 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine and oven/bun:1.4.5-alpine: an information disclosure through the document root of busybox's httpd applet when it is left unconfigured. No image of the estate runs `busybox httpd` (the entrypoints are postgres, nginx and bun, and nothing starts the applet), and ssl_client is only the TLS helper of busybox wget. Fixed in Alpine's 1.37.0-r32, not yet in any upstream image of these tags (read 2026-12-02); remove when the pins and bases are rebuilt - the rescan retires the entry itself."
+      - "pkg:apk/alpine/busybox@1.37.0-r30"
+      - "pkg:apk/alpine/busybox-binsh@1.37.0-r30"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r30"
+    statement: "BusyBox 1.37.0-r31 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine and oven/bun:1.4.5-alpine, and 1.37.0-r30 in redis:8.10-alpine (Alpine 3.23, whose fix is r31 and which is not yet in the newest redis digest, read 2026-12-02): an information disclosure through the document root of busybox's httpd applet when it is left unconfigured. No image of the estate runs `busybox httpd` (the entrypoints are postgres, nginx and bun, and nothing starts the applet), and ssl_client is only the TLS helper of busybox wget. Fixed in Alpine's 1.37.0-r32, not yet in any upstream image of these tags (read 2026-12-02); remove when the pins and bases are rebuilt - the rescan retires the entry itself."
   - id: CVE-2026-107494
     purls:
       - "pkg:apk/alpine/libcrypto3@3.5.9-r0"
