@@ -537,3 +537,23 @@ vulnerabilities:
       - "pkg:apk/alpine/libcrypto3@3.5.9-r0"
       - "pkg:apk/alpine/libssl3@3.5.9-r0"
     statement: "OpenSSL 3.5.9-r0 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine, node:24-alpine and oven/bun:1.4.5-alpine: a denial of service through a memory leak in QUIC stream handling. None of them serves QUIC (postgres and nginx speak TCP TLS only, the nginx build is not asked for `listen ... quic`, node and bun services sit behind nginx and open no QUIC listener). Fixed in Alpine's 3.5.9-r2, not yet in any upstream image of these tags (read 2026-12-01); remove when the pins and bases are rebuilt - the rescan retires the entry itself."
+
+  # --- BusyBox 1.37.0-r31 and OpenSSL 3.5.9-r0 in the upstream Alpine images (2026-12-02) ----------
+  # The Trivy DB of 2026-12-02 reported CVE-2026-140044 (busybox, busybox-binsh, ssl_client; fixed in
+  # Alpine's 1.37.0-r32) and CVE-2026-107494 (libcrypto3, libssl3; fixed in 3.5.10-r0) as HIGH, and
+  # turned every pull request red. Read the same day, after `docker pull`: both postgres pins' newest
+  # digest, `nginx:1.31.9-alpine`, `node:24-alpine` and `oven/bun:1.4.5-alpine` all still carry
+  # busybox r31 and openssl 3.5.9-r0, so there is no digest to bump to. The images WE build
+  # (`Dockerfile.frontend`, `Dockerfile.frontend-ssr`, `Dockerfile.adminer`) upgrade the packages and
+  # assert the fixed versions.
+  - id: CVE-2026-140044
+    purls:
+      - "pkg:apk/alpine/busybox@1.37.0-r31"
+      - "pkg:apk/alpine/busybox-binsh@1.37.0-r31"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r31"
+    statement: "BusyBox 1.37.0-r31 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine and oven/bun:1.4.5-alpine: an information disclosure through the document root of busybox's httpd applet when it is left unconfigured. No image of the estate runs `busybox httpd` (the entrypoints are postgres, nginx and bun, and nothing starts the applet), and ssl_client is only the TLS helper of busybox wget. Fixed in Alpine's 1.37.0-r32, not yet in any upstream image of these tags (read 2026-12-02); remove when the pins and bases are rebuilt - the rescan retires the entry itself."
+  - id: CVE-2026-107494
+    purls:
+      - "pkg:apk/alpine/libcrypto3@3.5.9-r0"
+      - "pkg:apk/alpine/libssl3@3.5.9-r0"
+    statement: "OpenSSL 3.5.9-r0 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine, node:24-alpine and oven/bun:1.4.5-alpine: a denial of service through unbounded QUIC frame queueing. None of them serves QUIC (postgres and nginx speak TCP TLS only, the nginx build is not asked for `listen ... quic`, node and bun services sit behind nginx and open no QUIC listener). Fixed in Alpine's 3.5.10-r0, not yet in any upstream image of these tags (read 2026-12-02); remove when the pins and bases are rebuilt - the rescan retires the entry itself."
