@@ -129,6 +129,14 @@ export const RefusalCode = {
    * (`?kind=self`): every build before "Mes notes". Nothing was deleted.
    */
   SELF_CONVERSATION_KIND_UNSTATED: 'SELF_CONVERSATION_KIND_UNSTATED',
+  /**
+   * 409 - a device's demotion of its own `active` seat (`POST mls/invitations/status`, `pending`,
+   * with the `seatStamp` its ask was answered with) found the seat WRITTEN since that answer: a join
+   * reported, a re-admission. Nothing was demoted - the seat may be a healthy join the demotion would
+   * have handed to a member's re-Add. Terminal for that stamp; the device's next ask reads the seat
+   * again.
+   */
+  SEAT_CHANGED: 'SEAT_CHANGED',
 } as const;
 
 /** A stable refusal code of this service. */

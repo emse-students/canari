@@ -81,6 +81,7 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
     delete: jest.fn().mockResolvedValue({ affected: 0 }),
     create: jest.fn().mockImplementation((e: unknown) => e),
     count: jest.fn().mockResolvedValue(0),
+    query: jest.fn().mockResolvedValue([]),
   });
   let groupMemberRepo: ReturnType<typeof repo>;
   let groupRepo: ReturnType<typeof repo>;
@@ -492,42 +493,76 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
     });
 
     it("an admitted seat whose spent Welcome it names is ASKED for, not answered 'welcome_queued'", async () => {
-      deviceRows[0] = { ...deviceRows[0], admittedAtEpoch: 6 };
       // The row the acknowledgement deletes is the only one: none is left for the advisory read.
-      queuedMessageRepo.find.mockResolvedValue([]);
-      const res = await service.notifyWelcomeRequest('requ', { ...body, spentWelcomeId: SPENT });
+      let queued = 1;
+      queuedMessageRepo.delete.mockImplementation(async () => {
+        queued = 0;
+        return { affected: 1 };
+      });
+      queuedMessageRepo.count.mockImplementation(async () => queued);
+      const res = await service.notifyWelcomeRequest('requ', {
+        ...body,
+        seatAnswers: true,
+        spentWelcomeId: SPENT,
+      });
       expect(res.status).toBe('no_peer_online');
     });
   });
 
   describe('a live ask whose seat already holds its answer is answered, never put to a member', () => {
-    it("an ACTIVE seat: answered 'active', nothing forwarded, stored or woken, its old copies withdrawn", async () => {
-      deviceRows[0] = { ...deviceRows[0], status: 'active' };
+    const asks = { ...body, seatAnswers: true };
+    const activeSeat = (stamp = '1733150000123456') =>
+      deviceGroupRepo.query.mockResolvedValue([{ status: 'active', stamp }]);
+
+    it("an ACTIVE seat: answered 'active' with its stamp, nothing forwarded, stored or woken, old copies withdrawn", async () => {
+      activeSeat();
       redis.exists.mockResolvedValue(1);
       sets.set(`pending_welcome:${G1}`, new Set(['requ:reqd']));
 
-      const res = await service.notifyWelcomeRequest('requ', body);
+      const res = await service.notifyWelcomeRequest('requ', asks);
 
-      expect(res).toEqual({ status: 'answered', cause: 'active' });
+      expect(res).toEqual({ status: 'answered', cause: 'active', seatStamp: '1733150000123456' });
       expect(redis.publish).not.toHaveBeenCalled();
       expect(fcmWake).not.toHaveBeenCalled();
       expect(sets.get(`pending_welcome:${G1}`)?.has('requ:reqd')).toBe(false);
+      // The stamp is read and compared in SQL - never through a JS Date, which keeps milliseconds.
+      expect(String(deviceGroupRepo.query.mock.calls[0][0])).toContain(
+        'extract(epoch from "updatedAt")'
+      );
     });
 
-    it("an admitted seat whose Welcome is still queued: answered 'welcome_queued'", async () => {
-      deviceRows[0] = { ...deviceRows[0], admittedAtEpoch: 6 };
-      queuedMessageRepo.find.mockResolvedValue([{ recipientId: 'requ', deviceId: 'reqd' }]);
+    it("a queued Welcome answers 'welcome_queued' WHATEVER THE SEAT SAYS - an active seat included (MF2)", async () => {
+      activeSeat();
+      queuedMessageRepo.count.mockResolvedValue(1);
+
+      const res = await service.notifyWelcomeRequest('requ', asks);
+
+      expect(res).toEqual({ status: 'answered', cause: 'welcome_queued' });
+      expect(deviceGroupRepo.query).not.toHaveBeenCalled();
+      expect(redis.publish).not.toHaveBeenCalled();
+    });
+
+    it('an ask WITHOUT the capability (an older build) is relayed as before, whatever the seat (MF3)', async () => {
+      activeSeat();
+      queuedMessageRepo.count.mockResolvedValue(1);
+      redis.exists.mockResolvedValue(1);
 
       const res = await service.notifyWelcomeRequest('requ', body);
 
-      expect(res).toEqual({ status: 'answered', cause: 'welcome_queued' });
-      expect(redis.publish).not.toHaveBeenCalled();
-      expect(fcmWake).not.toHaveBeenCalled();
+      expect(res.status).toBe('forwarded');
+      expect(deviceGroupRepo.query).not.toHaveBeenCalled();
+      expect(queuedMessageRepo.count).not.toHaveBeenCalled();
     });
 
     it('a seat that could not be read: the ask is put as any other, and the gate judges the Add', async () => {
-      deviceGroupRepo.find.mockRejectedValueOnce(new Error('db down'));
-      const res = await service.notifyWelcomeRequest('requ', body);
+      deviceGroupRepo.query.mockRejectedValueOnce(new Error('db down'));
+      const res = await service.notifyWelcomeRequest('requ', asks);
+      expect(res.status).toBe('no_peer_online');
+    });
+
+    it('a pending seat with no Welcome queued is asked for', async () => {
+      deviceGroupRepo.query.mockResolvedValue([{ status: 'pending', stamp: '1' }]);
+      const res = await service.notifyWelcomeRequest('requ', asks);
       expect(res.status).toBe('no_peer_online');
     });
   });

@@ -18,6 +18,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   Repository,
   In,
+  Raw,
   MoreThanOrEqual,
   LessThan,
   LessThanOrEqual,
@@ -657,6 +658,15 @@ export interface NotifyWelcomeRequestBody {
    * arrived first. Scoped as the ACK is: that one id, the caller's own device, this group, a Welcome.
    */
   spentWelcomeId?: string;
+  /**
+   * THE REQUESTER READS AN ANSWER FROM ITS OWN SEAT (`{status: 'answered', cause, seatStamp?}`): a
+   * client that sends this acts on both causes - it waits for a queued Welcome, and demotes its own
+   * `active` seat at `seatStamp` before asking again. An ask WITHOUT it (a build from before) is
+   * relayed to a member exactly as before: such a client does not know the answer, and an `active`
+   * seat whose device lost its state would be asked by nobody. The gate still bounds what that
+   * relay can do (`admit_redundant`).
+   */
+  seatAnswers?: boolean;
 }
 
 /**
@@ -6704,11 +6714,18 @@ export class MessagingService {
       removedFromTreeAt,
       seatId,
       tag = 'MEMBERSHIP_PENDING',
+      ifActiveAtStamp,
     }: {
       removedFromTreeAt: Date | null;
       /** The `id` of the row the caller read, when it read one. */
       seatId?: string;
       tag?: string;
+      /**
+       * Demote ONLY an `active` seat last written at this stamp (`askAlreadyAnswered`'s `seatStamp`,
+       * epoch microseconds of `updatedAt`): a seat written since is not touched, and its route is
+       * kept - it may be a healthy join.
+       */
+      ifActiveAtStamp?: string;
     }
   ): Promise<boolean> {
     // A placeholder names no device, so it names no seat: demoting it grants nothing and costs
@@ -6736,8 +6753,20 @@ export class MessagingService {
     // report read. That is the fresh grace window `cleanupStalePendingInvitations` always meant a
     // demoted device to have, and could not give it: it was reading `updatedAt`, which somebody
     // else's write moves.
+    const where = seatId
+      ? { id: seatId, userId, deviceId, groupId }
+      : { userId, deviceId, groupId };
     const demoted = await this.deviceGroupRepo.update(
-      seatId ? { id: seatId, userId, deviceId, groupId } : { userId, deviceId, groupId },
+      ifActiveAtStamp === undefined
+        ? where
+        : {
+            ...where,
+            status: 'active' as const,
+            updatedAt: Raw(
+              (column) => `(extract(epoch from ${column}) * 1000000)::bigint::text = :stamp`,
+              { stamp: ifActiveAtStamp }
+            ),
+          },
       {
         status: 'pending' as const,
         pendingSince: new Date(),
@@ -6752,6 +6781,16 @@ export class MessagingService {
           : {}),
       }
     );
+
+    // A CONDITIONAL DEMOTION THAT MATCHED NOTHING TOUCHES NOTHING: the seat was written since the
+    // stamp (or is gone), and a route it holds may be a healthy join's.
+    if (ifActiveAtStamp !== undefined && (demoted.affected ?? 0) === 0) {
+      this.logger.log(
+        `[${tag}] NOT DEMOTED group=${groupId} device=${cutUserId(userId)}:${cutDeviceId(deviceId)} ` +
+          `reason=seat_changed - the seat was written since the answer it was demoted on; nothing touched`
+      );
+      return false;
+    }
 
     // UNCONDITIONAL, and that is the whole fusion: the row now says the device cannot decrypt this
     // group - or there is no row - so the gateway must stop routing to it and stop electing it.
@@ -7133,6 +7172,7 @@ export class MessagingService {
     facts?: NoHolderFacts;
     selfJoin?: boolean;
     cause?: RedundancyCause;
+    seatStamp?: string;
   }> {
     const traceId = this.makeTraceId('welcome-req');
     const groupId = sanitizeQueryValue(body.groupId, 'groupId');
@@ -7198,15 +7238,14 @@ export class MessagingService {
     // member's Add would claim a KeyPackage and be refused at the gate (`admit_redundant`) - on every
     // cadence, for ever, for an `active` seat that lost its state. The requester is told which
     // (`cause`) and acts on it: `welcome_queued`, its Welcome is in its own mailbox; `active`, it
-    // demotes its own seat (`POST mls/invitations/status`, `pending`) and asks again, after which a
-    // member's re-Add is legitimate. ADVISORY: read outside the seat lock, so a stale copy of an ask
-    // is still proved at the gate, which stays the one judge.
-    const answered = await this.askAlreadyAnswered(
-      groupId,
-      requesterUserId,
-      requesterDeviceId,
-      traceId
-    );
+    // demotes its own seat AT `seatStamp` (`POST mls/invitations/status`, `pending`) and asks again,
+    // after which a member's re-Add is legitimate. ADVISORY: read outside the seat lock, so a stale
+    // copy of an ask is still proved at the gate, which stays the one judge. ONLY FOR A REQUESTER
+    // THAT READS THE ANSWER (`seatAnswers`): an older build's ask is relayed as before.
+    const answered =
+      body.seatAnswers === true
+        ? await this.askAlreadyAnswered(groupId, requesterUserId, requesterDeviceId, traceId)
+        : null;
     if (answered) {
       await this.withdrawStoredWelcomeRequest(
         groupId,
@@ -7216,7 +7255,7 @@ export class MessagingService {
         members,
         traceId
       );
-      return { status: 'answered', cause: answered };
+      return { status: 'answered', ...answered };
     }
     // AN ASK OF A SEAT AWAITING A MEMBER is relayed exactly as before, and said only at its 1st,
     // 10th, 100th... repeat for this device ({@link awaitingAskRepeats}): every line below is the
@@ -7430,30 +7469,68 @@ export class MessagingService {
   }
 
   /**
-   * Whether the requesting device's seat already holds the answer to its ask ({@link
-   * redundantAdmissions}): the cause when it does, `null` when a member's Add is owed - or when the
-   * seat could not be read, said at WARN, since the ask is then put as any other and the gate proves
-   * the Add it leads to.
+   * Whether the requesting device's seat already holds the answer to its ask: the cause when it
+   * does, `null` when a member's Add is owed - or when it could not be read, said at WARN, since the
+   * ask is then put as any other and the gate proves the Add it leads to.
+   *
+   * - `welcome_queued` WHENEVER A WELCOME IS QUEUED FOR THE DEVICE IN THIS GROUP, WHATEVER THE SEAT
+   *   SAYS. A seat can be `active` with its Welcome still queued - a member's sweep vouched for the
+   *   leaf, or the device's report was written but its answer lost, so its ACK is held - and telling
+   *   such a device to demote would clear the admission and let a member's re-Add replace the leaf
+   *   that Welcome is about to install. Stricter than the gate's {@link redundantAdmissions}, which
+   *   needs only "is this Add redundant": the route answers "what should this device do".
+   * - `active`, with the seat's `seatStamp` - its last write (`updatedAt`) in epoch microseconds,
+   *   read and compared IN SQL, never through a JS Date, which keeps milliseconds. The demotion the
+   *   device sends back applies only to the seat as it was here ({@link deactivateDeviceMembership}'s
+   *   `ifActiveAtStamp`): a seat written since - a join reported - is not demoted.
+   *
+   * The requester is matched in both spellings the route accepts as the caller. Said at the 1st,
+   * 10th, 100th... repeat per device and cause: a device that cannot act re-asks on its cadence.
    */
   private async askAlreadyAnswered(
     groupId: string,
     requesterUserId: string,
     requesterDeviceId: string,
     traceId: string
-  ): Promise<RedundancyCause | null> {
+  ): Promise<{ cause: RedundancyCause; seatStamp?: string } | null> {
     const who = `${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)}`;
-    try {
-      const [redundant] = await redundantAdmissions(this.groupRepo.manager, groupId, [
-        { userId: canonicalUserId(requesterUserId), deviceId: requesterDeviceId },
-      ]);
-      if (!redundant) return null;
-      this.logger.log(
-        `[WELCOME_REQ][${traceId}] ANSWERED cause=${redundant.cause} group=${groupId} requester=${who} - ` +
-          (redundant.cause === 'active'
-            ? 'the seat is active: no member is asked; the device demotes its own seat to be re-added'
-            : "the admission's Welcome is still in the device's mailbox: no member is asked")
+    const spellings = [...new Set([requesterUserId, canonicalUserId(requesterUserId)])];
+    const say = (cause: RedundancyCause, line: string) => {
+      const nth = this.awaitingAskRepeats.hit(
+        `answered|${cause}|${groupId}|${requesterUserId}:${requesterDeviceId}`
       );
-      return redundant.cause;
+      if (nth !== null) {
+        this.logger.log(
+          `[WELCOME_REQ][${traceId}] ANSWERED cause=${cause} group=${groupId} requester=${who} repeat=${nth} (said at 1, 10, 100...) - ${line}`
+        );
+      }
+    };
+    try {
+      const queued = await this.queuedMessageRepo.count({
+        where: {
+          groupId,
+          deviceId: requesterDeviceId,
+          recipientId: In(spellings),
+          isWelcome: true,
+        },
+      });
+      if (queued > 0) {
+        say('welcome_queued', "a Welcome is in the device's own mailbox: no member is asked");
+        return { cause: 'welcome_queued' };
+      }
+      const seats: { status: string; stamp: string }[] = await this.deviceGroupRepo.query(
+        `SELECT status, (extract(epoch from "updatedAt") * 1000000)::bigint::text AS stamp
+           FROM dm_device_group_memberships
+          WHERE "groupId" = $1 AND "deviceId" = $2 AND "userId" = ANY($3)`,
+        [groupId, requesterDeviceId, spellings]
+      );
+      const active = seats.find((s) => s.status === 'active');
+      if (!active) return null;
+      say(
+        'active',
+        'the seat is active: no member is asked; the device demotes its own seat at this stamp to be re-added'
+      );
+      return { cause: 'active', seatStamp: active.stamp };
     } catch (e) {
       this.logger.warn(
         `[WELCOME_REQ][${traceId}] seat of ${who} in group=${groupId} unreadable - the ask is put to a member, and the gate judges the Add: ${String(e)}`

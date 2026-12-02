@@ -6,7 +6,7 @@ import {
   refusedAdmits,
 } from '$lib/mls-client/CommitRefusedError';
 import type { CommitInvitation } from '$lib/mls-client/commitSubmission';
-import { treeHoldsDevice } from '$lib/mls-client/leafIdentity';
+import { canonicalUserId, treeHoldsDevice } from '$lib/mls-client/leafIdentity';
 import type { SkippedDevice } from '$lib/mls-client/skippedKeyPackage';
 import { readConfirmedTree } from './confirmedTree';
 
@@ -262,8 +262,12 @@ export async function addDevicesRebuildingOnRace(
       // for a refused person - a proof of progress too, since each such pass drops at least one.
       const redundant = redundantAdmits(e);
       if (redundant !== null) {
-        const named = new Set(redundant.map((d) => `${d.userId}:${d.deviceId}`));
-        const left = pool.filter((d) => !named.has(`${d.userId}:${d.deviceId}`));
+        // ONE spelling on both sides: the server names the seat it read, the pool names the device
+        // as this client spelt it.
+        const key = (d: { userId: string; deviceId: string }) =>
+          `${canonicalUserId(d.userId)}:${d.deviceId}`;
+        const named = new Set(redundant.map(key));
+        const left = pool.filter((d) => !named.has(key(d)));
         // A refusal naming no device this commit offered proves nothing a rebuild could change.
         if (left.length === pool.length) throw e;
         offered = left;

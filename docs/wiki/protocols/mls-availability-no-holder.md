@@ -118,30 +118,49 @@ never a candidate.
   "no Welcome queued" mean exactly that, by order rather than by timing:
   - **the join is reported, and ANSWERED, before the Welcome is acknowledged**
     (`setupMessageHandler.ts`, `reportOwnSeatActive`): `updateInvitationStatus` returns a typed
-    `InvitationReportOutcome` - `reported`, `refused` (an answer: ACKed) or `unanswered` (transport
-    or 5xx). An unanswered report HOLDS the ACK: the Welcome stays queued (the gate keeps refusing a
-    re-Add as `welcome_queued`), is redelivered, and the held group's idempotent path reports again.
-    A joined device never reads as a consumed-but-not-joined seat;
+    `InvitationReportOutcome` - `reported`, `refused` (a 4xx carrying the server's typed `code`: an
+    answer, ACKed) or `unanswered` (transport, 5xx, or a 4xx with no code - a proxy's 404, a
+    firewall's 403, a 408: somebody else speaking). An unanswered report HOLDS the ACK: the Welcome
+    stays queued (the gate keeps refusing a re-Add as `welcome_queued`), and the held group's
+    idempotent path reports again at its redelivery. A Welcome held on a LIVE socket delivery waits
+    for the next pull of the mailbox (a reconnect, the next drain) - meanwhile the seat may read
+    `pending` and the device be unrouted, which every member's pending sweep heals by vouching for
+    the leaf it holds. A joined device never reads as a consumed-but-not-joined seat;
   - **the ask after a failed Welcome names it** (`spentWelcomeId`, from `ReAddOptions`), and the server
     acknowledges that one row - the caller's own device, this group, a Welcome - before the ask is
     forwarded or stored (`acknowledgeSpentWelcome`), so no member's re-Add can reach the gate before it.
 
-  **A live ask is answered before any member sees it.** `notifyWelcomeRequest` reads the same
-  `redundantAdmissions` for the requester, as advice (outside the seat lock), and when the seat
-  already holds the answer it asks nobody: `{status: 'answered', cause}` (`ANSWERED` at LOG), and the
-  ask's stored copies are withdrawn. The requester acts on the cause (`askAMemberToReAddUs`,
-  `recovery.ts`): `welcome_queued`, it waits for the drain; `active`, it is asking because it cannot
-  open the group, so it **demotes its own seat** (the self-report of `pending`, which clears
-  `admittedAtEpoch` and the route) and asks again once in the same pass - the ordinary Add of an
-  unadmitted `pending` seat, which the gate lets through and every member's pending sweep also
-  serves. Before this, an `active` seat whose device lost its state was re-added by nobody: its own
-  external commit could fail, and every member's answer was refused `active`, one KeyPackage per
-  cadence. The gate stays the one judge: a copy of an ask that goes stale after the advisory read is
-  still refused there.
+  **A live ask is answered before any member sees it** - for a client that says it reads such an
+  answer (`seatAnswers` on the ask; an older build's ask is relayed to a member as before, bounded by
+  the gate). `notifyWelcomeRequest` reads the requester's own state, as advice (outside the seat
+  lock, `askAlreadyAnswered`), and when it already holds the answer asks nobody:
+  `{status: 'answered', cause, seatStamp?}`, said at the 1st, 10th, 100th repeat per device and
+  cause, and the ask's stored copies are withdrawn. Its reading is stricter than the gate's:
+  - `welcome_queued` WHENEVER a Welcome for the device in this group is queued, whatever the seat
+    says - a seat can be `active` with its Welcome still queued (a member's sweep vouched for the
+    leaf, or the device's report was written and its answer lost, so its ACK is held), and telling
+    such a device to demote would let a member replace the leaf that Welcome is about to install;
+  - `active` otherwise, with `seatStamp`: the seat's last write (`updatedAt`) in epoch microseconds,
+    read and compared in SQL, never through a JS Date.
+
+  The requester acts on the cause (`answeredBySeat`, `recovery.ts`): `welcome_queued`, it waits for
+  its mailbox; `active`, it is asking because it cannot open the group, so it **demotes its own seat**
+  (the self-report of `pending` carrying the `seatStamp`, which clears `admittedAtEpoch` and the
+  route) and asks again once in the same pass - the ordinary Add of an unadmitted `pending` seat,
+  which the gate lets through and every member's pending sweep also serves. **It never undoes a
+  join**, by two facts and no clock: it does not demote a group its engine holds - read under the
+  MLS lock, where a Welcome installs - or one the push service joined at this start (a recovery pass
+  that raced the very join answering it); and the server applies the demotion only to the seat as
+  the answer read it (`ifActiveAtStamp`, a conditional UPDATE), refusing `409 SEAT_CHANGED` when a
+  join was reported since. Before this, an `active` seat whose device lost its state was re-added by
+  nobody: its own external commit could fail, and every member's answer was refused `active`, one
+  KeyPackage per cadence. The gate stays the one judge: a copy of an ask that goes stale after the
+  advisory read is still refused there.
 
   The member that receives `admit_redundant` drops the ask (`isRedundantAdmit`, `actions.ts`), its
   pending sweep skips the device, and `rebuildableRefusal` never rebuilds it; a bulk Add
-  (`addDevicesRebuildingOnRace`) is rebuilt WITHOUT the devices the refusal names (`redundantAdmits`),
+  (`addDevicesRebuildingOnRace`) is rebuilt WITHOUT the devices the refusal names (`redundantAdmits`,
+  matched on the canonical user id),
   as for `admit_refused`; a phone's background Add clears its stage and records the target
   (`BackgroundWelcomeAnswer.kt`, `ADMIT_REDUNDANT`). What a stale copy still costs is one refused
   commit per member that drains it (and the requester's KeyPackage it claimed) - no epoch, no
@@ -153,10 +172,13 @@ never a candidate.
   such window (its Welcome is written in the advance's transaction). Closing it needs the Welcome
   inline with the foreground commit, and that commit's ratchet tree is exported only after the merge
   (`exportTree`); it is planned in [backlog](../backlog.d/a-foreground-add-stores-its-welcome-with-its-commit.md). **A client older than
-  this change** keeps two windows the gate cannot close for it: its join is reported after the ACK
-  (a re-Add in that window replaces a leaf, as before), and its failed-Welcome ask names nothing (the
-  gate may refuse the re-Add once, until the drain's ACK lands; the cadence asks again). Neither
-  strands a device.
+  this change** keeps what the gate cannot give it: its join is reported after the ACK (a re-Add in
+  that window replaces a leaf, as before); its failed-Welcome ask names nothing (the gate may refuse
+  the re-Add once, until the drain's ACK lands; the cadence asks again); and its ask, relayed to a
+  member, cannot repair an `active` seat whose device lost its state - the gate refuses that Add
+  (`active`), where before this change the commit replaced the leaf and dropped the admission
+  (`EXCLUSION_DROPPED`), which re-added nothing either. Its own external commit stays its door, and
+  the update is the repair.
 - **iOS has no background path**: `canari_push.mm:3953` does not act on `welcome_request_pending`.
   A web member answers only while a tab is open.
 - **Durable side**: `registerDevice` writes a `pending` seat in every group of the user

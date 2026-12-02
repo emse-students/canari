@@ -4440,13 +4440,20 @@ export abstract class BaseMlsService implements IMlsService {
       ...(opts?.selfJoinIfNobody === true ? { selfJoinIfNobody: true } : {}),
       ...(opts?.asANewPerson === true ? { asANewPerson: true } : {}),
       ...(opts?.spentWelcomeId ? { spentWelcomeId: opts.spentWelcomeId } : {}),
+      // This build reads an answer from its own seat (`answered`): without it the server relays
+      // the ask to a member, as it does for a build from before.
+      seatAnswers: true,
     });
     if (answer instanceof DeliveryRefusal) return { status: 'refused', reason: answer.reason };
     if (
       answer?.status === 'answered' &&
       (answer.cause === 'active' || answer.cause === 'welcome_queued')
     ) {
-      return { status: 'answered', cause: answer.cause };
+      return {
+        status: 'answered',
+        cause: answer.cause,
+        ...(typeof answer.seatStamp === 'string' ? { seatStamp: answer.seatStamp } : {}),
+      };
     }
     if (answer?.status === 'forwarded' && typeof answer.target === 'string') {
       return { status: 'forwarded', target: answer.target };
@@ -6015,10 +6022,11 @@ export abstract class BaseMlsService implements IMlsService {
     deviceId: string,
     userId: string,
     groupId: string,
-    status: 'pending' | 'active'
+    status: 'pending' | 'active',
+    opts?: { seatStamp?: string }
   ): Promise<InvitationReportOutcome> {
     assertResolvedIdentity('updateInvitationStatus', userId, deviceId);
-    return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status);
+    return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status, opts);
   }
 
   async kickStaleDevice(deviceId: string, userId: string, groupId: string): Promise<void> {

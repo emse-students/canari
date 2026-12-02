@@ -12,6 +12,7 @@ import {
   Headers,
   Logger,
   ForbiddenException,
+  ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -567,6 +568,8 @@ export class InvitationsController {
       userId: string;
       groupId: string;
       status: 'pending' | 'active';
+      /** A self-demotion only: the stamp its ask was answered with (`answered`, `active`). */
+      seatStamp?: string;
     },
     @Headers('x-user-id') headerUserId?: string
   ) {
@@ -624,6 +627,32 @@ export class InvitationsController {
     //
     // A REPORT OF `pending` DEMOTES A SEAT AND NEVER CREATES ONE, exactly as a report of `active`
     // promotes one: a device with no seat here is refused (`no_seat`), already logged by the writer.
+    //
+    // A DEMOTION ON A STAMP (`seatStamp`, from the ask route's `answered` reply) applies only to the
+    // seat as it was answered: a device that lost a group its seat calls joined demotes it to be
+    // re-added, and a join reported since must not be undone. Refused `SEAT_CHANGED` otherwise.
+    if (body.seatStamp !== undefined) {
+      if (typeof body.seatStamp !== 'string' || !/^\d{1,20}$/.test(body.seatStamp)) {
+        throw new BadRequestException(
+          'seatStamp must be the decimal stamp the ask was answered with'
+        );
+      }
+      const demotedAtStamp = await this.messagingService.deactivateDeviceMembership(
+        safeUserId,
+        safeDeviceId,
+        safeGroupId,
+        { removedFromTreeAt: null, tag: 'INVITATION_STATUS', ifActiveAtStamp: body.seatStamp }
+      );
+      if (!demotedAtStamp) {
+        throw new ConflictException(
+          refusalBody(
+            RefusalCode.SEAT_CHANGED,
+            'The seat was written since the answer; nothing was demoted'
+          )
+        );
+      }
+      return { status: 'pending' as const };
+    }
     const demoted = await this.messagingService.deactivateDeviceMembership(
       safeUserId,
       safeDeviceId,

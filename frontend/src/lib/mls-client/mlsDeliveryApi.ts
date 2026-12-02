@@ -3789,22 +3789,33 @@ export class MlsDeliveryApi {
    * `kicked` or `not_on_roster`) otherwise - a device whose pending row was purged before it
    * processed its Welcome then stays unrouted, and without this line its own log never said so.
    *
-   * NO ANSWER IS NOT A REFUSAL, and it is returned as its own kind: a transport failure or a 5xx
-   * leaves the seat unknown, and the Welcome handler holds its ACK on exactly that
-   * (`setupMessageHandler`, `reportOwnSeatActive`).
+   * NO ANSWER IS NOT A REFUSAL, and it is returned as its own kind: a transport failure, a 5xx, or
+   * a 4xx without the server's typed `code` (a proxy or a firewall speaking) leaves the seat unknown,
+   * and the Welcome handler holds its ACK on exactly that (`setupMessageHandler`,
+   * `reportOwnSeatActive`).
+   *
+   * `seatStamp`: a demotion of this device's own `active` seat at the stamp its ask was answered
+   * with - refused `SEAT_CHANGED` when the seat was written since.
    */
   async updateInvitationStatus(
     deviceId: string,
     userId: string,
     groupId: string,
-    status: 'pending' | 'active'
+    status: 'pending' | 'active',
+    opts?: { seatStamp?: string }
   ): Promise<InvitationReportOutcome> {
     let res: Response;
     try {
       res = await this.f(`${this.historyUrl}/api/mls/invitations/status`, {
         method: 'POST',
         headers: await this.auth({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ deviceId, userId, groupId, status }),
+        body: JSON.stringify({
+          deviceId,
+          userId,
+          groupId,
+          status,
+          ...(opts?.seatStamp ? { seatStamp: opts.seatStamp } : {}),
+        }),
       });
     } catch (e) {
       console.warn(
@@ -3814,7 +3825,9 @@ export class MlsDeliveryApi {
     }
     if (res.ok) return { kind: 'reported' };
     const refusal = await refusalFromResponse(res, 'invitation status report');
-    if (refusal.status >= 500) {
+    // ONLY THE SERVER'S TYPED CODE IS ITS ANSWER: a 5xx, or a 4xx with no code - written by a proxy,
+    // a firewall, a timeout - says nothing of the seat.
+    if (refusal.status >= 500 || refusal.code === null) {
       console.warn(
         `[MEMBERSHIP] report of ${status} UNANSWERED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
           `status=${refusal.status} code=${refusal.code ?? 'none'} - the server did not say what became of the seat`

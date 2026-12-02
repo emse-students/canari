@@ -306,6 +306,7 @@ export class MessagingController {
       selfJoinIfNobody?: boolean;
       asANewPerson?: boolean;
       spentWelcomeId?: string;
+      seatAnswers?: boolean;
     }
   ) {
     return this.messagingService.notifyWelcomeRequest(authUserId, {
@@ -317,6 +318,7 @@ export class MessagingController {
       ...(typeof body.spentWelcomeId === 'string' && body.spentWelcomeId
         ? { spentWelcomeId: body.spentWelcomeId }
         : {}),
+      ...(body.seatAnswers === true ? { seatAnswers: true } : {}),
     });
   }
 

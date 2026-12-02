@@ -74,4 +74,30 @@ describe('updateInvitationStatus', () => {
       api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'active')
     ).resolves.toEqual({ kind: 'unanswered', status: null });
   });
+
+  it('reads a 4xx WITHOUT the server code (a proxy, a firewall) as UNANSWERED, never as a refusal', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const api = makeApi(async () => new Response('<html>forbidden</html>', { status: 403 }));
+
+    await expect(
+      api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'active')
+    ).resolves.toEqual({ kind: 'unanswered', status: 403 });
+  });
+
+  it('carries the seat stamp of a demotion, and reads SEAT_CHANGED as the refusal it is', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let sent: Record<string, unknown> = {};
+    const api = makeApi(async (_url, init) => {
+      sent = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ code: 'SEAT_CHANGED', message: 'changed' }), {
+        status: 409,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    await expect(
+      api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'pending', { seatStamp: '42' })
+    ).resolves.toMatchObject({ kind: 'refused', status: 409, code: 'SEAT_CHANGED' });
+    expect(sent.seatStamp).toBe('42');
+  });
 });

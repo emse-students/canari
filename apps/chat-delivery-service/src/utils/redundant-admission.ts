@@ -28,13 +28,12 @@ export interface RedundantAdmission extends DeviceRef {
  * The devices among `devices` that an Add into `groupId` would admit REDUNDANTLY - read from the
  * durable seat and the device's own mailbox, never from the ask that brought the Add here.
  *
- * TWO READERS, ONE JUDGE. At the commit gate `m` is the commit's transaction, holding the group's
- * seat lock: every writer of `active` takes it (`promoteReportedSeat`, `writeClaimedSeat`), so the
- * seat read there is the one the advance commits against, and the gate's verdict is the proof. The
- * gate judges only the devices the commit DECLARES it admits, plus the inline Welcome's target. The
- * ask route (`notifyWelcomeRequest`) reads the same function outside any lock, as ADVICE: a live ask
- * whose seat already holds its answer is answered to its requester instead of being put to a member,
- * and a copy of an ask that goes stale after that read is still refused at the gate.
+ * THE ONE JUDGE. `m` is the commit's transaction, holding the group's seat lock: every writer of
+ * `active` takes it (`promoteReportedSeat`, `writeClaimedSeat`), so the seat read here is the one the
+ * advance commits against, and the gate's verdict is the proof. The gate judges only the devices the
+ * commit DECLARES it admits, plus the inline Welcome's target. The ask route answers a live ask from
+ * the seat by its own, stricter reading (`askAlreadyAnswered`: a queued Welcome first, whatever the
+ * seat says), as advice; a copy of an ask that goes stale after it is still refused here.
  *
  * WHAT IS NOT REDUNDANT, and why each is honoured:
  *

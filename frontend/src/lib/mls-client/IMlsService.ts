@@ -103,9 +103,10 @@ export type WelcomeRequestAnswer =
    * give it, so no member was asked (the commit gate would refuse that Add, `admit_redundant`).
    * `welcome_queued`: the admission's Welcome is in this device's own mailbox - the drain delivers
    * it. `active`: the seat says this device joined; a device asking anyway has lost the group, so it
-   * demotes its own seat and asks again (`askAMemberToReAddUs`).
+   * demotes its own seat AT `seatStamp` - the seat's last write as the server read it - and asks again
+   * (`askAMemberToReAddUs`). A seat written since that stamp is not demoted (`SEAT_CHANGED`).
    */
-  | { status: 'answered'; cause: 'active' | 'welcome_queued' }
+  | { status: 'answered'; cause: 'active' | 'welcome_queued'; seatStamp?: string }
   | null;
 
 /**
@@ -113,10 +114,12 @@ export type WelcomeRequestAnswer =
  * caller DECIDES on - the report itself never throws.
  *
  * - `reported`: the server wrote the seat.
- * - `refused`: the server ANSWERED no (a 4xx: `no_seat`, `kicked`, `not_on_roster`...). A refusal is
- *   an answer; repeating the same report cannot change it.
- * - `unanswered`: nobody said what became of the seat - a transport failure, or a 5xx (the report
- *   may or may not have been written). The one outcome a caller holding a Welcome's ACK must NOT
+ * - `refused`: the server ANSWERED no - a 4xx carrying the server's typed refusal `code`
+ *   (`NOT_A_MEMBER` with `no_seat`, `kicked`, `not_on_roster`...; `SEAT_CHANGED`). A refusal is an
+ *   answer; repeating the same report cannot change it.
+ * - `unanswered`: nobody said what became of the seat - a transport failure, a 5xx (the report may or
+ *   may not have been written), or a 4xx WITHOUT the server's code: a proxy's 404, a firewall's 403,
+ *   a 408 or an unrenewed 401 is somebody else speaking, never the seat's answer. The one outcome a caller holding a Welcome's ACK must NOT
  *   acknowledge on: the commit gate reads an admitted `pending` seat whose Welcome is gone as a lost
  *   Welcome and lets a member re-Add it, so the Welcome stays queued until the report is answered.
  */
@@ -2198,7 +2201,8 @@ export interface IMlsService {
     deviceId: string,
     userId: string,
     groupId: string,
-    status: 'pending' | 'active'
+    status: 'pending' | 'active',
+    opts?: { seatStamp?: string }
   ): Promise<InvitationReportOutcome>;
 
   /** Reset a specific device in a group to pending (after MLS remove commit for that device). */

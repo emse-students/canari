@@ -26,6 +26,7 @@ import { ensureConversationForServerGroup } from './serverGroupConversation';
 import { retireConversation } from './conversations';
 import { dropGroupState } from './dropGroupState';
 import { holdsGroupState } from './groupUsability';
+import { wasJoinedInBackground } from './backgroundJoins';
 import { readWelcomeOwedFromRow, type WelcomeOwedReading } from './welcomeOwed';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
 import { classifyOwnUninvitedEntry, reportOwnUninvitedEntry } from '$lib/mls-client/uninvitedEntry';
@@ -1491,7 +1492,7 @@ async function askAMemberToReAddUs(
   // member holds. Neither answer is a durable ask - a forwarded one lives on one member's screen, a
   // stored one is drained to a member's screen at its next connection - so the cadence asks again.
   if (answer?.status === 'answered') {
-    return answeredBySeat(groupId, deps, context, opts, answer.cause, afterSelfDemotion);
+    return answeredBySeat(groupId, deps, context, opts, answer, afterSelfDemotion);
   }
   deps.log(
     answer?.status === 'refused'
@@ -1511,36 +1512,74 @@ async function askAMemberToReAddUs(
   return answer;
 }
 
+/** How many times each group's ask was answered `active` again right after a demotion - said at 1, 10, 100... */
+const activeAgainAfterDemotion = new Map<string, number>();
+
 /**
  * Acts on an ask the server answered itself ({@link askAMemberToReAddUs}): waits for a queued
  * Welcome, or demotes this device's `active` seat and asks again - ONCE per pass. A second `active`
  * answer after a demotion the server confirmed is a seat written active again in between (a member's
  * vouch, a report); it is said, and the cadence asks again.
+ *
+ * NEVER UNDOES A JOIN, by two facts and no clock:
+ * - LOCAL: a group this engine holds - read UNDER THE MLS LOCK, where a Welcome installs - or one the
+ *   push service joined at this start ({@link wasJoinedInBackground}) is not demoted: the seat is
+ *   right, and the pass that asked raced the join that answered it;
+ * - SERVER: the demotion carries the `seatStamp` the answer read, and the server applies it only to
+ *   the seat as it was then (`SEAT_CHANGED` otherwise) - a join reported after the answer stands.
  */
 async function answeredBySeat(
   groupId: string,
   deps: RecoveryDeps,
   context: string,
   opts: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string } | undefined,
-  cause: 'active' | 'welcome_queued',
+  answer: Extract<WelcomeRequestAnswer, { status: 'answered' }>,
   afterSelfDemotion: boolean
 ): Promise<WelcomeRequestAnswer> {
   const short = groupId.slice(0, 8);
-  const answer: WelcomeRequestAnswer = { status: 'answered', cause };
-  if (cause === 'welcome_queued') {
+  if (answer.cause === 'welcome_queued') {
     deps.log(
       `[READD] welcome_request for ${short}... answered by the server: a Welcome for this device is already queued - no member asked; the drain delivers it`
     );
     return answer;
   }
   if (afterSelfDemotion) {
+    const n = (activeAgainAfterDemotion.get(groupId) ?? 0) + 1;
+    activeAgainAfterDemotion.set(groupId, n);
+    if (Number.isInteger(Math.log10(n))) {
+      deps.log(
+        `[WARN] [READD] welcome_request for ${short}... answered 'active' again right after this device demoted its seat - written active again in between; asked again on the cadence (${RECOVERY_TIMEOUT_MS / 1000}s; repeat ${n}, said at 1, 10, 100...)`
+      );
+    }
+    return answer;
+  }
+  const seatStamp = answer.seatStamp;
+  if (!seatStamp) {
     deps.log(
-      `[WARN] [READD] welcome_request for ${short}... answered 'active' again right after this device demoted its seat - written active again in between; asked again on the cadence (${RECOVERY_TIMEOUT_MS / 1000}s)`
+      `[WARN] [READD] welcome_request for ${short}... answered 'active' with no seat stamp - not demoted (a demotion without one could undo a join); asked again on the cadence`
+    );
+    return answer;
+  }
+  let heldHere: boolean;
+  try {
+    heldHere =
+      (await deps.mlsService.runUnderMlsLock(async () =>
+        holdsGroupState(deps.mlsService, groupId)
+      )) || wasJoinedInBackground(groupId);
+  } catch (e) {
+    deps.log(
+      `[WARN] [READD] ${short}... whether this engine holds the group could not be read under the MLS lock - not demoted: ${String(e).slice(0, 120)}`
+    );
+    return answer;
+  }
+  if (heldHere) {
+    deps.log(
+      `[READD] ${short}... answered 'active', and this device HOLDS the group - the join that answered this pass landed meanwhile; nothing demoted`
     );
     return answer;
   }
   deps.log(
-    `[READD] welcome_request for ${short}... answered by the server: our seat is ACTIVE while we cannot open the group - demoting our own seat, then asking again`
+    `[READD] welcome_request for ${short}... answered by the server: our seat is ACTIVE while we cannot open the group - demoting our own seat at its stamp, then asking again`
   );
   let demoted: InvitationReportOutcome;
   try {
@@ -1548,11 +1587,18 @@ async function answeredBySeat(
       deps.mlsService.getDeviceId(),
       deps.userId,
       groupId,
-      'pending'
+      'pending',
+      { seatStamp }
     );
   } catch (e) {
     deps.log(
       `[WARN] [READD] ${short}... our seat could not be demoted (${e instanceof Error ? e.name : typeof e}) - asked again on the cadence: ${String(e).slice(0, 120)}`
+    );
+    return answer;
+  }
+  if (demoted.kind === 'refused' && demoted.code === 'SEAT_CHANGED') {
+    deps.log(
+      `[READD] ${short}... our seat was written since the answer (SEAT_CHANGED) - not demoted; the next ask reads it again`
     );
     return answer;
   }
