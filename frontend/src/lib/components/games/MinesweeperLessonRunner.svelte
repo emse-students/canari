@@ -73,12 +73,11 @@
    * THE CHOICE CARD MAY NOT SQUEEZE THE BOARD (read 2026-12-02, 130 % zoom on a 985x640 window: the card left the board 75 px,
    * its grid cut on 48 of 136 captures). While the card is up on a SHORT window the lesson stops being a fixed-height column:
    * it takes its natural height, the board region keeps a floor tall enough for the tallest lesson, and the page scrolls
-   * (the card heals itself at the first tap). Pure CSS, the same `44rem` breakpoint as the rest of the lesson.
+   * (the card heals itself at the first tap). Pure CSS, the `short` variant of `app.css`, the one breakpoint of the lesson.
    */
   const choosing = $derived(outcome !== 'solved' && !chosen);
-  const choosingSection =
-    '[@media(max-height:44rem)]:h-auto [@media(max-height:44rem)]:flex-none [@media(max-height:44rem)]:min-h-fit';
-  const choosingRegion = '[@media(max-height:44rem)]:min-h-80';
+  const choosingSection = 'short:h-auto short:flex-none short:min-h-fit';
+  const choosingRegion = 'short:min-h-80';
 
   function chooseGestures(value: boolean) {
     flagPrimary = value;
@@ -181,6 +180,7 @@
   <div class="flex flex-wrap items-start gap-x-2 gap-y-1" data-testid="tutorial-solved-summary">
     <span
       class="bg-accent text-on-accent font-display max-w-full min-w-0 truncate rounded-full px-2.5 py-0.5 text-sm font-bold"
+      title={lesson.title()}
       data-testid="tutorial-solved-name"
     >
       {shortName(lesson.title())}
@@ -211,9 +211,7 @@
      longer); the board takes what is left (`flex-1 min-h-0`, a size container) and sizes its cells from it. Pure CSS: no timer, no
      measuring loop. Nothing scrolls but the bubble's own text. -->
 <section
-  class="flex h-full min-h-0 flex-1 flex-col gap-2 [@media(max-height:44rem)]:gap-1.5 {choosing
-    ? choosingSection
-    : ''}"
+  class="short:gap-1.5 flex h-full min-h-0 flex-1 flex-col gap-2 {choosing ? choosingSection : ''}"
   data-choosing={choosing ? 'true' : undefined}
 >
   <!-- THE LESSON'S HEADER (owner mockup, 2026-11-28; ONE ROW since 2026-12-01): a back arrow, the title (wrapping, never clipped) and the family after it, the position on the right, and one thin segment per lesson of the family under it (done green, this one yellow).
@@ -267,7 +265,7 @@
   <div class="flex shrink-0 items-start gap-2">
     <LePic size={48} {mood} {pose} />
     <div
-      class="ms-bubble text-text-main relative min-w-0 flex-1 rounded-2xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) text-sm"
+      class="ms-bubble short:[--ms-bubble-h:clamp(5rem,13dvh,12rem)] text-text-main relative min-w-0 flex-1 rounded-2xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) text-sm [--ms-bubble-h:clamp(5.5rem,15dvh,12rem)]"
     >
       <span
         class="absolute top-4 -left-1.5 size-3 rotate-45 rounded-sm bg-(--ms-panel)"
@@ -441,16 +439,10 @@
 <style>
   /* THE BUBBLE'S ONE HEIGHT: a share of the screen between a floor and a ceiling, so it holds the goal of every lesson on a
      phone and never grows the page. The text scrolls inside it, with a fade at the foot. */
+  /* THE BUBBLE'S HEIGHT is set where the element is used (`--ms-bubble-h`, with the `short` variant of `app.css` giving a short screen
+     - a 640 px phone, a larger text size - a smaller floor: its text scrolls inside it, the rows sit closer, and the 8-row "chain" board stays at its floor). */
   .ms-bubble {
-    --ms-bubble-h: clamp(5.5rem, 15dvh, 12rem);
     height: var(--ms-bubble-h);
-  }
-  /* A SHORT SCREEN (a 640 px phone, a larger text size) cannot spare the board a pixel: the bubble gives up some of its height
-     (its text scrolls inside it) and the rows sit closer (`gap-1.5` under the same media query on the section), which keeps the 8-row "chain" board at its floor. */
-  @media (max-height: 44rem) {
-    .ms-bubble {
-      --ms-bubble-h: clamp(5rem, 13dvh, 12rem);
-    }
   }
   .ms-bubble-text {
     overscroll-behavior: contain;

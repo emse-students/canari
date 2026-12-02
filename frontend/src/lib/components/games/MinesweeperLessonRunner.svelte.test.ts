@@ -349,15 +349,12 @@ describe('the solved state never takes the board its height (2026-12-01: the slo
     expect(panel.className).not.toMatch(/(^|\s)py-3(\s|$)/);
   });
 
-  it('gives a short screen its rows back: a smaller bubble floor and a tighter column under 44rem of height', () => {
-    expect(source).toMatch(
-      /@media \(max-height: 44rem\) \{[^}]*--ms-bubble-h: clamp\(5rem, 13dvh, 12rem\)/s
-    );
-    expect(source).toContain('[@media(max-height:44rem)]:gap-1.5');
+  it('gives a short screen its rows back: a smaller bubble floor and a tighter column under the short variant', () => {
+    expect(source).toContain('short:[--ms-bubble-h:clamp(5rem,13dvh,12rem)]');
+    expect(source).not.toContain('max-height:44rem');
+    expect(source).toContain('short:gap-1.5');
     open('flag');
-    expect(document.querySelector('section')!.className).toContain(
-      '[@media(max-height:44rem)]:gap-1.5'
-    );
+    expect(document.querySelector('section')!.className).toContain('short:gap-1.5');
   });
 });
 
@@ -393,10 +390,8 @@ describe('the first-choice card on a short window', () => {
     open('reveal');
     const section = document.querySelector<HTMLElement>('section[data-choosing]')!;
     expect(section).not.toBeNull();
-    expect(section.className).toContain('[@media(max-height:44rem)]:h-auto');
-    expect(testId('tutorial-board-region')!.className).toContain(
-      '[@media(max-height:44rem)]:min-h-80'
-    );
+    expect(section.className).toContain('short:h-auto');
+    expect(testId('tutorial-board-region')!.className).toContain('short:min-h-80');
 
     await press(document.querySelector<HTMLElement>('[data-choice="dig"]')!);
 
@@ -410,8 +405,11 @@ describe('the solved summary row at a large text size', () => {
     expect(source).toMatch(/data-testid="tutorial-solved-summary"/);
     const row = source.slice(source.indexOf('{#snippet solvedSummary()}'));
     expect(row).toContain('flex flex-wrap');
-    expect(row).toMatch(/max-w-full min-w-0 truncate[^"]*"\s+data-testid="tutorial-solved-name"/);
+    expect(row).toMatch(
+      /max-w-full min-w-0 truncate[^"]*"\s+title=\{lesson\.title\(\)\}\s+data-testid="tutorial-solved-name"/
+    );
     expect(row).toContain('min-w-40');
+    expect(row).toContain('title={lesson.title()}');
     expect(row).toContain('ms-auto shrink-0');
   });
 });
