@@ -1733,6 +1733,29 @@ export abstract class BaseMlsService implements IMlsService {
   protected abstract openGatewaySocket(open: GatewaySocketOpen): Promise<void>;
   abstract isWsOpen(): boolean;
   abstract sendDisconnect(): void;
+
+  /** The sockets this client has already said `disconnect` on - see {@link sayDepartureOnce}. */
+  private readonly departureSaidOn = new WeakSet<object>();
+
+  /**
+   * Whether `disconnect` may be said on `socket`: true the first time, false ever after. Every
+   * sender of the frame asks here first, because ONE DEPARTURE HAS SEVERAL SENDERS that fire in the
+   * same tick: the page's departure (`onPageDeparture`'s `left`, at the `pagehide`) and the pause of
+   * the screen leaving (`pauseSocket`, at the `visibilitychange` an unload fires next, or at the
+   * page-leaving release on the phone). The gateway retires the session on the first frame and reads
+   * any later frame as a client that did NOT leave: it ends the socket and logs `sent a 21-byte frame
+   * after its disconnect - its client stayed (a cancelled unload?)` - 21 bytes being exactly
+   * `{"type":"disconnect"}`. Production `1.8.4`, 48 h: 17 such lines, each 2 to 4 ms after the first
+   * frame and followed by a reconnect seconds later (a reload), never a client that stayed.
+   */
+  protected sayDepartureOnce(socket: object): boolean {
+    if (this.departureSaidOn.has(socket)) {
+      console.debug('[WS] disconnect already said on this socket - not said twice');
+      return false;
+    }
+    this.departureSaidOn.add(socket);
+    return true;
+  }
   /** The platform half of {@link pauseSocket}: send `disconnect` and release the socket silently. */
   protected abstract pausePlatformSocket(): void;
 

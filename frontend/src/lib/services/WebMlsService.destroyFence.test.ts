@@ -80,6 +80,24 @@ describe('WebMlsService - the gateway socket of a destroyed client', () => {
     expect(svc.isWsOpen()).toBe(false);
   });
 
+  it('says disconnect ONCE per socket: the departure and the pause that follows it share it', async () => {
+    // An unload fires `pagehide` (the departure says `disconnect`) and then `visibilitychange`
+    // (the screen's pause says it again): the gateway read the second as a client that stayed.
+    const svc = makeService();
+    const opened = svc.connect('token', svc.socketFence());
+    FakeSocket.all[0].open();
+    await opened;
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+
+    svc.sendDisconnect();
+    svc.pauseSocket();
+    const disconnects = FakeSocket.all[0].sent.filter(
+      (f) => f === JSON.stringify({ type: 'disconnect' })
+    );
+    expect(disconnects).toHaveLength(1);
+    expect(FakeSocket.all[0].closed).toBe(true);
+  });
+
   it('no connect opens a socket on a destroyed client', async () => {
     const svc = makeService();
     vi.spyOn(console, 'error').mockImplementation(() => {});

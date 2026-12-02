@@ -101,6 +101,24 @@ describe('TauriMlsService - the native socket of a destroyed client', () => {
     expect(internals.ws).toBeNull();
   });
 
+  it('says disconnect ONCE per socket: the departure then the pause send one frame, still release', async () => {
+    const { svc, internals } = makeService();
+    const socket = nativeSocket();
+    NativeWebSocket.connect.mockResolvedValueOnce(socket);
+    await svc.connect('token', svc.socketFence());
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+
+    svc.sendDisconnect();
+    svc.pauseSocket();
+    await flush();
+    const disconnects = socket.send.mock.calls.filter(
+      ([f]: unknown[]) => f === JSON.stringify({ type: 'disconnect' })
+    );
+    expect(disconnects).toHaveLength(1);
+    expect(socket.disconnect).toHaveBeenCalledTimes(1);
+    expect(internals.ws).toBeNull();
+  });
+
   it('no connect opens a socket on a destroyed client, and the attempt is accused', async () => {
     const { svc } = makeService();
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});

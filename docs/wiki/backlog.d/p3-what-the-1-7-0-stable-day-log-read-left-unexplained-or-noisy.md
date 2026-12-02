@@ -1,4 +1,4 @@
-## P3 - what the production log read of the `1.7.0` stable day left unexplained: two lines remain (2026-11-18)
+## P3 - what the production log read of the `1.7.0` stable day left unexplained: one line remains (2026-11-18)
 
 target: 1.9.2
 
@@ -12,17 +12,20 @@ _2026-11-23: lines 1 and 4 are fixed (PushService puts the error and the budget 
 message; an association with no logo no longer warns, only `present but refused` does). Lines 2 and 3
 stay: each needs a measurement this checkout cannot take._
 
-Two WARN lines from the first 50 minutes of production on `1.7.0` still have no owner. The reading that
+WARN lines from the first 50 minutes of production on `1.7.0` still have no owner. The reading that
 found them is in
 [device-verification](../device-verification.md#the-production-reading-of-2026-11-18-the-170-stable-deploy).
 
-2. **chat-gateway: `[presence] ... sent a N-byte frame after its disconnect - its client stayed (a
-   cancelled unload?)`**, 3 times from 3 different web devices in 45 minutes. The mechanism (#3509)
-   is right to end the socket, but the cause it names is a guess; at that rate a cancelled "leave this
-   page?" prompt is unlikely, and the web client should be read for another path that sends
-   `disconnect` and keeps the document. **Owed: a read of the web client's `disconnect` senders
-   against the production log's device ids; the frame's own content (its `type`) is not in the line
-   and would say which path it is.**
+_2026-12-02: line 2 is explained and fixed. The 21-byte frame after `disconnect` is a SECOND
+`{"type":"disconnect"}` (exactly 21 bytes), 2 to 4 ms after the first: one departure has two senders,
+the page's departure (`onPageDeparture`, `beforeunload` on `1.8.3`) and the screen's pause (`pauseSocket`,
+at the `visibilitychange` an unload fires, or the page-leaving release on the phone). 17 lines in 48 h of production `1.8.4`, each followed by a reconnect seconds later - a
+reload, never a client that stayed. The client now says it once per socket (`sayDepartureOnce` in
+`BaseMlsService.ts`); the gateway's line stays, because any OTHER frame after `disconnect` is still
+a client that did not leave. The edge's one `recv() failed (104: Connection reset by peer)` of the
+same window (15:24:01 UTC) is the gateway ending one of those sockets, the same second. Line 3
+remains._
+
 3. **core-service: `CORS DENIED origin "null"`**, once. [nginx](../infrastructure/nginx.md) explains how
    a `no-referrer` page makes a non-GET carry `Origin: null` and says WebKit and Firefox were never
    measured - this is probably that. **Owed: that measurement on WebKit and Firefox (a POST from the

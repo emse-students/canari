@@ -759,7 +759,7 @@ export class WebMlsService extends BaseMlsService {
 
   /** Sends a disconnect control frame over the browser WebSocket so the gateway removes the presence key immediately. */
   sendDisconnect(): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.sayDepartureOnce(this.ws)) {
       try {
         this.ws.send(JSON.stringify({ type: 'disconnect' }));
       } catch {
