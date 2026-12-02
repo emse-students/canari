@@ -26,3 +26,5 @@ reader's side and read it with `exiftool -a -G1 -ee`: no `GPSCoordinates`, `Make
 `video.mp4`, and the size before and after (720p on the short side). Once more from the Android Files
 picker (it hands the clip over unlabelled): the same reading. A clip with
 sound and a rotated one play upright with their sound.
+
+**2026-12-02, `1.8.5-alpha.5` (Mi 9T): the metadata half PASSES** ([readings](../device-verification.md#the-phone-readings-of-2026-12-02-morning-185-alpha5-video-metadata-the-admin-dot-the-solved-minesweeper-summary-the-iphone-push)). A 1080p MP4 carrying a GPS location atom, make, model, title, comment, artist, a 2020 creation time and named tracks, sent from the Files picker (labelled, then with no extension) arrives as a 1280x720 `video.mp4` of 2.3 MB (source 4.8 MB), and `exiftool` on the decrypted blob shows no GPS, device, key or user-data box, zeroed dates and neutral track handlers; the in-app camera take reads the same. **Owed**: the post path on the Mi 9T, the whole reading on the iPhone 12 (its TestFlight build is alpha.3, which predates #4365), and a clip with sound plus rotation metadata.
