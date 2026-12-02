@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   HONEST_ODDS_FLOOR,
+  LEAP_LIMIT,
   PACE_LIMIT_MOVES,
   analyse,
   cheatVerdict,
   createCheatWatch,
+  leapFault,
   paceFault,
   watchMove,
   watchReveal,
@@ -32,6 +34,32 @@ describe('the pace test', () => {
 
   it('has nothing to say about a short game', () => {
     expect(paceFault([0, 1, 2, 3])).toBe(false);
+  });
+});
+
+describe('the leap test', () => {
+  /** Moves `gap` ms apart, alternating between two corners of the 18x32 board. */
+  const hops = (count: number, gap: number) =>
+    Array.from({ length: count }, (_, i) => ({ x: i % 2 ? 17 : 0, y: i % 2 ? 31 : 0, t: i * gap }));
+
+  it('refuses a game that hops between distant regions faster than a hand, many times', () => {
+    expect(leapFault(hops(LEAP_LIMIT + 1, 80))).toBe(true);
+  });
+
+  it('lets two thumbs through: a few far hops in a blink are no pattern', () => {
+    expect(leapFault(hops(LEAP_LIMIT - 1, 80))).toBe(false);
+  });
+
+  it('does not count a slow crossing, nor a fast move that stays close', () => {
+    expect(leapFault(hops(200, 400))).toBe(false);
+    const near = Array.from({ length: 200 }, (_, i) => ({ x: i % 2, y: 0, t: i * 80 }));
+    expect(leapFault(near)).toBe(false);
+  });
+
+  it('turns the watch to "leaps" as the game goes, the same count as the log', () => {
+    const watch = createCheatWatch();
+    hops(LEAP_LIMIT + 1, 80).forEach((m) => watchMove(watch, m.t, m.x, m.y));
+    expect(cheatVerdict(watch)).toBe('leaps');
   });
 });
 
@@ -142,13 +170,13 @@ describe('the verdict', () => {
 
   it('turns to "pace" on a burst, whatever the odds', () => {
     const watch = createCheatWatch();
-    for (let i = 0; i <= PACE_LIMIT_MOVES; i++) watchMove(watch, 100 + i);
+    for (let i = 0; i <= PACE_LIMIT_MOVES; i++) watchMove(watch, 100 + i, 0, 0);
     expect(cheatVerdict(watch)).toBe('pace');
   });
 
   it('does not turn to pace on twelve moves in a second', () => {
     const watch = createCheatWatch();
-    for (let i = 0; i < PACE_LIMIT_MOVES; i++) watchMove(watch, 100 + i);
+    for (let i = 0; i < PACE_LIMIT_MOVES; i++) watchMove(watch, 100 + i, 0, 0);
     expect(cheatVerdict(watch)).toBeNull();
   });
 

@@ -382,6 +382,27 @@ describe('submitting a timed log', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('reject impossible_pace'));
     }, 60_000);
 
+    it('REFUSES hops between distant regions faster than a hand, though the pace never tops twelve a second', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      // Opposite corners of the board, 90 ms apart: under twelve a second, 9 s in all (past the minimum), and 100 leaps.
+      const moves: TimedMove[] = Array.from({ length: 101 }, (_, i) => ({
+        type: 'reveal' as const,
+        x: i % 2 ? CHALLENGE.width - 1 : 0,
+        y: i % 2 ? CHALLENGE.height - 1 : 0,
+        t: i * 90,
+      }));
+      await expect(
+        service.submit('user-1', 'challenge-1', {
+          moves,
+          claimedDurationMs: moves[moves.length - 1].t,
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('reject impossible_leaps'));
+    }, 60_000);
+
     it('REFUSES a win made of guesses nobody survives, however slowly it is played (the loop, slowed)', async () => {
       const { service, challenges, savedChallenges } = build();
       challenges.findOne.mockResolvedValue(challengeRow());

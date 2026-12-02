@@ -616,14 +616,14 @@
   }
 
   /**
-   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace no hand holds, or reveals
+   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace or leaps no hand holds, or reveals
    * the numbers could not have told safe, past one chance in a million) has a mine put under the cell it is
    * about to open (`trap.ts`), so the game is lost the way an unlucky one is. Nothing is said, and the line below
    * is deliberately plain: the console is where a cheater reads. The server judges the same evidence on the
    * log it receives, which is what holds when this client is patched.
    */
   function guardRankedReveal(index: number, t: number) {
-    watchMove(cheatWatch, t);
+    watchMove(cheatWatch, t, index % board.width, Math.floor(index / board.width));
     watchReveal(cheatWatch, board, index);
     if (cheatVerdict(cheatWatch) === null) return;
     if (springTrap(board, index)) console.debug('[minesweeper] reveal settled', { index });
@@ -647,7 +647,7 @@
     const cell = board.cells[y * board.width + x];
     if (cell.state === 'revealed') return;
     const t = moveTime();
-    if (rankedMode && challengeId) watchMove(cheatWatch, t);
+    if (rankedMode && challengeId) watchMove(cheatWatch, t, x, y);
     moves.push({ type: 'flag', x, y, t });
     toggleFlag(board, x, y);
     commit();

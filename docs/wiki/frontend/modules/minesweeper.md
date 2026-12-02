@@ -794,6 +794,12 @@ the same verdict from the same moves.
 speed of the fastest hands, so an honest game never meets it. The console loop opens everything in a few
 milliseconds.
 
+**Leaps** (owner, 2026-12-02: *"flag des sauts tres rapides entre des regions eloignees"*). A hand does not cross the
+board in a blink: two moves less than 100 ms apart that land 15 cells or more apart are a leap, and 10 leaps in a
+game are no hand (`leapFault` on the log, the same count kept move by move on the client). A bot hopping between
+distant regions makes dozens; a person with two thumbs makes a few. **The three constants are a judgement, not a
+measurement** - they sit well clear of what two hands do - and the stored replays are what to tune them from.
+
 **Odds.** A reveal the numbers could not have told safe is a GUESS, and a guess survives with the probability of
 not being a mine; the survivals multiply, and below **one chance in a million** (`HONEST_ODDS_FLOOR`, about 46
 guesses at a quarter mine density) the player was not guessing. "Could the numbers have told" is `analyse`: the
@@ -819,7 +825,7 @@ changes no ranking, and a player practising with the lamp opens deducible cells 
 is deliberately plain ("reveal settled"): the console is where a cheater reads. **It is a deterrent, not a lock**:
 the client's code is the cheater's to read.
 
-**The server's net.** `submit` refuses a log whose pace is impossible (before the replay, the cheap test) and a
+**The server's net.** `submit` refuses a log whose pace or leaps are impossible (`impossible_pace`, `impossible_leaps`, before the replay, the cheap tests) and a
 won replay whose guesses are past the floor (`verifySolve` takes an `observe` callback, told of each move on the
 board as the player saw it, before it is applied; it cannot change the replay). Both store the challenge as
 `rejected`, say `implausible` to the client and log the evidence (`reject impossible_pace`, `reject cheat_odds`,

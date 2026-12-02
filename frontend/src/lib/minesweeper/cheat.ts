@@ -6,6 +6,11 @@
  *
  * - **PACE**: more than {@link PACE_LIMIT_MOVES} moves in less than a second. Above the clicking speed
  *   of the fastest hands, so an honest game never meets it.
+ * - **LEAPS**: a hand does not cross the board in a blink. Moves less than {@link LEAP_GAP_MS} apart that land
+ *   {@link LEAP_CELLS} cells or more apart are leaps, and {@link LEAP_LIMIT} of them in one game are no hand
+ *   (owner, 2026-12-02). A bot hopping between distant regions makes them by the dozen; a person with two
+ *   thumbs makes a few. The three constants are a judgement, not a measurement: they sit well clear of what a
+ *   pair of hands does, and the stored replays are what to tune them from.
  * - **ODDS**: a reveal the numbers could not have told safe is a GUESS, and a guess survives with the
  *   probability of not being a mine. Surviving many in a row has a probability, and below
  *   {@link HONEST_ODDS_FLOOR} the player was not guessing.
@@ -24,6 +29,12 @@
 /** A game with more than this many moves inside {@link PACE_WINDOW_MS} was not played by a hand. */
 export const PACE_LIMIT_MOVES = 12;
 export const PACE_WINDOW_MS = 1000;
+
+/** Two moves closer in time than this are one gesture's reach; farther in space than {@link LEAP_CELLS}, a leap. */
+export const LEAP_GAP_MS = 100;
+export const LEAP_CELLS = 15;
+/** This many leaps in a game are no hand. */
+export const LEAP_LIMIT = 10;
 
 /** The probability below which a run of unexplained survivals is no longer luck: one chance in a million. */
 export const HONEST_ODDS_FLOOR = 1e-6;
@@ -49,6 +60,29 @@ export function paceFault(times: readonly number[]): boolean {
   for (let i = 0; i + PACE_LIMIT_MOVES < times.length; i++) {
     if (times[i + PACE_LIMIT_MOVES] - times[i] < PACE_WINDOW_MS) return true;
   }
+  return false;
+}
+
+/** A move as the log has it: where, and when (ms from the first dig). */
+export interface PlacedMove {
+  x: number;
+  y: number;
+  t: number;
+}
+
+/** Whether `next` follows `last` too fast for a hand to have crossed the distance between them. */
+function isLeap(last: PlacedMove, next: PlacedMove): boolean {
+  return (
+    next.t - last.t < LEAP_GAP_MS &&
+    Math.max(Math.abs(next.x - last.x), Math.abs(next.y - last.y)) >= LEAP_CELLS
+  );
+}
+
+/** Whether the moves, in order, hop between distant regions faster than a hand can, {@link LEAP_LIMIT} times. */
+export function leapFault(moves: readonly PlacedMove[]): boolean {
+  let leaps = 0;
+  for (let i = 1; i < moves.length; i++)
+    if (isLeap(moves[i - 1], moves[i]) && ++leaps >= LEAP_LIMIT) return true;
   return false;
 }
 
@@ -368,6 +402,9 @@ export interface CheatWatch {
   /** The timestamps of the last {@link PACE_LIMIT_MOVES} + 1 moves. */
   recent: number[];
   paceBreach: boolean;
+  /** The last move seen, and how many leaps (`isLeap`) the game has made so far. */
+  last: PlacedMove | null;
+  leaps: number;
   /** Natural log of the probability that an honest player survived every guess seen: 0 is no doubt. */
   logOdds: number;
   guesses: number;
@@ -376,11 +413,22 @@ export interface CheatWatch {
 }
 
 export function createCheatWatch(): CheatWatch {
-  return { recent: [], paceBreach: false, logOdds: 0, guesses: 0, seen: null };
+  return {
+    recent: [],
+    paceBreach: false,
+    last: null,
+    leaps: 0,
+    logOdds: 0,
+    guesses: 0,
+    seen: null,
+  };
 }
 
-/** Records a move (a dig or a flag) made `t` ms after the first dig. */
-export function watchMove(watch: CheatWatch, t: number): void {
+/** Records a move (a dig or a flag) on cell (`x`, `y`) made `t` ms after the first dig. */
+export function watchMove(watch: CheatWatch, t: number, x: number, y: number): void {
+  const move = { x, y, t };
+  if (watch.last && isLeap(watch.last, move)) watch.leaps++;
+  watch.last = move;
   watch.recent.push(t);
   if (watch.recent.length > PACE_LIMIT_MOVES + 1) watch.recent.shift();
   if (
@@ -408,7 +456,8 @@ export function watchReveal(watch: CheatWatch, board: WatchedBoard, index: numbe
 }
 
 /** Why the game is judged a cheat, or null when it is not. */
-export function cheatVerdict(watch: CheatWatch): 'pace' | 'odds' | null {
+export function cheatVerdict(watch: CheatWatch): 'pace' | 'leaps' | 'odds' | null {
   if (watch.paceBreach) return 'pace';
+  if (watch.leaps >= LEAP_LIMIT) return 'leaps';
   return watch.logOdds < LOG_ODDS_FLOOR ? 'odds' : null;
 }
