@@ -9,7 +9,8 @@
  *   withheld ids) and when it CLOSES (`count` = every ack withheld meanwhile), so an episode that never
  *   closes - a transient failure that never clears - is an `opened` with no `closed` on the server.
  * - `poison-row`: a row the store refused for what it is, dropped from the rows kept (`writeOrKeep`),
- *   with the refusal's `DOMException` name (`errorName`). One report per drop.
+ *   with the refusal's `DOMException` name (`errorName`). One report per BATCH and name, `count` the
+   rows it dropped, so a large refused batch is one request.
  *
  * The server logs one line per report (`POST mls/row-health`, `[ROW_HEALTH]`, stores nothing), with
  * the reporting device and platform, so the rate against the population is one log query: how many
@@ -25,15 +26,25 @@ export type RowHealthReport =
 export type RowHealthReporter = (report: RowHealthReport) => Promise<unknown>;
 
 let reporter: RowHealthReporter | null = null;
+/** Whether an undelivered report was already said at WARN on this page (the rest go to debug). */
+let undeliveredSaid = false;
 
 /** Wires the reporter: one per process, the MLS service's delivery client. `null` unwires it. */
 export function setRowHealthReporter(next: RowHealthReporter | null): void {
   reporter = next;
 }
 
+/** @internal Lets a Vitest case see the first undelivered report's WARN again. */
+export function resetRowHealthReportForTests(): void {
+  undeliveredSaid = false;
+}
+
 /**
  * Reports one row-health event to the server, fire-and-forget. With no reporter wired (a test, a
  * page before its MLS service exists) it says so at debug: nothing is lost but the count.
+ *
+ * AN UNDELIVERED REPORT IS SAID AT WARN ONCE PER PAGE, then at debug: a measurement that cannot
+ * reach its server (offline, throttled) costs a count, and repeating that per report is noise.
  */
 export function reportRowHealth(report: RowHealthReport): void {
   if (!reporter) {
@@ -42,7 +53,13 @@ export function reportRowHealth(report: RowHealthReport): void {
   }
   try {
     void reporter(report).catch((e: unknown) => {
-      console.warn(`[ROW_HEALTH] ${report.kind} report not delivered:`, String(e).slice(0, 160));
+      const line = `[ROW_HEALTH] ${report.kind} report not delivered:`;
+      if (undeliveredSaid) {
+        console.debug(line, String(e).slice(0, 160));
+        return;
+      }
+      undeliveredSaid = true;
+      console.warn(`${line} (said once per page)`, String(e).slice(0, 160));
     });
   } catch (e) {
     console.warn(

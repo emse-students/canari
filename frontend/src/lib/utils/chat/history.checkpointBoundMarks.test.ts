@@ -240,4 +240,49 @@ describe('the walk publishes its marks only once its rows are written and its ad
     expect(disk.has(KEY)).toBe(false);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('dropped'));
   });
+
+  // THE CURSOR FOLLOWS THE INSTALL TOO (review of #4382): a cursor committed over a refused install
+  // skipped the frames whose advance was discarded, and the walk the drop line promised never ran.
+  it('a refused install commits no stream cursor; an installed one does', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const refused = await replayOnePage({ ok: true, plaintext: null }, row, async () => false);
+    expect(refused).toBeUndefined();
+
+    resetSeenCipherCacheForTests();
+    const installed = await replayOnePage({ ok: true, plaintext: null }, row, async () => true);
+    expect(installed).toBeTypeOf('function');
+  });
+
+  // A ROW THIS WALK ALREADY READ, met again on a later page, is not decrypted twice: the walk's own
+  // marks are asked as well as the shared set, which they join only at the end.
+  it('a row the walk read on an earlier page is not decrypted again on a later one', async () => {
+    const decryptPage = vi.fn(async (items: unknown[]) =>
+      items.map(() => ({ ok: true, plaintext: null }))
+    );
+    const mlsService = createMlsServiceStub({
+      getLocalGroups: vi.fn().mockReturnValue([GROUP]),
+      createDecryptSession: vi
+        .fn()
+        .mockResolvedValue({ decryptPage, finish: vi.fn(async () => true) }),
+      fetchHistory: vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [row] })
+        .mockResolvedValue({ rows: [] }),
+    });
+    await replayConversationHistory({
+      mlsService,
+      id: GROUP,
+      contactName: 'peer',
+      userId: USER,
+      deviceKey: () => 'device-key',
+      storage: null,
+      getConversation: () => undefined,
+      setConversation: () => undefined,
+      messageReactions: new ReactionsByConversation(),
+      log: () => undefined,
+      primedFirstPage: { rows: [row] },
+    });
+    const decrypted = decryptPage.mock.calls.reduce((n, c) => n + (c[0] as unknown[]).length, 0);
+    expect(decrypted).toBe(1);
+  });
 });

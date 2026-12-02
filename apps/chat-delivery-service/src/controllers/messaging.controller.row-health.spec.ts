@@ -17,9 +17,11 @@ import { MessagingService } from '../services/messaging.service';
 describe('MessagingController - POST mls/row-health', () => {
   let controller: MessagingController;
   let warn: jest.SpyInstance;
+  let info: jest.SpyInstance;
 
   beforeEach(async () => {
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    info = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
     const module: TestingModule = await Test.createTestingModule({
       controllers: [MessagingController],
       providers: [{ provide: MessagingService, useValue: {} as unknown as MessagingService }],
@@ -34,9 +36,13 @@ describe('MessagingController - POST mls/row-health', () => {
     controller = module.get(MessagingController);
   });
 
-  afterEach(() => warn.mockRestore());
+  afterEach(() => {
+    warn.mockRestore();
+    info.mockRestore();
+  });
 
-  it('prints a withheld-ack episode with its reporter, platform, count and phase', () => {
+  // A CLOSED EPISODE IS A RECOVERY: at INFO, so the WARN count is the episodes opened and the drops.
+  it('prints a closed withheld-ack episode at INFO with its reporter, platform, count and phase', () => {
     expect(
       controller.reportRowHealth('alice', 'web-alice-1', {
         kind: 'acks-withheld',
@@ -45,8 +51,21 @@ describe('MessagingController - POST mls/row-health', () => {
         platform: 'web',
       })
     ).toEqual({ recorded: true });
-    expect(warn).toHaveBeenCalledWith(
+    expect(info).toHaveBeenCalledWith(
       '[ROW_HEALTH] kind=acks-withheld reporter=alice:web-alice-1 platform=web count=12 phase=closed'
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('prints an opened withheld-ack episode at WARN', () => {
+    controller.reportRowHealth('alice', 'web-alice-1', {
+      kind: 'acks-withheld',
+      phase: 'opened',
+      count: 1,
+      platform: 'tauri',
+    });
+    expect(warn).toHaveBeenCalledWith(
+      '[ROW_HEALTH] kind=acks-withheld reporter=alice:web-alice-1 platform=tauri count=1 phase=opened'
     );
   });
 

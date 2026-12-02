@@ -844,6 +844,14 @@ export async function replayConversationHistory(params: {
   const walkMarks = new Set<string>();
   /** Set once every row the walk decrypted has been handed to the store. */
   let walkRowsWritten = false;
+  /**
+   * The cursor commit, built at the end of the walk and returned only once the session's advance is
+   * known to be installed (review of #4382): committed over a refused install, the stream cursor
+   * skipped the frames whose advance was discarded, and the walk the drop line promises never ran.
+   */
+  let cursorCommit: MlsReplayCommit | undefined;
+  /** The session's install verdict, read in the `finally` (`MlsDecryptSession.finish`). */
+  let walkInstalled = true;
   try {
     // Incremental fetch: only retrieve messages after the last processed stream ID.
     // This avoids re-delivering messages whose ratchet keys have already been consumed
@@ -910,6 +918,12 @@ export async function replayConversationHistory(params: {
     const markSeen = (key: string): void => {
       walkMarks.add(key);
     };
+    /**
+     * Whether a key is read already - in the shared set OR in this walk's own (review of #4382): a
+     * row this walk recorded on an earlier page is not in the shared set until the walk ends, and
+     * asking only that set would decrypt it a second time.
+     */
+    const alreadySeen = (key: string): boolean => seenCipherHashes.has(key) || walkMarks.has(key);
 
     // Per-ciphertext retry ledger: how many prior replay runs left this frame un-seen because it
     // failed with a recoverable epoch-gap / wrong-epoch. Bounds the refetch storm from frames no
@@ -1119,7 +1133,7 @@ export async function replayConversationHistory(params: {
 
       for (const msg of history) {
         const rowKey = msg.id || `${msg.timestamp}:${msg.content.slice(0, 64)}`;
-        if (seenCipherHashes.has(rowKey)) {
+        if (alreadySeen(rowKey)) {
           advancePast(msg.id);
           continue;
         }
@@ -1158,7 +1172,7 @@ export async function replayConversationHistory(params: {
         // no identifier is shared between the two paths. Folded into the stream-id key on first
         // sight, so every later replay answers from the cheap check above and the position keeps
         // moving past it without decoding anything.
-        if (seenCipherHashes.has(frameFingerprint(bytes))) {
+        if (alreadySeen(frameFingerprint(bytes))) {
           markSeen(rowKey);
           advancePast(msg.id);
           continue;
@@ -1403,7 +1417,7 @@ export async function replayConversationHistory(params: {
              * Re-asking costs one hash of bytes already in hand, and only on a frame that has just
              * failed to decrypt - never on the hot path.
              */
-            if (seenCipherHashes.has(frameKey)) {
+            if (alreadySeen(frameKey)) {
               markSeen(rowKey);
               console.debug(
                 `[History] frame already read live while this page was decrypting - not a loss (group ${id}, frame ${frameKey})`
@@ -1684,7 +1698,7 @@ export async function replayConversationHistory(params: {
     // then SKIPS that commit. The walk's own marks need no write here: they join the shared set in
     // the `finally` below, registered pending, so the covering checkpoint's
     // `stagePendingHistoryMarks` stages every one of them into the state it exports.
-    return () => {
+    cursorCommit = () => {
       if (latestStreamId) saveLastStreamId(userId, id, latestStreamId);
       if (retryUpdated) saveRetryCipherCounts(userId, id, retryCounts);
     };
@@ -1694,8 +1708,8 @@ export async function replayConversationHistory(params: {
     return undefined;
   } finally {
     // Commit the accumulated ratchet to the live client and release the worker / mutex.
-    const installed = session ? await session.finish() : true;
-    publishWalkMarks(userId, id, walkMarks, walkRowsWritten && installed);
+    walkInstalled = session ? await session.finish() : true;
+    publishWalkMarks(userId, id, walkMarks, walkRowsWritten && walkInstalled);
 
     /**
      * AND ONLY THEN ASK A PEER - the SESSION has to be closed, not merely the page walked.
@@ -1730,6 +1744,16 @@ export async function replayConversationHistory(params: {
       void escalateReconciliation(mlsService, id, log);
     }
   }
+  // DECIDED AFTER `finish`: a walk whose advance was not installed commits no cursor, so the next
+  // replay walks those frames again - which is what dropping its marks promised.
+  // Reached only by a walk that built its commit: every other path returned inside the `try`.
+  if (!walkInstalled) {
+    console.warn(
+      `[History] the walk of ${id.slice(0, 8)}... was not installed - its stream cursor is NOT committed, so the next replay walks it again`
+    );
+    return undefined;
+  }
+  return cursorCommit;
 }
 
 const HEX_ID_RE = /\b[0-9a-f]{64}\b/g;

@@ -1,4 +1,8 @@
-import { reportRowHealth, setRowHealthReporter } from './rowHealthReport';
+import {
+  reportRowHealth,
+  resetRowHealthReportForTests,
+  setRowHealthReporter,
+} from './rowHealthReport';
 
 /**
  * The rows-before-ratchet events reach the server (`[ROW_HEALTH]`), fire-and-forget: a lost report
@@ -7,6 +11,7 @@ import { reportRowHealth, setRowHealthReporter } from './rowHealthReport';
 describe('reportRowHealth', () => {
   afterEach(() => {
     setRowHealthReporter(null);
+    resetRowHealthReportForTests();
     vi.restoreAllMocks();
   });
 
@@ -33,6 +38,17 @@ describe('reportRowHealth', () => {
       reportRowHealth({ kind: 'acks-withheld', phase: 'closed', count: 2 })
     ).not.toThrow();
     expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  // A THROTTLED OR OFFLINE SERVER IS SAID ONCE PER PAGE, then at debug: repeating it is noise.
+  it('a second undelivered report goes to debug, not to WARN', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    setRowHealthReporter(() => Promise.reject(new Error('429')));
+    reportRowHealth({ kind: 'poison-row', count: 1, errorName: 'DataError' });
+    reportRowHealth({ kind: 'poison-row', count: 1, errorName: 'DataError' });
+    await vi.waitFor(() => expect(debug).toHaveBeenCalledTimes(1));
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('with no reporter wired, says so at debug and does nothing else', () => {

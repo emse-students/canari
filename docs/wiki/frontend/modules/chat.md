@@ -4756,7 +4756,16 @@ Now, for such a frame, the handler TAKES BACK its consumption (`retractFrameCons
 
 - the ring entry becomes a failed dispatch (`noteFrameDispatchFailed`, `inboundFrameLedger.ts`);
 - the durable mark leaves the seen set, which is re-registered so the next checkpoint writes it
-  without the mark.
+  without the mark;
+- a checkpoint is asked AT ONCE (`persistNow`, review of #4382). One taken during the dispatch's
+  awaits may already have made the mark durable; without a checkpoint after the retraction, a kill
+  brought the mark back at the reload and the copy was acknowledged as a duplicate.
+
+**What this asks of a system handler.** The events of `SYSTEM_EVENTS_OWING_THEIR_ROW` carry no
+message, so their consumption is retracted when their dispatch throws, and the reconcile may deliver
+the same event again. A side effect such a handler applied BEFORE it threw then runs twice, so each
+of those handlers must be idempotent: deleting a deleted row, or removing a removed reaction, is a
+no-op.
 
 The next copy is then judged a loss and raises the id-addressed reconcile (`raiseReconcile`). In this
 session it is read once by `takeFrameDispatchFailed` and said `its dispatch threw`; after a reload no
@@ -4775,7 +4784,12 @@ shared set at the end, and only when both hold:
 - `MlsDecryptSession.finish()` resolved `true`, meaning the advance is the live client's. That is
   always true for a sequential session, and the install's verdict for a worker one.
 
-Otherwise they are dropped, said once, and the next replay walks those rows again. The live copy of a
+Otherwise they are dropped, said once, and the next replay walks those rows again. **The stream
+cursor follows the same verdict** (review of #4382): a walk whose advance was not installed returns
+no commit, decided after `finish`. A cursor committed over a refused install skipped those frames for
+good, and the walk the drop line promised never ran. Within the walk, a row is "already read" when
+it is in the shared set OR in the walk's own marks (`alreadySeen`): a row met again on a later page
+is not decrypted twice. The live copy of a
 frame decrypted mid-walk still reads as already read, because the walk notes the in-memory ring at
 the decrypt (WP-FALSELOSS-2).
 
@@ -4797,25 +4811,31 @@ write the rows per PAGE ([backlog](../../backlog.d/p2-rows-before-ratchet-histor
 **3. The rate, on the server.** The withheld-ack episodes and the poison rows used to show only in the
 device's console and in `logMlsMetric` (behind `canari_mls_debug`). Both now reach
 `POST mls/row-health` (`rowHealthReport.ts`, wired by `BaseMlsService` with its platform). The
-endpoint stores nothing and logs one WARN line per report:
+endpoint stores nothing and logs one line per report, at WARN except a closed episode, which is a
+recovery and goes to INFO:
 
 - `[ROW_HEALTH] kind=acks-withheld reporter=... platform=... count=N phase=opened|closed`: an episode
   is reported when it opens, then with its count when it closes. An `opened` with no `closed` is a
   failure that never clears.
-- `kind=poison-row ... errorName=...`: one line per dropped row.
+- `kind=poison-row ... count=N errorName=...`: one line per write BATCH and refusal name, counting
+  the rows it dropped, so a large refused batch is one request rather than one per row (review of
+  #4382). A report the server does not take (offline, throttled) is said at WARN once per page,
+  then at debug.
 
 The rate against the population is one query of the chat-delivery-service log.
 
 **Pinned by:**
 
 - `setupMessageHandler.lostFrame.test.ts`, "a frame redelivered after its dispatch threw": a call
-  signal's copy is a loss, reconciled once, with its durable mark gone; a message's copy is a
-  duplicate.
+  signal's copy is a loss, reconciled once, with its durable mark gone; a checkpoint taken during the
+  dispatch is followed by one written after the retraction; a message's copy is a duplicate.
 - `history.checkpointBoundMarks.test.ts`: a checkpoint before `finish` carries none of the walk's
-  marks, and a refused install drops them.
+  marks; a refused install drops them and commits no cursor; a row read on an earlier page is not
+  decrypted again.
 - `mlsDecryptSession.test.ts` and `rowHealthReport.test.ts`.
 - `BaseMlsService.leadLostAck.test.ts`: the episode is reported opened, then closed with its count.
-- `useMessaging.rowsBeforeRatchet.svelte.test.ts`: a poison drop is reported.
+- `useMessaging.rowsBeforeRatchet.svelte.test.ts`: a poison drop is reported, and two in one batch
+  are one report counting two.
 - `messaging.controller.row-health.spec.ts`: the line, and no field forging one.
 
 #### A poison row is dropped, not kept (2026-11-19)

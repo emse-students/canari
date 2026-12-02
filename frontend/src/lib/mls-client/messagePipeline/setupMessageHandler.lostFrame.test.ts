@@ -342,6 +342,33 @@ describe('a frame redelivered after its dispatch threw', () => {
     expect(vi.mocked(deps.log).mock.calls.map(String).join(' | ')).toContain('its dispatch threw');
   });
 
+  // THE CHECKPOINT-BEFORE-RETRACTION RACE (review of #4382): a checkpoint taken during the dispatch
+  // made the mark durable; the retraction must be followed by one that writes it away, or a kill
+  // before the next checkpoint brings the mark back and the copy is acked as a duplicate.
+  it('a checkpoint taken during the dispatch is followed by one written after the retraction', async () => {
+    const body = [8, 1, 6];
+    const fp = frameFingerprint(new Uint8Array(body));
+    const markAtCheckpoint: boolean[] = [];
+    const deps = baseDeps({
+      onCallSignal: () => {
+        void deps.mlsService.persistCheckpoint();
+        throw new Error('call service torn down');
+      },
+    });
+    vi.mocked(deps.mlsService.persistCheckpoint).mockImplementation(async () => {
+      markAtCheckpoint.push(hasHistoryFrameBeenConsumed('user-a', groupId, fp));
+    });
+    vi.mocked(deps.mlsService.processIncomingMessage).mockResolvedValueOnce(
+      opened(mkCallHangup('call-2')) as never
+    );
+
+    expect(await deliver(deps, body)).toBe(false);
+    await vi.waitFor(() => expect(markAtCheckpoint.length).toBeGreaterThanOrEqual(2));
+    // The first saw the mark (the race); the last was taken after the retraction.
+    expect(markAtCheckpoint[0]).toBe(true);
+    expect(markAtCheckpoint.at(-1)).toBe(false);
+  });
+
   it('a MESSAGE whose add threw keeps its marks - the messaging layer keeps its row, so its copy is a duplicate', async () => {
     const body = [8, 1, 5];
     const deps = baseDeps({

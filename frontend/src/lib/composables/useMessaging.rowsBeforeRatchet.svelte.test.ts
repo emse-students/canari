@@ -752,6 +752,42 @@ describe('a checkpoint during a bulk-ingest window (rows before ratchet)', () =>
     (await messaging.holdRowsForCheckpoint(ctx))();
   });
 
+  // ONE REPORT PER BATCH AND NAME (review of #4382): two poison rows of one batch are one request
+  // counting two, never one request per row.
+  it('two poison rows of one batch are ONE row-health report counting two', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(reportRowHealth).mockClear();
+    const messaging = useMessaging();
+    const { ctx } = makeContext();
+    const saveMessagesIfAbsent = (
+      ctx.storage as unknown as { saveMessagesIfAbsent: ReturnType<typeof vi.fn> }
+    ).saveMessagesIfAbsent;
+    const realSave = saveMessagesIfAbsent.getMockImplementation() as (
+      rows: { id: string }[],
+      key: string
+    ) => Promise<Set<string>>;
+    saveMessagesIfAbsent.mockImplementation(async (rows: { id: string }[], key: string) => {
+      const bad = rows.find((row) => row.id.startsWith('in-bad'));
+      if (bad)
+        throw new RowRefusedError(bad.id, new DOMException('cannot clone', 'DataCloneError'));
+      return realSave(rows, key);
+    });
+    const observer = messaging.bulkIngestObserver(() => ctx);
+
+    observer.onBulkIngestStart(LIVE_DRAIN);
+    for (const id of ['in-good', 'in-bad-1', 'in-bad-2']) {
+      await messaging.addMessageToChat(PEER, id, CONVO, ctx, { messageId: id, frameId: `q-${id}` });
+    }
+    await observer.onBulkIngestEnd(LIVE_DRAIN);
+
+    expect(reportRowHealth).toHaveBeenCalledExactlyOnceWith({
+      kind: 'poison-row',
+      count: 2,
+      errorName: 'DataCloneError',
+    });
+    (await messaging.holdRowsForCheckpoint(ctx))();
+  });
+
   /**
    * SF-2 (review of #3851): the two upgrade writes of the live path caught, logged and went on, so
    * the frame was acknowledged while the stored row was still the notification's caption.

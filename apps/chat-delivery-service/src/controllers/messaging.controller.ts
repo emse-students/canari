@@ -486,31 +486,15 @@ export class MessagingController {
   }
 
   /**
-   * A client stating it saw what a private conversation must never show: two trees at one epoch
-   * (`fork`, a frame whose signed epoch fingerprint is not the receiver's), or restored history whose
-   * author signature does not verify (`forged-history`). The UI comes later; this ERROR line is where
-   * the event is read today, since a client's console is collected nowhere. Protocol:
-   * history-reconciliation, "Restored history carries its author's signature", and mls-protocol,
-   * "Fork detection".
-   *
-   * Stores nothing, like `sender-mismatch`. Every field goes through `sanitizeLogValue`, `kind` is
-   * an allowlist and `epoch` a non-negative integer, so no body can write a line of its own.
-   *
-   * WHAT IS ESTABLISHED AND WHAT IS CLAIMED. The reporter is the authenticated user and device and a
-   * MEMBER of the group (anyone else is refused, 403) - those are facts. The `peer` it names is only
-   * its claim, and logged as `claimedPeer`. The level follows the client's own, read from the TYPED
-   * `proven` field and never from `detail` (free text): `proven: false` (a fork it could not
-   * attribute) is a warn, as in mls-core; `true` is ERROR, and so is a report carrying no boolean.
-   */
-  /**
    * A client stating an event of its rows-before-ratchet order (`rowHealthReport.ts` in the frontend,
    * review of #3851): an EPISODE of application acks withheld because their rows are shown and not
    * stored (`acks-withheld`, reported when it opens and when it closes, with its count), or a row its
    * store refused for what it is and dropped (`poison-row`, with the refusal's DOMException name).
    *
-   * A MEASUREMENT, like `mls/sender-mismatch`: stores nothing, one WARN line per report, so the RATE
-   * against the population - how many devices, how often, which `errorName`, an episode opened and
-   * never closed - is one query of this service's log, not a support ticket. Every field is an
+   * A MEASUREMENT, like `mls/sender-mismatch`: stores nothing, one line per report (WARN, INFO for an
+   * episode that closed), so the RATE against the population - how many devices, how often, which
+   * `errorName`, an episode opened and never closed - is one query of this service's log, not a
+   * support ticket. Every field is an
    * allowlist, a bounded integer or goes through `sanitizeLogValue`, so no body writes a line of its
    * own. The reporter is the authenticated user and device, never a field of the body.
    */
@@ -540,13 +524,33 @@ export class MessagingController {
       kind === 'acks-withheld'
         ? `phase=${body.phase === 'opened' || body.phase === 'closed' ? body.phase : 'invalid'}`
         : `errorName=${sanitizeLogValue(body.errorName)}`;
-    this.logger.warn(
+    const line =
       `[ROW_HEALTH] kind=${kind} reporter=${sanitizeDevicePairLogValue(authUserId, reporterDeviceId)} ` +
-        `platform=${platform} count=${count} ${detail}`
-    );
+      `platform=${platform} count=${count} ${detail}`;
+    // AN EPISODE THAT CLOSED IS THE GOOD NEWS: said at INFO, so a WARN count is the episodes opened
+    // and the rows dropped, never the recoveries.
+    if (kind === 'acks-withheld' && body.phase === 'closed') this.logger.log(line);
+    else this.logger.warn(line);
     return { recorded: true };
   }
 
+  /**
+   * A client stating it saw what a private conversation must never show: two trees at one epoch
+   * (`fork`, a frame whose signed epoch fingerprint is not the receiver's), or restored history whose
+   * author signature does not verify (`forged-history`). The UI comes later; this ERROR line is where
+   * the event is read today, since a client's console is collected nowhere. Protocol:
+   * history-reconciliation, "Restored history carries its author's signature", and mls-protocol,
+   * "Fork detection".
+   *
+   * Stores nothing, like `sender-mismatch`. Every field goes through `sanitizeLogValue`, `kind` is
+   * an allowlist and `epoch` a non-negative integer, so no body can write a line of its own.
+   *
+   * WHAT IS ESTABLISHED AND WHAT IS CLAIMED. The reporter is the authenticated user and device and a
+   * MEMBER of the group (anyone else is refused, 403) - those are facts. The `peer` it names is only
+   * its claim, and logged as `claimedPeer`. The level follows the client's own, read from the TYPED
+   * `proven` field and never from `detail` (free text): `proven: false` (a fork it could not
+   * attribute) is a warn, as in mls-core; `true` is ERROR, and so is a report carrying no boolean.
+   */
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/integrity-finding')
   async reportIntegrityFinding(
