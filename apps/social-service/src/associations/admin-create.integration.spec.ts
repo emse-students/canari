@@ -28,6 +28,7 @@ import { AssociationMember, AssociationPermissionFlag } from './entities/associa
 import { AssociationAudience } from '../spaces/association-audience.entity';
 import { Space } from '../spaces/space.entity';
 import { ADMIN_ASSOCIATION_ERROR } from './admin-catalogue';
+import { MEMBER_FLAGS_BEYOND_GRANTER } from './member-flag-ceiling';
 import { AUDIENCE_ERROR } from '../spaces/audience-policy';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
@@ -179,86 +180,44 @@ maybe('platform admin create and catalogue against PostgreSQL', () => {
     takeLogged('warn', '[create] first admin nobody names no account');
   });
 
-  it("an institution's first admin never manages its members - the platform admin's alone", async () => {
-    const before = await assos.count();
-    await expect(
-      adminCreate('Mines Instit', {
-        type: 'institution',
-        firstAdmin: { userId: 'officer', permissions: ADMIN_PRESET },
-      })
-    ).rejects.toMatchObject({
-      response: { code: ADMIN_ASSOCIATION_ERROR.INSTITUTION_MEMBERS_PLATFORM_ONLY },
-    });
-    expect(await assos.count()).toBe(before);
-
-    const publisher = ADMIN_PRESET & ~AssociationPermissionFlag.MANAGE_MEMBERS;
-    const created = await adminCreate('Mines Instit', {
+  it("an institution's first admin manages its members, as an association's does (owner, 2026-12-02)", async () => {
+    const school = await adminCreate('Mines Instit', {
       type: 'institution',
-      firstAdmin: { userId: 'officer', permissions: publisher },
+      firstAdmin: { userId: 'officer', permissions: ADMIN_PRESET },
     });
-    const [only] = await members.find({ where: { associationId: created.id } });
-    expect(only.permissions & AssociationPermissionFlag.MANAGE_MEMBERS).toBe(0);
+    const [first] = await members.find({ where: { associationId: school.id } });
+    expect(first.permissions).toBe(ADMIN_PRESET);
 
-    takeLogged(
-      'warn',
-      /^\[MEMBER-CEILING\] create\.firstAdmin refused: institution [0-9a-f-]{36} member asked MANAGE_MEMBERS$/
+    // Through the ONE member writer, the first admin (not a platform admin) seats a colleague with a
+    // right it holds itself ...
+    const officer = { userId: 'officer', isGlobalAdmin: false };
+    await service.addMember(
+      {
+        associationId: school.id,
+        userId: 'colleague',
+        role: 'Direction',
+        permissions: AssociationPermissionFlag.POST_AS_ASSO,
+      },
+      officer
     );
-  });
-
-  it('refuses it through the ONE member writer: the same code the roster editor gets, no row left', async () => {
-    // The placement's first admin is written by `insertMembership`, the writer `addMember` uses:
-    // one rule, one code, whichever door the write came through.
-    const refusal = await adminCreate('Mines Instit Bis', {
-      type: 'institution',
-      firstAdmin: { userId: 'officer', permissions: AssociationPermissionFlag.MANAGE_MEMBERS },
-    }).then(
-      () => null,
-      (e: { getStatus: () => number; getResponse: () => { code: string } }) => e
-    );
-    expect(refusal?.getStatus()).toBe(400);
-    expect(refusal?.getResponse().code).toBe(
-      ADMIN_ASSOCIATION_ERROR.INSTITUTION_MEMBERS_PLATFORM_ONLY
-    );
-    expect(await assos.count({ where: { name: 'Mines Instit Bis' } })).toBe(0);
-
-    const school = await adminCreate('Mines Instit Ter', { type: 'institution' });
-    // The platform admin adding a member manager later is the same 400 ...
+    // ... and is refused one it lacks: the institution's own manager never hands out MODERATE.
     await expect(
       service.addMember(
         {
           associationId: school.id,
-          userId: 'officer',
-          role: 'Directeur',
-          permissions: AssociationPermissionFlag.MANAGE_MEMBERS,
+          userId: 'outsider',
+          role: 'x',
+          permissions: AssociationPermissionFlag.MODERATE,
         },
-        PLATFORM_ADMIN
+        officer
       )
-    ).rejects.toMatchObject({
-      response: { code: ADMIN_ASSOCIATION_ERROR.INSTITUTION_MEMBERS_PLATFORM_ONLY },
-    });
-    // ... and anyone else adding any member is the 403 of the same rule.
-    await expect(
-      service.addMember(
-        { associationId: school.id, userId: 'officer', role: 'Directeur', permissions: 0 },
-        { userId: 'bde-star', isGlobalAdmin: false }
-      )
-    ).rejects.toMatchObject({
-      status: 403,
-      response: { code: ADMIN_ASSOCIATION_ERROR.INSTITUTION_MEMBERS_PLATFORM_ONLY },
-    });
-    expect(await members.count({ where: { associationId: school.id } })).toBe(0);
+    ).rejects.toMatchObject({ status: 403, response: { code: MEMBER_FLAGS_BEYOND_GRANTER } });
+    const roster = await members.find({ where: { associationId: school.id } });
+    expect(roster.map((r) => r.userId).sort()).toEqual(['colleague', 'officer']);
 
     takeLogged(
       'warn',
-      /^\[MEMBER-CEILING\] create\.firstAdmin refused: institution [0-9a-f-]{36} member asked MANAGE_MEMBERS$/
-    );
-    takeLogged(
-      'warn',
-      /^\[MEMBER-CEILING\] addMember refused: institution [0-9a-f-]{36} member asked MANAGE_MEMBERS$/
-    );
-    takeLogged(
-      'warn',
-      /^\[MEMBER-CEILING\] addMember refused: institution [0-9a-f-]{36} members are the platform admin's$/
+      /^\[MEMBER-CEILING\] addMember refused: association=[0-9a-f-]{36} beyond=MODERATE$/
     );
   });
 

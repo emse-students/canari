@@ -3897,14 +3897,6 @@ export interface AdminCataloguePage {
 export const ADMIN_ASSOCIATION_FIRST_ADMIN_UNKNOWN = 'ADMIN_ASSOCIATION_FIRST_ADMIN_UNKNOWN';
 
 /**
- * The ONE refusal of the institution rule (owner, 2026-11-02): an institution's members are the
- * platform admin's alone, so a member write on one by anyone else (403) and a write handing one of
- * its members `MANAGE_MEMBERS` (400, the create form's first admin included) carry this `code`.
- */
-export const ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY =
-  'ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY';
-
-/**
  * One page of one kind of the platform admin's catalogue - every entity, member or not, never the
  * reader's directory. Platform admin only; the server pages by `(name, id)`.
  */

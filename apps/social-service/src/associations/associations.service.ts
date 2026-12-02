@@ -27,7 +27,6 @@ import {
   writablePermissions,
 } from './collection-policy';
 import {
-  assertInstitutionMemberWrite,
   assertWithinGrantCeiling,
   grantCeiling,
   LAST_MEMBER_MANAGER,
@@ -1214,10 +1213,10 @@ export class AssociationsService {
   /**
    * Inserts ONE membership row: the ONE place a member is written, whether by `addMember` or by a
    * placement's first admin. The bitmask is narrowed to what the kind may hold; the GRANTER is judged
-   * here, so no caller can skip it - the institution rule (`assertInstitutionMemberWrite`) and the
-   * grant ceiling (`member-flag-ceiling.ts`), then the audit line of a super-admin's excluded grant.
-   * The placement passes its platform admin, whose ceiling is every flag but who is still held to
-   * the institution rule. The roster never crosses the review cohort's boundary.
+   * here, so no caller can skip it - the grant ceiling (`member-flag-ceiling.ts`, one rule for every
+   * kind, an institution included since 2026-12-02), then the audit line of a super-admin's excluded
+   * grant. The placement passes its platform admin, whose ceiling is every flag. The roster never
+   * crosses the review cohort's boundary.
    */
   private async insertMembership(
     manager: EntityManager,
@@ -1229,7 +1228,6 @@ export class AssociationsService {
   ): Promise<AssociationMember> {
     const permissions = writablePermissions(association.type, member.permissions);
     const ctx = { associationId: association.id, what };
-    assertInstitutionMemberWrite(this.logger, association.type, granter, 0, permissions, ctx);
     const standing = await this.judgeMemberFlags(granter, association.id, 0, permissions, what);
     await assertRosterStaysOnOneSide(manager, association.id, member.userId);
     const saved = await manager.save(
@@ -2033,8 +2031,8 @@ export class AssociationsService {
 
   /**
    * Adds a user to an association with the given role and permission bitmask. Throws if they are
-   * already a member; the rights a granter may hand out and the institution rule are judged in
-   * `insertMembership`, the one writer.
+   * already a member; the rights a granter may hand out are judged in `insertMembership`, the one
+   * writer.
    */
   async addMember(dto: AddMemberDto & { associationId: string }, granter: MemberGranter) {
     const { associationId, userId } = dto;
@@ -2082,9 +2080,9 @@ export class AssociationsService {
 
   /**
    * Updates a member's role label and/or permission bitmask. Blocks removal of all flags from the
-   * last admin, unless bypassLastAdmin is true (global admin or BDE). Refuses an institution's
-   * member to anyone but the platform admin, and a bitmask that changes a flag `granter` does not
-   * hold - granted OR revoked (`member-flag-ceiling.ts` says why both).
+   * last admin, unless bypassLastAdmin is true (global admin or BDE). Refuses a bitmask that changes
+   * a flag `granter` does not hold - granted OR revoked (`member-flag-ceiling.ts` says why both) -
+   * whatever the kind, an institution included.
    */
   async updateMemberRole(
     associationId: string,
@@ -2106,10 +2104,6 @@ export class AssociationsService {
       ? writablePermissions(kind, membership.permissions)
       : membership.permissions;
     if (permissions !== undefined && kind) permissions = writablePermissions(kind, permissions);
-    assertInstitutionMemberWrite(this.logger, kind, opts.granter, before, permissions ?? before, {
-      associationId,
-      what: 'updateMemberRole',
-    });
     let flagWrite: { before: number; standing: GranterStanding } | null = null;
     if (permissions !== undefined) {
       flagWrite = {
@@ -2178,13 +2172,12 @@ export class AssociationsService {
 
   /**
    * Removes a member from the association. Blocks removal of the last admin, unless bypassLastAdmin
-   * is true (global admin or BDE), and an institution's member to anyone but the platform admin or
-   * the member itself. HELD TO THE GRANT CEILING like a revocation: removing a member takes away
-   * every flag it holds, and a remover that could part with a member above its own rights could
-   * re-add them with 0 and strip what it may not revoke. So a target holding a flag beyond the
-   * remover's ceiling needs a super-admin or the platform admin. Leaving (removing oneself, which
-   * `leaveAssociation` is) is judged by neither the institution rule nor the ceiling, an
-   * institution included; only the last-member-manager guard applies.
+   * is true (global admin or BDE). HELD TO THE GRANT CEILING like a revocation: removing a member
+   * takes away every flag it holds, and a remover that could part with a member above its own rights
+   * could re-add them with 0 and strip what it may not revoke. So a target holding a flag beyond the
+   * remover's ceiling needs a super-admin or the platform admin (an institution has no super-admin:
+   * the platform admin). Leaving (removing oneself, which `leaveAssociation` is) is not judged by the
+   * ceiling; only the last-member-manager guard applies.
    */
   async removeMember(
     associationId: string,
@@ -2205,19 +2198,11 @@ export class AssociationsService {
     if (!membership) {
       throw new NotFoundException('Member not found');
     }
-    // LEAVING (the "Quitter" button, `leaveAssociation`), an institution included: the institution
-    // rule and the ceiling judge a write on SOMEONE ELSE; removing oneself writes no right onto
-    // anyone. Only the last-member-manager guard below can refuse it.
+    // LEAVING (the "Quitter" button, `leaveAssociation`): the ceiling judges a write on SOMEONE
+    // ELSE; removing oneself writes no right onto anyone. Only the last-member-manager guard below
+    // can refuse it.
     const leaving = opts.granter.userId === targetUserId;
     if (!leaving) {
-      assertInstitutionMemberWrite(
-        this.logger,
-        await this.kindOf(associationId),
-        opts.granter,
-        membership.permissions,
-        0,
-        { associationId, what: 'removeMember' }
-      );
       await this.judgeMemberFlags(
         opts.granter,
         associationId,
@@ -2324,8 +2309,8 @@ export class AssociationsService {
    * THE "QUITTER" BUTTON (owner, 2026-11-03): every member may leave an association from its page
    * without asking anyone, except its last holder of `MANAGE_MEMBERS` (`LAST_MEMBER_MANAGER`). It
    * acts on the caller's OWN row only - the target is the vouched identity, never a parameter - so
-   * it is `removeMember` with the caller as both remover and removed: no ceiling, no institution
-   * rule, and no BDE bypass of the last-manager guard (a leaver speaks for itself, not as a BDE).
+   * it is `removeMember` with the caller as both remover and removed: no ceiling, and no BDE
+   * bypass of the last-manager guard (a leaver speaks for itself, not as a BDE).
    */
   async leaveAssociation(associationId: string, userId: string) {
     this.logger.debug(`leaveAssociation: association=${associationId} user=${userId.slice(0, 8)}`);

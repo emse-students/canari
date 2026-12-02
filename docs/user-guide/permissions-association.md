@@ -82,8 +82,11 @@ Ces deux droits ne lui viennent pas de son role au BDE. Il peut en revanche **no
 (lui-meme compris, s'il preside aussi votre association) avec ces droits : c'est alors la ligne de
 membre qui les porte, et chaque attribution de ce genre est journalisee.
 
-Les membres d'une **institution** (l'Ecole, la ME...) ne sont ajoutes, modifies ou retires que par
-l'administrateur de la plateforme. Aucun BDE ne gere une institution : il ne peut ni l'administrer,
+Une **institution** (l'Ecole, la ME...) gere ses membres elle-meme, comme une association : ceux de
+ses membres qui ont *Gerer les membres* ajoutent, modifient et retirent les autres, avec les memes
+regles (on ne donne que les droits qu'on a soi-meme, et le dernier a pouvoir gerer les membres doit
+passer la main avant de partir). Le premier gestionnaire est nomme par l'administrateur de la
+plateforme. Aucun BDE ne gere une institution : il ne peut ni l'administrer,
 ni l'archiver, ni toucher a ses membres ou a son profil. En revanche l'agenda reste celui du BDE : un
 evenement d'une institution est valide par le BDE des formations qu'il vise (ou par l'administrateur
 de la plateforme), comme n'importe quel autre evenement.

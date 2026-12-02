@@ -18,11 +18,10 @@
   import CellPicker from '$lib/components/associations/CellPicker.svelte';
   import UserAutocomplete from '$lib/components/shared/UserAutocomplete.svelte';
   import { toRules, type Cell } from '$lib/associations/audienceRules';
-  import { entityBase, firstAdminPresetFor } from '$lib/associations/editSections';
+  import { adminPresetFor, entityBase } from '$lib/associations/editSections';
   import { audienceRefusalMessage } from '$lib/associations/audienceRefusal';
   import {
     ADMIN_ASSOCIATION_FIRST_ADMIN_UNKNOWN,
-    ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY,
     ASSOCIATION_SLUG_EXHAUSTED,
     SocialApiError,
     adminCreateAssociation,
@@ -96,9 +95,6 @@
     if (err instanceof SocialApiError) {
       if (err.code === ASSOCIATION_SLUG_EXHAUSTED) return m.assoc_new_error_slug_exhausted();
       if (err.code === ADMIN_ASSOCIATION_FIRST_ADMIN_UNKNOWN) return m.admin_entity_admin_unknown();
-      if (err.code === ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY) {
-        return m.admin_entity_first_admin_institution();
-      }
     }
     return m.admin_entity_create_error();
   }
@@ -119,7 +115,7 @@
           ? {
               firstAdmin: {
                 userId: firstAdminId,
-                permissions: firstAdminPresetFor(kind),
+                permissions: adminPresetFor(kind),
               },
             }
           : {}),
@@ -204,9 +200,6 @@
     />
     <p class="text-text-muted ml-1 text-xs" data-first-admin-hint>
       {firstAdminId ? m.admin_entity_first_admin_set() : m.admin_entity_first_admin_none()}
-      {#if kind === 'institution'}
-        {m.admin_entity_first_admin_institution()}
-      {/if}
     </p>
   </div>
 

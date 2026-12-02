@@ -15,7 +15,9 @@ import {
   BDE_ONLY_FLAGS,
   AssociationPermissionFlag,
   TYPE_EXCLUDED_FLAGS,
+  grantableFlags,
   mayActOnAssociation,
+  PUBLISHER_PRESET,
   type Association,
 } from '$lib/associations/api';
 import { mayWriteFields, PROFILE_FORM_FIELDS } from '$lib/associations/updateFields';
@@ -61,13 +63,18 @@ export interface EditRights {
   profile: boolean;
   /** A list's parent association: the platform admin's alone (`UPDATE_FIELD_RIGHTS`). */
   parent: boolean;
-  /** `MANAGE_MEMBERS`: the cotisations panel reads it; archiving is `archive`. */
+  /**
+   * `MANAGE_MEMBERS`: the roster (the `members` section) and the cotisations panel; archiving is
+   * `archive`. The same right on every kind - an institution's own managers write its roster
+   * (owner, 2026-12-02).
+   */
   members: boolean;
   /**
-   * Writing the roster (the `members` section): `members`, except on an institution, whose members
-   * are the platform admin's alone (D20, `ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY`).
+   * The flags the reader may grant or revoke on a member (`grantableFlags`), read from the SAME
+   * context as every other right here, so an institution's roster never offers the BDE tier's
+   * uncapped grant the server refuses it.
    */
-  memberRoster: boolean;
+  grantable: number;
   documents: boolean;
   products: boolean;
   forms: boolean;
@@ -89,9 +96,10 @@ export interface EditRights {
  * institution's shop). And an institution is one no BDE MANAGES (owner, 2026-11-02 - the server's
  * `holdsBdeFlagOverSql` never grants the tier over one; its events stay on the BDE's agenda, which
  * these sections do not draw): the super-admin tier is dropped whatever the context says, and
- * its roster and audience are the platform admin's alone (`ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY`,
- * `AUDIENCE_INSTITUTION_ADMIN_ONLY`), and so is its deletion (`INSTITUTION_DELETE_ADMIN_ONLY`) - a
- * BDE star still deletes the associations and lists it governs. Its own members keep their flags.
+ * its audience is the platform admin's alone (`AUDIENCE_INSTITUTION_ADMIN_ONLY`), and so is its
+ * deletion (`INSTITUTION_DELETE_ADMIN_ONLY`) - a BDE star still deletes the associations and lists
+ * it governs. Its own members keep their flags, `MANAGE_MEMBERS` included: they manage its roster
+ * as an association's bureau does (owner, 2026-12-02).
  */
 export function editRights(
   given: EditPermissionContext,
@@ -104,7 +112,7 @@ export function editRights(
     profile: mayWriteFields(PROFILE_FORM_FIELDS, ctx),
     parent: mayWriteFields(['parentAssociationId'], ctx),
     members,
-    memberRoster: assoType === 'institution' ? ctx.isGlobalAdmin : members,
+    grantable: grantableFlags(ctx),
     documents: may(AssociationPermissionFlag.MANAGE_DOCUMENTS),
     products: may(AssociationPermissionFlag.MANAGE_PRODUCTS),
     forms: may(AssociationPermissionFlag.MANAGE_FORMS),
@@ -143,7 +151,7 @@ export function mayOpenEditSection(section: EditSection, rights: EditRights): bo
     case 'profile':
       return true;
     case 'members':
-      return rights.memberRoster;
+      return rights.members;
     case 'payments':
       return rights.payoutAccount || rights.products;
     case 'documents':
@@ -274,29 +282,15 @@ export function bdePresetFor(asso: Pick<Association, 'type' | 'isBDE'>): number 
 }
 
 /**
- * The rights the admin create form hands a FIRST ADMIN: the kind's admin preset, except that an
- * institution's members are managed by the platform admin only (owner, 2026-11-02) - so an
- * institution's first admin never holds `MANAGE_MEMBERS`. The server refuses that bit on an
- * institution (`ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY`).
+ * What a new member of `kind` is given by default, from what the viewer may grant. An institution's
+ * members are added to PUBLISH in its name (being personnel gives no such right, D34-D36), so that
+ * is its default - but only when the viewer may grant all of it: an institution's own manager whose
+ * row lacks part of it (owner, 2026-12-02: its managers write its roster) starts at 0, which the
+ * picker offers, never at a mask the server refuses. Elsewhere 0, a simple member.
  */
-export function firstAdminPresetFor(kind: Association['type']): number {
-  const preset = adminPresetFor(kind);
-  return kind === 'institution' ? preset & ~AssociationPermissionFlag.MANAGE_MEMBERS : preset;
-}
-
-/**
- * The flags the viewer may set on ONE member of `kind`, from what it may grant (`grantableFlags`)
- * and what the member already `held`. An institution's member is never HANDED `MANAGE_MEMBERS` -
- * the server's one institution rule, the same that shapes `firstAdminPresetFor` - but an older row
- * holding it can still have it taken back.
- */
-export function memberGrantable(
-  kind: Association['type'],
-  grantable: number,
-  held: number
-): number {
-  if (kind !== 'institution') return grantable;
-  return grantable & ~(AssociationPermissionFlag.MANAGE_MEMBERS & ~held);
+export function newMemberDefaultFor(kind: Association['type'], grantable: number): number {
+  if (kind !== 'institution') return 0;
+  return (PUBLISHER_PRESET & ~grantable) === 0 ? PUBLISHER_PRESET : 0;
 }
 
 /** Whether `kind` has `section` at all, whatever the reader's rights. */
