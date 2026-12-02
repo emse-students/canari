@@ -29,6 +29,7 @@ import { holdsGroupState } from './groupUsability';
 import { wasJoinedInBackground } from './backgroundJoins';
 import { readWelcomeOwedFromRow, type WelcomeOwedReading } from './welcomeOwed';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
+import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
 import { classifyOwnUninvitedEntry, reportOwnUninvitedEntry } from '$lib/mls-client/uninvitedEntry';
 import { isNeverAdmitted } from './admissionState';
 import { readGroupSweepSnapshot } from './groupSweep';
@@ -859,6 +860,16 @@ export async function requestReAdd(
     askedAsANewPersonAt.delete(groupId);
     noteAskedAsANewPerson(groupId, false);
   }
+  // A FOLLOWER TAB NEITHER JOINS NOR ASKS (`refusesCommitsHere`): its copy was loaded once and never
+  // holds a group the leader joined since, so "not held here" proves nothing about the account. Its
+  // join would be refused (`FollowerTabCommitError`), and the ask that used to follow could reach a
+  // seat the leader holds healthily. The leader's own recovery reads the same group.
+  if (refusesCommitsHere()) {
+    deps.log(
+      `[READD] ${groupId.slice(0, 8)}... not held in this follower tab's copy - no join, no ask from here; the leader tab recovers it`
+    );
+    return;
+  }
   let outcome: ExternalJoinOutcome;
   try {
     // A FURTHER DEVICE OF A MEMBER (2026-10-27) - the tree holds a leaf of its user and none of its
@@ -1522,7 +1533,8 @@ const activeAgainAfterDemotion = new Map<string, number>();
  * vouch, a report); it is said, and the cadence asks again.
  *
  * NEVER UNDOES A JOIN, by two facts and no clock:
- * - LOCAL: a group this engine holds, or one the push service joined at this start
+ * - LOCAL: a follower tab never demotes (its copy is not the account's state); a group this
+ *   engine holds, or one the push service joined at this start
  *   ({@link wasJoinedInBackground}), is not demoted. The check and the demotion's answer are ONE
  *   hold of the MLS mutex, where a Welcome installs (`runUnderGroupHold`): a Welcome lands before the
  *   check, or after the answer - and then its join report writes the seat active again;
@@ -1558,6 +1570,14 @@ async function answeredBySeat(
   if (!seatStamp) {
     deps.log(
       `[WARN] [READD] welcome_request for ${short}... answered 'active' with no seat stamp - not demoted (a demotion without one could undo a join); asked again on the cadence`
+    );
+    return answer;
+  }
+  // ONLY THE ACCOUNT'S STATE MAY SAY THE GROUP IS LOST: a follower tab's copy was loaded once and
+  // does not hold what the leader joined since, and its mutex does not serialize with the leader's.
+  if (refusesCommitsHere()) {
+    deps.log(
+      `[READD] ${short}... answered 'active' in a follower tab - its copy is not the account's state and cannot prove the group lost; nothing demoted, the leader tab decides`
     );
     return answer;
   }

@@ -2871,6 +2871,39 @@ describe('requestReAdd - an ask the server answers from our own seat (admit_redu
     expect(seat.status).toBe('active');
   });
 
+  it('A FOLLOWER TAB neither joins nor asks: its copy never holds what the leader joined since it loaded', async () => {
+    const leadership = await import('$lib/mls-client/tabLeader');
+    const spy = vi.spyOn(leadership, 'getTabLeadership').mockReturnValue('follower');
+    const deps = answering(ACTIVE);
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.externalJoin).not.toHaveBeenCalled();
+    expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+    expect(demotions(deps)).toHaveLength(0);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('the leader tab recovers it'));
+    spy.mockRestore();
+  });
+
+  it("'active' answered in a FOLLOWER TAB demotes nothing - its copy cannot prove the group lost", async () => {
+    const leadership = await import('$lib/mls-client/tabLeader');
+    const spy = vi.spyOn(leadership, 'getTabLeadership').mockReturnValue('leader');
+    const deps = answering();
+    // The tab is a follower by the time the answer is read (the leadership moved during the ask).
+    deps.mlsService.sendWelcomeRequest = vi.fn(async () => {
+      spy.mockReturnValue('follower');
+      return ACTIVE;
+    });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+    expect(deps.mlsService.runUnderGroupHold).not.toHaveBeenCalled();
+    expect(demotions(deps)).toHaveLength(0);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('in a follower tab'));
+    spy.mockRestore();
+  });
+
   it('a seat written since the answer (SEAT_CHANGED) is not demoted, and no second ask goes out', async () => {
     const deps = answering(ACTIVE);
     deps.mlsService.updateInvitationStatus = vi

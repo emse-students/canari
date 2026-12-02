@@ -84,8 +84,9 @@ describe('updateInvitationStatus', () => {
     ).resolves.toEqual({ kind: 'unanswered', status: 403 });
   });
 
-  it('carries the seat stamp of a demotion, and reads SEAT_CHANGED as the refusal it is', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('carries the seat stamp of a demotion, and reads SEAT_CHANGED as the refusal it is - at LOG, an expected race answer', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     let sent: Record<string, unknown> = {};
     const api = makeApi(async (_url, init) => {
       sent = JSON.parse(String(init?.body));
@@ -99,5 +100,7 @@ describe('updateInvitationStatus', () => {
       api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'pending', { seatStamp: '42' })
     ).resolves.toMatchObject({ kind: 'refused', status: 409, code: 'SEAT_CHANGED' });
     expect(sent.seatStamp).toBe('42');
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('REFUSED'));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('code=SEAT_CHANGED'));
   });
 });

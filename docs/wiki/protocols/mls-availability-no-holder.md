@@ -155,11 +155,14 @@ never a candidate.
   request under the `write` deadline), where every page Welcome installs, so a Welcome lands before
   the check or after the answer, and its join report then writes the seat active again; and the
   server applies the demotion only to the seat as the answer read it (`ifActiveAtStamp`, a
-  conditional UPDATE), refusing `409 SEAT_CHANGED` when a join was reported since. The Android push
-  service installs under the JVM's `MlsStateLock`, not this mutex, and only while the app is not in
-  the foreground: its join report follows its install, so the server's last write is that report
-  whichever way the two cross - only a member's re-Add landing between a demotion and that report
-  would still replace the leaf. Before this, an `active` seat whose device lost its state was re-added by
+  conditional UPDATE), refusing `409 SEAT_CHANGED` when a join was reported since (said at LOG, an
+  expected race answer). A follower tab neither joins, asks, nor demotes (`refusesCommitsHere`): its
+  copy was loaded once and never holds a group the leader joined since, and its mutex does not
+  serialize with the leader's, so "not held here" proves nothing; the leader's recovery decides. The
+  Android push service installs under the JVM's `MlsStateLock`, not this mutex, and that window is
+  closed by the server: the push service never acknowledges the Welcome it installs, so every ask
+  during that install is answered `welcome_queued`; `active` needs no Welcome queued, and any later
+  write of the seat - its join report included - moves the stamp a demotion must match. Before this, an `active` seat whose device lost its state was re-added by
   nobody: its own external commit could fail, and every member's answer was refused `active`, one
   KeyPackage per cadence. The gate stays the one judge: a copy of an ask that goes stale after the
   advisory read is still refused there.

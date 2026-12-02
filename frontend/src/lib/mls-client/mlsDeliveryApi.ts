@@ -3842,7 +3842,10 @@ export class MlsDeliveryApi {
       );
       return { kind: 'unanswered', status: refusal.status };
     }
-    console.warn(
+    // `SEAT_CHANGED` is the conditional demotion's expected race answer (a join reported since the
+    // seat was read), said at LOG; any other refusal accuses.
+    const say = refusal.code === 'SEAT_CHANGED' ? console.log : console.warn;
+    say(
       `[MEMBERSHIP] report of ${status} REFUSED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
         `status=${refusal.status} code=${refusal.code ?? 'none'} reason=${refusal.reason ?? 'none'}`
     );
