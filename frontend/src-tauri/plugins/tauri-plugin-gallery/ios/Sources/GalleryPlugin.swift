@@ -104,7 +104,10 @@ class GalleryPlugin: Plugin {
 
   /// Presents `UIActivityViewController` over the app; resolved once it is shown. On an iPad it is a
   /// popover, which must be anchored or UIKit throws: it is anchored at the centre, with no arrow.
-  /// `onFinish`, when given, is told whether the member completed an activity (false: cancelled).
+  /// `onFinish`, when given, is told whether the SHEET closed with an activity completed (false:
+  /// dismissed with nothing done). Only a real dismissal is reported: since iOS 13 a cancelled share
+  /// extension calls the handler with `completed == false` and a non-nil `activityType` while the
+  /// sheet stays open, and the member may still pick another target that will read the file.
   private func presentShareSheet(
     _ invoke: Invoke, items: [Any], onFinish: ((Bool) -> Void)? = nil
   ) {
@@ -123,7 +126,15 @@ class GalleryPlugin: Plugin {
       }
       let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
       if let onFinish = onFinish {
-        sheet.completionWithItemsHandler = { _, completed, _, _ in onFinish(completed) }
+        sheet.completionWithItemsHandler = { activityType, completed, _, _ in
+          if completed {
+            onFinish(true)
+          } else if activityType == nil {
+            onFinish(false)
+          } else {
+            GalleryLog.log.notice("[GalleryPlugin] share: an activity was cancelled, the sheet stays open")
+          }
+        }
       }
       if let popover = sheet.popoverPresentationController {
         popover.sourceView = presenter.view

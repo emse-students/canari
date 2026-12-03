@@ -824,7 +824,7 @@ member handed it the file, which it could share into Canari from its own provide
 
 **Charter, principle 1**: no new plaintext is written, and the existing copy lives less. Android
 deletes it when Canari takes it back; iOS deletes it when the sheet is CANCELLED
-(`completionWithItemsHandler`, `completed == false`). A completed share to another app keeps it -
+(`completionWithItemsHandler` with `completed == false` AND `activityType == nil`: since iOS 13 a cancelled share extension reports `completed == false` with its `activityType` while the sheet stays open, and the member may still pick another target). A completed share to another app keeps it -
 that app reads it on its own schedule - until the next share, sign-out or launch; Android's
 chooser reports no cancellation at all, so there the same three bound it. The intake's own copy is
 deleted as the composer reads it, like every share.

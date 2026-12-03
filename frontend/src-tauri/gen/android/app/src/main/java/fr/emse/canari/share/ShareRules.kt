@@ -131,7 +131,11 @@ object ShareRules {
      * never taken twice, and leaves it on a mismatch, so a forged URI cannot revoke the member's own.
      */
     fun takesBack(presented: String, recorded: String?): Boolean =
-        isShareOutToken(recorded) && recorded == presented
+        isShareOutToken(recorded) &&
+            java.security.MessageDigest.isEqual(
+                recorded!!.toByteArray(Charsets.US_ASCII),
+                presented.toByteArray(Charsets.US_ASCII),
+            )
 
     /**
      * Whether `uri` falls under a grant this app HOLDS (a persisted URI permission): the sender would

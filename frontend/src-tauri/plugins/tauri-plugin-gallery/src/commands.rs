@@ -232,10 +232,16 @@ fn valid_mime(mime: &str) -> bool {
 /// next launch, and nothing else ever accumulates there. The names are NOT logged: they are the
 /// member's attachment names.
 fn empty_share_out(cache: &std::path::Path) {
-    match std::fs::remove_file(cache.join(SHARE_OUT_TOKEN_FILE)) {
-        Ok(()) => log::debug!("[gallery] share_out: the share token was revoked"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => log::warn!("[gallery] share_out: the share token was not removed: {e}"),
+    // The token, and the `.tmp` a share interrupted before its rename may have left.
+    for file in [
+        SHARE_OUT_TOKEN_FILE.to_string(),
+        format!("{SHARE_OUT_TOKEN_FILE}.tmp"),
+    ] {
+        match std::fs::remove_file(cache.join(&file)) {
+            Ok(()) => log::debug!("[gallery] share_out: a share token file was removed"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => log::warn!("[gallery] share_out: a share token file was not removed: {e}"),
+        }
     }
     let Ok(entries) = std::fs::read_dir(cache.join(SHARE_OUT_DIR)) else {
         log::debug!("[gallery] share_out: nothing to empty");
@@ -601,8 +607,11 @@ mod tests {
         let token = super::new_share_token().unwrap();
         let target = super::place_share_out(&cache, &token, "photo.jpg").unwrap();
         std::fs::write(&target, b"plaintext").unwrap();
+        let tmp = cache.join(format!("{}.tmp", super::SHARE_OUT_TOKEN_FILE));
+        std::fs::write(&tmp, &token).unwrap();
         super::empty_share_out(&cache);
         assert!(!cache.join(super::SHARE_OUT_TOKEN_FILE).exists());
+        assert!(!tmp.exists());
         assert!(!cache.join("share_out").join(&token).exists());
         // A second empty on nothing is quiet, not an error.
         super::empty_share_out(&cache);
