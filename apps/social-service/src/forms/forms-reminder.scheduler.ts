@@ -29,14 +29,13 @@ import { LydiaReconciliationService } from './lydia-reconciliation.service';
 import { FormWaitlistNoticeService } from './waitlist-notice.service';
 import type { NotificationType } from '../push/notification-client-floor';
 import type { DueCashReminder } from './cash-reminder';
-import { NOTIFICATION_RETENTION_DAYS } from '../posts/notification-retention';
 import { HANDLED_MODERATION_RECORD_DAYS } from '../moderation/moderation-journal';
 
 /** The bell type of the one notice before a cash hold expires (`cash-reminder.ts`). */
 export const FORM_CASH_EXPIRING_TYPE = 'form_cash_expiring';
 
 /** Retention durations for unbounded-growth data tables. */
-const GC_NOTIFICATION_DAYS = NOTIFICATION_RETENTION_DAYS;
+const GC_NOTIFICATION_DAYS = 90;
 const GC_REMINDER_DAYS = 30;
 const GC_USER_TAG_GRACE_DAYS = 30;
 const GC_WEBHOOK_DELIVERY_DAYS = 30;

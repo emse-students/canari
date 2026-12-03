@@ -30,7 +30,6 @@ import { PostRepublication } from './entities/post-republication.entity';
 import { PostNotificationsService } from './post-notifications.service';
 import { invalidatePostListCache } from './post-list-cache';
 import { lockPostRow, REPUBLISHING_ASSOCIATION_TYPES } from './republication-sql';
-import { NOTIFICATION_RETENTION_DAYS } from './notification-retention';
 import { isExpiredPost, type StoredPostKind } from './reel.constants';
 import { describeError } from '../common/log.utils';
 
@@ -343,10 +342,11 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
    * readers who see it for the first time - `NEWLY_REACHED_BY_REPUBLICATION_SQL`, asked BEFORE the
    * row exists. The idempotence is the primary key: a second republication of the pair is a 409.
    *
-   * AN ENTITY POST'S AUDIENCE (owner, 2026-12-03, amending D38): the republisher's readers whom no
-   * notification of any kind has told about the post - the newly reached and the readers who already
-   * saw it - read from the `post_notifications` rows, which are written HERE, under this lock, so a
-   * concurrent republication reads them ([profiles-and-access](docs/wiki/profiles-and-access.md)).
+   * AN ENTITY POST'S AUDIENCE (owner, 2026-12-03, amending D38): the republisher's readers whom the
+   * told-once ledger `post_told` does not hold - the newly reached and the readers who already saw
+   * the post - selected AND recorded by one statement under this lock; the bell rows and the push
+   * follow the commit (`tellAudience`), so the lock is held for that statement only
+   * (docs/wiki/profiles-and-access.md, "The repost audience").
    *
    * A PERSONAL post (D38b) is announced to its author's FOLLOWERS only, never to everyone who sees
    * it, so "the sweep will tell them" holds for the followers alone: before the first announce, the
@@ -375,12 +375,12 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       ]);
     } else if (announced) {
       // WHO WAS NEVER TOLD (owner, 2026-12-03, amending D38): the newly reached AND the readers who
-      // already saw the post without a notification, never one told by any kind of row.
+      // already saw the post and were not told by its announcement, each RECORDED as told by this
+      // very statement (`post_told`): what it answers is who to ring, and no one else is asked.
       newly = await manager.query(NOTIFY_ON_ASSOCIATION_REPOST_SQL, [
         post.id,
         associationId,
         actorId,
-        NOTIFICATION_RETENTION_DAYS,
       ]);
     }
     const inserted: unknown[] = await manager.query(
@@ -400,26 +400,6 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       [post.id, associationId, actorId]
     );
     const recipientIds = newly.map((r) => r.id);
-    // AN ENTITY POST'S ROWS ARE WRITTEN HERE, UNDER THE POST'S LOCK: "told once" is read from them,
-    // so a second republication waiting on the lock must find them. Written after the commit they
-    // would be a window in which two carriers tell the same reader. The pushes go after the commit.
-    const republisher =
-      personal || recipientIds.length === 0
-        ? null
-        : await this.loadAssociation(associationId, manager);
-    if (republisher) {
-      await this.notifications.createNotificationRows({
-        manager,
-        type: 'association_repost',
-        postId: post.id,
-        actorId,
-        actorName: republisher.name,
-        associationId: republisher.id,
-        associationLogoUrl: republisher.logoUrl,
-        text: previewOf(post.markdown ?? ''),
-        rows: recipientIds.map((recipientId) => ({ recipientId, meta: null })),
-      });
-    }
     this.logger.log(
       `[REPOST] ${post.id.slice(0, 8)} republished by ${associationId.slice(0, 8)} ` +
         `(actor ${actorId.slice(0, 8)}, personal=${personal}, announced=${announced}, ` +
@@ -429,20 +409,47 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       newlyReached: recipientIds.length,
       after: async () => {
         await this.dropFeedCache();
-        if (republisher) await this.pushToTold(post, republisher, actorId, recipientIds);
-        else await this.tellNewlyReached(post, associationId, actorId, recipientIds);
+        if (personal) await this.tellNewlyReached(post, associationId, actorId, recipientIds);
+        else await this.tellAudience(post, associationId, actorId, recipientIds);
       },
     };
   }
 
-  /** The push of the rows `writeRepublication` wrote: the bell, mutes and category switch decide per reader. */
-  private async pushToTold(
+  /**
+   * An ENTITY post's audience, told AFTER the commit and outside the post's lock: the bell rows,
+   * then the push, for exactly the readers the ledger statement handed back (`recipientIds`), so the
+   * rows and the push address the same people. The ledger already says "told", so a failure here is
+   * a LOST notice, never a repeated one - the deliberate half of "at most once" (charter, principle
+   * 3), logged at a level that accuses.
+   */
+  private async tellAudience(
     post: PostRow,
-    republisher: AssociationRow,
+    associationId: string,
     actorId: string,
     recipientIds: string[]
   ): Promise<void> {
+    if (recipientIds.length === 0) return;
+    let rowsWritten = false;
     try {
+      const republisher = await this.loadAssociation(associationId);
+      if (!republisher) {
+        this.logger.error(
+          `[REPOST] ${associationId} vanished: ${recipientIds.length} reader(s) recorded as told, not rung`
+        );
+        return;
+      }
+      const text = previewOf(post.markdown ?? '');
+      await this.notifications.createNotificationRows({
+        type: 'association_repost',
+        postId: post.id,
+        actorId,
+        actorName: republisher.name,
+        associationId: republisher.id,
+        associationLogoUrl: republisher.logoUrl,
+        text,
+        rows: recipientIds.map((recipientId) => ({ recipientId, meta: null })),
+      });
+      rowsWritten = true;
       await this.notifications.pushNotice({
         recipientIds,
         type: 'association_repost',
@@ -450,12 +457,15 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
         actorName: republisher.name,
         associationId: republisher.id,
         associationLogoMediaId: republisher.logoMediaId,
-        text: previewOf(post.markdown ?? ''),
+        text,
         pushData: { postId: post.id },
       });
     } catch (e: unknown) {
-      // The rows are committed; what a failure loses is the push, and this line is all it leaves.
-      this.logger.warn(`[REPOST] ${post.id} republished, rows written but the push failed`, e);
+      this.logger.error(
+        `[REPOST] ${post.id} republished and ${recipientIds.length} reader(s) recorded as told, but ` +
+          `${rowsWritten ? 'the push' : 'the bell rows and the push'} failed`,
+        e
+      );
     }
   }
 
