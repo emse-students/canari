@@ -216,8 +216,32 @@ export async function fetchGroupRoster(
   groupId: string,
   opts?: { fresh?: boolean }
 ): Promise<string[]> {
-  const rows = await mlsService.getGroupUserMembers(groupId, opts);
-  return [...new Set(rows.filter((r) => r.awaitingAdmission !== true).map((r) => r.userId))];
+  return (await fetchGroupRosterView(mlsService, groupId, opts)).members;
+}
+
+/**
+ * {@link fetchGroupRoster}'s people, and what the server said of their devices (`deviceState`):
+ * `withoutDevice` holds the members with NO device in the group (the panel mutes them, never hides
+ * them - owner, 2026-11-19, principle 2), `joining` those whose Add landed and whose Welcome is not
+ * opened yet (labelled, not muted). Both are subsets of `members`. A server that predates the field
+ * says neither, so nobody is muted by its silence.
+ */
+export async function fetchGroupRosterView(
+  mlsService: Pick<IMlsService, 'getGroupUserMembers'>,
+  groupId: string,
+  opts?: { fresh?: boolean }
+): Promise<{ members: string[]; withoutDevice: string[]; joining: string[] }> {
+  const rows = (await mlsService.getGroupUserMembers(groupId, opts)).filter(
+    (r) => r.awaitingAdmission !== true
+  );
+  const named = (state: 'none' | 'joining') => [
+    ...new Set(rows.filter((r) => r.deviceState === state).map((r) => r.userId)),
+  ];
+  return {
+    members: [...new Set(rows.map((r) => r.userId))],
+    withoutDevice: named('none'),
+    joining: named('joining'),
+  };
 }
 
 /**

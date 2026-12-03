@@ -61,6 +61,7 @@ import {
 } from '$lib/utils/chat/groupName';
 import {
   fetchGroupRoster,
+  fetchGroupRosterView,
   fetchUniqueGroupMembers,
   removeMemberAndBroadcast,
   renameGroupAndBroadcast,
@@ -255,6 +256,10 @@ export function useConversations() {
     isMobileOverlayLayout() ? null : 'members'
   );
   let groupMembers = $state<string[]>([]);
+  /** The people of `groupMembers` with no active device in the group: the panel mutes them. */
+  let groupMembersWithoutDevice = $state<string[]>([]);
+  /** The people of `groupMembers` whose Add landed and whose Welcome is not opened yet. */
+  let groupMembersJoining = $state<string[]>([]);
   /** The conversation `groupMembers` belongs to, so a switch can drop the previous one's list. */
   let groupMembersFor = '';
   // Optimistic invite feedback: user IDs with an add-member operation in flight,
@@ -2339,23 +2344,36 @@ export function useConversations() {
     if (!ctx) return;
     if (isChannelConversationId(id)) {
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
       return;
     }
     const key = findConversationKeyByGroupId(conversations, id);
     if (membershipIsDurablyLost(key ? conversations.get(key) : undefined)) {
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
       ctx.log(`[VERIFY] Roster of ${id.slice(0, 8)}… not requested - conversation retired`);
       return;
     }
     // Another conversation's members are never shown while this one's are fetched: the @mention
     // picker would offer group A's people in group B. The same group's refresh keeps its list.
-    if (groupMembersFor !== id) groupMembers = [];
+    if (groupMembersFor !== id) {
+      groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
+    }
     groupMembersFor = id;
     try {
-      groupMembers = await fetchGroupRoster(ctx.ensureMls(), id, opts);
+      const view = await fetchGroupRosterView(ctx.ensureMls(), id, opts);
+      groupMembers = view.members;
+      groupMembersWithoutDevice = view.withoutDevice;
+      groupMembersJoining = view.joining;
     } catch (e) {
       console.warn('[GroupMembers]', e);
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
     }
   }
 
@@ -2603,6 +2621,8 @@ export function useConversations() {
     isConversationDrawerOpen = false;
     sendError = '';
     groupMembers = [];
+    groupMembersWithoutDevice = [];
+    groupMembersJoining = [];
     ctx.log(`[${label}] ${convo.id.slice(0, 8)}… retired locally before the server action`);
     // THE SERVER CALL IS OWED BEFORE IT IS ATTEMPTED, and that row is what DEL-10 was missing. The
     // purge below is unconditional by design - the user has left, and a conversation they cannot
@@ -3683,6 +3703,14 @@ export function useConversations() {
     },
     /** Whether the channel settings modal is open. */
     /** Deduplicated list of userIds currently in the selected group. */
+    /** The members of `groupMembers` holding no active device in the group (shown muted). */
+    get groupMembersWithoutDevice() {
+      return groupMembersWithoutDevice;
+    },
+    /** The members of `groupMembers` whose device has not opened its Welcome yet. */
+    get groupMembersJoining() {
+      return groupMembersJoining;
+    },
     get groupMembers() {
       return groupMembers;
     },
