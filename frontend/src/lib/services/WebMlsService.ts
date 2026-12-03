@@ -1123,8 +1123,12 @@ export class WebMlsService extends BaseMlsService {
    */
   protected async changeDeviceKeyImpl(
     newDeviceKeyB64: string,
-    latch: MlsStateWriteLatch
+    latch: MlsStateWriteLatch,
+    ledgers?: StateLedgerChanges
   ): Promise<void> {
+    // IN THIS TURN, BEFORE THE EXPORT, as `writeCheckpoint` does: the re-sealed state carries the
+    // ledgers beside the ratchets they describe (`stateLedgers.ts`).
+    if (ledgers) this.client.apply_app_ledgers(JSON.stringify(ledgers));
     const newState = await this.saveState(newDeviceKeyB64);
     const outcome = await saveMlsState(this.userId, newState, latch);
     if (outcome !== 'written') {
