@@ -4021,6 +4021,7 @@
   "minesweeper_replay_open": "Revoir cette partie",
   "minesweeper_replay_title": "Partie de {name}",
   "minesweeper_replay_summary": "{time} - générateur {generator} - {moves} coups",
+  "minesweeper_replay_unwitnessed": "Le serveur n'a pas vu cette partie commencer (jouée hors ligne ou signalée en retard).",
   "minesweeper_replay_loading": "Chargement de la partie...",
   "minesweeper_replay_failed": "Impossible de charger la partie.",
   "minesweeper_replay_missing": "Cette partie n'est pas disponible.",

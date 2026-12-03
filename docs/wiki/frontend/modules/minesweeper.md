@@ -866,6 +866,30 @@ every safe cell in reading order IS the cheat, so specs submit an honest one (`h
 `trap.test.ts`, `MinesweeperModal.trap.svelte.test.ts` (a burst of safe cells is lost, the same cells 150 ms apart
 are not, an unranked game is not watched), `minesweeper.replay.spec.ts` (the refusals and the honest win).
 
+## A game the server saw begin (owner, 2026-12-03)
+
+The behavioural tests above cannot catch a forger who solves the seed offline and writes a log with human-like
+gaps: nothing in it is abnormal. What they can be made to cost is TIME. A challenge is issued possibly hours before
+it is played (a spare, an offline game), so the time since ISSUE bounds nothing, and a forger could hold ten spares,
+fabricate ten logs, and submit each once its claimed length had passed since issue.
+
+- **The anchor is the first-dig report.** The client already reports it (`started`, durable, so it survives offline).
+  The server now keeps WHEN it first received it (`minesweeper_challenges."playedAt"`, migration 194, set once and
+  never moved by a retry).
+- **A win is `witnessed`** when its claimed length fits in the time between that report and the submit, plus 5 s of
+  slack (two network latencies; `witnessedStart` in `minesweeper.timings.ts`). A forger who reports the start and
+  submits a game of 3 minutes has to wait 3 minutes in between; one who does not report it is marked.
+- **A win that is not witnessed is ACCEPTED and marked, never refused** (a win is never lost to a clock, owner,
+  2026-11-30, and ranked is playable offline): `minesweeper_scores.witnessed` is false (null for a score that predates
+  the column), the `score ok` log line carries `witnessed=`, and the replay a global admin reads says so
+  (`replay-unwitnessed`). A member's replay does not carry the field, so an honest offline player is not marked in
+  public.
+- **Why not a live stream of the moves** (the first idea, every 5 s): it adds an endpoint, traffic and server state
+  and bounds nothing the anchor does not, since a forger can pace fabricated beats as easily as he can wait. It is
+  worth building only to judge a game WHILE it is played (live cheat verdicts), which nothing asks for.
+- **What it does not do:** a bot that really plays the game in real time is witnessed. That is a moderation matter,
+  through the replay.
+
 ## The replay: timed moves, and a moderator who can watch a win (owner, 2026-11-17)
 
 *"register the timings of each action (place flags, mine) during each game, and send them to the server

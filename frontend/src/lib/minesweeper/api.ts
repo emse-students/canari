@@ -290,6 +290,11 @@ export interface MinesweeperReplayData extends ReplaySource {
   /** The server-scored time of the win. */
   durationMs: number;
   verifiedAt: string;
+  /**
+   * Sent to a global admin only: false when the server did not see the game begin (played offline or
+   * reported late), null for a score that predates the mark. Absent for a member.
+   */
+  witnessed?: boolean | null;
 }
 
 /** The timed move log of one verified win (a global admin's replay; 404 when none was kept). */
