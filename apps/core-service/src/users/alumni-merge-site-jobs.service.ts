@@ -17,6 +17,22 @@ const REPORT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const FIRST_REPORT_DELAY_MS = 5 * 60 * 1000;
 /** A job pending longer than this is ACCUSED by the report. */
 const OVERDUE_AFTER_HOURS = 24;
+
+/**
+ * The closed merges that owe their sites and have no job at all - what the admin page shows as
+ * "aucune tâche vers les autres sites" (`listClosedMerges`: the SAME population, completed and not
+ * cancelled, with no row here), so the page's "signalée dans les journaux" is this report's line.
+ * A merge closed before `1.8.3` (no job table yet) is one; the close writes jobs in the transaction
+ * that closes the row, so a newer one is a broken invariant - or a close that was NOT a merge (the
+ * duplicate left MiConnect without the target holding its link), already said at error when it
+ * closed and listed here too, as the page lists it. A job is deleted only once its merge row
+ * is gone, so a row here never lost its jobs to a settled erase.
+ */
+export const JOBLESS_MERGES_SQL = `SELECT m.id, m."completedAt"
+   FROM alumni_merges m
+  WHERE m."completedAt" IS NOT NULL AND m."cancelledAt" IS NULL
+    AND NOT EXISTS (SELECT 1 FROM alumni_merge_site_jobs j WHERE j."mergeId" = m.id)
+  ORDER BY m."completedAt"`;
 /** How long a site not ready (a 404, or a 503 `not_configured`) waits before it is asked again. */
 const UNREADY_RETRY_HOURS = 24;
 /**
@@ -557,14 +573,16 @@ export class AlumniMergeSiteJobsService implements OnModuleInit, OnModuleDestroy
   /**
    * The daily report: one ERROR line per job pending longer than {@link OVERDUE_AFTER_HOURS} hours
    * and per blocked job, naming the merge and the site (never a person); one WARN line per site that
-   * does not serve its endpoint yet, with how many jobs wait for it (never one per job); and one
-   * summary line - an error while any is overdue or blocked.
+   * does not serve its endpoint yet, with how many jobs wait for it (never one per job); one ERROR
+   * line per closed merge that has NO job at all ({@link JOBLESS_MERGES_SQL}); and one summary line -
+   * an error while any is overdue, blocked or jobless.
    */
   async report(): Promise<{
     pending: number;
     unready: number;
     blocked: number;
     overdue: number;
+    jobless: number;
   } | null> {
     try {
       const rows = (await this.dataSource.query(
@@ -615,17 +633,29 @@ export class AlumniMergeSiteJobsService implements OnModuleInit, OnModuleDestroy
             `created=${new Date(r.createdAt).toISOString()} attempts=${r.attempts} lastError=${r.lastError ?? 'none'}`
         );
       }
+      const jobless = (await this.dataSource.query(JOBLESS_MERGES_SQL)) as Array<{
+        id: string;
+        completedAt: Date;
+      }>;
+      for (const m of jobless) {
+        this.logger.error(
+          `[ALUMNI_MERGE_SITE] NO JOBS merge=${m.id.slice(0, 8)} ` +
+            `completed=${new Date(m.completedAt).toISOString()} - a closed merge owes its sites a ` +
+            'job each and has none; its jobs are written by hand from its recovered subjects'
+        );
+      }
       const overdue = rows.filter((r) => !r.blockedAt).length;
       const line =
         `[ALUMNI_MERGE_SITE] daily report: pending=${summary.pending} unready=${summary.unready} ` +
-        `blocked=${summary.blocked} overdue=${overdue}`;
-      if (rows.length > 0) this.logger.error(line);
+        `blocked=${summary.blocked} overdue=${overdue} jobless=${jobless.length}`;
+      if (rows.length > 0 || jobless.length > 0) this.logger.error(line);
       else this.logger.log(line);
       return {
         pending: summary.pending,
         unready: summary.unready,
         blocked: summary.blocked,
         overdue,
+        jobless: jobless.length,
       };
     } catch (err) {
       this.logger.error(
