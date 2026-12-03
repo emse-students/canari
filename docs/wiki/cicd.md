@@ -818,8 +818,8 @@ serving the last addresses it knew while its resolver is silent. Nothing in this
 silent Docker resolver; the daily `resolver` job of `scheduled.yml` (`resolver-report.sh`) counts the
 edge's and the frontend's `could not be resolved` lines and goes red on any that no design explains -
 a timeout or server failure, an overlap service or a take-out's container name not found - so the
-day it happens is read rather than inferred. An exclusive service's own gap (media-service and
-call-service recreated in place) is printed with its count. And the URI, Host, keep-alive and
+day it happens is read rather than inferred. An exclusive service's own gap (media-service, recreated in place)
+is printed with its count. And the URI, Host, keep-alive and
 WebSocket behaviour of every location is unchanged: each `proxy_pass` was already a variable
 (`set $upstream_x <service>; proxy_pass http://$upstream_x...;`, the value naming the `upstream` group),
 so nginx already passed the URI the variable form passes, every proxied location already sets
@@ -834,8 +834,8 @@ declaration cannot hold:
 
 | Mode        | Meaning                                         | Services                                                                                            | What it requires                                             |
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `overlap`   | two replicas at once, as above                  | gateway, chat-delivery, core, social, frontend-ssr, frontend                                        | no host port, no writable volume, a healthcheck with `start_interval`, a `canari.deploy.rotation` naming every proxy in front (`frontend:3012,mesh:3012`) |
-| `exclusive` | recreated in place - a short gap remains        | media-service (its metadata index is one JSON file on `media_meta`), call-service (rooms in memory), adminer (built here while upstream lacks a fixed `libpq`, [legacy](legacy-compatibility.md)) | -                                                            |
+| `overlap`   | two replicas at once, as above                  | gateway, chat-delivery, core, social, call-service (2026-12-02), frontend-ssr, frontend                                      | no host port, no writable volume, a healthcheck with `start_interval`, a `canari.deploy.rotation` naming every proxy in front (`frontend:3012,mesh:3012`) |
+| `exclusive` | recreated in place - a short gap remains        | media-service (its metadata index is one JSON file on `media_meta`), adminer (built here while upstream lacks a fixed `libpq`, [legacy](legacy-compatibility.md)) | -                                                            |
 | `pinned`    | a third-party image, never changed by a release | postgres, redis, garage, `edge`, `mesh`                                                             | not an image this repository builds                          |
 
 **A PINNED DIGEST THAT MOVES IS PULLED BEFORE ANY `up`, THROUGH THE REGISTRY RETRY.** The release's
@@ -899,7 +899,7 @@ log (the redirect failed before `2>/dev/null` applied); that noise is gone too.
   its cause in the log itself.
 - A WebSocket on the retired gateway or frontend is closed, and the client reconnects - a drop, not
   an error the member sees.
-- media-service and call-service are `exclusive`: their few seconds of gap remain
+- media-service is `exclusive`: its few seconds of gap remain
   ([backlog](backlog.md)).
 - **A call from one service to another goes through the mesh** since 2026-11-07, and is covered by
   the same take-out ([below](#service-to-service-calls-go-through-the-mesh)); what it still does not
@@ -1014,7 +1014,7 @@ running proxies' logs, so the next failure names its hop. The cause itself is st
   callers not yet rolled back still call through it and can be reset as before this, and a mesh that
   restarted in that window could not load its configuration. `--remove-orphans` removes it once every
   caller is back on DNS, which bounds the window to that one deploy.
-- media-service and call-service are `exclusive`: a call to them keeps their stop-first gap, which a
+- media-service is `exclusive`: a call to it keeps its stop-first gap, which a
   caller's address cache lengthened to up to 30 s before the 2 s setting above.
 - A public throttled route called from inside (the SSR to `/api/public/*`, no `X-Real-IP`) is keyed
   on the mesh's address instead of the SSR's - one internal caller either way.
@@ -1043,6 +1043,19 @@ write the file at rest (`rotation_seed`, sourcing this library) before re-runnin
 costs ONE site-wide reset window of a few milliseconds: 1.6.2's `edge/nginx.conf` is an `upstream`
 list, and the reload onto it starts the edge's worker with a `resolve` server it has never resolved -
 the very window this section closes, crossed once, at that reload.
+
+**A rollback to 1.8.3 or any release before call-service's side file (2026-12-02).** That library
+rewrites `targets/frontend.conf` from a plan with no call-service route, and drops every line it does
+not know. call-service's target is therefore NOT a line of that list: the image's configuration
+declares `map "" $target_call_service { default call-service:3004; include .../frontend-call-service.entrie[s]; }` (an EXACT optional include: a leftover temporary file can never match it; the write goes through a dot-file),
+and the library writes a side file `targets/frontend-call-service.entries` holding either nothing (the
+default, the DNS name) or one `"" <container>:3004;` entry during a take-out. A glob matching nothing is
+not an error, so the configuration loads whatever the older library leaves, and the older library never
+touches that file. Two costs, said: a take-out left behind by a killed deploy stays in the side file
+(the next deploy of this release rewrites it at rest, `rotation_seed`), and an older release's own
+frontend image does not read it (it names call-service by DNS and is drained the old way).
+`deploy-rolling.test.sh` freezes 1.8.3's library (`rolling-fixture/rolling-v1-8-3.sh`), seeds with it over a
+directory this release wrote and an empty one, and runs `nginx -T` on the real frontend image.
 
 **Re-running an older release's deploy runs THAT release's `rolling.sh`**, and a release from before
 2026-11-01 never rewrites the lists. Had the lists rested naming containers, that rollback would

@@ -2032,8 +2032,6 @@ export interface IMlsService {
   /** Notifies the server that this device is leaving a group unrecoverably.
    *  Deletes the DeviceGroupMembership and removes the device from Redis routing. */
   forceLeaveGroup(groupId: string): Promise<void>;
-  /** Updates the display name of a group on the delivery service. */
-  renameGroup(groupId: string, name: string): Promise<void>;
   /** Sets (or clears, with mediaId=null) the group's avatar on the delivery service. */
   setGroupImage(groupId: string, mediaId: string | null): Promise<void>;
   /**
@@ -2403,6 +2401,13 @@ export interface IMlsService {
    * identity to continue under here, so the session ends and the device is wiped.
    */
   onDeviceRevoked(callback: () => void): void;
+
+  /**
+   * Register a callback invoked when the server tells this device, while it is connected, that the
+   * account's PIN was RESET from another device (`pin_reset_elsewhere`): a session still unlocked on
+   * a PIN-derived key re-seals its history under the new PIN while it holds the old key in memory.
+   */
+  onPinResetElsewhere(callback: () => void): void;
 
   /**
    * Asks the server whether the named device is denylisted. `false` when the question cannot be

@@ -23,9 +23,12 @@ import type { CommentViewer, StoredComment } from './comment-identity';
 import { ACTIVITY_DUMP_SQL, untilWaiting } from '../common/lock-wait.it-fixture';
 import { hiddenCommentTextWithheldSql } from './post-notifications.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
+/** Who deletes in these races: a BDE moderator (the journal names the actor). */
+const MODERATOR = { userId: 'moderator', isGlobalAdmin: false };
 
 maybe('comment writes against PostgreSQL: none is lost to another', () => {
   const schema = `cwrite_it_${Math.random().toString(36).slice(2, 10)}`;
@@ -106,6 +109,8 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       CREATE TABLE ${schema}.post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
         "commentId" varchar(255), text varchar NOT NULL);
     `);
+    // A moderation delete journals itself in its transaction (migration 195).
+    await createModerationJournal(ds);
     const notifications = {
       createNotification: jest.fn(() => Promise.resolve()),
       renderMentionsForPush: jest.fn((t: string) => Promise.resolve(t)),
@@ -164,7 +169,7 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
     // The add is a reply to a comment the delete leaves alone, the delete takes c1's thread.
     const [added] = await raceUnderHeldLock<unknown>(postId, [
       () => interactions.addComment(postId, { userId: 'u4', text: 'new', parentId: 'keep' }),
-      () => moderation.deleteCommentById('c1', () => true),
+      () => moderation.deleteCommentById('c1', () => true, MODERATOR),
     ]);
     const after = await stored(postId);
     const newId = (added as { comment: { id: string } }).comment.id;
@@ -178,7 +183,7 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       { id: 'keep', userId: 'u3', text: 'other thread', parentId: null },
     ]);
     const [, added] = await raceUnderHeldLock<unknown>(postId, [
-      () => moderation.deleteCommentById('c1', () => true),
+      () => moderation.deleteCommentById('c1', () => true, MODERATOR),
       () => interactions.addComment(postId, { userId: 'u4', text: 'new', parentId: 'keep' }),
     ]);
     const newId = (added as { comment: { id: string } }).comment.id;
@@ -189,7 +194,7 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
     const postId = '40000000-0000-4000-8000-000000000003';
     await seed(postId, [{ id: 'c1', userId: 'u1', text: 'moderated', parentId: null }]);
     const outcomes = await raceUnderHeldLock<unknown>(postId, [
-      () => moderation.deleteCommentById('c1', () => true),
+      () => moderation.deleteCommentById('c1', () => true, MODERATOR),
       () =>
         interactions
           .addComment(postId, { userId: 'u4', text: 'late reply', parentId: 'c1' })

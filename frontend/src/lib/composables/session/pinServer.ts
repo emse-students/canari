@@ -13,7 +13,13 @@ import { fetchOrUnreachable } from '$lib/utils/fetchOrUnreachable';
  */
 
 /** The PIN routes of the delivery service (`security.controller.ts`). */
-type PinRoute = 'pin-salt' | 'pin-check' | 'pin-status' | 'pin-reset' | 'pin-change';
+type PinRoute =
+  | 'pin-salt'
+  | 'pin-check'
+  | 'pin-status'
+  | 'pin-reset'
+  | 'pin-reset-fence'
+  | 'pin-change';
 
 /** The routes whose path names the account (`/:userId`). */
 const ROUTES_NAMING_THE_ACCOUNT: ReadonlySet<PinRoute> = new Set(['pin-salt', 'pin-status']);

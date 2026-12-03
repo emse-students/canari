@@ -155,11 +155,14 @@ export function placeholderIdentityForPushEntry(
     return { conversationType: 'group', name: named, contactName: named };
   }
 
-  // AN UNNAMED GROUP IS STILL A GROUP. There is nothing to label it with, so it keeps the last
-  // resort below - but it must not be typed `direct`, which would give it a peer it does not have.
+  // A GROUP THE PUSH NAMES NOT IS STILL A GROUP, and it must not be typed `direct`, which would give
+  // it a peer it does not have. Its label is its ID, never the sender's name: an unnamed group, and
+  // every named one once the server stops knowing group names (sealed names, step 3), would sit in
+  // the list under one member's name - the 2026-09-08 defect - and a sender's name is no placeholder
+  // the label repair can recognise. The id is (`isRawId`): the list draws it by its members' first
+  // names until the members' own statement names it (the join push, or a frame).
   if (entry.isGroup === true) {
-    const fallbackLabel = placeholderNameForPushEntry(entry);
-    return { conversationType: 'group', name: fallbackLabel, contactName: fallbackLabel };
+    return { conversationType: 'group', name: entry.groupId, contactName: entry.groupId };
   }
 
   const self = userId.trim().toLowerCase();

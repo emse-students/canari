@@ -39,6 +39,7 @@ use webrtc::track::track_remote::TrackRemote;
 
 // `log_repeat.rs` is chat-gateway's file, byte for byte (`declared-duplicates.mjs`), and this
 // crate does not call every method of it.
+mod drain;
 #[allow(dead_code)]
 mod log_repeat;
 mod origin;
@@ -775,11 +776,11 @@ enum SignalMessage {
         /// A fresh one comes with every `Joined`, a resume's included.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resume_token: Option<String>,
-        /// How many seats OTHER users hold in the room at this join: on every SFU join (WP-GC4
-        /// client), and on every p2p join once WP-GC6 states it there too. A FACT, so a client that ANSWERED a group call can tell an empty
-        /// room - every other participant already left - from one still to fill, without a timer.
-        /// `0` on the caller's first join is the room empty by design. Ignored by a client older
-        /// than the field.
+        /// How many seats OTHER users hold in the room at this join, an away seat counted (it may
+        /// resume): stated on every SFU join and every p2p join. A FACT, so a client that ANSWERED
+        /// a group call can tell an empty room - every other participant already left - from a
+        /// pairing still to come, without a timer. `0` on the caller's first join is the room empty
+        /// by design. Ignored by a client older than the field.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         others: Option<usize>,
     },
@@ -1051,7 +1052,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/ws", get(ws_handler))
         .route("/api/health", get(health_handler))
-        .with_state(state);
+        .with_state(state.clone());
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "3004".to_string());
     let addr = format!("0.0.0.0:{}", port);
@@ -1059,7 +1060,17 @@ async fn main() -> anyhow::Result<()> {
     // The BOUND address, not the requested one: with `PORT=0` the kernel picks the port, and this
     // line is how `tests/p2p_signalling.rs` learns it - a port no other test can have taken.
     info!("Call service listening on {}", listener.local_addr()?);
-    axum::serve(listener, app).await?;
+    // SIGTERM closes the listener (a new `Join` lands on the replica that replaced this one), then
+    // the process waits for its open rooms - see `drain`.
+    axum::serve(listener, app)
+        .with_graceful_shutdown(drain::termination_requested())
+        .await?;
+    info!("The listener is closed; waiting for the open rooms");
+    drain::wait_until_drained(
+        || state.rooms.len() + state.p2p_rooms.len(),
+        std::time::Duration::from_millis(500),
+    )
+    .await;
 
     Ok(())
 }
@@ -1971,7 +1982,7 @@ async fn handle_signal(
             ));
 
             // The seats other users held at the reservation: an answer into a relay room everyone
-            // already left is told so (`others: 0`); the p2p `Joined` states it once WP-GC6 lands.
+            // already left is told so (`others: 0`); the p2p `Joined` states it too.
             info!(
                 "[call] sfu joined room={} peer={} others={}",
                 room_id, peer_id, others
@@ -2339,7 +2350,12 @@ fn p2p_join(
         );
     }
 
-    if !p2p_send_joined(state, &notify_tx, &room_id, user_id, group_id, peer_id) {
+    // Every other user's seat, present (one pairing each) or away: the newcomer's `Joined` says
+    // how many, so an answer into a room everyone already left is told so (`others: 0`).
+    let others = pairings.len() + away.len();
+    if !p2p_send_joined(
+        state, &notify_tx, &room_id, user_id, group_id, peer_id, others,
+    ) {
         return;
     }
 
@@ -2455,7 +2471,8 @@ fn mint_resume_token(
     }
 }
 
-/// Sends `Joined` with a fresh resume token for this socket's seat. Returns whether it was queued.
+/// Sends `Joined` with a fresh resume token for this socket's seat and the count of the seats
+/// other users hold (`others`, away ones included). Returns whether it was queued.
 fn p2p_send_joined(
     state: &Arc<AppState>,
     tx: &mpsc::Sender<SignalMessage>,
@@ -2463,13 +2480,18 @@ fn p2p_send_joined(
     user_id: &str,
     group_id: &str,
     peer_id: &str,
+    others: usize,
 ) -> bool {
+    info!(
+        "[call] p2p joined room={} peer={} others={}",
+        room_id, peer_id, others
+    );
     p2p_send(
         tx,
         SignalMessage::Joined {
             room_id: room_id.to_string(),
             resume_token: mint_resume_token(state, room_id, user_id, group_id, peer_id),
-            others: None,
+            others: Some(others),
         },
         room_id,
         peer_id,
@@ -2547,7 +2569,15 @@ fn p2p_resume(
         p2p_send(&old.tx, SignalMessage::Shutdown, &room_id, &old.peer_id);
     }
 
-    if !p2p_send_joined(state, &notify_tx, &room_id, user_id, group_id, peer_id) {
+    if !p2p_send_joined(
+        state,
+        &notify_tx,
+        &room_id,
+        user_id,
+        group_id,
+        peer_id,
+        others.len(),
+    ) {
         return;
     }
     if over {

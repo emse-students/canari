@@ -109,6 +109,12 @@ export type GroupUserMemberRow = {
   userId: string;
   /** As {@link PendingInvitationRow.awaitingAdmission}, for the roster read. */
   awaitingAdmission?: boolean;
+  /**
+   * What the user's devices are in the group (`SeatDeviceState` of the delivery service): `none` is a
+   * seat nobody can receive on (the panel mutes it), `joining` an Add whose Welcome is not opened yet
+   * (labelled, not muted). Absent from a server older than the field: unknown, nobody is muted.
+   */
+  deviceState?: 'active' | 'joining' | 'none';
   /** As {@link PendingInvitationRow.askId}. */
   askId?: string | null;
 };
@@ -2949,20 +2955,6 @@ export class MlsDeliveryApi {
       if (isTransportFailure(e)) throw e;
       console.error(`[History] batch of ${chunk.length} group(s) could not be sent:`, e);
     }
-  }
-
-  /**
-   * Renames a group on the server. Throws on non-2xx, and `NotFromApiError` on a 2xx that is not the
-   * API's (`{ status: 'renamed' }`): a portal's `200` renamed nothing.
-   */
-  async renameGroup(groupId: string, name: string): Promise<void> {
-    const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}`, {
-      method: 'PATCH',
-      headers: await this.auth({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ name }),
-    });
-    if (!res.ok) throw await refusalFromResponse(res, 'Rename failed');
-    assertAnsweredByApi(res, `PATCH /api/mls/groups (group ${groupId.slice(0, 8)})`);
   }
 
   /**

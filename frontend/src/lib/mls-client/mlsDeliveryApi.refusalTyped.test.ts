@@ -55,7 +55,6 @@ describe('delivery refusals carry status and code', () => {
   });
 
   it.each([
-    ['rename', (a: MlsDeliveryApi) => a.renameGroup('g1', 'n')],
     ['group image', (a: MlsDeliveryApi) => a.setGroupImage('g1', null)],
     ['group members', (a: MlsDeliveryApi) => a.getGroupMembers('g1')],
     ['user groups', (a: MlsDeliveryApi) => a.getUserGroups('u1')],

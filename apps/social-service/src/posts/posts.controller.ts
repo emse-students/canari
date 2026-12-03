@@ -581,7 +581,10 @@ export class PostsController {
     @Param('postId') postId: string
   ) {
     await this.assertModeratesPost(xUserId, xGlobalAdmin, postId);
-    return this.service.clearAnonymousFlag(postId);
+    return this.service.clearAnonymousFlag(postId, {
+      userId: xUserId,
+      isGlobalAdmin: xGlobalAdmin === 'true',
+    });
   }
 
   /** Refuses the caller unless they moderate SOMEWHERE - the door of the moderation lists. */
@@ -625,7 +628,10 @@ export class PostsController {
     @Param('postId') postId: string
   ) {
     await this.assertModeratesPost(xUserId, xGlobalAdmin, postId);
-    return this.service.hidePostByModeration(postId);
+    return this.service.hidePostByModeration(postId, {
+      userId: xUserId,
+      isGlobalAdmin: xGlobalAdmin === 'true',
+    });
   }
 
   /** Restores a moderation-hidden post back to the public feed. Content moderators. */
@@ -637,6 +643,9 @@ export class PostsController {
     @Param('postId') postId: string
   ) {
     await this.assertModeratesPost(xUserId, xGlobalAdmin, postId);
-    return this.service.unhidePost(postId);
+    return this.service.unhidePost(postId, {
+      userId: xUserId,
+      isGlobalAdmin: xGlobalAdmin === 'true',
+    });
   }
 }

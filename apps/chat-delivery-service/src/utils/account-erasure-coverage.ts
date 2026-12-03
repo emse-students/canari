@@ -40,6 +40,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'NotificationPreference.userId': { action: 'delete' },
   'OneTimeKeyPackage.userId': { action: 'delete' },
   'PinVerifier.userId': { action: 'delete' },
+  'PinResetAttempt.userId': { action: 'delete' },
   'PushToken.userId': { action: 'delete' },
   // Taken by the erasure's delete of the account's `push_token` rows: migration 046's foreign key
   // cascades to every envelope of each deleted registration.

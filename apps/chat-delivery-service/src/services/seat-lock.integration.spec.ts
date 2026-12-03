@@ -79,6 +79,11 @@ const migration043 = readFileSync(
   'utf8'
 );
 
+const migration060 = readFileSync(
+  join(__dirname, '..', 'migrations', '060_pin_reset_attempt.sql'),
+  'utf8'
+);
+
 const GROUP = '00000000-0000-4000-8000-0000000000e1';
 /** What an eviction does to the claims of a group, as the raw holder writes it. */
 const BUMP = `UPDATE dm_groups SET "seatGeneration" = "seatGeneration" + 1 WHERE id = $1`;
@@ -305,6 +310,8 @@ maybe('the seat lock orders claims, evictions, routes and queued rows (PostgreSQ
     await q(migration);
     // The join-ask push claim (migration 043), as production gets it.
     await q(migration043);
+    // The PIN reset attempts (migration 060), which an account erasure deletes too.
+    await q(migration060);
     service = new MessagingService(
       ds.getRepository(QueuedMessage),
       ds.getRepository(GroupMember),

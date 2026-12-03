@@ -18,6 +18,8 @@ describe('ModerationController - admin paths refuse a non-moderator', () => {
   const OPEN_BY_INTENT: Record<string, string> = {
     createReport: 'any member may report; the reporter id comes from the x-user-id header',
     myMuteStatus: 'a caller reads only their own mute status',
+    journal:
+      'any member reads the journal: the scope IS the filter (journalVisibleSql), so a member who is no peer reads only their own acts',
   };
 
   /** One call per admin handler, as a plain member with no admin header. */
@@ -132,7 +134,7 @@ describe('ModerationController - the BDE scope', () => {
   it('mutes a person of its spaces', async () => {
     const { controller, service } = make();
     await controller.muteUser(IN, 'bde', undefined, { reason: 'x' } as never);
-    expect(service.muteUser).toHaveBeenCalledWith(IN, 'bde', 'x');
+    expect(service.muteUser).toHaveBeenCalledWith(IN, 'bde', 'x', false);
   });
 
   it('refuses to mute a person outside its spaces, with the typed 403', async () => {

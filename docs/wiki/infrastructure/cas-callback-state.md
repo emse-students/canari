@@ -98,3 +98,16 @@ production CAS, which needs one second-factor validation by a person.
   bare callbacks (second table) is ever read again, compare it with 14 % before 2026-10-08 and 4 % after.
 - Nothing in Canari or in Authentik can fix this: Authentik already restarts the flow, which is why
   the failure heals. The fix belongs at the CAS.
+
+## Closed again by the project owner, 2026-12-02: no change on our side
+
+The backlog entry that kept a "MiConnect flow that restarts the authorization" open is deleted. Owner,
+2026-12-02: *"Je crois qu'en l'état on a déjà la redirection, on ne change rien."* The lesson, read
+against authentik 2026.8.5's own code: a callback whose state check fails ends in
+`OAuthCallback.handle_login_failure`, which flashes "Authentication failed" and redirects to
+`settings.LOGIN_URL` (the default authentication flow), so the person lands on the sign-in page again
+and presses the CAS button - that IS the redirection, and no flow, stage, policy or blueprint field sits
+on that path to change. The only other levers were a rule in the nginx that fronts MiConnect (the shared
+host, the school IT department's) and the school's fix at the CAS: neither is taken, no host change, no
+request to IT. Nothing is owed here; the unreadable server log of 2026-10-07 only blocked a re-count
+that nobody now needs.

@@ -58,7 +58,7 @@ const replay = async (
         .mockResolvedValue(
           plaintexts.map((plaintext) => ({ ok: true, plaintext, sender: 'peer:peer-device' }))
         ),
-      finish: vi.fn().mockResolvedValue(undefined),
+      finish: vi.fn().mockResolvedValue(true),
     }),
     fetchHistory: vi.fn().mockResolvedValue({ rows: [] }),
   });
