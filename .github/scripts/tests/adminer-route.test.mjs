@@ -188,11 +188,12 @@ if (from.length !== 1 || !/^FROM\s+adminer:[\w.-]+@sha256:[0-9a-f]{64}$/.test(fr
 }
 const runs = adminerDockerfile.filter((l) => /^RUN\s/i.test(l));
 // The one RUN is an exact allowlist of upgrades, each asserted at its fixed version: libxml2 (2026-11-13) and
-// OpenSSL for CVE-2026-124709 (2026-12-01, fixed in Alpine 3.5.9-r2, not yet in upstream adminer).
+// OpenSSL for CVE-2026-124709 (2026-12-01) then CVE-2026-107494 (2026-12-02, 3.5.10-r0), and busybox/ssl_client
+// for CVE-2026-140044 (2026-12-02, 1.37.0-r32), none yet in upstream adminer.
 const ADMINER_RUN =
-  "RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 openssl && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.9-r2' 'openssl>=3.5.9-r2'";
+  "RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 openssl busybox ssl_client && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.10-r0' 'openssl>=3.5.10-r0' 'busybox>=1.37.0-r32' 'ssl_client>=1.37.0-r32'";
 if (runs.length !== 1 || runs[0] !== ADMINER_RUN) {
-  fail(`Dockerfile.adminer may only upgrade libxml2 and OpenSSL, exactly (got ${runs.join(' | ')})`);
+  fail(`Dockerfile.adminer may only upgrade libxml2, OpenSSL and busybox, exactly (got ${runs.join(' | ')})`);
 }
 if (adminerDockerfile.at(-1) !== 'USER adminer') {
   fail('Dockerfile.adminer must end as the user the upstream image runs as, `USER adminer`');

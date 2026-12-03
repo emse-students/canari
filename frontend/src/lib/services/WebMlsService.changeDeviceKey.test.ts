@@ -44,6 +44,32 @@ describe('WebMlsService.changeDeviceKeyImpl', () => {
     }
   );
 
+  // THE LEDGERS ARE APPLIED BEFORE THE EXPORT (review of #4375): the re-sealed state carries the seen
+  // marks beside the ratchets they describe, in the same capture.
+  it('applies the ledgers to the client BEFORE it exports the re-sealed state', async () => {
+    saveMlsState.mockResolvedValueOnce('written');
+    const order: string[] = [];
+    const ctx = {
+      userId: 'u1',
+      client: {
+        apply_app_ledgers: vi.fn((json: string) => order.push(`apply:${json}`)),
+      },
+      saveState: vi.fn(async () => {
+        order.push('export');
+        return new Uint8Array([7]);
+      }),
+    };
+    await (
+      WebMlsService.prototype['changeDeviceKeyImpl'] as (
+        this: unknown,
+        k: string,
+        l: unknown,
+        ledgers: Record<string, string>
+      ) => Promise<void>
+    ).call(ctx, 'k', { isEnded: () => false }, { seen: 'x' });
+    expect(order).toEqual([`apply:${JSON.stringify({ seen: 'x' })}`, 'export']);
+  });
+
   // An ENDED document was said once, by the refused rotation; a re-seal it refuses is silent, while
   // a guard refusal still names its outcome.
   it.each([
