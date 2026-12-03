@@ -263,12 +263,17 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * Removes a held wake once its replay settled it - the wake path's [settle], called where the
          * replay ends ([CanariFirebaseMessagingService]) rather than by a lane step of this job.
          */
-        internal fun settleWake(context: Context, frame: HeldFrame) {
-            settle(context, frame)
-            // The job waiting for an unmetered network has nothing left to wait for.
-            if (HeldFrames.wakesHeld(heldNow(context)).isEmpty()) {
-                WorkManager.getInstance(context).cancelUniqueWork(UNMETERED_WORK)
-            }
+        internal fun settleWake(context: Context, frame: HeldFrame) = settle(context, frame)
+
+        /**
+         * Cancels the job waiting for an unmetered network once no wake is held. Called under no lock
+         * (the store's is taken only to read): WorkManager is never called from under the store's lock
+         * or the wake order's monitor.
+         */
+        internal fun cancelUnmeteredWhenIdle(context: Context) {
+            if (HeldFrames.wakesHeld(heldNow(context)).isNotEmpty()) return
+            WorkManager.getInstance(context).cancelUniqueWork(UNMETERED_WORK)
+            Log.d(TAG, "cancelUnmeteredWhenIdle: no wake held -> the unmetered job is cancelled")
         }
 
         private fun storeFile(context: Context) = File(context.noBackupFilesDir, STORE_FILE)

@@ -229,6 +229,33 @@ object DrawnWakes {
         return (ledger.filterNot { it.id == id } + Entry(id, DRAWN)).takeLast(CAP)
     }
 
+    /** What a LIVE wake's claim becomes once its frame leaves the place that would post it. */
+    enum class LiveEnd {
+        /** Posted: the draw is recorded, its held copy settled. */
+        RECORD,
+
+        /** Re-queued behind its Welcome: the claim travels with the frame, to that run's end. */
+        TRAVELS,
+
+        /**
+         * Stopped before a post - a guard, a throw, a message yielded to the app in front or read
+         * meanwhile: the claim is given back, so a held copy is not kept as [Claim.DRAWING] for the
+         * rest of the process.
+         */
+        RELEASE,
+    }
+
+    /**
+     * The end of a live wake's claim ([LiveEnd]), decided in a `finally`: [posted] when the message
+     * was actually posted, [requeued] when the frame went behind its Welcome. A frame that threw
+     * reaches it with both false.
+     */
+    fun afterLiveFrame(posted: Boolean, requeued: Boolean): LiveEnd = when {
+        requeued -> LiveEnd.TRAVELS
+        posted -> LiveEnd.RECORD
+        else -> LiveEnd.RELEASE
+    }
+
     /** [ledger] without [run]'s claim of [id]: its draw did not happen. A recorded draw stays. */
     fun release(ledger: List<Entry>, id: String, run: String): List<Entry> =
         ledger.filterNot { it.id == id && it.state == DRAWING + run }

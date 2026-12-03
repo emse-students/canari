@@ -4331,6 +4331,19 @@ when the user opened the conversation.
     `UNTRIED`, blamed on nothing. If the pass made progress, the next pass starts at once; it
     terminates, since each pass with progress settles at least one wake out of the bounded store and a
     pass with none starts nothing.
+  - **An UNTRIED wake does not keep its place before the push behind it - the bounded case, stated
+    exactly** (round 5). When a pass stops, its untried tickets are released without a fetch, and a
+    push whose ticket is behind them is released next. That push may be sealed on an untried held
+    Welcome, which then joins only in a later pass: its frame meets the group unjoined and takes the
+    path any frame refused for a missing group takes. This happens ONLY when a pass stops before
+    reaching that Welcome, which is one of two cases. (a) The network is silent: no fetch could have
+    joined the Welcome before the push anyway. (b) The window closed: the held wakes ahead of the push
+    took longer than `WAKE_FETCH_DEADLINE_MS`, two at a time, to fetch. Deferring the push would not
+    help in (b): every ticket of the pass reaches its deadline at the same instant, so the untried
+    tickets would be released at that instant whatever this code did. It is the contract
+    `WakeOrder` already has for a live wake whose fetch outlives its deadline: order within the
+    bound, never an unbounded wait. Holding the push past the bound (a second order keyed on held
+    Welcomes) was refused: it trades a bounded overtaking for a wait with no bound.
   - **One pass, one line**: `[PUSH_WAKE] replay pass source=... upgraded= replayed= drained= ended=
     failed= kept= untried= stoppedAt=` at `HeldFrames.passLevel` (WARN with the network's state when
     the network stayed silent, INFO when messages reached the user, debug otherwise).
@@ -4357,7 +4370,13 @@ when the user opened the conversation.
   RE-TAKEN, so a process killed mid-decrypt costs a replay in the next run, never a refusal that
   withdraws a line nothing proved false (round 3's ledger recorded the intent, and did). A claim whose
   draw did not happen, or threw, is released; a crash after the post and before `drawn` costs a second
-  post, never a lost one. The live copy takes the held copy out of the store (`supersedeHeldWake`) only
+  post, never a lost one. A LIVE copy's claim ends in a `finally` (round 5,
+  `DrawnWakes.afterLiveFrame`). It is recorded only when `presentFrame` actually POSTED: a message
+  yielded to the app in front or read meanwhile does not count. It is carried along when the frame
+  is re-queued behind its Welcome. It is given back otherwise: a throw, a frame that stopped before
+  the lane at a guard of `dispatchPush` (the app in front, a signed-out device), a message not
+  posted. Without this, a claim left behind kept the held copy as `DRAWING` for the rest of the
+  process. The live copy takes the held copy out of the store (`supersedeHeldWake`) only
   once it posted, and the replay checks on the lane that it is still held.
 - **What it comes to** (`HeldFrames.afterWakeFetch`, then the decrypt): `UPGRADED` (a visible wake's
   message drawn), `REPLAYED` (a silent one's), `DRAINED` (the server answered `gone`), `CONSUMED`,
@@ -4393,7 +4412,8 @@ when the user opened the conversation.
   `NetworkType.UNMETERED` (its own unique name, `KEEP`, under the takeover tag): Data Saver does not
   restrict an unmetered network, so that constraint is met exactly when the fetch can work, and
   WorkManager runs it whether this process is frozen, dead or alive. It is cancelled once the store
-  holds no wake (`settleWake`). A callback alone was refused (dead or frozen with the process);
+  holds no wake (`cancelUnmeteredWhenIdle`, called from the pass thread: WorkManager is never called
+  from under the store's lock or the wake order's monitor). A callback alone was refused (dead or frozen with the process);
   `UNMETERED` alone was refused (it would never run on mobile data with Data Saver off, where
   `CONNECTED` is the right event).
 

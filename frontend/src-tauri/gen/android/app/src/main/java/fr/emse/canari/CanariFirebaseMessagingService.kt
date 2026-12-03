@@ -5290,6 +5290,26 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * and must never wait - its MLS work goes to the lane, as it does from FCM's own thread.
      */
     private fun dispatchPush(data: Map<String, String>) {
+        val liveWake = data[HeldFrames.LIVE_WAKE_KEY]
+        if (liveWake == null) {
+            routePush(data, toLane = null)
+            return
+        }
+        // A LIVE WAKE'S CLAIM IS GIVEN BACK WHEREVER ITS FRAME STOPS BEFORE THE LANE (a guard: the
+        // app in front, a signed-out device): only the lane's run records or releases it after that.
+        val toLane = AtomicBoolean(false)
+        try {
+            routePush(data, toLane)
+        } finally {
+            if (!toLane.get()) giveBackLiveWake(liveWake, "stopped before the lane")
+        }
+    }
+
+    /**
+     * [dispatchPush]'s routing. [toLane] is set when an MLS frame is handed to the lane, where
+     * [handleMlsFrame] ends a live wake's claim.
+     */
+    private fun routePush(data: Map<String, String>, toLane: AtomicBoolean?) {
         val msgType = data["type"]
 
         // A REACTION RIDES ON `social` WITHOUT BEING ONE. Its wire type stays `social` on purpose:
@@ -5524,6 +5544,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // ([GenericBannerLedger]).
         val bannerGroup = data["groupId"]?.takeIf { !silent && it.isNotEmpty() }
         bannerGroup?.let { GENERIC_BANNERS.pushQueued(it) }
+        toLane?.set(true)
         runSerializedWithWakeLock("fcm_decrypt") {
             try {
                 handleMlsFrame(data, silent)
@@ -5614,32 +5635,55 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
-        var outcome = tryDecrypt(queuedMessageId, groupId, inlineProto, senderId)
-
-        // ITS WELCOME IS BEHIND IT ON THIS LANE, SO IT GOES BEHIND ITS WELCOME. Nothing about this
-        // frame is wrong: the group it belongs to is joined by a task already queued, and on one
-        // thread no amount of waiting HERE lets that task run. Queued again, it runs after the
-        // join - no retry, no clock, and no fallback banner for a message about to be readable.
-        if (outcome is PushDecrypt.Refused && (WELCOMES_ON_LANE[groupId] ?: 0) > 0) {
-            Log.d(TAG, "tryDecrypt refused group=${ConversationRef.of(groupId)}: its Welcome is queued behind this frame -> re-queued after it")
-            runSerializedWithWakeLock("fcm_decrypt", requeueOfThisFrame = true) { handleMlsFrame(data, silent) }
-            return
-        }
-
-        outcome = recoverRefused(outcome, frame)
-
+        // A LIVE WAKE'S CLAIM ENDS HERE, whatever happens below ([DrawnWakes.afterLiveFrame]):
+        // recorded only once the message was POSTED, carried along when the frame is re-queued, and
+        // given back otherwise - a throw, a message yielded to the app in front or read meanwhile.
+        var posted = false
+        var requeued = false
         try {
-            presentFrame(data, silent, outcome)
-        } catch (e: Throwable) {
-            // Not drawn: a live wake's claim is given back, so its held copy can draw it.
-            data[HeldFrames.LIVE_WAKE_KEY]?.let { HeldFrameWorker.releaseDraw(this, it) }
-            throw e
+            var outcome = tryDecrypt(queuedMessageId, groupId, inlineProto, senderId)
+
+            // ITS WELCOME IS BEHIND IT ON THIS LANE, SO IT GOES BEHIND ITS WELCOME. Nothing about this
+            // frame is wrong: the group it belongs to is joined by a task already queued, and on one
+            // thread no amount of waiting HERE lets that task run. Queued again, it runs after the
+            // join - no retry, no clock, and no fallback banner for a message about to be readable.
+            if (outcome is PushDecrypt.Refused && (WELCOMES_ON_LANE[groupId] ?: 0) > 0) {
+                Log.d(TAG, "tryDecrypt refused group=${ConversationRef.of(groupId)}: its Welcome is queued behind this frame -> re-queued after it")
+                requeued = true
+                runSerializedWithWakeLock("fcm_decrypt", requeueOfThisFrame = true) { handleMlsFrame(data, silent) }
+                return
+            }
+
+            outcome = recoverRefused(outcome, frame)
+
+            posted = presentFrame(data, silent, outcome) != 0L
+        } finally {
+            endLiveWakeClaim(data, posted, requeued)
         }
-        onLiveWakePresented(data)
+    }
+
+    /** Ends a live wake's claim as [DrawnWakes.afterLiveFrame] decides; nothing for any other frame. */
+    private fun endLiveWakeClaim(data: Map<String, String>, posted: Boolean, requeued: Boolean) {
+        val queuedMessageId = data[HeldFrames.LIVE_WAKE_KEY] ?: return
+        when (DrawnWakes.afterLiveFrame(posted, requeued)) {
+            DrawnWakes.LiveEnd.RECORD -> onLiveWakePresented(data)
+            DrawnWakes.LiveEnd.TRAVELS -> Unit
+            DrawnWakes.LiveEnd.RELEASE -> giveBackLiveWake(queuedMessageId, "not posted")
+        }
+    }
+
+    /** Gives back a live wake's claim whose message was not posted: its held copy, if any, may draw it. */
+    private fun giveBackLiveWake(queuedMessageId: String, why: String) {
+        try {
+            HeldFrameWorker.releaseDraw(this, queuedMessageId)
+            Log.d(TAG, "[PUSH_WAKE] queued=$queuedMessageId $why -> its draw claim is given back") // log-safe: a queued id and a fixed reason literal
+        } catch (e: Throwable) {
+            Log.e(TAG, "[PUSH_WAKE] queued=$queuedMessageId: the draw claim could not be given back: ${throwableSite(e)}")
+        }
     }
 
     /**
-     * A LIVE wake's frame was presented ([HeldFrames.LIVE_WAKE_KEY] marks it): its draw is recorded
+     * A LIVE wake's frame was POSTED ([HeldFrames.LIVE_WAKE_KEY] marks it): its draw is recorded
      * ([HeldFrameWorker.markDrawn]) and its held copy, if any, settled with its line - both only NOW,
      * once posted, so a process that dies before leaves the held copy and a claim the next run re-takes.
      */
@@ -7348,6 +7392,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
     }
 
+    /**
+     * Once the store holds no wake, the job waiting for an unmetered network has nothing to wait for.
+     * Asked from under [HeldStore.LOCK] and [WAKE_ORDER]'s monitor, so WorkManager is called from the
+     * pass thread, under neither.
+     */
+    private fun cancelUnmeteredWhenIdle() {
+        val app = applicationContext
+        onPassThread("unmetered") { HeldFrameWorker.cancelUnmeteredWhenIdle(app) }
+    }
+
     /** Runs [work] on the pass thread ([WAKE_PASS_THREAD]); a refusal is said, never thrown at the caller. */
     private fun onPassThread(source: String, work: () -> Unit) {
         try {
@@ -7462,6 +7516,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val withdrawn = if (HeldFrames.keeps(replay)) false else synchronized(HeldStore.LOCK) {
                 wakeLineShade(mentionsOnly = true).withdrawIf(replay, { HeldFrameWorker.heldNow(this) }, held)
                     .also { HeldFrameWorker.settleWake(this, held) }
+                    .also { cancelUnmeteredWhenIdle() }
             }
             val line = "[PUSH_WAKE] replay ${replay.name} queued=$queuedMessageId lineWithdrawn=$withdrawn ${detail.orEmpty()}" // log-safe: an enum constant's name, a queued id, a boolean, a stage token or a throw site
             when (HeldFrames.wakeLevel(replay)) {
@@ -7488,6 +7543,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 ?: return
             wakeLineShade(mentionsOnly = true).withdrawIf(HeldFrames.Replay.UPGRADED, { HeldFrameWorker.heldNow(this) }, held)
             HeldFrameWorker.settleWake(this, held)
+            cancelUnmeteredWhenIdle()
             Log.d(TAG, "[PUSH_WAKE] queued=$queuedMessageId dispatched live -> its held copy is settled")
         }
     }

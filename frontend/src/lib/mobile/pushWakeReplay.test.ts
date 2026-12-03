@@ -93,7 +93,14 @@ describe("a held wake's replay", () => {
     expect(body(read(WORKER), 'replayWakes')).toContain('enqueueUnmetered(applicationContext)');
     expect(body(read(WORKER), 'enqueueUnmetered')).toContain('NetworkType.UNMETERED');
     // Nothing left to wait for once no wake is held.
-    expect(body(read(WORKER), 'settleWake')).toContain('cancelUniqueWork(UNMETERED_WORK)');
+    // ...from no lock: the pass thread, never under the store's lock or the wake order's monitor.
+    expect(body(read(WORKER), 'cancelUnmeteredWhenIdle')).toContain(
+      'cancelUniqueWork(UNMETERED_WORK)'
+    );
+    expect(read(WORKER)).toMatch(
+      /fun settleWake\(context: Context, frame: HeldFrame\) = settle\(context, frame\)\n/
+    );
+    expect(body(service, 'cancelUnmeteredWhenIdle')).toContain('onPassThread("unmetered")');
   });
 
   it('posts and withdraws the not-loaded line only through the locked shade (SHOULD 4)', () => {
@@ -124,9 +131,19 @@ describe("a held wake's replay", () => {
         'dispatchPush(outcome.fields + (HeldFrames.LIVE_WAKE_KEY to queuedMessageId))'
       )
     );
-    // The live draw is recorded at the POST, and the held copy settled only then.
+    // The live draw is recorded at the POST, and the held copy settled only then; a frame stopped
+    // before its post gives its claim back, in a finally, on the lane and before it.
     expect(body(service, 'handleMlsFrame')).toMatch(
-      /presentFrame\(data, silent, outcome\)[\s\S]*onLiveWakePresented\(data\)/
+      /posted = presentFrame\(data, silent, outcome\) != 0L\s*\} finally \{\s*endLiveWakeClaim\(data, posted, requeued\)/
+    );
+    expect(body(service, 'endLiveWakeClaim')).toContain(
+      'DrawnWakes.LiveEnd.RECORD -> onLiveWakePresented(data)'
+    );
+    expect(body(service, 'dispatchPush')).toMatch(
+      /\} finally \{\s*if \(!toLane\.get\(\)\) giveBackLiveWake\(liveWake/
+    );
+    expect(body(service, 'routePush').indexOf('toLane?.set(true)')).toBeLessThan(
+      body(service, 'routePush').indexOf('runSerializedWithWakeLock("fcm_decrypt")')
     );
     const presented = body(service, 'onLiveWakePresented');
     expect(presented.indexOf('HeldFrameWorker.markDrawn(this, queuedMessageId)')).toBeLessThan(

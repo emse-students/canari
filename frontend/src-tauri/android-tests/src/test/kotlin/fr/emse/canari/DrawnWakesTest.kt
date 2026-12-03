@@ -104,6 +104,29 @@ class DrawnWakesTest {
         assertEquals(Claim.DRAWN, disk.claim("q1", "run1"))
     }
 
+    /**
+     * Round 5: a LIVE copy whose frame stops before its post - the app in front, a throw, a message
+     * yielded or read meanwhile - gives its claim back, so its held copy is not kept as DRAWING for
+     * the rest of the process. Only a post records the draw; a frame re-queued behind its Welcome
+     * carries its claim to that run's end.
+     */
+    @Test
+    fun `a live claim is recorded only on a post, carried by a requeue, and given back otherwise`() {
+        assertEquals(DrawnWakes.LiveEnd.RECORD, DrawnWakes.afterLiveFrame(posted = true, requeued = false))
+        assertEquals(DrawnWakes.LiveEnd.TRAVELS, DrawnWakes.afterLiveFrame(posted = false, requeued = true))
+        assertEquals("threw, yielded or read meanwhile", DrawnWakes.LiveEnd.RELEASE, DrawnWakes.afterLiveFrame(posted = false, requeued = false))
+
+        // Played on the ledger: the live copy claims, stops before its post, gives the claim back -
+        // and the held copy's replay in the SAME run draws instead of being kept as DRAWING.
+        val disk = Disk()
+        assertEquals(Claim.TAKEN, disk.claim("q1", "run1"))
+        when (DrawnWakes.afterLiveFrame(posted = false, requeued = false)) {
+            DrawnWakes.LiveEnd.RELEASE -> disk.release("q1", "run1")
+            else -> error("unreachable")
+        }
+        assertEquals(Claim.TAKEN, disk.claim("q1", "run1"))
+    }
+
     @Test
     fun `the ledger keeps the most recent ids, and an empty id is never refused`() {
         var ledger = emptyList<Entry>()
