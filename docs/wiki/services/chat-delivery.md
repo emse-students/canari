@@ -266,7 +266,7 @@ than closed. So:
 
 - **the GC keeps the silent devices**, unchanged;
 - **`reportOrphanDevices` counts the orphans daily** (`src/utils/orphan-devices.ts`, read-only), one
-  plain line `[ORPHAN_DEVICES] devices= rows= insideGcWindow=`; `insideGcWindow` is the part the GC
+  plain line `[ORPHAN_DEVICES] devices= rows= insideGcWindow= web= ownerLiveElsewhere=`; `insideGcWindow` is the part the GC
   will never collect. **It has no threshold**: no regrowth rate has been measured, and these lines are
   that measurement. Every replica runs it (and once at boot), so one line per replica a day is
   expected - the same as the other reports here;
@@ -275,6 +275,32 @@ than closed. So:
   through the revoke route - the rule of [the answer was a revocation](#the-answer-was-a-revocation-not-a-sweep-2026-08-11).
   Its allowlist and its re-check are built from the same predicate as the count, so the report counts
   exactly what a pass would revoke.
+
+**What mints them - settled by a `GROUP BY` over production, 2026-12-03** (read-only; the count had grown
+to 233 devices, 27,409 queued rows, 152 accounts). The population is **browsers**: 216 `web-`, 17 native.
+It is **not** the candidates that would be fixed in the client:
+
+- *not a re-login minting a new device after a storage loss*: only 71 of the 216 browser orphans have a
+  later browser device of the same account on the same OS, and the split by OS shows no Safari-eviction
+  signature (ios 26 of 73, android 16 of 37, windows 24 of 84). A successor within an hour: 1;
+- *not a rotation whose retirement failed*: that leaves a successor, and 127 of the 216 have none;
+- **a browser visit that is never repeated**: 198 of the 216 belong to an account that published a key
+  package from another device in the last 7 days (182 have a live native device), 76 lived under an hour
+  between the key package the server first saw and its last one, 127 have no later browser at all. The
+  account is alive; this browser install is not coming back. A browser sign-in enrolls a full device
+  (seats in every group) and **nothing ends it**: a sign-out the person chose keeps the local state on
+  purpose (`endSessionImpl`), so the device is neither revoked nor drained.
+
+So the cause is the enrolment, not a bug in a path, and **no durable fact the server holds proves such a
+device is closed rather than returning** - the 2026-11-01 finding still stands, and a reaper (or a
+revocation on sign-out, which would wipe the local history of a browser the person may reopen) was NOT
+built: it would break the second principle, the essential is never lost
+([charter](../../principes.md)). `reportOrphanDevices` therefore also prints `web=` (the `web-` prefix) and
+`ownerLiveElsewhere=` (the account published a key package from another device inside the life window),
+from the same predicate, so the next reading shows whether the browser share moves. What would lift the
+decision is a measured regrowth rate per week and a way for a browser to say it is a visitor (a
+sign-in the person marks as temporary), which is a design question for the owner, parked in
+[the backlog entry](../backlog.d/p2-orphan-devices-refill-the-queue-watched-daily-cleaned-by-hand.md).
 
 **The query shape.** `queued_message` is grouped first, in its own CTE, and each other table is tested
 against the grouped rows with `WHERE NOT EXISTS`, which PostgreSQL plans as hash anti-joins: one scan
