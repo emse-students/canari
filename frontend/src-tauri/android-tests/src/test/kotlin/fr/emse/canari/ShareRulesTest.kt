@@ -58,6 +58,36 @@ class ShareRulesTest {
     }
 
     @Test
+    fun theFileCanariJustSharedOutIsTakenBack() {
+        // "Partager" on a message, then a Canari conversation in the system sheet: the stream is
+        // our own FileProvider's `share_out/<name>` (read on the Mi 9T, 2026-12-03).
+        val fp = "fr.emse.canari.fileprovider"
+        assertTrue(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "vocal_1.m4a"), pkg))
+        assertTrue(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "photo.jpg"), pkg))
+    }
+
+    @Test
+    fun everyOtherOwnUriStaysRefused() {
+        val fp = "fr.emse.canari.fileprovider"
+        // Other roots of the same provider: the gallery staging, the picker's inbox.
+        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("tauri_cache", "x.jpg"), pkg))
+        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("picked_inbox", "x.jpg"), pkg))
+        // Anything that is not exactly one plain name under the root.
+        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out"), pkg))
+        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "a", "b"), pkg))
+        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", ".."), pkg))
+        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "."), pkg))
+        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", ""), pkg))
+        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "../tauri/x"), pkg))
+        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "..\\x"), pkg))
+        // Another authority of ours, a lookalike, a list, none.
+        assertFalse(ShareRules.isOwnSharedOutFile("fr.emse.canari", listOf("share_out", "a.jpg"), pkg))
+        assertFalse(ShareRules.isOwnSharedOutFile("fr.emse.canari.files", listOf("share_out", "a.jpg"), pkg))
+        assertFalse(ShareRules.isOwnSharedOutFile("com.other;$fp", listOf("share_out", "a.jpg"), pkg))
+        assertFalse(ShareRules.isOwnSharedOutFile(null, listOf("share_out", "a.jpg"), pkg))
+    }
+
+    @Test
     fun aMissingAuthorityIsRefused() {
         assertTrue(ShareRules.isOwnAuthority(null, pkg))
         assertTrue(ShareRules.isOwnAuthority("", pkg))

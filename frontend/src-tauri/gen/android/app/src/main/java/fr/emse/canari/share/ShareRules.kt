@@ -54,6 +54,31 @@ object ShareRules {
     }
 
     /**
+     * The FileProvider root `share_out` names in `res/xml/file_paths.xml`: the ONE directory Canari
+     * shares out of (tauri-plugin-gallery's `share_staged`), holding at most the one file the member
+     * just chose to share. Pinned equal to the XML by `androidShareManifest.test.ts`.
+     */
+    const val SHARE_OUT_ROOT = "share_out"
+
+    /**
+     * Whether an own-authority URI is the file Canari itself just shared OUT - the member's
+     * "Partager" on a message, sent back into Canari through the system sheet - and so the one own
+     * URI the capture may read: an ALLOWLIST of exactly `content://<package>.fileprovider/share_out/<name>`,
+     * one plain name, nothing that could climb out of that root.
+     *
+     * Not a confused deputy: what sits there is a copy the member already handed to the system
+     * sheet, which any app the member picked may read, and Canari only stages it in a composer -
+     * the member still sends it. Every other own URI (the cache, the picker's inbox) stays refused
+     * by [isOwnAuthority].
+     */
+    fun isOwnSharedOutFile(authority: String?, pathSegments: List<String>, packageName: String): Boolean {
+        if (authority != "$packageName.fileprovider") return false
+        if (pathSegments.size != 2 || pathSegments[0] != SHARE_OUT_ROOT) return false
+        val name = pathSegments[1]
+        return name.isNotEmpty() && name != "." && name != ".." && !name.contains('/') && !name.contains('\\')
+    }
+
+    /**
      * Whether `uri` falls under a grant this app HOLDS (a persisted URI permission): the sender would
      * otherwise read, through us, a document the member gave to Canari and not to it. Compared as
      * strings, a granted tree covering everything beneath it.

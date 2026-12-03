@@ -98,3 +98,51 @@ describe('the shared inbox is the directory take_picked_file allows', () => {
     expect(kotlin).toMatch(/File\(MlsContextLoader\.tauriDataDir\(context\), EPOCH_FILE\)/);
   });
 });
+
+/**
+ * A message shared OUT of Canari and picked back INTO Canari in the system sheet arrives as a
+ * `content://` URI of Canari's OWN FileProvider, which the capture refuses as a confused deputy -
+ * every one, until 2026-12-03, when "Partager" -> a Canari conversation lost every attachment
+ * ("1 élément partagé n'a pas pu être repris", read on the Mi 9T). The capture now lets through
+ * exactly `<package>.fileprovider/share_out/<name>` (`ShareRules.isOwnSharedOutFile`), so the
+ * directory the gallery plugin stages into, the FileProvider root exposing it and the root the rule
+ * names must be one name, under the one authority the manifest declares.
+ */
+describe('a file Canari shared out is the one own URI the capture takes back', () => {
+  const rules = readFileSync(
+    resolve(
+      here,
+      '../../../src-tauri/gen/android/app/src/main/java/fr/emse/canari/share/ShareRules.kt'
+    ),
+    'utf8'
+  );
+  const capture = readFileSync(
+    resolve(
+      here,
+      '../../../src-tauri/gen/android/app/src/main/java/fr/emse/canari/IncomingShare.kt'
+    ),
+    'utf8'
+  );
+  const staged = readFileSync(
+    resolve(here, '../../../src-tauri/plugins/tauri-plugin-gallery/src/commands.rs'),
+    'utf8'
+  );
+  const paths = withoutComments(
+    readFileSync(resolve(MANIFEST, '../res/xml/file_paths.xml'), 'utf8')
+  );
+
+  it('names the same root as the staging directory and the FileProvider path', () => {
+    const root = /const val SHARE_OUT_ROOT = "([^"]+)"/.exec(rules)?.[1];
+    expect(root).toBeDefined();
+    expect(/const SHARE_OUT_DIR: &str = "([^"]+)";/.exec(staged)?.[1]).toBe(root);
+    expect(paths).toContain(`<cache-path name="${root}" path="${root}/" />`);
+  });
+
+  it('allows it under the one authority the manifest declares, and asks before refusing an own URI', () => {
+    expect(manifest).toMatch(/android:authorities="\$\{applicationId\}\.fileprovider"/);
+    expect(rules).toMatch(/authority != "\$packageName\.fileprovider"/);
+    expect(capture).toMatch(
+      /isOwnAuthority\(uri\.authority, context\.packageName\)\s*&&\s*!ShareRules\.isOwnSharedOutFile\(/
+    );
+  });
+});

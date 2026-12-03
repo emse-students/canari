@@ -337,8 +337,9 @@ object IncomingShare {
 
     /**
      * Copies one stream into `dir` under a sanitised name. Returns its JSON entry and its size, or
-     * null when it was refused: not a `content://` URI, one of our own providers or a grant we hold,
-     * unreadable, or larger than `ceiling` (the partial copy is deleted).
+     * null when it was refused: not a `content://` URI, one of our own providers (except the file
+     * Canari itself just shared out, `ShareRules.isOwnSharedOutFile`) or a grant we hold, unreadable,
+     * or larger than `ceiling` (the partial copy is deleted).
      */
     private fun copyStream(
         context: Context,
@@ -355,7 +356,9 @@ object IncomingShare {
             Log.w(TAG, "stream $index refused: scheme '${uri.scheme}' is not content://")
             return null
         }
-        if (ShareRules.isOwnAuthority(uri.authority, context.packageName)) {
+        if (ShareRules.isOwnAuthority(uri.authority, context.packageName) &&
+            !ShareRules.isOwnSharedOutFile(uri.authority, uri.pathSegments, context.packageName)
+        ) {
             Log.w(TAG, "stream $index refused: authority '${uri.authority}' is this app's own")
             return null
         }

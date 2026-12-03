@@ -15,6 +15,11 @@ pull request merges, and this page is folded into it then.
 | A post's or a reel's share sheet, "Partager via..." (the post menu's "Partager", the CanaReels rail's send) | its public link (`postShareUrl`) | `posts/sharePost.ts` (`sharePostLinkOut`), sheet in [sharing S6](sharing.md#a-post-or-a-reel-shared-from-its-sheet---lot-s6) |
 | The same sheet, "Copier le lien" (every build) | the same link, copied | `copyPostLink` |
 
+**Canari is a valid target of its own sheet**: picking Canari (or one of its conversations) there
+brings the copy back through the share intake. On Android that stream is Canari's own FileProvider,
+which the capture lets through for `share_out/` alone - refused until 2026-12-03
+([sharing](sharing.md#a-message-shared-out-and-back-into-canari-2026-12-03)).
+
 **Not offered**: on a CanaReel received in a conversation (it is not forwarded either, and it
 expires), on an attachment still uploading (no blob to decrypt yet), on a deleted message.
 

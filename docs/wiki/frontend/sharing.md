@@ -28,7 +28,10 @@ message, a picture or a post opens the system sheet.
    `android-tests`):
    - a non-`content://` URI: a `file://` would let the sender name our own data;
    - one of THIS app's authorities (`fr.emse.canari.fileprovider` exposes parts of our cache): the
-     sender would make us copy our own private file back to ourselves (a confused deputy);
+     sender would make us copy our own private file back to ourselves (a confused deputy) -
+     **with ONE exception, an allowlist: exactly `fr.emse.canari.fileprovider/share_out/<name>`**
+     (`ShareRules.isOwnSharedOutFile`), the file Canari itself just shared out. See
+     [the round trip](#a-message-shared-out-and-back-into-canari-2026-12-03);
    - a URI under a grant Canari HOLDS (`persistedUriPermissions`): a document the member gave to
      Canari, not to the sender;
    - an unreadable stream, more than 10 files, a file over 200 MB, or a share past 300 MB in all -
@@ -762,6 +765,49 @@ kept across a kill, S3 and S6, and the S5 suggestions appearing in the sheet. Le
   - the logs - `[ShareSuggestions]` and `[GalleryPlugin]` lines (`GalleryLog`, Console category
     `gallery`, each donate or delete error by its code), Console category `share` for the
     extension's `suggestion=true`, and the page's `[SHARE]` lines.
+
+## A message shared out and back into Canari (2026-12-03)
+
+**The path, and it is the intended one** (owner, 2026-12-03): the long-press "Partager" on an
+attachment opens the SYSTEM sheet on its decrypted copy ([share-out](share-out.md)), and the member
+picks Canari, or one of its conversation suggestions, in it. The file then comes back through the
+share intake like any other app's share. "Transférer" stays the in-app forward (same blob, same key,
+no plaintext on disk); "Partager" through Canari is NOT redirected to it.
+
+**The defect, Android only** (production `1.8.5`, reproduced on the Mi 9T on `1.8.6-alpha.2`): every
+such share ended in the red toast `share_items_lost`, "1 élément partagé n'a pas pu être repris".
+The stream is `content://fr.emse.canari.fileprovider/share_out/<name>`, Canari's OWN FileProvider,
+and the capture refused every own authority as a confused deputy:
+
+```
+I/IncomingShare: share received: action=android.intent.action.SEND type=audio/mp4 text=0 chars, 1 stream(s), suggestion=true
+W/IncomingShare: stream 0 refused: authority 'fr.emse.canari.fileprovider' is this app's own
+W/IncomingShare: a share kept nothing: 1 refusal(s) reported
+```
+
+Not a type refusal, not a timing race, not an expired copy: the refusal is the first check and
+deterministic, for every kind of attachment. **iOS is not affected**: the extension reads the file
+through `loadFileRepresentation`, which hands it a copy outside the App Group, and both an image and
+a voice note (`audio/x-m4a`) were captured, imported and offered on the iPhone 12 the same day
+(`share ready: 1 file(s) ... 0 refused`).
+
+**The fix, at the refusal**: `ShareRules.isOwnSharedOutFile` is an ALLOWLIST inside the own-authority
+refusal - exactly the authority `<package>.fileprovider`, the root `share_out`, one plain name (no
+`.`, `..`, separator or extra segment). Why it is not a confused deputy: `share_out/` holds at most
+the one copy the member just handed to the system sheet (any app picked there may read it), and
+Canari only stages it in a composer; the member still sends it. Every other own URI (the gallery
+staging under `tauri_cache`, the picker's `picked_inbox`) stays refused. The copy is taken at once
+into `shared_inbox/`, so the next share out emptying `share_out/` cannot race it.
+
+**Charter, principle 1**: no new plaintext is written. The decrypted copy in `share_out/` already
+existed and keeps its lifetime (next share out, sign-out, next launch); the intake's own copy is
+deleted as the composer reads it, like every share.
+
+Guards: `ShareRulesTest` (JVM: taken back, and every lookalike refused) and
+`androidShareManifest.test.ts` (the root is one name in the rule, `SHARE_OUT_DIR` and
+`file_paths.xml`, under the one authority the manifest declares, and the capture asks the allowlist
+before refusing). Owed: the reading on the Mi 9T
+([backlog](../backlog.d/share-out-and-back-into-canari-reading.md)).
 
 ## One copy helper, one share-failure path (2026-10-30)
 
