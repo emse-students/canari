@@ -4,7 +4,7 @@ target: 1.9.1
 
 The audit's defects and its decided priced grid (`product_grid`, WP-G0..G5) shipped from `1.6.6` on.
 What it ranked AFTER them is not built, in the recommended order: **G-DUP** duplicate a whole form
-(BUILT, owner 2026-11-30, target 1.8.5: [forms](../frontend/modules/forms.md#duplicating-a-form-g-dup-owner-2026-11-30), [reading](reading-owed-forms-duplicate-a-form.md); the editor already duplicates a question), **G-EXPORT** accounting
+(BUILT, owner 2026-11-30, target 1.8.5: [forms](../frontend/modules/forms.md#duplicating-a-form-g-dup-owner-2026-11-30); read on dev 2026-12-02 ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)); the editor already duplicates a question), **G-EXPORT** accounting
 columns, **G-QUOTA** per option (shares the seat lock), **G-RESULTS** a managers-only summary (BUILT, owner 2026-11-21, target 1.8.0; read on dev as a manager 2026-11-30, 1.8.4-alpha.6), then
 **G-WAITLIST** and **G-SEATS** designed together (both change what a seat is), then the rest. G-EDIT
 is closed (won't do) and G-STOCK is "not now" (owner, 2026-11-06); the owner's answers Q1-Q8 are in
