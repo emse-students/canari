@@ -1,2 +1,2 @@
-version: 1.8.5
-Le démineur apprend pas à pas avec des leçons guidées, et chaque partie se joue en Apprentissage, Entraînement ou Classé. Une vidéo envoyée part sans sa position ni les informations de l'appareil. Le calendrier du mois d'un espace se publie en PDF et en image. Un signalement prévient directement ceux qui peuvent le traiter, et les responsables des paiements sont avertis quand un remboursement ou une demande les attend. Un message déjà notifié n'est plus annoncé deux fois.
+version: 1.8.6
+Les réactions ne disparaissent plus après une reconnexion. Un message dont la notification n'a pas pu être chargée faute de réseau est récupéré dès le retour de la connexion. Les institutions gèrent leurs propres membres, comme les associations. Les co-responsables d'une association peuvent terminer et modérer ses directs. Chaque acte de modération est consigné pour les modérateurs du même espace.
