@@ -3109,7 +3109,10 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** @inheritdoc */
   async pullForGroup(groupId: string): Promise<'listed' | 'incomplete'> {
-    await this.fetchPendingMessages([groupId]);
+    // ENDS AT THE LISTING, NOT AT THE DRAIN: the asker needs its own group's frames queued, and
+    // `whenGroupDrained` wakes it once that group is idle. `done` is the whole mailbox's drain -
+    // every OTHER conversation's catch-up - which a call answered on the ring must never wait for.
+    await this.askPull([groupId]).listed;
     return this.mailboxListedOnThisLink() ? 'listed' : 'incomplete';
   }
 
@@ -4057,7 +4060,17 @@ export abstract class BaseMlsService implements IMlsService {
    *   means the whole mailbox, and then every group's barrier waits.
    */
   async fetchPendingMessages(forGroups: readonly string[] = []): Promise<void> {
-    if (!this.mayPull('asked')) return;
+    await this.askPull(forGroups).done;
+  }
+
+  /**
+   * {@link fetchPendingMessages} with its two ends told apart: `listed` settles when the listing of
+   * the pull this ask joined has landed (or failed), `done` when that pull has ended whole, drain
+   * included. Never rejects `listed`; `done` carries the pull's own outcome.
+   */
+  private askPull(forGroups: readonly string[]): { listed: Promise<void>; done: Promise<void> } {
+    const nothing = Promise.resolve();
+    if (!this.mayPull('asked')) return { listed: nothing, done: nothing };
     // AT A COLD START, NO PULL BEFORE THE ROWS: whoever asks while the restore still owes the
     // conversation rows - the login's own catch-up, an outbox flush's barrier (an owed DM read mark
     // queued at `registerOutbox`), a reconnect, a visibility change - joins the ONE boot pull the
@@ -4065,11 +4078,19 @@ export abstract class BaseMlsService implements IMlsService {
     // absent-conversation and fetched again: the race this hold exists to delete. None of those
     // askers is awaited on the login's path before its restore, and the hold always ends - the
     // seeding, the login's `endRowSeedingHold`, or `destroy` - so the join cannot deadlock.
-    if (this.awaitingRowSeeding) return this.joinBootPull();
-    if (this.pendingPullInFlight || this.messageScheduler.draining || this.pullRowsStillQueued()) {
-      return this.owePull(forGroups);
+    if (this.awaitingRowSeeding) {
+      const boot = this.joinBootPull();
+      return { listed: boot, done: boot };
     }
-    return this.runPull();
+    if (this.pendingPullInFlight || this.messageScheduler.draining || this.pullRowsStillQueued()) {
+      const done = this.owePull(forGroups);
+      // `owePull` made the record, so it is there: its `fetched` is the listing of the pull it owes.
+      return { listed: this.owedPull ? this.owedPull.fetched.promise : done, done };
+    }
+    let resolveListed!: () => void;
+    const listed = new Promise<void>((r) => (resolveListed = r));
+    const done = this.runPull(resolveListed).finally(resolveListed);
+    return { listed, done };
   }
 
   /**

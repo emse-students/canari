@@ -162,6 +162,51 @@ describe('whenGroupDrained', () => {
     expect(svc.isGroupDrained('g-other')).toBe(false);
   });
 
+  it("pullForGroup ends at the listing, never at the drain of OTHER groups' frames", async () => {
+    // The answer on the call ring asks this pull (calls.md, "The answer joins on its own group"):
+    // another conversation's frame queued and never applied holds the whole pull's end, and the
+    // call's own ask must be answered the moment its listing landed.
+    const svc = liveService();
+    inner(svc).messageScheduler.enqueue(frameOf('g-other'));
+    const pull = svc as unknown as { pullForGroup(g: string): Promise<'listed' | 'incomplete'> };
+    let answer: string | null = null;
+    void pull.pullForGroup('g-call').then((a) => (answer = a));
+    await flushMacrotask();
+
+    expect(answer).toBe('listed');
+    // The drain of the other conversation is still owed: the ask did not wait for it.
+    expect(svc.isGroupDrained('g-other')).toBe(false);
+  });
+
+  it('pullForGroup owed behind a running pull ends at ITS listing, not at the drain after it', async () => {
+    const svc = liveService();
+    let release!: () => void;
+    const pullJson = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((r) => (release = r)))
+      .mockResolvedValue(undefined);
+    Object.assign(svc, {
+      delivery: {
+        ackMessages: vi.fn().mockResolvedValue(undefined),
+        pullPendingMessagesJson: pullJson,
+      },
+    });
+    const pull = svc as unknown as { pullForGroup(g: string): Promise<'listed' | 'incomplete'> };
+    void inner(svc).fetchPendingMessages();
+    await flushMacrotask();
+    inner(svc).messageScheduler.enqueue(frameOf('g-other'));
+    let answer: string | null = null;
+    void pull.pullForGroup('g-call').then((a) => (answer = a));
+    await flushMacrotask();
+    expect(answer).toBeNull();
+
+    release();
+    await flushMacrotask();
+
+    expect(pullJson).toHaveBeenCalledTimes(2);
+    expect(answer).toBe('listed');
+  });
+
   it('asked from INSIDE one of the group frames, resolves only once that frame has returned', async () => {
     const svc = liveService();
     Object.assign(svc, { mailboxEmptiedByAPull: true });

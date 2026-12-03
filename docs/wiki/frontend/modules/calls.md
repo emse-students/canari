@@ -844,10 +844,10 @@ either. So:
   could not list the mailbox with the link up and nothing pending FAILED: said at WARN, asked again
   at once, and a second such one in a row ends the wait (`CallGroupUnlistedError`). One that came
   back incomplete because the link went down counts for nothing.
-- **A known limit: the pull is the session's.** `pullForGroup` goes through
-  `fetchPendingMessages`, which waits on the other groups' drain before it lists (`owePull`): a
-  behind group's frames are served first by the lead (`leadGroup`) during a long catch-up, but the
-  pull the wait asks still ends with the whole mailbox's drain, not the group's.
+- **A known limit: the pull is the session's.** `pullForGroup` goes through the single-flight pull,
+  which lists only once a pull in flight or a drain has ended (`owePull`) - the pull and the drain
+  overlapping is the defect that rule deletes, so it is not relaxed here. What the wait no longer
+  does is wait for the drain AFTER the listing ([below](#the-pull-the-wait-asks-ends-at-its-listing-186-2026-12-03)).
 - **A group drained BELOW the server after a complete pull is caught up from the commit log
   first** (`IMlsService.catchUpFromCommitLog`): rung 1, under the MLS lock, the same first step a
   refused commit takes (`replayAndRecord`, held behind a refused backlog), its own books marking the
@@ -962,6 +962,25 @@ PIN-gate answer joining on the retried login's client; a follower dropping its a
 ring; a service retired mid-call, or under another account, sending nothing as it; a session end
 with no toast; the screen timed per shape). **Owed:** the reading in
 [backlog](../../backlog.d/p2-an-answer-on-the-call-ring-waits-for-every-conversation-before-the-screen-and-the-join.md).
+
+### The pull the wait asks ends at its listing (1.8.6, 2026-12-03)
+
+**The chain.** The 1.8.4 answer shows the screen at once and joins on the call group's proof, but
+when that proof needs a pull, `IMlsService.pullForGroup` awaited `fetchPendingMessages`, which
+settles on `runPull`'s LAST line: `settleMailbox()`, the drain of EVERY conversation's frames (and,
+when the ask was owed, the owed pull's `done` as well). So a group behind the server still joined
+after the whole catch-up (`BaseMlsService.ts`, `pullForGroup` / `runPull`), though `runPull` already
+wakes `whenGroupDrained` waiters at the listing ('mailbox listed') and the call's own group leads
+the drain.
+
+**The cut.** `fetchPendingMessages` is now `askPull(...).done`; `askPull` returns the pull's two
+ends, `listed` (the listing landed or failed: `runPull`'s `onFetched`, or the owed record's
+`fetched`) and `done`. `pullForGroup` awaits `listed` only, then answers `listed` / `incomplete`
+from `mailboxListedOnThisLink()` as before; the group's own idleness is the wait's next event
+(`whenGroupDrained`). No clock, no new state: the two promises already existed for the group
+barrier (`waitForGroupQueueIdle`).
+
+**Measured** (vitest, `BaseMlsService.groupDrained.test.ts`, both cases FAIL on the old code and pass now): with another conversation's frame queued and never applied, `pullForGroup` answers `listed` at once (before: it never answered); asked behind a running pull it answers at the owed pull's listing. **Still owed:** the device reading, [backlog](../../backlog.d/reading-owed-call-answer-pull-ends-at-listing.md).
 
 ### A decline on the ring reaches the caller (2026-10-30)
 
