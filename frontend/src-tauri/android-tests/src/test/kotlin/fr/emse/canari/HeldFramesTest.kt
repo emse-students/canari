@@ -229,7 +229,7 @@ class HeldFramesTest {
         assertTrue(HeldFrames.belongsTo(wake, "u1"))
         assertFalse(HeldFrames.belongsTo(wake, "u2"))
         assertFalse("signed out: no account", HeldFrames.belongsTo(wake, null))
-        assertTrue("held before the account was known", HeldFrames.belongsTo(HeldFrames.wake(wakeFields(), 1L, null), "u2"))
+        assertFalse("held before the account was known: it names none, and is dropped", HeldFrames.belongsTo(HeldFrames.wake(wakeFields(), 1L, null), "u2"))
     }
 
     /**
@@ -249,6 +249,10 @@ class HeldFramesTest {
             HeldFrames.WakeStep.Done(Replay.STILL_UNREACHABLE),
             HeldFrames.afterWakeFetch(WakeAnswer.deadline("connecting"), foreground = false),
         )
+        // A pool backlog: the fetch never started. Never fetched is never a verdict.
+        listOf(WakeAnswer.deadline("queued"), WakeAnswer.deadline("awaiting-response"), WakeAnswer.classify(503, null, null)).forEach {
+            assertEquals(HeldFrames.WakeStep.Done(Replay.STILL_UNREACHABLE), HeldFrames.afterWakeFetch(it, foreground = false))
+        }
         assertEquals(
             HeldFrames.WakeStep.Done(Replay.NOT_READABLE),
             HeldFrames.afterWakeFetch(WakeAnswer.classify(403, null, null), foreground = false),
@@ -287,15 +291,24 @@ class HeldFramesTest {
         )
     }
 
-    /** Each is a message a dead network had kept from the user: the export shows it reached them. */
+    /**
+     * ONE LINE PER PASS, NOT PER WAKE (review of #4398): under Data Saver every push re-arrived every
+     * held wake, each said at WARN. A wake's own line accuses only what is its own; the pass says the
+     * counts - WARN when a server stayed silent, INFO when messages reached the user.
+     */
     @Test
-    fun `upgraded, replayed and drained are said at info, a server still unreachable accuses`() {
-        listOf(Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED).forEach {
-            assertEquals(it.name, HeldFrames.Level.INFO, HeldFrames.wakeLevel(it))
-            assertFalse(it.name, HeldFrames.keeps(it))
+    fun `a wake's line accuses only its own failure, the pass's line says the network`() {
+        listOf(Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED, Replay.STILL_UNREACHABLE, Replay.CONSUMED, Replay.GONE).forEach {
+            assertEquals(it.name, HeldFrames.Level.DEBUG, HeldFrames.wakeLevel(it))
         }
-        assertEquals(HeldFrames.Level.WARN, HeldFrames.wakeLevel(Replay.STILL_UNREACHABLE))
-        assertEquals(HeldFrames.Level.DEBUG, HeldFrames.wakeLevel(Replay.CONSUMED))
+        assertEquals(HeldFrames.Level.WARN, HeldFrames.wakeLevel(Replay.NOT_READABLE))
+        assertEquals(HeldFrames.Level.ERROR, HeldFrames.wakeLevel(Replay.FAILED))
+
+        assertEquals(HeldFrames.Level.WARN, HeldFrames.passLevel(listOf(Replay.UPGRADED, Replay.STILL_UNREACHABLE), Replay.STILL_UNREACHABLE))
+        assertEquals(HeldFrames.Level.INFO, HeldFrames.passLevel(listOf(Replay.UPGRADED, Replay.CONSUMED), null))
+        assertEquals(HeldFrames.Level.INFO, HeldFrames.passLevel(listOf(Replay.DRAINED, Replay.FOREGROUND), Replay.FOREGROUND))
+        assertEquals(HeldFrames.Level.DEBUG, HeldFrames.passLevel(listOf(Replay.FOREGROUND), Replay.FOREGROUND))
+        assertEquals(HeldFrames.Level.DEBUG, HeldFrames.passLevel(emptyList(), null))
     }
 
     /**
@@ -329,6 +342,7 @@ class HeldFramesTest {
 
         assertTrue(HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownLine = 500L))
         assertTrue(HeldFrames.withdrawsWakeLine(Replay.DRAINED, listOf(a), a, shownLine = 500L))
+        assertTrue("gone: read elsewhere, or drawn by its live copy", HeldFrames.withdrawsWakeLine(Replay.GONE, listOf(a), a, shownLine = 500L))
         assertFalse("another held wake still stands behind the line", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a, b), a, shownLine = 600L))
         assertTrue(
             "a silent held wake drew no line and holds nothing back",
@@ -338,10 +352,10 @@ class HeldFramesTest {
     }
 
     @Test
-    fun `the not-loaded line stays when it is still true, gone, or drawn by a failure never held`() {
+    fun `the not-loaded line stays when it is still true, or drawn by a failure never held`() {
         val a = HeldFrames.wake(wakeFields("qa"), 500L, "u1")
 
-        listOf(Replay.STILL_UNREACHABLE, Replay.NOT_READABLE, Replay.FOREGROUND, Replay.GONE, Replay.REPLAYED, Replay.CONSUMED).forEach {
+        listOf(Replay.STILL_UNREACHABLE, Replay.NOT_READABLE, Replay.FOREGROUND, Replay.REPLAYED, Replay.CONSUMED).forEach {
             assertFalse(it.name, HeldFrames.withdrawsWakeLine(it, listOf(a), a, shownLine = 500L))
         }
         assertFalse("no line in the shade", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownLine = null))

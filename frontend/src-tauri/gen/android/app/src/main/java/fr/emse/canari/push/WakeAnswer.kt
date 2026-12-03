@@ -13,8 +13,8 @@ package fr.emse.canari.push
  *   draw;
  * - [Outcome.Failed]: anything else, with the stage that failed. The caller logs it at ERROR and, on
  *   a visible frame, posts a notification that says the message could not be loaded - never the
- *   generic text, which would read as a message with nothing in it. A failure that never reached the
- *   server ([Outcome.Failed.unreachable]) is also HELD and replayed once a network is back.
+ *   generic text, which would read as a message with nothing in it. A fetch the server never
+ *   ANSWERED ([Outcome.Failed.unanswered]) is also HELD and replayed once a network is back.
  *
  * Compiled by the JVM test project too, so nothing here may import Android (see [PushRecoveryLadder]).
  */
@@ -33,25 +33,35 @@ object WakeAnswer {
 
         /**
          * The fetch did not produce a frame; [stage] says where, as a code token for the log.
-         * [unreachable] is decided where the failure is KNOWN ([classify]'s transport branch,
-         * [deadline] in the connecting phase): the server was never reached, so nothing about the
-         * row is wrong and the same fetch on a working network answers - the wake is HELD for a
-         * replay ([HeldFrames.wake]) instead of being left to the next open (2026-12-03).
+         * [unanswered] is decided where the failure is KNOWN: the server gave NO answer about the
+         * row - never reached ([classify]'s transport branch), a budget that ran out at any phase
+         * ([deadline]), a fetch that never started ([notStarted]), a server error that says nothing
+         * of the row (5xx, 408, 429). Nothing about the row is known to be wrong, so the wake is HELD
+         * for a replay ([HeldFrames.wake]) and a replay KEEPS it (2026-12-03, review of #4398: a
+         * fetch that waited in the pool past its budget used to read as a verdict and drop the wake).
+         * Only an answer about the row - a frame, `gone`, a 4xx, a body that names no frame - ends a hold.
          */
-        data class Failed(val stage: String, val unreachable: Boolean = false) : Outcome()
+        data class Failed(val stage: String, val unanswered: Boolean = false) : Outcome()
     }
 
     /** The phase of a fetch that covers the DNS lookup and the TCP and TLS handshakes. */
     const val PHASE_CONNECTING = "connecting"
 
     /**
-     * A fetch its budget stopped in [phase]. Stopped while CONNECTING, the server was never reached -
-     * a resolver that does not answer, a network that drops every packet - which is the same fact as a
-     * transport failure and is held the same way. Stopped later, the server had the request, and what
-     * it did with it is not known: not held.
+     * A fetch its budget stopped in [phase]: whatever the phase, the server gave no answer about the
+     * row, so it is [Outcome.Failed.unanswered]. Connecting means it was never reached at all.
      */
-    fun deadline(phase: String): Outcome.Failed =
-        Outcome.Failed("deadline-$phase", unreachable = phase == PHASE_CONNECTING)
+    fun deadline(phase: String): Outcome.Failed = Outcome.Failed("deadline-$phase", unanswered = true)
+
+    /**
+     * A fetch that never ran or never returned: its ticket's deadline came first (`deadline`), its
+     * budget was spent waiting for a thread (`deadline-queued`), it could not be scheduled, or it
+     * threw. Unanswered - nothing was learnt about the row.
+     */
+    fun notStarted(stage: String): Outcome.Failed = Outcome.Failed(stage, unanswered = true)
+
+    /** An HTTP status that answers nothing about the row: the server failing, or asking to come back later. */
+    private fun answersNothing(httpStatus: Int): Boolean = httpStatus >= 500 || httpStatus == 408 || httpStatus == 429
 
     /**
      * Classifies a fetch.
@@ -61,8 +71,8 @@ object WakeAnswer {
      * @param fields The body's `fields` object as strings, null when absent.
      */
     fun classify(httpStatus: Int?, status: String?, fields: Map<String, String>?): Outcome {
-        if (httpStatus == null) return Outcome.Failed("transport", unreachable = true)
-        if (httpStatus != 200) return Outcome.Failed("http-$httpStatus")
+        if (httpStatus == null) return Outcome.Failed("transport", unanswered = true)
+        if (httpStatus != 200) return Outcome.Failed("http-$httpStatus", unanswered = answersNothing(httpStatus))
         return when (status) {
             "gone" -> Outcome.Gone
             "frame" -> when {

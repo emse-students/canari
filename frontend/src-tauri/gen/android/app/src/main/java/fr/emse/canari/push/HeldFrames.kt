@@ -87,7 +87,7 @@ object HeldFrames {
 
     /**
      * THE KEY A WAKE-UP PUSH IS HELD UNDER (2026-12-03). A content-free wake whose fetch never
-     * reached the server ([WakeAnswer.Outcome.Failed.unreachable]) is held like a frame - its data map
+     * the server never answered ([WakeAnswer.Outcome.Failed.unanswered]) is held like a frame - its data map
      * as it arrived, which the replay fetches again - but a wake names no conversation, so every held
      * wake shares this ONE key and so ONE job: the same store, lock, takeover and hand-back as the
      * frames. Not a group id: those are 32-character hex strings, never this word.
@@ -122,10 +122,14 @@ object HeldFrames {
     /** Whether [frame] is a held wake-up push (replayed by a fetch) rather than a held frame (a decrypt). */
     fun isWake(frame: HeldFrame): Boolean = frame.groupId == WAKE_QUEUE
 
-    /** Whether a held wake belongs to [userId], the account signed in now (null: none is). */
+    /**
+     * Whether a held wake belongs to [userId], the account signed in now (null: none is). A wake that
+     * names no account belongs to none: nothing says the account signed in now is the one it was
+     * pushed for, and it is dropped (said by the caller) rather than replayed for whoever is there.
+     */
     fun belongsTo(frame: HeldFrame, userId: String?): Boolean {
         val heldFor = frame.fields[HELD_FOR_KEY]
-        return userId != null && (heldFor == null || heldFor == userId)
+        return userId != null && heldFor != null && heldFor == userId
     }
 
     /** The held wakes in the order they were held - the order their replays take their place in. */
@@ -160,7 +164,7 @@ object HeldFrames {
      */
     fun afterWakeFetch(outcome: WakeAnswer.Outcome, foreground: Boolean): WakeStep = when {
         outcome is WakeAnswer.Outcome.Failed ->
-            WakeStep.Done(if (outcome.unreachable) Replay.STILL_UNREACHABLE else Replay.NOT_READABLE)
+            WakeStep.Done(if (outcome.unanswered) Replay.STILL_UNREACHABLE else Replay.NOT_READABLE)
         outcome is WakeAnswer.Outcome.Gone -> WakeStep.Done(Replay.DRAINED)
         foreground -> WakeStep.Done(Replay.FOREGROUND)
         (outcome as WakeAnswer.Outcome.Frame).fields["type"] != WAKE_FRAME_TYPE -> WakeStep.Done(Replay.NOT_READABLE)
@@ -176,14 +180,15 @@ object HeldFrames {
     /**
      * Whether the replay of [settled] withdraws the "could not be loaded" line. Every failed wake
      * posts under ONE notification id, so the line is withdrawn only when (1) the replay made it
-     * false - the message was drawn, or the page drained it; (2) the line the shade shows now
+     * false - the message was drawn, the page drained it, or it was read or answered for nobody
+     * ([Replay.GONE]); (2) the line the shade shows now
      * ([shownLine], its identity, null when none) is one a HELD wake drew - not one a failure that was
      * never held (an HTTP refusal) posted since, which stays true; and (3) no OTHER held wake drew a
      * line, since the line still stands for that one. Decided under the store's lock ([HeldStore]),
      * which every post of the line takes too ([WakeLineShade]), so the two cannot interleave.
      */
     fun withdrawsWakeLine(replay: Replay, held: List<HeldFrame>, settled: HeldFrame, shownLine: Long?): Boolean {
-        if (replay != Replay.UPGRADED && replay != Replay.DRAINED) return false
+        if (replay != Replay.UPGRADED && replay != Replay.DRAINED && replay != Replay.GONE) return false
         if (shownLine == null) return false
         val wakes = wakesHeld(held)
         if (wakes.none { shownLine in it.placeholderStamps } && shownLine !in settled.placeholderStamps) return false
@@ -201,13 +206,26 @@ object HeldFrames {
         if (replays.any { it == Replay.STATE_BUSY }) RunEnd.RETRY else RunEnd.DONE
 
     /**
-     * The level a held wake's replay is said at - ONE line per replay, the fetch's own failure line
-     * being at debug in a replay. What reached the user is INFO; a server unreachable again on a
-     * network the system validated ACCUSES (the resolver, or the OS withholding the network) and is
-     * WARN, with the network's state on the line; the rest is [level]'s.
+     * The level ONE held wake's replay is said at. A PASS says its counts in one line ([passLevel]);
+     * a wake has its own line above debug only when it accuses something of its own - a row that
+     * should have opened and did not (WARN), a replay that threw (ERROR).
      */
-    fun wakeLevel(replay: Replay): Level =
-        if (replay == Replay.STILL_UNREACHABLE) Level.WARN else level(replay)
+    fun wakeLevel(replay: Replay): Level = when (replay) {
+        Replay.NOT_READABLE -> Level.WARN
+        Replay.FAILED -> Level.ERROR
+        else -> Level.DEBUG
+    }
+
+    /**
+     * The level of a pass's one line. Stopped by a server that does not answer on the network the
+     * system offered: WARN, the network's state on the line - it accuses the resolver or the OS. A
+     * pass that reached the user (upgraded, replayed, drained): INFO. Anything else: DEBUG.
+     */
+    fun passLevel(replays: List<Replay>, stoppedAt: Replay?): Level = when {
+        stoppedAt == Replay.STILL_UNREACHABLE -> Level.WARN
+        replays.any { it == Replay.UPGRADED || it == Replay.REPLAYED || it == Replay.DRAINED } -> Level.INFO
+        else -> Level.DEBUG
+    }
 
     /** The conversations with a frame still held - each owed a replay job when the app leaves the front. */
     fun groupsHeld(held: List<HeldFrame>): Set<String> = held.mapTo(LinkedHashSet()) { it.groupId }

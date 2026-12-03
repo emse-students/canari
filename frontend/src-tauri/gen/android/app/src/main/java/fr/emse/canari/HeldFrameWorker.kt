@@ -16,6 +16,9 @@ import fr.emse.canari.push.ConversationRef
 import fr.emse.canari.push.HeldFrame
 import fr.emse.canari.push.HeldFrames
 import fr.emse.canari.push.HeldStore
+import fr.emse.canari.push.DrawnWakes
+import fr.emse.canari.push.WakeReplayPasses
+import java.util.concurrent.CompletableFuture
 import fr.emse.canari.push.throwableSite
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
@@ -100,6 +103,22 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             }
         }
 
+        /**
+         * The held wakes' job that waits for an UNMETERED network - Data Saver's way back
+         * ([replayWakes]). Its own unique name, KEPT if already waiting; under the tag, so the app's
+         * takeover cancels it like the others.
+         */
+        private fun enqueueUnmetered(context: Context) {
+            val request = OneTimeWorkRequestBuilder<HeldFrameWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+                .setInputData(workDataOf(KEY_GROUP to HeldFrames.WAKE_QUEUE))
+                .addTag(HeldFrames.WORK_TAG)
+                .build()
+            WorkManager.getInstance(context)
+                .enqueueUniqueWork("${HeldFrames.uniqueWorkName(HeldFrames.WAKE_QUEUE)}_unmetered", ExistingWorkPolicy.KEEP, request)
+            Log.d(TAG, "enqueueUnmetered: Data Saver withholds the metered network -> the held wakes wait for an unmetered one")
+        }
+
         /** The conversation's ONE replay job ([HeldFrames.uniqueWorkName], why REPLACE is there). */
         private fun enqueue(context: Context, groupId: String) {
             val request = OneTimeWorkRequestBuilder<HeldFrameWorker>()
@@ -164,6 +183,50 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             } catch (e: Exception) {
                 // Never fatal to the start-up: the next push or the app's move to the background hands them back.
                 Log.e(TAG, "resumeAtStart: the replays could not be enqueued: ${throwableSite(e)}")
+            }
+        }
+
+        private const val DRAWN_FILE = "drawn_wake_ids.json"
+
+        /**
+         * Claims the draw of [queuedMessageId] ([DrawnWakes]): true when this caller draws it, false
+         * when it was already drawn here. Under the store's lock; a ledger that cannot be read or
+         * written answers true and says so - a duplicate line is the lesser loss than a message not drawn.
+         */
+        internal fun claimDraw(context: Context, queuedMessageId: String): Boolean = synchronized(HeldStore.LOCK) {
+            val drawn = readDrawn(context) ?: return@synchronized true
+            val claimed = DrawnWakes.claim(drawn, queuedMessageId) ?: return@synchronized false
+            writeDrawn(context, claimed)
+            true
+        }
+
+        /** Releases a claim whose draw did not happen ([DrawnWakes.release]). */
+        internal fun releaseDraw(context: Context, queuedMessageId: String) {
+            synchronized(HeldStore.LOCK) {
+                val drawn = readDrawn(context) ?: return
+                writeDrawn(context, DrawnWakes.release(drawn, queuedMessageId))
+            }
+        }
+
+        private fun readDrawn(context: Context): List<String>? {
+            val file = File(context.noBackupFilesDir, DRAWN_FILE)
+            if (!file.exists()) return emptyList()
+            return try {
+                val array = JSONArray(file.readText())
+                (0 until array.length()).map { array.getString(it) }
+            } catch (e: Exception) {
+                Log.e(TAG, "readDrawn: unreadable -> this draw is not checked against the earlier ones: ${throwableSite(e)}")
+                null
+            }
+        }
+
+        private fun writeDrawn(context: Context, drawn: List<String>) {
+            try {
+                val tmp = File(context.noBackupFilesDir, "$DRAWN_FILE.tmp")
+                tmp.writeText(JSONArray(drawn).toString())
+                if (!tmp.renameTo(File(context.noBackupFilesDir, DRAWN_FILE))) Log.e(TAG, "writeDrawn: the rename was refused")
+            } catch (e: Exception) {
+                Log.e(TAG, "writeDrawn: failed: ${throwableSite(e)}")
             }
         }
 
@@ -317,27 +380,29 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
      * for the ones it started, or found already running, to end.
      */
     private suspend fun replayWakes(service: CanariFirebaseMessagingService): Result {
-        val pending = service.rearriveHeldWakes("job")
-        if (pending.isEmpty()) {
-            Log.d(TAG, "doWork: no wake held")
-            return Result.success()
+        val report = awaitPass(service.rearriveHeldWakes("job")) ?: return Result.success()
+        // DATA SAVER WITHHOLDS THE METERED NETWORK FROM A BACKGROUND APP: the CONNECTED job ran
+        // because the system offered a network, and the server stayed silent behind it. The event
+        // that changes that is an UNMETERED network, which Data Saver does not restrict - waited for
+        // by its own job, which survives this process (a network callback would not).
+        if (report.stoppedAt == HeldFrames.Replay.STILL_UNREACHABLE && service.backgroundRestricted()) {
+            enqueueUnmetered(applicationContext)
         }
-        val replays = pending.map { awaitReplay(it) }
-        return when (HeldFrames.wakeRunEnd(replays)) {
+        return when (HeldFrames.wakeRunEnd(report.replays)) {
             HeldFrames.RunEnd.DONE -> Result.success()
             HeldFrames.RunEnd.RETRY -> Result.retry()
         }
     }
 
-    /** Suspends until [future] completes; a cancel frees the job at once and leaves the replay to end on its own. */
-    private suspend fun awaitReplay(future: java.util.concurrent.CompletableFuture<HeldFrames.Replay>): HeldFrames.Replay =
+    /** Suspends until the pass ended; a cancel frees the job at once and leaves the pass to end on its own. */
+    private suspend fun awaitPass(pass: CompletableFuture<WakeReplayPasses.Report>): WakeReplayPasses.Report? =
         suspendCancellableCoroutine { cont ->
-            future.whenComplete { replay, error ->
-                if (replay == null) {
-                    if (error != null) Log.e(TAG, "awaitReplay: a wake replay ended without a verdict: ${throwableSite(error)}")
-                    else Log.e(TAG, "awaitReplay: a wake replay ended without a verdict")
+            pass.whenComplete { report, error ->
+                if (report == null) {
+                    if (error != null) Log.e(TAG, "awaitPass: the wake pass ended without a report: ${throwableSite(error)}")
+                    else Log.e(TAG, "awaitPass: the wake pass ended without a report")
                 }
-                if (cont.isActive) cont.resume(replay ?: HeldFrames.Replay.FAILED)
+                if (cont.isActive) cont.resume(report)
             }
         }
 

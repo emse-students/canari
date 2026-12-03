@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
  * A HELD WAKE'S REPLAY (2026-12-03, review of #4398): the Android code that holds a wake-up push whose
  * fetch never reached the server and replays it once an event says the network may be back
  * (docs/wiki/frontend/mobile.md, "A wake-up push the network refused is held too"). The arithmetic is
- * JVM-tested (`HeldFramesTest`, `WakeLineShadeTest`); what only the service's TEXT can show - which
+ * JVM-tested and the races run on real threads (`HeldFramesTest`, `WakeLineShadeTest`,
+ * `WakeReplayPassesTest`, `DrawnWakesTest`); what only the service's TEXT can show - which
  * function the replay goes through, on which thread, in which order - is read here, since Kotlin is
  * compiled only by its own toolchain.
  */
@@ -44,8 +45,9 @@ describe("a held wake's replay", () => {
   });
 
   it('fetches OFF the lane through the arrival itself, and hands the frame over in its turn (SHOULD 2)', () => {
-    const rearrive = body(service, 'rearriveHeldWakes');
-    expect(rearrive).toContain('arriveWake(held.frameKey');
+    // A pass (WakeReplayPasses) re-arrives each held wake through arriveHeldWake, into the arrival itself.
+    expect(body(service, 'rearriveHeldWakes')).toContain('WAKE_PASSES.trigger(');
+    expect(body(service, 'arriveHeldWake')).toContain('arriveWake(held.frameKey');
     const arrive = body(service, 'arriveWake');
     expect(arrive).toContain('val ticket = WAKE_ORDER.arrive(');
     expect(arrive).toContain('WAKE_FETCH_POOL.execute');
@@ -74,6 +76,18 @@ describe("a held wake's replay", () => {
       );
     }
     expect(body(service, 'finishHeldWake')).toContain('HeldFrames.wakeLevel(replay)');
+    // The pass is said once, with its counts.
+    expect(body(service, 'sayPass')).toContain('HeldFrames.passLevel(report.replays, stopped)');
+  });
+
+  it('watches the real recovery event, and waits for an unmetered network under Data Saver', () => {
+    const watch = body(service, 'watchRecovery');
+    expect(watch).toContain('registerDefaultNetworkCallback(');
+    expect(watch).toContain('NetworkDiagnostics.recovery(');
+    expect(watch).toContain('ACTION_RESTRICT_BACKGROUND_CHANGED');
+    expect(body(service, 'sayPass')).toContain('watchRecovery()');
+    expect(body(read(WORKER), 'replayWakes')).toContain('enqueueUnmetered(applicationContext)');
+    expect(body(read(WORKER), 'enqueueUnmetered')).toContain('NetworkType.UNMETERED');
   });
 
   it('posts and withdraws the not-loaded line only through the locked shade (SHOULD 4)', () => {
@@ -91,15 +105,22 @@ describe("a held wake's replay", () => {
   });
 
   it('a process start hands every held frame back to its job (SHOULD 5)', () => {
-    expect(read(APP)).toContain('HeldFrameWorker.resumeAtStart(this)');
+    // Off the main thread: it reads the store.
+    expect(read(APP)).toMatch(/Thread\(\{ HeldFrameWorker\.resumeAtStart\(this\) \}/);
     expect(body(read(WORKER), 'resumeAtStart')).toContain('enqueue(context, it)');
   });
 
-  it('a live copy of a held wake draws it once: deferred while the replay runs, the held copy settled otherwise', () => {
+  it('a wake is drawn once, whichever copy decrypts first: both paths claim it in the durable ledger', () => {
     const fetched = body(service, 'onWakeFetched');
-    expect(fetched.indexOf('HELD_WAKES_IN_FLIGHT.containsKey(queuedMessageId)')).toBeLessThan(
+    expect(fetched.indexOf('HeldFrameWorker.claimDraw(this, queuedMessageId)')).toBeGreaterThan(0);
+    expect(fetched.indexOf('HeldFrameWorker.claimDraw(this, queuedMessageId)')).toBeLessThan(
       fetched.indexOf('dispatchPush(outcome.fields)')
     );
+    const replay = body(service, 'replayWakeFrameOnLane');
+    expect(replay.indexOf('HeldFrameWorker.claimDraw(this, held.frameKey)')).toBeLessThan(
+      replay.indexOf('replayDecryptOnLane(')
+    );
+    expect(replay).toContain('HeldFrameWorker.releaseDraw(this, held.frameKey)');
     expect(fetched.indexOf('supersedeHeldWake(queuedMessageId)')).toBeLessThan(
       fetched.indexOf('dispatchPush(outcome.fields)')
     );

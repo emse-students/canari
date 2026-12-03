@@ -52,6 +52,19 @@ object NetworkDiagnostics {
 
     private fun flag(value: Boolean?): String = value?.toString() ?: "?"
 
+    /** Whether Data Saver withholds the network from this app in the background. */
+    fun restricted(status: Int?): Boolean = status == RESTRICT_BACKGROUND_ENABLED
+
+    /**
+     * WHETHER A NETWORK EVENT IS A RECOVERY a held wake waits for (2026-12-03, review of #4398): the
+     * default network is VALIDATED and it is not the one the last pass already found validated - a new
+     * network, or one that just passed validation. Repeated callbacks for the same validated network
+     * (a signal-strength change) are not. [lastValidated] is the handle of the network a recovery was
+     * last raised for, null when none was.
+     */
+    fun recovery(lastValidated: Long?, network: Long, validated: Boolean): Boolean =
+        validated && network != lastValidated
+
     /**
      * The fragment appended to a failure line: `net(restrictBackground=disabled active=true
      * internet=true validated=false)`. An `ENABLED` restriction or a network that is not validated

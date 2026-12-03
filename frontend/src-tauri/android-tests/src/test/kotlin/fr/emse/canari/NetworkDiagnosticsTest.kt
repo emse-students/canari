@@ -3,6 +3,8 @@ package fr.emse.canari
 import fr.emse.canari.push.NetworkDiagnostics
 import fr.emse.canari.push.NetworkDiagnostics.State
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The fragment that tells a resolver failure from an OS withholding the network (`NetworkDiagnostics`). */
@@ -31,5 +33,20 @@ class NetworkDiagnosticsTest {
     @Test
     fun `a state that could not be read says so`() {
         assertEquals("net(restrictBackground=? active=? internet=? validated=?)", NetworkDiagnostics.line(State.UNREAD))
+    }
+
+    @Test
+    fun `only Data Saver's enabled verdict restricts the app`() {
+        assertTrue(NetworkDiagnostics.restricted(3))
+        listOf(1, 2, 7, null).forEach { assertFalse("$it", NetworkDiagnostics.restricted(it)) }
+    }
+
+    /** The real event a held wake waits for: a validated network the last pass did not already have. */
+    @Test
+    fun `a recovery is a validated network not already seen validated`() {
+        assertTrue("first validated network", NetworkDiagnostics.recovery(null, 10L, validated = true))
+        assertTrue("a new network", NetworkDiagnostics.recovery(10L, 11L, validated = true))
+        assertFalse("the same network again (a signal change)", NetworkDiagnostics.recovery(10L, 10L, validated = true))
+        assertFalse("not validated", NetworkDiagnostics.recovery(null, 10L, validated = false))
     }
 }

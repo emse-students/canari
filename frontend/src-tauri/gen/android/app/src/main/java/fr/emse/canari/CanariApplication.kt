@@ -77,8 +77,9 @@ class CanariApplication : Application() {
         recordInstallerPackage()
         logWebViewVersion()
         reportPreviousProcessExit()
-        // An app that died in front left its held frames with no job: they get it back here.
-        HeldFrameWorker.resumeAtStart(this)
+        // An app that died in front left its held frames with no job: they get it back here - OFF the
+        // main thread, since it reads the store.
+        Thread({ HeldFrameWorker.resumeAtStart(this) }, "canari-held-resume").start()
         // Before any push can be handled by this process: the key that seals the native caches,
         // created here and nowhere else ([NativeCacheKey]).
         try {

@@ -24,9 +24,9 @@ class WakeAnswerTest {
 
     @Test
     fun `every other answer is a failure that names its stage`() {
-        assertEquals(Outcome.Failed("transport", unreachable = true), WakeAnswer.classify(null, null, null))
+        assertEquals(Outcome.Failed("transport", unanswered = true), WakeAnswer.classify(null, null, null))
         assertEquals(Outcome.Failed("http-403"), WakeAnswer.classify(403, null, null))
-        assertEquals(Outcome.Failed("http-502"), WakeAnswer.classify(502, "frame", frame))
+        assertEquals(Outcome.Failed("http-502", unanswered = true), WakeAnswer.classify(502, "frame", frame))
         assertEquals(Outcome.Failed("unknown-status"), WakeAnswer.classify(200, "later", null))
         assertEquals(Outcome.Failed("unknown-status"), WakeAnswer.classify(200, null, frame))
         assertEquals(Outcome.Failed("frame-without-fields"), WakeAnswer.classify(200, "frame", null))
@@ -37,19 +37,24 @@ class WakeAnswerTest {
     }
 
     /**
-     * ONLY A SERVER NEVER REACHED IS HELD FOR A REPLAY (2026-12-03): a transport failure, and a budget
-     * spent still connecting. A server that answered, or had the request when the budget ran out, is
-     * not one a network coming back would change.
+     * ONLY A SERVER ANSWER ENDS A HOLD (2026-12-03, review of #4398). A fetch that never started (a
+     * pool backlog, a missing context), never got an answer (transport, every deadline phase) or got
+     * one that answers nothing about the row (5xx, 408, 429) is UNANSWERED and stays held: a burst of
+     * held wakes on a four-thread pool ends in `deadline-queued` for most of them, and those were
+     * never fetched. A 4xx or an answer the client cannot read is a verdict.
      */
     @Test
-    fun `only a fetch that never reached the server is unreachable`() {
-        assertTrue(WakeAnswer.classify(null, null, null).let { it is Outcome.Failed && it.unreachable })
-        assertEquals(Outcome.Failed("deadline-connecting", unreachable = true), WakeAnswer.deadline(WakeAnswer.PHASE_CONNECTING))
-        assertEquals(Outcome.Failed("deadline-awaiting-response"), WakeAnswer.deadline("awaiting-response"))
-        assertEquals(Outcome.Failed("deadline-reading-body"), WakeAnswer.deadline("reading-body"))
-        assertEquals(Outcome.Failed("deadline-queued"), WakeAnswer.deadline("queued"))
-        listOf(WakeAnswer.classify(403, null, null), WakeAnswer.classify(200, "later", null)).forEach {
-            assertFalse((it as Outcome.Failed).unreachable)
+    fun `a fetch that never started or never got an answer is unanswered`() {
+        assertTrue(WakeAnswer.classify(null, null, null).let { it is Outcome.Failed && it.unanswered })
+        listOf(WakeAnswer.PHASE_CONNECTING, "awaiting-response", "reading-body", "queued").forEach {
+            assertEquals(Outcome.Failed("deadline-$it", unanswered = true), WakeAnswer.deadline(it))
+        }
+        assertEquals(Outcome.Failed("deadline-queued", unanswered = true), WakeAnswer.notStarted("deadline-queued"))
+        listOf(500, 502, 503, 408, 429).forEach {
+            assertTrue("$it", (WakeAnswer.classify(it, null, null) as Outcome.Failed).unanswered)
+        }
+        listOf(WakeAnswer.classify(403, null, null), WakeAnswer.classify(404, null, null), WakeAnswer.classify(200, "later", null)).forEach {
+            assertFalse((it as Outcome.Failed).unanswered)
         }
     }
 

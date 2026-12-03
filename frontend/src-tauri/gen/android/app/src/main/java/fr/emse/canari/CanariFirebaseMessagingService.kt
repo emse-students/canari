@@ -38,7 +38,6 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
 import fr.emse.canari.call.RingClosed
@@ -84,6 +83,7 @@ import fr.emse.canari.push.WakeOrder
 import fr.emse.canari.push.NetworkDiagnostics
 import fr.emse.canari.push.HeldStore
 import fr.emse.canari.push.WakeLineShade
+import fr.emse.canari.push.WakeReplayPasses
 import fr.emse.canari.push.FixedNotifIds
 import fr.emse.canari.push.SocialPushIcon
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -437,13 +437,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         /** The extra the "could not be loaded" line carries its identity in ([WakeLineShade]). */
         private const val EXTRA_WAKE_LINE_ID = "fr.emse.canari.WAKE_LINE_ID"
 
+        /** The one thread a pass over the held wakes waits on ([WakeReplayPasses]); it blocks, nothing else does. */
+        private val WAKE_PASS_THREAD: ExecutorService =
+            Executors.newSingleThreadExecutor { r -> Thread(r, "canari-wake-pass") }
+
         /**
-         * The held wakes whose replay is running in this process, by queued id, each with the verdict
-         * its replay completes. NOT a termination record - the store is - only what keeps two
-         * triggers (the job, an arriving push) from replaying the same wake side by side, and what a
-         * live copy of the same wake defers to ([onWakeFetched]).
+         * The held wakes' passes: ONE at a time, a probe first, then two at a time - half of
+         * [WAKE_FETCH_POOL], which live wakes share - stopped at the first fact about the device.
          */
-        private val HELD_WAKES_IN_FLIGHT = ConcurrentHashMap<String, CompletableFuture<HeldFrames.Replay>>()
+        private val WAKE_PASSES = WakeReplayPasses(batchSize = 2) { WAKE_PASS_THREAD.execute(it) }
+
+        /** Whether this process watches for the network's recovery ([watchRecovery]): once per process. */
+        private val RECOVERY_WATCHED = AtomicBoolean(false)
 
         /**
          * How many Welcomes for each group are queued on [MLS_PUSH_LANE] and not yet finished.
@@ -6806,7 +6811,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      *
      * A FAILED FETCH IS NEVER DRAWN AS THE GENERIC TEXT. It is logged at ERROR with its stage, and a
      * visible frame gets a notification that SAYS the message could not be loaded; a silent one gets
-     * the line only. A fetch that never reached the server ([WakeAnswer.Outcome.Failed.unreachable])
+     * the line only. A fetch the server never answered ([WakeAnswer.Outcome.Failed.unanswered])
      * is HELD and replayed once a network is back ([HeldFrameWorker]); any other failure leaves the
      * row queued for the next open.
      */
@@ -6865,7 +6870,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 Log.e(TAG, "[PUSH_WAKE] deadline NOT scheduled queued=$queuedMessageId (${e.javaClass.simpleName}) - settled as not loaded at once")
             },
         ) {
-            onSettled(WakeAnswer.Outcome.Failed("deadline"))
+            onSettled(WakeAnswer.notStarted("deadline"))
         }
         val settle = { outcome: WakeAnswer.Outcome ->
             try {
@@ -6888,7 +6893,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
         try {
             WAKE_FETCH_POOL.execute {
-                var outcome: WakeAnswer.Outcome = WakeAnswer.Outcome.Failed("uncaught")
+                var outcome: WakeAnswer.Outcome = WakeAnswer.notStarted("uncaught")
                 var wl: PowerManager.WakeLock? = null
                 try {
                     // What is left of the fetch's budget: a fetch that waited its turn here gets the
@@ -6896,7 +6901,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // says so - no second line here).
                     val remainingMs = WAKE_FETCH_BUDGET_MS - (System.nanoTime() - arrivedAtNs) / 1_000_000L
                     if (remainingMs <= 0) {
-                        outcome = WakeAnswer.Outcome.Failed("deadline-queued")
+                        outcome = WakeAnswer.notStarted("deadline-queued")
                     } else {
                         wl = (getSystemService(Context.POWER_SERVICE) as PowerManager)
                             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "canari:fcm_wake_fetch")
@@ -6914,7 +6919,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // Never expected (the pool is never shut down) - and if it ever is, the ticket is settled
             // HERE, so no later push waits even for the deadline.
             Log.e(TAG, "[PUSH_WAKE] fetch NOT scheduled queued=$queuedMessageId: ${e.message}") // log-safe: message of a system or native call (RejectedExecutionException); this try parses and names no user input
-            settle(WakeAnswer.Outcome.Failed("not-scheduled"))
+            settle(WakeAnswer.notStarted("not-scheduled"))
         }
     }
 
@@ -6939,7 +6944,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             WakeAnswer.deadline(phase.get())
         } catch (e: java.util.concurrent.ExecutionException) {
             Log.e(TAG, "[PUSH_WAKE] fetch threw queued=$queuedMessageId: ${throwableSite(e.cause ?: e)}")
-            WakeAnswer.Outcome.Failed("uncaught")
+            WakeAnswer.notStarted("uncaught")
         }
     }
 
@@ -6963,12 +6968,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     ) {
         when (outcome) {
             is WakeAnswer.Outcome.Frame -> {
-                // THE SAME WAKE IS NEVER DRAWN TWICE. A push path never persists `mls.bin`, so a held
-                // copy of this wake replayed after this dispatch would decrypt and draw it again:
-                // a copy whose replay is running draws it (this one defers), and a copy waiting in
-                // the store is taken out before this one is dispatched.
-                if (HELD_WAKES_IN_FLIGHT.containsKey(queuedMessageId)) {
-                    Log.d(TAG, "[PUSH_WAKE] fetched queued=$queuedMessageId - its held copy is being replayed and draws it, this one is not dispatched")
+                // THE SAME WAKE IS NEVER DRAWN TWICE. A push path never persists `mls.bin`, so the
+                // same frame decrypts again: a held copy's replay, a redelivered live copy. Whoever
+                // draws CLAIMS the queued id in a durable record first ([DrawnWakes]); a claim refused
+                // means it was drawn here already. A silent frame draws nothing, and claims nothing.
+                val visible = outcome.fields["silent"] != "true"
+                if (visible && !HeldFrameWorker.claimDraw(this, queuedMessageId)) {
+                    Log.d(TAG, "[PUSH_WAKE] fetched queued=$queuedMessageId - already drawn on this device, not dispatched again")
                     return
                 }
                 supersedeHeldWake(queuedMessageId)
@@ -6980,12 +6986,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             is WakeAnswer.Outcome.Failed -> {
                 Log.e(TAG, "[PUSH_WAKE] fetch FAILED queued=$queuedMessageId stage=${outcome.stage} silent=$silent mentionsOnly=$mentionsOnly - " +
                     when {
-                        outcome.unreachable && silent -> "nothing drawn, held for a replay once a network is back"
-                        outcome.unreachable -> "drawn as not loaded, held for a replay once a network is back"
+                        outcome.unanswered && silent -> "nothing drawn, held for a replay once a network is back"
+                        outcome.unanswered -> "drawn as not loaded, held for a replay once a network is back"
                         silent -> "nothing drawn, the frame stays queued for the next open"
                         else -> "drawn as not loaded, the frame stays queued for the next open"
                     })
-                if (!outcome.unreachable) {
+                if (!outcome.unanswered) {
                     if (!silent) wakeLineShade(mentionsOnly).post()
                     return
                 }
@@ -7013,8 +7019,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         phase: AtomicReference<String>,
         replay: Boolean,
     ): WakeAnswer.Outcome {
-        val ctx = MlsContextLoader.loadPushContext(this) ?: return WakeAnswer.Outcome.Failed("no-push-context")
-        val secret = retrievePushSecret(this) ?: return WakeAnswer.Outcome.Failed("no-push-secret")
+        val ctx = MlsContextLoader.loadPushContext(this) ?: return WakeAnswer.notStarted("no-push-context")
+        val secret = retrievePushSecret(this) ?: return WakeAnswer.notStarted("no-push-secret")
         val url = URL(
             "${ctx.baseUrl}/api/mls/push/wake" +
                 "?messageId=${java.net.URLEncoder.encode(queuedMessageId, "UTF-8")}" +
@@ -7056,7 +7062,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             } catch (e: Exception) {
                 if (replay) Log.d(TAG, "[PUSH_WAKE] unreadable body: ${e.javaClass.simpleName}")
                 else Log.e(TAG, "[PUSH_WAKE] unreadable body: ${e.javaClass.simpleName}")
-                return WakeAnswer.Outcome.Failed("unreadable-body")
+                return WakeAnswer.notStarted("unreadable-body")
             }
             val fields = json.optJSONObject("fields")?.let { obj ->
                 buildMap { obj.keys().forEach { key -> (obj.opt(key) as? String)?.let { put(key, it) } } }
@@ -7132,33 +7138,138 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     })
 
     /**
-     * EVERY HELD WAKE TAKES ITS PLACE AGAIN - for the replay job ([HeldFrameWorker]) and for a push
-     * arriving ([onMessageReceived], before its own ticket). In the order they were held, each
-     * through [arriveWake]: its ticket now, its fetch off the lane, its frame handed to the lane in
-     * that place. A wake whose replay is already running is not started twice - its running verdict is
-     * handed back. One that cannot be fetched now is ended or kept at once: the app in front keeps it
-     * (its engine owns the state); a signed-out device or another account answers nothing for it.
+     * THE HELD WAKES TAKE THEIR PLACE AGAIN, IN A PASS ([WakeReplayPasses]) - for the replay job
+     * ([HeldFrameWorker]), for a push arriving ([onMessageReceived], before its own ticket) and for
+     * the network's recovery ([watchRecovery]). One pass at a time: a trigger while one runs joins it.
+     * The first held wake re-arrives here, on this thread, so its ticket is taken before the caller's
+     * push takes its own; the rest follow two at a time; the pass stops at the first wake that meets a
+     * fact about the device (a server that does not answer, a held lock, the app in front), and the
+     * ones after it stay held, untried. The pass is said in ONE line when it ends ([sayPass]).
      *
-     * @return the verdict each replay completes with, in the order held
+     * @param source what triggered it, for the pass's line
      */
-    internal fun rearriveHeldWakes(source: String): List<CompletableFuture<HeldFrames.Replay>> {
-        val wakes = HeldFrames.wakesHeld(HeldFrameWorker.heldNow(this))
-        if (wakes.isEmpty()) return emptyList()
+    internal fun rearriveHeldWakes(source: String): CompletableFuture<WakeReplayPasses.Report> =
+        WAKE_PASSES.trigger(
+            heldWakes = { HeldFrames.wakesHeld(HeldFrameWorker.heldNow(this)) },
+            arrive = { held -> arriveHeldWake(held) },
+            onEnd = { report -> sayPass(source, report) },
+        )
+
+    /**
+     * ONE held wake takes its place: through [arriveWake] - its ticket now, its fetch off the lane -
+     * or ended at once when it cannot be fetched now: the app in front keeps it (its engine owns the
+     * state); a wake that names no account signed in now answers nothing and is dropped.
+     */
+    private fun arriveHeldWake(held: HeldFrame): CompletableFuture<HeldFrames.Replay> {
+        val verdict = CompletableFuture<HeldFrames.Replay>()
         val userId = if (PushRegistrationEnd.isSignedOut(this)) null else MlsContextLoader.loadUserId(this)
-        Log.d(TAG, "[PUSH_WAKE] re-arriving ${wakes.size} held wake(s) source=$source")
-        return wakes.map { held ->
-            val future = CompletableFuture<HeldFrames.Replay>()
-            val running = HELD_WAKES_IN_FLIGHT.putIfAbsent(held.frameKey, future)
-            if (running != null) return@map running
-            when {
-                MainActivity.isInForeground -> finishHeldWake(held, HeldFrames.Replay.FOREGROUND, "the app is in front")
-                !HeldFrames.belongsTo(held, userId) ->
-                    finishHeldWake(held, HeldFrames.Replay.GONE, "no account it was pushed for is signed in")
-                else -> arriveWake(held.frameKey, held.fields["silent"] == "true", replay = true) { outcome ->
-                    onHeldWakeFetched(held, outcome)
-                }
+        when {
+            MainActivity.isInForeground -> finishHeldWake(held, HeldFrames.Replay.FOREGROUND, "the app is in front", verdict)
+            !HeldFrames.belongsTo(held, userId) ->
+                finishHeldWake(held, HeldFrames.Replay.GONE, "it names no account signed in now - dropped", verdict)
+            else -> arriveWake(held.frameKey, held.fields["silent"] == "true", replay = true) { outcome ->
+                onHeldWakeFetched(held, outcome, verdict)
             }
-            future
+        }
+        return verdict
+    }
+
+    /**
+     * A pass ended: its ONE line, with its counts. Stopped by a server that did not answer, it says the
+     * network's state, and this process starts watching for the network's recovery ([watchRecovery]).
+     */
+    private fun sayPass(source: String, report: WakeReplayPasses.Report) {
+        val stopped = report.stoppedAt
+        if (report.replays.isEmpty()) {
+            Log.d(TAG, "[PUSH_WAKE] replay pass source=$source - no wake held")
+            return
+        }
+        val upgradedCount = report.count(HeldFrames.Replay.UPGRADED)
+        val replayedCount = report.count(HeldFrames.Replay.REPLAYED)
+        val drainedCount = report.count(HeldFrames.Replay.DRAINED)
+        val consumedCount = report.count(HeldFrames.Replay.CONSUMED) + report.count(HeldFrames.Replay.GONE)
+        val keptCount = report.replays.count { HeldFrames.keeps(it) } + report.untried
+        val verdict = stopped?.name ?: "none"
+        val net = if (stopped == HeldFrames.Replay.STILL_UNREACHABLE) networkState() else ""
+        val line = "[PUSH_WAKE] replay pass source=$source upgraded=$upgradedCount replayed=$replayedCount drained=$drainedCount " +
+            "ended=$consumedCount kept=$keptCount stoppedAt=$verdict $net" // log-safe: a source label, counts, an enum constant's name and NetworkDiagnostics.line
+        when (HeldFrames.passLevel(report.replays, stopped)) {
+            HeldFrames.Level.DEBUG -> Log.d(TAG, line)
+            HeldFrames.Level.INFO -> Log.iRecorded(TAG, line)
+            HeldFrames.Level.WARN -> Log.w(TAG, line)
+            HeldFrames.Level.ERROR -> Log.e(TAG, line)
+        }
+        if (stopped == HeldFrames.Replay.STILL_UNREACHABLE) watchRecovery()
+    }
+
+    /** Whether Data Saver withholds the metered network from this app in the background now. */
+    internal fun backgroundRestricted(): Boolean = try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        NetworkDiagnostics.restricted(cm.restrictBackgroundStatus)
+    } catch (e: Exception) {
+        Log.w(TAG, "backgroundRestricted: unreadable: ${e.javaClass.simpleName}")
+        false
+    }
+
+    /**
+     * THE REAL EVENT A HELD WAKE WAITS FOR, WATCHED WHILE THIS PROCESS LIVES (2026-12-03, review of
+     * #4398). A pass that met a server not answering on a network the system validated ends; what
+     * changes that is the network changing - a new default network passing validation
+     * ([NetworkDiagnostics.recovery]) or Data Saver letting the app back on the network
+     * (`ACTION_RESTRICT_BACKGROUND_CHANGED`, delivered only to a receiver registered at run time).
+     * Either starts a pass. Registered once per process, on the application context; a process that
+     * dies takes the watch with it, and the events that outlive it are the job's: its `CONNECTED`
+     * constraint, the `UNMETERED` one under Data Saver ([HeldFrameWorker]), a push, the next start.
+     */
+    private fun watchRecovery() {
+        if (!RECOVERY_WATCHED.compareAndSet(false, true)) return
+        val app = applicationContext
+        try {
+            val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            // The network the failed pass ran on is not a recovery: only one validated AFTER it is.
+            val current = cm.activeNetwork
+            val currentValidated = current?.let { cm.getNetworkCapabilities(it) }
+                ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            val lastValidated = java.util.concurrent.atomic.AtomicReference<Long?>(
+                if (currentValidated) current?.networkHandle else null
+            )
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                    val validated = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    if (!NetworkDiagnostics.recovery(lastValidated.get(), network.networkHandle, validated)) return
+                    lastValidated.set(network.networkHandle)
+                    replayOnRecovery(app, "network")
+                }
+
+                override fun onLost(network: android.net.Network) {
+                    lastValidated.compareAndSet(network.networkHandle, null)
+                }
+            })
+            androidx.core.content.ContextCompat.registerReceiver(
+                app,
+                object : android.content.BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        if (NetworkDiagnostics.restricted(cm.restrictBackgroundStatus)) return
+                        replayOnRecovery(app, "data-saver")
+                    }
+                },
+                android.content.IntentFilter(android.net.ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            Log.d(TAG, "[PUSH_WAKE] watching for the network's recovery while this process lives")
+        } catch (e: Exception) {
+            RECOVERY_WATCHED.set(false)
+            Log.e(TAG, "[PUSH_WAKE] the network's recovery cannot be watched - the job, a push or the next start replays the held wakes: ${throwableSite(e)}")
+        }
+    }
+
+    /** A recovery event: a pass, unless the app is in front (its engine drains) or nothing is held. */
+    private fun replayOnRecovery(app: Context, source: String) {
+        try {
+            if (MainActivity.isInForeground || !HeldFrameWorker.holdsWakes(app)) return
+            CanariFirebaseMessagingService().attachedTo(app).rearriveHeldWakes(source)
+        } catch (e: Throwable) {
+            Log.e(TAG, "[PUSH_WAKE] a recovery could not start a pass: ${throwableSite(e)}")
         }
     }
 
@@ -7167,10 +7278,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * or its frame handed to the lane at this place ([runSerializedWithWakeLock] inside a release
      * goes straight in) and decrypted in the replay's mode ([replayWakeFrameOnLane]).
      */
-    private fun onHeldWakeFetched(held: HeldFrame, outcome: WakeAnswer.Outcome) {
+    private fun onHeldWakeFetched(held: HeldFrame, outcome: WakeAnswer.Outcome, verdict: CompletableFuture<HeldFrames.Replay>) {
         val stage = (outcome as? WakeAnswer.Outcome.Failed)?.stage
         when (val step = HeldFrames.afterWakeFetch(outcome, MainActivity.isInForeground)) {
-            is HeldFrames.WakeStep.Done -> finishHeldWake(held, step.replay, stage?.let { "stage=$it" })
+            is HeldFrames.WakeStep.Done -> finishHeldWake(held, step.replay, stage?.let { "stage=$it" }, verdict)
             is HeldFrames.WakeStep.Decrypt -> runSerializedWithWakeLock("held_wake_replay") {
                 var failure: String? = null
                 val replay = try {
@@ -7179,7 +7290,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     failure = "threw at ${throwableSite(e)}"
                     HeldFrames.Replay.FAILED
                 }
-                finishHeldWake(held, replay, failure)
+                finishHeldWake(held, replay, failure, verdict)
             }
         }
     }
@@ -7188,8 +7299,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * A held wake's fetched frame, ON THE LANE, in the replay's mode. Still held? A live copy of the
      * same wake that was dispatched meanwhile took it out of the store ([supersedeHeldWake]) and
      * draws it: nothing here. A silent frame runs as the silent push it is ([handleMlsFrame] never
-     * draws for one); a visible one goes through [replayDecryptOnLane], which posts nothing for a
-     * frame already read.
+     * draws for one). A visible one CLAIMS its draw ([HeldFrameWorker.claimDraw]) - refused when a
+     * live copy already drew it - and goes through [replayDecryptOnLane], which posts nothing for a
+     * frame already read; a claim whose draw did not happen is released for the next replay.
      */
     private fun replayWakeFrameOnLane(held: HeldFrame, fields: Map<String, String>): HeldFrames.Replay {
         val stillHeld = HeldFrames.wakesHeld(HeldFrameWorker.heldNow(this)).any { it.frameKey == held.frameKey }
@@ -7198,25 +7310,31 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             handleMlsFrame(fields, silent = true)
             return HeldFrames.Replay.REPLAYED
         }
-        return replayDecryptOnLane(fields, replacing = emptySet(), shownAs = HeldFrames.ofWakeShown(held.placeholderStamps.isNotEmpty()))
+        if (!HeldFrameWorker.claimDraw(this, held.frameKey)) return HeldFrames.Replay.GONE
+        val replay = replayDecryptOnLane(fields, replacing = emptySet(), shownAs = HeldFrames.ofWakeShown(held.placeholderStamps.isNotEmpty()))
+        if (HeldFrames.keeps(replay)) HeldFrameWorker.releaseDraw(this, held.frameKey)
+        return replay
     }
 
     /**
-     * WHERE A HELD WAKE'S REPLAY ENDS, AND ITS ONE LINE. A verdict on the wake settles it and - only
-     * once the message was drawn or drained, and only if the line stands for no other held wake -
-     * withdraws the "could not be loaded" line, both in one step under [HeldStore.LOCK]. Said once, at
-     * [HeldFrames.wakeLevel]: a server unreachable again carries the network's state. The verdict
-     * completes whoever waits for it, whatever happened here.
+     * WHERE A HELD WAKE'S REPLAY ENDS. A verdict on the wake settles it and - once the line is false
+     * and stands for no other held wake - withdraws the "could not be loaded" line, both in one step
+     * under [HeldStore.LOCK]. Its own line is debug unless it accuses something of its own
+     * ([HeldFrames.wakeLevel]); the pass says the counts. [verdict] is completed whatever happened here.
      */
-    private fun finishHeldWake(held: HeldFrame, replay: HeldFrames.Replay, detail: String?) {
+    private fun finishHeldWake(
+        held: HeldFrame,
+        replay: HeldFrames.Replay,
+        detail: String?,
+        verdict: CompletableFuture<HeldFrames.Replay>,
+    ) {
         val queuedMessageId = held.frameKey
         try {
             val withdrawn = if (HeldFrames.keeps(replay)) false else synchronized(HeldStore.LOCK) {
                 wakeLineShade(mentionsOnly = true).withdrawIf(replay, { HeldFrameWorker.heldNow(this) }, held)
                     .also { HeldFrameWorker.settleWake(this, held) }
             }
-            val net = if (replay == HeldFrames.Replay.STILL_UNREACHABLE) networkState() else ""
-            val line = "[PUSH_WAKE] replay ${replay.name} queued=$queuedMessageId lineWithdrawn=$withdrawn ${detail.orEmpty()} $net" // log-safe: an enum constant's name, a queued id, a boolean, a stage token or a throw site, and NetworkDiagnostics.line
+            val line = "[PUSH_WAKE] replay ${replay.name} queued=$queuedMessageId lineWithdrawn=$withdrawn ${detail.orEmpty()}" // log-safe: an enum constant's name, a queued id, a boolean, a stage token or a throw site
             when (HeldFrames.wakeLevel(replay)) {
                 HeldFrames.Level.DEBUG -> Log.d(TAG, line)
                 HeldFrames.Level.INFO -> Log.iRecorded(TAG, line)
@@ -7226,7 +7344,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         } catch (e: Throwable) {
             Log.e(TAG, "[PUSH_WAKE] replay of queued=$queuedMessageId could not be settled: ${throwableSite(e)}")
         } finally {
-            HELD_WAKES_IN_FLIGHT.remove(queuedMessageId)?.complete(replay)
+            verdict.complete(replay)
         }
     }
 
