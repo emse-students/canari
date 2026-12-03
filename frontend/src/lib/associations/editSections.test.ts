@@ -6,7 +6,11 @@
  * route segment now, which makes the segment user input: `mayOpenEditSection` is what refuses it.
  */
 import { describe, it, expect } from 'vitest';
-import { ASSOCIATION_ADMIN_PRESET, AssociationPermissionFlag } from '$lib/associations/api';
+import {
+  ASSOCIATION_ADMIN_PRESET,
+  AssociationPermissionFlag,
+  PUBLISHER_PRESET,
+} from '$lib/associations/api';
 import {
   EDIT_SECTIONS,
   EDIT_SECTIONS_BY_KIND,
@@ -14,7 +18,6 @@ import {
   mayEnterEditArea,
   adminPresetFor,
   entityBase,
-  firstAdminPresetFor,
   kindHasSection,
   kindOffersFlag,
   permissionMaskFor,
@@ -22,7 +25,7 @@ import {
   editSectionHref,
   editTrail,
   mayOpenEditSection,
-  memberGrantable,
+  newMemberDefaultFor,
   parseEditSection,
   visibleEditSections,
 } from './editSections';
@@ -132,18 +135,55 @@ describe('which sections a reader may open', () => {
     expect(mayOpenEditSection('audience', editRights({ ...none, isSuperAdmin: true }))).toBe(true);
   });
 
-  it("keeps an institution's roster to the global admin, and an association's to MANAGE_MEMBERS", () => {
+  // Owner, 2026-12-02: "les institutions devraient pouvoir se gerer elle-meme au niveau de leurs
+  // membres, commes les associations" - the roster is MANAGE_MEMBERS on every kind.
+  it("opens an institution's roster to its own MANAGE_MEMBERS holder, as an association's", () => {
     const manager = withFlags(AssociationPermissionFlag.MANAGE_MEMBERS);
-    expect(mayOpenEditSection('members', editRights(manager, 'institution'))).toBe(false);
-    expect(
-      mayOpenEditSection('members', editRights({ ...none, isSuperAdmin: true }, 'institution'))
-    ).toBe(false);
+    expect(mayOpenEditSection('members', editRights(manager, 'institution'))).toBe(true);
+    expect(mayOpenEditSection('members', editRights(manager))).toBe(true);
     expect(
       mayOpenEditSection('members', editRights({ ...none, isGlobalAdmin: true }, 'institution'))
     ).toBe(true);
-    expect(mayOpenEditSection('members', editRights(manager))).toBe(true);
-    // Archiving still reads MANAGE_MEMBERS on an institution: only the roster moved.
-    expect(mayOpenEditSection('danger', editRights(manager, 'institution'))).toBe(true);
+    // A member without the right, and a BDE star (no BDE governs an institution), do not.
+    expect(
+      mayOpenEditSection(
+        'members',
+        editRights(withFlags(AssociationPermissionFlag.POST_AS_ASSO), 'institution')
+      )
+    ).toBe(false);
+    expect(
+      mayOpenEditSection('members', editRights({ ...none, isSuperAdmin: true }, 'institution'))
+    ).toBe(false);
+    // Its archive stays the platform admin's (lead, 2026-12-02): the roster is not the danger zone.
+    expect(mayOpenEditSection('danger', editRights(manager, 'institution'))).toBe(false);
+    expect(
+      mayOpenEditSection('danger', editRights({ ...none, isGlobalAdmin: true }, 'institution'))
+    ).toBe(true);
+    expect(mayOpenEditSection('danger', editRights(manager, 'association'))).toBe(true);
+  });
+
+  it("keeps an institution's BDE-only flags out of its manager's reach, even when it holds them", () => {
+    const F = AssociationPermissionFlag;
+    const holder = withFlags(F.MANAGE_MEMBERS, F.MODERATE, F.VALIDATE_EVENTS, F.MANAGE_ASSO);
+    expect(editRights(holder, 'institution').grantable).toBe(F.MANAGE_MEMBERS);
+    expect(editRights(holder, 'association').grantable & F.MODERATE).toBe(F.MODERATE);
+    expect(editRights({ ...none, isGlobalAdmin: true }, 'institution').grantable & F.MODERATE).toBe(
+      F.MODERATE
+    );
+  });
+
+  it("caps what an institution's manager may grant at its own row, never at the BDE tier", () => {
+    const F = AssociationPermissionFlag;
+    const own = withFlags(F.MANAGE_MEMBERS, F.POST_AS_ASSO);
+    expect(editRights(own, 'institution').grantable).toBe(F.MANAGE_MEMBERS | F.POST_AS_ASSO);
+    // The super-admin tier is dropped on an institution, whatever the context says.
+    expect(editRights({ ...own, isSuperAdmin: true }, 'institution').grantable).toBe(
+      F.MANAGE_MEMBERS | F.POST_AS_ASSO
+    );
+    expect(editRights({ ...own, isSuperAdmin: true }, 'association').grantable).toBe(
+      editRights({ ...none, isGlobalAdmin: true }).grantable
+    );
+    expect(editRights(own, 'institution').grantable & F.MODERATE).toBe(0);
   });
 
   it('gives a BDE super-admin nothing on an institution: it has no governing BDE', () => {
@@ -362,23 +402,15 @@ describe('the permissions a kind offers are derived from its sections', () => {
     expect(adminPresetFor('association')).toBe(ASSOCIATION_ADMIN_PRESET);
   });
 
-  it("an institution's first admin never manages its members; other kinds get the full preset", () => {
-    expect(firstAdminPresetFor('institution') & F.MANAGE_MEMBERS).toBe(0);
-    expect(firstAdminPresetFor('institution')).toBe(
-      adminPresetFor('institution') & ~F.MANAGE_MEMBERS
-    );
-    expect(firstAdminPresetFor('association')).toBe(adminPresetFor('association'));
-    expect(firstAdminPresetFor('list')).toBe(adminPresetFor('list'));
+  it("hands an institution's first admin the same preset as any kind, MANAGE_MEMBERS included", () => {
+    expect(adminPresetFor('institution') & F.MANAGE_MEMBERS).toBe(F.MANAGE_MEMBERS);
   });
 
-  it("the roster editor never hands an institution's member MANAGE_MEMBERS, but can take it back", () => {
-    const all = 0xfff;
-    expect(memberGrantable('institution', all, 0) & F.MANAGE_MEMBERS).toBe(0);
-    expect(memberGrantable('institution', all, F.MANAGE_MEMBERS) & F.MANAGE_MEMBERS).toBe(
-      F.MANAGE_MEMBERS
-    );
-    expect(memberGrantable('association', all, 0)).toBe(all);
-    expect(memberGrantable('list', F.POST_AS_ASSO, 0)).toBe(F.POST_AS_ASSO);
+  it("defaults an institution's new member to the publisher preset only when it may be granted", () => {
+    expect(newMemberDefaultFor('institution', 0xffff)).toBe(PUBLISHER_PRESET);
+    expect(newMemberDefaultFor('institution', F.MANAGE_MEMBERS | F.POST_AS_ASSO)).toBe(0);
+    expect(newMemberDefaultFor('association', 0xffff)).toBe(0);
+    expect(newMemberDefaultFor('list', 0xffff)).toBe(0);
   });
 
   it('puts a list under /lists and every other kind under /associations', () => {

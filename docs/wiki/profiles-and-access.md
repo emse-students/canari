@@ -170,11 +170,12 @@ application computed from the same profile, so no application keeps a hard-coded
 - **D20 - A new publishing entity type, "Institution"** (Ecole, ME, Alumni association), beside
   association and list, to publish in its own name and propose events. Its members are added
   NOMINATIVELY by an admin: declaring "personnel ME" proves nothing (D8) and only informs the
-  directory. Since 2026-11-02 the server holds "an admin" to the PLATFORM administrator: adding,
-  editing or removing an institution's member is a 403
-  `ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY` for anyone else, its own members and a BDE
-  super-admin included, and handing one of its members `MANAGE_MEMBERS` is a 400 of the same code
-  ([association-permissions](association-permissions.md#the-grant-ceiling-who-may-write-which-bits-2026-11-02)).
+  directory. From 2026-11-02 to 2026-12-02 the server held "an admin" to the PLATFORM
+  administrator alone; **since 2026-12-02 (owner) an institution manages its own members as an
+  association does**: its `MANAGE_MEMBERS` holders, under the grant ceiling and the last-manager
+  guard, the first of them named by the platform admin
+  ([association-permissions](association-permissions.md#an-institution-manages-its-own-members-owner-2026-12-02)).
+  A BDE super-admin still never touches them (below).
   **No BDE manages an institution, ever** (owner, 2026-11-02: "une institution n'a personne au
   dessus"): its audience reaching a BDE's space confers no super-admin tier (archive, members,
   profile, audience, delete). `holdsBdeFlagOverSql` carries the condition once, so every management
@@ -2672,7 +2673,7 @@ An institution is an `associations` row of that type, so it reuses every mechani
   keeps deleting the associations and lists it governs. The edit page's `editRights(..).delete` follows (`editSections.ts`).
 - **Created by a global admin only** (D20, D24): `POST /api/associations` with `type: 'institution'` is a 403 for a BDE
   member holding MANAGE_ASSO, before any write. Since 2026-10-07 the UI is `/institutions/new` (button "Créer une institution" on `/institutions`, global admin only; the checkbox of `/associations/new` is gone), see [associations](frontend/modules/associations.md#one-header-and-one-creation-flow-for-the-three-directories-2026-10-07).
-- **Members are added nominatively** by the platform administrator alone (since 2026-11-02, D20 above; it was the existing member admin until then); **publishing in its name needs membership of it**
+- **Members are added nominatively** by its own `MANAGE_MEMBERS` holders or the platform administrator (since 2026-12-02, owner; the platform administrator alone from 2026-11-02, D20 above, [association-permissions](association-permissions.md#an-institution-manages-its-own-members-owner-2026-12-02)); **publishing in its name needs membership of it**
   with `POST_AS_ASSO`, exactly as for an association (being personnel gives no right, D34-D36). Events are proposed with
   `PROPOSE_EVENT` the same way; the post composer and the event picker are type-agnostic.
 - **Republishing**: `REPUBLISHING_ASSOCIATION_TYPES` is now `association, institution` (a list still does not); the

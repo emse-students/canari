@@ -5,7 +5,7 @@
 import type { LoadEvent } from '@sveltejs/kit';
 import { currentUserId } from '$lib/stores/user';
 import { checkSessionUserInBackground } from '$lib/utils/sessionProfileCheck';
-import { refresh } from '$lib/stores/auth';
+import { recoverSessionWithoutSavedUser } from '$lib/stores/auth';
 import { settleBootSession, startBootSession } from '$lib/stores/bootSession.svelte';
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
@@ -92,9 +92,11 @@ export const load = async (event: LoadEvent) => {
   // users abroad, 2026-11-05) - an SPA draws nothing until the root load resolves. The layout draws
   // the boot state meanwhile (`BootGate`), and `bootSession` navigates or says "unreachable" from
   // the refresh's own outcome. `event.fetch`, so SvelteKit does not warn on every navigation - see
-  // `refresh`.
+  // `refresh`. Through `recoverSessionWithoutSavedUser`, which sends nothing where the answer is
+  // already known (a signed-out iPhone carries no credential, and no cookie can exist there): the
+  // boot then goes straight to login.
   startBootSession({
-    refresh: () => refresh(event.fetch),
+    refresh: () => recoverSessionWithoutSavedUser(event.fetch),
     currentUserId,
     goToLogin: () => goToLoginOrGuestForm().catch(() => {}),
     onSessionKnown: checkSession,
