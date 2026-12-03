@@ -13,6 +13,7 @@ vi.mock('$lib/utils/hex', async (importOriginal) => ({
   saveMlsState,
 }));
 
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import { WebMlsService } from './WebMlsService';
 import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
 import { SavedStateUnopenedError } from '$lib/mls-client';
@@ -88,6 +89,8 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     // one production runs.
     persistCheckpoint: WebMlsService.prototype['persistCheckpoint'],
     holdRowsForExport: WebMlsService.prototype['holdRowsForExport'],
+    checkpointBody: WebMlsService.prototype['checkpointBody'],
+    checkpointTurns: new CheckpointTurns(),
     rowsOwed: new RowsOwedLedger(),
     bulkIngestObservers: [],
     writeCheckpoint: WebMlsService.prototype['writeCheckpoint'],

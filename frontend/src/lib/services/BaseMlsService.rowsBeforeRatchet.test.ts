@@ -17,6 +17,7 @@ vi.mock('$lib/utils/chat/history', () => ({
   noteFrameConsumed: vi.fn(),
 }));
 
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { closeMlsDb } from '$lib/utils/hex';
@@ -41,12 +42,16 @@ function makeCtx(observers: unknown[], overrides: Record<string, unknown> = {}) 
     durableApplied: 0,
     bulkIngestObservers: observers,
     writeCheckpoint: vi.fn().mockResolvedValue(undefined),
+    // The re-seal a device-key change runs (`changeDeviceKey`).
+    changeDeviceKeyImpl: vi.fn().mockResolvedValue(undefined),
     owedSendBurns: new Map(),
     unprovenSendRatchets: new Set(),
     sendRatchetsNotDurable: BaseMlsService.prototype['sendRatchetsNotDurable'],
     stageCheckpointLedgers: BaseMlsService.prototype['stageCheckpointLedgers'],
     emittedForCheckpoint: BaseMlsService.prototype['emittedForCheckpoint'],
     holdRowsForExport: BaseMlsService.prototype['holdRowsForExport'],
+    checkpointBody: BaseMlsService.prototype['checkpointBody'],
+    checkpointTurns: new CheckpointTurns(),
     rowsOwed: new RowsOwedLedger(),
     ...overrides,
   };
@@ -290,5 +295,130 @@ describe('BaseMlsService.persistCheckpoint - rows before ratchet', () => {
     const settleRow = await rowsOwed.owe();
     expect(rowsOwed.owedCount).toBe(1);
     settleRow();
+  });
+});
+
+/**
+ * ROWS BEFORE RATCHET, THE RE-SEAL (review of #3851): a device-key change exports the live state to
+ * re-seal it, so it takes the two holds a checkpoint takes, in the same order, and is refused as a
+ * checkpoint is when a row cannot be stored.
+ */
+describe('BaseMlsService.changeDeviceKey - rows before ratchet', () => {
+  const drainMicrotasks = async () => {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
+  const changeKey = (ctx: unknown, key: string): Promise<void> =>
+    (
+      BaseMlsService.prototype as unknown as { changeDeviceKey(k: string): Promise<void> }
+    ).changeDeviceKey.call(ctx, key);
+
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('waits for an owed row, THEN stores the buffered rows, THEN re-seals - and releases after it settled', async () => {
+    const order: string[] = [];
+    const rowsOwed = new RowsOwedLedger();
+    // A handler that decrypted and has not stored its row yet.
+    const settleRow = await rowsOwed.owe();
+    const observer = {
+      onBulkIngestStart: vi.fn(),
+      onBulkIngestEnd: vi.fn(),
+      holdRowsForCheckpoint: vi.fn(async () => {
+        order.push('buffered rows stored');
+        return () => order.push('rows released');
+      }),
+    };
+    const ctx = makeCtx([observer], {
+      rowsOwed,
+      changeDeviceKeyImpl: vi.fn(async () => {
+        order.push('re-seal');
+      }),
+    });
+
+    const change = changeKey(ctx, 'new-key');
+    await drainMicrotasks();
+    // Nothing is re-sealed, nor are the buffers asked, while the row is owed.
+    expect(order).toEqual([]);
+    order.push('row written');
+    settleRow();
+    await change;
+
+    expect(order).toEqual(['row written', 'buffered rows stored', 're-seal', 'rows released']);
+    expect(ctx.currentDeviceKeyB64).toBe('new-key');
+    // The decrypt gate is open again.
+    expect(rowsOwed['holds']).toBe(0);
+  });
+
+  it('a decrypt asked during the re-seal waits until it settled', async () => {
+    const rowsOwed = new RowsOwedLedger();
+    let finishReseal!: () => void;
+    const ctx = makeCtx([], {
+      rowsOwed,
+      changeDeviceKeyImpl: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishReseal = resolve;
+          })
+      ),
+    });
+
+    const change = changeKey(ctx, 'new-key');
+    await vi.waitFor(() => expect(ctx.changeDeviceKeyImpl).toHaveBeenCalledTimes(1));
+    let decrypting = false;
+    const mark = rowsOwed.owe().then((settleRow) => {
+      decrypting = true;
+      return settleRow;
+    });
+    await drainMicrotasks();
+    expect(decrypting).toBe(false);
+    finishReseal();
+    await change;
+    await drainMicrotasks();
+    expect(decrypting).toBe(true);
+    (await mark)();
+  });
+
+  it('is REFUSED while a row cannot be stored: nothing re-sealed, the key does not move, the gate reopens', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const rowsOwed = new RowsOwedLedger();
+    const ctx = makeCtx(
+      [
+        {
+          onBulkIngestStart: vi.fn(),
+          onBulkIngestEnd: vi.fn(),
+          holdRowsForCheckpoint: async () => {
+            throw new Error('store closed');
+          },
+        },
+      ],
+      { rowsOwed, changeDeviceKeyImpl: vi.fn() }
+    );
+
+    await expect(changeKey(ctx, 'new-key')).rejects.toBeInstanceOf(MlsCheckpointNotWrittenError);
+    expect(ctx.changeDeviceKeyImpl).not.toHaveBeenCalled();
+    expect(ctx.currentDeviceKeyB64).toBe('k');
+    expect(rowsOwed['holds']).toBe(0);
+  });
+
+  it('releases both holds when the re-seal itself fails, and keeps the old key', async () => {
+    const rowsOwed = new RowsOwedLedger();
+    const release = vi.fn();
+    const ctx = makeCtx(
+      [
+        {
+          onBulkIngestStart: vi.fn(),
+          onBulkIngestEnd: vi.fn(),
+          holdRowsForCheckpoint: async () => release,
+        },
+      ],
+      { rowsOwed, changeDeviceKeyImpl: vi.fn().mockRejectedValue(new Error('write refused')) }
+    );
+
+    await expect(changeKey(ctx, 'new-key')).rejects.toThrow('write refused');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(rowsOwed['holds']).toBe(0);
+    expect(ctx.currentDeviceKeyB64).toBe('k');
   });
 });
