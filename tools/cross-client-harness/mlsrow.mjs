@@ -173,10 +173,11 @@ export const assertRowOwns = (target, rowId) => assertCampaignOwned(target, rowI
  * THE STANDING BYSTANDER SEATS (lead decision, 2026-12-03). Since #3793 the "Nouvelle discussion" panel
  * creates a group only from at least TWO chosen people besides the creator, while every row of the
  * campaign was written as "W1 creates, then Adds the subject". The two accounts below are the dev-only
- * `third` and `fourth` of `test-accounts.json` (never a production account, never a device a row
- * opens): they are chosen at creation, so the subject is still Added afterwards. They hold seats and
- * no client - the invariant judges the row's own devices (`members`), and a row that counts seats
- * (`settled` in `settlerows.mjs`) counts these two as present from the start.
+ * `third` and `fourth` of `test-accounts.json` (never a production account). They ARE the accounts of
+ * W4 and W5 (`ACCOUNT_OF`), so a row that opens W4 or W5 gets a client of a bystander; the other rows
+ * leave them seat-only. They are chosen at creation, so the subject is still Added afterwards. The
+ * invariant judges the row's own devices (`members`), and a row that counts seats (`settled` in
+ * `settlerows.mjs`) counts these two as present from the start.
  */
 export const BYSTANDER_ACCOUNTS = ['third', 'fourth'];
 
@@ -188,28 +189,39 @@ export const bystanderNames = () => BYSTANDER_ACCOUNTS.map((key) => displayNameO
  * server id. `members` are the display names of the (at least two) people the panel chooses. `createGroup` records the name in the campaign ledger the moment the sidebar names it;
  * the id is recorded beside it once the server answers, so a later deletion is matched by id.
  */
-export async function mintRowGroup(cx, rowId, creatorUserId, members = bystanderNames()) {
+export async function mintRowGroup(cx, rowId, creatorUserId, members) {
   const name = rowGroupName(rowId);
-  // THE SERVER NO LONGER KNOWS THE NAME (sealed names, slice B: `dm_groups.name` is NULL for a group a
-  // creator named), so the new group is the ONE live group of the creator that was not there before.
+  // THE PICK IS VERIFIED, NEVER ASSUMED: it is swept as debris later, so a DM or a parallel row's group
+  // must never be taken for it. Without `members` the group is made from the standing bystanders and
+  // must hold both of them; with names given it is checked by its size (creator + the chosen).
+  const chosen = members ?? bystanderNames();
+  const required = members ? [] : BYSTANDER_ACCOUNTS.map((key) => subjectFor(key));
   const before = new Set(groupIdsCreatedBy(creatorUserId));
-  await createGroup(cx, name, { label: rowId, members });
+  await createGroup(cx, name, { label: rowId, members: chosen });
   let id = null;
   for (let i = 0; i < 40 && !id; i++) {
-    const fresh = groupIdsCreatedBy(creatorUserId).filter((g) => !before.has(g));
-    if (fresh.length > 1) throw new Error(`${rowId}: ${fresh.length} new groups of the creator appeared while minting ${name} - resolve by hand`);
+    const fresh = groupIdsCreatedBy(creatorUserId, { size: chosen.length + 1, required }).filter((g) => !before.has(g));
+    if (fresh.length > 1) throw new Error(`${rowId}: ${fresh.length} new groups of the creator match while minting ${name} - resolve by hand`);
     id = fresh[0] ?? null;
     if (!id) await new Promise((r) => setTimeout(r, 500));
   }
-  if (!id) throw new Error(`${rowId}: ${name} is listed on the creator but the server holds no new group of the creator after 20 s`);
+  if (!id) throw new Error(`${rowId}: ${name} is listed on the creator but the server holds no new group of ${chosen.length + 1} members made by the creator after 20 s`);
   recordCreated({ kind: 'group', id, name, by: rowId });
   return { name, id };
 }
 
-/** The ids of the live groups `userId` created, which the server keys by the 64-hex user id. */
-export function groupIdsCreatedBy(userId) {
-  if (!USER_ID.test(userId)) throw new Error(`groupIdsCreatedBy: '${userId}' is not a user id`);
-  return rows(psql(`SELECT id FROM dm_groups WHERE "createdBy" = '${userId}' AND "deletedAt" IS NULL`)).map((r) => r[0]);
+/**
+ * The ids of the live GROUPS `userId` created (never a DM: `isGroup`), optionally with exactly `size`
+ * members and every user of `required` among them. The server keys a user by the 64-hex id.
+ */
+export function groupIdsCreatedBy(userId, { size = null, required = [] } = {}) {
+  for (const u of [userId, ...required]) if (!USER_ID.test(u)) throw new Error(`groupIdsCreatedBy: '${u}' is not a user id`);
+  const members = `(SELECT count(*) FROM dm_group_members m WHERE m."groupId" = g.id)`;
+  const has = required.map((u) => ` AND EXISTS (SELECT 1 FROM dm_group_members m WHERE m."groupId" = g.id AND m."userId" = '${u}')`).join('');
+  const sized = size === null ? '' : ` AND ${members} = ${Number(size)}`;
+  return rows(
+    psql(`SELECT g.id FROM dm_groups g WHERE g."createdBy" = '${userId}' AND g."isGroup" AND g."deletedAt" IS NULL${sized}${has}`)
+  ).map((r) => r[0]);
 }
 
 /** The newest group the ledger says `rowId` minted, or null - how a row reuses an earlier row's group. */

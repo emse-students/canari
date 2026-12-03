@@ -1408,6 +1408,6 @@ the creator, and since sealed names the server stores no name for a group (`dm_g
 `mlsrow.mjs` therefore does two things for every row that mints a group: `mintRowGroup` chooses the two
 **bystanders** `BYSTANDER_ACCOUNTS` (the dev-only `third` and `fourth` of `test-accounts.json`, never a
 production account, never a device a row opens) when it is given no `members`, and it finds the new group
-as the one live group of the creator that was not there before (`groupIdsCreatedBy`), not by name. The
+as the one live GROUP (never a DM) of the creator that was not there before and holds exactly the chosen members (`groupIdsCreatedBy`, fail closed on none or several), not by name. `third` and `fourth` are the accounts of W4 and W5, so a row that opens those seats gets a client of a bystander. The
 row's subject is still Added afterwards. No judge counts seats (each reads the roster by user and the
 epoch from `fromEpoch`), so the two extra seats change no verdict.
