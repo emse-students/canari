@@ -7,8 +7,8 @@ import {
   AssociationPermissionFlag,
   SUPER_ADMIN_EXCLUDED_FLAGS,
 } from './entities/association-member.entity';
-import { ADMIN_ASSOCIATION_ERROR } from './admin-catalogue';
 import {
+  INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY,
   LAST_MEMBER_MANAGER,
   MEMBER_FLAGS_BEYOND_GRANTER,
   flagNames,
@@ -20,7 +20,7 @@ import { LYDIA_RESPONSABLE_MUST_HAND_OVER } from './lydia-responsable-handover';
 /**
  * THE GRANT CEILING: an ordinary member changes only the flags it holds itself, on add and on
  * update; the platform admin and a BDE super-admin are uncapped, the latter audited when it writes
- * an excluded flag; an institution's members are the platform admin's alone. The pure rule is tested
+ * an excluded flag; an institution's members are managed by its own managers under the same rule. The pure rule is tested
  * first, then the service, so a write path that forgot to ask it fails here.
  */
 const {
@@ -185,12 +185,16 @@ const settle = (p: Promise<unknown>) =>
     (e: unknown) => codeOf(e)
   );
 
-/** A BDE member holding MANAGE_ASSO whose BDE governs ASSO and SCHOOL, and a member of neither. */
+/**
+ * A BDE member holding MANAGE_ASSO whose BDE governs ASSO, and a member of neither ASSO nor SCHOOL.
+ * It governs no institution: `holdsBdeFlagOverSql` never holds over one (proven against PostgreSQL
+ * in `spaces/audience-takeover.integration.spec.ts`), so the mock does not pretend it does.
+ */
 const superAdmin: Row = {
   userId: 'bde-admin',
   associationId: BDE,
   permissions: MANAGE_ASSO | MANAGE_MEMBERS,
-  governs: [ASSO, SCHOOL],
+  governs: [ASSO],
 };
 const SUPER = { userId: 'bde-admin', isGlobalAdmin: false };
 const PLATFORM = { userId: 'platform-admin', isGlobalAdmin: true };
@@ -367,33 +371,200 @@ describe('AssociationsService - the grant ceiling on a member write', () => {
   });
 });
 
-describe("AssociationsService - an institution's members are the platform admin's", () => {
+/**
+ * AN INSTITUTION MANAGES ITS OWN MEMBERS, AS AN ASSOCIATION DOES (owner, 2026-12-02): the same
+ * writers, the same ceiling, the same last-manager guard. What it never gains is a tier above its
+ * own rows - no BDE governs it - so nobody but the platform admin can hand it a right none of its
+ * members holds, `MODERATE` and `VALIDATE_EVENTS` included.
+ */
+describe('AssociationsService - an institution manages its own members', () => {
+  const { MODERATE, VALIDATE_EVENTS } = AssociationPermissionFlag;
+  const DIRECTOR = { userId: 'director', isGlobalAdmin: false };
+  const DIRECTOR_OPTS = { granter: DIRECTOR };
   const rows = (): Row[] => [
     superAdmin,
-    { userId: 'staff', associationId: SCHOOL, permissions: ALL_PERMISSION_FLAGS },
+    { userId: 'director', associationId: SCHOOL, permissions: MANAGE_MEMBERS | POST_AS_ASSO },
     { userId: 'target', associationId: SCHOOL, permissions: 0 },
   ];
 
-  it.each([
-    ['a member holding every flag', { userId: 'staff', isGlobalAdmin: false }],
-    ['a BDE super-admin governing it', SUPER],
-  ])('refuses add, update and remove by %s', async (_who, granter) => {
-    const { service, update } = makeService(rows());
+  /** The add's own plumbing (cohort, sort order, feed sweep) is not this spec's subject. */
+  const withInsert = (service: AssociationsService) => {
+    const created = jest.fn((row: unknown) => row);
+    const qb = { select: () => qb, where: () => qb, getRawOne: () => Promise.resolve({ max: 0 }) };
+    Object.assign((service as unknown as { memberRepo: object }).memberRepo, {
+      createQueryBuilder: () => qb,
+      manager: {
+        query: jest.fn(() => Promise.resolve([])),
+        create: (_entity: unknown, row: unknown) => created(row),
+        save: jest.fn((row: unknown) => Promise.resolve(row)),
+      },
+    });
+    return created;
+  };
+
+  it('lets its member manager add, update and remove within its own rights', async () => {
+    const { service, update, remove } = makeService(rows());
+    expect(
+      await settle(
+        service.updateMemberRole(SCHOOL, 'target', undefined, POST_AS_ASSO, DIRECTOR_OPTS)
+      )
+    ).toBe('written');
+    expect(await settle(service.removeMember(SCHOOL, 'target', DIRECTOR_OPTS))).toBe('written');
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(1);
+    const created = withInsert(service);
     expect(
       await settle(
         service.addMember(
-          { associationId: SCHOOL, userId: 'new', role: 'x', permissions: 0 },
-          granter
+          { associationId: SCHOOL, userId: 'new', role: 'Direction', permissions: POST_AS_ASSO },
+          DIRECTOR
         )
       )
-    ).toBe(ADMIN_ASSOCIATION_ERROR.INSTITUTION_MEMBERS_PLATFORM_ONLY);
+    ).toBe('written');
+    expect(created).toHaveBeenCalledWith(expect.objectContaining({ permissions: POST_AS_ASSO }));
+  });
+
+  it('lets it hand MANAGE_MEMBERS on: the passation needs no platform admin', async () => {
+    const { service } = makeService(rows());
     expect(
-      await settle(service.updateMemberRole(SCHOOL, 'target', 'Directeur', undefined, { granter }))
-    ).toBe(ADMIN_ASSOCIATION_ERROR.INSTITUTION_MEMBERS_PLATFORM_ONLY);
-    expect(await settle(service.removeMember(SCHOOL, 'target', { granter }))).toBe(
-      ADMIN_ASSOCIATION_ERROR.INSTITUTION_MEMBERS_PLATFORM_ONLY
+      await settle(
+        service.updateMemberRole(SCHOOL, 'target', undefined, MANAGE_MEMBERS, DIRECTOR_OPTS)
+      )
+    ).toBe('written');
+  });
+
+  it.each([
+    ['MODERATE', MODERATE, INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY],
+    ['VALIDATE_EVENTS', VALIDATE_EVENTS, INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY],
+    ['MANAGE_ASSO', MANAGE_ASSO, INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY],
+    ['MANAGE_DOCUMENTS', MANAGE_DOCUMENTS, MEMBER_FLAGS_BEYOND_GRANTER],
+  ])(
+    'refuses its manager granting %s, to another or to itself, when it lacks it',
+    async (_n, flag, code) => {
+      const { service, update } = makeService(rows());
+      expect(
+        await settle(service.updateMemberRole(SCHOOL, 'target', undefined, flag, DIRECTOR_OPTS))
+      ).toBe(code);
+      expect(
+        await settle(
+          service.updateMemberRole(
+            SCHOOL,
+            'director',
+            undefined,
+            MANAGE_MEMBERS | POST_AS_ASSO | flag,
+            DIRECTOR_OPTS
+          )
+        )
+      ).toBe(code);
+      expect(
+        await settle(
+          service.addMember(
+            { associationId: SCHOOL, userId: 'new', role: 'x', permissions: flag },
+            DIRECTOR
+          )
+        )
+      ).toBe(code);
+      expect(update).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['MODERATE', MODERATE],
+    ['VALIDATE_EVENTS', VALIDATE_EVENTS],
+    ['MANAGE_ASSO', MANAGE_ASSO],
+  ])(
+    'keeps %s to the platform admin even when the manager holds it: grant, revoke, remove (lead, 2026-12-02)',
+    async (_n, flag) => {
+      const holder = {
+        userId: 'director',
+        associationId: SCHOOL,
+        permissions: MANAGE_MEMBERS | flag,
+      };
+      const held = { userId: 'held', associationId: SCHOOL, permissions: flag };
+      const { service, update, remove } = makeService([
+        superAdmin,
+        holder,
+        held,
+        { userId: 'target', associationId: SCHOOL, permissions: 0 },
+      ]);
+      expect(
+        await settle(service.updateMemberRole(SCHOOL, 'target', undefined, flag, DIRECTOR_OPTS))
+      ).toBe(INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY);
+      expect(
+        await settle(service.updateMemberRole(SCHOOL, 'held', undefined, 0, DIRECTOR_OPTS))
+      ).toBe(INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY);
+      expect(await settle(service.removeMember(SCHOOL, 'held', DIRECTOR_OPTS))).toBe(
+        INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY
+      );
+      expect(update).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      // The platform admin does all three.
+      expect(
+        await settle(
+          service.updateMemberRole(SCHOOL, 'target', undefined, flag, { granter: PLATFORM })
+        )
+      ).toBe('written');
+      expect(await settle(service.removeMember(SCHOOL, 'held', { granter: PLATFORM }))).toBe(
+        'written'
+      );
+    }
+  );
+
+  it('traces a non-admin write on an institution at INFO, naming the flags and no user', async () => {
+    const { service } = makeService(rows());
+    await settle(
+      service.updateMemberRole(SCHOOL, 'target', undefined, POST_AS_ASSO, DIRECTOR_OPTS)
     );
+    const lines = logSpy.mock.calls
+      .map((c: unknown[]) => String(c[0]))
+      .filter((l: string) => l.includes('on institution'));
+    expect(lines).toEqual([
+      `[MEMBER-CEILING] updateMemberRole on institution ${SCHOOL}: added=POST_AS_ASSO removed=-`,
+    ]);
+  });
+
+  it('refuses its manager removing a member holding a BDE-only flag', async () => {
+    const { service, remove } = makeService([
+      ...rows(),
+      { userId: 'moderator', associationId: SCHOOL, permissions: MODERATE },
+    ]);
+    expect(await settle(service.removeMember(SCHOOL, 'moderator', DIRECTOR_OPTS))).toBe(
+      INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY
+    );
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('refuses its last member manager leaving, or dropping the right, until it hands it on', async () => {
+    const { service, update, remove } = makeService(rows());
+    expect(await settle(service.leaveAssociation(SCHOOL, 'director'))).toBe(LAST_MEMBER_MANAGER);
+    expect(
+      await settle(
+        service.updateMemberRole(SCHOOL, 'director', undefined, POST_AS_ASSO, DIRECTOR_OPTS)
+      )
+    ).toBe(LAST_MEMBER_MANAGER);
     expect(update).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('gives a BDE no hand on it: a BDE officer who is not its member grants nothing', async () => {
+    const { service, update } = makeService(rows());
+    expect(
+      await settle(
+        service.updateMemberRole(SCHOOL, 'target', undefined, POST_AS_ASSO, { granter: SUPER })
+      )
+    ).toBe(MEMBER_FLAGS_BEYOND_GRANTER);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('leaves the platform administrator unrestricted, MANAGE_MEMBERS included', async () => {
+    const { service } = makeService(rows());
+    expect(
+      await settle(
+        service.updateMemberRole(SCHOOL, 'target', undefined, MANAGE_MEMBERS | MODERATE, {
+          granter: PLATFORM,
+        })
+      )
+    ).toBe('written');
   });
 
   it('lets a member of it leave: leaving writes no right onto anyone', async () => {
@@ -406,40 +577,6 @@ describe("AssociationsService - an institution's members are the platform admin'
       )
     ).toBe('written');
     expect(remove).toHaveBeenCalledTimes(1);
-  });
-
-  it('lets the platform administrator write one', async () => {
-    const { service } = makeService(rows());
-    expect(
-      await settle(
-        service.updateMemberRole(SCHOOL, 'target', undefined, POST_AS_ASSO | PROPOSE_EVENT, {
-          granter: PLATFORM,
-        })
-      )
-    ).toBe('written');
-  });
-
-  it('refuses even the platform administrator handing MANAGE_MEMBERS, and lets it take one back', async () => {
-    const { service, update } = makeService([
-      ...rows(),
-      { userId: 'old-manager', associationId: SCHOOL, permissions: MANAGE_MEMBERS | POST_AS_ASSO },
-    ]);
-    expect(
-      await settle(
-        service.updateMemberRole(SCHOOL, 'target', undefined, MANAGE_MEMBERS, {
-          granter: PLATFORM,
-        })
-      )
-    ).toBe(ADMIN_ASSOCIATION_ERROR.INSTITUTION_MEMBERS_PLATFORM_ONLY);
-    expect(update).not.toHaveBeenCalled();
-    // An older row holding it: an edit that KEEPS it is no grant, and revoking it is free.
-    expect(
-      await settle(
-        service.updateMemberRole(SCHOOL, 'old-manager', undefined, POST_AS_ASSO, {
-          granter: PLATFORM,
-        })
-      )
-    ).toBe('written');
   });
 });
 
@@ -514,7 +651,7 @@ describe('AssociationsService.leaveAssociation - the "Quitter" button (owner, 20
     expect(remove).toHaveBeenCalledWith({ id: undefined, permissions: PROPOSE_EVENT });
   });
 
-  it("lets a member of an institution leave, though its members are the platform admin's", async () => {
+  it('lets a member of an institution leave, without asking its managers', async () => {
     const { service, remove } = makeService([
       { userId: 'staff', associationId: SCHOOL, permissions: POST_AS_ASSO },
     ]);
