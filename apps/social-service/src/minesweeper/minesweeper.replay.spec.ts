@@ -132,6 +132,14 @@ function build() {
     save: jest.fn(async (row: Partial<MinesweeperBan>) => void bannedUsers.add(row.userId!)),
     count: async ({ where }: { where: { userId: string } }) =>
       bannedUsers.has(where.userId) ? 1 : 0,
+    // The ban and its journal row share one transaction (decision 13).
+    manager: {
+      transaction: async (work: (m: unknown) => Promise<void>) =>
+        work({
+          save: (row: Partial<MinesweeperBan>) => bans.save(row),
+          query: async () => [],
+        }),
+    },
   };
   const service = new MinesweeperService(
     challenges as unknown as Repository<MinesweeperChallenge>,

@@ -22,7 +22,7 @@ import { commentMediaIds } from '../posts/post-media-retention.service';
 import { applyMediaRetentionClass } from '../internal/media-retention-class';
 import { HttpService } from '@nestjs/axios';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, QueryFailedError, Repository } from 'typeorm';
+import { EntityManager, Not, QueryFailedError, Repository } from 'typeorm';
 import { DELETED_ACCOUNT } from '../internal/account-erasure';
 import type { LiveChatReportedLine } from '../lives/entities/live-chat-reported-line.entity';
 import { openLiveChatLine } from '../lives/live-chat-seal';
@@ -50,6 +50,12 @@ import { sanitizeLog } from '../common/log.utils';
 import { dropRepublicationsOf } from '../posts/republication-sql';
 import { readPostOpenVerdict, type OpenablePost } from '../posts/post-openable';
 import { commentShownDespiteBlocks, type StoredComment } from '../posts/comment-page';
+import {
+  journalModerationAct,
+  readJournal,
+  staffCapacity,
+  type JournalRow,
+} from './moderation-journal';
 
 /** The `posts` columns `readPostOpenVerdict` reads, from a row aliased `p`. */
 const OPENABLE_POST_COLUMNS = `p.id, p."authorId", p."associationId", p.anonymous,
@@ -832,6 +838,15 @@ export class ModerationService {
           `${scope.isGlobalAdmin ? ' (platform admin)' : ' (BDE moderator in scope, open report)'}` +
           ` of post(s) scheduled later: ${[...unpublishedServed].map(short).join(', ')}`
       );
+      // Journaled before the page is served (once per moderator and post, decision 13).
+      for (const postId of unpublishedServed) {
+        await journalModerationAct(this.reportRepo.manager, {
+          act: 'moderation_read',
+          capacity: staffCapacity(scope.isGlobalAdmin),
+          actorId: scope.userId,
+          target: { kind: 'post', id: postId },
+        });
+      }
     }
 
     // A report on a person carries no text, so the preview is who they are. Without it a moderator
@@ -1049,24 +1064,45 @@ export class ModerationService {
   async reviewReport(
     reportId: string,
     moderatorId: string,
-    action: 'reviewed' | 'dismissed'
+    action: 'reviewed' | 'dismissed',
+    isGlobalAdmin = false
   ): Promise<ContentReport> {
     // The three review columns of the row, never a save of a report read first: a save writes back
     // every column changed since the read (an anonymised party included) and re-inserts a report
-    // deleted since. 0 rows means the report is gone.
-    const updated = await this.reportRepo.update(
-      { id: reportId },
-      { status: action, reviewedBy: moderatorId, reviewedAt: new Date() }
-    );
-    if (updated.affected !== 1) {
-      this.logger.warn(
-        `[REPORT] review refused: report=${reportId.slice(0, 8)} gone affected=${updated.affected ?? 'unknown'}`
+    // deleted since. 0 rows means the report is gone. The journal row joins the same transaction.
+    // CONDITIONAL on the decision changing: the same decision again is no new act - it keeps its
+    // first reviewer and writes no second journal row; a changed decision (dismissed to reviewed) is.
+    const changed = await this.reportRepo.manager.transaction(async (m) => {
+      const updated = await m.update(
+        ContentReport,
+        { id: reportId, status: Not(action) },
+        { status: action, reviewedBy: moderatorId, reviewedAt: new Date() }
       );
-      throw new NotFoundException('Report not found');
+      if (updated.affected !== 1) {
+        if (await m.exists(ContentReport, { where: { id: reportId } })) {
+          this.logger.debug(
+            `[REPORT] report=${reportId.slice(0, 8)} already ${action}: no new act`
+          );
+          return false;
+        }
+        this.logger.warn(
+          `[REPORT] review refused: report=${reportId.slice(0, 8)} gone affected=${updated.affected ?? 'unknown'}`
+        );
+        throw new NotFoundException('Report not found');
+      }
+      await journalModerationAct(m, {
+        act: action === 'reviewed' ? 'report_reviewed' : 'report_dismissed',
+        capacity: staffCapacity(isGlobalAdmin),
+        actorId: moderatorId,
+        target: { kind: 'report', id: reportId },
+      });
+      return true;
+    });
+    if (changed) {
+      this.logger.log(
+        `[REPORT] report=${reportId.slice(0, 8)} ${action} by=${moderatorId.slice(0, 8)}`
+      );
     }
-    this.logger.log(
-      `[REPORT] report=${reportId.slice(0, 8)} ${action} by=${moderatorId.slice(0, 8)}`
-    );
     const report = await this.reportRepo.findOne({ where: { id: reportId } });
     if (!report) throw new NotFoundException('Report not found');
     return report;
@@ -1079,22 +1115,38 @@ export class ModerationService {
    * comment. The sanctions table is the one copy of everything the mute covers (republications,
    * reposts, follow requests, lives and their chat too): docs/wiki/moderation-authority.md#sanctions.
    */
-  async muteUser(userId: string, mutedBy: string, reason?: string): Promise<UserModeration> {
+  async muteUser(
+    userId: string,
+    mutedBy: string,
+    reason?: string,
+    isGlobalAdmin = false
+  ): Promise<UserModeration> {
     // ONE statement keyed by the user's unique index, never a read then a save: there is no copy
-    // of the record to go stale, and two first mutes cannot both insert.
-    const rows = (await this.muteRepo.query(
-      `INSERT INTO user_moderation ("userId", "isMuted", "mutedBy", "mutedAt", "mutedReason")
-       VALUES ($1, true, $2, $3, $4)
-       ON CONFLICT ("userId") DO UPDATE SET
-         "isMuted" = true,
-         "mutedBy" = EXCLUDED."mutedBy",
-         "mutedAt" = EXCLUDED."mutedAt",
-         "mutedReason" = EXCLUDED."mutedReason"
-       RETURNING *`,
-      [userId, mutedBy, new Date(), reason ?? null]
-    )) as UserModeration[];
-    const record = rows[0];
-    if (!record) throw new Error(`muteUser: no row returned for ${userId.slice(0, 8)}`);
+    // of the record to go stale, and two first mutes cannot both insert. A mute row keeps only its
+    // last writer; the journal keeps every one (decision 13).
+    const record = await this.muteRepo.manager.transaction(async (m) => {
+      const rows = (await m.query(
+        `INSERT INTO user_moderation ("userId", "isMuted", "mutedBy", "mutedAt", "mutedReason")
+         VALUES ($1, true, $2, $3, $4)
+         ON CONFLICT ("userId") DO UPDATE SET
+           "isMuted" = true,
+           "mutedBy" = EXCLUDED."mutedBy",
+           "mutedAt" = EXCLUDED."mutedAt",
+           "mutedReason" = EXCLUDED."mutedReason"
+         RETURNING *`,
+        [userId, mutedBy, new Date(), reason ?? null]
+      )) as UserModeration[];
+      const row = rows[0];
+      if (!row) throw new Error(`muteUser: no row returned for ${userId.slice(0, 8)}`);
+      await journalModerationAct(m, {
+        act: 'user_muted',
+        capacity: staffCapacity(isGlobalAdmin),
+        actorId: mutedBy,
+        target: { kind: 'user', id: userId },
+        reason,
+      });
+      return row;
+    });
     this.logger.log(`[MUTE] user=${userId.slice(0, 8)} muted by=${mutedBy.slice(0, 8)}`);
     return this.muteRepo.create(record);
   }
@@ -1103,19 +1155,39 @@ export class ModerationService {
    * Unmutes a user, re-enabling posting and reactions: ONE column update keyed by the user, never a
    * save of a record read first - a record gone since answers 404 and nothing is written.
    */
-  async unmuteUser(userId: string): Promise<UserModeration> {
+  async unmuteUser(
+    userId: string,
+    unmutedBy: string,
+    isGlobalAdmin = false
+  ): Promise<UserModeration> {
     const cleared = { isMuted: false, mutedBy: null, mutedAt: null, mutedReason: null };
-    const updated = await this.muteRepo.update({ userId }, cleared);
-    if (updated.affected !== 1) {
-      this.logger.warn(
-        `[MUTE] unmute refused: no moderation record user=${userId.slice(0, 8)} affected=${updated.affected ?? 'unknown'}`
-      );
-      throw new NotFoundException('Moderation record not found');
-    }
-    this.logger.log(`[MUTE] user=${userId.slice(0, 8)} unmuted`);
+    await this.muteRepo.manager.transaction(async (m) => {
+      const updated = await m.update(UserModeration, { userId }, cleared);
+      if (updated.affected !== 1) {
+        this.logger.warn(
+          `[MUTE] unmute refused: no moderation record user=${userId.slice(0, 8)} affected=${updated.affected ?? 'unknown'}`
+        );
+        throw new NotFoundException('Moderation record not found');
+      }
+      await journalModerationAct(m, {
+        act: 'user_unmuted',
+        capacity: staffCapacity(isGlobalAdmin),
+        actorId: unmutedBy,
+        target: { kind: 'user', id: userId },
+      });
+    });
+    this.logger.log(`[MUTE] user=${userId.slice(0, 8)} unmuted by=${unmutedBy.slice(0, 8)}`);
     const record = await this.muteRepo.findOne({ where: { userId } });
     if (!record) throw new NotFoundException('Moderation record not found');
     return record;
+  }
+
+  /** The journal page this viewer may read (`readJournal`, scoped by `journalVisibleSql`). */
+  readJournal(
+    viewer: { userId: string; isGlobalAdmin: boolean },
+    page: { limit: number; offset: number }
+  ): Promise<JournalRow[]> {
+    return readJournal(this.reportRepo.manager, viewer, page);
   }
 
   /** Returns whether a user is currently muted (false if no record exists). */
@@ -1181,15 +1253,24 @@ export class ModerationService {
    */
   async deleteCommentById(
     commentId: string,
-    mayRemove: (c: RemovableComment) => boolean
+    mayRemove: (c: RemovableComment) => boolean,
+    actor: { userId: string; isGlobalAdmin: boolean }
   ): Promise<{ postId: string; removedIds: string[]; tombstoneIds: string[] }> {
     const postId = await this.findPostIdForComment(commentId);
     if (!postId) throw new NotFoundException('Comment not found');
-    const plan = await writeComments(this.reportRepo.manager, postId, (comments) => {
+    const plan = await writeComments(this.reportRepo.manager, postId, async (comments, m) => {
       if (!comments.some((c) => c.id === commentId)) {
         throw new NotFoundException('Comment not found');
       }
       const planned = planCommentRemoval(comments, commentId, mayRemove, new Date().toISOString());
+      // Journaled under the post's lock, before the array is rewritten: the comment's publisher is
+      // read from the row it is still in.
+      await journalModerationAct(m, {
+        act: 'comment_removed',
+        capacity: staffCapacity(actor.isGlobalAdmin),
+        actorId: actor.userId,
+        target: { kind: 'comment', id: commentId, postId },
+      });
       return { next: planned.comments, result: planned };
     });
     this.logger.log(

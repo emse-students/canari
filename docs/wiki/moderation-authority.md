@@ -132,6 +132,13 @@ questions the first draft of this page left open, the same day.
     visible des pairs"*. Who counts as a peer for each kind of act is the lead's reading, reversible
     ([the journal table](#the-journal-and-the-notice)).
     [WP](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md).
+    **The red line in the journal, read by the lead (2026-12-02, reversible):** *"an institution never
+    moderates students"* is read as **acts on a PERSON**. An institution's moderators and bureau read
+    the acts on CONTENT within the institution's own place - its posts, its lives, the lines and
+    comments there - because that is the authority they already hold there (decision 4, decision 7);
+    they never read an act whose target is a person (a mute, a viewer removed from their live, a bio),
+    and never a BDE's act on a student's content (`journalVisibleSql`,
+    [mechanism](moderation-and-blocking.md#the-moderation-journal-decision-13)).
 14. **The person whose content was hidden or deleted: "Savoir seulement".** They see WHICH PLACE
     acted (the association, the BDE, the institution or the platform admin), never the person, and
     the reason when one was given. There is no appeal inside the app.
@@ -256,7 +263,7 @@ the table above defines it.
 
 - (C1) `SS/posts/posts.service.ts` `listComments` asks the post's own moderation read (`moderatesPost`, decision 2); the thread is served read-only where the moderator may not participate.
 - (C2) `seesAccount` (`SS/posts/comment-identity.ts`); the post's author has no reveal right.
-- (C3) `commentHideRights` (`SS/posts/comment-identity.ts`), served per comment as `canHide` / `canRestore`; the `hidden` marker in the `posts.comments` jsonb, written by `PostInteractionsService.hideComment` / `restoreComment` ([mechanism](moderation-and-blocking.md#a-hidden-comment)). Built 2026-11-30; the journal entry of the act waits for the journal (1.8.6).
+- (C3) `commentHideRights` (`SS/posts/comment-identity.ts`), served per comment as `canHide` / `canRestore`; the `hidden` marker in the `posts.comments` jsonb, written by `PostInteractionsService.hideComment` / `restoreComment` ([mechanism](moderation-and-blocking.md#a-hidden-comment)). Built 2026-11-30; journaled since 2026-12-02 (`comment_hidden` / `comment_restored`, capacity `bureau` or `author` for the owner).
 - (C4) `commentRights.canDelete`, `bdeModeratesCommentSql`, `planCommentRemoval` (`SS/posts/comment-removal.ts`). The IM's comment in its institution's name, wherever it sits, is the second set of `bdeModeratesCommentSql` and `CommentViewer.moderatedInstitutionIds` in memory.
 - (C5) `PostInteractionsService.deleteComment` (`SS/posts/post-interactions.service.ts`).
 - (C6) 403 `COMMENT_EDIT_AUTHOR_ONLY` (`SS/spaces/bde-moderation.ts`).
@@ -410,7 +417,7 @@ A reporter sees no status and may not re-file after a dismissal (409 `ALREADY_RE
 
 | Who sees | What | Target | Today |
 | --- | --- | --- | --- |
-| The other moderators of the same place (owner: *"BDE, bureau, institution"*) and the AP - per act, the lead's reading, reversible: the BDE's `MODERATE` members for a BDE act, the bureau for a place owner's act, the institution's IM for its acts | every act: hide, unhide, delete, unmask, a moderation read, a mute, a bio erasure, a cut, a place owner's hide (decision 13) | **a journal entry: who, what, when, the reason** | **server logs only, read by nobody in the app** [JOURNAL] |
+| The other moderators of the same place (owner: *"BDE, bureau, institution"*) and the AP - per act, the lead's reading, reversible: the BDE's `MODERATE` members for a BDE act, the bureau for a place owner's act, the institution's IM for its acts | every act: hide, unhide, delete, unmask, a moderation read, a mute, a bio erasure, a cut, a place owner's hide (decision 13) | **a journal entry: who, what, when, the reason** | built 2026-12-02: `moderation_journal` (migration 195), one row per act in its transaction, read on the moderation page's Journal tab ([mechanism](moderation-and-blocking.md#the-moderation-journal-decision-13)) |
 | The person whose content was hidden or deleted, or whose bio was erased (decisions 14, 16); also a muted person - the lead's reading, reversible | which PLACE acted (the association, the BDE, the institution, the platform admin), never the person; the reason when one was given; no appeal in the app (decision 14) | **an in-app notice**, and a read-only view of their own hidden content (the lead's reading, reversible) | **nothing** [NOTICE] |
 | The writer of a comment the place owner hid | nothing - a silent act (decision 15) | nothing | nothing (no such hide yet) |
 
@@ -441,7 +448,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | --- | --- | --- | --- |
 | `GRID` | nothing asserts this page | [the grid as table-driven specs](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md) | `1.8.0` |
 | `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.8.6` |
-| `JOURNAL` | no moderator sees what its peers did | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.9.0` |
+| `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.8.6` |
 | `NOTICE` | a moderated person is never told | [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.9.0` |
 | `BIO` | built and recorded; the person is not yet told, and no peer reads the row | [the reading](backlog.d/a-moderator-erases-a-bio-reading.md), [journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md), [notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.8.4` |
 | `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |

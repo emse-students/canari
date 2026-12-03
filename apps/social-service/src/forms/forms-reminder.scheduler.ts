@@ -29,6 +29,7 @@ import { LydiaReconciliationService } from './lydia-reconciliation.service';
 import { FormWaitlistNoticeService } from './waitlist-notice.service';
 import type { NotificationType } from '../push/notification-client-floor';
 import type { DueCashReminder } from './cash-reminder';
+import { HANDLED_MODERATION_RECORD_DAYS } from '../moderation/moderation-journal';
 
 /** The bell type of the one notice before a cash hold expires (`cash-reminder.ts`). */
 export const FORM_CASH_EXPIRING_TYPE = 'form_cash_expiring';
@@ -38,7 +39,8 @@ const GC_NOTIFICATION_DAYS = 90;
 const GC_REMINDER_DAYS = 30;
 const GC_USER_TAG_GRACE_DAYS = 30;
 const GC_WEBHOOK_DELIVERY_DAYS = 30;
-const GC_CONTENT_REPORT_DAYS = 90;
+/** The handled reports' window - ONE number with the moderation journal's (`moderation-journal.ts`). */
+const GC_CONTENT_REPORT_DAYS = HANDLED_MODERATION_RECORD_DAYS;
 
 /** The in-app type of an opening, per kind - what the bell draws and where it leads. */
 const OPENING_NOTIFICATION_TYPE: Readonly<Record<OpeningKind, NotificationType>> = {
@@ -548,6 +550,29 @@ export class FormReminderScheduler {
         );
     } catch (e) {
       this.logger.warn('[GC] purgeResolvedContentReports failed', e);
+    }
+  }
+
+  /**
+   * Weekly (Sunday 04:35) - deletes the moderation journal's rows HANDLED_MODERATION_RECORD_DAYS after
+   * the act (migration 195; the lead's reading of decision 13, reversible: the handled reports' window,
+   * moderation-and-blocking.md#retention-one-policy-one-place). The journal's only DELETE: the act's
+   * row is append-only until then (`moderation-journal.spec.ts`).
+   */
+  @Cron('35 4 * * 0')
+  async purgeModerationJournal() {
+    try {
+      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+        `DELETE FROM moderation_journal WHERE "createdAt" < NOW() - make_interval(days => $1)`,
+        [HANDLED_MODERATION_RECORD_DAYS]
+      );
+      const deleted = res.rowCount ?? 0;
+      if (deleted > 0)
+        this.logger.log(
+          `[GC] moderation_journal: ${deleted} deleted (acts older than ${HANDLED_MODERATION_RECORD_DAYS} days)`
+        );
+    } catch (e) {
+      this.logger.warn('[GC] purgeModerationJournal failed', e);
     }
   }
 }

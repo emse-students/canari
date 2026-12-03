@@ -93,6 +93,32 @@ export class ModerationController {
 
   // ── Admin (BDE MODERATE or global admin) ─────────────────────────────────
 
+  /**
+   * THE MODERATION JOURNAL (decision 13, migration 195): the acts this caller's peers took, newest
+   * first - every act for a platform admin; otherwise the caller's own, a moderator's on the places
+   * the caller moderates with the same authority, a bureau's on the associations the caller speaks
+   * for (`journalVisibleSql`). No door beyond sign-in: the scope IS the filter, so a member who is
+   * no one's peer reads only their own acts. A bureau holder with no moderation flag is answered their
+   * bureau's rows through this route, but the moderation PAGE sends them away (its door is
+   * `isContentModerator`): they read it through the API only, until the bureau has a page of its own.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('journal')
+  async journal(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga?: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string
+  ) {
+    return this.service.readJournal(
+      { userId, isGlobalAdmin: ga === 'true' },
+      {
+        limit: limit ? parseInt(limit, 10) || 50 : 50,
+        offset: offset ? parseInt(offset, 10) || 0 : 0,
+      }
+    );
+  }
+
   /** Lists all content reports (pending first). Requires MODERATE or global admin. */
   @UseGuards(NginxAuthGuard)
   @Get('reports')
@@ -137,7 +163,7 @@ export class ModerationController {
     if (!(await this.assocService.mayModerateReport(userId, reportId, { isGlobalAdmin }))) {
       await this.assocService.refuseModeration(userId, { kind: 'report', id: reportId });
     }
-    const report = await this.service.reviewReport(reportId, userId, dto.action);
+    const report = await this.service.reviewReport(reportId, userId, dto.action, isGlobalAdmin);
     // It left the queue: whoever may act on it recounts. Not awaited - the actor's answer does not
     // wait on who else is told, and the actor refetches by itself (`queueChanged` never throws).
     void this.adminQueues.queueChanged({ queue: 'moderation', reportIds: [reportId] });
@@ -156,7 +182,7 @@ export class ModerationController {
     @Body() dto: MuteUserDto
   ) {
     await this.assertModeratesUser(callerUserId, ga === 'true', targetUserId);
-    return this.service.muteUser(targetUserId, callerUserId, dto.reason);
+    return this.service.muteUser(targetUserId, callerUserId, dto.reason, ga === 'true');
   }
 
   /** Unmutes a user. Requires MODERATE or global admin. */
@@ -168,7 +194,7 @@ export class ModerationController {
     @Headers('x-global-admin') ga: string | undefined
   ) {
     await this.assertModeratesUser(callerUserId, ga === 'true', targetUserId);
-    return this.service.unmuteUser(targetUserId);
+    return this.service.unmuteUser(targetUserId, callerUserId, ga === 'true');
   }
 
   /** Returns all currently muted users. Requires MODERATE or global admin. */
@@ -232,6 +258,9 @@ export class ModerationController {
       moderatedAssociationIds,
       moderatedInstitutionIds,
     };
-    return this.service.deleteCommentById(commentId, (c) => mayRemoveAsModerator(c, viewer));
+    return this.service.deleteCommentById(commentId, (c) => mayRemoveAsModerator(c, viewer), {
+      userId,
+      isGlobalAdmin,
+    });
   }
 }

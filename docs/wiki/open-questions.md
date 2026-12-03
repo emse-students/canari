@@ -770,3 +770,13 @@ schema change: one space per campus with a BDE each (today's model), or one shar
 model and costs rows; the second changes who validates and who is in an audience. The owner rated the whole admin
 *"peu utile mais on sait jamais"*; nothing is built, and the schema change is a held migration.
 Backlog: [the campus and formation admin](backlog.d/p3-the-campus-and-formation-admin.md).
+
+## Is a community's own moderation journaled? (parked 2026-12-02)
+
+**The question** (the lead, building the moderation journal, decision 13): a community's own
+moderators clear a member's nickname or remove a message inside their community; decision 9 says each
+place regulates itself, and the journal's "place" is an association, a BDE or an institution, never a
+community. Today those acts are NOT journaled; the platform admin's clear of a reported nickname is.
+Journaling them would need a fourth peer set (the community's moderators) and a place kind the table
+does not have. Not reversible cheaply once rows exist, so it waits for the owner: should a community's
+own moderation leave a trace its co-moderators read?
