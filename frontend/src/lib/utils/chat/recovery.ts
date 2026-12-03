@@ -6,6 +6,7 @@ import type {
   DeviceMembershipRow,
   BaseRefreshOutcome,
   WelcomeRequestAnswer,
+  InvitationReportOutcome,
 } from '$lib/mls-client/IMlsService';
 import { NotAGroupMemberError } from '$lib/mls-client/mlsDeliveryApi';
 import type { IStorage } from '$lib/db';
@@ -25,8 +26,10 @@ import { ensureConversationForServerGroup } from './serverGroupConversation';
 import { retireConversation } from './conversations';
 import { dropGroupState } from './dropGroupState';
 import { holdsGroupState } from './groupUsability';
+import { wasJoinedInBackground } from './backgroundJoins';
 import { readWelcomeOwedFromRow, type WelcomeOwedReading } from './welcomeOwed';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
+import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
 import { classifyOwnUninvitedEntry, reportOwnUninvitedEntry } from '$lib/mls-client/uninvitedEntry';
 import { isNeverAdmitted } from './admissionState';
 import { readGroupSweepSnapshot } from './groupSweep';
@@ -417,6 +420,14 @@ export interface ReAddOptions {
    * Welcome's Add wrote for the same key (review of #2466).
    */
   welcomeHandled?: boolean;
+  /**
+   * The queued id of the Welcome {@link welcomeHandled} names, when the delivery carried one. Every
+   * ask this pass puts carries it, so the server acknowledges that Welcome BEFORE any member sees the
+   * ask: the commit gate refuses an Add of a device whose admission's Welcome is still queued
+   * (`admit_redundant`), and the drain's own acknowledgement of it is sent only after this recovery
+   * started - the re-Add would otherwise be judged on which request arrived first.
+   */
+  spentWelcomeId?: string;
 }
 
 /**
@@ -448,6 +459,11 @@ export async function requestReAdd(
   deps: RecoveryDeps,
   opts: ReAddOptions = {}
 ): Promise<void> {
+  // THE SPENT WELCOME TRAVELS WITH EVERY ASK OF THIS PASS (`ReAddOptions.spentWelcomeId`).
+  const spentWelcomeId = opts.spentWelcomeId;
+  const withSpent = <T extends object>(o?: T): (T & { spentWelcomeId?: string }) | undefined =>
+    spentWelcomeId ? { ...(o ?? ({} as T)), spentWelcomeId } : o;
+
   // Idempotence: an already-dead conversation does not restart a network recovery.
   const known = findByGroupId(deps.conversations, groupId)?.[1];
   if (known?.lifecycle === 'removed') return;
@@ -704,7 +720,12 @@ export async function requestReAdd(
     }
   }
   if (reading === 'awaiting-admission') {
-    await askAMemberToReAddUs(groupId, deps, "invited by a link, awaiting a member's admission");
+    await askAMemberToReAddUs(
+      groupId,
+      deps,
+      "invited by a link, awaiting a member's admission",
+      withSpent()
+    );
     return;
   }
   // A WELCOME THAT IS COMING IS WAITED FOR, NEVER ASKED FOR AGAIN (DUP-2, 2026-10-25).
@@ -839,6 +860,16 @@ export async function requestReAdd(
     askedAsANewPersonAt.delete(groupId);
     noteAskedAsANewPerson(groupId, false);
   }
+  // A FOLLOWER TAB NEITHER JOINS NOR ASKS (`refusesCommitsHere`): its copy was loaded once and never
+  // holds a group the leader joined since, so "not held here" proves nothing about the account. Its
+  // join would be refused (`FollowerTabCommitError`), and the ask that used to follow could reach a
+  // seat the leader holds healthily. The leader's own recovery reads the same group.
+  if (refusesCommitsHere()) {
+    deps.log(
+      `[READD] ${groupId.slice(0, 8)}... not held in this follower tab's copy - no join, no ask from here; the leader tab recovers it`
+    );
+    return;
+  }
   let outcome: ExternalJoinOutcome;
   try {
     // A FURTHER DEVICE OF A MEMBER (2026-10-27) - the tree holds a leaf of its user and none of its
@@ -888,7 +919,7 @@ export async function requestReAdd(
       groupId,
       deps,
       "a further device of a member - a member's Add first",
-      { selfJoinIfNobody: true }
+      withSpent({ selfJoinIfNobody: true })
     );
     if (answer?.status !== 'stored') return;
     // THE SERVER HOLDS THE DOOR SHUT until every member client reads such an entry as an ordinary
@@ -948,7 +979,7 @@ export async function requestReAdd(
       groupId,
       deps,
       "no leaf of this account in the group's tree - a new person's door is a member's Add, never their own commit",
-      { asANewPerson: true }
+      withSpent({ asANewPerson: true })
     );
     // THE NOTICE IS THIS PASS'S OUTCOME: an ask the server took (`stored`, `forwarded`) puts it up, a
     // refusal or no answer takes it down - neither is an ask, and the next pass puts it again.
@@ -1202,7 +1233,7 @@ export async function requestReAdd(
   // WHAT REACHES HERE IS THEREFORE BOUNDED BY SOMETHING: a group whose base is unpublished has a
   // member who will publish one, or a peer who can send a Welcome. Nothing that reaches this line
   // any longer has a server-side answer proving the request is hopeless.
-  await askAMemberToReAddUs(groupId, deps, `external join refused: ${outcome.reason}`);
+  await askAMemberToReAddUs(groupId, deps, `external join refused: ${outcome.reason}`, withSpent());
 }
 
 /**
@@ -1431,12 +1462,23 @@ async function endOnTheGroupsOwnAnswer(
  * member's admission, one because the external join was refused. `context` is what keeps the log
  * honest: the same request sent for those two reasons means different things. A Welcome a member
  * already OWES us is never asked for here - it is waited for (`requestReAdd`, DUP-2).
+ *
+ * AN ASK THE SERVER ANSWERS ITSELF (`answered`) reached no member, because this device's seat
+ * already holds what a member's Add would give it - and the commit gate would refuse that Add
+ * (`admit_redundant`). `welcome_queued`: the Welcome is in our own mailbox, and the drain delivers
+ * it. `active`: the server says we joined, and we are asking because we cannot open the group - so
+ * the seat is wrong about us, and only we know it. We DEMOTE OUR OWN SEAT (the self-report of
+ * `pending`, the same door a device uses to say it can no longer open a group) and ask once more in
+ * this pass: a `pending` seat no commit admitted is the ordinary Add, which the gate lets through and
+ * every member's pending sweep also serves. Without this, an active seat that lost its state was
+ * re-added by nobody, for ever: each member's answer claimed a KeyPackage and was refused.
  */
 async function askAMemberToReAddUs(
   groupId: string,
   deps: RecoveryDeps,
   context: string,
-  opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean }
+  opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string },
+  afterSelfDemotion = false
 ): Promise<WelcomeRequestAnswer> {
   const short = groupId.slice(0, 8);
   deps.log(`[READD] ${short}... sendWelcomeRequest… (${context})`);
@@ -1460,6 +1502,9 @@ async function askAMemberToReAddUs(
   // WHAT THE SERVER DID, NOT "SENT": a request that reached nobody used to read exactly like one a
   // member holds. Neither answer is a durable ask - a forwarded one lives on one member's screen, a
   // stored one is drained to a member's screen at its next connection - so the cadence asks again.
+  if (answer?.status === 'answered') {
+    return answeredBySeat(groupId, deps, context, opts, answer, afterSelfDemotion);
+  }
   deps.log(
     answer?.status === 'refused'
       ? `[READD] welcome_request for ${short}... REFUSED (${answer.reason}) - nothing was put to any member`
@@ -1476,6 +1521,123 @@ async function askAMemberToReAddUs(
           : `[READD] welcome_request for ${short}... forwarded to one online member (cadence ${RECOVERY_TIMEOUT_MS / 1000}s)`
   );
   return answer;
+}
+
+/** How many times each group's ask was answered `active` again right after a demotion - said at 1, 10, 100... */
+const activeAgainAfterDemotion = new Map<string, number>();
+
+/**
+ * Acts on an ask the server answered itself ({@link askAMemberToReAddUs}): waits for a queued
+ * Welcome, or demotes this device's `active` seat and asks again - ONCE per pass. A second `active`
+ * answer after a demotion the server confirmed is a seat written active again in between (a member's
+ * vouch, a report); it is said, and the cadence asks again.
+ *
+ * NEVER UNDOES A JOIN, by two facts and no clock:
+ * - LOCAL: a follower tab never demotes (its copy is not the account's state); a group this
+ *   engine holds, or one the push service joined at this start
+ *   ({@link wasJoinedInBackground}), is not demoted. The check and the demotion's answer are ONE
+ *   hold of the MLS mutex, where a Welcome installs (`runUnderGroupHold`): a Welcome lands before the
+ *   check, or after the answer - and then its join report writes the seat active again;
+ * - SERVER: the demotion carries the `seatStamp` the answer read, and the server applies it only to
+ *   the seat as it was then (`SEAT_CHANGED` otherwise) - a join reported after the answer stands.
+ */
+async function answeredBySeat(
+  groupId: string,
+  deps: RecoveryDeps,
+  context: string,
+  opts: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string } | undefined,
+  answer: Extract<WelcomeRequestAnswer, { status: 'answered' }>,
+  afterSelfDemotion: boolean
+): Promise<WelcomeRequestAnswer> {
+  const short = groupId.slice(0, 8);
+  if (answer.cause === 'welcome_queued') {
+    deps.log(
+      `[READD] welcome_request for ${short}... answered by the server: a Welcome for this device is already queued - no member asked; the drain delivers it`
+    );
+    return answer;
+  }
+  if (afterSelfDemotion) {
+    const n = (activeAgainAfterDemotion.get(groupId) ?? 0) + 1;
+    activeAgainAfterDemotion.set(groupId, n);
+    if (Number.isInteger(Math.log10(n))) {
+      deps.log(
+        `[WARN] [READD] welcome_request for ${short}... answered 'active' again right after this device demoted its seat - written active again in between; asked again on the cadence (${RECOVERY_TIMEOUT_MS / 1000}s; repeat ${n}, said at 1, 10, 100...)`
+      );
+    }
+    return answer;
+  }
+  const seatStamp = answer.seatStamp;
+  if (!seatStamp) {
+    deps.log(
+      `[WARN] [READD] welcome_request for ${short}... answered 'active' with no seat stamp - not demoted (a demotion without one could undo a join); asked again on the cadence`
+    );
+    return answer;
+  }
+  // ONLY THE ACCOUNT'S STATE MAY SAY THE GROUP IS LOST: a follower tab's copy was loaded once and
+  // does not hold what the leader joined since, and its mutex does not serialize with the leader's.
+  if (refusesCommitsHere()) {
+    deps.log(
+      `[READD] ${short}... answered 'active' in a follower tab - its copy is not the account's state and cannot prove the group lost; nothing demoted, the leader tab decides`
+    );
+    return answer;
+  }
+  // THE CHECK AND THE DEMOTION ARE ONE HOLD OF THE MLS MUTEX, through the request's answer
+  // (`runUnderGroupHold`): a Welcome installs under the same mutex, so it lands either BEFORE the
+  // check - which then sees the group and demotes nothing - or AFTER the answer, when its join
+  // report writes the seat active again. Never between the two, where the demotion would undo it.
+  // Frames of other groups borrow the mutex while the request is on the network; the request is
+  // under the `write` deadline (`updateInvitationStatus`).
+  let demoted: InvitationReportOutcome | 'held';
+  try {
+    demoted = await deps.mlsService.runUnderGroupHold(groupId, async (lend) => {
+      if (holdsGroupState(deps.mlsService, groupId) || wasJoinedInBackground(groupId)) {
+        return 'held';
+      }
+      deps.log(
+        `[READD] welcome_request for ${short}... answered by the server: our seat is ACTIVE while we cannot open the group - demoting our own seat at its stamp, under the MLS lock, then asking again`
+      );
+      return lend(() =>
+        deps.mlsService.updateInvitationStatus(
+          deps.mlsService.getDeviceId(),
+          deps.userId,
+          groupId,
+          'pending',
+          { seatStamp }
+        )
+      );
+    });
+  } catch (e) {
+    deps.log(
+      `[WARN] [READD] ${short}... our seat could not be checked and demoted under the MLS lock (${e instanceof Error ? e.name : typeof e}) - not demoted; asked again on the cadence: ${String(e).slice(0, 120)}`
+    );
+    return answer;
+  }
+  if (demoted === 'held') {
+    deps.log(
+      `[READD] ${short}... answered 'active', and this device HOLDS the group - the join that answered this pass landed meanwhile; nothing demoted`
+    );
+    return answer;
+  }
+  if (demoted.kind === 'refused' && demoted.code === 'SEAT_CHANGED') {
+    deps.log(
+      `[READD] ${short}... our seat was written since the answer (SEAT_CHANGED) - not demoted; the next ask reads it again`
+    );
+    return answer;
+  }
+  if (demoted.kind !== 'reported') {
+    // Said by the report itself (`updateInvitationStatus`), with the status and the reason.
+    deps.log(
+      `[WARN] [READD] ${short}... our seat was not demoted (${demoted.kind}) - asked again on the cadence (${RECOVERY_TIMEOUT_MS / 1000}s)`
+    );
+    return answer;
+  }
+  return askAMemberToReAddUs(
+    groupId,
+    deps,
+    `${context}; after demoting our active seat`,
+    opts,
+    true
+  );
 }
 
 /**
