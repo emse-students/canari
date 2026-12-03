@@ -237,6 +237,15 @@ negotiated through this service exactly as a 1:1 call is, and no media ever reac
   delivered under the room's lock, so the replaced device's frames precede that `PeerReady` or go
   nowhere. The full contract the client rebuilds on is
   [one device per user](../frontend/modules/calls.md#one-device-per-user-the-relays-wire-wp-gc8-2026-11-16).
+- **`Joined` states `others`** (WP-GC6, 2026-11-16): every p2p `Joined`, a resume's included,
+  carries the number of seats OTHER users hold at that moment, an away seat counted (it may
+  resume), logged `[call] p2p joined room= peer= others=`. A client that ANSWERED a group call reads
+  `others: 0` as a room everyone already left and ends the call - a fact, not a timer
+  ([calls](../frontend/modules/calls.md#an-empty-room-is-a-fact-wp-gc6-2026-11-16)). Sent in a
+  two-seat room too: a client older than the field ignores it, as it ignores `peer`; the SFU's
+  `Joined` carries it as well (WP-GC4). Pinned by
+  `a_mesh_joined_counts_the_other_seats_away_included_and_an_emptied_room_says_zero` and the raw
+  1:1 wire test, which now lists `Joined`'s fields.
 - **Pinned by** the `p2p.rs` unit tests (pairs, routing, the cap) and
   `a_mesh_pairs_everyone_routes_by_addressee_and_survives_a_departure`,
   `a_mesh_refuses_the_user_past_its_cap` and `a_seat_count_out_of_range_or_disagreeing_is_refused`
