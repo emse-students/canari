@@ -125,6 +125,9 @@ export const TYPED_ELSEWHERE_CODES: readonly string[] = [
   // and is logged, never worded.
   'SELF_CONVERSATION_DEVICE_UNAWARE',
   'SELF_CONVERSATION_KIND_UNSTATED',
+  // A device's demotion of its own seat at a stamp the seat has since left (a join reported in
+  // between) - read by `answeredBySeat` (`recovery.ts`), which asks again on its cadence; never worded.
+  'SEAT_CHANGED',
 ];
 
 /** Every code {@link describeRefusalCode} words. */
