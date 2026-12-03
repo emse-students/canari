@@ -33,24 +33,6 @@ import { lockPostRow, REPUBLISHING_ASSOCIATION_TYPES } from './republication-sql
 import { isExpiredPost, type StoredPostKind } from './reel.constants';
 import { describeError } from '../common/log.utils';
 
-/**
- * The readers of a batch recorded as told and possibly not rung, as a log fragment that lets the
- * batch be resent: their ids (the first `LOST_READERS_LOGGED`), and past that the count with the
- * ledger rows to read them from - `post_told` of the post, `via = 'repost'`, `createdAt` nearest
- * this line's time.
- */
-const LOST_READERS_LOGGED = 500;
-function lostReaders(recipientIds: string[]): string {
-  if (recipientIds.length <= LOST_READERS_LOGGED) {
-    return `${recipientIds.length} reader(s) [${recipientIds.join(',')}]`;
-  }
-  return (
-    `${recipientIds.length} reader(s) [first ${LOST_READERS_LOGGED}: ` +
-    `${recipientIds.slice(0, LOST_READERS_LOGGED).join(',')}; the rest are the post_told rows of ` +
-    `this post with via='repost' written at this time]`
-  );
-}
-
 /** The columns of a post a republication decides on. */
 export interface PostRow {
   id: string;
@@ -408,16 +390,6 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
         actorId,
       ]);
     }
-    if (announced && !personal) {
-      // The audience statement can take seconds and a moderation hide is not held back by `FOR KEY
-      // SHARE`: read the flag again, so a hide that committed meanwhile is a 404 and not a republication
-      // the hide's own deletion never saw.
-      const still: unknown[] = await manager.query(
-        `SELECT 1 FROM posts WHERE id = $1 AND NOT "hiddenByModeration" FOR KEY SHARE`,
-        [post.id]
-      );
-      if (still.length === 0) throw new NotFoundException('Post not found');
-    }
     const inserted: unknown[] = await manager.query(
       `INSERT INTO post_republications ("postId", "associationId", "republishedBy")
          VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING "postId"`,
@@ -457,8 +429,10 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
    * and never reset, so reading it proves the ledger complete, and the audience statement is made
    * safe against a concurrent twin by the ledger's primary key. It takes `FOR KEY SHARE` only, so
    * comments, edits and reactions on the post (which update it) are not held behind a statement that
-   * reads a whole audience. A moderation hide is not blocked by that mode, so the hidden flag is read
-   * under the lock and a post hidden since `loadRepublishable` is a 404 here. Anything else - a
+   * reads a whole audience. A moderation hide takes `FOR UPDATE` BEFORE its flag UPDATE and so waits for this
+   * transaction to commit (both hide writers, `lockPostRow`), which makes its republication delete see
+   * the row written here; the hidden flag is read under the lock, so a post hidden since
+   * `loadRepublishable` is a 404 here. Anything else - a
    * personal post (whose followers logic reads the stamp as of the lock) or a post not announced yet
    * (the sweep claims it under the same row) - takes `FOR UPDATE` and reads the stamp under it.
    */
@@ -482,7 +456,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       }
     }
     const locked: { feedNotifiedAt: Date | null }[] = await manager.query(
-      `SELECT "feedNotifiedAt" FROM posts WHERE id = $1 FOR UPDATE`,
+      `SELECT "feedNotifiedAt" FROM posts WHERE id = $1 AND NOT "hiddenByModeration" FOR UPDATE`,
       [postId]
     );
     if (locked.length === 0) throw new NotFoundException('Post not found');
@@ -508,8 +482,8 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       const republisher = await this.loadAssociation(associationId);
       if (!republisher) {
         this.logger.error(
-          `[REPOST] ${associationId} vanished after republishing ${post.id}: ${lostReaders(recipientIds)} ` +
-            `recorded as told, not rung`
+          `[REPOST] ${associationId} vanished after republishing ${post.id}: ${recipientIds.length} ` +
+            `reader(s) recorded as told (post_told via=repost), not rung`
         );
         return;
       }
@@ -537,8 +511,8 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       });
     } catch (e: unknown) {
       this.logger.error(
-        `[REPOST] ${post.id} republished by ${associationId} and ${lostReaders(recipientIds)} recorded ` +
-          `as told, but ${rowsWritten ? 'the push' : 'the bell rows and the push'} failed`,
+        `[REPOST] ${post.id} republished by ${associationId} and ${recipientIds.length} reader(s) recorded ` +
+          `as told (post_told via=repost holds them), but ${rowsWritten ? 'the push' : 'the bell rows and the push'} failed`,
         e
       );
     }

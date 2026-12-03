@@ -47,7 +47,7 @@ import { ContentReport, type ReportContentType } from './entities/content-report
 import { parseNicknameReportSubject } from '../channels/community-nicknames';
 import { UserModeration } from './entities/user-moderation.entity';
 import { sanitizeLog } from '../common/log.utils';
-import { dropRepublicationsOf } from '../posts/republication-sql';
+import { dropRepublicationsOf, lockPostRow } from '../posts/republication-sql';
 import { readPostOpenVerdict, type OpenablePost } from '../posts/post-openable';
 import { commentShownDespiteBlocks, type StoredComment } from '../posts/comment-page';
 import {
@@ -267,6 +267,9 @@ export class ModerationService {
       });
       if (pendingCount >= AUTO_HIDE_THRESHOLD) {
         const dropped = await this.reportRepo.manager.transaction(async (manager) => {
+          // THE POST'S LOCK FIRST (`FOR UPDATE`): a republication holds only `FOR KEY SHARE`, which a
+          // plain UPDATE never waits for. Waiting here makes the delete below see its row.
+          await lockPostRow(manager, data.contentId);
           await manager.query(`UPDATE posts SET "hiddenByModeration" = true WHERE id = $1`, [
             data.contentId,
           ]);

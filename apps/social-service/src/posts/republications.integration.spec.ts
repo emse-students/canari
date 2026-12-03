@@ -32,7 +32,7 @@ import { ProposalsService } from '../proposals/proposals.service';
 import { PostRepublication } from './entities/post-republication.entity';
 import type { PostNotificationsService } from './post-notifications.service';
 import { RepublicationsService } from './republications.service';
-import { dropRepublicationsOf } from './republication-sql';
+import { dropRepublicationsOf, lockPostRow } from './republication-sql';
 import {
   ANNOUNCE_ENTITY_RECIPIENTS_RECORDING_REPOSTS_SQL,
   postVisibleToViewerSql,
@@ -579,6 +579,120 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
           [post]
         );
         expect(marked).toEqual([{ v: 'announce' }]);
+      });
+
+      /** Waits, bounded, until some statement of the pattern waits on a lock. */
+      async function waitForLockWait(pattern: string): Promise<void> {
+        const deadline = Date.now() + 5000;
+        for (;;) {
+          const waiting: unknown[] = await q(
+            `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1`,
+            [pattern]
+          );
+          if (waiting.length > 0) return;
+          if (Date.now() > deadline) throw new Error(`nothing ever waited on ${pattern}`);
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      }
+
+      it('A HIDE LANDING DURING THE AUDIENCE STATEMENT waits for the repost and then deletes its row', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
+        const repost = ds.createQueryRunner();
+        const hide = ds.createQueryRunner();
+        await repost.connect();
+        await hide.connect();
+        await repost.startTransaction();
+        try {
+          // The repost's transaction, up to and including its insert, not committed: it holds
+          // FOR KEY SHARE on the post, as the audience statement does for its whole length.
+          const row = await republications.loadPostRow(post, repost.manager);
+          const applied = await republications.writeRepublication(
+            repost.manager,
+            row as NonNullable<typeof row>,
+            A2,
+            'pSe'
+          );
+          // The hide, as both hide writers run it: the post's lock, the flag, the drop.
+          await hide.startTransaction();
+          let hidden = false;
+          const hiding = (async () => {
+            await lockPostRow(hide.manager, post);
+            await hide.query(`UPDATE posts SET "hiddenByModeration" = true WHERE id = $1`, [post]);
+            await dropRepublicationsOf(hide.manager, post);
+            await hide.commitTransaction();
+            hidden = true;
+          })();
+          await waitForLockWait('%FOR UPDATE%');
+          expect(hidden).toBe(false);
+          await repost.commitTransaction();
+          await applied.after();
+          await hiding;
+        } finally {
+          await repost.release();
+          await hide.release();
+        }
+        const left: unknown[] = await q(`SELECT 1 FROM post_republications WHERE "postId" = $1`, [
+          post,
+        ]);
+        expect(left).toEqual([]);
+      });
+
+      it('a post hidden before the lock is a 404, and nothing is recorded', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
+        await q(`UPDATE posts SET "hiddenByModeration" = true WHERE id = $1`, [post]);
+        const row = await republications.loadPostRow(post);
+        await expect(
+          ds.transaction((m) =>
+            republications.writeRepublication(m, row as NonNullable<typeof row>, A2, 'pSe')
+          )
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(await ledgerOf(post)).toEqual(['dSe', 'lister', 'pSe']);
+        // And for a post not announced yet, which takes FOR UPDATE.
+        const fresh = await entityPost({ author: 'aSe', announced: false });
+        await q(`UPDATE posts SET "hiddenByModeration" = true WHERE id = $1`, [fresh]);
+        const freshRow = await republications.loadPostRow(fresh);
+        await expect(
+          ds.transaction((m) =>
+            republications.writeRepublication(
+              m,
+              freshRow as NonNullable<typeof freshRow>,
+              A2,
+              'pSe'
+            )
+          )
+        ).rejects.toBeInstanceOf(NotFoundException);
+      });
+
+      it('the repost holds KEY SHARE only: a comment (an UPDATE of the post row) is not blocked', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
+        const repost = ds.createQueryRunner();
+        const comment = ds.createQueryRunner();
+        await repost.connect();
+        await comment.connect();
+        await repost.startTransaction();
+        try {
+          const row = await republications.loadPostRow(post, repost.manager);
+          await republications.writeRepublication(
+            repost.manager,
+            row as NonNullable<typeof row>,
+            A2,
+            'pSe'
+          );
+          await comment.startTransaction();
+          // A wait would fail the statement after a second, not hang the suite.
+          await comment.query(`SET LOCAL lock_timeout = '1s'`);
+          await comment.query(`UPDATE posts SET markdown = 'edited' WHERE id = $1`, [post]);
+          await comment.commitTransaction();
+          const after: { markdown: string }[] = await q(
+            `SELECT markdown FROM posts WHERE id = $1`,
+            [post]
+          );
+          expect(after[0].markdown).toBe('edited');
+        } finally {
+          await repost.rollbackTransaction();
+          await repost.release();
+          await comment.release();
+        }
       });
 
       it('two reposts in two transactions tell each reader once', async () => {

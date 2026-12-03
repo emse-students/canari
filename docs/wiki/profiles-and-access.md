@@ -1785,8 +1785,11 @@ are other notices with their own rules).
 - **Locking.** An already announced entity post takes only `FOR KEY SHARE` (its stamp is committed
   with its ledger and never reset), after an unlocked read of the stamp; a personal post or one not
   announced yet takes `FOR UPDATE` and reads the stamp under it. A moderation hide is not held back
-  by `KEY SHARE`, so the hidden flag is read under the lock and again just before the republication
-  row is written. A double click is a 409 before the audience statement runs.
+  by `KEY SHARE` on its own, so BOTH hide writers (`ModerationService` auto-hide and
+  `PostsService.moderatePostFlag`) take the post `FOR UPDATE` before their flag UPDATE: the hide waits
+  for the repost to commit and its republication delete then sees the row (a `FOR SHARE` would have
+  blocked every comment, which updates the post row). The hidden flag is read under the repost's lock,
+  so a post hidden before it is a 404. A double click is a 409 before the audience statement runs.
 - **Measured** (EXPLAIN ANALYZE on PostgreSQL 18, 20,000 readers, 5,000 reached, 15,000 already in the
   ledger): about 3.1 s, the "announced" marker tested before the visibility predicate or after it
   (3.2 s / 3.1 s and 4.2 s / 3.1 s over two rounds: noise, the planner already tests the cheap term
