@@ -4,6 +4,7 @@ import fr.emse.canari.push.HeldFrame
 import fr.emse.canari.push.HeldFrames
 import fr.emse.canari.push.HeldFrames.Replay
 import fr.emse.canari.push.UnshownReason
+import fr.emse.canari.push.WakeAnswer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -128,7 +129,8 @@ class HeldFramesTest {
     @Test
     fun `every verdict on the frame settles it`() {
         val verdicts = listOf(
-            Replay.UPGRADED, Replay.GONE, Replay.EMPTY, Replay.UNSHOWN, Replay.CONSUMED, Replay.NOT_READABLE, Replay.FAILED,
+            Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED, Replay.GONE, Replay.EMPTY, Replay.UNSHOWN,
+            Replay.CONSUMED, Replay.NOT_READABLE, Replay.FAILED,
         )
         verdicts.forEach { assertFalse(it.name, HeldFrames.keeps(it)) }
         assertEquals(HeldFrames.RunEnd.DONE, HeldFrames.runEnd(verdicts))
@@ -177,6 +179,100 @@ class HeldFramesTest {
         assertFalse(HeldFrames.stopsRun(Replay.FAILED))
         assertEquals(HeldFrames.Level.ERROR, HeldFrames.level(Replay.FAILED))
         assertEquals(HeldFrames.RunEnd.DONE, HeldFrames.runEnd(listOf(Replay.FAILED)))
+    }
+
+    // --- A wake-up push whose fetch never reached the server (2026-12-03) -------------------------
+
+    private fun wakeFields(queued: String = "q1", silent: Boolean = false) =
+        mapOf("type" to WakeAnswer.WAKE_TYPE, "queuedMessageId" to queued, "silent" to silent.toString())
+
+    /**
+     * A WAKE IS HELD AS IT ARRIVED, UNDER ONE KEY THAT IS NO CONVERSATION: one job for every held
+     * wake, under the tag the takeover cancels and handed back like any conversation.
+     */
+    @Test
+    fun `a held wake keeps its data map, its queued id and the instant of its line, under one job`() {
+        val wake = HeldFrames.wake(wakeFields(), drawnAt = 500L)
+
+        assertTrue(HeldFrames.isWake(wake))
+        assertFalse(HeldFrames.isWake(frame()))
+        assertEquals("q1", wake.frameKey)
+        assertEquals(setOf(500L), wake.placeholderStamps)
+        assertEquals(wakeFields(), wake.fields)
+        assertTrue(HeldFrames.uniqueWorkName(wake.groupId).startsWith(HeldFrames.WORK_TAG))
+        assertEquals(setOf(HeldFrames.WAKE_QUEUE, "g1"), HeldFrames.groupsHeld(listOf(wake, frame())))
+    }
+
+    @Test
+    fun `a silent wake drew no line and holds no instant`() {
+        assertTrue(HeldFrames.wake(wakeFields(silent = true), drawnAt = null).placeholderStamps.isEmpty())
+    }
+
+    /** The same wake redelivered is one entry; the replay fetches it once. */
+    @Test
+    fun `the same wake pushed twice is held once with both lines`() {
+        val held = HeldFrames.hold(
+            HeldFrames.hold(emptyList(), HeldFrames.wake(wakeFields(), 500L)),
+            HeldFrames.wake(wakeFields(), 600L),
+        )
+        assertEquals(1, held.size)
+        assertEquals(setOf(500L, 600L), held.single().placeholderStamps)
+    }
+
+    /**
+     * WHAT THE REPLAY'S FETCH ANSWERED DECIDES IT, AND THE SERVER'S ROW ENDS IT: a frame is
+     * dispatched (upgraded when a line was drawn, replayed when silent), `gone` is the page's drain,
+     * a server still unreachable keeps it, and any other failure is a verdict on the row.
+     */
+    @Test
+    fun `a wake replay comes to what its fetch answered`() {
+        val frame = WakeAnswer.Outcome.Frame(mapOf("type" to "mls_message"))
+        assertEquals(Replay.UPGRADED, HeldFrames.ofWake(frame, drawn = true))
+        assertEquals(Replay.REPLAYED, HeldFrames.ofWake(frame, drawn = false))
+        assertEquals(Replay.DRAINED, HeldFrames.ofWake(WakeAnswer.Outcome.Gone, drawn = true))
+        assertEquals(Replay.STILL_UNREACHABLE, HeldFrames.ofWake(WakeAnswer.classify(null, null, null), drawn = true))
+        assertEquals(Replay.STILL_UNREACHABLE, HeldFrames.ofWake(WakeAnswer.deadline("connecting"), drawn = false))
+        assertEquals(Replay.NOT_READABLE, HeldFrames.ofWake(WakeAnswer.classify(403, null, null), drawn = true))
+        assertEquals(Replay.NOT_READABLE, HeldFrames.ofWake(WakeAnswer.deadline("awaiting-response"), drawn = true))
+        assertTrue(HeldFrames.keeps(Replay.STILL_UNREACHABLE))
+    }
+
+    /** Each is a message a dead network had kept from the user: the export shows it reached them. */
+    @Test
+    fun `upgraded, replayed and drained are said at info`() {
+        listOf(Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED).forEach {
+            assertEquals(it.name, HeldFrames.Level.INFO, HeldFrames.level(it))
+            assertFalse(it.name, HeldFrames.keeps(it))
+        }
+    }
+
+    @Test
+    fun `the not-loaded line is withdrawn once the replay made it false and no other held wake drew it`() {
+        val a = HeldFrames.wake(wakeFields("qa"), 500L)
+        val b = HeldFrames.wake(wakeFields("qb"), 600L)
+
+        assertTrue(HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownAt = 500L))
+        assertTrue(HeldFrames.withdrawsWakeLine(Replay.DRAINED, listOf(a), a, shownAt = 500L))
+        assertFalse("another held wake still stands behind the line", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a, b), a, shownAt = 600L))
+        assertTrue(
+            "a silent held wake drew no line and holds nothing back",
+            HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a, HeldFrames.wake(wakeFields("qs", true), null)), a, shownAt = 500L),
+        )
+        assertTrue("held frames of conversations are not wakes", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a, frame()), a, shownAt = 500L))
+    }
+
+    @Test
+    fun `the not-loaded line stays when it is still true, gone, or drawn by a failure never held`() {
+        val a = HeldFrames.wake(wakeFields("qa"), 500L)
+
+        listOf(Replay.STILL_UNREACHABLE, Replay.NOT_READABLE, Replay.FOREGROUND, Replay.GONE, Replay.REPLAYED).forEach {
+            assertFalse(it.name, HeldFrames.withdrawsWakeLine(it, listOf(a), a, shownAt = 500L))
+        }
+        assertFalse("no line in the shade", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownAt = null))
+        assertFalse(
+            "a newer line posted by a failure that was never held is still true",
+            HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownAt = 900L),
+        )
     }
 
     /**

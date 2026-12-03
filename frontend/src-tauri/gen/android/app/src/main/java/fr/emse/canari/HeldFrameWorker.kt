@@ -51,6 +51,12 @@ import kotlin.coroutines.resume
  * - a network that is up and still refuses, or a lock still held, keeps the frame and the run
  *   retries on WorkManager's backoff until one of the above ends it.
  *
+ * A WAKE-UP PUSH WHOSE FETCH NEVER REACHED THE SERVER IS HELD HERE TOO (2026-12-03), under
+ * [HeldFrames.WAKE_QUEUE]: its data map as it arrived, and the instant of the "could not be loaded"
+ * line it drew. Its replay fetches the frame again and dispatches it as the full push
+ * ([CanariFirebaseMessagingService.replayHeldFrameOnLane]); the server's `gone` - the page drained
+ * and acknowledged it - ends it, as the refused-for-good state ends a frame.
+ *
  * The store is a file in `noBackupFilesDir`: the frames are ciphertext plus the push's cleartext
  * fields, and a restore onto another device could open none of them.
  */
@@ -134,6 +140,17 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                 if (groups.isNotEmpty()) Log.d(TAG, "handBack: ${groups.size} conversation(s) with held frames handed back to their replay")
             }
         }
+
+        /**
+         * Runs [block] under the store's lock - the wake path's: a failed wake posts its "could not be
+         * loaded" line AND holds itself in one step, and a replay reads the store and withdraws that
+         * line in one step ([HeldFrames.withdrawsWakeLine]), so a withdrawal cannot take down a line
+         * a newer failure just posted. The lock is re-entrant, so [hold] may be called inside.
+         */
+        internal fun <T> underStoreLock(block: () -> T): T = synchronized(STORE_LOCK) { block() }
+
+        /** Every frame and wake held now, read under the store's lock. */
+        internal fun heldNow(context: Context): List<HeldFrame> = synchronized(STORE_LOCK) { readStore(context) }
 
         private fun storeFile(context: Context) = File(context.noBackupFilesDir, STORE_FILE)
 

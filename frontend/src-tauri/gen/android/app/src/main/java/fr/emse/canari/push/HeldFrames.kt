@@ -85,13 +85,77 @@ object HeldFrames {
     fun next(held: List<HeldFrame>, groupId: String, done: Set<String>): HeldFrame? =
         held.firstOrNull { it.groupId == groupId && it.frameKey !in done }
 
+    /**
+     * THE KEY A WAKE-UP PUSH IS HELD UNDER (2026-12-03). A content-free wake whose fetch never
+     * reached the server ([WakeAnswer.Outcome.Failed.unreachable]) is held like a frame - its data map
+     * as it arrived, which the replay fetches again - but a wake names no conversation, so every held
+     * wake shares this ONE key and so ONE job: the same store, lock, takeover and hand-back as the
+     * frames. Not a group id: those are 32-character hex strings, never this word.
+     */
+    const val WAKE_QUEUE = "wake"
+
+    /**
+     * A wake-up push to hold: [fields] is its data map as it arrived (`type: wake`,
+     * `queuedMessageId`, `silent`, `notifLevel`), [drawnAt] the instant of the "could not be loaded"
+     * line it posted - null for a silent wake, which drew nothing and has nothing to upgrade.
+     */
+    fun wake(fields: Map<String, String>, drawnAt: Long?): HeldFrame = HeldFrame(
+        groupId = WAKE_QUEUE,
+        frameKey = fields["queuedMessageId"].orEmpty(),
+        placeholderStamps = drawnAt?.let { setOf(it) } ?: emptySet(),
+        fields = fields,
+    )
+
+    /** Whether [frame] is a held wake-up push (replayed by a fetch) rather than a held frame (a decrypt). */
+    fun isWake(frame: HeldFrame): Boolean = frame.groupId == WAKE_QUEUE
+
+    /**
+     * What the replay of a held wake comes to, from what its fetch answered. A frame is dispatched as
+     * the full push, as on the live path: [drawn] - the wake had posted a "could not be loaded" line -
+     * makes it [Replay.UPGRADED], a silent one [Replay.REPLAYED]. `gone` is the page's own drain:
+     * [Replay.DRAINED]. A fetch that again never reached the server keeps the wake; any other failure
+     * is a verdict on the row, and its "could not be loaded" line stays true.
+     */
+    fun ofWake(outcome: WakeAnswer.Outcome, drawn: Boolean): Replay = when (outcome) {
+        is WakeAnswer.Outcome.Frame -> if (drawn) Replay.UPGRADED else Replay.REPLAYED
+        WakeAnswer.Outcome.Gone -> Replay.DRAINED
+        is WakeAnswer.Outcome.Failed -> if (outcome.unreachable) Replay.STILL_UNREACHABLE else Replay.NOT_READABLE
+    }
+
+    /**
+     * Whether the replay of [settled] withdraws the "could not be loaded" line. Every failed wake
+     * posts under ONE notification id, so the line is withdrawn only when (1) the replay made it
+     * false - the message was dispatched, or the page drained it; (2) the line the shade shows now
+     * ([shownAt], its instant, null when none) is one a HELD wake drew - not one a failure that was
+     * never held (an HTTP refusal) posted since, which stays true; and (3) no OTHER held wake drew a
+     * line, since the line still stands for that one. Decided under the store's lock, which the
+     * failure that posts and holds a line takes too, so the two cannot interleave.
+     */
+    fun withdrawsWakeLine(replay: Replay, held: List<HeldFrame>, settled: HeldFrame, shownAt: Long?): Boolean {
+        if (replay != Replay.UPGRADED && replay != Replay.DRAINED) return false
+        if (shownAt == null) return false
+        val wakes = held.filter { isWake(it) }
+        if (wakes.none { shownAt in it.placeholderStamps } && shownAt !in settled.placeholderStamps) return false
+        return wakes.none { it.frameKey != settled.frameKey && it.placeholderStamps.isNotEmpty() }
+    }
+
     /** The conversations with a frame still held - each owed a replay job when the app leaves the front. */
     fun groupsHeld(held: List<HeldFrame>): Set<String> = held.mapTo(LinkedHashSet()) { it.groupId }
 
     /** What one replay of one held frame came to. */
     enum class Replay {
-        /** The real line replaced the generic one(s). */
+        /**
+         * The real line replaced the generic one(s). For a held wake: its frame was fetched and
+         * dispatched as the full push, and the "could not be loaded" line it drew is withdrawn.
+         */
         UPGRADED,
+        /** A held SILENT wake: its frame was fetched and dispatched as the full push - nothing was drawn. */
+        REPLAYED,
+        /**
+         * A held wake whose row the server answered `gone`: the page drained and acknowledged it since
+         * the push. Done, nothing drawn - the replay is a no-op on the message.
+         */
+        DRAINED,
         /** No generic line of this frame is in the shade any more: nothing to upgrade, nothing posted. */
         GONE,
         /** The app is in front: the frame stays held, and the app's move to the background hands it back. */
@@ -168,11 +232,13 @@ object HeldFrames {
 
     /**
      * Nothing owed is DEBUG - the line is gone, the app has it, a frame with nothing to show - because
-     * each is the mechanism working. Only a frame that should have opened and did not accuses.
+     * each is the mechanism working. Only a frame that should have opened and did not accuses. What a
+     * held wake came to (upgraded, replayed, drained) is INFO: each is a message a dead network had
+     * kept from the user, and the export must show it reached them.
      */
     fun level(replay: Replay): Level = when (replay) {
         Replay.GONE, Replay.FOREGROUND, Replay.EMPTY, Replay.UNSHOWN, Replay.CONSUMED -> Level.DEBUG
-        Replay.UPGRADED, Replay.STILL_UNREACHABLE, Replay.STATE_BUSY -> Level.INFO
+        Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED, Replay.STILL_UNREACHABLE, Replay.STATE_BUSY -> Level.INFO
         Replay.NOT_READABLE -> Level.WARN
         Replay.FAILED -> Level.ERROR
     }

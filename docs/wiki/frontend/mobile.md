@@ -3204,7 +3204,8 @@ into `userInfo`, stage `wake-fetch`, the run re-kinded to the fetched type, caus
 letter-only), the iOS app
 `CanariHandleWakeBackgroundFrame` -> `CanariHandleBackgroundFrame` for a silent frame. A failed fetch
 is a `[PUSH_WAKE]` ERROR and a notification that says the message could not be loaded - never the
-generic text. Design, failure table and the P1 interlock:
+generic text. On Android a fetch that never reached the server is also HELD and replayed once a
+network is back ([below](#a-wake-up-push-the-network-refused-is-held-too-2026-12-03)). Design, failure table and the P1 interlock:
 [push-payloads-carry-nothing](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
 
 MessagingStyle takes two `Person`s and **both** need an icon. The sender's comes from `fetchAvatar(senderId)`; ours comes from `fetchAvatar(loadUserId())` - Android attributes the inline reply to the self `Person` while the reply is in flight, so an iconless self is a blank face on the only message in that thread the user actually wrote. `MlsContextLoader.loadUserId` reads just the `userId` field of `push_context.json`, deliberately not `loadPushContext`, whose expensive half is a Keystore round trip this caller has no use for. iOS shows a single attachment image rather than a thread, so it has no self `Person` and nothing to fix there.
@@ -4274,6 +4275,58 @@ Tests (JVM, `frontend/src-tauri/android-tests`): `ServerFetchTest`, `HeldFramesT
 skipped), and the ladder cases in `PushDecryptLadderTest` (an unreachable catch-up, a yielding one and
 a locality the lock kept from being read are handed on, never left refused). Owed on the Mi 9T:
 [the reading](../backlog.d/reading-owed-a-push-the-network-refused-is-replayed-on-the-mi-9t.md).
+
+##### A wake-up push the network refused is held too (2026-12-03)
+
+**What happened.** The owner's 1.8.4 Android log of 2026-12-02 evening, Battery Saver on (20 of the
+23 lines after a failure read `powerSave=true`): 22 content-free wake pushes whose fetch failed with
+`UnknownHostException` - `[PUSH_WAKE] no response (phase=connecting)`, then `fetch FAILED ...
+stage=transport`. 12 were silent and drew nothing; 10 drew "could not be loaded". Unlike a frame
+whose decrypt could not reach the server (held above), a wake was only logged: the message appeared
+when the user opened the conversation.
+
+**The mechanism - the held-frame one, not a second one.**
+
+- **Classified where it is known.** `WakeAnswer.Outcome.Failed` carries `unreachable`: true for the
+  transport branch of `classify` (no response at all) and for a budget spent in the CONNECTING phase
+  (`WakeAnswer.deadline`, which covers the DNS lookup and the TCP and TLS handshakes). Any other stage
+  (an HTTP status, a deadline after the request was sent, a missing PushSecret) is not something a
+  network coming back changes, and stays as it was: logged, drawn, left to the next open.
+- **Held in the same store, under ONE key.** `HeldFrames.wake` holds the wake's data map as it arrived
+  under `HeldFrames.WAKE_QUEUE` (a wake names no conversation, so every held wake shares one
+  `HeldFrameWorker` job), keyed by its `queuedMessageId`, with the `when` of the "could not be loaded"
+  line it posted (none for a silent wake). Same file, same lock, same `NetworkType.CONNECTED` job, same
+  takeover and hand-back. The line is posted AND the wake held in one step under the store's lock
+  (`HeldFrameWorker.underStoreLock`).
+- **Replayed by the fetch it could not make** (`replayHeldWakeOnLane`, reached through
+  `replayHeldFrameOnLane`): the same `fetchWakeFrameWithinDeadline`, and a frame goes to `dispatchPush`
+  exactly as a live answer does - its own lane work queues behind the replay, in order, and a frame
+  whose decrypt then meets the network again is held as a frame, by the path above.
+- **What it comes to** (`HeldFrames.ofWake`, said at INFO by `doWork: replay <name> group=wake`):
+  `UPGRADED` (a visible wake's frame dispatched), `REPLAYED` (a silent one's), `DRAINED` (the server
+  answered `gone`: the page drained and acknowledged it - a no-op on the message), `STILL_UNREACHABLE`
+  (kept, the run retries), `NOT_READABLE` (any other failure, WARN, dropped).
+- **The "could not be loaded" line is withdrawn only when false and standing for nothing else**
+  (`HeldFrames.withdrawsWakeLine`): after `UPGRADED` or `DRAINED`, when the line the shade shows has
+  the `when` of a HELD wake (a newer line drawn by a failure never held stays true), and no other held
+  wake drew a line. Every failed wake posts under ONE notification id, which is why the instant, read
+  back from the shade, is the identity.
+- **Ended by durable state, never a clock.** The server's row: `gone` ends it; a frame the app's drain
+  read without its acknowledgement landing is refused for good when the dispatched frame meets it.
+  The app in front keeps every held wake and cancels the job; its move to the background hands it back.
+
+**Which network refused (Defect B, diagnostics only).** The `[PUSH_WAKE] no response` line and the
+background `fetchCommitsFromBackend` failure line now end with
+`net(restrictBackground=<disabled|allowed|ENABLED> active=<b> internet=<b> validated=<b>)`
+(`push/NetworkDiagnostics.kt`, read by `networkState()`): Data Saver's verdict on this app
+(`ConnectivityManager.getRestrictBackgroundStatus`) and the active network's `INTERNET` and
+`VALIDATED` capabilities. A validated network with no restriction leaves the resolver; `ENABLED` or no
+validated network is the OS withholding the network from a background app. Nothing else changed.
+
+Tests (JVM): `HeldFramesTest` (the wake cases: held as it arrived under one job, redelivery merged,
+the replay's verdicts, INFO, the withdrawal rule), `WakeAnswerTest` (only a server never reached is
+`unreachable`), `NetworkDiagnosticsTest`. Owed on the Mi 9T:
+[the reading](../backlog.d/reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md).
 
 #### One lane for everything that touches `mls.bin`
 
@@ -6189,11 +6242,16 @@ service's own log (`FcmLog`, the file the page takes into the in-app log as `[NA
   (importance at or below `perceptible`); a CACHED or service process reclaimed is the system working
   as designed and an `I`, recorded on purpose (`FcmLog.iRecorded`). A stop the user, the app or an
   update asked for is an `I`.
-- **Once per death, by identity.** The `pid:instant` of the newest death reported is durable state
-  (`canari_one_time_steps` / `last_process_exit_reported`), compared for EQUALITY, never ordered: a clock
-  corrected backwards cannot silence a later death. Every record in front of it in the system's list
-  (newest first, at most five) is reported, oldest first, so several deaths during direct boot are all
-  said. The marker moves only once the line REACHED the in-app log (`NativePushLog.recordLine` answers
+- **Once per death, by identity.** The SET of the instants of the deaths reported is durable state
+  (`canari_one_time_steps` / `process_exits_reported`), compared for EQUALITY, never ordered: a clock
+  corrected backwards cannot silence a later death. Every record read that is not in it is reported,
+  oldest first, so several deaths during direct boot are all said. **It was the newest identity only
+  until 2026-12-03** (`last_process_exit_reported`, `pid:instant`), and everything in front of it was
+  new: once that record was no longer among those read, every record read was reported again - the
+  owner's 1.8.4 log of 2026-12-02 carried the same `excessive-resource-usage` death at several later
+  starts. The set keeps only the identities still listed (`ProcessExitLine.remember`: the system's list
+  only loses its oldest records), and the old marker seeds it once (`ProcessExitLine.seeded`: its record
+  and every older one count as reported) and is then removed. The set moves only once the line REACHED the in-app log (`NativePushLog.recordLine` answers
   its success); a refused append is tried again at the next start. Each silent return (before Android
   11, no manager, no main-process record, already reported) leaves a logcat-only `Log.d`. A low-memory
   kill is `W` for a `top-sleeping` process too. The time carries its UTC offset.
@@ -6201,7 +6259,8 @@ service's own log (`FcmLog`, the file the page takes into the in-app log as `[NA
   defers with the rest of the storage-backed work.
 
 Tests: `ProcessExitLineTest` (the line, every documented reason named, the importance thresholds, the
-level table, once-only). The Kotlin compiles only on CI's Android job (no Linux NDK here). Reading owed
+level table, once-only whichever records are read beside it, the seed from the old marker). The Kotlin
+compiles locally (`:app:compileArm64DebugKotlin`). Reading owed
 on the Mi 9T: [reading entry](../backlog.d/reading-owed-the-next-start-logs-why-the-last-process-died.md).
 
 ## The background join says WHY it failed (owner's log of 2026-11-27, 1.8.4)

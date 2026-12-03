@@ -13,7 +13,8 @@ package fr.emse.canari.push
  *   draw;
  * - [Outcome.Failed]: anything else, with the stage that failed. The caller logs it at ERROR and, on
  *   a visible frame, posts a notification that says the message could not be loaded - never the
- *   generic text, which would read as a message with nothing in it.
+ *   generic text, which would read as a message with nothing in it. A failure that never reached the
+ *   server ([Outcome.Failed.unreachable]) is also HELD and replayed once a network is back.
  *
  * Compiled by the JVM test project too, so nothing here may import Android (see [PushRecoveryLadder]).
  */
@@ -30,9 +31,27 @@ object WakeAnswer {
         /** The queued row is not there any more: nothing new to draw. */
         object Gone : Outcome()
 
-        /** The fetch did not produce a frame; [stage] says where, as a code token for the log. */
-        data class Failed(val stage: String) : Outcome()
+        /**
+         * The fetch did not produce a frame; [stage] says where, as a code token for the log.
+         * [unreachable] is decided where the failure is KNOWN ([classify]'s transport branch,
+         * [deadline] in the connecting phase): the server was never reached, so nothing about the
+         * row is wrong and the same fetch on a working network answers - the wake is HELD for a
+         * replay ([HeldFrames.wake]) instead of being left to the next open (2026-12-03).
+         */
+        data class Failed(val stage: String, val unreachable: Boolean = false) : Outcome()
     }
+
+    /** The phase of a fetch that covers the DNS lookup and the TCP and TLS handshakes. */
+    const val PHASE_CONNECTING = "connecting"
+
+    /**
+     * A fetch its budget stopped in [phase]. Stopped while CONNECTING, the server was never reached -
+     * a resolver that does not answer, a network that drops every packet - which is the same fact as a
+     * transport failure and is held the same way. Stopped later, the server had the request, and what
+     * it did with it is not known: not held.
+     */
+    fun deadline(phase: String): Outcome.Failed =
+        Outcome.Failed("deadline-$phase", unreachable = phase == PHASE_CONNECTING)
 
     /**
      * Classifies a fetch.
@@ -42,7 +61,7 @@ object WakeAnswer {
      * @param fields The body's `fields` object as strings, null when absent.
      */
     fun classify(httpStatus: Int?, status: String?, fields: Map<String, String>?): Outcome {
-        if (httpStatus == null) return Outcome.Failed("transport")
+        if (httpStatus == null) return Outcome.Failed("transport", unreachable = true)
         if (httpStatus != 200) return Outcome.Failed("http-$httpStatus")
         return when (status) {
             "gone" -> Outcome.Gone
