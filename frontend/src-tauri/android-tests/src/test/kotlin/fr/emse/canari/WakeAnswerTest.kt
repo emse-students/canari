@@ -24,9 +24,9 @@ class WakeAnswerTest {
 
     @Test
     fun `every other answer is a failure that names its stage`() {
-        assertEquals(Outcome.Failed("transport", unanswered = true), WakeAnswer.classify(null, null, null))
+        assertEquals(Outcome.Failed("transport", WakeAnswer.Cause.SILENCE), WakeAnswer.classify(null, null, null))
         assertEquals(Outcome.Failed("http-403"), WakeAnswer.classify(403, null, null))
-        assertEquals(Outcome.Failed("http-502", unanswered = true), WakeAnswer.classify(502, "frame", frame))
+        assertEquals(Outcome.Failed("http-502", WakeAnswer.Cause.SILENCE), WakeAnswer.classify(502, "frame", frame))
         assertEquals(Outcome.Failed("unknown-status"), WakeAnswer.classify(200, "later", null))
         assertEquals(Outcome.Failed("unknown-status"), WakeAnswer.classify(200, null, frame))
         assertEquals(Outcome.Failed("frame-without-fields"), WakeAnswer.classify(200, "frame", null))
@@ -37,24 +37,31 @@ class WakeAnswerTest {
     }
 
     /**
-     * ONLY A SERVER ANSWER ENDS A HOLD (2026-12-03, review of #4398). A fetch that never started (a
-     * pool backlog, a missing context), never got an answer (transport, every deadline phase) or got
-     * one that answers nothing about the row (5xx, 408, 429) is UNANSWERED and stays held: a burst of
-     * held wakes on a four-thread pool ends in `deadline-queued` for most of them, and those were
-     * never fetched. A 4xx or an answer the client cannot read is a verdict.
+     * ONLY A SERVER ANSWER ENDS A HOLD, AND ONLY THE NETWORK'S SILENCE IS BLAMED ON IT (reviews of
+     * #4398). No response, or a 5xx, 408 or 429: the network's SILENCE. A window that closed first -
+     * every deadline phase, a budget spent waiting for a thread - is our own WINDOW. Both are held.
+     * A device fault or a defect is a FAULT, accused and never held; a 4xx or an answer the client
+     * cannot read is a VERDICT.
      */
     @Test
-    fun `a fetch that never started or never got an answer is unanswered`() {
-        assertTrue(WakeAnswer.classify(null, null, null).let { it is Outcome.Failed && it.unanswered })
-        listOf(WakeAnswer.PHASE_CONNECTING, "awaiting-response", "reading-body", "queued").forEach {
-            assertEquals(Outcome.Failed("deadline-$it", unanswered = true), WakeAnswer.deadline(it))
-        }
-        assertEquals(Outcome.Failed("deadline-queued", unanswered = true), WakeAnswer.notStarted("deadline-queued"))
+    fun `every failure carries its cause, decided where it was thrown`() {
         listOf(500, 502, 503, 408, 429).forEach {
-            assertTrue("$it", (WakeAnswer.classify(it, null, null) as Outcome.Failed).unanswered)
+            assertEquals("$it", WakeAnswer.Cause.SILENCE, (WakeAnswer.classify(it, null, null) as Outcome.Failed).cause)
         }
+        listOf(WakeAnswer.PHASE_CONNECTING, "awaiting-response", "reading-body", "queued").forEach {
+            assertEquals(Outcome.Failed("deadline-$it", WakeAnswer.Cause.WINDOW), WakeAnswer.deadline(it))
+        }
+        assertEquals(Outcome.Failed("untried", WakeAnswer.Cause.WINDOW), WakeAnswer.window("untried"))
+        listOf("no-push-context", "no-push-secret", "uncaught", "unreadable-body", "not-scheduled").forEach {
+            val fault = WakeAnswer.fault(it)
+            assertEquals(WakeAnswer.Cause.FAULT, fault.cause)
+            assertFalse("a fault is not held: $it", fault.held)
+        }
+        assertTrue(WakeAnswer.classify(null, null, null).let { it is Outcome.Failed && it.held })
+        assertTrue(WakeAnswer.deadline("queued").held)
         listOf(WakeAnswer.classify(403, null, null), WakeAnswer.classify(404, null, null), WakeAnswer.classify(200, "later", null)).forEach {
-            assertFalse((it as Outcome.Failed).unanswered)
+            assertEquals(WakeAnswer.Cause.VERDICT, (it as Outcome.Failed).cause)
+            assertFalse(it.held)
         }
     }
 

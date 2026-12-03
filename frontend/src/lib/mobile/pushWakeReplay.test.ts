@@ -77,7 +77,9 @@ describe("a held wake's replay", () => {
     }
     expect(body(service, 'finishHeldWake')).toContain('HeldFrames.wakeLevel(replay)');
     // The pass is said once, with its counts.
-    expect(body(service, 'sayPass')).toContain('HeldFrames.passLevel(report.replays, stopped)');
+    expect(body(service, 'sayPass')).toContain('HeldFrames.passLevel(replays, stopped)');
+    // Said once every verdict is in, on the pass thread - never waiting on the lane's thread.
+    expect(body(service, 'rearriveHeldWakes')).toContain('report.decided().whenCompleteAsync(');
   });
 
   it('watches the real recovery event, and waits for an unmetered network under Data Saver', () => {
@@ -85,9 +87,13 @@ describe("a held wake's replay", () => {
     expect(watch).toContain('registerDefaultNetworkCallback(');
     expect(watch).toContain('NetworkDiagnostics.recovery(');
     expect(watch).toContain('ACTION_RESTRICT_BACKGROUND_CHANGED');
+    // Off the main thread both are delivered on: the pass thread.
+    expect(watch.match(/onPassThread\("(network|data-saver)"\)/g)).toHaveLength(2);
     expect(body(service, 'sayPass')).toContain('watchRecovery()');
     expect(body(read(WORKER), 'replayWakes')).toContain('enqueueUnmetered(applicationContext)');
     expect(body(read(WORKER), 'enqueueUnmetered')).toContain('NetworkType.UNMETERED');
+    // Nothing left to wait for once no wake is held.
+    expect(body(read(WORKER), 'settleWake')).toContain('cancelUniqueWork(UNMETERED_WORK)');
   });
 
   it('posts and withdraws the not-loaded line only through the locked shade (SHOULD 4)', () => {
@@ -110,16 +116,29 @@ describe("a held wake's replay", () => {
     expect(body(read(WORKER), 'resumeAtStart')).toContain('enqueue(context, it)');
   });
 
-  it('a wake is drawn once, whichever copy decrypts first: both paths claim it in the durable ledger', () => {
+  it('a wake is drawn once, whichever copy decrypts first, and its draw is recorded where it is posted', () => {
     const fetched = body(service, 'onWakeFetched');
     expect(fetched.indexOf('HeldFrameWorker.claimDraw(this, queuedMessageId)')).toBeGreaterThan(0);
     expect(fetched.indexOf('HeldFrameWorker.claimDraw(this, queuedMessageId)')).toBeLessThan(
-      fetched.indexOf('dispatchPush(outcome.fields)')
+      fetched.indexOf(
+        'dispatchPush(outcome.fields + (HeldFrames.LIVE_WAKE_KEY to queuedMessageId))'
+      )
+    );
+    // The live draw is recorded at the POST, and the held copy settled only then.
+    expect(body(service, 'handleMlsFrame')).toMatch(
+      /presentFrame\(data, silent, outcome\)[\s\S]*onLiveWakePresented\(data\)/
+    );
+    const presented = body(service, 'onLiveWakePresented');
+    expect(presented.indexOf('HeldFrameWorker.markDrawn(this, queuedMessageId)')).toBeLessThan(
+      presented.indexOf('supersedeHeldWake(queuedMessageId)')
     );
     const replay = body(service, 'replayWakeFrameOnLane');
     expect(replay.indexOf('HeldFrameWorker.claimDraw(this, held.frameKey)')).toBeLessThan(
       replay.indexOf('replayDecryptOnLane(')
     );
+    // Another copy drawing it now: kept, its line untouched - never GONE.
+    expect(replay).toContain('DrawnWakes.Claim.DRAWING -> return HeldFrames.Replay.DRAWING');
+    expect(replay).toContain('HeldFrameWorker.markDrawn(this, held.frameKey)');
     expect(replay).toContain('HeldFrameWorker.releaseDraw(this, held.frameKey)');
     expect(fetched.indexOf('supersedeHeldWake(queuedMessageId)')).toBeLessThan(
       fetched.indexOf('dispatchPush(outcome.fields)')

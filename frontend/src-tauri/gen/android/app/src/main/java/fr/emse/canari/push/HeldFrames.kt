@@ -97,6 +97,13 @@ object HeldFrames {
     /** The key a held wake carries naming the account it was pushed for ([belongsTo]). */
     const val HELD_FOR_KEY = "_heldForUser"
 
+    /**
+     * The key a LIVE wake's fetched frame carries into the dispatcher: its queued id, so the place
+     * that POSTS the message records the draw ([DrawnWakes]) - the frame may be re-queued behind its
+     * Welcome or held for the network on its way there.
+     */
+    const val LIVE_WAKE_KEY = "_liveWake"
+
     /** The only `type` a wake's fetch can answer for a queued MLS row (the server's `buildPushDataFields`). */
     const val WAKE_FRAME_TYPE = "message"
 
@@ -163,8 +170,14 @@ object HeldFrames {
      * ([WAKE_FRAME_TYPE]): a cleartext type replayed late - a call ring - must not run at all.
      */
     fun afterWakeFetch(outcome: WakeAnswer.Outcome, foreground: Boolean): WakeStep = when {
-        outcome is WakeAnswer.Outcome.Failed ->
-            WakeStep.Done(if (outcome.unanswered) Replay.STILL_UNREACHABLE else Replay.NOT_READABLE)
+        outcome is WakeAnswer.Outcome.Failed -> WakeStep.Done(
+            when (outcome.cause) {
+                WakeAnswer.Cause.SILENCE -> Replay.STILL_UNREACHABLE
+                WakeAnswer.Cause.WINDOW -> Replay.UNTRIED
+                WakeAnswer.Cause.FAULT -> Replay.FAILED
+                WakeAnswer.Cause.VERDICT -> Replay.NOT_READABLE
+            }
+        )
         outcome is WakeAnswer.Outcome.Gone -> WakeStep.Done(Replay.DRAINED)
         foreground -> WakeStep.Done(Replay.FOREGROUND)
         (outcome as WakeAnswer.Outcome.Frame).fields["type"] != WAKE_FRAME_TYPE -> WakeStep.Done(Replay.NOT_READABLE)
@@ -250,6 +263,18 @@ object HeldFrames {
         FOREGROUND,
         /** The server still could not be reached: the frame stays held, the job retries. */
         STILL_UNREACHABLE,
+        /**
+         * A held wake NOT fetched in this pass: the pass stopped before it, or the window of its ticket
+         * closed first ([WakeAnswer.Cause.WINDOW]). Kept, said only as a count; it stops the pass,
+         * since every later ticket of the pass was taken at the same instant and its window closes too.
+         */
+        UNTRIED,
+        /**
+         * A held wake whose draw another copy in THIS process has claimed and not finished
+         * ([DrawnWakes.Claim.DRAWING]): kept, its line untouched - the copy that draws it settles it,
+         * and a copy that dies leaves a claim the next process re-takes.
+         */
+        DRAWING,
         /** The MLS state lock was held - a fact about the lock, not the frame: kept, the job retries. */
         STATE_BUSY,
         /**
@@ -296,14 +321,16 @@ object HeldFrames {
 
     /** Whether the frame stays in the store after [replay]: only for what says nothing about the frame. */
     fun keeps(replay: Replay): Boolean =
-        replay == Replay.STILL_UNREACHABLE || replay == Replay.STATE_BUSY || replay == Replay.FOREGROUND
+        replay == Replay.STILL_UNREACHABLE || replay == Replay.STATE_BUSY || replay == Replay.FOREGROUND ||
+            replay == Replay.UNTRIED || replay == Replay.DRAWING
 
     /**
      * Whether a run stops at [replay] rather than go on to its conversation's next frame. Every kept
-     * replay is a fact about the device - the network, the lock, the app in front - that the next
-     * frame meets too: one more unreachable fetch costs a full network timeout and tells nothing new.
+     * replay but [Replay.DRAWING] is a fact about the device - the network, the lock, the app in
+     * front, a window that closed - that the next frame meets too: one more unreachable fetch costs a
+     * full network timeout and tells nothing new. A wake another copy is drawing says nothing of the next.
      */
-    fun stopsRun(replay: Replay): Boolean = keeps(replay)
+    fun stopsRun(replay: Replay): Boolean = keeps(replay) && replay != Replay.DRAWING
 
     /** How a job's run ends. */
     enum class RunEnd { DONE, RETRY }
@@ -325,7 +352,7 @@ object HeldFrames {
      * kept from the user, and the export must show it reached them.
      */
     fun level(replay: Replay): Level = when (replay) {
-        Replay.GONE, Replay.FOREGROUND, Replay.EMPTY, Replay.UNSHOWN, Replay.CONSUMED -> Level.DEBUG
+        Replay.GONE, Replay.FOREGROUND, Replay.EMPTY, Replay.UNSHOWN, Replay.CONSUMED, Replay.UNTRIED, Replay.DRAWING -> Level.DEBUG
         Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED, Replay.STILL_UNREACHABLE, Replay.STATE_BUSY -> Level.INFO
         Replay.NOT_READABLE -> Level.WARN
         Replay.FAILED -> Level.ERROR

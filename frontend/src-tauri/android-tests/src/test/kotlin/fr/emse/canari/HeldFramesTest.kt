@@ -245,13 +245,14 @@ class HeldFramesTest {
             HeldFrames.WakeStep.Done(Replay.STILL_UNREACHABLE),
             HeldFrames.afterWakeFetch(WakeAnswer.classify(null, null, null), foreground = false),
         )
-        assertEquals(
-            HeldFrames.WakeStep.Done(Replay.STILL_UNREACHABLE),
-            HeldFrames.afterWakeFetch(WakeAnswer.deadline("connecting"), foreground = false),
-        )
-        // A pool backlog: the fetch never started. Never fetched is never a verdict.
-        listOf(WakeAnswer.deadline("queued"), WakeAnswer.deadline("awaiting-response"), WakeAnswer.classify(503, null, null)).forEach {
-            assertEquals(HeldFrames.WakeStep.Done(Replay.STILL_UNREACHABLE), HeldFrames.afterWakeFetch(it, foreground = false))
+        // The network's silence: blamed on it. A window that closed (a pool backlog, a ticket's
+        // deadline): untried, kept, blamed on nothing. A fault: dropped, accused.
+        assertEquals(HeldFrames.WakeStep.Done(Replay.STILL_UNREACHABLE), HeldFrames.afterWakeFetch(WakeAnswer.classify(503, null, null), foreground = false))
+        listOf(WakeAnswer.deadline("queued"), WakeAnswer.deadline("awaiting-response"), WakeAnswer.window("deadline")).forEach {
+            assertEquals(HeldFrames.WakeStep.Done(Replay.UNTRIED), HeldFrames.afterWakeFetch(it, foreground = false))
+        }
+        listOf("no-push-context", "unreadable-body", "uncaught").forEach {
+            assertEquals(HeldFrames.WakeStep.Done(Replay.FAILED), HeldFrames.afterWakeFetch(WakeAnswer.fault(it), foreground = false))
         }
         assertEquals(
             HeldFrames.WakeStep.Done(Replay.NOT_READABLE),
@@ -355,7 +356,10 @@ class HeldFramesTest {
     fun `the not-loaded line stays when it is still true, or drawn by a failure never held`() {
         val a = HeldFrames.wake(wakeFields("qa"), 500L, "u1")
 
-        listOf(Replay.STILL_UNREACHABLE, Replay.NOT_READABLE, Replay.FOREGROUND, Replay.REPLAYED, Replay.CONSUMED).forEach {
+        listOf(
+            Replay.STILL_UNREACHABLE, Replay.NOT_READABLE, Replay.FOREGROUND, Replay.REPLAYED, Replay.CONSUMED,
+            Replay.UNTRIED, Replay.DRAWING, Replay.FAILED,
+        ).forEach {
             assertFalse(it.name, HeldFrames.withdrawsWakeLine(it, listOf(a), a, shownLine = 500L))
         }
         assertFalse("no line in the shade", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownLine = null))
@@ -371,9 +375,12 @@ class HeldFramesTest {
      */
     @Test
     fun `a run stops at the first replay that says nothing about the frame`() {
-        listOf(Replay.STILL_UNREACHABLE, Replay.STATE_BUSY, Replay.FOREGROUND).forEach {
+        listOf(Replay.STILL_UNREACHABLE, Replay.STATE_BUSY, Replay.FOREGROUND, Replay.UNTRIED).forEach {
             assertTrue(it.name, HeldFrames.stopsRun(it))
         }
+        // Another copy drawing one wake says nothing of the next: kept, and the pass goes on.
+        assertTrue(HeldFrames.keeps(Replay.DRAWING))
+        assertFalse(HeldFrames.stopsRun(Replay.DRAWING))
         Replay.values().filterNot { HeldFrames.keeps(it) }.forEach {
             assertFalse(it.name, HeldFrames.stopsRun(it))
         }

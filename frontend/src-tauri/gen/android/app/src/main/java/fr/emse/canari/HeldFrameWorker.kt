@@ -108,6 +108,8 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * ([replayWakes]). Its own unique name, KEPT if already waiting; under the tag, so the app's
          * takeover cancels it like the others.
          */
+        private val UNMETERED_WORK = "${HeldFrames.uniqueWorkName(HeldFrames.WAKE_QUEUE)}_unmetered"
+
         private fun enqueueUnmetered(context: Context) {
             val request = OneTimeWorkRequestBuilder<HeldFrameWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
@@ -115,7 +117,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                 .addTag(HeldFrames.WORK_TAG)
                 .build()
             WorkManager.getInstance(context)
-                .enqueueUniqueWork("${HeldFrames.uniqueWorkName(HeldFrames.WAKE_QUEUE)}_unmetered", ExistingWorkPolicy.KEEP, request)
+                .enqueueUniqueWork(UNMETERED_WORK, ExistingWorkPolicy.KEEP, request)
             Log.d(TAG, "enqueueUnmetered: Data Saver withholds the metered network -> the held wakes wait for an unmetered one")
         }
 
@@ -186,44 +188,64 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             }
         }
 
-        private const val DRAWN_FILE = "drawn_wake_ids.json"
+        private const val DRAWN_FILE = "wake_draws.json"
 
         /**
-         * Claims the draw of [queuedMessageId] ([DrawnWakes]): true when this caller draws it, false
-         * when it was already drawn here. Under the store's lock; a ledger that cannot be read or
-         * written answers true and says so - a duplicate line is the lesser loss than a message not drawn.
+         * This process run's identity in the draw ledger ([DrawnWakes]): a claim of another run is one
+         * a dead process left between claim and draw, and is re-taken. One per class load, which is
+         * one per process.
          */
-        internal fun claimDraw(context: Context, queuedMessageId: String): Boolean = synchronized(HeldStore.LOCK) {
-            val drawn = readDrawn(context) ?: return@synchronized true
-            val claimed = DrawnWakes.claim(drawn, queuedMessageId) ?: return@synchronized false
-            writeDrawn(context, claimed)
-            true
+        private val PROCESS_RUN: String = java.util.UUID.randomUUID().toString()
+
+        /**
+         * Claims the draw of [queuedMessageId] for this process run ([DrawnWakes.claim]). Under the
+         * store's lock; a ledger that cannot be read answers [DrawnWakes.Claim.TAKEN] and says so - a
+         * duplicate line is the lesser loss than a message not drawn.
+         */
+        internal fun claimDraw(context: Context, queuedMessageId: String): DrawnWakes.Claim = synchronized(HeldStore.LOCK) {
+            val ledger = readDrawn(context) ?: return@synchronized DrawnWakes.Claim.TAKEN
+            val (claim, next) = DrawnWakes.claim(ledger, queuedMessageId, PROCESS_RUN)
+            if (claim.draws) writeDrawn(context, next)
+            claim
         }
 
-        /** Releases a claim whose draw did not happen ([DrawnWakes.release]). */
-        internal fun releaseDraw(context: Context, queuedMessageId: String) {
+        /** Records that [queuedMessageId]'s message was posted ([DrawnWakes.drawn]): from now on every copy is refused. */
+        internal fun markDrawn(context: Context, queuedMessageId: String) {
             synchronized(HeldStore.LOCK) {
-                val drawn = readDrawn(context) ?: return
-                writeDrawn(context, DrawnWakes.release(drawn, queuedMessageId))
+                val ledger = readDrawn(context) ?: return
+                writeDrawn(context, DrawnWakes.drawn(ledger, queuedMessageId))
             }
         }
 
-        private fun readDrawn(context: Context): List<String>? {
+        /** Releases this run's claim whose draw did not happen ([DrawnWakes.release]). */
+        internal fun releaseDraw(context: Context, queuedMessageId: String) {
+            synchronized(HeldStore.LOCK) {
+                val ledger = readDrawn(context) ?: return
+                writeDrawn(context, DrawnWakes.release(ledger, queuedMessageId, PROCESS_RUN))
+            }
+        }
+
+        private fun readDrawn(context: Context): List<DrawnWakes.Entry>? {
             val file = File(context.noBackupFilesDir, DRAWN_FILE)
             if (!file.exists()) return emptyList()
             return try {
                 val array = JSONArray(file.readText())
-                (0 until array.length()).map { array.getString(it) }
+                (0 until array.length()).map { i ->
+                    val o = array.getJSONObject(i)
+                    DrawnWakes.Entry(o.getString("id"), o.getString("state"))
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "readDrawn: unreadable -> this draw is not checked against the earlier ones: ${throwableSite(e)}")
                 null
             }
         }
 
-        private fun writeDrawn(context: Context, drawn: List<String>) {
+        private fun writeDrawn(context: Context, ledger: List<DrawnWakes.Entry>) {
             try {
+                val array = JSONArray()
+                ledger.forEach { array.put(JSONObject().put("id", it.id).put("state", it.state)) }
                 val tmp = File(context.noBackupFilesDir, "$DRAWN_FILE.tmp")
-                tmp.writeText(JSONArray(drawn).toString())
+                tmp.writeText(array.toString())
                 if (!tmp.renameTo(File(context.noBackupFilesDir, DRAWN_FILE))) Log.e(TAG, "writeDrawn: the rename was refused")
             } catch (e: Exception) {
                 Log.e(TAG, "writeDrawn: failed: ${throwableSite(e)}")
@@ -241,7 +263,13 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * Removes a held wake once its replay settled it - the wake path's [settle], called where the
          * replay ends ([CanariFirebaseMessagingService]) rather than by a lane step of this job.
          */
-        internal fun settleWake(context: Context, frame: HeldFrame) = settle(context, frame)
+        internal fun settleWake(context: Context, frame: HeldFrame) {
+            settle(context, frame)
+            // The job waiting for an unmetered network has nothing left to wait for.
+            if (HeldFrames.wakesHeld(heldNow(context)).isEmpty()) {
+                WorkManager.getInstance(context).cancelUniqueWork(UNMETERED_WORK)
+            }
+        }
 
         private fun storeFile(context: Context) = File(context.noBackupFilesDir, STORE_FILE)
 
@@ -381,6 +409,8 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
      */
     private suspend fun replayWakes(service: CanariFirebaseMessagingService): Result {
         val report = awaitPass(service.rearriveHeldWakes("job")) ?: return Result.success()
+        // The decrypts the pass handed to the lane: waited for HERE, cancellably, never by the pass.
+        val replays = awaitPass(report.decided()) ?: report.replays
         // DATA SAVER WITHHOLDS THE METERED NETWORK FROM A BACKGROUND APP: the CONNECTED job ran
         // because the system offered a network, and the server stayed silent behind it. The event
         // that changes that is an UNMETERED network, which Data Saver does not restrict - waited for
@@ -388,14 +418,14 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
         if (report.stoppedAt == HeldFrames.Replay.STILL_UNREACHABLE && service.backgroundRestricted()) {
             enqueueUnmetered(applicationContext)
         }
-        return when (HeldFrames.wakeRunEnd(report.replays)) {
+        return when (HeldFrames.wakeRunEnd(replays)) {
             HeldFrames.RunEnd.DONE -> Result.success()
             HeldFrames.RunEnd.RETRY -> Result.retry()
         }
     }
 
     /** Suspends until the pass ended; a cancel frees the job at once and leaves the pass to end on its own. */
-    private suspend fun awaitPass(pass: CompletableFuture<WakeReplayPasses.Report>): WakeReplayPasses.Report? =
+    private suspend fun <T : Any> awaitPass(pass: CompletableFuture<T>): T? =
         suspendCancellableCoroutine { cont ->
             pass.whenComplete { report, error ->
                 if (report == null) {
