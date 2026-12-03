@@ -1262,16 +1262,30 @@ replacement, `infrastructure/lib/canari-housekeeping.sh`, is an ALLOWLIST:
 | --- | --- | --- |
 | stopped containers | `--filter label=com.docker.compose.project=<this estate>` (the compose file's `name:`, `canari-prod` or `canari-dev`) | every other project's |
 | dangling images | no `-a`, `--filter label=org.opencontainers.image.source=https://github.com/<image prefix>` (stamped by `docker/metadata-action` in `build.yml`), `until=24h` | every unlabelled or foreign layer |
-| release images | by NAME, `<registry>/<image prefix>/<repository>:v<semver>`, `docker image rm <ref>` without `-f` | **the newest 3 per repository** (the running one plus two rollbacks, semver order, a pre-release below its stable), and any image a container uses, running or stopped, whatever its project |
+| release images | by NAME, `<registry>/<owner>/<repo>/<repository>:v<semver>` (a prefix of any other shape is refused), `docker image rm <ref>` without `-f` | per repository, **the newest 3 STABLES** (production's running one plus two rollbacks) **and, ranked apart, the newest 3 PRE-RELEASES** (dev's), each in semver order - dev and production share the daemon, so one ranking would let three alphas newer than the stable evict every stable rollback - and any image a container uses, running or stopped, whatever its project |
 
-**Never touched:** volumes, networks, and the build cache - a deploy only pulls, so the cache on the
-host is not Canari's, and `builder prune` has no filter that names an owner. Each pass logs one INFO
-line per kind with its count (and each removed release ref); a refusal or a failed prune logs a WARN
-and does not fail a deploy that has already succeeded. The daily
-[docker-prune](../../infrastructure/docker-prune/README.md) follows the same allowlist.
-`canari-prune-scope.test.mjs` fails `make test-ci-scripts` on any `docker * prune` in a tracked
-script or workflow that carries no `label=` filter, and on every `system`, `builder` or `buildx`
-prune, and `canari-housekeeping.test.sh` pins the release ranking.
+**Never touched:** volumes, networks, the build cache - a deploy only pulls, so the cache on the
+host is not Canari's, and `builder prune` has no filter that names an owner - and **third-party
+images**. A superseded `postgres`, `redis`, `nginx` or `garage` layer carries no Canari label, so it
+is no longer reclaimed by anything Canari runs: after a pin bump the old one stays on the disk until
+someone removes it by name. That is a slow, measurable growth (`docker system df`,
+[storage-forecast](infrastructure/storage-forecast.md)), accepted over deleting what may be a
+co-tenant's.
+
+**Nothing in it can fail a deploy.** It runs under the deploy's `set -euo pipefail` after the estate
+is serving, so every step that can fail (`mktemp`, `image ls`, a prune, a refused `image rm`) logs a
+WARN and ends the pass. Each kind logs one INFO line with its count, and each removed release ref
+its own. The daily [docker-prune](../../infrastructure/docker-prune/README.md) follows the same
+allowlist and the same two counts (`--keep`, `--keep-prereleases`).
+
+**The guards.** `canari-prune-scope.test.mjs` reads every tracked script and workflow and fails
+`make test-ci-scripts` on a prune without a `label=<key>=<value>` filter (a bare key matches any
+tenant setting it), on every `system`, `builder` or `buildx` prune, and on every removal by name
+(`rmi`, `image|container|volume|network rm`, `xargs docker rm`, `compose down -v|--rmi`) that its
+`ALLOWLIST` does not name with the reason its names are Canari's own - `docker -H x ...`, `sudo
+docker` and a `$DC` wrapper included. `canari-housekeeping.test.sh` pins the ranking, the filters as
+passed to a fake docker, the survival of a failing step under `set -e`, and that the two counts
+equal `prune.py`'s.
 
 ### The smoke sign-in (WP-SMOKE-LOGIN, decided 2026-10-18)
 

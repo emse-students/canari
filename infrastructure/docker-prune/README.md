@@ -46,8 +46,10 @@ OFF unless `--remove-releases` is given; otherwise the plan is only written into
 - **Candidates are matched by name**: `ghcr.io/emse-students/canari/<repository>:v<semver>` only.
   `dev`, `latest`, untagged layers and every other project's images (Authentik, Cercle, Sky) are not
   listed at all.
-- **Per repository, the newest `--keep` (default 3) are kept** - semver order, a pre-release below
-  its stable - as the rollback margin.
+- **Per repository, the newest `--keep` (default 3) STABLES and, ranked apart, the newest
+  `--keep-prereleases` (default 3) PRE-RELEASES are kept** as the rollback margin, each in semver
+  order. Dev and production share the daemon, so one ranking would let dev's alphas evict every
+  stable rollback; the deploy keeps the same two counts.
 - **Never removed, whatever the rank**: an image any container references, running OR stopped (by
   image id, so every tag sharing that id is protected), and an image a compose file passed with
   `--compose FILE...` names literally.

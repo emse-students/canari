@@ -28,7 +28,9 @@ deploys `v<version>`, so the image a deploy replaces KEEPS its tag, is not dangl
 prune reclaims it (eight images per stable). The allowlist is the NAME, not a flag: only
 `ghcr.io/emse-students/canari/<repository>:v<semver>` is ever a candidate; `dev`, `latest`, an
 untagged layer set and every other project's images are not matched at all. Of those, per
-repository the newest `--keep` (default 3) are kept as the rollback margin, and NEVER removed
+repository the newest `--keep` (default 3) STABLES and, ranked apart, the newest
+`--keep-prereleases` (default 3) PRE-RELEASES are kept as the rollback margin - dev and production
+share a daemon, so dev's alphas must never evict production's stables - and NEVER removed
 whatever their rank: an image any container references (running OR stopped, by image id), an image a
 compose file given with `--compose` names literally. Without `--remove-releases` the plan is only
 recorded in the ledger line; with `--dry-run` it is printed and nothing is removed.
@@ -59,7 +61,7 @@ contents of a mount, never an environment value.
 
 Usage:   ./prune.py            (reclaims, appends one ledger line, prints nothing on success)
          ./prune.py --dry-run  (censuses and prints the line, deletes nothing)
-         ./prune.py --remove-releases [--keep N] [--compose FILE ...]
+         ./prune.py --remove-releases [--keep N] [--keep-prereleases M] [--compose FILE ...]
                                (also removes the unused release images the plan lists)
 Install: see README.md
 """
@@ -114,9 +116,12 @@ RELEASE_PREFIX = "ghcr.io/emse-students/canari/"
 RELEASE_TAG_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?")
 # The label `docker/metadata-action` stamps on every image the release build pushes: the allowlist of
 # the prune of dangling images, so a co-tenant's dangling layer is never matched.
-CANARI_IMAGE_LABEL = "org.opencontainers.image.source=https://github.com/emse-students/canari"
+CANARI_IMAGE_SOURCE = "https://github.com/emse-students/canari"
 # Newest releases kept per repository, the rollback margin.
 DEFAULT_KEEP = 3
+# Newest pre-releases kept per repository, ranked APART from the stables. Both numbers are the
+# deploy's too (infrastructure/lib/canari-housekeeping.sh; canari-housekeeping.test.sh compares them).
+DEFAULT_KEEP_PRERELEASES = 3
 
 # A Go template indexing a label map that has no such key prints this, not an empty string.
 _NO_VALUE = "<no value>"
@@ -149,7 +154,9 @@ def reclaim(kind: str, dry_run: bool) -> dict:
         raise ValueError(f"refusing to prune {kind!r}: only Canari's own dangling images are pruned")
     if dry_run:
         return {"kind": kind, "skipped": "dry-run"}
-    output = docker("image", "prune", "-f", "--filter", f"label={CANARI_IMAGE_LABEL}")
+    output = docker(
+        "image", "prune", "-f", "--filter", f"label=org.opencontainers.image.source={CANARI_IMAGE_SOURCE}"
+    )
     match = RECLAIMED_RE.search(output)
     if match is None:
         # The command succeeded and said nothing this parser understands. That is a change in
@@ -175,7 +182,11 @@ def release_sort_key(tag: str) -> tuple:
 
 
 def plan_release_removal(
-    images: list[dict], referenced_ids: set[str], compose_refs: set[str], keep: int
+    images: list[dict],
+    referenced_ids: set[str],
+    compose_refs: set[str],
+    keep: int,
+    keep_prereleases: int | None = None,
 ) -> dict:
     """Decide, per image, what a release removal would do. PURE: it touches no docker.
 
@@ -184,8 +195,12 @@ def plan_release_removal(
     `{"keep": [...], "remove": [...]}`, each kept entry `{"ref", "id", "reason"}`.
     A protected image id protects EVERY tag on it, since removing one tag of a shared id would
     not free the layers and removing the last would pull the image from under the container.
+    Stables and pre-releases of a repository are ranked APART: `keep` stables and
+    `keep_prereleases` (default: `keep`) pre-releases, so a run of dev alphas newer than
+    production's stable never evicts the stable rollbacks.
     """
-    if keep < 1:
+    keep_pre = keep if keep_prereleases is None else keep_prereleases
+    if keep < 1 or keep_pre < 1:
         raise ValueError("keep must be at least 1: removing every release leaves no rollback")
     protected_ids = set(referenced_ids)
     by_repo: dict[str, list[dict]] = {}
@@ -193,14 +208,18 @@ def plan_release_removal(
         repo, tag = row["repository"], row["tag"]
         if not repo.startswith(RELEASE_PREFIX) or RELEASE_TAG_RE.fullmatch(tag) is None:
             continue
-        by_repo.setdefault(repo, []).append(row)
+        is_pre = RELEASE_TAG_RE.fullmatch(tag).group(4) is not None
+        by_repo.setdefault((repo, is_pre), []).append(row)
     kept, removed = [], []
-    for repo in sorted(by_repo):
-        ranked = sorted(by_repo[repo], key=lambda r: release_sort_key(r["tag"]), reverse=True)
+    for repo, is_pre in sorted(by_repo):
+        ranked = sorted(
+            by_repo[(repo, is_pre)], key=lambda r: release_sort_key(r["tag"]), reverse=True
+        )
+        limit = keep_pre if is_pre else keep
         for rank, row in enumerate(ranked):
             ref = f"{row['repository']}:{row['tag']}"
-            if rank < keep:
-                reason = f"newest {keep}"
+            if rank < limit:
+                reason = f"newest {limit} {'pre-releases' if is_pre else 'stables'}"
             elif row["id"] in protected_ids:
                 reason = "referenced by a container"
             elif ref in compose_refs:
@@ -376,9 +395,16 @@ def main() -> int:
     parser.add_argument(
         "--remove-releases",
         action="store_true",
-        help="also remove unused v* release images beyond the newest --keep per repository",
+        help="also remove unused v* release images beyond the newest --keep stables and "
+        "--keep-prereleases pre-releases per repository",
     )
-    parser.add_argument("--keep", type=int, default=DEFAULT_KEEP, help="releases kept per repository")
+    parser.add_argument("--keep", type=int, default=DEFAULT_KEEP, help="stables kept per repository")
+    parser.add_argument(
+        "--keep-prereleases",
+        type=int,
+        default=DEFAULT_KEEP_PRERELEASES,
+        help="pre-releases kept per repository, ranked apart from the stables",
+    )
     parser.add_argument(
         "--compose", nargs="*", default=[], help="compose files whose literal image refs are kept"
     )
@@ -390,7 +416,8 @@ def main() -> int:
         after = disk()
         live = live_projects()
         release_plan = plan_release_removal(
-            local_images(), referenced_image_ids(), compose_image_refs(args.compose), args.keep
+            local_images(), referenced_image_ids(), compose_image_refs(args.compose), args.keep,
+            args.keep_prereleases
         )
         release_removal = remove_releases(release_plan, args.remove_releases and not args.dry_run)
         line = {
