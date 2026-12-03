@@ -338,8 +338,8 @@ object IncomingShare {
     /**
      * Copies one stream into `dir` under a sanitised name. Returns its JSON entry and its size, or
      * null when it was refused: not a `content://` URI, one of our own providers (except the file
-     * Canari itself just shared out, `ShareRules.isOwnSharedOutFile`) or a grant we hold, unreadable,
-     * or larger than `ceiling` (the partial copy is deleted).
+     * Canari itself just shared out, under the token that share recorded - [claimSharedOut]) or a
+     * grant we hold, unreadable, or larger than `ceiling` (the partial copy is deleted).
      */
     private fun copyStream(
         context: Context,
@@ -356,12 +356,69 @@ object IncomingShare {
             Log.w(TAG, "stream $index refused: scheme '${uri.scheme}' is not content://")
             return null
         }
-        if (ShareRules.isOwnAuthority(uri.authority, context.packageName) &&
-            !ShareRules.isOwnSharedOutFile(uri.authority, uri.pathSegments, context.packageName)
-        ) {
-            Log.w(TAG, "stream $index refused: authority '${uri.authority}' is this app's own")
-            return null
+        var sharedOut: String? = null
+        if (ShareRules.isOwnAuthority(uri.authority, context.packageName)) {
+            val token = ShareRules.sharedOutToken(uri.authority, uri.encodedPath, context.packageName)
+            if (token == null) {
+                Log.w(TAG, "stream $index refused: authority '${uri.authority}' is this app's own")
+                return null
+            }
+            if (!claimSharedOut(context, token, index)) return null
+            sharedOut = token
         }
+        try {
+            return copyAllowedStream(context, uri, dir, index, intentType, ceiling, heldGrants)
+        } finally {
+            // The member's round trip ends here, kept or not: the plaintext copy Canari shared out is
+            // deleted now rather than at the next share, sign-out or launch (charter principle 1).
+            if (sharedOut != null) deleteSharedOut(context, sharedOut, index)
+        }
+    }
+
+    /**
+     * Consumes the share token `share_staged` recorded (`ShareRules.SHARE_OUT_TOKEN_FILE`, in the
+     * app cache root, outside every FileProvider path) when [token] is it, and answers whether it
+     * was. Only a match deletes the record: a forged URI neither takes the file nor revokes the
+     * member's own pending round trip, and a token is taken once.
+     */
+    private fun claimSharedOut(context: Context, token: String, index: Int): Boolean {
+        val record = File(context.cacheDir, ShareRules.SHARE_OUT_TOKEN_FILE)
+        val recorded = try {
+            if (record.isFile) record.readText(Charsets.UTF_8) else null
+        } catch (e: Exception) {
+            Log.w(TAG, "stream $index: the share-out token is unreadable: ${e.javaClass.simpleName}")
+            null
+        }
+        if (!ShareRules.takesBack(token, recorded)) {
+            Log.w(TAG, "stream $index refused: this app's own file, but not the share Canari is making (token ${if (recorded == null) "absent" else "different"})")
+            return false
+        }
+        if (!record.delete()) {
+            Log.w(TAG, "stream $index refused: the share-out token could not be consumed")
+            return false
+        }
+        Log.i(TAG, "stream $index: the file Canari shared out is taken back")
+        return true
+    }
+
+    /** Deletes `share_out/<token>/`, the copy the round trip just ended (its names are not logged). */
+    private fun deleteSharedOut(context: Context, token: String, index: Int) {
+        val dir = File(File(context.cacheDir, ShareRules.SHARE_OUT_ROOT), token)
+        if (dir.exists() && !dir.deleteRecursively()) {
+            Log.w(TAG, "stream $index: the shared-out copy was not entirely deleted")
+        }
+    }
+
+    /** [copyStream] once the URI is allowed: the copy itself. */
+    private fun copyAllowedStream(
+        context: Context,
+        uri: Uri,
+        dir: File,
+        index: Int,
+        intentType: String?,
+        ceiling: Long,
+        heldGrants: List<String>,
+    ): Pair<JSONObject, Long>? {
         if (ShareRules.coveredByHeldGrant(uri.toString(), heldGrants)) {
             Log.w(TAG, "stream $index refused: it falls under a grant the member gave Canari, not the sender")
             return null

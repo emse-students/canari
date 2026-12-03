@@ -21,6 +21,32 @@ const STAGED_PREFIX: &str = "gallery-";
 /// also the app's FileProvider path (`res/xml/file_paths.xml`), which exposes this directory alone.
 const SHARE_OUT_DIR: &str = "share_out";
 
+/// The file, in the app cache root and OUTSIDE `share_out/` (so no FileProvider path reaches it),
+/// that records the token of the ONE share Canari is making. Android's share intake
+/// (`IncomingShare.kt`, `SHARE_OUT_TOKEN_FILE`) takes a file of Canari's own provider back only when
+/// its path carries this exact token, and consumes it: an app that never received the file cannot
+/// name it, and a token is taken once.
+const SHARE_OUT_TOKEN_FILE: &str = "share_out.token";
+
+/// A fresh share token: 16 random bytes, lowercase hex (32 characters) - one path segment, never
+/// guessable, and the shape `ShareRules.isShareOutToken` accepts on the Kotlin side.
+fn new_share_token() -> std::io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Where a share's file goes: `share_out/<token>/<name>`, and the token file recording it, written
+/// to a `.tmp` and renamed into place so the intake never reads half of one.
+fn place_share_out(cache: &std::path::Path, token: &str, name: &str) -> std::io::Result<PathBuf> {
+    let dir = cache.join(SHARE_OUT_DIR).join(token);
+    std::fs::create_dir_all(&dir)?;
+    let tmp = cache.join(format!("{SHARE_OUT_TOKEN_FILE}.tmp"));
+    std::fs::write(&tmp, token)?;
+    std::fs::rename(&tmp, cache.join(SHARE_OUT_TOKEN_FILE))?;
+    Ok(dir.join(name))
+}
+
 /// A staging session id is the frontend's `crypto.randomUUID()`: a plain token, never a path.
 fn valid_session(session: &str) -> bool {
     (1..=64).contains(&session.len())
@@ -49,7 +75,7 @@ pub(crate) fn sweep_staged<R: Runtime>(app: &AppHandle<R>) {
         log::warn!("[gallery] sweep: the app cache directory is unknown");
         return;
     };
-    empty_share_out(&dir.join(SHARE_OUT_DIR));
+    empty_share_out(&dir);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         // No cache directory yet: nothing was ever staged.
         log::debug!("[gallery] sweep: no cache directory");
@@ -199,22 +225,35 @@ fn valid_mime(mime: &str) -> bool {
     token(kind) && token(sub)
 }
 
-/// Deletes whatever the last share left in `share_out/`. A file shared out cannot be deleted when
-/// the sheet closes - the receiving app may still be reading it, on its own schedule - so it stays
-/// until the next share, the next sign-out or the next launch, and nothing else ever accumulates
-/// there. The names are NOT logged: they are the member's attachment names.
-fn empty_share_out(dir: &std::path::Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+/// Deletes whatever the last share left in `share_out/` (each share's `<token>/` directory) and the
+/// token recording it, under the app cache root `cache`. A file shared out cannot be deleted when the
+/// sheet closes - the receiving app may still be reading it, on its own schedule - so it stays until
+/// Canari's own intake takes it back (which deletes it), the next share, the next sign-out or the
+/// next launch, and nothing else ever accumulates there. The names are NOT logged: they are the
+/// member's attachment names.
+fn empty_share_out(cache: &std::path::Path) {
+    match std::fs::remove_file(cache.join(SHARE_OUT_TOKEN_FILE)) {
+        Ok(()) => log::debug!("[gallery] share_out: the share token was revoked"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => log::warn!("[gallery] share_out: the share token was not removed: {e}"),
+    }
+    let Ok(entries) = std::fs::read_dir(cache.join(SHARE_OUT_DIR)) else {
         log::debug!("[gallery] share_out: nothing to empty");
         return;
     };
     let (mut removed, mut kept) = (0u32, 0u32);
     for entry in entries.flatten() {
-        match std::fs::remove_file(entry.path()) {
+        let path = entry.path();
+        let gone = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        match gone {
             Ok(()) => removed += 1,
             Err(e) => {
                 kept += 1;
-                log::warn!("[gallery] share_out: a file was not removed: {e}");
+                log::warn!("[gallery] share_out: an entry was not removed: {e}");
             }
         }
     }
@@ -226,7 +265,7 @@ fn empty_share_out(dir: &std::path::Path) {
 #[command]
 pub(crate) async fn discard_shared_out<R: Runtime>(app: AppHandle<R>) -> crate::Result<()> {
     log::debug!("[gallery] discard_shared_out");
-    empty_share_out(&app.path().app_cache_dir()?.join(SHARE_OUT_DIR));
+    empty_share_out(&app.path().app_cache_dir()?);
     Ok(())
 }
 
@@ -247,11 +286,12 @@ pub(crate) async fn share_text<R: Runtime>(app: AppHandle<R>, text: String) -> c
 
 /// Opens the system share sheet on the session's staged file, under `name` and `mime`.
 ///
-/// The staged file is MOVED into `share_out/` (emptied first: one file shared out at a time), the
-/// one cache directory the app's FileProvider exposes, because the receiving app reads it through a
-/// `content://` grant (Android) or a file URL (iOS) after this call has returned. It stays there
-/// until the next share or the next launch (`empty_share_out`). The staged copy is removed on every
-/// path that does not move it.
+/// The staged file is MOVED into `share_out/<token>/` (emptied first: one file shared out at a time),
+/// under the one cache directory the app's FileProvider exposes, because the receiving app reads it
+/// through a `content://` grant (Android) or a file URL (iOS) after this call has returned. The
+/// token is fresh and recorded (`SHARE_OUT_TOKEN_FILE`): Canari's own intake takes the file back
+/// only under it. It stays there until that intake, the next share, a sign-out or the next launch
+/// (`empty_share_out`). The staged copy is removed on every path that does not move it.
 #[command]
 pub(crate) async fn share_staged<R: Runtime>(
     app: AppHandle<R>,
@@ -268,10 +308,16 @@ pub(crate) async fn share_staged<R: Runtime>(
         remove_staged(&staged);
         return Err(crate::Error::BadMime);
     }
-    let dir = app.path().app_cache_dir()?.join(SHARE_OUT_DIR);
-    empty_share_out(&dir);
-    std::fs::create_dir_all(&dir)?;
-    let target = dir.join(&name);
+    let cache = app.path().app_cache_dir()?;
+    empty_share_out(&cache);
+    let target = match new_share_token().and_then(|token| place_share_out(&cache, &token, &name)) {
+        Ok(target) => target,
+        Err(e) => {
+            log::error!("[gallery] share_staged: no share directory could be made: {e}");
+            remove_staged(&staged);
+            return Err(e.into());
+        }
+    };
     if let Err(e) = std::fs::rename(&staged, &target) {
         log::error!("[gallery] share_staged {session}: the staged file was not moved: {e}");
         remove_staged(&staged);
@@ -511,6 +557,58 @@ pub(crate) async fn open_app_settings<R: Runtime>(app: AppHandle<R>) -> crate::R
 
 #[cfg(test)]
 mod tests {
+    /// A scratch app cache, unique per test, removed by the caller.
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "gallery-share-out-{tag}-{}",
+            super::new_share_token().unwrap()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_share_token_is_32_lowercase_hex_and_fresh_each_time() {
+        let a = super::new_share_token().unwrap();
+        let b = super::new_share_token().unwrap();
+        assert_eq!(a.len(), 32);
+        assert!(a
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn a_share_goes_under_its_token_and_records_it() {
+        let cache = scratch("place");
+        let token = super::new_share_token().unwrap();
+        let target = super::place_share_out(&cache, &token, "vocal.m4a").unwrap();
+        assert_eq!(
+            target,
+            cache.join("share_out").join(&token).join("vocal.m4a")
+        );
+        let recorded = std::fs::read_to_string(cache.join(super::SHARE_OUT_TOKEN_FILE)).unwrap();
+        assert_eq!(recorded, token);
+        assert!(!cache
+            .join(format!("{}.tmp", super::SHARE_OUT_TOKEN_FILE))
+            .exists());
+        std::fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn emptying_share_out_revokes_the_token_and_deletes_every_share() {
+        let cache = scratch("empty");
+        let token = super::new_share_token().unwrap();
+        let target = super::place_share_out(&cache, &token, "photo.jpg").unwrap();
+        std::fs::write(&target, b"plaintext").unwrap();
+        super::empty_share_out(&cache);
+        assert!(!cache.join(super::SHARE_OUT_TOKEN_FILE).exists());
+        assert!(!cache.join("share_out").join(&token).exists());
+        // A second empty on nothing is quiet, not an error.
+        super::empty_share_out(&cache);
+        std::fs::remove_dir_all(&cache).unwrap();
+    }
+
     #[test]
     fn share_target_avatar_survives_into_the_payload_sent_to_mobile() {
         let page = r#"[{"id":"c:a","label":"A","link":"l","avatar":{"kind":"user","id":"u1","hasPhoto":true}},

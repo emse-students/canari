@@ -103,10 +103,12 @@ describe('the shared inbox is the directory take_picked_file allows', () => {
  * A message shared OUT of Canari and picked back INTO Canari in the system sheet arrives as a
  * `content://` URI of Canari's OWN FileProvider, which the capture refuses as a confused deputy -
  * every one, until 2026-12-03, when "Partager" -> a Canari conversation lost every attachment
- * ("1 élément partagé n'a pas pu être repris", read on the Mi 9T). The capture now lets through
- * exactly `<package>.fileprovider/share_out/<name>` (`ShareRules.isOwnSharedOutFile`), so the
- * directory the gallery plugin stages into, the FileProvider root exposing it and the root the rule
- * names must be one name, under the one authority the manifest declares.
+ * ("1 élément partagé n'a pas pu être repris", read on the Mi 9T). The capture now takes back
+ * exactly `<package>.fileprovider/share_out/<token>/<name>` (`ShareRules.sharedOutToken`), and only
+ * under the token `share_staged` recorded for the share it is making, consumed on use
+ * (`claimSharedOut`). So the directory the gallery plugin stages into, the FileProvider root
+ * exposing it and the root the rule names must be one name, and the token file the plugin writes
+ * the one the capture reads - under the one authority the manifest declares.
  */
 describe('a file Canari shared out is the one own URI the capture takes back', () => {
   const rules = readFileSync(
@@ -138,11 +140,23 @@ describe('a file Canari shared out is the one own URI the capture takes back', (
     expect(paths).toContain(`<cache-path name="${root}" path="${root}/" />`);
   });
 
+  it('reads the token from the file share_staged writes, outside every FileProvider path', () => {
+    const read = /const val SHARE_OUT_TOKEN_FILE = "([^"]+)"/.exec(rules)?.[1];
+    expect(read).toBeDefined();
+    expect(/const SHARE_OUT_TOKEN_FILE: &str = "([^"]+)";/.exec(staged)?.[1]).toBe(read);
+    expect(capture).toMatch(/File\(context\.cacheDir, ShareRules\.SHARE_OUT_TOKEN_FILE\)/);
+    // No `cache-path` exposes the cache root, where the token lives.
+    for (const m of paths.matchAll(/<cache-path[^>]*path="([^"]*)"/g)) {
+      expect(m[1], 'a FileProvider path exposes the whole cache').not.toMatch(/^\.?\/?$/);
+    }
+  });
+
   it('allows it under the one authority the manifest declares, and asks before refusing an own URI', () => {
     expect(manifest).toMatch(/android:authorities="\$\{applicationId\}\.fileprovider"/);
     expect(rules).toMatch(/authority != "\$packageName\.fileprovider"/);
     expect(capture).toMatch(
-      /isOwnAuthority\(uri\.authority, context\.packageName\)\s*&&\s*!ShareRules\.isOwnSharedOutFile\(/
+      /isOwnAuthority\(uri\.authority, context\.packageName\)\) \{\s*val token = ShareRules\.sharedOutToken\(/
     );
+    expect(capture).toMatch(/if \(!claimSharedOut\(context, token, index\)\) return null/);
   });
 });

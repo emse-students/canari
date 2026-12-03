@@ -57,34 +57,82 @@ class ShareRulesTest {
         assertTrue(ShareRules.isOwnAuthority("com.other;fr.emse.canari.fileprovider", pkg))
     }
 
+    private val fp = "fr.emse.canari.fileprovider"
+    private val token = "0123456789abcdef0123456789abcdef"
+
+    /** The token of `content://<authority><encodedPath>`, through the URI parser the JDK has. */
+    private fun tokenOf(authority: String?, encodedPath: String): String? =
+        ShareRules.sharedOutToken(authority, encodedPath, pkg)
+
     @Test
-    fun theFileCanariJustSharedOutIsTakenBack() {
+    fun theFileCanariJustSharedOutIsTakenBackUnderItsToken() {
         // "Partager" on a message, then a Canari conversation in the system sheet: the stream is
-        // our own FileProvider's `share_out/<name>` (read on the Mi 9T, 2026-12-03).
-        val fp = "fr.emse.canari.fileprovider"
-        assertTrue(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "vocal_1.m4a"), pkg))
-        assertTrue(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "photo.jpg"), pkg))
+        // our own FileProvider's `share_out/<token>/<name>` (read on the Mi 9T, 2026-12-03).
+        assertEquals(token, tokenOf(fp, "/share_out/$token/vocal_1.m4a"))
+        assertTrue(ShareRules.takesBack(token, token))
+    }
+
+    @Test
+    fun aWellFormedUriWithTheWrongOrAReusedTokenIsRefused() {
+        val other = "fedcba9876543210fedcba9876543210"
+        // Shape accepted, permission refused: the record names another share...
+        assertEquals(other, tokenOf(fp, "/share_out/$other/photo.jpg"))
+        assertFalse(ShareRules.takesBack(other, token))
+        // ...or none at all: consumed by the first intake, so a replay takes nothing.
+        assertFalse(ShareRules.takesBack(token, null))
+        // A record that is not a token takes nothing back, even when presented verbatim.
+        assertFalse(ShareRules.takesBack("", ""))
+        assertFalse(ShareRules.takesBack("not-a-token", "not-a-token"))
+    }
+
+    @Test
+    fun theUriIsReadThroughARealParser() {
+        val parsed = java.net.URI("content://$fp/share_out/$token/vocal%20note.m4a")
+        assertEquals(token, tokenOf(parsed.authority, parsed.rawPath))
+        assertEquals(listOf("share_out", token, "vocal note.m4a"), ShareRules.pathSegmentsOf(parsed.rawPath))
+        // An encoded separator is decoded INTO the name segment, then refused there.
+        val climbing = java.net.URI("content://$fp/share_out/$token/..%2F..%2Fx")
+        assertEquals(null, tokenOf(climbing.authority, climbing.rawPath))
     }
 
     @Test
     fun everyOtherOwnUriStaysRefused() {
-        val fp = "fr.emse.canari.fileprovider"
         // Other roots of the same provider: the gallery staging, the picker's inbox.
-        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("tauri_cache", "x.jpg"), pkg))
-        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("picked_inbox", "x.jpg"), pkg))
-        // Anything that is not exactly one plain name under the root.
-        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out"), pkg))
-        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "a", "b"), pkg))
-        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", ".."), pkg))
-        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "."), pkg))
-        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", ""), pkg))
-        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "../tauri/x"), pkg))
-        assertFalse(ShareRules.isOwnSharedOutFile(fp, listOf("share_out", "..\\x"), pkg))
-        // Another authority of ours, a lookalike, a list, none.
-        assertFalse(ShareRules.isOwnSharedOutFile("fr.emse.canari", listOf("share_out", "a.jpg"), pkg))
-        assertFalse(ShareRules.isOwnSharedOutFile("fr.emse.canari.files", listOf("share_out", "a.jpg"), pkg))
-        assertFalse(ShareRules.isOwnSharedOutFile("com.other;$fp", listOf("share_out", "a.jpg"), pkg))
-        assertFalse(ShareRules.isOwnSharedOutFile(null, listOf("share_out", "a.jpg"), pkg))
+        assertEquals(null, tokenOf(fp, "/tauri_cache/$token/x.jpg"))
+        assertEquals(null, tokenOf(fp, "/picked_inbox/$token/x.jpg"))
+        // The old shape, with no token, and a malformed token.
+        assertEquals(null, tokenOf(fp, "/share_out/vocal_1.m4a"))
+        assertEquals(null, tokenOf(fp, "/share_out/${token.uppercase()}/a.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/${token}0/a.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/../a.jpg"))
+        // Anything that is not exactly one plain name under the token.
+        assertEquals(null, tokenOf(fp, "/share_out/$token"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a/b"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/.."))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/."))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/..%5Cx"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/bad%"))
+        // NUL and the other control characters, raw or encoded.
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a%00.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a\u0000.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a%0A.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a%1F.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a%7F.jpg"))
+        // A lookalike root: a Cyrillic o in `share_оut`, raw and encoded.
+        assertEquals(null, tokenOf(fp, "/share_\u043Eut/$token/a.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_%D0%BEut/$token/a.jpg"))
+        // Another authority of ours, an uppercase spelling, a lookalike, a list, none.
+        assertEquals(null, tokenOf("fr.emse.canari", "/share_out/$token/a.jpg"))
+        assertEquals(null, tokenOf("FR.EMSE.CANARI.FILEPROVIDER", "/share_out/$token/a.jpg"))
+        assertEquals(null, tokenOf("fr.emse.canari.files", "/share_out/$token/a.jpg"))
+        assertEquals(null, tokenOf("com.other;$fp", "/share_out/$token/a.jpg"))
+        assertEquals(null, tokenOf(null, "/share_out/$token/a.jpg"))
+    }
+
+    @Test
+    fun anUppercaseSpellingOfOurAuthorityIsStillOurs() {
+        assertTrue(ShareRules.isOwnAuthority("FR.EMSE.CANARI.FILEPROVIDER", pkg))
+        assertTrue(ShareRules.isOwnAuthority("Fr.Emse.Canari", pkg))
     }
 
     @Test

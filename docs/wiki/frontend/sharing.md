@@ -29,8 +29,9 @@ message, a picture or a post opens the system sheet.
    - a non-`content://` URI: a `file://` would let the sender name our own data;
    - one of THIS app's authorities (`fr.emse.canari.fileprovider` exposes parts of our cache): the
      sender would make us copy our own private file back to ourselves (a confused deputy) -
-     **with ONE exception, an allowlist: exactly `fr.emse.canari.fileprovider/share_out/<name>`**
-     (`ShareRules.isOwnSharedOutFile`), the file Canari itself just shared out. See
+     **with ONE exception: exactly `fr.emse.canari.fileprovider/share_out/<token>/<name>`, and only
+     under the token of the share Canari is making, consumed on use** (`ShareRules.sharedOutToken`,
+     `IncomingShare.claimSharedOut`). See
      [the round trip](#a-message-shared-out-and-back-into-canari-2026-12-03);
    - a URI under a grant Canari HOLDS (`persistedUriPermissions`): a document the member gave to
      Canari, not to the sender;
@@ -791,22 +792,50 @@ through `loadFileRepresentation`, which hands it a copy outside the App Group, a
 a voice note (`audio/x-m4a`) were captured, imported and offered on the iPhone 12 the same day
 (`share ready: 1 file(s) ... 0 refused`).
 
-**The fix, at the refusal**: `ShareRules.isOwnSharedOutFile` is an ALLOWLIST inside the own-authority
-refusal - exactly the authority `<package>.fileprovider`, the root `share_out`, one plain name (no
-`.`, `..`, separator or extra segment). Why it is not a confused deputy: `share_out/` holds at most
-the one copy the member just handed to the system sheet (any app picked there may read it), and
-Canari only stages it in a composer; the member still sends it. Every other own URI (the gallery
-staging under `tauri_cache`, the picker's `picked_inbox`) stays refused. The copy is taken at once
-into `shared_inbox/`, so the next share out emptying `share_out/` cannot race it.
+**The fix, at the refusal - bound to the ONE share Canari made.** A SHAPE is not a permission:
+`MainActivity` is exported with SEND, so any app can hand Canari a `share_out` URI, and Canari, owning
+the provider, needs no grant to read it - a first version that allowed the shape alone let an app
+that never received the file stage a decrypted copy into a composer of its choosing
+(`EXTRA_SHORTCUT_ID` picks the conversation), blocked in review on 2026-12-03. So:
 
-**Charter, principle 1**: no new plaintext is written. The decrypted copy in `share_out/` already
-existed and keeps its lifetime (next share out, sign-out, next launch); the intake's own copy is
+1. **`share_staged` (gallery plugin) puts each share under a fresh token**:
+   `share_out/<32 lowercase hex>/<name>`, 16 random bytes (`getrandom`), and records that token in
+   `cache/share_out.token` (written to a `.tmp`, renamed into place) - the app cache ROOT, which no
+   `file_paths.xml` entry exposes (pinned by `androidShareManifest.test.ts`).
+2. **The capture takes back an own-authority URI only when** its authority is exactly
+   `<package>.fileprovider`, its decoded path is exactly `share_out/<token>/<name>` with a
+   well-formed token and one plain name (no `.`, `..`, separator, NUL or other control character -
+   `ShareRules.sharedOutToken`, on `uri.encodedPath` through `ShareRules.pathSegmentsOf`, so the JVM
+   suite tests what the device parses), AND that token equals the recorded one
+   (`ShareRules.takesBack`). A match DELETES the record (`claimSharedOut`): a replay finds none. A
+   mismatch leaves it, so a forged URI cannot revoke the member's own round trip either.
+3. **The round trip deletes the shared-out copy at once**, kept or refused (`deleteSharedOut`),
+   instead of at the next share, sign-out or launch.
+
+`isOwnAuthority` now also case-folds, so an authority spelled in capitals is still refused as ours.
+Every other own URI (the gallery staging under `tauri_cache`, the picker's `picked_inbox`) stays
+refused. The copy is taken at once into `shared_inbox/`, so the next share out emptying
+`share_out/` cannot race it.
+
+**What the token does not cover, knowingly**: an app the member picked in the sheet INSTEAD of
+Canari received the URI, so it holds the token, and could send it back to Canari while the token
+lives (until the next share, sign-out or launch). It gains nothing it does not already have: the
+member handed it the file, which it could share into Canari from its own provider like any app.
+
+**Charter, principle 1**: no new plaintext is written, and the existing copy lives less. Android
+deletes it when Canari takes it back; iOS deletes it when the sheet is CANCELLED
+(`completionWithItemsHandler`, `completed == false`). A completed share to another app keeps it -
+that app reads it on its own schedule - until the next share, sign-out or launch; Android's
+chooser reports no cancellation at all, so there the same three bound it. The intake's own copy is
 deleted as the composer reads it, like every share.
 
-Guards: `ShareRulesTest` (JVM: taken back, and every lookalike refused) and
-`androidShareManifest.test.ts` (the root is one name in the rule, `SHARE_OUT_DIR` and
-`file_paths.xml`, under the one authority the manifest declares, and the capture asks the allowlist
-before refusing). Owed: the reading on the Mi 9T
+Guards: `ShareRulesTest` (JVM: taken back under its token; a well-formed URI with a wrong or a
+consumed token refused; other roots, `..`, encoded separators, NUL and control characters,
+`share_out` spelled with a Cyrillic o, an uppercase or lookalike authority refused; one case through
+`java.net.URI`'s raw path), the gallery plugin's `cargo test` (a token is 32 lowercase hex and
+fresh, recorded beside the share, revoked with it) and `androidShareManifest.test.ts` (one root name
+in the rule, `SHARE_OUT_DIR` and `file_paths.xml`; one token file name on both sides; no
+FileProvider path exposes the cache root; the capture claims the token before reading). Owed: the reading on the Mi 9T
 ([backlog](../backlog.d/share-out-and-back-into-canari-reading.md)).
 
 ## One copy helper, one share-failure path (2026-10-30)
