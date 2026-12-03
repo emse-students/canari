@@ -229,6 +229,34 @@ export function retaggedAsSelf(existing: Conversation): Conversation {
 }
 
 /**
+ * `existing` RE-TYPED as the GROUP the server says it is, everything it carries kept (messages, marks,
+ * dates) except the peer it never had: a row a build before 2026-09-21 typed `direct` from a push that
+ * could not say "group" (`placeholderIdentityForPushEntry`). Persisted as `self::sender`, such a row
+ * read back as a 1:1 with that sender at every boot, and no seam ever asked the server again - so a
+ * group sat in the list under one member's name, with no member list and no group panel (owner, iOS
+ * `1.8.5`, 2026-12-03).
+ *
+ * The name becomes the group's id, the placeholder the list draws by the members' first names
+ * (`unnamedGroupLabelOf`) and the label repair replaces with the server's name when there is one: the
+ * row's old name is a uuid pair, never a name anyone chose.
+ */
+export function retypedAsGroup(existing: Conversation): Conversation {
+  const { directPeerId: _peer, ...rest } = existing;
+  return { ...rest, conversationType: 'group', name: existing.id, contactName: existing.id };
+}
+
+/**
+ * Whether `row` is held as a 1:1 although the server lists its group as a GROUP - the one fact that
+ * decides it ({@link retypedAsGroup}). "Mes notes" is never one (`kind: 'self'` is `isGroup: false`).
+ */
+export function isGroupHeldAsDirect(
+  row: Pick<Conversation, 'conversationType'>,
+  server: { isGroup?: boolean; kind?: string }
+): boolean {
+  return server.isGroup === true && server.kind !== 'self' && row.conversationType === 'direct';
+}
+
+/**
  * The live "Mes notes" row this device holds, as `[key, row]`, or `null`. A tombstone (`removed`)
  * is not it: a deleted notes conversation is replaced by the next one, never revived.
  */
@@ -1036,6 +1064,29 @@ export function decideCrossedPair(metas: readonly ConversationMeta[]): CrossedPa
 const reportedHeldPairs = new Set<string>();
 
 /**
+ * The ids of the groups the server lists as GROUPS (`isGroup`, not "Mes notes") for `userId`, or
+ * `null` when the list did not answer - the one fact a fold's server delete is gated on.
+ */
+async function groupsListedAsGroups(
+  mlsService: Pick<IMlsService, 'getUserGroups'>,
+  userId: string,
+  pairCount: number,
+  log: (msg: string) => void
+): Promise<ReadonlySet<string> | null> {
+  try {
+    const rows = await mlsService.getUserGroups(userId);
+    return new Set(
+      rows.filter((r) => r.isGroup === true && r.kind !== 'self').map((r) => r.groupId)
+    );
+  } catch (e) {
+    log(
+      `[DM_MERGE] ${pairCount} candidate pair(s) held this boot - the server's list did not answer, and a fold deletes a group the server must confirm is a 1:1: ${String(e).slice(0, 120)}`
+    );
+    return null;
+  }
+}
+
+/**
  * Folds every crossed 1:1 pair this device may fold ({@link decideCrossedPair}) into one
  * conversation, and normalises direct-conversation names to `"userId::peer"` for consistent future
  * detection.
@@ -1057,7 +1108,7 @@ export async function mergeDirectConversationDuplicates(
   deviceKeyB64: string,
   storage: IStorage,
   log: (msg: string) => void,
-  mlsService: Pick<IMlsService, 'deleteGroupOnServer'>
+  mlsService: Pick<IMlsService, 'deleteGroupOnServer' | 'getUserGroups'>
 ): Promise<ConversationMeta[]> {
   const directByPeer = new Map<string, ConversationMeta[]>();
   for (const meta of convMetas) {
@@ -1073,9 +1124,24 @@ export async function mergeDirectConversationDuplicates(
     directByPeer.set(peer, list);
   }
 
+  // A FOLD DELETES A GROUP ON THE SERVER, SO IT IS GATED ON THE SERVER'S OWN WORD THAT IT IS A 1:1.
+  // The candidates above are read off a stored NAME, and a group an older build typed `direct` from a
+  // push is stored `self::sender` - the same name as the real 1:1 with that sender (owner, iOS
+  // `1.8.5`, 2026-12-03). Asked only when a pair exists; no answer folds nothing this boot.
+  const pairs = [...directByPeer.values()].filter((metas) => metas.length > 1);
+  const listedAsGroup =
+    pairs.length > 0 ? await groupsListedAsGroups(mlsService, userId, pairs.length, log) : null;
+
   const mergedAway = new Set<string>();
-  for (const metas of directByPeer.values()) {
-    if (metas.length === 1) continue;
+  for (const candidates of listedAsGroup ? pairs : []) {
+    const groupsAmong = candidates.filter((m) => listedAsGroup!.has(m.id));
+    for (const g of groupsAmong) {
+      log(
+        `[DM_MERGE] ${g.id.slice(0, 8)}... is stored as a 1:1 but the server lists it as a group - not a fold candidate (discovery re-types it)`
+      );
+    }
+    const metas = candidates.filter((m) => !listedAsGroup!.has(m.id));
+    if (metas.length < 2) continue;
     const decision = decideCrossedPair(metas);
     if (decision.action === 'hold') {
       const pairKey = `${userId.toLowerCase()}|${metas

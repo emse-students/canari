@@ -131,6 +131,7 @@ async function boot(device: Device, server: Server): Promise<string[]> {
     storageOf(device),
     (l) => lines.push(l),
     {
+      getUserGroups: async () => [],
       deleteGroupOnServer: async (id: string) => {
         const failure = server.failing.get(id);
         if (failure) throw failure();

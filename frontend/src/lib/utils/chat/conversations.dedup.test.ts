@@ -37,6 +37,7 @@ function makeMlsService(getGroupMetaImpl: (id: string) => unknown): IMlsService 
   return {
     getGroupMeta: vi.fn().mockImplementation((id: string) => Promise.resolve(getGroupMetaImpl(id))),
     deleteGroupOnServer: vi.fn().mockResolvedValue(undefined),
+    getUserGroups: vi.fn().mockResolvedValue([]),
   } as unknown as IMlsService;
 }
 

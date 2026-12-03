@@ -111,7 +111,7 @@ describe('mergeDirectConversationDuplicates - what waits for the moved rows', ()
       'k',
       store as unknown as IStorage,
       () => {},
-      { deleteGroupOnServer: async () => {} }
+      { deleteGroupOnServer: async () => {}, getUserGroups: async () => [] }
     );
 
     expect(kept.map((c) => c.id)).toEqual([JOINED]);
