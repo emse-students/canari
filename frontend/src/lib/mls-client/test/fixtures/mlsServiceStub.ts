@@ -171,7 +171,7 @@ export function createMlsServiceStub(
     getGroupMeta: vi.fn().mockResolvedValue(null),
     getPendingInvitations: vi.fn().mockResolvedValue([]),
     getDeviceMemberships: vi.fn().mockResolvedValue([]),
-    updateInvitationStatus: vi.fn().mockResolvedValue(undefined),
+    updateInvitationStatus: vi.fn().mockResolvedValue({ kind: 'reported' }),
     kickStaleDevice: vi.fn().mockResolvedValue(undefined),
     deleteDeviceMembership: vi.fn().mockResolvedValue({ status: 'ok', affected: 0 }),
     deleteAllDeviceMemberships: vi.fn().mockResolvedValue({ status: 'ok', affected: 0 }),
