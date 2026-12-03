@@ -1310,7 +1310,7 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
     job. The daily report names every job pending over 24 h and every blocked one, and the admin
     page shows each closed merge's three site states. A closed merge with NO job at all is shown on
     the page as an anomaly "signalée dans les journaux du serveur", and the daily report is that line
-    (`NO JOBS merge=<id>`, at error, `jobless=N` in the summary; `JOBLESS_MERGES_SQL`, the page's own
+    (`NO JOBS merge=<id>`, at error, `jobless=N` in the summary; `isJobless` over `closedMerges`, the page's own
     population) - until 2026-12-03 nothing logged it, and the page's promise was untrue.
   - **Idempotence from durable state**: the job row says what is owed, the site's own tables say what
     is done - a duplicate subject with no account is `absent`, whether it never signed in or the

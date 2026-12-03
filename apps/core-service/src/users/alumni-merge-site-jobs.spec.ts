@@ -5,7 +5,7 @@ import {
   ALUMNI_MERGE_SITES,
   ALUMNI_MERGE_SITE_PATH,
   AlumniMergeSiteJobsService,
-  JOBLESS_MERGES_SQL,
+  isJobless,
 } from './alumni-merge-site-jobs.service';
 import { ALUMNI_MERGE_TOKEN_TYPE } from '../auth/handoff/handoff-token';
 
@@ -15,8 +15,9 @@ jest.mock('axios');
  * THE SIBLING-SITE JOBS OF A COMPLETED ALUMNI MERGE (D52-D54): one durable job per site, a signed call
  * each, a typed 409 blocks without retry, a 404 waits for the site (UNREADY, no line per try),
  * anything else retries with backoff, every settling write checks it found the job as claimed, and the
- * daily report accuses a job pending over a day and names each unready site once. The table is scripted; the SQL's shape is the claim the account
- * erasure's integration spec runs against a real PostgreSQL.
+ * daily report accuses a job pending over a day, names each unready site once, and names each closed
+ * merge with no job - the same merges the admin page warns about. The table is scripted; the SQL's
+ * shape is the claim the account erasure's integration spec runs against a real PostgreSQL.
  */
 describe('AlumniMergeSiteJobsService', () => {
   const axios = jest.requireMock('axios') as { post: jest.Mock };
@@ -55,20 +56,34 @@ describe('AlumniMergeSiteJobsService', () => {
 
   /**
    * A service over a scripted table: `claims` are what each claim returns, in order; `waiting` what
-   * the report's per-site count of unready jobs returns, `jobless` its closed merges with no job; `gone` makes every settling write find no
-   * row (the job changed or left under the call), and `now` is what re-reading the row then finds.
+   * the report's per-site count of unready jobs returns; `closed` the closed merges and `jobs` the
+   * job rows the page and the report read; `gone` makes every settling write find no row (the job
+   * changed or left under the call), and `now` is what re-reading the row then finds.
    */
   function make(
     claims: unknown[][] = [],
     report: unknown[] = [],
-    opts: { waiting?: unknown[]; gone?: boolean; now?: unknown[]; jobless?: unknown[] } = {}
+    opts: {
+      waiting?: unknown[];
+      gone?: boolean;
+      now?: unknown[];
+      closed?: Array<{ id: string }>;
+      jobs?: Array<{ mergeId: string }>;
+    } = {}
   ) {
     const queries: Array<[string, unknown[] | undefined]> = [];
     let claim = 0;
     const dataSource = {
       query: jest.fn(async (sql: string, params?: unknown[]): Promise<unknown> => {
         queries.push([sql, params]);
-        if (sql === JOBLESS_MERGES_SQL) return opts.jobless ?? [];
+        if (sql.includes('FROM alumni_merges') && sql.includes('"cancelledAt" IS NULL')) {
+          const closed = opts.closed ?? [];
+          return params?.length ? closed.slice(0, params[0] as number) : closed;
+        }
+        if (sql.includes('"mergeId" = ANY($1)')) {
+          const ids = params?.[0] as string[];
+          return (opts.jobs ?? []).filter((j) => ids.includes(j.mergeId));
+        }
         if (sql.includes('FOR UPDATE SKIP LOCKED')) return [claims[claim++] ?? [], 0];
         if (sql.includes('AS pending')) return [{ pending: 1, unready: 0, blocked: 0 }];
         if (sql.includes('GROUP BY site')) return opts.waiting ?? [];
@@ -391,35 +406,64 @@ describe('AlumniMergeSiteJobsService', () => {
     );
   });
 
-  it('the daily report names each closed merge with NO job at error - the line the admin page promises', async () => {
-    const { service } = make([], [], {
-      jobless: [
-        {
-          id: 'abcdef12-0000-0000-0000-000000000000',
-          completedAt: new Date('2026-11-26T18:30:57Z'),
-        },
-      ],
+  describe('a closed merge with no job toward the sites (the page warning, the report line)', () => {
+    const closedRow = (id: string) => ({
+      id,
+      duplicateUsername: `dup-${id}`,
+      targetUuid: `target-${id}`,
+      mode: 'auto',
+      reason: null,
+      completedAt: new Date('2026-11-26T18:30:57Z'),
+      completedBy: null,
     });
-    expect(await service.report()).toEqual({
-      pending: 1,
-      unready: 0,
-      blocked: 0,
-      overdue: 0,
-      jobless: 1,
+    const doneJob = (mergeId: string) => ({
+      mergeId,
+      site: 'sky',
+      attempts: 1,
+      lastError: null,
+      blockedAt: null,
+      unreadySince: null,
+      outcome: 'absent',
+      completedAt: new Date(),
     });
-    expect(log.error).toHaveBeenCalledWith(
-      expect.stringMatching(/NO JOBS merge=abcdef12 completed=2026-11-26T18:30:57.000Z/)
-    );
-    // The summary is an error while any merge is jobless, even with no job overdue.
-    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('jobless=1'));
-    expect(log.log).not.toHaveBeenCalledWith(expect.stringContaining('daily report'));
-  });
 
-  it('the jobless query is the population the page warns about: completed, not cancelled, no job row', () => {
-    expect(JOBLESS_MERGES_SQL).toMatch(/"completedAt" IS NOT NULL AND m\."cancelledAt" IS NULL/);
-    expect(JOBLESS_MERGES_SQL).toContain(
-      'NOT EXISTS (SELECT 1 FROM alumni_merge_site_jobs j WHERE j."mergeId" = m.id)'
-    );
+    it('the report accuses exactly the merges the page warns about', async () => {
+      const { service } = make([], [], {
+        closed: ['aaaaaaaa-1', 'bbbbbbbb-2', 'cccccccc-3'].map(closedRow),
+        jobs: [doneJob('aaaaaaaa-1')],
+      });
+      // The page: its display bound, then the warning on each merge `isJobless` names.
+      const warned = (await service.closedMerges(20)).filter(isJobless).map((m) => m.id);
+      expect(warned).toEqual(['bbbbbbbb-2', 'cccccccc-3']);
+
+      expect(await service.report()).toEqual(expect.objectContaining({ jobless: 2 }));
+      const accused = log.error.mock.calls
+        .map(([line]) => /NO JOBS merge=(\w+)/.exec(String(line))?.[1])
+        .filter(Boolean);
+      expect(accused).toEqual(warned.map((id) => id.slice(0, 8)));
+      expect(log.error).toHaveBeenCalledWith(expect.stringContaining('jobless=2'));
+    });
+
+    it('a merge with any job, done or not, is not jobless', () => {
+      expect(isJobless({ sites: [] })).toBe(true);
+      for (const state of ['pending', 'unready', 'blocked', 'done'] as const) {
+        expect(
+          isJobless({
+            sites: [{ site: 'sky', state, outcome: null, attempts: 0, lastError: null }],
+          })
+        ).toBe(false);
+      }
+    });
+
+    it('with every closed merge holding its jobs, the summary stays at log: jobless=0 is no error', async () => {
+      const { service } = make([], [], {
+        closed: [closedRow('aaaaaaaa-1')],
+        jobs: [doneJob('aaaaaaaa-1')],
+      });
+      expect(await service.report()).toEqual(expect.objectContaining({ jobless: 0 }));
+      expect(log.log).toHaveBeenCalledWith(expect.stringContaining('jobless=0'));
+      expect(log.error).not.toHaveBeenCalled();
+    });
   });
 
   it('the daily report names a job pending over 24 h, by merge and site, at error', async () => {
