@@ -1,6 +1,8 @@
 ## Reading owed - a new school mail pops up on the Mi 9T, the shade does not flicker, the watch notice is a title only (2026-11-30)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
@@ -35,3 +37,5 @@ What to do and read, in order:
 Evidence to keep, outside the repository: the logcat file, one screenshot of the banner and one of the shade, and the `dumpsys` channel block. Verdict per item by number; a failure names the item.
 
 **2026-12-01, `1.8.4-alpha.8` (Mi 9T), read by the coordinator: items 1, 2, 3, 4 and 7 PASS; item 5 BLOCKED ([sitting](../device-verification.md)).** Channel `canari_mail_v2` at importance 4 with `canari_mail` deleted, the pop-up pinned once per mail (no flicker over two mails 10 s apart, the summary and both records continuous across 75 samples), the watch notice a title only, no long dash drawn. **Item 5 stays owed:** `alpha.7` over `alpha.8` is refused as a downgrade (`INSTALL_FAILED_VERSION_DOWNGRADE`) and an uninstall would destroy the MLS state; read it on the next device that upgrades from `1.8.3` or older to `1.8.4+` with the mail watch on.
+
+**2026-12-01, `1.8.5-alpha.3`, Mi 9T (phones lane, `dumpsys notification --noredact` only): items 1 and 4 PASS.** Item 1: `canari_mail_v2` exists at `mImportance=4` and the old `canari_mail` (importance 3) is `mDeleted=true` (the `created channel ... (superseded: ...)` line itself was not in the read window, the build having started the watch earlier). Item 4: the "Reception des mails" notice (`canari_mail_watch`, importance 2) carries `android.title` only (`android.text=null`, `android.subText=null`). **Still owed:** items 2 and 3 (they need new school mail) and the REQUIRED item 5 (an install of a build WITHOUT the change, then this one over it).

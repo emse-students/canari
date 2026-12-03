@@ -252,6 +252,17 @@ const watchers = new WeakMap<MailClient, MailWatcher>();
 /** The run-end listener of the current controller (one per document). */
 let runEndedListener: ((client: MailClient, reason: string) => void) | null = null;
 
+/**
+ * A NEW connection for the watcher (its wait, its delta reads, the release of its wait set),
+ * DECLARED A WATCHER on the relay (`?use=watch`): a full relay refuses it before a person's screen,
+ * whose places it cannot take (docs/wiki/mail-client-transport.md#the-relay).
+ */
+export function openWatchChannel(): ZimbraSoapClient {
+  return new ZimbraSoapClient(
+    mailStreamOpener(platformTransport(gatewayUrl(), { purpose: 'watch' }))
+  );
+}
+
 /** The watcher of `client`, wired to the platform. */
 function watcherOf(client: MailClient): MailWatcher {
   const known = watchers.get(client);
@@ -259,7 +270,7 @@ function watcherOf(client: MailClient): MailWatcher {
   const watcher = new MailWatcher({
     userId: client.userId,
     session: client.session,
-    openWaitChannel: () => new ZimbraSoapClient(mailStreamOpener(platformTransport(gatewayUrl()))),
+    openWaitChannel: openWatchChannel,
     notify: notifyUnlessOnScreen,
     wanted: () => mailNotificationsWanted(client.userId),
     pause: pauseUntilRetry,

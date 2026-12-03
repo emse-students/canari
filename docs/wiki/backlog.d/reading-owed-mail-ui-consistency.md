@@ -1,6 +1,8 @@
 ## Reading owed - on the Mi 9T, the Mail screens are consistent and a wrong mail password says so
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
@@ -23,3 +25,5 @@ WRONG one is a made-up string on the sign-in screen only):
    hint on the left, the switch on the right, no icon, no divider), with the Android line under it;
    the whole Settings section reads in "tu".
 4. A new-mail banner on the web or the iPhone reads "Mail de <sender>".
+
+**2026-12-01, `1.8.5-alpha.3`, Mi 9T (phones lane): item 3 PASSES; items 1, 2 and 4 are not taken.** Settings > Notifications: "Notifications de nouveaux mails" has its title and hint on the left and the switch on the right, no icon and no divider between it and its neighbours ("Notifications push de suggestions" above; the section rule only below the Android line), the line "Tu peux masquer cette notification depuis les reglages d'Android ..." sits under it, and Settings, its Notifications page and the hint texts read in "tu". Item 1 is the layout of the mailbox itself and every capture of it shows the owner's mail (the lane takes none): OWED TO THE OWNER. Item 2 needs a sign-out of the owner's mailbox: OWED TO THE OWNER. Item 4 needs a new mail on the web or the iPhone.

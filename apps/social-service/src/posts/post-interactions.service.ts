@@ -44,6 +44,7 @@ import {
   COMMENT_HIDE_FORBIDDEN,
   COMMENT_RESTORE_FORBIDDEN,
 } from '../spaces/bde-moderation';
+import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 import { PostMediaRetentionService, commentMediaIds } from './post-media-retention.service';
 import { isExpiredPost } from './reel.constants';
 import {
@@ -615,7 +616,7 @@ export class PostInteractionsService {
     const { comment, changed } = await writeComments(
       this.postRepo.manager,
       postId,
-      async (comments) => {
+      async (comments, m) => {
         const found = comments.find((c) => c.id === commentId);
         if (!found) throw new NotFoundException('Comment not found');
         const viewer = await this.identity.viewerFor([found], {
@@ -643,6 +644,16 @@ export class PostInteractionsService {
         const marked: StoredComment = hide
           ? { ...found, hidden: { by: 'author', at: new Date().toISOString() } }
           : rest;
+        // Journaled in this transaction (decision 13). The capacity: a hide is always the place
+        // owner's (`mayHideComment`); a restore is a moderator's for an auto-hide (`by: 'reports'`),
+        // else the owner's when the caller publishes the post, else the moderator's.
+        const asOwner = viewer.isPostPublisher === true && found.hidden?.by !== 'reports';
+        await journalModerationAct(m, {
+          act: hide ? 'comment_hidden' : 'comment_restored',
+          capacity: hide || asOwner ? 'owner' : staffCapacity(isGlobalAdmin),
+          actorId: userId,
+          target: { kind: 'comment', id: commentId, postId },
+        });
         return {
           next: comments.map((c) => (c === found ? marked : c)),
           result: { comment: marked, changed: true },
@@ -680,7 +691,7 @@ export class PostInteractionsService {
     const { plan, asWriter } = await writeComments(
       this.postRepo.manager,
       postId,
-      async (comments) => {
+      async (comments, m) => {
         const comment = comments.find((c) => c.id === commentId);
         if (!comment) throw new NotFoundException('Comment not found');
         // The moderator half is asked of THIS post, and of each publisher the delete meets - on the
@@ -716,6 +727,15 @@ export class PostInteractionsService {
           writer ? () => true : (c) => mayRemoveAsModerator(c, viewer),
           new Date().toISOString()
         );
+        // The writer's delete is not moderation; anyone else's is, journaled before the rewrite.
+        if (!writer) {
+          await journalModerationAct(m, {
+            act: 'comment_removed',
+            capacity: staffCapacity(isAdmin),
+            actorId: userId,
+            target: { kind: 'comment', id: commentId, postId },
+          });
+        }
         return { next: planned.comments, result: { plan: planned, asWriter: writer } };
       }
     );

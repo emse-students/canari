@@ -266,6 +266,7 @@ import {
 } from '$lib/utils/mediaRequestLimits';
 import { prepareVideoForUpload, type PrepareVideoOptions } from '$lib/video/prepareVideoForUpload';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
+import { neutralMediaName } from '$lib/utils/neutralMediaName';
 import { acquireDecryptedMediaBlobUrl, acquireRawMediaBlobUrl } from '$lib/utils/mediaBlobCache';
 import { mediaUrl } from '$lib/utils/apiUrl';
 import {
@@ -473,7 +474,7 @@ export async function preparePostMedia(
     const compressed = await compressImage(file, maxWidth, maxHeight, quality);
     return { file: compressed.file, dims: { width: compressed.width, height: compressed.height } };
   }
-  if (file.type.startsWith('video/')) {
+  if (await looksLikeVideo(file)) {
     const prepared = await prepareVideoForUpload(file, video);
     return {
       file: prepared.file,
@@ -526,6 +527,36 @@ export async function looksLikeImage(file: File): Promise<boolean> {
   // prepared as one: the canvas tries it and refuses on failure, it is never sent as it is.
   return file.type.startsWith('image/') || sniffImageFormat(await headOf(file)) !== 'unknown';
 }
+
+/**
+ * Whether `file` is a video BY ITS BYTES when its label does not say (owner, 2026-11-29; principle
+ * 1): an Android picker hands a gallery clip over typed `''` or `application/octet-stream`, and a
+ * video that is not routed to `prepareVideoForUpload` leaves as it was picked - its GPS atom with it.
+ *
+ * A `video/*` label is believed. An EMPTY or `application/octet-stream` label is sniffed: an ISO
+ * BMFF `ftyp` that is neither a still picture (HEIC, AVIF: {@link sniffImageFormat}) nor an audio-only
+ * brand (`M4A `, `M4B `, `M4P `), a Matroska/WebM EBML header, or a RIFF `AVI `. Any other label
+ * (an `audio/*` voice note, a PDF) is what it says.
+ */
+export async function looksLikeVideo(file: File): Promise<boolean> {
+  if (file.type.startsWith('video/')) return true;
+  if (file.type !== '' && file.type !== 'application/octet-stream') return false;
+  const head = await headOf(file);
+  const ascii = (at: number, len: number) => String.fromCharCode(...head.subarray(at, at + len));
+  const container =
+    (ascii(4, 4) === 'ftyp' &&
+      sniffImageFormat(head) === 'unknown' &&
+      !AUDIO_ONLY_BRANDS.includes(ascii(8, 4))) ||
+    (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) ||
+    (ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'AVI ');
+  if (container) {
+    console.debug(`[media] an unlabelled file (${file.type || 'no type'}) is a video by its bytes`);
+  }
+  return container;
+}
+
+/** ISO BMFF major brands that name an audio-only file: an `.m4a` is never a video. */
+const AUDIO_ONLY_BRANDS = ['M4A ', 'M4B ', 'M4P '];
 
 /**
  * The picture a send, a post or a comment uploads, RE-ENCODED through a canvas, ALWAYS.
@@ -588,7 +619,7 @@ export async function compressImage(
     } catch (error) {
       return refuse('undecodable', error);
     }
-    const out = new File([cleaned as BlobPart], file.name, {
+    const out = new File([cleaned as BlobPart], neutralMediaName('image/gif'), {
       type: 'image/gif',
       lastModified: file.lastModified,
     });
@@ -685,10 +716,12 @@ export async function compressImage(
       `${candidates.map((c) => `${c.type}=${c.size}`).join(' ')} -> ${best.type}=${best.size}` +
       `${best.size > file.size ? ' (LARGER than the original)' : ''}`
   );
-  const extension = best.type === 'image/jpeg' ? 'jpg' : best.type.split('/')[1];
-  const name = `${file.name.replace(/\.[^./\\]+$/, '')}.${extension}`;
+  // Named by what it now is, never by the picked name - a gallery's is its capture time.
   return {
-    file: new File([best], name, { type: best.type, lastModified: Date.now() }),
+    file: new File([best], neutralMediaName(best.type), {
+      type: best.type,
+      lastModified: Date.now(),
+    }),
     width,
     height,
     reencoded: true,

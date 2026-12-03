@@ -13,7 +13,7 @@ const goto = vi.hoisted(() => vi.fn(async () => {}));
 const boot = vi.hoisted(() => ({ start: vi.fn() }));
 
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => user.id }));
-vi.mock('$lib/stores/auth', () => ({ refresh: vi.fn() }));
+vi.mock('$lib/stores/auth', () => ({ recoverSessionWithoutSavedUser: vi.fn() }));
 vi.mock('$lib/utils/sessionProfileCheck', () => ({ checkSessionUserInBackground: vi.fn() }));
 vi.mock('$lib/stores/bootSession.svelte', () => ({
   startBootSession: boot.start,

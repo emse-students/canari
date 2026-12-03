@@ -152,6 +152,16 @@ with_release_1_6_2() {
   )
 }
 
+# with_release_1_8_3 <function...> - runs it with the library 1.8.3 shipped, in a subshell, as a rollback
+# to it does. It writes the lists where the caller's ROTATION_DIR says (it knows the same `targets/`).
+with_release_1_8_3() {
+  (
+    # shellcheck source-path=SCRIPTDIR source=rolling-fixture/rolling-v1-8-3.sh
+    . "$FIX/rolling-v1-8-3.sh"
+    "$@"
+  )
+}
+
 # build <version> [<frontend conf>] - the API and the frontend of one release.
 build() {
   docker build -q -t "rolltest/api:$1" --build-arg "VERSION=$1" -f "$FIX/api.Dockerfile" "$FIX" >/dev/null &&
@@ -283,6 +293,64 @@ done < <(
   else
     echo fail "the library of 1.6.2 would REFUSE the real frontend - a rollback to it would stop (a /rotation/ path in nginx -T, or a service not named by DNS)"
   fi
+  # A ROLLBACK TO 1.8.3 RUNS ITS LIBRARY AGAINST THIS RELEASE'S RUNNING FRONTEND (2026-12-02, review of
+  # #4372). That library rewrites targets/frontend.conf from a plan that has no route for call-service,
+  # so the list loses every line this release added; the configuration must still load, or the
+  # rollback stops at its own `nginx -T` and the next frontend restart cannot start nginx. The seed
+  # runs over a directory this release had already written, with a take-out left in it, and over an
+  # empty one.
+  rb="$TMP/real/rollback-1-8-3"
+  mkdir -p "$rb/after-this-release" "$rb/fresh"
+  # shellcheck disable=SC2034 # read by the eval below
+  prod_plan_1_8_3="$(awk '$1 == "call-service" { $4 = "-" } { print }' <<<"$prod_plan")"
+  (
+    # shellcheck disable=SC2030,SC2031 # this subshell's own
+    ROTATION_DIR="$rb/after-this-release"
+    rotation_seed <<<"$prod_plan" >/dev/null &&
+      rotation_write frontend call-service "$(rotation_block call-service 3004 canari-call-service-2)"
+  ) || echo fail "this release writes its lists, call-service taken out, for the rollback case"
+  for where in after-this-release fresh; do
+    # shellcheck disable=SC2016 # evaluated in the subshell that loaded the older library
+    ROTATION_DIR="$rb/$where" PROJECT="canari-rolltest-render" with_release_1_8_3 eval \
+      'rotation_routes_set <<<"$prod_plan_1_8_3" && rotation_seed <<<"$prod_plan_1_8_3"' >/dev/null 2>&1 ||
+      echo fail "the library of 1.8.3 seeds the lists ($where)"
+    if dump_1_8_3="$(nopath docker run --rm -v "$(host_path "$rb/$where"):/etc/nginx/targets:ro" rolltest/frontend-real nginx -T -q 2>&1)"; then
+      echo ok "the real frontend loads the lists the library of 1.8.3 rewrites ($where), so a rollback to it does not stop"
+    else
+      echo fail "the real frontend REFUSES the lists the library of 1.8.3 rewrites ($where): $(tail -2 <<<"$dump_1_8_3" | tr '\n' ' ')"
+    fi
+    if [ "$where" = fresh ] && grep -q 'default call-service:3004;' <<<"$dump_1_8_3"; then
+      echo ok "with no side file, call-service is named by its DNS name"
+    elif [ "$where" = after-this-release ] && grep -q '"" canari-call-service-2:3004;' <<<"$dump_1_8_3"; then
+      # THE DOCUMENTED COST, STATED AS ONE (cicd.md): the older library does not touch the side file, so a
+      # take-out this release left behind is still named after the rollback's seed. It is not a pass of
+      # the side file; the next deploy of this release puts it at rest, which is asserted below.
+      echo ok "STALE TAKE-OUT, as documented: the older library leaves this release's take-out in the side file"
+      (
+        # shellcheck disable=SC2030,SC2031 # this subshell's own
+        ROTATION_DIR="$rb/$where"
+        # shellcheck disable=SC2030 # this subshell's own
+        PROJECT="canari-rolltest-render"
+        rotation_seed <<<"$prod_plan" >/dev/null 2>&1 && ! grep -q '^"" ' "$ROTATION_DIR/frontend-call-service.entries"
+      ) && echo ok "this release's rotation_seed puts the stale take-out back at rest (no entry)" ||
+        echo fail "this release's rotation_seed did not clear the stale take-out"
+    else
+      echo fail "the side file of call-service is not what the dump shows ($where)"
+    fi
+  done
+  # A TEMPORARY FILE LEFT BY A KILLED WRITE NEVER REACHES THE CONFIGURATION: the include names the side
+  # file exactly (`entrie[s]`) and the write goes through a dot-file the glob cannot match. A planted
+  # `frontend-call-service.entries.tmp` (a conflicting key) beside a real entry must not stop nginx.
+  mkdir -p "$rb/killed-write"
+  cp "$rb/after-this-release/frontend.conf" "$rb/killed-write/frontend.conf"
+  printf '"" canari-call-service-2:3004;\n' >"$rb/killed-write/frontend-call-service.entries"
+  printf '"" x:3004;\n' >"$rb/killed-write/frontend-call-service.entries.tmp"
+  if dump_tmp="$(nopath docker run --rm -v "$(host_path "$rb/killed-write"):/etc/nginx/targets:ro" rolltest/frontend-real nginx -T -q 2>&1)" &&
+    ! grep -q '"" x:3004;' <<<"$dump_tmp"; then
+    echo ok "a leftover frontend-call-service.entries.tmp is not read: nginx loads, and its entry is not in the configuration"
+  else
+    echo fail "a leftover temporary file reaches the frontend configuration: $(tail -2 <<<"$dump_tmp" | tr '\n' ' ')"
+  fi
   # NO `upstream` BLOCK, so no idle upstream connection is ever cached: the pairing check counts every
   # upstream connection of an old worker as a request that has chosen, which a cached one is not.
   if grep -qE '^[[:space:]]*upstream[[:space:]]' <<<"$rest"; then
@@ -346,6 +414,7 @@ done < <(
     echo fail "the real mesh refuses a list naming a container, or its nginx -T does not show it with its render id"
   fi
   # And a fresh host with no list at all: the reason rotation_seed runs before any `up`.
+  # shellcheck disable=SC2031 # the estate's list directory, not the rollback case's
   rm -f "$ROTATION_DIR"/*.conf
   if nopath docker run --rm -v "$rot:/etc/nginx/targets:ro" rolltest/frontend-real nginx -t -q >/dev/null 2>&1; then
     echo fail "the real frontend starts with an EMPTY targets mount - the seed would be unnecessary, or the include is not the list"
@@ -414,6 +483,7 @@ fi
 if [ "$(answered_by)" = v2 ] && lists_at_rest; then
   ok "v2 answers, and every list is back at rest"
 else
+  # shellcheck disable=SC2031 # the lists of the estate, not of the 1.8.3 rollback case
   fail "after the switch: answered by '$(answered_by)', lists: $(cat "$ROTATION_DIR"/*.conf 2>/dev/null | grep '^map' | tr -s ' ' | tr '\n' ' ')"
 fi
 

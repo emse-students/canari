@@ -25,6 +25,7 @@ import {
   nicknameReportSubject,
   normalizeNickname,
 } from './community-nicknames';
+import { journalModerationAct, type JournalEntry } from '../moderation/moderation-journal';
 
 /**
  * One member's nickname state in a community, as a client merges it: `nickname` null is a reset,
@@ -204,7 +205,12 @@ export class CommunityNicknamesService {
     actor: string,
     target: string,
     value: string | null,
-    opts: { reviewReportsOnReplaced: boolean; onlyIfReported?: string }
+    opts: {
+      reviewReportsOnReplaced: boolean;
+      onlyIfReported?: string;
+      /** The platform admin's clear is an act its peers read (decision 13), journaled in this write. */
+      journal?: JournalEntry;
+    }
   ): Promise<NicknameRow[] | null> {
     return this.memberRepo.manager.transaction(async (tx) => {
       await tx.query(
@@ -250,6 +256,7 @@ export class CommunityNicknamesService {
           RETURNING id::text, "userId", nickname, "nicknameSetBy", "nicknameSetAt"`,
         [workspaceId, target, value, actor]
       );
+      if (opts.journal) await journalModerationAct(tx, opts.journal);
       // node-postgres answers an UPDATE ... RETURNING through TypeORM as [rows, count].
       return (Array.isArray(updated[0]) ? updated[0] : updated) as NicknameRow[];
     });
@@ -354,6 +361,12 @@ export class CommunityNicknamesService {
     const rows = await this.writeNickname(workspaceId, admin, userId, null, {
       reviewReportsOnReplaced: true,
       onlyIfReported: reportId.toLowerCase(),
+      journal: {
+        act: 'nickname_cleared',
+        capacity: 'platform',
+        actorId: admin,
+        target: { kind: 'user', id: userId },
+      },
     });
     if (!rows) {
       this.logger.log(

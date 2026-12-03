@@ -248,11 +248,15 @@ fn the_per_account_cap_holds_two_clients_each_with_a_watcher_and_a_reconnect() {
     let relay = Arc::new(relay_to("127.0.0.1:9", String::new()));
     let now = Instant::now();
     let held: Vec<_> = (0..MAX_MAIL_CONNECTIONS_PER_ACCOUNT)
-        .map(|_| relay.admit("a", now).expect("within the cap"))
+        .map(|_| {
+            relay
+                .admit("a", RelayPurpose::Screen, now)
+                .expect("within the cap")
+        })
         .collect();
     assert_eq!(held.len(), MAX_MAIL_CONNECTIONS_PER_ACCOUNT);
     assert_eq!(
-        relay.admit("a", now).err(),
+        relay.admit("a", RelayPurpose::Screen, now).err(),
         Some(PlaceRefusal::Account),
         "and no further"
     );
@@ -265,16 +269,25 @@ fn places_are_capped_per_account_then_per_process_and_given_back() {
     relay.max_total = 3;
     let relay = Arc::new(relay);
     let now = Instant::now();
-    let a1 = relay.admit("a", now).unwrap();
-    let _a2 = relay.admit("a", now).unwrap();
-    assert_eq!(relay.admit("a", now).err(), Some(PlaceRefusal::Account));
-    let _b1 = relay.admit("b", now).unwrap();
-    assert_eq!(relay.admit("c", now).err(), Some(PlaceRefusal::Process));
+    let a1 = relay.admit("a", RelayPurpose::Screen, now).unwrap();
+    let _a2 = relay.admit("a", RelayPurpose::Screen, now).unwrap();
+    assert_eq!(
+        relay.admit("a", RelayPurpose::Screen, now).err(),
+        Some(PlaceRefusal::Account)
+    );
+    let _b1 = relay.admit("b", RelayPurpose::Screen, now).unwrap();
+    assert_eq!(
+        relay.admit("c", RelayPurpose::Screen, now).err(),
+        Some(PlaceRefusal::Process)
+    );
     // The account is counted first: the narrower reason is named.
-    assert_eq!(relay.admit("a", now).err(), Some(PlaceRefusal::Account));
+    assert_eq!(
+        relay.admit("a", RelayPurpose::Screen, now).err(),
+        Some(PlaceRefusal::Account)
+    );
     drop(a1);
     assert!(
-        relay.admit("c", now).is_ok(),
+        relay.admit("c", RelayPurpose::Screen, now).is_ok(),
         "a place given back is free again"
     );
 }
@@ -285,20 +298,107 @@ fn the_process_cap_is_said_once_per_episode() {
     relay.max_total = 2;
     let relay = Arc::new(relay);
     let now = Instant::now();
-    let a = relay.admit("a", now).unwrap();
-    let _b = relay.admit("b", now).unwrap();
-    assert_eq!(relay.admit("c", now).err(), Some(PlaceRefusal::Process));
-    assert_eq!(relay.admit("d", now).err(), Some(PlaceRefusal::Process));
+    let a = relay.admit("a", RelayPurpose::Screen, now).unwrap();
+    let _b = relay.admit("b", RelayPurpose::Screen, now).unwrap();
+    assert_eq!(
+        relay.admit("c", RelayPurpose::Screen, now).err(),
+        Some(PlaceRefusal::Process)
+    );
+    assert_eq!(
+        relay.admit("d", RelayPurpose::Screen, now).err(),
+        Some(PlaceRefusal::Process)
+    );
     // Two refusals counted: the next one is the third, not said.
     assert_eq!(relay.refusals.hit(PROCESS_FULL), None);
     drop(a);
     drop(_b);
-    relay.admit("c", now).unwrap();
+    relay.admit("c", RelayPurpose::Screen, now).unwrap();
     assert_eq!(
         relay.refusals.hit(PROCESS_FULL),
         Some(1),
         "a place admitted with room to spare ends the episode"
     );
+}
+
+#[test]
+fn the_screens_keep_their_reserve_when_the_watchers_fill_their_share() {
+    let mut relay = relay_to("127.0.0.1:9", String::new());
+    relay.max_total = 4;
+    relay.max_watchers = 2;
+    let relay = Arc::new(relay);
+    let now = Instant::now();
+    let wa = relay.admit("a", RelayPurpose::Watch, now).unwrap();
+    let _wb = relay.admit("b", RelayPurpose::Watch, now).unwrap();
+    assert_eq!(
+        relay.admit("c", RelayPurpose::Watch, now).err(),
+        Some(PlaceRefusal::WatchShare),
+        "a third watcher would eat into the screens' places"
+    );
+    let _sc = relay.admit("c", RelayPurpose::Screen, now).unwrap();
+    let _sd = relay.admit("d", RelayPurpose::Screen, now).unwrap();
+    // Screens may take the whole relay; past it everyone is refused, the process cap named.
+    assert_eq!(
+        relay.admit("e", RelayPurpose::Screen, now).err(),
+        Some(PlaceRefusal::Process)
+    );
+    drop(wa);
+    assert_eq!(
+        relay
+            .admit("e", RelayPurpose::Watch, now)
+            .ok()
+            .map(|p| p.purpose),
+        Some(RelayPurpose::Watch),
+        "a watcher's place given back is a watcher's place again"
+    );
+}
+
+#[test]
+fn a_screen_place_given_back_does_not_shrink_the_watchers_count() {
+    let mut relay = relay_to("127.0.0.1:9", String::new());
+    relay.max_watchers = 1;
+    let relay = Arc::new(relay);
+    let now = Instant::now();
+    let _w = relay.admit("a", RelayPurpose::Watch, now).unwrap();
+    drop(relay.admit("a", RelayPurpose::Screen, now).unwrap());
+    assert_eq!(
+        relay.admit("b", RelayPurpose::Watch, now).err(),
+        Some(PlaceRefusal::WatchShare),
+        "the watcher still holds the share's one place"
+    );
+}
+
+#[test]
+fn the_watchers_share_is_said_once_per_episode() {
+    let mut relay = relay_to("127.0.0.1:9", String::new());
+    relay.max_watchers = 2;
+    let relay = Arc::new(relay);
+    let now = Instant::now();
+    let a = relay.admit("a", RelayPurpose::Watch, now).unwrap();
+    let b = relay.admit("b", RelayPurpose::Watch, now).unwrap();
+    assert!(relay.admit("c", RelayPurpose::Watch, now).is_err());
+    assert!(relay.admit("d", RelayPurpose::Watch, now).is_err());
+    // Two refusals counted: the next one is the third, not said.
+    assert_eq!(relay.refusals.hit(WATCH_SHARE_FULL), None);
+    drop(a);
+    drop(b);
+    relay.admit("c", RelayPurpose::Watch, now).unwrap();
+    assert_eq!(
+        relay.refusals.hit(WATCH_SHARE_FULL),
+        Some(1),
+        "a watcher admitted with room to spare in the share ends the episode"
+    );
+}
+
+#[test]
+fn the_purpose_is_a_screen_unless_declared_a_watcher() {
+    assert_eq!(RelayPurpose::parse(None), Ok(RelayPurpose::Screen));
+    assert_eq!(RelayPurpose::parse(Some("watch")), Ok(RelayPurpose::Watch));
+    for refused in ["", "screen", "Watch", "watch ", "watcher"] {
+        assert!(
+            RelayPurpose::parse(Some(refused)).is_err(),
+            "{refused:?} is no purpose"
+        );
+    }
 }
 
 #[test]
@@ -309,18 +409,26 @@ fn new_connections_are_capped_per_account_over_a_rolling_minute() {
     let t0 = Instant::now();
     // Opened and closed at once: what is counted is the OPENS, not what is held.
     for s in 0..3 {
-        drop(relay.admit("a", t0 + Duration::from_secs(s)).unwrap());
+        drop(
+            relay
+                .admit("a", RelayPurpose::Screen, t0 + Duration::from_secs(s))
+                .unwrap(),
+        );
     }
-    let refused = relay.admit("a", t0 + Duration::from_secs(30));
+    let refused = relay.admit("a", RelayPurpose::Screen, t0 + Duration::from_secs(30));
     assert_eq!(refused.err(), Some(PlaceRefusal::Rate));
     // Another account has its own window.
-    assert!(relay.admit("b", t0 + Duration::from_secs(30)).is_ok());
+    assert!(
+        relay
+            .admit("b", RelayPurpose::Screen, t0 + Duration::from_secs(30))
+            .is_ok()
+    );
     // A refused open is not counted: the first open leaves the window at t0 + 60 s, and one more
     // is admitted then, the second still inside.
-    let at_60 = relay.admit("a", t0 + Duration::from_secs(60));
+    let at_60 = relay.admit("a", RelayPurpose::Screen, t0 + Duration::from_secs(60));
     assert!(at_60.is_ok(), "the first open left the window");
     drop(at_60);
-    let at_60 = relay.admit("a", t0 + Duration::from_secs(60));
+    let at_60 = relay.admit("a", RelayPurpose::Screen, t0 + Duration::from_secs(60));
     assert_eq!(at_60.err(), Some(PlaceRefusal::Rate));
 }
 
@@ -342,13 +450,23 @@ fn bytes_are_budgeted_per_account_over_a_rolling_window() {
         (1_001, false)
     );
     assert_eq!(
-        relay.admit("a", t0 + Duration::from_secs(30)).err(),
+        relay
+            .admit("a", RelayPurpose::Screen, t0 + Duration::from_secs(30))
+            .err(),
         Some(PlaceRefusal::Budget)
     );
     // Another account is not charged for it.
-    assert!(relay.admit("b", t0 + Duration::from_secs(30)).is_ok());
+    assert!(
+        relay
+            .admit("b", RelayPurpose::Screen, t0 + Duration::from_secs(30))
+            .is_ok()
+    );
     // The first 600 bytes leave the window an hour after they moved; the account is admitted again.
-    assert!(relay.admit("a", t0 + Duration::from_secs(3_600)).is_ok());
+    assert!(
+        relay
+            .admit("a", RelayPurpose::Screen, t0 + Duration::from_secs(3_600))
+            .is_ok()
+    );
 }
 
 // ── The route, served ────────────────────────────────────────────────────────────────────────────
@@ -495,6 +613,7 @@ fn the_close_codes_are_distinct_and_in_the_private_range() {
         close_code::NOT_ELIGIBLE,
         close_code::CAP,
         close_code::UNAVAILABLE,
+        close_code::WATCH_SHARE,
     ];
     let mut sorted = codes.to_vec();
     sorted.sort_unstable();
@@ -515,6 +634,7 @@ fn the_close_codes_are_distinct_and_in_the_private_range() {
         ("NOT_ELIGIBLE", close_code::NOT_ELIGIBLE),
         ("CAP", close_code::CAP),
         ("UNAVAILABLE", close_code::UNAVAILABLE),
+        ("WATCH_SHARE", close_code::WATCH_SHARE),
     ] {
         assert!(
             client.contains(&format!("  {name}: {code},")),
@@ -580,6 +700,54 @@ async fn an_account_past_its_cap_is_closed_with_its_code_and_a_closed_socket_fre
         admitted(&url("student")).await,
         "the closed socket's place was given back"
     );
+}
+
+#[tokio::test]
+async fn once_the_watchers_fill_their_share_a_screen_is_admitted_and_a_watcher_closed_4008() {
+    let core = fake_core(&[
+        ("w1", Some("student")),
+        ("w2", Some("student")),
+        ("w3", Some("student")),
+        ("reader", Some("staff")),
+    ])
+    .await;
+    let mut relay = relay_to(&echo_upstream().await, core);
+    relay.max_total = 3;
+    relay.max_watchers = 2;
+    let url = serve(Some(relay)).await;
+    let watch = |user: &str| format!("{}&use=watch", url(user));
+    let mut first = open(&watch("w1")).await.unwrap();
+    let mut second = open(&watch("w2")).await.unwrap();
+    for socket in [&mut first, &mut second] {
+        socket
+            .send(WsMessage::Binary(vec![1u8].into()))
+            .await
+            .unwrap();
+        assert_eq!(next_binary_or_close(socket).await, Ok(vec![1u8]));
+    }
+    assert_eq!(
+        refused_with(&watch("w3")).await,
+        Some(close_code::WATCH_SHARE),
+        "a further watcher is refused, with the share's own code"
+    );
+    assert!(
+        admitted(&url("reader")).await,
+        "a screen still finds its place"
+    );
+}
+
+#[tokio::test]
+async fn a_use_that_names_no_purpose_is_a_400_before_the_upgrade_said_once_per_episode() {
+    let relay = Arc::new(relay_to("127.0.0.1:9", String::new()));
+    let url = serve_shared(Some(relay.clone())).await;
+    for _ in 0..2 {
+        assert_eq!(
+            open(&format!("{}&use=screen", url("anyone"))).await.err(),
+            Some(StatusCode::BAD_REQUEST)
+        );
+    }
+    // Two refusals counted: the third is not said.
+    assert_eq!(relay.refusals.hit(UNKNOWN_USE), None);
 }
 
 #[tokio::test]

@@ -1,6 +1,8 @@
 ## Reading owed - The month's calendar as a saved project: migration 190 on dev, then publish and download on both phones
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
@@ -22,3 +24,5 @@ What closes it:
 - a reader of that space sees the buttons and downloads both files in the Android and the iOS app
   (the OS save dialog), a reader of another space sees nothing, a signed-out `/calendar` asks
   nothing, and unpublish removes the buttons.
+
+**2026-12-02, `1.8.5-alpha.5` on dev (web, database only):** migration 190 is applied on dev (`schema_migrations`, 2026-12-01 13:09 UTC, with 191) and `calendar_month_projects` and `calendar_month_publications` exist; the publish and download readings on the two phones are untouched.

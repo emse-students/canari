@@ -397,6 +397,7 @@ import { apiFetch } from '$lib/utils/apiFetch';
 import { ApiRefusalError } from '$lib/utils/apiRefusal';
 import { readApiJson } from '$lib/utils/apiJson';
 import { Log } from '$lib/utils/Log';
+import { readBaseStoreAnswer, type BaseStoreAnswer } from '$lib/mls-client/baseStoreAnswer';
 import { ReadMarkTargetGoneError } from '$lib/utils/chat/salonReadMarkQueue';
 
 /**
@@ -704,7 +705,8 @@ export class ChannelService {
    * Publishes a GroupInfo this device just committed on a scope's distribution group.
    *
    * Monotonic server-side: `{ stored: false }` means a newer base epoch is already published and
-   * this one was declined, which is the mechanism working, not a failure.
+   * this one was declined, which is the mechanism working, not a failure. `refused` names the one
+   * cause the server types: a base ahead of the group ({@link readBaseStoreAnswer}).
    *
    * `deviceId` is not bookkeeping: publishing is how the device that CREATED the MLS group gets
    * into the group's delivery roster. Nothing else ever would - the roster is written by the commit
@@ -716,7 +718,7 @@ export class ChannelService {
     groupInfoBase64: string,
     baseEpoch: number,
     deviceId: string
-  ): Promise<{ stored: boolean }> {
+  ): Promise<BaseStoreAnswer> {
     const res = await this.fetchWithAuth(`${this.distributionGroupUrl(scope)}/group-info`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -724,7 +726,7 @@ export class ChannelService {
     });
     await this.handleError(res);
     // A portal's 2xx published nothing: `NotFromApiError`, never a `{ stored }` verdict.
-    return (await readApiJson(res, 'POST distribution group-info')) as { stored: boolean };
+    return readBaseStoreAnswer(await readApiJson(res, 'POST distribution group-info'));
   }
 
   /**

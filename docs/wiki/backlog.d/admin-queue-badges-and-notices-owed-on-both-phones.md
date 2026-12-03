@@ -1,6 +1,8 @@
 ## The admin queue badges and notices, owed on both phones (a reading for 1.7.1; owner, 2026-11-18)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
@@ -46,3 +48,10 @@ global admin of dev, a test account filing the items:
 _2026-11-19, sitting [S10](../device-verification.md#the-phone-readings-of-2026-11-19-s10-171-alpha3) on `1.7.1-alpha.3`: **steps 1, 2 and 3 PASSED; steps 4 and 5 are owed.** Steps 4 and 5 need a test account that moderates one space and is not a global admin. None of the four has that role. The reading needs one granted on dev for its duration. Details are in the sitting. The page open on `/admin/profile-corrections` does not take in a new correction until "Rafraîchir" is pressed (the badges do). Pushes already on a lock screen stay there, as [admin](../frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18) states._
 
 **2026-11-30, `1.8.4-alpha.6` (Mi 9T): NOT taken, the bench phone is not an admin.** The owner account on the Mi 9T answers `[dashboard] probes settled {"mayOpenAdmin":false,"isReviewer":false,"n":1}` and its dashboard has no Administration row, so none of steps 1 to 5 can be read on it (it is a Bureau member of the test association "Club d'Echecs Fictif" only). The reading needs a global admin account of dev on the phone, or the phone's account granted the admin role on dev for the sitting.
+
+**2026-12-02, `1.8.5-alpha.5` on dev, web (the dashboard dot means NEW, migrations 192 and 193), [sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha5-migrations-192-and-193-the-dashboard-dot-the-mail-relay-tag-the-minesweeper-lesson-at-a-130-percent-zoom): PASS on the web, the phones stay owed.** The dot of the dashboard place lights for the unseen agenda items and reports only (`6 en attente` with 2 + 4 pending, none seen), `POST /api/moderation/admin-queues/:queue/seen` marks what it is given and the dot follows on the same account's open page with no reload (the `admin.queues.changed` frame), a marker survives a reload, a report filed afterwards relights it (`1 en attente`) while the counts on the hub rows stay the whole queue, and an item leaving its queue (a dismissed report: both markers; validated, reopened and deleted events and reports, in a rolled-back transaction) takes its markers with it. Past 50 pending reports the page draws and marks 50 (`saw moderation: 50 listed, 50 newly seen`), the dot stays lit for the rest and one handled report lets the next one be drawn. A member with no tier gets `{counts: {}}`, a moderator with no agenda gets no agenda key, and both get a 403 for a queue they cannot open. The phones' half (steps 1 to 5 on the two phones with a global admin of dev, and the second phone dropping its dot without being opened) is unchanged.
+
+**2026-12-02, `1.8.5-alpha.5` (web, #4361 "the dot means new")** ([readings](../device-verification.md#the-phone-readings-of-2026-12-02-morning-185-alpha5-video-metadata-the-admin-dot-the-solved-minesweeper-summary-the-iphone-push)): viewing the agenda page and the reports tab puts the dashboard dot out while the counts stay; a report filed while the tab is open relights it within 3 s and the list marks it on "Rafraichir"; the seen state is per account and shared by two sessions of one account. **Not read, and why**: the dot on the Mi 9T (its account is no global admin) and on the iPhone 12 (alpha.3 predates #4361), the non-validator case (no such account on the bench), and a moved event date relighting it.
+
+
+_2026-12-03, `1.8.5-alpha.6` on the iPhone 12 ([sitting](../device-verification.md#the-iphone-readings-of-2026-12-03-185-alpha3-after-a-night-then-testflight-185-alpha6-the-overnight-send-the-video-metadata-the-admin-dot-a-push)): the account holds the global role (Administration, "8 pending", agenda 2 and reports 6) and the dashboard tab drew no dot once the queues had been seen, with the counts kept on the rows. The relight on a new report while the app is open was not taken._

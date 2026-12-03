@@ -1,6 +1,6 @@
 {
   "name": "chat-delivery-service",
-  "version": "1.8.5-alpha.3",
+  "version": "1.8.6-alpha.2",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "nest build",
@@ -59,7 +59,8 @@
     "protobufjs": "^7.6.5",
     "proxy-addr": "^2.0.8",
     "qs": "^6.16.0",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "websocket-driver": "^0.8.2"
   },
   "jest": {
     "collectCoverageFrom": [

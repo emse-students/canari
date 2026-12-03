@@ -11,6 +11,7 @@ import type {
   DismissedGroupsRead,
   DistributionSeat,
   GroupMeta,
+  InvitationReportOutcome,
   UserGroupRow,
 } from './IMlsService';
 import { parseSeat } from '$lib/utils/chat/noHolder.svelte';
@@ -50,6 +51,7 @@ import { RefusedRenewedToken, renewingOn401, resendAfter401 } from '$lib/utils/r
 import { RefreshFailedError, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
 import { DEVICE_REVOKED_BY_OWNER, REVIEW_COHORT_BOUNDARY_CODE } from '$lib/utils/refusalCodes';
 import { isUnavailableStatus } from '$lib/utils/unavailableAnswer';
+import { readBaseStoreAnswer, type BaseStoreAnswer } from './baseStoreAnswer';
 
 /**
  * What the server did with a member's Decline of a person who holds no leaf
@@ -107,6 +109,12 @@ export type GroupUserMemberRow = {
   userId: string;
   /** As {@link PendingInvitationRow.awaitingAdmission}, for the roster read. */
   awaitingAdmission?: boolean;
+  /**
+   * What the user's devices are in the group (`SeatDeviceState` of the delivery service): `none` is a
+   * seat nobody can receive on (the panel mutes it), `joining` an Add whose Welcome is not opened yet
+   * (labelled, not muted). Absent from a server older than the field: unknown, nobody is muted.
+   */
+  deviceState?: 'active' | 'joining' | 'none';
   /** As {@link PendingInvitationRow.askId}. */
   askId?: string | null;
 };
@@ -1033,8 +1041,9 @@ export interface RefusedAdmit {
  * the stale leaf as it adds the new one. Until then the stray sweep may collect the seatless leaf.
  *
  * NOT `not_enrolled`: a re-invite the commit could not enrol is enrolled by the sender's own
- * `registerMember` before its Welcome, which then lands. NOT `already_active`: the device is routed
- * already and the Welcome stores and lands (a re-Add). NOT `committer`: never a Welcome target. Any
+ * `registerMember` before its Welcome, which then lands. NOT `already_active`, which a current
+ * server no longer answers: an Add of a routed device refuses the whole commit (`admit_redundant`,
+ * `CommitRefusedError.ts`). NOT `committer`: never a Welcome target. Any
  * reason added later leaves the Welcome to be sent and answered as before.
  */
 const UNDELIVERABLE_WELCOME_BECAUSE: Readonly<Partial<Record<AdmitRefusalReason, string>>> = {
@@ -2171,6 +2180,8 @@ export class MlsDeliveryApi {
     refusedAdmits?: RefusedAdmit[];
     /** A refusal `admit_refused` only: the people the gate may not admit (`refusedAdmits`). */
     userIds?: string[];
+    /** A refusal `admit_redundant` only: the devices whose seat already holds the Add's answer. */
+    devices?: Array<{ userId: string; deviceId: string; cause?: string }>;
   }> {
     // UNDER THE `write` HEAD DEADLINE (`requestDeadline.ts`: 30 s plus the time the body needs to
     // leave), because a commit transaction awaits this while it HOLDS THE MLS MUTEX, from its stage to
@@ -2219,6 +2230,7 @@ export class MlsDeliveryApi {
       duplicate?: boolean;
       refusedAdmits?: RefusedAdmit[];
       userIds?: string[];
+      devices?: Array<{ userId: string; deviceId: string; cause?: string }>;
     };
   }
 
@@ -2352,13 +2364,15 @@ export class MlsDeliveryApi {
    *
    * `stored: false` is the monotonic rule declining a base that is not newer, or an insert lost to
    * a concurrent first publish - both legitimate outcomes, neither a failure. A refresh may ignore
-   * it; the caller initialising a group must not.
+   * it; the caller initialising a group must not. `refused: 'base-ahead-of-group'` is the one
+   * refusal that names its cause: the base's epoch is above the group's, and the stored base never
+   * runs ahead of the group - read from the server's typed field, never from a message.
    */
   async storeGroupInfo(
     groupId: string,
     groupInfoBase64: string,
     baseEpoch: number
-  ): Promise<{ stored: boolean }> {
+  ): Promise<BaseStoreAnswer> {
     const res = await this.f(
       `${this.historyUrl}/api/mls/group-info/${encodeURIComponent(groupId)}`,
       {
@@ -2372,11 +2386,9 @@ export class MlsDeliveryApi {
     }
     // A 2xx that is not the API's JSON is no answer (`NotFromApiError`), never `stored: false`: the
     // monotonic rule did not decline anything, the request never reached it.
-    const data = (await readApiJson(
-      res,
-      `POST /api/mls/group-info (group ${groupId.slice(0, 8)})`
-    )) as { stored?: unknown } | null;
-    return { stored: data?.stored === true };
+    return readBaseStoreAnswer(
+      await readApiJson(res, `POST /api/mls/group-info (group ${groupId.slice(0, 8)})`)
+    );
   }
 
   /**
@@ -2943,20 +2955,6 @@ export class MlsDeliveryApi {
       if (isTransportFailure(e)) throw e;
       console.error(`[History] batch of ${chunk.length} group(s) could not be sent:`, e);
     }
-  }
-
-  /**
-   * Renames a group on the server. Throws on non-2xx, and `NotFromApiError` on a 2xx that is not the
-   * API's (`{ status: 'renamed' }`): a portal's `200` renamed nothing.
-   */
-  async renameGroup(groupId: string, name: string): Promise<void> {
-    const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}`, {
-      method: 'PATCH',
-      headers: await this.auth({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ name }),
-    });
-    if (!res.ok) throw await refusalFromResponse(res, 'Rename failed');
-    assertAnsweredByApi(res, `PATCH /api/mls/groups (group ${groupId.slice(0, 8)})`);
   }
 
   /**
@@ -3775,35 +3773,80 @@ export class MlsDeliveryApi {
   }
 
   /**
-   * Marks a device's group invitation as `pending` or `active`. Best-effort, non-throwing.
+   * Marks a device's group invitation as `pending` or `active`, and says what became of it
+   * ({@link InvitationReportOutcome}). Never throws.
    *
-   * A REFUSAL IS SAID HERE, because no caller reads it. A report of `active` promotes an existing
-   * seat only, and the server refuses it (`403 NOT_A_MEMBER`, `reason` `no_seat`, `kicked` or
-   * `not_on_roster`) otherwise - a device whose pending row was purged before it processed its
-   * Welcome then stays unrouted, and without this line its own log never said so.
+   * A REFUSAL IS SAID HERE, because it is an answer no retry changes. A report of `active` promotes
+   * an existing seat only, and the server refuses it (`403 NOT_A_MEMBER`, `reason` `no_seat`,
+   * `kicked` or `not_on_roster`) otherwise - a device whose pending row was purged before it
+   * processed its Welcome then stays unrouted, and without this line its own log never said so.
+   *
+   * NO ANSWER IS NOT A REFUSAL, and it is returned as its own kind: a transport failure, a 5xx, or
+   * a 4xx without the server's typed `code` (a proxy or a firewall speaking) leaves the seat unknown,
+   * and the Welcome handler holds its ACK on exactly that (`setupMessageHandler`,
+   * `reportOwnSeatActive`).
+   *
+   * `seatStamp`: a demotion of this device's own `active` seat at the stamp its ask was answered
+   * with - refused `SEAT_CHANGED` when the seat was written since.
    */
   async updateInvitationStatus(
     deviceId: string,
     userId: string,
     groupId: string,
-    status: 'pending' | 'active'
-  ): Promise<void> {
+    status: 'pending' | 'active',
+    opts?: { seatStamp?: string }
+  ): Promise<InvitationReportOutcome> {
+    let res: Response;
     try {
-      const res = await this.f(`${this.historyUrl}/api/mls/invitations/status`, {
-        method: 'POST',
-        headers: await this.auth({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ deviceId, userId, groupId, status }),
-      });
-      if (!res.ok) {
-        const refusal = await refusalFromResponse(res, 'invitation status report');
-        console.warn(
-          `[MEMBERSHIP] report of ${status} REFUSED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
-            `status=${refusal.status} code=${refusal.code ?? 'none'} reason=${refusal.reason ?? 'none'}`
-        );
-      }
+      // UNDER THE `write` HEAD DEADLINE (`requestDeadline.ts`): a self-demotion awaits this while it
+      // HOLDS THE MLS MUTEX for its group (`answeredBySeat`, `runUnderGroupHold`), so a hang would
+      // hold that group's Welcome with it. The expiry is a transport failure - `unanswered` below.
+      res = await trackedFetch(
+        this.f,
+        `${this.historyUrl}/api/mls/invitations/status`,
+        {
+          method: 'POST',
+          headers: await this.auth({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            deviceId,
+            userId,
+            groupId,
+            status,
+            ...(opts?.seatStamp ? { seatStamp: opts.seatStamp } : {}),
+          }),
+        },
+        { requestClass: 'write' }
+      );
     } catch (e) {
-      console.error('Failed to update invitation status', e);
+      console.warn(
+        `[MEMBERSHIP] report of ${status} UNANSWERED for group ${groupId.slice(0, 8)}... device ${deviceId}: no response (${e instanceof Error ? e.name : typeof e}) - the seat is unknown: ${String(e)}`
+      );
+      return { kind: 'unanswered', status: null };
     }
+    if (res.ok) return { kind: 'reported' };
+    const refusal = await refusalFromResponse(res, 'invitation status report');
+    // ONLY THE SERVER'S TYPED CODE IS ITS ANSWER: a 5xx, or a 4xx with no code - written by a proxy,
+    // a firewall, a timeout - says nothing of the seat.
+    if (refusal.status >= 500 || refusal.code === null) {
+      console.warn(
+        `[MEMBERSHIP] report of ${status} UNANSWERED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
+          `status=${refusal.status} code=${refusal.code ?? 'none'} - the server did not say what became of the seat`
+      );
+      return { kind: 'unanswered', status: refusal.status };
+    }
+    // `SEAT_CHANGED` is the conditional demotion's expected race answer (a join reported since the
+    // seat was read), said at LOG; any other refusal accuses.
+    const say = refusal.code === 'SEAT_CHANGED' ? console.log : console.warn;
+    say(
+      `[MEMBERSHIP] report of ${status} REFUSED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
+        `status=${refusal.status} code=${refusal.code ?? 'none'} reason=${refusal.reason ?? 'none'}`
+    );
+    return {
+      kind: 'refused',
+      status: refusal.status,
+      code: refusal.code,
+      reason: refusal.reason,
+    };
   }
 
   /** Notifies the server to remove a stale leaf from the MLS tree (device lost its local state). Used alongside `removeMemberDevice` when a `DuplicateSignature` error is detected. */

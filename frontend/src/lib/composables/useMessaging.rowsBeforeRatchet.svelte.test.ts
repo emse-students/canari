@@ -52,6 +52,7 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 
 /** The poison metric is read by the tests that must - or must not - count a dropped row. */
 vi.mock('$lib/mls-client/mlsRecoveryMetrics', () => ({ logMlsMetric: vi.fn() }));
+vi.mock('$lib/mls-client/rowHealthReport', () => ({ reportRowHealth: vi.fn() }));
 
 // The account's settings, answered: this file is not about them (`test/answeredPreferences.ts`).
 vi.mock('$lib/notifications/preferencesApi', async (orig) =>
@@ -60,6 +61,7 @@ vi.mock('$lib/notifications/preferencesApi', async (orig) =>
 
 const { useMessaging, BufferedRowsNotStoredError } = await import('./useMessaging.svelte');
 const { logMlsMetric } = await import('$lib/mls-client/mlsRecoveryMetrics');
+const { reportRowHealth } = await import('$lib/mls-client/rowHealthReport');
 const { RowRefusedError } = await import('$lib/db/rowWriteFailure');
 const { notificationPreferences } = await import('$lib/stores/notificationPreferences.svelte');
 await (await import('../../test/answeredPreferences')).answerPreferences();
@@ -387,6 +389,12 @@ describe('a checkpoint during a bulk-ingest window (rows before ratchet)', () =>
     expect(logMlsMetric).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'row_write_poison', errorName: 'DataError' })
     );
+    // And reaches the server, where its rate against the population is read (`[ROW_HEALTH]`).
+    expect(reportRowHealth).toHaveBeenCalledWith({
+      kind: 'poison-row',
+      count: 1,
+      errorName: 'DataError',
+    });
   });
 
   /**
@@ -741,6 +749,42 @@ describe('a checkpoint during a bulk-ingest window (rows before ratchet)', () =>
 
     expect(storedIds(saveMessage)).toEqual(['in-good']);
     expect(observer.framesLeftUnstored().size).toBe(0);
+    (await messaging.holdRowsForCheckpoint(ctx))();
+  });
+
+  // ONE REPORT PER BATCH AND NAME (review of #4382): two poison rows of one batch are one request
+  // counting two, never one request per row.
+  it('two poison rows of one batch are ONE row-health report counting two', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(reportRowHealth).mockClear();
+    const messaging = useMessaging();
+    const { ctx } = makeContext();
+    const saveMessagesIfAbsent = (
+      ctx.storage as unknown as { saveMessagesIfAbsent: ReturnType<typeof vi.fn> }
+    ).saveMessagesIfAbsent;
+    const realSave = saveMessagesIfAbsent.getMockImplementation() as (
+      rows: { id: string }[],
+      key: string
+    ) => Promise<Set<string>>;
+    saveMessagesIfAbsent.mockImplementation(async (rows: { id: string }[], key: string) => {
+      const bad = rows.find((row) => row.id.startsWith('in-bad'));
+      if (bad)
+        throw new RowRefusedError(bad.id, new DOMException('cannot clone', 'DataCloneError'));
+      return realSave(rows, key);
+    });
+    const observer = messaging.bulkIngestObserver(() => ctx);
+
+    observer.onBulkIngestStart(LIVE_DRAIN);
+    for (const id of ['in-good', 'in-bad-1', 'in-bad-2']) {
+      await messaging.addMessageToChat(PEER, id, CONVO, ctx, { messageId: id, frameId: `q-${id}` });
+    }
+    await observer.onBulkIngestEnd(LIVE_DRAIN);
+
+    expect(reportRowHealth).toHaveBeenCalledExactlyOnceWith({
+      kind: 'poison-row',
+      count: 2,
+      errorName: 'DataCloneError',
+    });
     (await messaging.holdRowsForCheckpoint(ctx))();
   });
 

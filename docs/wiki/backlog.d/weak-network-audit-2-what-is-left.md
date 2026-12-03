@@ -2,6 +2,8 @@
 
 target: 1.8.6
 
+_2026-12-02: C2's second half is built: the feed row carries `authorFollow`, the chips draw with the posts and a page costs no `follow-statuses` request ([audit](../frontend/weak-network-audit-2026-11-10.md#38-built-2026-11-11---c1-c2-c3-and-the-restore-stop-c4-c7-c8-and-revoked-leaves-re-read)). C8 was already built (#3958, `forms/summaries`) and the thumbnail variant lost most of its case when the chat and post presets went to 1600 px / 0.85 (2026-11-06 and 2026-11-29: a photo is ~150-250 KB, no longer 1.16 MB), so it waits for a measurement of what a feed screen weighs now._
+
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
@@ -44,8 +46,8 @@ FOR without the server carrying the fact).
   a profile at 2 RTT, and no repeated `avatar-presence`;
 - one production read of `[THROTTLE] REFUSED` on `registerPushToken` after
   the release, and the owner's next Android log free of the push `429`;
-- the designed items, in the page's ranked order: C5 (one bulk read for the per-community key-group
+- the designed items, in the page's ranked order (C8 and C2's follow statuses are built, 2026-12-02): C5 (one bulk read for the per-community key-group
   triplet), the encrypted thumbnail variant (WP-W7 of the first pass), C4 (the key-package path
-  reads its device list once), the server halves: C2's follow statuses in the feed row, C3's slug-keyed sub-reads, C4
-  (`register-device` answering the published count), C7-C8 (C7 needs the decision above reopened); and one
+  reads its device list once), the server halves: C3's slug-keyed sub-reads, C4
+  (`register-device` answering the published count), C7 (needs the decision above reopened); and one
   phone reading of the bandwidth share between media and API reads.

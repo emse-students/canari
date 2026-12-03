@@ -2867,7 +2867,7 @@ export class ChannelService implements OnApplicationBootstrap {
     groupInfo: string,
     baseEpoch: number,
     deviceId: string
-  ): Promise<{ stored: boolean; publisherActive: boolean }> {
+  ): Promise<{ stored: boolean; refused?: 'base_ahead_of_group'; publisherActive: boolean }> {
     await this.assertWorkspaceMember(workspaceId, userId);
 
     const result = await publishDistributionGroupInfo(
@@ -2878,7 +2878,7 @@ export class ChannelService implements OnApplicationBootstrap {
       { userId, deviceId }
     );
     this.logger.log(
-      `[DISTRIBUTION_GROUP] published workspace=${workspaceId} user=${userId.slice(0, 8)} epoch=${baseEpoch} stored=${result.stored} publisherActive=${result.publisherActive}`
+      `[DISTRIBUTION_GROUP] published workspace=${workspaceId} user=${userId.slice(0, 8)} epoch=${baseEpoch} stored=${result.stored}${result.refused ? ` refused=${result.refused}` : ''} publisherActive=${result.publisherActive}`
     );
     if (!result.publisherActive) {
       // ACCUSES, because this device may be the only one that can serve this group's first Welcome.
@@ -3066,7 +3066,7 @@ export class ChannelService implements OnApplicationBootstrap {
     groupInfo: string,
     baseEpoch: number,
     deviceId: string
-  ): Promise<{ stored: boolean; publisherActive: boolean }> {
+  ): Promise<{ stored: boolean; refused?: 'base_ahead_of_group'; publisherActive: boolean }> {
     await this.assertPrivateChannelReader(channelId, userId);
 
     const result = await publishDistributionGroupInfo(
@@ -3077,7 +3077,7 @@ export class ChannelService implements OnApplicationBootstrap {
       { userId, deviceId }
     );
     this.logger.log(
-      `[CHANNEL_GRAINE] published channel=${channelId} user=${userId.slice(0, 8)} epoch=${baseEpoch} stored=${result.stored} publisherActive=${result.publisherActive}`
+      `[CHANNEL_GRAINE] published channel=${channelId} user=${userId.slice(0, 8)} epoch=${baseEpoch} stored=${result.stored}${result.refused ? ` refused=${result.refused}` : ''} publisherActive=${result.publisherActive}`
     );
     if (!result.publisherActive) {
       this.logger.warn(

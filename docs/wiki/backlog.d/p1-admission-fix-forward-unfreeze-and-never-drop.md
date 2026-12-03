@@ -1,19 +1,28 @@
-## P1 - the admission fix-forward, slices 4 and 5: an unfreeze path, no frame ever dropped, then the refusal re-armed behind its gate
+## P1 - the admission fix-forward, slices 4 and 5: the refusal belongs to the commit gate - read it disarmed, then re-arm it there behind its gate
 
 target: 1.9.2
 
-Slices 4 and 5 of [the admission fix-forward](../protocols/admission-fix-forward.md#the-slices-in-order),
-planned 2026-11-25. They come after slice 3 ([the emission side](p1-admission-fix-forward-the-emission-side.md),
-`1.9.0`) because the re-arm needs that slice's measurement at zero, and `1.10.0` is the version after
-it.
+Slices 4 and 5 of [the admission fix-forward](../protocols/admission-fix-forward.md#the-slices-in-order).
+Planned 2026-11-25 as "an unfreeze path, then never drop frames and re-arm"; **re-designed
+2026-12-01** ([slice 4](../protocols/admission-fix-forward.md#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01)):
+a refusal made by a MEMBER cannot be lifted - the server has already moved the epoch, so a member
+that does not merge the commit is frozen by construction. The refusal belongs to the commit gate,
+before the advance, where it leaves nothing (no freeze, no dropped frame, no split), so there is no
+unfreeze path to build and no frame-dropping to undo.
 
-4. **An unfreeze path.** Whatever a refusal leaves is lifted by a person (a member's Add) or by a fact,
-   per account, never stored device-wide and never permanent. Designed on the
-   [design page](../protocols/admission-fix-forward.md) first. *Size: three to five days.*
-5. **Never drop frames, then the re-arm.** A refusal may stop a recovery; it may not ACK a
-   conversation's messages away. It must hold against a member who enrols a second account to freeze
-   a conversation on purpose, and against an older client that merges the commit while its peers
-   refuse it (the split): both need `minClientVersion` raised to the build that refuses. The
-   refusal is re-armed only once [the gate](../protocols/admission-fix-forward.md#the-gate-that-lifts-the-refusal)
-   reads zero. *Size: about one week, then a store cycle for the floor, then the re-arm behind its
-   own reading.*
+4. **The gate's reading, DISARMED. BUILT 2026-12-01.** For every external commit into a group
+   conversation the commit gate reads, on the base it stores at the commit's base epoch, whether the
+   committer's user holds a leaf (`groupInfoHoldsUser`), refuses nothing, and counts `gate-no-leaf` /
+   `gate-unread` in `uninvited_entries` after the lock is released - the gate's statement (c), one
+   row per accepted commit that no client can write or lose. **Owed:** on dev once a pre-release
+   carries it, ADM-11/12 run again and
+   `SELECT kind, count(*) FROM uninvited_entries WHERE kind LIKE 'gate-%' GROUP BY kind;` read (zero
+   expected: clients at slice 3's build send no such commit); on production, (c)'s 14 days, counted
+   from the production deploy of the stable that carries it, read with (a) and (b).
+5. **The re-arm, at the gate.** The same predicate refusing instead of counting, with a typed code an
+   honest client reads as "ask a member" (slice 3's path). It waits for BOTH windows - slice 3's floor
+   plus 14 days, and (c)'s own 14 days, whichever ends later - and for its three prerequisites on
+   [the design page](../protocols/admission-fix-forward.md#slice-5s-prerequisites): the gate reads only
+   a base the accepted commit itself wrote, read inside the commit's transaction with its row locked,
+   and the members' witness either reaches the user or removes the entrant. *Size: about one week,
+   then the re-arm behind its own reading.*

@@ -381,6 +381,17 @@ describe('LiveBroadcast - on air', () => {
     expect(deps.endLive).not.toHaveBeenCalled();
   });
 
+  it("a 410 whose endReason is association ends the screen as the association's end (decision 7)", async () => {
+    const { b, deps, uploaders } = await ready();
+    await b.start();
+    uploaders[0].options.onStopped!(
+      new LiveRefusalError(410, 'LIVE_ENDED', 'ended', 'ended', null, null, null, 'association')
+    );
+    expect(b.phase).toBe('ended');
+    expect(b.endCause).toBe('association');
+    expect(deps.endLive).not.toHaveBeenCalled();
+  });
+
   it("a cut heard while the End drains is the moderators', not the member's", async () => {
     const { b, uploaders } = await ready();
     await b.start();

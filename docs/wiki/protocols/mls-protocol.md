@@ -565,6 +565,40 @@ behind for any other cause (a legacy client's commit, a failed server write). Te
 new epoch) and `BaseMlsService.refusedCommit.test.ts` (the base rides the submission; nothing is
 minted afterwards).
 
+**The stored base never runs ahead of the group (2026-12-01).** Every write that is not the commit's
+own in-transaction one - the holder repair on `POST /mls/group-info` and a key group's publisher on
+the internal route - goes through `storeRefreshedGroupInfo`: a base whose epoch is above the group's
+`activeEpoch` is refused, typed (`{ stored: false, refused: 'base_ahead_of_group' }`, WARN
+`base REFUSED ... reason=base_ahead_of_group`), and never stored. Such a base describes no epoch the
+group reached, every external commit built on it is refused by the strict gate, and the monotonic
+rule would keep it against the real base when the commit creating that epoch lands. A base AT
+`activeEpoch` is taken only where the stored one lags (the write is strictly monotonic), so a refresh
+fills a gap and replaces nothing. `activeEpoch` only moves up, so no lock is owed for the comparison.
+Both doors carry the refusal: the internal route answers it, social-service's proxy forwards it
+typed (`publishDistributionGroupInfo`), and the client reads it from the field, never from a message,
+through ONE reader for both doors (`readBaseStoreAnswer`, `mls-client/baseStoreAnswer.ts`, used by
+`mlsDeliveryApi.storeGroupInfo` and `ChannelService.publishDistributionGroupInfo`) into
+`PublishedBase.refused: 'base-ahead-of-group'`. The repair says it at ERROR (`publishAndReport`,
+`staleBase.ts`) where the server said WARN, deliberately: the server refused a request and is itself
+healthy, while the anomaly is the publishing device's - most likely a tree holding a commit the
+server never accepted, said as a hypothesis. A creation (`ensureDistributionGroup`) publishes epoch 0
+and cannot meet the refusal, and a `stored: false` with a cause is never read as a lost first-publish
+race. And the commit's own write is no longer ignored when it stores nothing: under the commit lock,
+at the epoch the transaction just created, nothing may own that base already, so `validateCommit`
+says `the base for the epoch this commit creates was NOT stored` at ERROR, with the stored row's
+`storedBase` epoch - equal to the new epoch, or above it, is what tells a base written before the
+rule from one already ahead.
+
+**No row was already ahead when the rule was written** (read-only, 2026-12-02, both estates,
+`mls_group_info."baseEpoch" > dm_groups."activeEpoch"` grouped by kind - group, key group, 1:1):
+zero ahead and zero behind on production and on dev, every stored base current, no base without
+its group. So the rule needs no repair of existing rows; a row stuck ahead would refuse every
+external commit on its group until a commit created that epoch, and the same count is how it would
+be found. Pinned by
+`messaging.group-info.spec.ts`, `messaging.commit-log.spec.ts`, `internal.distribution-group.spec.ts`,
+social-service's `distribution-group.spec.ts`, `mlsDeliveryApi.notFromApi.test.ts`,
+`ChannelService.notFromApi.test.ts` and `staleBase.test.ts`.
+
 **Server-side membership on an external join.** `validateCommit` promotes the committing device's `DeviceGroupMembership` to `active` (and adds it to the `group:members:<groupId>` Redis set) when it has no active row yet. An external commit is the ONE join path with no Welcome, so nothing else creates that row - and recipient resolution filters on `status='active'`. Without the promotion the rejoined device is invisible to routing while believing it is a member: its own sends work, but it receives neither the history bundle the reconciliation asks for nor any later live message. Idempotent, and skipped for ordinary commits from existing members.
 
 Nothing is replayed to it at that promotion, and nothing is replayed at any other since 2026-09-28: a device joining at the CURRENT epoch cannot decrypt older ciphertexts, the history it actually needs comes re-encrypted through the reconciliation below, and a device a commit ADMITS is queued what it can open at send time ([channel-encryption section 20](channel-encryption.md)).
@@ -1619,6 +1653,12 @@ build wrote deafens nothing) and its announcement are deleted. Pinned by
 3. **An unfreeze path** - whatever a refusal leaves, a person or a fact lifts it; nothing is permanent.
 4. **Never drop frames.** A refusal may stop a recovery; it may not ACK a conversation's messages away.
 
+   **Both answered by moving the refusal (slice 4, designed 2026-12-01,
+   [admission-fix-forward](admission-fix-forward.md#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01)):**
+   a member's refusal of a commit the server accepted freezes that member by construction, so the
+   refusal belongs to the commit gate, before the epoch moves, where it leaves nothing. The gate's
+   reading of it is built DISARMED and counted as `gate-no-leaf` / `gate-unread`.
+
 **What stays of the mechanism, and what is pruned** (review of #2817). The setter stays - the app
 still opens every key group it registers, and that classification is what the fix-forward re-arms on
 (the owner's "the mechanism stays"). `forget_group` now forgets a group's classification, so the map
@@ -1792,7 +1832,10 @@ every existing row to `false`, so a person who accepted a link before the deploy
 yet holds an ORDINARY seat, not an ask. Since 2026-11-19 a member is asked about them like any seat
 with no leaf (above), and a Decline removes the seat. Neither the base nor the commit gate refuses them, so they may still enter by their
 own external commit exactly as before the rule, and the members then report it:
-`[UNINVITED_ENTRY] kind=new-person` in the delivery log, the count the rollout is read on. The
+`[UNINVITED_ENTRY] kind=new-person` in the delivery log, the count the rollout is read on. (Since
+slice 4 of the fix-forward, the commit gate counts such an entry too, as `gate-no-leaf` - with no
+subtraction: once the refusal moves to the gate it is refused like any entry no member made, so it
+must have stopped before the re-arm - [admission-fix-forward](admission-fix-forward.md#the-gate-that-lifts-the-refusal).) The
 population cannot grow (only `acceptGroupInvite` writes the flag from then on). It is LISTED
 read-only on production, once, right after the deploy - each seat with no trace of an admission:
 
@@ -2448,8 +2491,10 @@ Welcome gate's own refusals): `no_key_package` and `unresolved_identity` (no Key
 resolve the target by, `WELCOME_TARGET_UNKNOWN`), `not_entitled` and `departure_in_progress` (a key
 group's member gate refusing the person, which the Welcome is held to as well - `403
 WELCOME_TARGET_NOT_MEMBER`, met on RM-5 2026-10-26). NOT `not_enrolled`, which the sender's own
-`registerMember` enrols before a Welcome that then lands, nor `already_active` (a re-Add, whose
-Welcome lands); an unknown reason is inert. For the two key-group reasons nothing re-sends that
+`registerMember` enrols before a Welcome that then lands, nor `already_active` (no longer answered
+since 2026-12-02: an Add of a device whose seat already holds the answer refuses the whole commit,
+`admit_redundant` - [mls-availability-no-holder](mls-availability-no-holder.md#2-who-answers-a-further-devices-ask));
+an unknown reason is inert. For the two key-group reasons nothing re-sends that
 Welcome, and a member's next Add does not help either: the refused leaf is still in the tree, and an
 admission skips a device that already holds one. A person granted access later, or whose departure
 is decided cancelled, comes back through the device's OWN external join once its seat claim holds

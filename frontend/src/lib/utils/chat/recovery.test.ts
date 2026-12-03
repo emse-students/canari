@@ -16,6 +16,7 @@ import {
   reAddIsInFlight,
 } from './recovery';
 import { NotAGroupMemberError } from '$lib/mls-client/mlsDeliveryApi';
+import { MlsPerGroupScheduler } from '$lib/mls-client/mlsPerGroupScheduler';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { saveMlsState } from '$lib/utils/hex';
 import { resetHistoryReconciliation, setHistoryProbeSender } from './historyReconcile';
@@ -825,6 +826,21 @@ describe('requestReAdd', () => {
       expect(deps.log).toHaveBeenCalledWith(
         expect.stringContaining("a further device of a member - a member's Add")
       );
+    });
+
+    it('a further device whose Welcome failed names it in its ask, so the server acknowledges it first', async () => {
+      const deps = makeDeps();
+      deps.mlsService.getDeviceMemberships = unadmitted();
+      deps.mlsService.externalJoin = vi
+        .fn()
+        .mockResolvedValue({ joined: false, reason: 'further_device' });
+
+      await requestReAdd('g1', deps, { welcomeHandled: true, spentWelcomeId: 'q-welcome-1' });
+
+      expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledWith('g1', {
+        selfJoinIfNobody: true,
+        spentWelcomeId: 'q-welcome-1',
+      });
     });
 
     describe('a further device asks on the cadence, whatever the server did with the ask (review of #2718)', () => {
@@ -2714,5 +2730,229 @@ describe('requestReAdd - the no-holder banner (D5)', () => {
 
     cancelReAdd('g1');
     expect(isUnopenableHere('g1')).toBe(false);
+  });
+});
+
+describe('requestReAdd - an ask the server answers from our own seat (admit_redundant)', () => {
+  // M2 of the review of #4392: an ACTIVE seat whose device lost its state was re-added by nobody -
+  // each member's Add was refused `admit_redundant` (active), one KeyPackage per cadence, for ever.
+  // The ask route now answers it itself, and the device demotes its own seat AT THE STAMP the answer
+  // read, and asks once more. MF1 of the third review: it never undoes a join - not one this engine
+  // holds, and not one the server recorded after the answer.
+  const ACTIVE = { status: 'answered', cause: 'active', seatStamp: '1733150000123456' } as const;
+  const answering = (...answers: unknown[]) => {
+    const deps = makeDeps();
+    const ask = vi.fn();
+    for (const a of answers) ask.mockResolvedValueOnce(a);
+    deps.mlsService.sendWelcomeRequest = ask;
+    deps.mlsService.runUnderGroupHold = vi.fn(
+      (_groupId: string, fn: (lend: <R>(r: () => Promise<R>) => Promise<R>) => Promise<unknown>) =>
+        fn((request) => request())
+    ) as typeof deps.mlsService.runUnderGroupHold;
+    deps.mlsService.updateInvitationStatus = vi.fn().mockResolvedValue({ kind: 'reported' });
+    return deps;
+  };
+  const demotions = (deps: ReturnType<typeof makeDeps>) =>
+    (deps.mlsService.updateInvitationStatus as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (c) => c[3] === 'pending'
+    );
+
+  beforeEach(() => {
+    resetNoHolderReadings();
+    resetReAddCooldowns();
+  });
+
+  it("'active': demotes its own seat AT THE ANSWER'S STAMP, then asks again in the same pass", async () => {
+    const deps = answering(ACTIVE, { status: 'forwarded', target: 'ua:da' });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.updateInvitationStatus).toHaveBeenCalledWith(
+      'self-device',
+      'user-a',
+      'g1',
+      'pending',
+      { seatStamp: '1733150000123456' }
+    );
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("THE PASS RACED THE JOIN: 'active' while the engine now HOLDS the group - read under the MLS lock - nothing demoted", async () => {
+    const deps = answering(ACTIVE);
+    // The member's Welcome installed while this pass was asking: the group is held when the lock is taken.
+    let held: string[] = [];
+    deps.mlsService.getLocalGroups = vi.fn(() => held);
+    deps.mlsService.runUnderGroupHold = vi.fn(
+      async (
+        _groupId: string,
+        fn: (lend: <R>(r: () => Promise<R>) => Promise<R>) => Promise<unknown>
+      ) => {
+        held = ['g1'];
+        return fn((request) => request());
+      }
+    ) as typeof deps.mlsService.runUnderGroupHold;
+
+    await requestReAdd('g1', deps);
+
+    expect(demotions(deps)).toHaveLength(0);
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('HOLDS the group'));
+  });
+
+  it('A WELCOME INSTALL DURING THE HELD CHECK WAITS FOR THE DEMOTION ANSWER, then its join report re-activates the seat', async () => {
+    // The real mutex: the check and the demotion are one hold, the install takes the same mutex.
+    const scheduler = new MlsPerGroupScheduler('web');
+    const deps = answering(ACTIVE);
+    let held: string[] = [];
+    deps.mlsService.getLocalGroups = vi.fn(() => held);
+    deps.mlsService.runUnderMlsLock = <T>(fn: () => Promise<T>) => scheduler.runUnderMlsLock(fn);
+    deps.mlsService.runUnderGroupHold = <T>(
+      groupId: string,
+      fn: (lend: <R>(request: () => Promise<R>) => Promise<R>) => Promise<T>
+    ) =>
+      scheduler.runCommitUnderMlsLock(groupId, () =>
+        fn((request) => scheduler.lendMlsLockWhile(groupId, request))
+      );
+    // The server's seat, at its stamp: a demotion applies only to the seat the answer read.
+    const seat: { status: 'active' | 'pending'; stamp: string } = {
+      status: 'active',
+      stamp: ACTIVE.seatStamp,
+    };
+    const order: string[] = [];
+    let answerDemotion!: () => void;
+    let install: Promise<void> | null = null;
+    deps.mlsService.updateInvitationStatus = vi.fn(
+      async (
+        _d: string,
+        _u: string,
+        _g: string,
+        status: 'pending' | 'active',
+        opts?: { seatStamp?: string }
+      ) => {
+        if (status === 'active') {
+          seat.status = 'active';
+          seat.stamp = 'after-the-join';
+          order.push('join reported');
+          return { kind: 'reported' as const };
+        }
+        // The member's Welcome arrives while the demotion is on the network: its install asks the mutex.
+        install = deps.mlsService
+          .runUnderMlsLock(async () => {
+            order.push('welcome installed');
+            held = ['g1'];
+          })
+          .then(async () => {
+            await deps.mlsService.updateInvitationStatus('self-device', 'user-a', 'g1', 'active');
+          });
+        await new Promise<void>((resolve) => (answerDemotion = resolve));
+        if (opts?.seatStamp !== seat.stamp) {
+          return { kind: 'refused' as const, status: 409, code: 'SEAT_CHANGED', reason: null };
+        }
+        seat.status = 'pending';
+        order.push('demotion answered');
+        return { kind: 'reported' as const };
+      }
+    ) as typeof deps.mlsService.updateInvitationStatus;
+    deps.mlsService.sendWelcomeRequest = vi
+      .fn()
+      .mockResolvedValueOnce(ACTIVE)
+      .mockResolvedValueOnce({ status: 'forwarded', target: 'ua:da' });
+
+    const pass = requestReAdd('g1', deps);
+    await vi.waitFor(() => expect(install).not.toBeNull());
+    // Held off by the mutex: nothing installed while the demotion has no answer.
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    answerDemotion();
+    await pass;
+    await install;
+
+    expect(order).toEqual(['demotion answered', 'welcome installed', 'join reported']);
+    expect(seat.status).toBe('active');
+  });
+
+  it('A FOLLOWER TAB neither joins nor asks: its copy never holds what the leader joined since it loaded', async () => {
+    const leadership = await import('$lib/mls-client/tabLeader');
+    const spy = vi.spyOn(leadership, 'getTabLeadership').mockReturnValue('follower');
+    const deps = answering(ACTIVE);
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.externalJoin).not.toHaveBeenCalled();
+    expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+    expect(demotions(deps)).toHaveLength(0);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('the leader tab recovers it'));
+    spy.mockRestore();
+  });
+
+  it("'active' answered in a FOLLOWER TAB demotes nothing - its copy cannot prove the group lost", async () => {
+    const leadership = await import('$lib/mls-client/tabLeader');
+    const spy = vi.spyOn(leadership, 'getTabLeadership').mockReturnValue('leader');
+    const deps = answering();
+    // The tab is a follower by the time the answer is read (the leadership moved during the ask).
+    deps.mlsService.sendWelcomeRequest = vi.fn(async () => {
+      spy.mockReturnValue('follower');
+      return ACTIVE;
+    });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+    expect(deps.mlsService.runUnderGroupHold).not.toHaveBeenCalled();
+    expect(demotions(deps)).toHaveLength(0);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('in a follower tab'));
+    spy.mockRestore();
+  });
+
+  it('a seat written since the answer (SEAT_CHANGED) is not demoted, and no second ask goes out', async () => {
+    const deps = answering(ACTIVE);
+    deps.mlsService.updateInvitationStatus = vi
+      .fn()
+      .mockResolvedValue({ kind: 'refused', status: 409, code: 'SEAT_CHANGED', reason: null });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('SEAT_CHANGED'));
+  });
+
+  it("'active' with no stamp: not demoted - a demotion without one could undo a join", async () => {
+    const deps = answering({ status: 'answered', cause: 'active' });
+
+    await requestReAdd('g1', deps);
+
+    expect(demotions(deps)).toHaveLength(0);
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("'active' again right after the demotion: said, and left to the cadence - one demotion per pass", async () => {
+    const deps = answering(ACTIVE, ACTIVE);
+
+    await requestReAdd('g1', deps);
+
+    expect(demotions(deps)).toHaveLength(1);
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(2);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining("answered 'active' again"));
+  });
+
+  it('a demotion that was not reported is not followed by a second ask', async () => {
+    const deps = answering(ACTIVE);
+    deps.mlsService.updateInvitationStatus = vi
+      .fn()
+      .mockResolvedValue({ kind: 'unanswered', status: null });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('our seat was not demoted'));
+  });
+
+  it("'welcome_queued': waits for its mailbox - no demotion, no second ask", async () => {
+    const deps = answering({ status: 'answered', cause: 'welcome_queued' });
+
+    await requestReAdd('g1', deps);
+
+    expect(demotions(deps)).toHaveLength(0);
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
   });
 });

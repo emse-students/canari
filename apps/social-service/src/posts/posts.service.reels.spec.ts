@@ -69,6 +69,11 @@ function makeService(opts: {
     findOne: jest.fn(() => Promise.resolve(opts.existing)),
     remove: jest.fn(() => Promise.resolve(opts.existing)),
     manager: {
+      // The delete's transaction (its moderator journals itself in it): the same recorded queries,
+      // the same repository.
+      transaction: jest.fn((fn: (m: unknown) => unknown) =>
+        fn({ query: postRepo.manager.query, withRepository: () => postRepo })
+      ),
       query: jest.fn((sql: string, params: unknown[] = []) => {
         queries.push({ sql, params });
         if (/SELECT NOW\(\) AS now/.test(sql)) return Promise.resolve([{ now: new Date(NOW) }]);
@@ -107,7 +112,7 @@ function makeService(opts: {
       deleteByPattern: jest.fn(() => Promise.resolve(0)),
       incr: jest.fn(() => Promise.resolve(1)),
     } as unknown as RedisService,
-    {} as FollowsService,
+    { userFollowStatuses: jest.fn(() => Promise.resolve({})) } as unknown as FollowsService,
     {
       isContentModerator: () => Promise.resolve(false),
       moderatedPostIds: () => Promise.resolve(new Set<string>()),

@@ -136,6 +136,34 @@ export interface UserMemberRow {
   displayName: string | null;
   awaitingAdmission: boolean;
   askId: string | null;
+  /**
+   * What the user's devices are in THIS group: `active` (one opened its Welcome), `joining` (a
+   * device row exists, `pending`, not kicked: the Add landed, its Welcome is not opened yet) or
+   * `none` (no device row, or only kicked ones). The panel mutes `none` only (owner, 2026-11-19,
+   * charter principle 2: shown, never hidden, never reaped); nothing else reads it. Absent from a
+   * server older than the field, which a client reads as "unknown" and mutes nobody for.
+   */
+  deviceState: SeatDeviceState;
+}
+
+/** See {@link UserMemberRow.deviceState}. */
+export type SeatDeviceState = 'active' | 'joining' | 'none';
+
+/**
+ * Each user's {@link SeatDeviceState} from the device rows of ONE group. User ids are compared
+ * without case (the roster and the device table are written by different paths). `active` wins over
+ * `joining`; a `pending` row a kick reset (`kickedAt`) is no device.
+ */
+export function seatDeviceStates(
+  rows: readonly Pick<DeviceGroupMembership, 'userId' | 'status' | 'kickedAt'>[]
+): Map<string, SeatDeviceState> {
+  const states = new Map<string, SeatDeviceState>();
+  for (const r of rows) {
+    const key = r.userId.toLowerCase();
+    if (r.status === 'active') states.set(key, 'active');
+    else if (r.kickedAt === null && states.get(key) !== 'active') states.set(key, 'joining');
+  }
+  return states;
 }
 
 /** Group membership management: add/remove members, list members, list user groups. */
@@ -817,8 +845,18 @@ export class MembersController {
     });
     const userIds = [...new Set(rows.map((r) => r.userId))];
     const nameMap = await resolveUserDisplayNamesBatch(this.dataSource.manager, userIds);
+    // ONE read on the (groupId, status) index: the device rows of this group, every status.
+    const deviceRows = await this.deviceGroupRepo.find({
+      where: { groupId: safeGroupId },
+      select: { userId: true, status: true, kickedAt: true },
+    });
+    const states = seatDeviceStates(deviceRows);
+    const stateOf = (userId: string): SeatDeviceState => states.get(userId.toLowerCase()) ?? 'none';
+    const noDevice = new Set(
+      rows.filter((r) => !r.awaitingAdmission && stateOf(r.userId) === 'none').map((r) => r.userId)
+    ).size;
     this.logger.log(
-      `[GET_USER_MEMBERS] group=${safeGroupId} count=${rows.length}` +
+      `[GET_USER_MEMBERS] group=${safeGroupId} count=${rows.length} noDevice=${noDevice}` +
         (seatGeneration === null ? '' : ` seatGeneration=${seatGeneration}`)
     );
     const members = rows.map<UserMemberRow>((r) => ({
@@ -828,6 +866,7 @@ export class MembersController {
       // with its identity - the seat's id - which every member's screen settles the ask by.
       awaitingAdmission: r.awaitingAdmission === true,
       askId: r.awaitingAdmission === true ? r.id : null,
+      deviceState: stateOf(r.userId),
     }));
     return seatGeneration === null ? members : { seatGeneration, members };
   }

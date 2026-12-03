@@ -1,5 +1,6 @@
 import { apiFetch } from '$lib/utils/apiFetch';
 import { socialUrl } from '$lib/utils/apiUrl';
+import { withClientVersionHeader } from '$lib/utils/appVersion';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
 import type { ReplaySource, TimedMove } from './replay';
@@ -42,6 +43,9 @@ export interface MinesweeperStanding {
   verifiedAt?: string;
 }
 
+/** Why the server asks a moderator to read a score of the top (`minesweeper.review.ts`). */
+export type ReviewReason = 'unwitnessed' | 'low_odds' | 'repeated_rejections';
+
 export interface LeaderboardEntry {
   /** The score row itself - what a global admin's "remove this score" names. */
   scoreId: string;
@@ -51,6 +55,8 @@ export interface LeaderboardEntry {
   durationMs: number;
   moveCount: number;
   verifiedAt: string;
+  /** Sent to a global admin only: why this place is worth a read; empty when nothing stands out. */
+  review?: ReviewReason[];
 }
 
 /** One page of the leaderboard: its entries and how many ranked players there are in all. */
@@ -126,11 +132,14 @@ function minesweeperBase(): string {
 
 /**
  * Starts a ranked seeded challenge (server clock begins). Names the newest generator this build can
- * produce; the server answers with the one it will replay with, which may be older.
+ * produce; the server answers with the one it will replay with, which may be older. It also NAMES THIS
+ * BUILD: the server judges a player's unstarted boards only for a build that reports first digs, and
+ * tells that build by this header (an earlier one never sends it).
  */
 export async function startMinesweeperChallenge(): Promise<MinesweeperChallengeResponse> {
   const res = await apiFetch(`${minesweeperBase()}/challenges`, {
     method: 'POST',
+    headers: withClientVersionHeader(),
     body: JSON.stringify({ maxGeneratorVersion: LATEST_GENERATOR_VERSION }),
   });
   if (res.status === 403) throw new MinesweeperBannedError();
@@ -290,6 +299,11 @@ export interface MinesweeperReplayData extends ReplaySource {
   /** The server-scored time of the win. */
   durationMs: number;
   verifiedAt: string;
+  /**
+   * Sent to a global admin only: false when the server did not see the game begin (played offline or
+   * reported late), null for a score that predates the mark. Absent for a member.
+   */
+  witnessed?: boolean | null;
 }
 
 /** The timed move log of one verified win (a global admin's replay; 404 when none was kept). */

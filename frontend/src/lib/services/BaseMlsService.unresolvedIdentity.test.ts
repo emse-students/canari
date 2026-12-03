@@ -87,7 +87,13 @@ describe('publishing a membership before the identity exists', () => {
   it('publishes normally once both identifiers are real - the guard is not a gate on the path', async () => {
     await svc.updateInvitationStatus('real-device', 'real-user', 'group-a', 'active');
 
-    expect(publish).toHaveBeenCalledWith('real-device', 'real-user', 'group-a', 'active');
+    expect(publish).toHaveBeenCalledWith(
+      'real-device',
+      'real-user',
+      'group-a',
+      'active',
+      undefined
+    );
     expect(complaint).not.toHaveBeenCalled();
   });
 

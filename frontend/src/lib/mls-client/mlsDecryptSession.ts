@@ -17,8 +17,15 @@ import type { IMlsService, MlsBatchProcessResult } from './IMlsService';
 export interface MlsDecryptSession {
   /** Decrypts one page of ciphertexts in order, returning a per-message outcome. */
   decryptPage(messageBytesList: Uint8Array[]): Promise<MlsBatchProcessResult[]>;
-  /** Commits accumulated ratchet state to the live client (if any) and releases resources. */
-  finish(): Promise<void>;
+  /**
+   * Commits accumulated ratchet state to the live client (if any) and releases resources.
+   *
+   * Resolves WHETHER the session's advance is the live client's now: `true` for a session that
+   * decrypts in place (sequential) or decrypted nothing, `false` when a worker session's install was
+   * refused or its finalize failed. The archive walk publishes its seen marks only on `true`
+   * (`publishWalkMarks`): a mark for an advance the live client does not hold skips a frame nobody read.
+   */
+  finish(): Promise<boolean>;
 }
 
 /**
@@ -53,8 +60,9 @@ export function createSequentialDecryptSession(
       }
       return results;
     },
-    async finish(): Promise<void> {
+    async finish(): Promise<boolean> {
       // Live client already holds the advanced ratchet; nothing to commit.
+      return true;
     },
   };
 }

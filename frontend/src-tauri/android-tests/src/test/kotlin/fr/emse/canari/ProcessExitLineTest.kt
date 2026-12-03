@@ -75,35 +75,66 @@ class ProcessExitLineTest {
     private fun exit(pid: Int, at: Long) = Exit(3, 400, 9, at, pid)
 
     @Test
-    fun `only the records in front of the stored identity are new, oldest first`() {
+    fun `only the records not in the stored set are new, oldest first`() {
         val list = listOf(exit(30, 300), exit(20, 200), exit(10, 100))
-        assertEquals(listOf("20:200", "30:300"), ProcessExitLine.unreported(list, "10:100").map { it.key })
-        assertEquals(listOf("30:300"), ProcessExitLine.unreported(list, "20:200").map { it.key })
-        assertTrue(ProcessExitLine.unreported(list, "30:300").isEmpty())
+        assertEquals(listOf("200", "300"), ProcessExitLine.unreported(list, setOf("100")).map { it.key })
+        assertEquals(listOf("300"), ProcessExitLine.unreported(list, setOf("100", "200")).map { it.key })
+        assertTrue(ProcessExitLine.unreported(list, setOf("100", "200", "300")).isEmpty())
+        assertEquals(3, ProcessExitLine.unreported(list, emptySet()).size)
+    }
+
+    /**
+     * THE DEFECT OF 2026-12-02: the marker held only the newest identity reported, and once that
+     * record was no longer among those read every record read was reported again - the same
+     * `excessive-resource-usage` death at several later starts. A record in the set never is.
+     */
+    @Test
+    fun `a reported death is never reported again, whichever records are read beside it`() {
+        val excessive = Exit(9, 400, 0, 5_000L, 40)
+        var reported = emptySet<String>()
+        val first = listOf(excessive)
+        ProcessExitLine.plan(first, reported, utc).forEach { reported = ProcessExitLine.remember(first, reported, it.key) }
+
+        // A later start reads a newer death of the main process; the excessive one is still listed.
+        val second = listOf(exit(41, 6_000), excessive)
+        val plan = ProcessExitLine.plan(second, reported, utc)
+        assertEquals(listOf("6000"), plan.map { it.key })
+        plan.forEach { reported = ProcessExitLine.remember(second, reported, it.key) }
+
+        assertTrue(ProcessExitLine.plan(second, reported, utc).isEmpty())
+        assertTrue(ProcessExitLine.plan(listOf(excessive), reported, utc).isEmpty())
     }
 
     @Test
-    fun `a stored identity absent from the list reports every record read`() {
+    fun `the stored set forgets what the system no longer lists`() {
         val list = listOf(exit(30, 300), exit(20, 200))
-        assertEquals(2, ProcessExitLine.unreported(list, "99:999").size)
-        assertEquals(2, ProcessExitLine.unreported(list, null).size)
+        assertEquals(setOf("200", "300"), ProcessExitLine.remember(list, setOf("100", "200"), "300"))
+    }
+
+    @Test
+    fun `the 1_8_4 marker seeds the set with its record and every older one`() {
+        val list = listOf(exit(30, 300), exit(20, 200), exit(10, 100))
+        assertEquals(setOf("200", "100"), ProcessExitLine.seeded(list, null, "20:200"))
+        assertTrue("an evicted marker seeds nothing", ProcessExitLine.seeded(list, null, "99:999").isEmpty())
+        assertTrue(ProcessExitLine.seeded(list, null, null).isEmpty())
+        assertEquals("a stored set wins", setOf("300"), ProcessExitLine.seeded(list, setOf("300"), "20:200"))
     }
 
     @Test
     fun `a clock corrected backwards does not silence a later death - equality, not ordering`() {
         // The stored death carried a LATER wall-clock time than the new one.
         val list = listOf(exit(31, 100), exit(30, 9_000))
-        assertEquals(listOf("31:100"), ProcessExitLine.unreported(list, "30:9000").map { it.key })
+        assertEquals(listOf("100"), ProcessExitLine.unreported(list, setOf("9000")).map { it.key })
     }
 
     @Test
     fun `the plan carries one report per new death with its level, line and key`() {
         val list = listOf(Exit(5, 400, 0, 2_000L, 7), Exit(10, 100, 0, 1_000L, 6))
-        val plan = ProcessExitLine.plan(list, "6:1000", utc)
+        val plan = ProcessExitLine.plan(list, setOf("1000"), utc)
         assertEquals(1, plan.size)
         assertEquals('W', plan[0].level)
-        assertEquals("7:2000", plan[0].key)
+        assertEquals("2000", plan[0].key)
         assertTrue(plan[0].line.contains("reason=native-crash"))
-        assertTrue(ProcessExitLine.plan(list, "7:2000", utc).isEmpty())
+        assertTrue(ProcessExitLine.plan(list, setOf("1000", "2000"), utc).isEmpty())
     }
 }

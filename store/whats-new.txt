@@ -1,2 +1,2 @@
-version: 1.8.4
-Les photos partent en 1600 px par défaut, avec un bouton HD pour l'envoyer en pleine qualité. Dans CanaReels, glisse vers le cadenas pour filmer sans tenir le bouton. Un formulaire se duplique en un geste, et l'auteur d'un post peut le republier au nom d'une association. L'auteur d'un post peut masquer un commentaire. Le démineur demande avant chaque partie si elle est classée. Décrocher affiche l'appel tout de suite, et un message part même après une nuit en arrière-plan.
+version: 1.8.6
+Les réactions ne disparaissent plus après une reconnexion. Un message dont la notification n'a pas pu être chargée faute de réseau est récupéré dès le retour de la connexion. Les institutions gèrent leurs propres membres, comme les associations. Les co-responsables d'une association peuvent terminer et modérer ses directs. Chaque acte de modération est consigné pour les modérateurs du même espace.

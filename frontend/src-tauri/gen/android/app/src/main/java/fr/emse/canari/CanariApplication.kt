@@ -77,6 +77,9 @@ class CanariApplication : Application() {
         recordInstallerPackage()
         logWebViewVersion()
         reportPreviousProcessExit()
+        // An app that died in front left its held frames with no job: they get it back here - OFF the
+        // main thread, since it reads the store.
+        Thread({ HeldFrameWorker.resumeAtStart(this) }, "canari-held-resume").start()
         // Before any push can be handled by this process: the key that seals the native caches,
         // created here and nowhere else ([NativeCacheKey]).
         try {
@@ -183,9 +186,9 @@ class CanariApplication : Application() {
      * the page takes into the in-app log - so a death `[APPLOG]` can only call "killed or crashed"
      * names its cause (`ActivityManager.getHistoricalProcessExitReasons`, Android 11+). The line and
      * its level are [ProcessExitLine]'s. Only the main process counts (a secondary process dying is
-     * another story), and a death is reported once: the IDENTITY (pid and instant) of the newest one reported
-     * is durable state, compared for equality and written only after the line reached the in-app log;
-     * every record newer than it in the system's list is reported, oldest first. Nothing on an older Android, and never fatal.
+     * another story), and a death is reported once: the SET of the identities (the instants) reported
+     * is durable state, compared for equality and written only after each line reached the in-app log;
+     * every record read that is not in it is reported, oldest first. Nothing on an older Android, and never fatal.
      */
     internal fun reportPreviousProcessExit() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -207,9 +210,15 @@ class CanariApplication : Application() {
                 return
             }
             val steps = getSharedPreferences(MIGRATIONS_PREFS, Context.MODE_PRIVATE)
-            val reports = ProcessExitLine.plan(records, steps.getString(LAST_EXIT_REPORTED, null), ZoneId.systemDefault())
+            // A COPY: the set SharedPreferences hands back must never be modified.
+            var reported = ProcessExitLine.seeded(
+                records,
+                steps.getStringSet(EXITS_REPORTED, null)?.toSet(),
+                steps.getString(LAST_EXIT_REPORTED, null),
+            )
+            val reports = ProcessExitLine.plan(records, reported, ZoneId.systemDefault())
             if (reports.isEmpty()) {
-                Log.d(TAG, "reportPreviousProcessExit: the newest death was already reported")
+                Log.d(TAG, "reportPreviousProcessExit: every death read was already reported")
                 return
             }
             for (report in reports) {
@@ -219,7 +228,8 @@ class CanariApplication : Application() {
                     Log.w(TAG, "reportPreviousProcessExit: a line did not reach the in-app log - asked again at the next start")
                     return
                 }
-                steps.edit().putString(LAST_EXIT_REPORTED, report.key).apply()
+                reported = ProcessExitLine.remember(records, reported, report.key)
+                steps.edit().putStringSet(EXITS_REPORTED, reported).remove(LAST_EXIT_REPORTED).apply()
             }
         } catch (e: Exception) {
             FcmLog.e(TAG, "reportPreviousProcessExit: exception: ${e.javaClass.simpleName}")
@@ -319,6 +329,9 @@ class CanariApplication : Application() {
 
         /** Identity (`pid:instant`) of the newest process death reported, so none is said twice. */
         private const val LAST_EXIT_REPORTED = "last_process_exit_reported"
+
+        /** The identities of the process deaths already reported ([ProcessExitLine.remember]). */
+        private const val EXITS_REPORTED = "process_exits_reported"
 
         /** How many of the system's kept deaths are read: enough to find the main process's. */
         private const val EXIT_HISTORY_READ = 5

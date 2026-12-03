@@ -37,6 +37,7 @@ vi.mock('$lib/mls-client/tabLeader', () => ({
   leaderLockReleasedForUnload: () => role.releasedForUnload,
 }));
 
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import { BaseMlsService } from './BaseMlsService';
 import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
 import { noteMlsStateLoaded, resetStateAuthorityForTests } from '$lib/mls-client/stateAuthority';
@@ -121,6 +122,8 @@ async function openTab(storedVersion: number) {
     emittedForCheckpoint: BaseMlsService.prototype['emittedForCheckpoint'],
     // No bulk-ingest observer holds rows here (`BaseMlsService.rowsBeforeRatchet.test.ts` owns the hold).
     holdRowsForExport: BaseMlsService.prototype['holdRowsForExport'],
+    checkpointBody: BaseMlsService.prototype['checkpointBody'],
+    checkpointTurns: new CheckpointTurns(),
     rowsOwed: new RowsOwedLedger(),
     bulkIngestObservers: [],
     writeCheckpoint: vi.fn(async (_key: string, latch: HexModule.MlsStateWriteLatch) => {

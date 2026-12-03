@@ -21,12 +21,13 @@ FROM nginx:stable-alpine
 # ONE PACKAGE MOVED PAST THE BASE (2026-11-20, raised on 2026-11-27): Alpine 3.24 fixed CVE-2026-86144
 # (HIGH) in `libxml2 2.13.9-r3`, then CVE-2026-11979 and five more in `2.13.9-r5`, and no
 # OPENSSL, 2026-12-01: CVE-2026-124709 is fixed in `3.5.9-r2`, which no `nginx:stable-alpine` build carries yet; it rides the same upgrade.
+# 2026-12-02: busybox 1.37.0-r32 (CVE-2026-140044) and openssl 3.5.10-r0 (CVE-2026-107494) ride the same upgrade.
 # `nginx:stable-alpine` build carried r5 (the base held r3). `apk info -e` fails the
 # build if the repository hands over no fixed `libxml2`, rather than ship an older one under a green build.
 # The upgrade also makes the image scan BUILD this file and read the result, not the base
 # (`image-scan-targets.sh`). Delete this line the day the base carries `libxml2 >= 2.13.9-r5`: the scan
 # says so itself, in an "upgrade is likely a no-op" warning (docs/wiki/cicd.md, container images are scanned).
-RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.9-r2'
+RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 busybox ssl_client && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.10-r0' 'busybox>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
 
 COPY frontend/build/client /usr/share/nginx/html
 COPY frontend/build/prerendered /usr/share/nginx/html
@@ -323,6 +324,15 @@ limit_req_zone $miconnect_hook_key zone=miconnect_hook:1m rate=1r/s;\n\
 limit_req_zone $binary_remote_addr zone=mail_relay:1m rate=10r/s;\n\
 \n\
 include /etc/nginx/targets/frontend.conf;\n\
+\n\
+# call-service's target is NOT a line of that list (rolling.sh, ROTATION_SIDE_SERVICES): an older\n\
+# release's library, run by a rollback, rewrites the list without a line it does not know, and a\n\
+# variable the list had to define would refuse this whole configuration. The resting form is the\n\
+# default; a take-out adds one entry through the glob, which matches nothing when no file exists.\n\
+map "" $target_call_service {\n\
+    default call-service:3004;\n\
+    include /etc/nginx/targets/frontend-call-service.entrie[s];\n\
+}\n\
 \n\
 server {\n\
     listen 80;\n\
@@ -895,10 +905,9 @@ server {\n\
     proxy_set_header X-Global-Admin $global_admin;\n\
     proxy_set_header X-Internal-Token $internal_token;\n\
     proxy_set_header X-Session-Id $session_id;\n\
-    set $upstream_call call-service:3004;\n\
     rewrite ^/api/call(.*) /ws$1 break;\n\
     proxy_set_header X-Internal-Secret "";\n\
-    proxy_pass http://$upstream_call;\n\
+    proxy_pass http://$target_call_service;\n\
     proxy_http_version 1.1;\n\
     proxy_set_header Upgrade $http_upgrade;\n\
     proxy_set_header Connection "upgrade";\n\
@@ -913,9 +922,10 @@ server {\n\
     \n\
     location /api/mls/ {\n\
     # nginx spools a request body larger than client_body_buffer_size to a temp file and warns each\n\
-    # time (~4300 a day on production, 2026-11-13): MLS commit and Welcome bodies are above the 16k default but small,\n\
-    # so they stay in memory. The upload routes keep their own, deliberately.\n\
-    client_body_buffer_size 128k;\n\
+    # time (~4300 a day on production, 2026-11-13; still 6 a day above 128k, 2026-12-02): a commit, a Welcome\n\
+    # or a send is above the 16k default and sometimes above 128k. nginx allocates no more than the body\n\
+    # it receives, so 1m costs nothing for the small ones; a body above it is a real outlier.\n\
+    client_body_buffer_size 1m;\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
@@ -1130,6 +1140,10 @@ server {\n\
     return 404 "{\\"statusCode\\":404,\\"message\\":\\"not found\\"}";\n\
     }\n\
     location /api/media {\n\
+    # A request carries at most 8 MiB of ciphertext plus its envelope (the client budget, under the 10 MiB\n\
+    # the WAF drops), so a 10m buffer spools nothing and the temp-file warning (3 a day, 2026-12-02)\n\
+    # cannot fire. Buffering stays ON: a half-sent upload never reaches media-service.\n\
+    client_body_buffer_size 10m;\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
@@ -1438,8 +1452,11 @@ server {\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
     \n\
-    # Minesweeper ranked leaderboard (core-service)
+    # Minesweeper ranked leaderboard and game API (social-service): challenges, submits, stats
     location /api/minesweeper {\n\
+    # A submit carries the move log of a game: 22 kB at the median and 48 kB at the largest of 343 stored\n\
+    # on production (2026-12-02), above the 16k default nearly every time. 128k holds them in memory.\n\
+    client_body_buffer_size 128k;\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\

@@ -234,10 +234,11 @@ one generation behind); `older` is a token spent two or more rotations ago, a re
 cleared by reading, 2026-10-06:** no second JS context refreshes (the Rust side and the Swift/Kotlin
 code never call `/api/auth/refresh`; `bench.rs` only deletes the stored key), `_pendingRefresh` is set
 synchronously and cleared only after the awaited store write, every other caller goes through
-`refresh()`. **Open, by construction and not yet observed:** a lost response older than the grace
-window is revoked as a replay; if the next replay line reads `presented=previous` with a large
-`rotatedAgo`, the fix is to end the grace on proof of receipt rather than on a clock. Not built before
-that line has been seen.
+`refresh()`. **A lost response older than the grace window is revoked as a replay - OBSERVED
+2026-12-02:** nine `presented=previous` lines in 48 h of production `1.8.4`, `rotatedAgo` from 728 s
+to 237006 s, seven of them native (six iPhones), none `older`. The fix named here - end the grace on
+proof of receipt rather than on a clock - is now an entry:
+[backlog](backlog.d/p1-a-native-client-that-lost-a-rotation-answer-is-signed-out-as-a-replay.md).
 
 ## The cookie's own attributes are a DEPLOYMENT fact, not a per-request one
 
@@ -334,6 +335,16 @@ infers the other's platform, and nothing is learnt by being refused.
   `tauri.localhost` shell against a plain-HTTP API (`onlyCarriedCredentialCanExist`): there the empty
   store IS the answer, so a cold start with no saved user sends no recovery refresh
   (`hasStoredSession`, 2026-11-13); macOS and Linux still ask, their cookie never measured.
+  **Both askers go through ONE decision, `recoverSessionWithoutSavedUser` (2026-12-02).** The
+  2026-11-13 guard lived in `hasStoredSession`, which only the login screen calls; the root `load`
+  of a cold start on any other path called `refresh` directly, so a signed-out iPhone still sent a
+  refresh with nothing to carry at every launch. Production `1.8.4`, 48 h: 62 `Refresh refused for
+  the NATIVE app: no canari_refresh cookie. cookies=[] x-canari-refresh=absent`, 54 of them from
+  `tauri://localhost` (iPhones and iPads, 43 of those on `1.8.3`). Each is a device already signed
+  out - its saved user was empty, so `notifySessionExpired` (gated on one) signed nobody out - and
+  about half are followed within minutes by a sign-in, several of them minutes after the same
+  account's `Refresh token replay detected` (the entry linked above). The eight Android lines are
+  the cookie path's own witness (an empty jar the page cannot see) and stay.
 
 **What it costs, stated plainly:** on those platforms the credential is readable by the app's own
 JavaScript instead of being `httpOnly`. It is the same trade Android already makes in substance - its
@@ -905,8 +916,8 @@ which also holds **the contract a site implements**. This section is what Canari
   The audit line names the dest by its allowlist pattern (`/albums/{uuid}`), never by an album id.
   Each MiConnect site also declares its own sign-in entry, `signIn: { path, returnParam }`
   (MiGallery `/api/auth/login` reading `redirectTo`; Sky and Le Cercle `/auth/login`, reading no
-  return path). A site is minted for only while its `handoff` flag is true; **MiGallery's is true since 2026-11-14, every other flag ships
-  false**. A flag goes on only when core-service runs MiConnect's access check at mint (F3-bound,
+  return path). A site is minted for only while its `handoff` flag is true; **MiGallery's is true since 2026-11-14, Le Cercle's and Sky's
+  since 2026-12-03, Portail-etu's is false** (it signs in through nothing). A flag goes on only when core-service runs MiConnect's access check at mint (F3-bound,
   above - without it a handoff bypasses MiConnect's decisions), the site's provider `sub_mode` was read as `hashed_user_id`, and the site's
   redemption is live with handoff sessions MARKED and stepped up through a MiConnect sign-in before
   any state-changing action - the answer to login CSRF ([the design note](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md),

@@ -1,6 +1,8 @@
 ## P1 - the admission rule's fix-forward: a conversation may refuse an entry no member made only once nothing legitimate produces one
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
@@ -37,8 +39,8 @@ the owner DISARMED it on 2026-10-31: the verdict is computed and logged, the com
 [admission-fix-forward](../protocols/admission-fix-forward.md)** (2026-11-25). This entry carries
 slices 1 and 2, the `1.8.1` half; slice 3 is
 [the emission side](p1-admission-fix-forward-the-emission-side.md) (built 2026-11-30), slices 4 and 5
-[the unfreeze path, never dropping frames, the re-arm](p1-admission-fix-forward-unfreeze-and-never-drop.md)
-(`1.10.0`) - four to six weeks of work and two store cycles in all, each floor waiting for both
+[the refusal at the commit gate, read disarmed then re-armed](p1-admission-fix-forward-unfreeze-and-never-drop.md)
+(`1.9.2`) - four to six weeks of work and two store cycles in all, each floor waiting for both
 stores.
 
 1. **Slice 1 - the entrant's own word. BUILT 2026-11-25**
