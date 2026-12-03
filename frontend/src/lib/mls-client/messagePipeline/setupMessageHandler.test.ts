@@ -2353,10 +2353,16 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         at: 1_700_000_000_123,
         removed: false,
         changed: true,
+        parked: false,
         messageAuthorId: 'user-a',
         authorLookupFailed: false,
         live: true,
       });
+    });
+
+    it('says a reaction parked for its absent message is PARKED, not a replay', async () => {
+      const seen = await deliver({ shown: false, meta: { channel: 'live' }, stated: 'user-a' });
+      expect(seen.mock.calls[0][0]).toMatchObject({ changed: false, parked: true });
     });
 
     it('names the author the frame STATES when this device holds no copy of the message', async () => {
