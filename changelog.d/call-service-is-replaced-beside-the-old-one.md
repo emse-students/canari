@@ -1,3 +1,0 @@
-### Fixed - a release no longer fails the calls being set up: call-service is replaced beside the old replica
-
-call-service joins the overlap services: the new replica starts, the frontend's list moves to it, and the old one closes its listener and exits when its last room is over or Docker stops it. A release still ends the calls it carries (the rooms are in process memory), and a call still ringing across the take-out fails; what is gone is the failure of a call set up during the release. The target is an optional side file, so a rollback to an older release still loads. See [call-service](docs/wiki/services/call-service.md#a-release-replaces-this-service-beside-the-old-one-2026-12-02) and [cicd](docs/wiki/cicd.md#a-rollback-across-the-replica-lists).
