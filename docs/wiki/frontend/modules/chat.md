@@ -8565,13 +8565,23 @@ reached the ones already stored.
   name is now the id, which never parses as a 1:1, so the next boot reads a group.
 - **The boot merge of crossed 1:1 pairs** (`mergeDirectConversationDuplicates`) found its candidates
   by the same stored name, so such a group and the real 1:1 with its first sender were a "pair" - and a
-  fold DELETES the other group on the server. A fold is now gated on the server's word: when a pair
-  exists, the list is read once (`groupsListedAsGroups`), a row it lists as a group is no candidate, and
-  no answer folds nothing that boot (a destructive repair gated on knowing the state is broken).
+  fold DELETES the other group on the server. A fold is now gated on the server's word, as an
+  ALLOWLIST: when a pair exists, the list is read once (`serverKindsOf`), only a row it lists as a 1:1
+  (`isGroup: false`, not "Mes notes") may fold, a row it lists as a group or does not name at all (an
+  empty answer may be transient) is no candidate, said once per row, and no answer folds nothing that
+  boot (a destructive repair gated on knowing the state is broken).
+- **The push placeholder stops guessing** (`placeholderIdentityForPushEntry`): only `isGroup: false`
+  types a row `direct`. An empty `groupName` with no `isGroup` (a native build of 2026-09-15..21, or a
+  push whose group row the server could not read) stays UNTYPED and is labelled by its id; the server
+  answers it later (the boot repair for a 1:1, discovery for a group).
+- **Measured on production before trusting `isGroup: true`** (read-only, 2026-12-03): of the live
+  non-key conversation groups, none flagged `isGroup = true` carries a 1:1's `self::peer` name (the
+  `isGroup: true` rows are named groups or unnamed ones; every `self::peer` row is `isGroup = false`).
 
 No new user-visible string: the group title and tile are the existing Paraglide ones. Tests:
 `serverGroupConversation.groupHeldAsDirect.test.ts` (the re-type, the named case, the reload, a real
-1:1 left alone, the merge refusing a listed group, no answer, and the anti-vacuity fold). **Owed on
+1:1 left alone, the merge refusing a listed group in both orders, a row the list does not name, no
+answer, and the anti-vacuity fold), `fcmCache.test.ts` (an empty name without `isGroup` is untyped). **Owed on
 the owner's phone**: [the reading](../../backlog.d/reading-owed-a-group-held-as-a-1-1-is-re-typed.md).
 
 ## Per-conversation nicknames ("Modifier les pseudos", 2026-11-08)

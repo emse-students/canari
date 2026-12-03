@@ -131,7 +131,9 @@ async function boot(device: Device, server: Server): Promise<string[]> {
     storageOf(device),
     (l) => lines.push(l),
     {
-      getUserGroups: async () => [],
+      // The server lists every row of the pair as the 1:1 it is: a fold is allowed only on its word.
+      getUserGroups: async () =>
+        device.rows.map(([id]) => ({ groupId: id, name: '', isGroup: false })),
       deleteGroupOnServer: async (id: string) => {
         const failure = server.failing.get(id);
         if (failure) throw failure();

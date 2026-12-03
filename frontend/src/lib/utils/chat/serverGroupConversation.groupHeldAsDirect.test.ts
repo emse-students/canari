@@ -181,6 +181,59 @@ describe('the boot merge never folds a group the server lists as one', () => {
     expect(lines.join('\n')).toContain('lists it as a group');
   });
 
+  it('never deletes the group when the real 1:1 is the lower id and the most recent', async () => {
+    // The reverse shape: the fold would KEEP the 1:1 and delete the group on the server.
+    const LATE_GROUP = 'e0e00000-0000-4000-8000-000000000003';
+    const store = storage();
+    const deleteGroupOnServer = vi.fn(async () => {});
+    const kept = await mergeDirectConversationDuplicates(
+      [
+        { id: LATE_GROUP, name: NAME, lifecycle: 'active', updatedAt: 1000 },
+        { id: DM_ID, name: NAME, lifecycle: 'active', updatedAt: 2000 },
+      ],
+      ME,
+      'k',
+      store,
+      () => {},
+      {
+        deleteGroupOnServer,
+        getUserGroups: async () => [
+          { groupId: LATE_GROUP, name: '', isGroup: true },
+          { groupId: DM_ID, name: NAME, isGroup: false },
+        ],
+      }
+    );
+    expect(kept.map((m) => m.id).sort()).toEqual([DM_ID, LATE_GROUP].sort());
+    expect(deleteGroupOnServer).not.toHaveBeenCalled();
+    expect(store.deleteConversation).not.toHaveBeenCalled();
+  });
+
+  it('folds nothing the server list does not name (an allowlist), and says so once', async () => {
+    // An empty answer may be transient; a row it does not name is never deleted on a guess.
+    const store = storage();
+    const deleteGroupOnServer = vi.fn(async () => {});
+    const first: string[] = [];
+    const kept = await mergeDirectConversationDuplicates(
+      metas(),
+      ME,
+      'k',
+      store,
+      (l) => first.push(l),
+      { deleteGroupOnServer, getUserGroups: async () => [] }
+    );
+    expect(kept.map((m) => m.id).sort()).toEqual([DM_ID, GROUP_ID].sort());
+    expect(deleteGroupOnServer).not.toHaveBeenCalled();
+    expect(store.deleteConversation).not.toHaveBeenCalled();
+    expect(first.join('\n')).toContain('does not name it');
+
+    const second: string[] = [];
+    await mergeDirectConversationDuplicates(metas(), ME, 'k', store, (l) => second.push(l), {
+      deleteGroupOnServer,
+      getUserGroups: async () => [],
+    });
+    expect(second.join('\n')).not.toContain('not a fold candidate');
+  });
+
   it('folds nothing when the server list does not answer', async () => {
     const store = storage();
     const deleteGroupOnServer = vi.fn(async () => {});

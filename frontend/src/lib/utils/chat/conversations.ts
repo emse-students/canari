@@ -1063,20 +1063,28 @@ export function decideCrossedPair(metas: readonly ConversationMeta[]): CrossedPa
  */
 const reportedHeldPairs = new Set<string>();
 
+/** The rows already reported as no fold candidate this session, said once each, as {@link reportedHeldPairs}. */
+const reportedNonCandidates = new Set<string>();
+
 /**
- * The ids of the groups the server lists as GROUPS (`isGroup`, not "Mes notes") for `userId`, or
- * `null` when the list did not answer - the one fact a fold's server delete is gated on.
+ * What the server's list says each group of `userId` is: `'direct'` for a 1:1 (`isGroup: false`, not
+ * "Mes notes"), `'group'` for anything else it lists - or `null` when the list did not answer. A fold's
+ * server delete is gated on `'direct'` ONLY: an allowlist, so a row the list does not name (an empty
+ * answer, a membership read mid-change) is never deleted on a guess.
  */
-async function groupsListedAsGroups(
+async function serverKindsOf(
   mlsService: Pick<IMlsService, 'getUserGroups'>,
   userId: string,
   pairCount: number,
   log: (msg: string) => void
-): Promise<ReadonlySet<string> | null> {
+): Promise<ReadonlyMap<string, 'direct' | 'group'> | null> {
   try {
     const rows = await mlsService.getUserGroups(userId);
-    return new Set(
-      rows.filter((r) => r.isGroup === true && r.kind !== 'self').map((r) => r.groupId)
+    return new Map(
+      rows.map((r) => [
+        r.groupId,
+        r.isGroup === false && r.kind !== 'self' ? ('direct' as const) : ('group' as const),
+      ])
     );
   } catch (e) {
     log(
@@ -1127,20 +1135,26 @@ export async function mergeDirectConversationDuplicates(
   // A FOLD DELETES A GROUP ON THE SERVER, SO IT IS GATED ON THE SERVER'S OWN WORD THAT IT IS A 1:1.
   // The candidates above are read off a stored NAME, and a group an older build typed `direct` from a
   // push is stored `self::sender` - the same name as the real 1:1 with that sender (owner, iOS
-  // `1.8.5`, 2026-12-03). Asked only when a pair exists; no answer folds nothing this boot.
+  // `1.8.5`, 2026-12-03). Asked only when a pair exists; only a row the list names a 1:1 may fold,
+  // and no answer folds nothing this boot.
   const pairs = [...directByPeer.values()].filter((metas) => metas.length > 1);
-  const listedAsGroup =
-    pairs.length > 0 ? await groupsListedAsGroups(mlsService, userId, pairs.length, log) : null;
+  const serverKinds =
+    pairs.length > 0 ? await serverKindsOf(mlsService, userId, pairs.length, log) : null;
 
   const mergedAway = new Set<string>();
-  for (const candidates of listedAsGroup ? pairs : []) {
-    const groupsAmong = candidates.filter((m) => listedAsGroup!.has(m.id));
-    for (const g of groupsAmong) {
+  for (const candidates of serverKinds ? pairs : []) {
+    const metas = candidates.filter((m) => serverKinds!.get(m.id) === 'direct');
+    for (const m of candidates) {
+      const kind = serverKinds!.get(m.id);
+      const reportKey = `${userId.toLowerCase()}|${m.id}`;
+      if (kind === 'direct' || reportedNonCandidates.has(reportKey)) continue;
+      reportedNonCandidates.add(reportKey);
       log(
-        `[DM_MERGE] ${g.id.slice(0, 8)}... is stored as a 1:1 but the server lists it as a group - not a fold candidate (discovery re-types it)`
+        kind === 'group'
+          ? `[DM_MERGE] ${m.id.slice(0, 8)}... is stored as a 1:1 but the server lists it as a group - not a fold candidate (discovery re-types it)`
+          : `[DM_MERGE] ${m.id.slice(0, 8)}... is stored as a 1:1 but the server's list does not name it - not a fold candidate until it does`
       );
     }
-    const metas = candidates.filter((m) => !listedAsGroup!.has(m.id));
     if (metas.length < 2) continue;
     const decision = decideCrossedPair(metas);
     if (decision.action === 'hold') {
