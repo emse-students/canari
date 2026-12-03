@@ -4,6 +4,7 @@ import { clearUnsentSalonTexts } from '$lib/utils/chat/salonUnsent';
 import { forgetDeliveredSalonSend } from '$lib/utils/chat/messaging';
 import { openChannelMessageProving } from '$lib/utils/graine/channelSeal';
 import { openSalonFrameAfterItsKeys } from '$lib/utils/graine/salonReadGate';
+import { watchSalonRemovals } from '$lib/utils/chat/salonRemovals';
 import {
   reportUnreadableChannelMessage,
   type DecodedChannelReaction,
@@ -481,229 +482,251 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
     const convoKey: string | undefined = conversations.has(channelId) ? channelId : undefined;
 
     if (convoKey) {
-      let content: string | undefined;
-      let isSystemNotice = false;
-      // The client UUID sealed INSIDE the ciphertext: what this device's own echo is keyed by.
-      let innerMessageId: string | undefined;
-      // Whether the open PROVED the author (a v2 session): the native banner names a speaker only
-      // then, and the push trigger decides from the same fact - see `openChannelMessageProving`.
-      let authorProven = false;
-      const channelServerMs = parseServerTimestampMs(data.createdAt);
-      // Set when the frame could not be OPENED - as opposed to opened and found to be no bubble.
-      let unopened = false;
-      // Captured before the open's await: a session ending meanwhile must not receive this frame's
-      // parked decision (`owedLiveFrames.ts`).
-      const parkGeneration = owedLiveGeneration();
+      // OPENED BEFORE THE OPEN, CLOSED WHEN THE FRAME IS DECIDED: the open may wait for the key
+      // group's drain, and a `channel.message.deleted` meanwhile only marks rows already drawn - the
+      // server hard-deletes, so drawing this frame afterwards would put a removed message back on
+      // screen (`salonRemovals.ts`, the same watch a page read holds).
+      const removals = watchSalonRemovals();
+      /**
+       * Whether this frame must be dropped undecided once its open settles: its salon left this
+       * device, or the row was removed live, while it was being opened (possibly after a drain).
+       * Neither is unreadable - no report, no seed asked, no badge.
+       */
+      const abandoned = (): boolean => {
+        const tag = `${messageId.slice(0, 8)} of ${String(data.channelId).slice(0, 8)}`;
+        if (!conversations.has(convoKey)) {
+          log(`[CHANNEL] Message ${tag} opened after its salon left this device - not drawn`);
+          return true;
+        }
+        if (removals.has(messageId)) {
+          log(`[CHANNEL] Message ${tag} was removed while it was being opened - not drawn`);
+          return true;
+        }
+        return false;
+      };
       try {
-        if (data.ciphertext) {
-          // Opened here rather than left to the history reload: a live bubble that only appeared
-          // after a refetch is the symptom the epoch-key path used to have. A SEED STILL IN ITS KEY
-          // GROUP'S QUEUE IS NOT A MISSING SEED (owner's web log 1.8.3, 2026-11-28): the open is
-          // taken again after that queue drains, so the verdict below - unreadable, the repair, the
-          // badge - is never decided while the frame that carries the seed is being applied.
-          const opening = await openSalonFrameAfterItsKeys(data.channelId, messageId, () =>
-            openChannelMessageProving(data.channelId, {
-              // The same id the bubble is keyed by below, and the history load reads: a row opened
-              // on both paths is one row, never its own replay.
-              id: messageId,
-              senderId: String(sender || ''),
-              signature: data.signature ?? null,
-              ciphertext: data.ciphertext,
-              nonce: data.nonce ?? null,
-              senderSessionId: data.senderSessionId ?? null,
-              messageIndex:
-                data.messageIndex === undefined || data.messageIndex === null
-                  ? null
-                  : Number(data.messageIndex),
-            })
-          );
-          authorProven = opening.authorProven;
-          const msg = decodeAppMessage(opening.bytes);
-          // A reaction is a channel message now (WP-40), so it arrives on this very path. It
-          // changes a bubble instead of adding one, and it is the ONLY live route reactions have -
-          // there is no server tally left to broadcast.
-          if (msg?.reaction) {
-            log(
-              `Channel reaction applied to ${String(msg.reaction.messageId ?? '')} (removed=${msg.reaction.removed === true})`
+        let content: string | undefined;
+        let isSystemNotice = false;
+        // The client UUID sealed INSIDE the ciphertext: what this device's own echo is keyed by.
+        let innerMessageId: string | undefined;
+        // Whether the open PROVED the author (a v2 session): the native banner names a speaker only
+        // then, and the push trigger decides from the same fact - see `openChannelMessageProving`.
+        let authorProven = false;
+        const channelServerMs = parseServerTimestampMs(data.createdAt);
+        // Set when the frame could not be OPENED - as opposed to opened and found to be no bubble.
+        let unopened = false;
+        // Captured before the open's await: a session ending meanwhile must not receive this frame's
+        // parked decision (`owedLiveFrames.ts`).
+        const parkGeneration = owedLiveGeneration();
+        try {
+          if (data.ciphertext) {
+            // Opened here rather than left to the history reload: a live bubble that only appeared
+            // after a refetch is the symptom the epoch-key path used to have. A SEED STILL IN ITS KEY
+            // GROUP'S QUEUE IS NOT A MISSING SEED (owner's web log 1.8.3, 2026-11-28): the open is
+            // taken again after that queue drains, so the verdict below - unreadable, the repair, the
+            // badge - is never decided while the frame that carries the seed is being applied.
+            const opening = await openSalonFrameAfterItsKeys(data.channelId, messageId, () =>
+              openChannelMessageProving(data.channelId, {
+                // The same id the bubble is keyed by below, and the history load reads: a row opened
+                // on both paths is one row, never its own replay.
+                id: messageId,
+                senderId: String(sender || ''),
+                signature: data.signature ?? null,
+                ciphertext: data.ciphertext,
+                nonce: data.nonce ?? null,
+                senderSessionId: data.senderSessionId ?? null,
+                messageIndex:
+                  data.messageIndex === undefined || data.messageIndex === null
+                    ? null
+                    : Number(data.messageIndex),
+              })
             );
-            const reaction = channelReactionOf(msg.reaction, String(sender || ''));
-            const changed = applyChannelReactionFrame(
-              reaction.targetMessageId,
-              reaction.senderId,
-              reaction.emoji,
-              reaction.at,
-              reaction.removed
-            );
-            // The frame trigger of a reaction notification. A salon frame on this path is LIVE by
-            // construction - the server fans it out the moment it is posted; a page of history is
-            // read by `useConversations`, which raises nothing.
-            await raiseLiveChannelReaction(channelId, reaction, changed, ctx);
-            return;
-          }
-          // An edit is a silent row as well, and changes a bubble instead of adding one. The
-          // sender is the row's - proven by Graine v2 - and `applyChannelEdit` compares it with
-          // the target's author. A bubble not loaded here is picked up by the next history load,
-          // which reads the same row.
-          if (msg?.edit) {
-            log(`Channel edit received for ${String(msg.edit.messageId ?? '')}`);
-            const current = conversations.get(channelId);
-            if (current) {
-              const { messages, applied } = applyChannelEdit(
-                current.messages,
-                {
-                  targetMessageId: String(msg.edit.messageId ?? ''),
-                  senderId: String(sender || '').toLowerCase(),
-                  newContent: String(msg.edit.newContent ?? ''),
-                  editedAt: Number(msg.edit.editedAt ?? 0),
-                },
-                log
+            if (abandoned()) return;
+            authorProven = opening.authorProven;
+            const msg = decodeAppMessage(opening.bytes);
+            // A reaction is a channel message now (WP-40), so it arrives on this very path. It
+            // changes a bubble instead of adding one, and it is the ONLY live route reactions have -
+            // there is no server tally left to broadcast.
+            if (msg?.reaction) {
+              log(
+                `Channel reaction applied to ${String(msg.reaction.messageId ?? '')} (removed=${msg.reaction.removed === true})`
               );
-              if (applied) conversations.set(channelId, { ...current, messages });
+              const reaction = channelReactionOf(msg.reaction, String(sender || ''));
+              const changed = applyChannelReactionFrame(
+                reaction.targetMessageId,
+                reaction.senderId,
+                reaction.emoji,
+                reaction.at,
+                reaction.removed
+              );
+              // The frame trigger of a reaction notification. A salon frame on this path is LIVE by
+              // construction - the server fans it out the moment it is posted; a page of history is
+              // read by `useConversations`, which raises nothing.
+              await raiseLiveChannelReaction(channelId, reaction, changed, ctx);
+              return;
             }
+            // An edit is a silent row as well, and changes a bubble instead of adding one. The
+            // sender is the row's - proven by Graine v2 - and `applyChannelEdit` compares it with
+            // the target's author. A bubble not loaded here is picked up by the next history load,
+            // which reads the same row.
+            if (msg?.edit) {
+              log(`Channel edit received for ${String(msg.edit.messageId ?? '')}`);
+              const current = conversations.get(channelId);
+              if (current) {
+                const { messages, applied } = applyChannelEdit(
+                  current.messages,
+                  {
+                    targetMessageId: String(msg.edit.messageId ?? ''),
+                    senderId: String(sender || '').toLowerCase(),
+                    newContent: String(msg.edit.newContent ?? ''),
+                    editedAt: Number(msg.edit.editedAt ?? 0),
+                  },
+                  log
+                );
+                if (applied) conversations.set(channelId, { ...current, messages });
+              }
+              return;
+            }
+            if (msg) {
+              innerMessageId = msg.messageId ? String(msg.messageId) : undefined;
+              const envelope =
+                appMsgToEnvelope(msg, channelServerMs) ??
+                (await channelSystemEnvelope(
+                  msg,
+                  channelServerMs,
+                  String(sender || '').toLowerCase()
+                ));
+              if (envelope) {
+                content = envelope.content;
+                isSystemNotice = !!msg.system;
+              }
+            }
+          } else {
+            // A SALON MESSAGE IS SEALED, ALWAYS: its author is proven only by opening it, and neither
+            // the server nor the history path has anything else. A frame without a ciphertext names an
+            // author nobody proved, so it accuses the server and is rendered nowhere.
+            const refused = `[CHANNEL] Message ${messageId} of ${String(data.channelId).slice(0, 8)} is REFUSED and not rendered - a live frame without a ciphertext (sender named: ${String(sender || '').slice(0, 8)})`;
+            log(`[ERROR] ${refused}`);
+            console.error(refused);
             return;
           }
-          if (msg) {
-            innerMessageId = msg.messageId ? String(msg.messageId) : undefined;
-            const envelope =
-              appMsgToEnvelope(msg, channelServerMs) ??
-              (await channelSystemEnvelope(
-                msg,
-                channelServerMs,
-                String(sender || '').toLowerCase()
-              ));
-            if (envelope) {
-              content = envelope.content;
-              isSystemNotice = !!msg.system;
-            }
+        } catch (e) {
+          if (abandoned()) return;
+          unopened = true;
+          // The SAME decision the history path takes, and for the same reason a live bubble is opened
+          // here at all: a message whose seed has not landed yet must ASK for it, not wait for a
+          // history reload to notice. `content` stays undefined, so the row is not rendered until the
+          // repair announces it - which is the behaviour the comment below already described.
+          const repairable = reportUnreadableChannelMessage(
+            data.channelId,
+            messageId,
+            String(sender || ''),
+            channelServerMs,
+            e
+          );
+          // THIS ROW ARRIVED LIVE, AND THE READER THAT WILL OPEN IT IS NOT. The repair re-reads the
+          // salon as history, which raises no reaction by design - so a reaction that was the first
+          // frame of its sender's new seed session was drawn by nobody while the push was dropped in
+          // front (Mi 9T, 1.7.0-alpha.10). Its live decision is parked under its id and taken by the
+          // reader that opens it (`owedLiveFrames.ts`). Only a SILENT row can be a reaction (the
+          // server knows nothing else about a body it cannot read), so a line never parks.
+          if (repairable && data.silent === true && onInboundReaction) {
+            oweLiveDecision(
+              String(data.channelId),
+              messageId,
+              parkGeneration,
+              (reaction, changed) => {
+                void raiseLiveChannelReaction(channelId, reaction, changed, ctx).catch((err) =>
+                  console.error(
+                    `[NOTIF] the owed live decision of ${messageId.slice(0, 8)} failed: ${String(err)}`
+                  )
+                );
+              }
+            );
           }
-        } else {
-          // A SALON MESSAGE IS SEALED, ALWAYS: its author is proven only by opening it, and neither
-          // the server nor the history path has anything else. A frame without a ciphertext names an
-          // author nobody proved, so it accuses the server and is rendered nowhere.
-          const refused = `[CHANNEL] Message ${messageId} of ${String(data.channelId).slice(0, 8)} is REFUSED and not rendered - a live frame without a ciphertext (sender named: ${String(sender || '').slice(0, 8)})`;
-          log(`[ERROR] ${refused}`);
-          console.error(refused);
+        }
+
+        // Only persist if decryption succeeded - a missing key means loadChannelHistory
+        // will replay it cleanly after a fresh key hydration.
+        if (content === undefined) {
+          // AN UNOPENED FRAME IS STILL AN ARRIVAL, AND ITS BADGE IS OWED NOW. The live tally counts
+          // a ROW, so a message whose seed had not landed raised nothing, and the repair that later
+          // draws it is a history load, which counts nothing either: a salon granted (or a community
+          // joined) a moment ago showed no badge for every message sent before its seed arrived,
+          // until it was opened once (Mi 9T and iPhone, 1.7.0-alpha.5 / 1.6.12-alpha.2). The frame
+          // says in the clear what the server's count asks - its author and `silent` - so the
+          // decision is taken here, and the count is the server's, which already holds this row.
+          const fromOther = String(sender || '').toLowerCase() !== ctx.userId.toLowerCase();
+          if (unopened && fromOther && data.silent !== true) {
+            log(
+              `[UNREAD] ${messageId.slice(0, 8)} of ${String(data.channelId).slice(0, 8)} could not be opened here - its badge is asked of the server's count`
+            );
+            onSalonArrivalUncounted?.({ channelId: String(data.channelId), messageId });
+          } else if (unopened) {
+            log(
+              `[UNREAD] ${messageId.slice(0, 8)} of ${String(data.channelId).slice(0, 8)} could not be opened here - ${fromOther ? 'silent' : 'own'}, no badge owed`
+            );
+          }
           return;
         }
-      } catch (e) {
-        unopened = true;
-        // The SAME decision the history path takes, and for the same reason a live bubble is opened
-        // here at all: a message whose seed has not landed yet must ASK for it, not wait for a
-        // history reload to notice. `content` stays undefined, so the row is not rendered until the
-        // repair announces it - which is the behaviour the comment below already described.
-        const repairable = reportUnreadableChannelMessage(
-          data.channelId,
-          messageId,
-          String(sender || ''),
-          channelServerMs,
-          e
-        );
-        // THIS ROW ARRIVED LIVE, AND THE READER THAT WILL OPEN IT IS NOT. The repair re-reads the
-        // salon as history, which raises no reaction by design - so a reaction that was the first
-        // frame of its sender's new seed session was drawn by nobody while the push was dropped in
-        // front (Mi 9T, 1.7.0-alpha.10). Its live decision is parked under its id and taken by the
-        // reader that opens it (`owedLiveFrames.ts`). Only a SILENT row can be a reaction (the
-        // server knows nothing else about a body it cannot read), so a line never parks.
-        if (repairable && data.silent === true && onInboundReaction) {
-          oweLiveDecision(
-            String(data.channelId),
-            messageId,
-            parkGeneration,
-            (reaction, changed) => {
-              void raiseLiveChannelReaction(channelId, reaction, changed, ctx).catch((err) =>
-                console.error(
-                  `[NOTIF] the owed live decision of ${messageId.slice(0, 8)} failed: ${String(err)}`
-                )
-              );
-            }
+        // Asked again here: decoding a system notice awaited too.
+        if (abandoned()) return;
+
+        // Keyed by the SERVER row id, exactly like the history load (`decodeChannelMessageRow`).
+        // Every server-side operation on a channel message - delete, pin, poll vote, reaction -
+        // addresses it by that id; the author's own echo, shown under the AppMessage id, is
+        // re-keyed to it just below (WP-OFF-2), so the AppMessage id never names a live bubble.
+        const renderedId = messageId;
+        const poll = data.poll as ChannelPollMeta | undefined;
+        if (poll) setPollMeta(renderedId, poll);
+
+        // THIS DEVICE'S OWN ECHO of the message, if it is still showing one under the client UUID: it
+        // takes the server's id here instead of being drawn a second time (WP-OFF-2). A no-op for every
+        // message that is not an echo - only a row flagged `awaitingServerId` is ever touched.
+        // ONLY THE AUTHOR HAS ONE: the frame names its sender in the clear (and Graine v2 proves it),
+        // so another member sealing a message under the same client UUID cannot re-key this device's
+        // echo - `applySalonEchoChange` would otherwise swap any awaiting row for that id.
+        const ownClientId =
+          innerMessageId &&
+          innerMessageId !== renderedId &&
+          String(sender || '').toLowerCase() === ctx.userId.toLowerCase()
+            ? innerMessageId
+            : undefined;
+        if (ownClientId) {
+          applySalonEchoChange(
+            conversations,
+            convoKey,
+            ownClientId,
+            { kind: 'settled', serverId: renderedId, serverMs: channelServerMs },
+            log
           );
+          // The frame is the proof the server holds it: the unsent ledger must not hand it back, and
+          // the send must stop - its hold for the server, its ladder step, its debt to the reconnect -
+          // or a delivered message is POSTed again, and with a lasting "not now", for ever (review of
+          // #3189, D3). The ledger is cleared on its own too: an entry of a past page life has no send.
+          forgetDeliveredSalonSend(ownClientId, ctx.userId);
+          clearUnsentSalonTexts(ctx.userId, [ownClientId]);
         }
-      }
 
-      // Only persist if decryption succeeded - a missing key means loadChannelHistory
-      // will replay it cleanly after a fresh key hydration.
-      if (content === undefined) {
-        // AN UNOPENED FRAME IS STILL AN ARRIVAL, AND ITS BADGE IS OWED NOW. The live tally counts
-        // a ROW, so a message whose seed had not landed raised nothing, and the repair that later
-        // draws it is a history load, which counts nothing either: a salon granted (or a community
-        // joined) a moment ago showed no badge for every message sent before its seed arrived,
-        // until it was opened once (Mi 9T and iPhone, 1.7.0-alpha.5 / 1.6.12-alpha.2). The frame
-        // says in the clear what the server's count asks - its author and `silent` - so the
-        // decision is taken here, and the count is the server's, which already holds this row.
-        const fromOther = String(sender || '').toLowerCase() !== ctx.userId.toLowerCase();
-        if (unopened && fromOther && data.silent !== true) {
-          log(
-            `[UNREAD] ${messageId.slice(0, 8)} of ${String(data.channelId).slice(0, 8)} could not be opened here - its badge is asked of the server's count`
-          );
-          onSalonArrivalUncounted?.({ channelId: String(data.channelId), messageId });
-        } else if (unopened) {
-          log(
-            `[UNREAD] ${messageId.slice(0, 8)} of ${String(data.channelId).slice(0, 8)} could not be opened here - ${fromOther ? 'silent' : 'own'}, no badge owed`
-          );
-        }
-        return;
+        // A membership notice is attributed to nobody, exactly like `decodeChannelMessageRow` does
+        // on the history path - otherwise the same event reads as a message from its trigger.
+        addMessageToChat(isSystemNotice ? 'system' : sender, content, convoKey, {
+          messageId: renderedId,
+          timestamp: channelServerMs !== undefined ? new Date(channelServerMs) : undefined,
+          // The row's own clock, kept beside the displayed one so the read receipt and the unread
+          // reconcile can compare with the server's rows (see `reconcileSalonUnread`).
+          serverTimestamp: channelServerMs,
+          skipDbSave: true,
+          authorProven,
+          // The server's word that this row's `@tous` comes from a moderator (`everyoneMentionOf`).
+          everyoneVouched: data.mentionsEveryone === true,
+          // A follower tab may be the one that composed it: the id lets it settle its echo.
+          ...(ownClientId ? { clientMessageId: ownClientId } : {}),
+          ...(isSystemNotice ? { isSystem: true } : {}),
+        }).catch((e) => console.error(e));
+      } finally {
+        removals.close();
       }
-      // The open may have waited for the key group's drain: a salon left or deleted meanwhile is
-      // not drawn into again.
-      if (!conversations.has(convoKey)) {
-        log(
-          `[CHANNEL] Message ${messageId.slice(0, 8)} of ${String(data.channelId).slice(0, 8)} opened after its salon left this device - not drawn`
-        );
-        return;
-      }
-
-      // Keyed by the SERVER row id, exactly like the history load (`decodeChannelMessageRow`).
-      // Every server-side operation on a channel message - delete, pin, poll vote, reaction -
-      // addresses it by that id; the author's own echo, shown under the AppMessage id, is
-      // re-keyed to it just below (WP-OFF-2), so the AppMessage id never names a live bubble.
-      const renderedId = messageId;
-      const poll = data.poll as ChannelPollMeta | undefined;
-      if (poll) setPollMeta(renderedId, poll);
-
-      // THIS DEVICE'S OWN ECHO of the message, if it is still showing one under the client UUID: it
-      // takes the server's id here instead of being drawn a second time (WP-OFF-2). A no-op for every
-      // message that is not an echo - only a row flagged `awaitingServerId` is ever touched.
-      // ONLY THE AUTHOR HAS ONE: the frame names its sender in the clear (and Graine v2 proves it),
-      // so another member sealing a message under the same client UUID cannot re-key this device's
-      // echo - `applySalonEchoChange` would otherwise swap any awaiting row for that id.
-      const ownClientId =
-        innerMessageId &&
-        innerMessageId !== renderedId &&
-        String(sender || '').toLowerCase() === ctx.userId.toLowerCase()
-          ? innerMessageId
-          : undefined;
-      if (ownClientId) {
-        applySalonEchoChange(
-          conversations,
-          convoKey,
-          ownClientId,
-          { kind: 'settled', serverId: renderedId, serverMs: channelServerMs },
-          log
-        );
-        // The frame is the proof the server holds it: the unsent ledger must not hand it back, and
-        // the send must stop - its hold for the server, its ladder step, its debt to the reconnect -
-        // or a delivered message is POSTed again, and with a lasting "not now", for ever (review of
-        // #3189, D3). The ledger is cleared on its own too: an entry of a past page life has no send.
-        forgetDeliveredSalonSend(ownClientId, ctx.userId);
-        clearUnsentSalonTexts(ctx.userId, [ownClientId]);
-      }
-
-      // A membership notice is attributed to nobody, exactly like `decodeChannelMessageRow` does
-      // on the history path - otherwise the same event reads as a message from its trigger.
-      addMessageToChat(isSystemNotice ? 'system' : sender, content, convoKey, {
-        messageId: renderedId,
-        timestamp: channelServerMs !== undefined ? new Date(channelServerMs) : undefined,
-        // The row's own clock, kept beside the displayed one so the read receipt and the unread
-        // reconcile can compare with the server's rows (see `reconcileSalonUnread`).
-        serverTimestamp: channelServerMs,
-        skipDbSave: true,
-        authorProven,
-        // The server's word that this row's `@tous` comes from a moderator (`everyoneMentionOf`).
-        everyoneVouched: data.mentionsEveryone === true,
-        // A follower tab may be the one that composed it: the id lets it settle its echo.
-        ...(ownClientId ? { clientMessageId: ownClientId } : {}),
-        ...(isSystemNotice ? { isSystem: true } : {}),
-      }).catch((e) => console.error(e));
     } else {
       log(`Message received for an unknown channel: ${channelId}`);
     }

@@ -474,8 +474,15 @@ opened again after `drained()` - the same event the page waits on. Only then doe
 decide: drawn, or unreadable with the repair asked and the badge decided (section 4.5's
 `onSalonArrivalUncounted`), so the badge follows the read instead of preceding it. A missing seed
 with the key group drained is decided at once, as before. Safe to wait: the socket dispatcher runs
-beside the MLS queue (`void handleChannelEvent`), never inside a key-group frame. A salon left during
-the wait is not drawn into. Pinned by `channelEventHandler.seedInQueue.test.ts`.
+beside the MLS queue (`void handleChannelEvent`), never inside a key-group frame. **What the wait
+must not undo**: the frame holds a `watchSalonRemovals` watch from before its open until it is
+decided, so a `channel.message.deleted` during the wait (which can only mark rows already drawn,
+the server hard-deletes) is never drawn back; and a salon left during the wait drops the frame
+undecided - not drawn, not reported, no seed asked, no badge. A waited frame lands at its place,
+because the chat orders by the server's `createdAt` (`insertMessageOrdered`), not by arrival. The
+first read of the key group is silent (`groupDrainedNow`): it runs for every live message, and only
+a wait that happens is logged (`[CHANNEL] live message x of y waits ...`, then `opened again after
+its key group - drained`). Pinned by `channelEventHandler.seedInQueue.test.ts`.
 
 ### 4.6 Ordering rule: remove, THEN distribute
 

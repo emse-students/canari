@@ -39,6 +39,8 @@ const { registerChannelWorkspace, setGraineRuntime } = await import('$lib/utils/
 const { GraineSessionUnavailableError } = await import('$lib/utils/graine/channelSeal');
 const { noteMissingSeed } = await import('$lib/utils/graine/repair');
 const { encodeAppMessage, mkText } = await import('$lib/proto/codec');
+const { noteSalonRowRemoved } = await import('$lib/utils/chat/salonRemovals');
+const { Log } = await import('$lib/utils/Log');
 
 const CHANNEL = '11111111-2222-3333-4444-555555555555';
 const KEY_GROUP = 'kg-0001-community';
@@ -50,7 +52,7 @@ function keyGroup(drainedNow: () => boolean) {
   const whenGroupDrained = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
   const mlsService = {
     distributionGroupFor: () => KEY_GROUP,
-    isGroupDrained: vi.fn(drainedNow),
+    groupDrainedNow: vi.fn(drainedNow),
     whenGroupDrained,
   } as unknown as IMlsService;
   setGraineRuntime({ storage: {} as never, deviceKey: () => 'k', userId: ME, mlsService });
@@ -196,5 +198,46 @@ describe('a live salon message whose seed is in its key group queue', () => {
     queue.release();
     await handled;
     expect(addMessageToChat).not.toHaveBeenCalled();
+  });
+
+  it('a salon left during the wait whose seed never came is neither reported, asked for nor badged', async () => {
+    const queue = keyGroup(() => false);
+    opener.open.mockRejectedValue(missing());
+    const { context, onSalonArrivalUncounted } = ctx();
+
+    const handled = handleChannelEvent(created, context);
+    await settle();
+    context.conversations.delete(`channel_${CHANNEL}`);
+    queue.release();
+    await handled;
+    expect(warn).not.toHaveBeenCalled();
+    expect(noteMissingSeed).not.toHaveBeenCalled();
+    expect(onSalonArrivalUncounted).not.toHaveBeenCalled();
+  });
+
+  it('a message deleted live during the wait is not put back on screen', async () => {
+    const queue = keyGroup(() => false);
+    opener.open.mockRejectedValueOnce(missing()).mockResolvedValueOnce(opened());
+    const { context, addMessageToChat } = ctx();
+
+    const handled = handleChannelEvent(created, context);
+    await settle();
+    // The one path every live removal takes notes it in every open watch.
+    noteSalonRowRemoved('row-1');
+    queue.release();
+    await handled;
+    expect(addMessageToChat).not.toHaveBeenCalled();
+  });
+
+  it('the removal watch closes with the frame: a later removal of the drawn row is not held', async () => {
+    keyGroup(() => true);
+    opener.open.mockResolvedValueOnce(opened());
+    const { context, addMessageToChat } = ctx();
+
+    await handleChannelEvent(created, context);
+    expect(addMessageToChat).toHaveBeenCalledTimes(1);
+    const log = vi.spyOn(Log, 'd');
+    noteSalonRowRemoved('row-1');
+    expect(log).not.toHaveBeenCalled();
   });
 });
