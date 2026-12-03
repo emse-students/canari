@@ -66,6 +66,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'user_repost_settings.userId': { action: 'delete' },
   // ...and the record that they were told about someone's repost (migration 123).
   'member_repost_notices.recipientId': { action: 'delete' },
+  // ...and the record that they were told about an association post (migration 196).
+  'post_told.recipientId': { action: 'delete' },
   'user_follow_notices.followedUserId': { action: 'delete' },
   'association_follows.followerUserId': { action: 'delete' },
   // The old per-association mute (migration 080), read by nothing since migration 143 copied it
@@ -656,6 +658,7 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'member_repost_notices',
     sql: `DELETE FROM member_repost_notices WHERE "recipientId" = $1`,
   },
+  { label: 'post_told', sql: `DELETE FROM post_told WHERE "recipientId" = $1` },
   {
     label: 'user_follow_notices',
     sql: `DELETE FROM user_follow_notices WHERE "followerUserId" = $1 OR "followedUserId" = $1`,

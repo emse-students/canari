@@ -778,6 +778,46 @@ export const NEWLY_REACHED_BY_REPUBLICATION_SQL = `SELECT nr_user.id FROM users 
     AND NOT ${postVisibleToUserSql('nr_post', 'nr_user')}`;
 
 /**
+ * WHO IS TOLD, AND RECORDED AS TOLD, WHEN ASSOCIATION `$2` REPUBLISHES ENTITY POST `$1` AFTER ITS
+ * ANNOUNCEMENT (owner, 2026-12-03, amending D38; `$3` is the member who republishes): the carrier's
+ * readers the gates admit, minus the post's author and the member republishing, whom the told-once
+ * ledger `post_told` (migration 196) does not hold. Two groups, one rule:
+ * - the readers it newly reaches (they cannot see the post now - D38 as it was);
+ * - the readers who could already see it and were never told - ONLY for a post whose announcement
+ *   wrote the ledger (a `via = 'announce'` row): one announced before the ledger existed has no
+ *   complete record, and its readers may have been told by a bell row since forgotten.
+ *
+ * ONE STATEMENT: `INSERT ... SELECT ... ON CONFLICT DO NOTHING RETURNING`. The ledger row IS the
+ * claim, so a reader is handed to exactly one caller whatever interleaves, and the caller writes the
+ * bell rows and the push from what RETURNING answers, after its transaction. A reader a member
+ * repost already told (`member_repost_notices`) is left out too. NO CLOCK: the 90-day purge of bell
+ * rows no longer matters, the ledger is never purged but with the post or the account.
+ *
+ * NO BLOCK TERM, as the announcement has none (`announceRecipientsSql`): an entity post speaks as its
+ * association, and the member who published or reposted it is never shown (decision 11 of
+ * moderation-authority), so a block between two people has nothing to withhold - and withholding on
+ * it would tell the blocked person who the member is. A MUTE and the `posts` category switch are the
+ * push's (`PostNotificationsService.fanOutPush`, keyed on the republishing association).
+ */
+export const NOTIFY_ON_ASSOCIATION_REPOST_SQL = `WITH nr_told AS (
+  INSERT INTO post_told ("postId", "recipientId", via)
+  SELECT nr_post.id, nr_user.id, 'repost' FROM users nr_user
+  JOIN posts nr_post ON nr_post.id = $1
+  WHERE nr_user.id NOT IN (nr_post."authorId", $3::varchar)
+    AND EXISTS (SELECT 1 FROM associations nr_carrier
+      WHERE nr_carrier.id = $2::uuid AND NOT COALESCE(nr_carrier.archived, false))
+    AND ${associationVisibleToUserSql('$2::uuid', 'nr_user')}
+    AND ${postPublicAdmitsUserSql('nr_post', 'nr_user')}
+    AND NOT EXISTS (SELECT 1 FROM member_repost_notices nr_mrn
+      WHERE nr_mrn."postId" = nr_post.id AND nr_mrn."recipientId" = nr_user.id)
+    AND (EXISTS (SELECT 1 FROM post_told nr_marker
+           WHERE nr_marker."postId" = nr_post.id AND nr_marker.via = 'announce')
+         OR NOT ${postVisibleToUserSql('nr_post', 'nr_user')})
+  ON CONFLICT DO NOTHING
+  RETURNING "recipientId" AS id
+) SELECT id FROM nr_told`;
+
+/**
  * `NEWLY_REACHED_BY_REPUBLICATION_SQL` for a PERSONAL post (D38b), with two more terms:
  * - never a reader on either side of a block with the author: the feed hides a blocked author's
  *   posts, so telling them would be a notification about a post they are never shown;
@@ -1288,9 +1328,21 @@ export function announceRecipientsSql(followersOnly: boolean): string {
  * the post first-hand is not recorded: if they lose that access later - leaving the space, a rule
  * removed - and a repost reaches them, they are told then, which is the D38 rule at that moment and
  * not a second notice of the same reach. Nothing is written for a post nobody reposted.
+ *
+ * AND THE ANNOUNCEMENT'S SHARE OF `post_told` (migration 196): EVERY recipient is recorded, in the
+ * same statement and so in the same transaction as the `feedNotifiedAt` claim. A republication
+ * reads the post's stamp before it asks who to tell, so it either sees the post announced - and the
+ * ledger complete, the two committed together - or sees it unannounced, tells and records nobody,
+ * and leaves its readers to this statement, which runs after the republication row exists and
+ * counts them: there is no instant at which a post reads "announced" with no ledger. Written even though the bell
+ * rows follow later and may fail: the ledger is "do not ring again", never "was rung".
  */
 export const ANNOUNCE_ENTITY_RECIPIENTS_RECORDING_REPOSTS_SQL = `WITH ann_recipients AS (
     ${announceRecipientsSql(false)}
+  ), ann_told AS (
+    INSERT INTO post_told ("postId", "recipientId", via)
+    SELECT $1, ann_recipient.id, 'announce' FROM ann_recipients ann_recipient
+    ON CONFLICT DO NOTHING
   ), ann_recorded AS (
     INSERT INTO member_repost_notices ("postId", "recipientId")
     SELECT rn_post.id, rn_user.id FROM posts rn_post
