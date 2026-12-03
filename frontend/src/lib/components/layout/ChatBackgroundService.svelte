@@ -53,7 +53,8 @@
     decideAutomaticRestart,
     DeviceRestartUnfinishedError,
     oneSettlePerAccount,
-    PinResetRefusedError,
+    fencePinResetAttempt,
+    pinResetAnswerOf,
     runDeviceRestart,
     runPinReset,
     serverPinSaltFingerprint,
@@ -178,6 +179,11 @@
     noteSalonCommunities,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
+  import {
+    heldGroupNames,
+    mirrorGroupNames,
+    openGroupNameMirror,
+  } from '$lib/utils/chat/groupNameMirror';
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
@@ -639,6 +645,37 @@
   $effect(() => {
     if (!globalSession.isLoggedIn) return;
     noteSalonCommunities(globalChannels.channelWorkspaces);
+  });
+
+  // A GROUP PUSH IS TITLED BY THE NAME THIS DEVICE SHOWS (sealed names, slice B): the server is
+  // never told a group's name, so a killed app's push path reads the device's copy
+  // (`groupNameMirror.ts`). The set is derived from the rows the list draws, and restated whenever
+  // it changes; an unchanged set writes nothing. The derived value is a TEXT, so a message that
+  // changes no name re-runs the derivation but never the effect; it carries the account the rows
+  // belong to, which tags the write (never the account signed in when the write runs).
+  const groupNamesKey = $derived(
+    globalSession.isLoggedIn && globalSession.userId
+      ? JSON.stringify([globalSession.userId, heldGroupNames(globalConvs.conversations)])
+      : ''
+  );
+  // The mirror is OPENED once per signed-in session of an account, never by a later row change: a
+  // sign-out retires the account's copy while the session still reads as signed in, and only a new
+  // session (the key emptied in between) writes it again.
+  let groupNameMirrorOpenFor: string | null = null;
+  $effect(() => {
+    const key = groupNamesKey;
+    if (!key) {
+      groupNameMirrorOpenFor = null;
+      return;
+    }
+    const [account, names] = JSON.parse(key) as [string, Record<string, string>];
+    untrack(() => {
+      if (groupNameMirrorOpenFor !== account) {
+        groupNameMirrorOpenFor = account;
+        openGroupNameMirror(account);
+      }
+      void mirrorGroupNames(account, names);
+    });
   });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */
@@ -2748,6 +2785,8 @@
         adopt: () => globalSession.adoptUnsettledDeviceReset(uid),
         serverSaltFingerprint: async () =>
           serverPinSaltFingerprint(uid, { baseUrl: deliveryUrl(), token: await getToken() }),
+        fence: async (attempt) =>
+          fencePinResetAttempt(uid, attempt, { baseUrl: deliveryUrl(), token: await getToken() }),
         commit: () => globalSession.resetDeviceAsFresh(uid, sessionCb()),
         rollback: () => globalSession.rollbackDeviceReset(uid),
         log: appendLog,
@@ -2876,29 +2915,32 @@
     let serverReset = false;
     try {
       await runPinReset({
-        // The server's salt NOW is journalled with the stage, so a page that is gone before it
-        // settled the reset is settled from the server's answer (round 9 of the review of #2919).
+        // The attempt, minted from the server's salt NOW, is journalled with the stage, so a page
+        // that is gone before it settled the reset is settled from the server's answer (round 9 of
+        // the review of #2919; the attempt fence, 2026-12-02).
         serverSaltFingerprint: async () =>
           serverPinSaltFingerprint(uid, { baseUrl: deliveryUrl(), token: await getToken() }),
-        stage: (basis) => globalSession.stageDeviceReset(uid, basis),
-        askServer: async () => {
+        fence: async (attempt) =>
+          fencePinResetAttempt(uid, attempt, { baseUrl: deliveryUrl(), token: await getToken() }),
+        stage: (attempt) => globalSession.stageDeviceReset(uid, attempt),
+        askServer: async (attempt) => {
           // The reset deletes the account's salt; one asked before it can only be stale.
           forgetPinSaltAhead('PIN reset', appendLog);
           const token = await getToken();
-          // Under the request deadline: a reset that never answers is "no answer", settled by the salt.
+          // Under the request deadline: a reset that never answers is "no answer", settled by the
+          // attempt's fence.
           const res = await pinServerRequest({
             baseUrl: deliveryUrl(),
             route: 'pin-reset',
             init: {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ userId: uid }),
+              body: JSON.stringify({ userId: uid, attempt }),
             },
           });
-          // A 4xx is a definite refusal; a 5xx (and a rejected fetch) is no answer, decided by
-          // the salt (round 10 of the review of #2919: the server may have reset and then failed).
-          if (res.status >= 400 && res.status < 500) throw new PinResetRefusedError(res.status);
-          if (!res.ok) throw new Error(`Server-side PIN reset answered ${res.status}.`);
+          // A 4xx is a definite refusal; a 5xx (and a rejected fetch) is no answer (round 10 of the
+          // review of #2919: the server may have reset and then failed).
+          return pinResetAnswerOf(res);
         },
         rollback: () => globalSession.rollbackDeviceReset(uid),
         handOver: async () => {

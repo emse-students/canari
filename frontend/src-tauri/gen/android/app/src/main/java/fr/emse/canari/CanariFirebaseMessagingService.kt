@@ -142,6 +142,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         const val TAG = "CanariFCM"
 
         /**
+         * The groups whose push was titled by the name the push carried, said ONCE per process each
+         * ([groupTitle]): the `[LEGACY]` line measures the drain until slice C, and a line repeated
+         * on every push of one group is one its reader learns to skip.
+         */
+        private val legacyTitledGroups: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        /**
          * Seals one push-cache line under the install's native cache key (Rust `native_cache`).
          * Returns null when [cacheKeyB64] is empty or unusable, and the caller then writes NOTHING.
          * On the companion because the notification action receiver writes the cache too.
@@ -1874,9 +1881,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             entry: JSONObject,
             messageId: String,
             groupId: String,
+            /** The install's cache key when the caller already read it for this push; read here otherwise. */
+            cacheKey: String? = null,
         ) {
             try {
-                val sealed = nativeSealCacheLine(NativeCacheKey.retrieve(context), entry.toString())
+                val sealed = nativeSealCacheLine(cacheKey ?: NativeCacheKey.retrieve(context), entry.toString())
                 if (sealed == null) {
                     Log.e(TAG, "writeFcmCache: no cache key - entry NOT written messageId=${messageId.take(8)}")
                     return
@@ -4898,15 +4907,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * The title of a push for an UNNAMED group: its other members' first names, the app's rule, in
      * the one native copy both platforms call (`mobile/unnamed_group_label.rs`). [membersJson] is the
      * decrypt answer's `treeMembers` array; the names are read from `display_names.json` and
-     * `conversation_nicknames.json` under [dataDir]. Answers `{"label": ...}` or
-     * `{"label": null, "reason": ...}` - see [unnamedGroupTitle].
+     * `conversation_nicknames.json` under [dataDir], and the group's own name first from the sealed
+     * `group_names.json`, opened with [cacheKeyB64] (the install's native cache key; empty: not
+     * read). Answers `{"label": ...}` or `{"label": null, "reason": ...}` - see [groupTitle].
      */
     external fun nativeUnnamedGroupTitle(
         dataDir: String,
         userId: String,
         groupId: String,
         membersJson: String,
-        locale: String
+        locale: String,
+        cacheKeyB64: String
     ): String
 
     // Opens a community-channel push sealed under a Graine session (AES-256-GCM, not MLS) against
@@ -5173,7 +5184,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val mentionedUserIds: Set<String> = emptySet(),
         // The people in the group's current tree after the push catch-up, as Rust read them after its
         // commit catch-up (`treeMembers`, a JSON array of user ids) - what an UNNAMED group's banner
-        // is titled by ([unnamedGroupTitle]). Null when the answer carried none, with the reason Rust
+        // is titled by ([groupTitle]). Null when the answer carried none, with the reason Rust
         // gave in [treeMembersError] when it could not read the tree.
         val treeMembersJson: String? = null,
         val treeMembersError: String? = null,
@@ -5742,6 +5753,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // Read once and used twice below: to render the mention tokens the decrypted body
         // carries, and to decide whether one of them names ME (which chooses the channel).
         val myUserId = MlsContextLoader.loadPushContext(this)?.userId
+        // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
+        // group's sealed name, so a missing key is said once, not once per reader.
+        val cacheKey = NativeCacheKey.retrieve(this)
         // THE MEMBER'S LEVEL FOR THIS CONVERSATION, DECIDED ONCE, HERE. `none` never arrives as a
         // visible frame (the server sends it silent); `mentions` arrives as `notifLevel=mentions`
         // because only this device can read who the message names. Decided BEFORE the fallback
@@ -5753,7 +5767,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         if (gate is NotificationLevelGate.Decision.Withhold) {
             Log.d(TAG, "[NOTIF] group=${ConversationRef.of(groupId)} withheld: ${gate.reason}")
             if (decrypted != null) {
-                writeFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, pushServerAt)
+                writeFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, pushServerAt, cacheKey)
             }
             if (outcome is PushDecrypt.Refused && !queuedMessageId.isNullOrEmpty()) {
                 enqueueRefusedFrameWorker()
@@ -5814,15 +5828,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         if (decrypted != null) {
-            writeFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, pushServerAt)
+            writeFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, pushServerAt, cacheKey)
         }
 
-        // AN UNNAMED GROUP IS TITLED BY ITS MEMBERS' FIRST NAMES, as the app's list draws it (owner,
-        // 2026-11-17) - composed here, on the phone, from the group's current tree after the push catch-up;
-        // nothing about it rode the push. The cache row above keeps the push's empty name: the app
-        // resolves its own label.
-        val titleName = if (groupName.isEmpty() && isGroup == true) {
-            unnamedGroupTitle(groupId, decrypted) ?: groupName
+        // A GROUP IS TITLED BY THE NAME THE DEVICE HOLDS (sealed names, slice B): the server is never
+        // told a group's name, so for EVERY group push - never only when `groupName` is empty, which
+        // no longer means "unnamed" - the one Rust rule reads the WebView's copy, else a name the push
+        // still carries (a server before slice C), else the members' first names (owner, 2026-11-17).
+        // The cache row above keeps the push's name: the app resolves its own label.
+        val titleName = if (isGroup == true) {
+            groupTitle(groupId, decrypted, groupName, cacheKey) ?: groupName
         } else {
             groupName
         }
@@ -7634,6 +7649,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         msg: DecryptedMessage,
         /** The push's `createdAt` in ms, 0 when unknown: the row's `serverTimestamp` (fcmCache.ts). */
         serverAt: Long,
+        /** The install's cache key, read ONCE for this push ([presentFrame]). */
+        cacheKey: String,
     ) {
         if (msg.messageId.isEmpty()) {
             Log.w(TAG, "writeFcmCache: messageId empty -> entry ignored")
@@ -7660,7 +7677,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             msg.replyTo?.let { put("replyTo", it) }
             msg.mediaKind?.let { put("mediaKind", it) }
         }
-        appendFcmCacheEntry(this, entry, msg.messageId, groupId)
+        appendFcmCacheEntry(this, entry, msg.messageId, groupId, cacheKey)
     }
 
     // --- Avatar ----------------------------------------------------------------
@@ -9156,24 +9173,35 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         res.getString(R.string.notif_channel_new_message, channelName)
 
     /**
-     * The title of a push for an UNNAMED group - its other members' first names, the app's label -
-     * or null, when the banner keeps "Conversation de groupe" ([ConversationShape.groupTitle]).
+     * The title of a push for a GROUP, or null when the banner keeps "Conversation de groupe"
+     * ([ConversationShape.groupTitle]): the name the device holds for it, else [serverName] when the
+     * push still carries one (a server before sealed names slice C), else its other members' first
+     * names, the app's label for an unnamed group.
      *
      * Composed by Rust (`nativeUnnamedGroupTitle`, the one native copy of the app's rule) from the
-     * current tree the decrypt of [decrypted] caught up to and the phone's own name copies; nothing about it rode the push.
-     * A message this device could not open has no tree to read, so its banner keeps the generic
-     * title. Every reason there is none is said here, at the level it deserves: Rust's own log
-     * reaches no logger in this process.
+     * phone's own copies - `group_names.json`, and for the members the current tree the decrypt of
+     * [decrypted] caught up to; nothing about it rode the push. A message this device could not open
+     * has no tree, but its group's name is still read. Every reason there is none is said here, at
+     * the level it deserves: Rust's own log reaches no logger in this process.
      */
-    private fun unnamedGroupTitle(groupId: String, decrypted: DecryptedMessage?): String? {
-        if (decrypted == null) {
-            Log.d(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} unreadable message - no tree to name, the generic title")
-            return null
-        }
-        val members = decrypted.treeMembersJson
-        if (members == null) {
-            Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the decrypt answer named no tree members (${decrypted.treeMembersError ?: "absent"}) - the generic title") // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
-            return null
+    private fun groupTitle(
+        groupId: String,
+        decrypted: DecryptedMessage?,
+        serverName: String,
+        /** The install's cache key, read once for this push by [presentFrame]. */
+        cacheKey: String,
+    ): String? {
+        val tree: String? = decrypted?.treeMembersJson
+        val members: String = when {
+            tree != null -> tree
+            decrypted == null -> {
+                Log.d(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} unreadable message - no tree to name, only a name the device holds")
+                ""
+            }
+            else -> {
+                Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the decrypt answer named no tree members (${decrypted.treeMembersError ?: "absent"}) - only a name the device holds") // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
+                ""
+            }
         }
         val ctx = MlsContextLoader.loadPushContext(this)
         if (ctx == null) {
@@ -9183,22 +9211,32 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val answer = try {
             JSONObject(nativeUnnamedGroupTitle(
                 MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, members, ctx.locale,
+                cacheKey,
             ))
         } catch (e: Exception) {
             Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the title answer is unreadable: ${e.javaClass.simpleName} - the generic title")
             return null
         }
         val label = answer.optString("label").takeIf { !answer.isNull("label") && it.isNotEmpty() }
+        val source = answer.optString("source")
+        if (label != null && source == "sealed") {
+            Log.d(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} titled by the name the device holds (chars=${label.length})")
+            return label
+        }
+        if (serverName.isNotEmpty()) {
+            if (legacyTitledGroups.add(groupId)) Log.i(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} [LEGACY] titled by the name the push carried - the device holds none (${answer.optString("nameReason")})") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+            return serverName
+        }
         if (label != null) {
             Log.d(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} titled by its members' first names (chars=${label.length})")
             return label
         }
         val reason = answer.optString("reason")
         when (reason) {
-            // A group of one, and a member the phone has never named (added while the app was away),
-            // or a phone that never resolved a name: ordinary states.
-            "alone", "name-unknown", "no-name-file", "other-account" ->
-                Log.i(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} no label ($reason unknown=${answer.optInt("unknown")}) - the generic title")
+            // A group of one, a member the phone has never named (added while the app was away), a
+            // phone that never resolved a name, or a message with no tree to read: ordinary states.
+            "alone", "name-unknown", "no-name-file", "other-account", "no-tree" ->
+                Log.i(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} no label ($reason unknown=${answer.optInt("unknown")} name=${answer.optString("nameReason")}) - the generic title") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
             else ->
                 Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR no label ($reason) - the generic title")
         }

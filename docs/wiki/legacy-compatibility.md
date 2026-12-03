@@ -179,6 +179,29 @@ required on the three event types.
   account with no PIN is answered `not-set`. The spec case `LEGACY: a client sending no intent still
   registers` becomes "a body with no intent is an unlock", and both log lines go.
 
+### A PIN reset with no attempt resets unconditionally (2026-12-02)
+
+- **What.** `POST /api/mls/security/pin-reset` deletes the account's verifier only for the salt the
+  client's `attempt` names, once per attempt ([auth](frontend/modules/auth.md#the-attempt-fence-2026-12-02)).
+  An app older than the fence sends no attempt, so a body with none resets unconditionally, as before
+  (`resetPin`, `security.controller.ts`). The other direction: a store build ahead of its server
+  meets `POST pin-reset-fence` answered `404`, read as `unfenced` - the salt alone decides, as before.
+  A third population: a reset STAGED by a build before the fence and left unsettled journals the
+  bare salt fingerprint, which was never sent as an attempt. Its settle fences that value (always
+  `fenced`) and decides by the salt as before; a changed salt is logged as "another reset (another
+  device, or a request from before the fence)", since that old unconditional request may have been
+  this very reset.
+- **Measured by.** `[PIN_RESET] legacy client (no attempt) for <user> - reset unconditionally` on the
+  server, and `[PIN_RESET] ERROR: the server does not fence reset attempts` in a client log (a 404
+  counts only when the service itself answers it - JSON with `statusCode: 404`; a proxy's 404 is no
+  answer).
+- **Removal condition.** The client floor passes the first stable carrying the fence, AND a week of
+  silence of the server line on production. The client's `unfenced` branch goes once every estate
+  runs that stable's server (it is the store build's gap, closed by the stable's own deploy).
+- **Then delete.** The unconditional delete of a body with no attempt (answer it `400`), the
+  `unfenced` fate, its 404 branch in `fencePinResetAttempt`, and the spec cases `LEGACY: a body with
+  no attempt` and `NO ANSWER from an OLDER server`.
+
 ### A PIN from before salts re-registers on its next check (2026-11-20)
 
 - **What.** A `pin_verifier` row with `salt IS NULL` holds a verifier derived from the old
@@ -706,6 +729,43 @@ test's expectation.
   the preview answering `groupName`; the server branch goes in the same pull request. **Accepted
   then:** a link minted before this build shows "a group" until it is re-shared. The `[LEGACY]` count
   is read first, so the cost is measured before it is paid.
+
+### Removal once `minClientVersion` passes `1.8.6` - the server still accepting and serving a group's name (2026-12-01)
+
+- **What.** Since sealed names step 3 part 2 ([sealed-names](protocols/sealed-names.md#step-3-part-2---built-2026-12-01-this-build-never-tells-the-server-a-groups-name)),
+  this build sends no `name` when it creates a group and no `PATCH mls/groups/:groupId` when it
+  renames one. The server is UNCHANGED: it still stores a name a build up to `1.8.5` sends (create,
+  rename, and that build's owed-copy re-write), and still answers `dm_groups.name` in the group list,
+  the group row, the invite preview, the push `groupName` and the join-ask push - because a `1.8.5`
+  dead-app push titles a named group from `groupName` alone, and its undated rows read the list.
+- **The client's shape at rest.** A row an older build saved may hold `nameSync.serverCopy` (a copy
+  it still owed). This build drops the half on read, said once per process at INFO
+  (`[LEGACY] stored nameSync owes a server copy of a group name`, `noteLegacyServerCopyDropped` in
+  `groupName.ts`), and the row's next save removes it. Not retired by a floor (it is AT REST); it is
+  inert, and the branch goes when the line has been silent on production for a week.
+- **Accepted meanwhile (owner's order: build now, ship in `1.8.6`).** Principle 1 of
+  [Nos principes](../principes.md) ranks first, so the server stops learning new names now, at these
+  costs, each until the device updates (a `1.8.6` device titles a killed app's notification from its
+  own copy, slice B):
+  - a NEW named group has no name on the server: a killed app's notification on a build below
+    `1.8.6` titles it by the members' first names, never its name;
+  - a group renamed by a `1.8.6` device keeps its OLD name in the server's list and push: a build
+    below `1.8.6` titles its killed-app notification by that old name, and its rare undated row may
+    show it;
+  - the join-request push composes its text from the server's name, so for a group a `1.8.6` device
+    created it ends in "la conversation" on every build, until slice C composes it on the device;
+  - a `1.8.3`-`1.8.5` newcomer admitted through the register answer (the sealed history bundle, no
+    join push) cannot learn a new group's name from it - only `1.8.6` reads the name there - and
+    shows the group by its members until the next rename. Unreachable by a fix: the reader is the
+    older build.
+- **Removal condition.** The floor `1.8.6` on both estates AND the native device-held name copy
+  (slice B of the backlog entry) shipped: then slice C - the create route refuses a group `name`,
+  the rename route goes, the list, the row, the invite preview and both pushes stop naming a group -
+  and slice D, the HELD migration nulling `dm_groups.name` for groups (`"isGroup" = true` only: a
+  DM's row holds its canonical `self::peer` key there, which is no name).
+- **Measured by.** `[CREATE_GROUP]` lines with `isGroup=true` and a non-zero `nameBytes=`, and every
+  `[RENAME_GROUP]` line, in chat-delivery's log fall to zero as devices update; read them before
+  slice C.
 
 ### Removal once `minClientVersion` passes the release carrying "Mes notes" - a self group kept from a build that does not know it (2026-11-22)
 

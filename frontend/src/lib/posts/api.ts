@@ -13,6 +13,8 @@ import {
   serverRankedFeeds,
 } from '$lib/stores/appVersionCheck.svelte';
 import { Log } from '$lib/utils/Log';
+import { noteServedFollows } from '$lib/follows/servedFollows';
+import { currentUserId as signedInUserId } from '$lib/stores/userState.svelte';
 import type { InstitutionReach, ReachSpace } from '$lib/posts/institutionReach';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
 
@@ -304,6 +306,13 @@ export interface PostEntity {
   authorDisplayName?: string | null;
   authorFirstName?: string | null;
   authorLastName?: string | null;
+  /**
+   * Where the READER stands with the author, as the server stated it when it served the page:
+   * `accepted`, `pending` or `none`. Absent from an older server, from a post with no person
+   * author and from the reader's own. Never read from a stored copy of a page (a copy kept on the device may carry it and is never read for it) - it is handed to the
+   * follow ledger at the live answer (`follows/servedFollows.ts`).
+   */
+  authorFollow?: 'accepted' | 'pending' | 'none';
   markdown: string;
   mentions: string[];
   links: Array<{ url: string }>;
@@ -725,6 +734,9 @@ async function rankedFeedsKnown(opts: ListPostsOptions): Promise<boolean> {
 export async function listPosts(
   limitOrOptions: number | ListPostsOptions = 30
 ): Promise<PostEntity[]> {
+  // The reader the page is asked FOR, taken before anything is awaited: an answer landing after an
+  // account switch states another reader's follows (`follows/servedFollows.ts`).
+  const reader = signedInUserId();
   const opts: ListPostsOptions =
     typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
   const withReplays = opts.withReplays ?? serverLiveReplaysMode() === 'on';
@@ -733,7 +745,9 @@ export async function listPosts(
     Log.d('POSTS', `this estate serves no ranked list - ${opts.feed} asked in its older shape`);
   }
   const q = buildListPostsSearchParams({ ...opts, withReplays, rankedFeeds });
-  return readPosts<PostEntity[]>(`/api/posts${q}`);
+  const rows = await readPosts<PostEntity[]>(`/api/posts${q}`);
+  noteServedFollows(rows, reader);
+  return rows;
 }
 
 /**

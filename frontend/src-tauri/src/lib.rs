@@ -47,6 +47,7 @@ use crate::commands::conversation_nicknames::{
 };
 use crate::commands::cookies::flush_webview_cookies;
 use crate::commands::display_names::store_display_names;
+use crate::commands::group_names::{forget_group_names, store_group_names};
 use crate::commands::handoff::{advance_share_epoch, read_and_clear_pending_share};
 use crate::commands::mail_socket::{
     mail_socket_close, mail_socket_close_all, mail_socket_open, mail_socket_write,
@@ -551,7 +552,8 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
 /// The title of a push for an UNNAMED group, from its members' first names as the app draws it
 /// (`mobile::unnamed_group_label`): `dataDir` holds `display_names.json` and
 /// `conversation_nicknames.json`, `membersJson` is the decrypt answer's `treeMembers` array,
-/// `locale` the tag in `push_context.json`. Answers `{"label": ...}` or `{"label": null, "reason":
+/// `locale` the tag in `push_context.json`, `cacheKeyB64` the install's native cache key, which
+/// opens the sealed `group_names.json`. Answers `{"label": ...}` or `{"label": null, "reason":
 /// ...}`. JNI mirror of the iOS `canari_native_unnamed_group_title`.
 #[cfg(target_os = "android")]
 #[no_mangle]
@@ -565,6 +567,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
     group_id: jni::objects::JString<'a>,
     members_json: jni::objects::JString<'a>,
     locale: jni::objects::JString<'a>,
+    cache_key_b64: jni::objects::JString<'a>,
 ) -> jni::objects::JString<'a> {
     let unreadable = r#"{"label":null,"reason":"jni-arguments"}"#;
     let answer = (|| -> Option<String> {
@@ -573,6 +576,8 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
         let group: String = env.get_string(&group_id).ok()?.into();
         let members: String = env.get_string(&members_json).ok()?.into();
         let tag: String = env.get_string(&locale).ok()?.into();
+        let key_b64: String = env.get_string(&cache_key_b64).ok()?.into();
+        let key = crate::native_cache::platform_key(&key_b64);
         Some(
             mobile::unnamed_group_label::unnamed_group_title_from_json(
                 std::path::Path::new(&dir),
@@ -580,6 +585,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
                 &group,
                 &members,
                 &tag,
+                key.as_ref(),
             )
             .to_string(),
         )
@@ -2107,6 +2113,8 @@ pub fn run() {
             store_display_names,
             store_conversation_nicknames,
             forget_conversation_nicknames,
+            store_group_names,
+            forget_group_names,
             store_seen_posts,
             forget_seen_posts,
             // A BENCH build only - see `commands::bench`. Absent, not refusing, everywhere else.

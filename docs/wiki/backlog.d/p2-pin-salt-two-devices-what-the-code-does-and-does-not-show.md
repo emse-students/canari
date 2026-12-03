@@ -24,5 +24,16 @@ silent lost update (now one conditional write pinned to the row read, the loser 
 write that lost to a reset answered `stale-salt`), and `pin-status` read the
 placeholder row as a PIN (now a non-empty verifier only).
 
+**2026-12-02: both built.** Item 1 was already on main (#3909: `getPinSalt` mints with
+`INSERT ... ON CONFLICT DO NOTHING` and reads the row back, held by `pin-registration.integration.spec.ts`).
+Item 2: each reset is an ATTEMPT the client names and the server keeps the fate of
+(`pin_reset_attempt`, migration 060, additive); `pin-reset` applies it once and only against the salt it
+names, and a settle FENCES it before reading the salt - which also closes round 11's accepted hole (a
+reset landing after the rollback). A salt changed by another device's reset still COMMITS (that reset
+deleted the PIN and purged this device), now said as such
+([auth](../frontend/modules/auth.md#the-attempt-fence-2026-12-02)). Owed before this file is deleted:
+the merge, and one reading on dev - a forgot-PIN reset on a phone with the network cut during the
+POST, then a sign-in that settles it (`[PIN_RESET] fence of an attempt` in the delivery log).
+
 If the audit's observation came from a measurement, the run that showed it decides which of these it
 was ([auth](../frontend/modules/auth.md#pin-and-device-key)).

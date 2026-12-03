@@ -267,7 +267,8 @@ function callRingEndedKey(roomId: string): string {
  * Why a ring ended, as `ring-end` carries it. `room-empty` (WP-GC7): the sender's hangup left the
  * room of an answered call with nobody in it, AS THE SENDER SEES IT. From the caller it ends every
  * member's ring, as any caller's ring-end does; from a participant it stops only their own devices
- * (see `endRing`).
+ * (see `endRing`): the OTHER members' app rings end with the app's own hangup handling, and their
+ * native rings (a closed app) run to `answer_by`.
  */
 export type RingEndReason = 'cancelled' | 'answered' | 'ended' | 'room-empty';
 

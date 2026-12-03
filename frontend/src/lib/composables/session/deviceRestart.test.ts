@@ -164,9 +164,12 @@ describe('runDeviceRestart - the forgot-PIN reset LOCAL half, and only it', () =
     // The next sign-in: the server still holds the account's PIN (its salt is not the empty one).
     const commit = vi.fn(async () => {});
     const rollback = vi.fn(async () => {});
+    const fence = vi.fn(async () => 'fenced' as const);
     const outcome = await settleUnsettledPinReset({
       adopt: async () => state.journal,
       serverSaltFingerprint: async () => 'f'.repeat(64),
+      // Never asked: a restart's no-PIN basis was never an attempt the server could apply.
+      fence,
       commit,
       rollback,
       log: quiet,
@@ -174,6 +177,7 @@ describe('runDeviceRestart - the forgot-PIN reset LOCAL half, and only it', () =
     expect(outcome).toBe('committed_pin_chosen');
     expect(commit).toHaveBeenCalledTimes(1);
     expect(rollback).not.toHaveBeenCalled();
+    expect(fence).not.toHaveBeenCalled();
   });
 });
 

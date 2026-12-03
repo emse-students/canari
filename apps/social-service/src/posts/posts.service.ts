@@ -2006,7 +2006,12 @@ export class PostsService {
     // OUTSIDE the cache's try: only a Redis failure falls through to the database, never a failure
     // of what is served on top of the page. The stored page is what this method returned before,
     // parsed: as untyped as JSON.parse was.
-    if (cachedPage !== undefined) return await this.withReplayRowFacts(cachedPage as any);
+    if (cachedPage !== undefined) {
+      return await this.withAuthorFollowFacts(
+        await this.withReplayRowFacts(cachedPage as any),
+        viewerUserId
+      );
+    }
 
     const rawPosts = await this.listPostRows(params);
     const safe = await this.decorateListRows(rawPosts, viewerUserId, isAdmin === true);
@@ -2019,8 +2024,42 @@ export class PostsService {
       }
     }
 
-    // AFTER the page is stored: a replay's cover key and the server's clock are read per serve.
-    return await this.withReplayRowFacts(safe);
+    // AFTER the page is stored: a replay's cover key and the server's clock, and where the reader
+    // stands with each author, are read per serve.
+    return await this.withAuthorFollowFacts(await this.withReplayRowFacts(safe), viewerUserId);
+  }
+
+  /**
+   * WHERE THE READER STANDS WITH EACH SERVED AUTHOR, ON THE ROW (`authorFollow`: `accepted`,
+   * `pending` or `none`), so the feed's "Suivre" chips draw with the page instead of one round trip
+   * after it (the client asked `me/follow-statuses` once the rows had named their authors: the
+   * weak-network audit's C2, docs/wiki/frontend/weak-network-audit-2026-11-10.md). Added at SERVE
+   * time on the cached and the computed page alike and never stored with it: the reader's follows
+   * change on their own clock, and a page held 30 s must not state a follow that ended.
+   *
+   * Only rows that SERVE an `authorId` carry it (an association's, an anonymous one withheld from
+   * this reader, and the reader's own carry none): the fact is the one `follow-statuses` answers for
+   * that id, from the same method. A read that fails is logged at ERROR and the rows go out without
+   * the field - the client then asks as it always did - never a 500 for a chip.
+   */
+  private async withAuthorFollowFacts<T>(page: T, viewerUserId: string | undefined): Promise<T> {
+    if (!viewerUserId || !Array.isArray(page)) return page;
+    const names = (p: any): p is { authorId: string } =>
+      !!p && !p.associationId && typeof p.authorId === 'string' && p.authorId !== viewerUserId;
+    const ids = [...new Set(page.filter(names).map((p) => p.authorId))];
+    if (ids.length === 0) return page;
+    let statuses: Record<string, string>;
+    try {
+      statuses = await this.followsService.userFollowStatuses(viewerUserId, ids);
+    } catch (e) {
+      this.logger.error(
+        `[FEED_FOLLOW] ${ids.length} author(s) served without the reader's follow status: ${e instanceof Error ? e.message : String(e)}`
+      );
+      return page;
+    }
+    return page.map((p: any) =>
+      names(p) ? { ...p, authorFollow: statuses[p.authorId] ?? 'none' } : p
+    ) as T;
   }
 
   /**
