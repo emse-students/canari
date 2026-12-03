@@ -1,6 +1,6 @@
 ## Reading owed - an association's repost tells the readers never told about the post (owner, 2026-12-03)
 
-target: 1.8.5
+target: 1.8.6
 
 Built ([repost audience](../profiles-and-access.md#the-repost-audience-owner-2026-12-03-amending-d38)):
 an association's repost tells the republisher's readers the ledger `post_told` (migration 196) does
