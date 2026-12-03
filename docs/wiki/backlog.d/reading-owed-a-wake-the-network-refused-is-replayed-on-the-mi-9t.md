@@ -1,6 +1,8 @@
 ## Reading owed - P1 - a wake-up push whose fetch could not reach the server becomes its message once the network is back, on the Mi 9T
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 **Built (2026-12-03), verified by the JVM suite and by COMPILING only**
 ([mobile](../frontend/mobile.md#a-wake-up-push-the-network-refused-is-held-too-2026-12-03)): a wake

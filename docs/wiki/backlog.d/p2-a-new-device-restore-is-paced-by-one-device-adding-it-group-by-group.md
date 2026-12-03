@@ -1,6 +1,8 @@
 ## P2 - a new device's restore is paced by one member device adding it group by group
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-11-29: lever (1) built - the answerer's Adds share holds ([below](#built-2026-11-29---lever-1-the-adds-share-holds-of-the-mls-mutex)); the entry stays open for the reading, in 1.8.5. 2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 

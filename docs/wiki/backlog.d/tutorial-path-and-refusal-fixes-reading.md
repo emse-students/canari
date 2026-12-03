@@ -1,6 +1,8 @@
 ## P3 - read the 1.8.4-alpha.1 UI fixes on the iPhone 12 and the Mi 9T
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
