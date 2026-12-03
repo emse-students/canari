@@ -39,6 +39,7 @@ use webrtc::track::track_remote::TrackRemote;
 
 // `log_repeat.rs` is chat-gateway's file, byte for byte (`declared-duplicates.mjs`), and this
 // crate does not call every method of it.
+mod drain;
 #[allow(dead_code)]
 mod log_repeat;
 mod origin;
@@ -1051,7 +1052,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/ws", get(ws_handler))
         .route("/api/health", get(health_handler))
-        .with_state(state);
+        .with_state(state.clone());
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "3004".to_string());
     let addr = format!("0.0.0.0:{}", port);
@@ -1059,7 +1060,17 @@ async fn main() -> anyhow::Result<()> {
     // The BOUND address, not the requested one: with `PORT=0` the kernel picks the port, and this
     // line is how `tests/p2p_signalling.rs` learns it - a port no other test can have taken.
     info!("Call service listening on {}", listener.local_addr()?);
-    axum::serve(listener, app).await?;
+    // SIGTERM closes the listener (a new `Join` lands on the replica that replaced this one), then
+    // the process waits for its open rooms - see `drain`.
+    axum::serve(listener, app)
+        .with_graceful_shutdown(drain::termination_requested())
+        .await?;
+    info!("The listener is closed; waiting for the open rooms");
+    drain::wait_until_drained(
+        || state.rooms.len() + state.p2p_rooms.len(),
+        std::time::Duration::from_millis(500),
+    )
+    .await;
 
     Ok(())
 }

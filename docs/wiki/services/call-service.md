@@ -609,6 +609,30 @@ gives `docker logs` a SIGPIPE, 141), and once on the line itself.
 separate decision ([calls](../frontend/modules/calls.md#the-webrtc-020-port-measured-2026-09-15)),
 and this call is what any port would have to pass.
 
+## A release replaces this service beside the old one (2026-12-02)
+
+`canari.deploy.replace: overlap`, rotation `frontend:3004` (both compose files): the deploy starts the
+new replica next to the old one, moves the frontend's `$target_call_service` list to it once it is
+healthy, and only then sends the old one SIGTERM ([cicd](../cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
+Before, the service was recreated in place and every call being set up in those seconds failed.
+
+- **The room table stays in process memory, by design, and a release ends the calls it carries.** The
+  contract: a socket on the retiring replica lives until its call is over or Docker's stop timeout
+  (10 s in the deploy) kills it; its client then resumes on the new replica, finds no seat and is
+  answered `call-over` (the same answer a restart gave before). Handing a room over is not built: an
+  SFU room holds live peer connections that cannot move, and a p2p room is two seats whose
+  handshake is long finished - the media of a p2p call never touched this service. What is gone is the
+  failure of a call being SET UP: a `Join` after the list moved lands on the new replica.
+- **A call whose ring straddles the take-out fails.** Traffic is moved to ONE replica before the other is stopped, so two peers of a call SET UP after the move reach the same replica. But a call still ringing across it is split: the caller joined the old replica, the callee joins the new one, and the caller's resume on the new replica finds no seat and is answered `call-over`. A call already paired is unaffected until its replica leaves. Closing the straddle is a backlog entry ([the room table across a release](../backlog.d/p2-a-ringing-call-straddling-a-release-fails.md)).
+- **The old replica leaves by a proof, not a clock** (`src/drain.rs`): SIGTERM closes the listener
+  (`with_graceful_shutdown`), then the process waits until `rooms` and `p2p_rooms` are both empty and
+  exits. The log says `Draining: N room(s) still open` when it first reads one and each time the count
+  changes, then `Drained: no room is open, exiting`. Unit tests: `drain::tests`. Said plainly: on a replica that carries a live call the proof is rarely reached before Docker's 10 s stop kills the process - a p2p seat whose socket drops waits `CALL_P2P_SEAT_GRACE_SEC` (60 s) for its device, so its room stays open longer than the deploy waits. The drain is exact for an IDLE replica (it exits at once) and a bound for a busy one; the call then resumes on the new replica and is answered `call-over`. `drain::tests` and `a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room` (`tests/p2p_signalling.rs`, unix, CI) pin it.
+- Its healthcheck carries `start_interval: 2s` (the old replica leaves when the new one is `healthy`).
+
+Unverified until a deploy reads it: the `Draining`/`Drained` lines on a real release; the
+`deploy-rolling` load test does not cover this service (its fixture estate has no call-service).
+
 ## Environment variables
 
 | Variable | Required | Default | Description |

@@ -202,7 +202,8 @@ services:
   call-service:
     logging: *logging
     labels:
-      canari.deploy.replace: exclusive
+      canari.deploy.replace: overlap
+      canari.deploy.rotation: frontend:3004
     image: ${REGISTRY:-ghcr.io}/${IMAGE_PREFIX:-emse-students/canari}/call-service:${TAG:?TAG is required - CD passes an immutable tag}
     restart: always
     <<: *dev-limits
