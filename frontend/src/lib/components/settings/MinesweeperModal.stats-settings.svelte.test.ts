@@ -8,6 +8,11 @@ import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vites
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 
+// The synthetic events of a test are never the browser's, and a ranked dig with no trusted input behind it is a script's.
+vi.mock('$lib/minesweeper/trust', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/minesweeper/trust')>()),
+  isTrustedEvent: () => true,
+}));
 vi.mock('$lib/minesweeper/api', () => ({
   startMinesweeperChallenge: vi.fn().mockRejectedValue(new Error('no server in this test')),
   submitMinesweeperChallenge: vi.fn(),
@@ -19,6 +24,7 @@ vi.mock('$lib/minesweeper/api', () => ({
 
 import MinesweeperModal from './MinesweeperModal.svelte';
 import { startMinesweeperChallenge, submitMinesweeperChallenge } from '$lib/minesweeper/api';
+import { analyse } from '$lib/minesweeper/cheat';
 import { CHALLENGE, createBoard, revealCell } from '$lib/minesweeper/game';
 import { flushMacrotask } from '../../../test/flush';
 import { setCurrentUserId } from '$lib/stores/userState.svelte';
@@ -237,9 +243,19 @@ describe('the timed move log of a ranked game', () => {
       previousRank: null,
       ranksGained: 0,
     });
+    // An HONEST win: the cells the numbers tell safe, one at a time, 150 ms apart on average. Opening every safe cell in
+    // reading order, instantly, is what a cheat does (`cheat.ts`), and the trap would lose that game.
     const reference = createBoard(CHALLENGE, seed, 2);
     revealCell(reference, 9, 16);
-    const safe = reference.cells.flatMap((c, i) => (c.mine ? [] : [i]));
+    const safe: number[] = [];
+    while (reference.status === 'playing') {
+      const told = analyse(reference);
+      const next = reference.cells.findIndex((c, i) => c.state === 'hidden' && told.toldSafe(i));
+      safe.push(next);
+      revealCell(reference, next % reference.width, Math.floor(next / reference.width));
+    }
+    let now = 10_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
 
     await open();
     const cell = (i: number) => document.querySelector<HTMLButtonElement>(`[data-cell="${i}"]`)!;
@@ -250,6 +266,8 @@ describe('the timed move log of a ranked game', () => {
     }
     for (const i of safe) {
       if (cell(i).className.includes('ms-hidden')) {
+        // 150 ms on average, never evenly: a metronome is a cheat (`cheat.ts`).
+        now += 75 + Math.floor(((Math.imul(safe.indexOf(i), 2654435761) >>> 0) / 4294967296) * 150);
         cell(i).click();
         flushSync();
       }

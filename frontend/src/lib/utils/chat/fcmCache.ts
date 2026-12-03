@@ -130,10 +130,10 @@ export function placeholderNameForPushEntry(
  *   about the group, so neither does this: no type, and the builder's default stands. Learning
  *   nothing is the honest answer, and it is NOT the same as learning `group`.
  * - **present and non-empty** - a named group. The name is the label and the type is `group`.
- * - **present and empty** - a DM, and the peer is the sender, because a DM has exactly one other
- *   member and the push came from them.
+ * - **present and empty** - a DM OR a group nobody named: typed only by `isGroup` below, and left
+ *   UNTYPED without it (2026-12-03), labelled by its id.
  *
- * For that last case the row is named with the canonical `self::peer` key rather than with the
+ * For a 1:1 (`isGroup === false`) the row is named with the canonical `self::peer` key rather than with the
  * sender's display name. That is what every other DM row on disk carries, and it is the only form
  * `deriveConversationIdentity` can read back: `ConversationMeta` has no type column, so a persisted
  * DM named "Firstname LASTNAME" comes back from storage as a group on the NEXT boot too. The label
@@ -167,10 +167,11 @@ export function placeholderIdentityForPushEntry(
 
   const self = userId.trim().toLowerCase();
   const peer = entry.senderId.trim().toLowerCase();
-  // `isGroup === false` says it outright; `groupName === ''` is the older build's way of saying the
-  // same thing, and it stays readable because the cache file outlives an app update.
-  const saysDirect = entry.isGroup === false || entry.groupName !== undefined;
-  if (saysDirect && self && peer && peer !== self) {
+  // ONLY `isGroup === false` says "1:1". An empty `groupName` with no `isGroup` is a build of
+  // 2026-09-15..21, or a push whose group row the server could not read: it was read as a DM, and an
+  // unnamed group stored that way stayed a 1:1 under its first sender's name for good (owner, iOS
+  // `1.8.5`, 2026-12-03). Unknown stays unknown until the server answers (discovery, the boot repair).
+  if (entry.isGroup === false && self && peer && peer !== self) {
     return {
       conversationType: 'direct',
       name: `${self}::${peer}`,
@@ -179,11 +180,11 @@ export function placeholderIdentityForPushEntry(
     };
   }
 
-  // The legacy entry, and the only case left with nothing to go on. No type: see the docblock.
-  return {
-    name: placeholderNameForPushEntry(entry),
-    contactName: placeholderNameForPushEntry(entry),
-  };
+  // Nothing to go on: no type (see the docblock). An entry that carries an empty name is labelled by
+  // its id, a placeholder the list recognises (`isRawId`), never by a sender who may be one member of
+  // a group; the oldest entry, with no name field at all, keeps its label as before.
+  const label = entry.groupName === undefined ? placeholderNameForPushEntry(entry) : entry.groupId;
+  return { name: label, contactName: label };
 }
 
 /**
