@@ -54,6 +54,7 @@ function makeService(opts: {
   const follows = {
     getFollowedAssociationIdsForUser: jest.fn(() => Promise.resolve([ASSO])),
     getFollowedUserIdsForUser: jest.fn(() => Promise.resolve(['someone'])),
+    userFollowStatuses: jest.fn(() => Promise.resolve({})),
   };
   const service = new PostsService(
     postRepo as unknown as Repository<Post>,

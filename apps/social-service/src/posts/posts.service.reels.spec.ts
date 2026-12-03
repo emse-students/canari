@@ -107,7 +107,7 @@ function makeService(opts: {
       deleteByPattern: jest.fn(() => Promise.resolve(0)),
       incr: jest.fn(() => Promise.resolve(1)),
     } as unknown as RedisService,
-    {} as FollowsService,
+    { userFollowStatuses: jest.fn(() => Promise.resolve({})) } as unknown as FollowsService,
     {
       isContentModerator: () => Promise.resolve(false),
       moderatedPostIds: () => Promise.resolve(new Set<string>()),
