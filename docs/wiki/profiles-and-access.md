@@ -1669,16 +1669,18 @@ foreign key, since what it names depends on the kind.
   - Refusals: a personal post (400), the post's own association (400), a non-`association` type
     (400; institutions join with 6e), a hidden, scheduled or expired post (404), and a muted
     actor.
-- **Who is notified** (`association_repost`): only the readers who see the post FOR THE FIRST TIME,
-  minus its author. The republication transaction locks the post row (`FOR UPDATE`) and, BEFORE it
-  inserts the row, asks `NEWLY_REACHED_BY_REPUBLICATION_SQL` - the association's readers who cannot
-  see the post now. With visibility monotone, that is exactly "after minus before", read from state
-  and never from a clock. The announce sweeper stamps `feedNotifiedAt` and reads its recipients in
-  ONE transaction, under the same lock. So:
+- **Who is notified** (`association_repost`) - AMENDED 2026-12-03, see
+  [the repost audience](#the-repost-audience-owner-2026-12-03-amending-d38): an ENTITY post's repost
+  tells the carrier's readers whom NO notification has ever told about the post - the newly reached
+  AND the readers who already saw it and were never told - minus its author and the member who
+  reposts. (Until 2026-12-03 only "the readers who see the post FOR THE FIRST TIME": that remains
+  the rule for a PERSONAL post, D38b.) The republication transaction locks the post row
+  (`FOR UPDATE`) and reads the audience under it. The announce sweeper stamps `feedNotifiedAt` and
+  reads its recipients in ONE transaction, under the same lock. So:
   - a republication before the first announce adds nothing of its own, and the sweep tells
     everyone;
-  - a republication after it tells only the new readers;
-  - nobody is told twice.
+  - a republication after it tells the carrier's never-told readers;
+  - nobody is told twice: the rows are written under the lock and are what the next one reads.
 - **Removal**: hiding a post (moderation, manual or automatic) deletes its republications and its
   pending repost proposals in the same transaction. Deleting a post cascades through the foreign
   key and the trigger.
@@ -1715,6 +1717,44 @@ run against a real PostgreSQL with 073 applied:
 - hide and delete removing everything.
 
 A control that drops the `NOT visible-before` term from the newly-reached SQL fails 3 cases.
+
+### The repost audience (owner, 2026-12-03, amending D38)
+
+The owner asked: when an association reposts a post, is its audience notified? It should be. It
+was, but only the readers the repost newly reached; a reader of the republisher who already saw the
+post (a member of both associations, a reader who joined a space after the announcement) was told by
+nothing. **Decision:** an ENTITY post's repost tells the republisher's readers whom no notification
+has ever told about that post, so the same audience a new post by that association would tell, with
+**at most one notification per person per post, across the announcement and every repost**.
+
+- **Who** (`NOTIFY_ON_ASSOCIATION_REPOST_SQL`, asked under the post row's lock): the carrier's
+  readers the "Entre étudiants" and institution gates admit, minus the post's author and the member
+  who reposts, minus any reader on either side of a block with either, minus every reader who has a
+  `post_notifications` row for the post **of any type** (the announcement, an earlier repost, a
+  member repost, a trend, a mention). A reader who cannot see the post is told as before (D38).
+- **Once, from durable state, never a clock.** The rows are the ledger. They are written INSIDE the
+  republication's transaction (`createNotificationRows` on its manager), the push after the commit:
+  written after it, two carriers republishing at once would each read an empty ledger and tell the
+  same reader twice. A sweep that tells everyone before the first announce still leaves its rows.
+- **The retention is honest.** Rows are purged after 90 days (`NOTIFICATION_RETENTION_DAYS`), so
+  "no row" proves nothing for an older announcement: the never-told group is asked only while
+  `feedNotifiedAt` is younger than that. Past it, only the newly reached are told, as before. A
+  repost of a three-month-old post therefore notifies almost nobody rather than everybody again.
+- **Mutes and the `posts` switch** are the push's, keyed on the republishing association (bell,
+  `association_push_mutes`, `fanOutPush`): the row is written, the push is withheld. Text unchanged:
+  "X a relayé une publication".
+- **A personal post (D38b) is unchanged**: it is announced to its author's followers only, so "every
+  reader who sees it" would be a new audience for it, not the same one.
+- **Charter, principle 3 (your attention is not for sale).** A repost is a second reason to ring for
+  something the reader may already know. The rule that makes it acceptable is the cap: one notice per
+  person per post, ever, whoever reposts it and however many times, and never one the person's own
+  switches or blocks refuse. Without the cap, three associations reposting one post would ring a
+  member of all three three times; with it they ring once. Principle 1 (your messages are yours:
+  blocks) and principle 2 (the essential is never lost: the row stays when the push is withheld) hold.
+- **Measured** on 20,000 readers, 5,000 reached, 400,000 other rows: 2.73 s without the "never told"
+  clause, 2.85 s with it (about 4%); the cost is the existing visibility predicate. A
+  (postId, recipientId) index was tried and **not chosen by the planner** (about 10 rows per reader on
+  the existing `recipientId` index), so no migration was added.
 
 ### D38b - a personal post republished with its author's consent (decided 2026-10-19, as built)
 
@@ -3000,8 +3040,10 @@ ordinary review.
   follower" are live, and each user should be told once that followers now see their posts across
   spaces. Proof: WP-F5's matrix, and the Opus review.
 - **Notification volume.** A follow request is one push to one person; a repost notifies only the
-  newly reached, under the D38 lock, so a repost of a widely seen post notifies almost nobody.
-  Proof: the newly-reached spec counting zero for readers who already saw the post.
+  readers no notification has told about the post, under the D38 lock, so a repost of a widely seen
+  post notifies almost nobody (a member repost: the newly reached; an association's repost since
+  2026-12-03: also the never-told, [at most one notice per person per post](#the-repost-audience-owner-2026-12-03-amending-d38)).
+  Proof: the specs counting zero for readers who already have a row.
 
 ### WP-F5 - accepted followers read across spaces, as built (2026-10-31)
 

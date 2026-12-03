@@ -778,6 +778,44 @@ export const NEWLY_REACHED_BY_REPUBLICATION_SQL = `SELECT nr_user.id FROM users 
     AND NOT ${postVisibleToUserSql('nr_post', 'nr_user')}`;
 
 /**
+ * WHO IS TOLD WHEN ASSOCIATION `$2` REPUBLISHES ENTITY POST `$1` AFTER ITS ANNOUNCEMENT (owner,
+ * 2026-12-03, amending D38; `$3` is the member who republishes, `$4` the retention of a notification
+ * row, `NOTIFICATION_RETENTION_DAYS`): the carrier's readers - minus the post's author and the member republishing - whom NO
+ * notification of ANY kind has ever told about this post. Two groups, one rule:
+ * - the readers it newly reaches (they cannot see the post now - D38 as it was);
+ * - the readers who could already see it and were never told (they joined a space, or an
+ *   association, after the announcement).
+ *
+ * AT MOST ONE NOTIFICATION PER READER PER POST, from durable state: the `post_notifications` rows of
+ * the post, whatever their type, probed per candidate through the existing `recipientId` index
+ * (no new index: measured, a (postId, recipientId) one is never chosen at ~50 rows per reader, and
+ * the clause costs about 4% of the query, docs/wiki/profiles-and-access.md). The announcement, an earlier repost, a member's repost, a trend, a mention: each leaves its
+ * row, so a second repost tells nobody it already told. The rows are purged after `$4` days, so the
+ * second group is asked only while the announcement (`feedNotifiedAt`) is younger than that: past
+ * it, the absence of a row proves nothing, and a reader the announcement told would be told again.
+ * The first group needs no horizon: a reader who cannot see the post was never told by the
+ * announcement, and any later row of theirs is still answered while it exists.
+ *
+ * NEVER A READER ON EITHER SIDE OF A BLOCK with the post's author or with the member republishing:
+ * the feed hides a blocked person's posts. A MUTE and the `posts` category switch are the push's
+ * (`PostNotificationsService.fanOutPush`, keyed on the republishing association): the row stays.
+ */
+export const NOTIFY_ON_ASSOCIATION_REPOST_SQL = `SELECT nr_user.id FROM users nr_user
+  JOIN posts nr_post ON nr_post.id = $1
+  WHERE nr_user.id NOT IN (nr_post."authorId", $3::varchar)
+    AND EXISTS (SELECT 1 FROM associations nr_carrier
+      WHERE nr_carrier.id = $2::uuid AND NOT COALESCE(nr_carrier.archived, false))
+    AND ${associationVisibleToUserSql('$2::uuid', 'nr_user')}
+    AND ${postPublicAdmitsUserSql('nr_post', 'nr_user')}
+    AND NOT EXISTS (SELECT 1 FROM post_notifications nr_told
+      WHERE nr_told."postId" = nr_post.id::text AND nr_told."recipientId" = nr_user.id)
+    AND NOT EXISTS (SELECT 1 FROM user_blocks nr_block
+      WHERE (nr_block."blockerId" = nr_user.id AND nr_block."blockedId" IN (nr_post."authorId", $3::varchar))
+         OR (nr_block."blockedId" = nr_user.id AND nr_block."blockerId" IN (nr_post."authorId", $3::varchar)))
+    AND (NOT ${postVisibleToUserSql('nr_post', 'nr_user')}
+         OR nr_post."feedNotifiedAt" > now() - make_interval(days => $4::int))`;
+
+/**
  * `NEWLY_REACHED_BY_REPUBLICATION_SQL` for a PERSONAL post (D38b), with two more terms:
  * - never a reader on either side of a block with the author: the feed hides a blocked author's
  *   posts, so telling them would be a notification about a post they are never shown;

@@ -14,7 +14,7 @@ import { AssociationPermissionFlag } from '../associations/entities/association-
 import { RedisService } from '../common/redis/redis.service';
 import { previewOf } from '../push/push-content';
 import {
-  NEWLY_REACHED_BY_REPUBLICATION_SQL,
+  NOTIFY_ON_ASSOCIATION_REPOST_SQL,
   newlyReachedByPersonalRepublicationSql,
   postVisibleToViewerSql,
   postPublicAdmitsUserSql,
@@ -30,6 +30,7 @@ import { PostRepublication } from './entities/post-republication.entity';
 import { PostNotificationsService } from './post-notifications.service';
 import { invalidatePostListCache } from './post-list-cache';
 import { lockPostRow, REPUBLISHING_ASSOCIATION_TYPES } from './republication-sql';
+import { NOTIFICATION_RETENTION_DAYS } from './notification-retention';
 import { isExpiredPost, type StoredPostKind } from './reel.constants';
 import { describeError } from '../common/log.utils';
 
@@ -342,6 +343,11 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
    * readers who see it for the first time - `NEWLY_REACHED_BY_REPUBLICATION_SQL`, asked BEFORE the
    * row exists. The idempotence is the primary key: a second republication of the pair is a 409.
    *
+   * AN ENTITY POST'S AUDIENCE (owner, 2026-12-03, amending D38): the republisher's readers whom no
+   * notification of any kind has told about the post - the newly reached and the readers who already
+   * saw it - read from the `post_notifications` rows, which are written HERE, under this lock, so a
+   * concurrent republication reads them ([profiles-and-access](docs/wiki/profiles-and-access.md)).
+   *
    * A PERSONAL post (D38b) is announced to its author's FOLLOWERS only, never to everyone who sees
    * it, so "the sweep will tell them" holds for the followers alone: before the first announce, the
    * readers newly reached who do NOT follow the author are told here, and the sweep tells the
@@ -368,7 +374,14 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
         associationId,
       ]);
     } else if (announced) {
-      newly = await manager.query(NEWLY_REACHED_BY_REPUBLICATION_SQL, [post.id, associationId]);
+      // WHO WAS NEVER TOLD (owner, 2026-12-03, amending D38): the newly reached AND the readers who
+      // already saw the post without a notification, never one told by any kind of row.
+      newly = await manager.query(NOTIFY_ON_ASSOCIATION_REPOST_SQL, [
+        post.id,
+        associationId,
+        actorId,
+        NOTIFICATION_RETENTION_DAYS,
+      ]);
     }
     const inserted: unknown[] = await manager.query(
       `INSERT INTO post_republications ("postId", "associationId", "republishedBy")
@@ -387,6 +400,26 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       [post.id, associationId, actorId]
     );
     const recipientIds = newly.map((r) => r.id);
+    // AN ENTITY POST'S ROWS ARE WRITTEN HERE, UNDER THE POST'S LOCK: "told once" is read from them,
+    // so a second republication waiting on the lock must find them. Written after the commit they
+    // would be a window in which two carriers tell the same reader. The pushes go after the commit.
+    const republisher =
+      personal || recipientIds.length === 0
+        ? null
+        : await this.loadAssociation(associationId, manager);
+    if (republisher) {
+      await this.notifications.createNotificationRows({
+        manager,
+        type: 'association_repost',
+        postId: post.id,
+        actorId,
+        actorName: republisher.name,
+        associationId: republisher.id,
+        associationLogoUrl: republisher.logoUrl,
+        text: previewOf(post.markdown ?? ''),
+        rows: recipientIds.map((recipientId) => ({ recipientId, meta: null })),
+      });
+    }
     this.logger.log(
       `[REPOST] ${post.id.slice(0, 8)} republished by ${associationId.slice(0, 8)} ` +
         `(actor ${actorId.slice(0, 8)}, personal=${personal}, announced=${announced}, ` +
@@ -396,9 +429,34 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       newlyReached: recipientIds.length,
       after: async () => {
         await this.dropFeedCache();
-        await this.tellNewlyReached(post, associationId, actorId, recipientIds);
+        if (republisher) await this.pushToTold(post, republisher, actorId, recipientIds);
+        else await this.tellNewlyReached(post, associationId, actorId, recipientIds);
       },
     };
+  }
+
+  /** The push of the rows `writeRepublication` wrote: the bell, mutes and category switch decide per reader. */
+  private async pushToTold(
+    post: PostRow,
+    republisher: AssociationRow,
+    actorId: string,
+    recipientIds: string[]
+  ): Promise<void> {
+    try {
+      await this.notifications.pushNotice({
+        recipientIds,
+        type: 'association_repost',
+        actorId,
+        actorName: republisher.name,
+        associationId: republisher.id,
+        associationLogoMediaId: republisher.logoMediaId,
+        text: previewOf(post.markdown ?? ''),
+        pushData: { postId: post.id },
+      });
+    } catch (e: unknown) {
+      // The rows are committed; what a failure loses is the push, and this line is all it leaves.
+      this.logger.warn(`[REPOST] ${post.id} republished, rows written but the push failed`, e);
+    }
   }
 
   /** "X a relaye une publication": to the readers the republication reached first. Best effort. */
@@ -467,8 +525,8 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
     return post;
   }
 
-  async loadAssociation(id: string): Promise<AssociationRow | null> {
-    const rows: AssociationRow[] = await this.repo.manager.query(
+  async loadAssociation(id: string, manager?: EntityManager): Promise<AssociationRow | null> {
+    const rows: AssociationRow[] = await (manager ?? this.repo.manager).query(
       `SELECT id, name, type, "logoUrl", "logoMediaId" FROM associations WHERE id = $1`,
       [id]
     );

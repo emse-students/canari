@@ -17,7 +17,7 @@
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { DataSource } from 'typeorm';
+import { DataSource, type EntityManager } from 'typeorm';
 import {
   BadRequestException,
   ConflictException,
@@ -58,6 +58,8 @@ const USERS: Record<string, { campus: string | null; formation: string | null }>
   lister: { campus: 'saint-etienne', formation: 'ICM' },
   // A NAMED READER (read grant on ICM Saint-Etienne) with no space, who may publish as A3 (WP7).
   gMember: { campus: null, formation: null },
+  // An ICM Saint-Etienne student who may publish as A2 and is also a member of it.
+  pSe: { campus: 'saint-etienne', formation: 'ICM' },
 };
 
 const A1 = '00000000-0000-4000-8000-00000000a001'; // (ICM, saint-etienne)
@@ -72,6 +74,7 @@ const POSTS: {
   associationId: string | null;
   announced: boolean;
   hidden?: boolean;
+  announcedDaysAgo?: number;
 }[] = [
   { id: P(1), authorId: 'aSe', associationId: A1, announced: true },
   { id: P(2), authorId: 'aSe', associationId: null, announced: true },
@@ -83,6 +86,18 @@ const POSTS: {
   { id: P(8), authorId: 'aSe', associationId: A1, announced: true },
   // WP-F6: an entity post a Gardanne officer sees ONLY through a member's repost.
   { id: P(9), authorId: 'aSe', associationId: A1, announced: true },
+  // The repost audience (owner, 2026-12-03): each post below isolates one rule of it.
+  // P(10): A1's post; its announce told dSe, pSe and lister - not eSe, a member of A2.
+  { id: P(10), authorId: 'aSe', associationId: A1, announced: true },
+  // P(11): A1's post; its announce told eSe.
+  { id: P(11), authorId: 'aSe', associationId: A1, announced: true },
+  // P(12): an A1 post whose AUTHOR is a Gardanne reader of A2.
+  { id: P(12), authorId: 'bGa', associationId: A1, announced: true },
+  // P(13), P(14): A1's posts, for the blocks.
+  { id: P(13), authorId: 'aSe', associationId: A1, announced: true },
+  { id: P(14), authorId: 'aSe', associationId: A1, announced: true },
+  // P(15): A1's post, announced 100 days ago - past the retention of a notification row.
+  { id: P(15), authorId: 'aSe', associationId: A1, announced: true, announcedDaysAgo: 100 },
 ];
 
 maybe('republication and proposals against PostgreSQL (migrations 071-073)', () => {
@@ -90,7 +105,13 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
   let ds: DataSource;
   let republications: RepublicationsService;
   let proposals: ProposalsService;
-  const told: { type: string; postId: string; recipientIds: string[]; actorName?: string }[] = [];
+  const told: {
+    type: string;
+    postId: string;
+    recipientIds: string[];
+    actorName?: string;
+    associationId?: string;
+  }[] = [];
 
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
 
@@ -138,6 +159,9 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       CREATE TABLE user_follows ("followerUserId" varchar(255), "followedUserId" varchar(255),
         status varchar(16) NOT NULL DEFAULT 'pending');
       CREATE TABLE user_blocks ("blockerId" varchar(255), "blockedId" varchar(255));
+      CREATE TABLE post_notifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        "recipientId" varchar(255) NOT NULL, type varchar NOT NULL, "postId" varchar NOT NULL,
+        "createdAt" timestamptz NOT NULL DEFAULT now());
     `);
     await q(
       `INSERT INTO associations (id, name, slug, type) VALUES
@@ -173,7 +197,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
     }
     await q(
       `INSERT INTO association_members ("associationId", "userId", permissions) VALUES
-         ($1, 'aSe', $4), ($2, 'bGa', $4), ($2, 'eSe', $4), ($3, 'lister', $4)`,
+         ($1, 'aSe', $4), ($2, 'bGa', $4), ($2, 'eSe', $4), ($3, 'lister', $4), ($2, 'pSe', $4)`,
       [A1, A2, L, POST_AS]
     );
     await q(
@@ -193,7 +217,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
           p.associationId,
           p.hidden ?? false,
           `post ${p.id.slice(-1)}`,
-          p.announced ? new Date() : null,
+          p.announced ? new Date(Date.now() - (p.announcedDaysAgo ?? 0) * 86_400_000) : null,
         ]
       );
     }
@@ -204,6 +228,39 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       canPostAs: (userId: string, associationId: string) => holds(userId, associationId, POST_AS),
     } as unknown as AssociationsService;
     const notifications = {
+      // The repost writes its rows IN ITS TRANSACTION (`createNotificationRows`) and pushes after.
+      createNotificationRows: async (data: {
+        manager: EntityManager;
+        type: string;
+        postId: string;
+        actorId: string;
+        rows: { recipientId: string }[];
+      }) => {
+        const rows = data.rows.filter((r) => r.recipientId !== data.actorId);
+        for (const r of rows) {
+          await data.manager.query(
+            `INSERT INTO post_notifications ("recipientId", type, "postId") VALUES ($1, $2, $3)`,
+            [r.recipientId, data.type, data.postId]
+          );
+        }
+        return rows.length;
+      },
+      pushNotice: (data: {
+        type: string;
+        actorId: string;
+        actorName?: string;
+        associationId?: string;
+        pushData?: Record<string, string>;
+        recipientIds: string[];
+      }) => {
+        const recipientIds = [...new Set(data.recipientIds)].filter((id) => id !== data.actorId);
+        told.push({
+          ...data,
+          postId: data.pushData?.postId ?? '',
+          recipientIds: recipientIds.sort(),
+        });
+        return Promise.resolve(recipientIds.length);
+      },
       // `createNotifications` drops the actor from its own recipients; the stand-in does the same.
       createNotifications: (data: {
         type: string;
@@ -322,14 +379,15 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
     it('republishes at once, and tells ONLY those who see the post for the first time', async () => {
       expect(await sees(P(1), 'cGa')).toBe(false);
       const result = await republications.republish(P(1), A2, 'eSe', false);
-      // Gardanne: bGa (a member of A2, who could not see A1's post) and cGa. Not the ICM readers.
-      expect(result.newlyReached).toBe(2);
+      // Gardanne: bGa (a member of A2, who could not see A1's post) and cGa; and pSe, a member of A2
+      // who already sees it and was never told (2026-12-03). Not the other ICM readers.
+      expect(result.newlyReached).toBe(3);
       expect(told).toEqual([
         expect.objectContaining({
           type: 'association_repost',
           postId: P(1),
           actorName: 'A2',
-          recipientIds: ['bGa', 'cGa'],
+          recipientIds: ['bGa', 'cGa', 'pSe'],
         }),
       ]);
       expect(await sees(P(1), 'cGa')).toBe(true);
@@ -360,6 +418,83 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       expect(result.newlyReached).toBe(0);
       expect(told).toEqual([]);
       expect(await sees(P(3), 'cGa')).toBe(true);
+    });
+
+    describe('the audience of a repost (owner, 2026-12-03, amending D38)', () => {
+      const noteTold = (postId: string, ...users: string[]) =>
+        Promise.all(
+          users.map((u) =>
+            q(
+              `INSERT INTO post_notifications ("recipientId", type, "postId") VALUES ($1, 'association_post', $2)`,
+              [u, postId]
+            )
+          )
+        );
+      const rowsOf = async (postId: string) =>
+        (
+          (await q(`SELECT "recipientId" FROM post_notifications WHERE "postId" = $1 ORDER BY 1`, [
+            postId,
+          ])) as { recipientId: string }[]
+        ).map((r) => r.recipientId);
+
+      it('tells a reader who could already see the post and was NEVER told, with the newly reached', async () => {
+        // The announce of P(10) told dSe, pSe and lister. eSe (a member of A2) sees it too, joined
+        // after the announce and has no row; bGa and cGa are newly reached.
+        await noteTold(P(10), 'dSe', 'pSe', 'lister');
+        const result = await republications.republish(P(10), A2, 'pSe', false);
+        expect(told).toEqual([
+          expect.objectContaining({
+            type: 'association_repost',
+            associationId: A2,
+            postId: P(10),
+            recipientIds: ['bGa', 'cGa', 'eSe'],
+          }),
+        ]);
+        expect(result.newlyReached).toBe(3);
+        expect(await rowsOf(P(10))).toEqual(['bGa', 'cGa', 'dSe', 'eSe', 'lister', 'pSe']);
+      });
+
+      it('a SECOND repost tells nobody who already has a row, whatever its kind', async () => {
+        // L reaches ICM Saint-Etienne, every reader of which now has a row for P(10).
+        await republications.republish(P(10), L, 'lister', false);
+        expect(told).toEqual([]);
+      });
+
+      it('never tells a reader the announce already told', async () => {
+        await noteTold(P(11), 'eSe');
+        await republications.republish(P(11), A2, 'pSe', false);
+        // A2's readers: bGa, cGa, eSe (who has a row), pSe (the actor).
+        expect(told).toEqual([expect.objectContaining({ recipientIds: ['bGa', 'cGa'] })]);
+      });
+
+      it('never tells the post author, nor the member who reposts', async () => {
+        await republications.republish(P(12), A2, 'pSe', false);
+        // P(12) was written by bGa, a reader of A2; pSe pressed the button.
+        expect(told).toEqual([expect.objectContaining({ recipientIds: ['cGa', 'eSe'] })]);
+      });
+
+      it('respects a block with the post author, and with the member who reposts', async () => {
+        await q(
+          `INSERT INTO user_blocks ("blockerId", "blockedId") VALUES ('cGa', 'aSe'), ('eSe', 'pSe')`
+        );
+        await republications.republish(P(13), A2, 'pSe', false);
+        // cGa blocked the post's author; eSe blocked the reposter: only bGa is left.
+        expect(told).toEqual([expect.objectContaining({ recipientIds: ['bGa'] })]);
+        await q(`DELETE FROM user_blocks`);
+        told.length = 0;
+        await q(`INSERT INTO user_blocks ("blockerId", "blockedId") VALUES ('pSe', 'bGa')`);
+        await republications.republish(P(14), A2, 'pSe', false);
+        // The reposter blocked bGa: the other way round counts too.
+        expect(told).toEqual([expect.objectContaining({ recipientIds: ['cGa', 'eSe'] })]);
+        await q(`DELETE FROM user_blocks`);
+      });
+
+      it('asks the never-told only while the announce is within the retention of a row', async () => {
+        // P(15) was announced 100 days ago: its rows may have been purged, so eSe is NOT told on a
+        // guess; the newly reached are (D38 as it was).
+        await republications.republish(P(15), A2, 'pSe', false);
+        expect(told).toEqual([expect.objectContaining({ recipientIds: ['bGa', 'cGa'] })]);
+      });
     });
 
     it('lets the association withdraw its own republication, and nobody else', async () => {
@@ -396,7 +531,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
           type: 'repost_proposed',
           postId: A2,
           actorName: 'A1',
-          recipientIds: ['bGa', 'eSe'],
+          recipientIds: ['bGa', 'eSe', 'pSe'],
         }),
       ]);
       // Nothing is visible yet: a proposal is a question, not a republication.
@@ -434,7 +569,10 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       expect(await sees(P(5), 'cGa')).toBe(true);
       // The acceptor is the actor; cGa is the one Gardanne reader left to tell.
       expect(told).toEqual([
-        expect.objectContaining({ type: 'association_repost', recipientIds: ['cGa'] }),
+        expect.objectContaining({
+          type: 'association_repost',
+          recipientIds: ['cGa', 'eSe', 'pSe'],
+        }),
       ]);
       await expect(proposals.accept(pending.id, 'bGa', false)).rejects.toBeInstanceOf(
         ConflictException
