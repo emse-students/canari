@@ -203,7 +203,7 @@ describe('a frame the archive replay consumed', () => {
       getLocalGroups: vi.fn().mockReturnValue([GROUP]),
       createDecryptSession: vi.fn().mockResolvedValue({
         decryptPage: vi.fn().mockResolvedValue(results),
-        finish: vi.fn().mockResolvedValue(undefined),
+        finish: vi.fn().mockResolvedValue(true),
       }),
       // The page after the primed one is empty, which is what ends the walk.
       fetchHistory: vi.fn().mockResolvedValue({ rows: [] }),
@@ -531,7 +531,7 @@ describe('the mailbox barrier', () => {
     const decryptPage = vi.fn().mockResolvedValue([{ ok: true, plaintext: null }]);
     const createDecryptSession = vi
       .fn()
-      .mockResolvedValue({ decryptPage, finish: vi.fn().mockResolvedValue(undefined) });
+      .mockResolvedValue({ decryptPage, finish: vi.fn().mockResolvedValue(true) });
     const waitForMessageQueueIdle = vi.fn().mockReturnValue(drained);
     const mlsService = createMlsServiceStub({
       getLocalGroups: vi.fn().mockReturnValue([GROUP]),
@@ -671,7 +671,7 @@ describe('the walk is bounded by the head observed at its start', () => {
         decryptPage: vi
           .fn()
           .mockResolvedValue(primedFirstPage.rows.map(() => ({ ok: true, plaintext: null }))),
-        finish: vi.fn().mockResolvedValue(undefined),
+        finish: vi.fn().mockResolvedValue(true),
       }),
     });
     await replayConversationHistory({
@@ -740,7 +740,7 @@ describe("this device's own rows in the shared archive", () => {
       fetchHistory: vi.fn().mockResolvedValue({ rows: [] }),
       createDecryptSession: vi
         .fn()
-        .mockResolvedValue({ decryptPage, finish: vi.fn().mockResolvedValue(undefined) }),
+        .mockResolvedValue({ decryptPage, finish: vi.fn().mockResolvedValue(true) }),
     });
     await replayConversationHistory({
       mlsService,
@@ -851,7 +851,7 @@ describe('an archive row whose sender does not match MLS', () => {
       getLocalGroups: vi.fn().mockReturnValue([GROUP]),
       createDecryptSession: vi.fn().mockResolvedValue({
         decryptPage: vi.fn().mockResolvedValue([{ ok: true, plaintext, sender: verified }]),
-        finish: vi.fn().mockResolvedValue(undefined),
+        finish: vi.fn().mockResolvedValue(true),
       }),
       fetchHistory: vi.fn().mockResolvedValue({ rows: [] }),
     });

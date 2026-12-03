@@ -42,7 +42,12 @@ import { noteUnackedFrame, refusedBacklogIsQueued } from './unackedFrames';
 import type { IStorage, StoredMessage } from '$lib/db';
 import { saveMessagesIfAbsentIsolated } from '$lib/db/rowWriteFailure';
 import type { ChatMessage } from '$lib/types';
-import { frameFingerprint, hasFrameBeenProcessed, noteFrameProcessed } from '../inboundFrameLedger';
+import {
+  frameFingerprint,
+  hasFrameBeenProcessed,
+  noteFrameProcessed,
+  takeFrameDispatchFailed,
+} from '../inboundFrameLedger';
 import {
   answerAfterMailboxDrained,
   isReconcileRaised,
@@ -58,6 +63,7 @@ import { forgetBackgroundJoin, takeBackgroundJoined } from '$lib/utils/chat/back
 import {
   hasHistoryFrameBeenConsumed,
   markHistoryFrameConsumed,
+  retractFrameConsumed,
   noteFrameConsumed,
 } from '$lib/utils/chat/history';
 import type { IncomingDeliveryMeta } from '../incomingDelivery';
@@ -1407,6 +1413,15 @@ async function handleKnownGroup({
    * the durable set is capped at 5 000 and survives it.
    */
   const handleUnreadableFrame = (reason: string, diagnosis: string): void => {
+    // A COPY OF A FRAME WHOSE DISPATCH THREW is not a duplicate: its generation is spent, its effect
+    // never landed (`retractFrameConsumed`). Asked first, and read once - one failure, one repair.
+    if (takeFrameDispatchFailed(groupId, fingerprint)) {
+      log(
+        `[MLS] LOST frame for ${convoKey.slice(0, 8)}… from ${sender}: it decrypted earlier in this session and its dispatch threw - its effect never landed (${reason}, frame ${fingerprint})`
+      );
+      void raiseReconcile(mlsService, groupId, log);
+      return;
+    }
     const seenLive = hasFrameBeenProcessed(groupId, fingerprint);
     // Named separately from `seenLive` so the log says WHICH path had already read this frame. A
     // duplicate is normal in both cases and a defect in neither, but "the replay got here first" and
@@ -1480,6 +1495,13 @@ async function handleKnownGroup({
    * way.
    */
   let consumedNoted = false;
+  /**
+   * Whether a throw from this frame's dispatch leaves its effect KEPT for a later write: a message
+   * (text, reply, media) whose add threw is kept by `useMessaging.addMessageToChat` with its
+   * `frameId`, so its marks stay. Anything else - a reaction, a system event, a call signal - has
+   * nobody keeping it, so its consumption is taken back ({@link retractFrameConsumed}).
+   */
+  let dispatchKeepsItsEffect = false;
   const noteConsumed = (): void => {
     if (consumedNoted) return;
     consumedNoted = true;
@@ -1600,6 +1622,7 @@ async function handleKnownGroup({
     // THE DISPATCH HAS ITS OWN CATCH (review of #3851): a throw from here on is NOT a decrypt
     // failure - the frame decrypted and its generation is spent - so the arms below that read one
     // (a re-add, an ack) must never see it. Classified HERE, by position, as a type.
+    dispatchKeepsItsEffect = Boolean(msg.text || msg.reply || msg.media);
     try {
       // NO ROW, OR A DISPATCH THAT MAY AWAIT A CHECKPOINT: settled BEFORE it ({@link keepsRowOwed}).
       if (!keepsRowOwed(msg)) settleRow();
@@ -1743,6 +1766,19 @@ async function handleKnownGroup({
         e.cause
       );
       noteUnackedFrame(groupId, 'dispatch-failed');
+      // ITS REDELIVERY MUST READ AS A LOSS, NOT A DUPLICATE (review of #3851): nothing keeps the
+      // effect of a frame that carried no message, so the marks that would call its next copy
+      // "already read" are taken back - that copy raises the reconcile instead of a silent ack.
+      if (consumedNoted && !dispatchKeepsItsEffect) {
+        retractFrameConsumed(userId, groupId, fingerprint);
+        // AND A CHECKPOINT AFTER IT (review of #4382): one taken during the dispatch's awaits may have
+        // made the mark durable already, and the retraction is only in memory until the next one - a
+        // kill before it, and the reload reads the mark back and acks the copy as a duplicate.
+        statePersister.persistNow('retraction');
+        log(
+          `[MLS] Frame ${fingerprint} of ${convoKey.slice(0, 8)}… carried no message and its dispatch threw - its consumption is taken back, so its redelivery is judged a loss and reconciled`
+        );
+      }
       return false;
     }
     const err = String(e);

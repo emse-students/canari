@@ -1666,7 +1666,7 @@ export class WebMlsService extends BaseMlsService {
         decryptPage: (msgs) => seq.decryptPage(msgs),
         finish: async () => {
           try {
-            await seq.finish();
+            return await seq.finish();
           } finally {
             // The sequential path mutates the live client in place: no snapshot, so no swap and no
             // rewind - nothing here can rewind a ratchet.
@@ -1701,20 +1701,22 @@ export class WebMlsService extends BaseMlsService {
              * Refusing costs nothing: the decrypted plaintexts were already handed to the caller,
              * so only the catch-up's ratchet advance is thrown away, and the next replay redoes it.
              */
-            // The verdict is not read here because a REFUSAL reports itself: `installUnlessOvertaken`
-            // warns with the reason before returning false, so a caller storing the boolean would be
-            // a second place to keep the same fact - which is what the field deleted with this line
-            // was, written five times and read nowhere.
-            await this.installUnlessOvertaken(
+            // The REFUSAL reports itself (`installUnlessOvertaken` warns with the reason); the verdict
+            // is handed to the walk, which publishes its seen marks only for an installed advance
+            // (`publishWalkMarks`) - a mark for a discarded advance skips frames nobody read.
+            return await this.installUnlessOvertaken(
               `catch-up (${groupId.slice(0, 8)}…)`,
               mutationsAtSnapshot,
               () => this.reloadClientFromPlainState(finalState)
             );
           }
+          // Nothing decrypted: the live client already holds everything this session touched.
+          return true;
         } catch (e) {
           // A page or finalize failed: leave the live client at the untouched snapshot
           // (worker mode never mutates it). The conversation is retried on the next catch-up.
           console.warn('[MLS] decrypt session finalize failed, live client left at snapshot:', e);
+          return false;
         } finally {
           this.endCatchUp(groupId);
           session.dispose();

@@ -492,6 +492,55 @@ export class MessagingController {
   }
 
   /**
+   * A client stating an event of its rows-before-ratchet order (`rowHealthReport.ts` in the frontend,
+   * review of #3851): an EPISODE of application acks withheld because their rows are shown and not
+   * stored (`acks-withheld`, reported when it opens and when it closes, with its count), or a row its
+   * store refused for what it is and dropped (`poison-row`, with the refusal's DOMException name).
+   *
+   * A MEASUREMENT, like `mls/sender-mismatch`: stores nothing, one line per report (WARN, INFO for an
+   * episode that closed), so the RATE against the population - how many devices, how often, which
+   * `errorName`, an episode opened and never closed - is one query of this service's log, not a
+   * support ticket. Every field is an
+   * allowlist, a bounded integer or goes through `sanitizeLogValue`, so no body writes a line of its
+   * own. The reporter is the authenticated user and device, never a field of the body.
+   */
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
+  @Post('mls/row-health')
+  reportRowHealth(
+    @Headers('x-user-id') authUserId: string | undefined,
+    @Headers('x-canari-device') reporterDeviceId: string | undefined,
+    @Body()
+    body: {
+      kind?: unknown;
+      phase?: unknown;
+      count?: unknown;
+      errorName?: unknown;
+      platform?: unknown;
+    }
+  ): { recorded: true } {
+    const kind =
+      body.kind === 'acks-withheld' || body.kind === 'poison-row' ? body.kind : 'invalid';
+    const platform =
+      body.platform === 'web' || body.platform === 'tauri' ? body.platform : 'invalid';
+    const count =
+      Number.isSafeInteger(body.count) && (body.count as number) >= 0
+        ? String(body.count)
+        : 'invalid';
+    const detail =
+      kind === 'acks-withheld'
+        ? `phase=${body.phase === 'opened' || body.phase === 'closed' ? body.phase : 'invalid'}`
+        : `errorName=${sanitizeLogValue(body.errorName)}`;
+    const line =
+      `[ROW_HEALTH] kind=${kind} reporter=${sanitizeDevicePairLogValue(authUserId, reporterDeviceId)} ` +
+      `platform=${platform} count=${count} ${detail}`;
+    // AN EPISODE THAT CLOSED IS THE GOOD NEWS: said at INFO, so a WARN count is the episodes opened
+    // and the rows dropped, never the recoveries.
+    if (kind === 'acks-withheld' && body.phase === 'closed') this.logger.log(line);
+    else this.logger.warn(line);
+    return { recorded: true };
+  }
+
+  /**
    * A client stating it saw what a private conversation must never show: two trees at one epoch
    * (`fork`, a frame whose signed epoch fingerprint is not the receiver's), or restored history whose
    * author signature does not verify (`forged-history`). The UI comes later; this ERROR line is where
