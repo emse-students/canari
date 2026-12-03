@@ -31,8 +31,15 @@ object ProcessExitLine {
 
     /** What the system recorded of one process death; the fields the line carries. */
     data class Exit(val reason: Int, val importance: Int, val status: Int, val atMs: Long, val pid: Int = 0) {
-        /** The identity of this record: the process id and the instant, compared for EQUALITY only. */
-        val key: String get() = "$pid:$atMs"
+        /**
+         * The identity of this record: the instant the system stamped it with, compared for EQUALITY
+         * only (2026-12-03). The system never changes a record's timestamp, so the same death read at
+         * two starts has the same key.
+         */
+        val key: String get() = atMs.toString()
+
+        /** The identity the 1.8.4 marker stored (`pid:instant`), read once to seed [seeded]. */
+        val legacyKey: String get() = "$pid:$atMs"
     }
 
     /** One line to write: its level, its text, and the record it reports. */
@@ -111,19 +118,46 @@ object ProcessExitLine {
     }
 
     /**
-     * The deaths not reported yet, OLDEST first. `records` is the system's list, newest first; the
-     * ones in front of `lastKey` (the identity of the newest record already reported) are new. The
-     * test is EQUALITY of an identity, never an ordering of wall-clock times: a clock corrected
-     * backwards cannot silence later deaths. A `lastKey` absent from the list (evicted, or never
-     * set) reports every record given (at most what the caller read), which also covers several
-     * deaths during direct boot.
+     * The deaths not reported yet, OLDEST first. `records` is the system's list, newest first;
+     * `reported` is the durable SET of the identities already reported. The test is EQUALITY of an
+     * identity, never an ordering of wall-clock times: a clock corrected backwards cannot silence
+     * later deaths.
+     *
+     * A SET, NOT THE NEWEST ONE (2026-12-03). The 1.8.4 marker kept only the newest identity
+     * reported, and reported everything in front of it - so once that record was no longer among
+     * those read (the caller reads a few records across every process of the package, then keeps the
+     * main one's), EVERY record read was new again: an owner's export of 2026-12-02 carried the same
+     * `excessive-resource-usage` death at several later starts. A record already in the set is
+     * never reported again, wherever it sits in the list.
      */
-    fun unreported(records: List<Exit>, lastKey: String?): List<Exit> =
-        records.takeWhile { it.key != lastKey }.asReversed()
+    fun unreported(records: List<Exit>, reported: Set<String>): List<Exit> =
+        records.filter { it.key !in reported }.asReversed()
+
+    /**
+     * The set to store once [key] was reported: [key] added, and every identity no longer among
+     * [records] forgotten - the system's list only ever loses its OLDEST records, so one that left
+     * it cannot be read again, and the set stays as small as what the system keeps.
+     */
+    fun remember(records: List<Exit>, reported: Set<String>, key: String): Set<String> {
+        val read = records.mapTo(HashSet()) { it.key }
+        return reported.filterTo(LinkedHashSet()) { it in read } + key
+    }
+
+    /**
+     * The set to start from. A stored set is it. With none, the 1.8.4 marker ([legacyMarker], the
+     * newest identity it reported, as `pid:instant`) says that record and every OLDER one in the list
+     * were reported - so the update does not report them all again. With neither, nothing was.
+     */
+    fun seeded(records: List<Exit>, stored: Set<String>?, legacyMarker: String?): Set<String> {
+        if (stored != null) return stored
+        val at = records.indexOfFirst { it.legacyKey == legacyMarker }
+        if (legacyMarker == null || at < 0) return emptySet()
+        return records.drop(at).mapTo(LinkedHashSet()) { it.key }
+    }
 
     /** What to write for a list of records: one [Report] per unreported death, oldest first. */
-    fun plan(records: List<Exit>, lastKey: String?, zone: ZoneId): List<Report> =
-        unreported(records, lastKey).map { Report(level(it), format(it, zone), it.key) }
+    fun plan(records: List<Exit>, reported: Set<String>, zone: ZoneId): List<Report> =
+        unreported(records, reported).map { Report(level(it), format(it, zone), it.key) }
 
     /** The line: one sentence, ASCII, the instant in the device's zone. */
     fun format(exit: Exit, zone: ZoneId): String {

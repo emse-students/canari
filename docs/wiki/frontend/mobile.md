@@ -3204,7 +3204,8 @@ into `userInfo`, stage `wake-fetch`, the run re-kinded to the fetched type, caus
 letter-only), the iOS app
 `CanariHandleWakeBackgroundFrame` -> `CanariHandleBackgroundFrame` for a silent frame. A failed fetch
 is a `[PUSH_WAKE]` ERROR and a notification that says the message could not be loaded - never the
-generic text. Design, failure table and the P1 interlock:
+generic text. On Android a fetch that never reached the server is also HELD and replayed once a
+network is back ([below](#a-wake-up-push-the-network-refused-is-held-too-2026-12-03)). Design, failure table and the P1 interlock:
 [push-payloads-carry-nothing](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
 
 MessagingStyle takes two `Person`s and **both** need an icon. The sender's comes from `fetchAvatar(senderId)`; ours comes from `fetchAvatar(loadUserId())` - Android attributes the inline reply to the self `Person` while the reply is in flight, so an iconless self is a blank face on the only message in that thread the user actually wrote. `MlsContextLoader.loadUserId` reads just the `userId` field of `push_context.json`, deliberately not `loadPushContext`, whose expensive half is a Keystore round trip this caller has no use for. iOS shows a single attachment image rather than a thread, so it has no self `Person` and nothing to fix there.
@@ -4274,6 +4275,171 @@ Tests (JVM, `frontend/src-tauri/android-tests`): `ServerFetchTest`, `HeldFramesT
 skipped), and the ladder cases in `PushDecryptLadderTest` (an unreachable catch-up, a yielding one and
 a locality the lock kept from being read are handed on, never left refused). Owed on the Mi 9T:
 [the reading](../backlog.d/reading-owed-a-push-the-network-refused-is-replayed-on-the-mi-9t.md).
+
+##### A wake-up push the network refused is held too (2026-12-03)
+
+**What happened.** The owner's 1.8.4 Android log of 2026-12-02 evening, Battery Saver on (20 of the
+23 lines after a failure read `powerSave=true`): 22 content-free wake pushes whose fetch failed with
+`UnknownHostException` - `[PUSH_WAKE] no response (phase=connecting)`, then `fetch FAILED ...
+stage=transport`. 12 were silent and drew nothing; 10 drew "could not be loaded". Unlike a frame
+whose decrypt could not reach the server (held above), a wake was only logged: the message appeared
+when the user opened the conversation.
+
+**The mechanism - the held-frame one, not a second one.**
+
+- **Classified where it is known, by CAUSE** (reviews of #4398, rounds 3 and 4).
+  `WakeAnswer.Outcome.Failed` carries a `WakeAnswer.Cause`, set at the throw and never read back from
+  the stage: `SILENCE` - the network said nothing about the row (the transport branch of `classify`,
+  a 5xx, 408 or 429); `WINDOW` - our own window closed first (every `WakeAnswer.deadline` phase,
+  `deadline-queued` on a pool backlog, a ticket's deadline); `FAULT` - a device fault or a defect
+  (`no-push-context`, `no-push-secret`, `uncaught`, `not-scheduled`, `unreadable-body`, via
+  `WakeAnswer.fault`); `VERDICT` - an answer about the row (a 4xx, a body that names no frame). Only
+  `SILENCE` and `WINDOW` are HELD (`Failed.held`): nothing about the row was learnt. A `FAULT` is
+  accused at ERROR and NOT held, live or replayed (a replay that meets one ends `FAILED`, dropped and
+  said; its line stays and the row stays queued for the next open): a network coming back changes
+  none of it, so holding it would only replay a known failure, and blaming it on the network - or
+  letting it stop a pass - would point the reader at the wrong cause. The first cut held only
+  "unreachable" failures, so a burst of 200 held wakes on the four-thread pool ended mostly in
+  `deadline-queued` and was settled out of the store without ever being fetched.
+- **Held in the same store, under ONE key.** `HeldFrames.wake` holds the wake's data map as it arrived
+  under `HeldFrames.WAKE_QUEUE` (a wake names no conversation, so every held wake shares one
+  `HeldFrameWorker` job), keyed by its `queuedMessageId`, with the identity of the "could not be
+  loaded" line it posted (none for a silent wake) and the account it was pushed for. Same file, same
+  lock (`HeldStore.LOCK`), same `NetworkType.CONNECTED` job, same takeover and hand-back - and every
+  held frame or wake gets its job back at process start too (`resumeAtStart`: an app that died in
+  front never handed them back). The store holds at most `WAKE_CAP` wakes, the oldest dropped at ERROR.
+- **Replayed by re-arriving, in PASSES, never on the lane's time** (`push/WakeReplayPasses.kt`).
+  `rearriveHeldWakes` runs ONE pass per process at a time - a trigger while one runs joins it, so the
+  same wake is never fetched side by side. A pass first takes EVERY held wake's `WAKE_ORDER` ticket,
+  in hold order, on the trigger's thread (`arriveHeldWake` -> `arriveWake`, which returns the ticket
+  as a `WakeTicket`): a push that triggered the pass takes its own ticket after all of them, so a held
+  Welcome in ANY place still joins before the salon push sealed on it (round 4 - only the first held
+  wake kept its place before). The fetches then run in bounded batches on one waiting thread: the
+  first wake alone (a probe), then two at a time (half the pool, which live wakes share). The pass
+  STOPS at the first wake that meets a fact about the device (`HeldFrames.stopsRun`: `SILENCE`, a
+  held lock, the app in front, a closed window); the wakes after it are left UNTRIED at once
+  (`Arrival.leaveUntried` settles their tickets, kept), so no push behind them waits for a fetch that
+  will not come.
+  - **No unbounded wait, by proof, not by timeout.** The pass thread waits only on a ticket's RELEASE,
+    and every ticket is released: its deadline is scheduled at arrival (or it is settled at once when
+    that fails), so it is released at most `WAKE_FETCH_DEADLINE_MS` (awake time) after the latest
+    arrival ahead of it - all the same pass's tickets, taken together. The release completes the
+    pass's future in a `finally`. The frame's DECRYPT, on the MLS lane, is not waited for by the pass:
+    it is handed off (`Report.handed`), and `Report.decided()` combines it without blocking a thread
+    - the job waits for it cancellably, the pass's line is said when it completes.
+  - **A window that closes** (a late batch's tickets reaching their deadline) leaves the rest
+    `UNTRIED`, blamed on nothing. If the pass made progress, the next pass starts at once; it
+    terminates, since each pass with progress settles at least one wake out of the bounded store and a
+    pass with none starts nothing.
+  - **An UNTRIED wake does not keep its place before the push behind it - the bounded case, stated
+    exactly** (round 5). When a pass stops, its untried tickets are released without a fetch, and a
+    push whose ticket is behind them is released next. That push may be sealed on an untried held
+    Welcome, which then joins only in a later pass: its frame meets the group unjoined and takes the
+    path any frame refused for a missing group takes. This happens ONLY when a pass stops before
+    reaching that Welcome, which is one of two cases. (a) The network is silent: no fetch could have
+    joined the Welcome before the push anyway. (b) The window closed: the held wakes ahead of the push
+    took longer than `WAKE_FETCH_DEADLINE_MS`, two at a time, to fetch. Deferring the push would not
+    help in (b): every ticket of the pass reaches its deadline at the same instant, so the untried
+    tickets would be released at that instant whatever this code did. It is the contract
+    `WakeOrder` already has for a live wake whose fetch outlives its deadline: order within the
+    bound, never an unbounded wait. Holding the push past the bound (a second order keyed on held
+    Welcomes) was refused: it trades a bounded overtaking for a wait with no bound.
+  - **One pass, one line**: `[PUSH_WAKE] replay pass source=... upgraded= replayed= drained= ended=
+    failed= kept= untried= stoppedAt=` at `HeldFrames.passLevel` (WARN with the network's state when
+    the network stayed silent, INFO when messages reached the user, debug otherwise).
+  Triggers: the job, any push reaching the device in the background (before its own ticket), the
+  recovery watch below.
+- **A replay never re-enters the live dispatcher** (review of #4398, MUST-FIX). A frame is decrypted
+  on the lane by `replayWakeFrameOnLane` -> `replayDecryptOnLane`, the same function a held frame's
+  replay uses: a refusal for good ends at `CONSUMED` and posts NOTHING (the live push draws the generic
+  line and counts on an in-memory pairing a replay's process does not have, and the wake fetch never
+  ACKs its row, so a row the page drained without its ACK landing still answers `frame`). A silent
+  frame runs as the silent push it is. A frame whose `type` is not the MLS row a wake stands for
+  (`WAKE_FRAME_TYPE`) is not run at all - a call ring replayed late must not ring.
+- **The same wake is drawn once, and a crash never drops it: the ledger records the DRAW** (rounds 3
+  and 4). A push path never persists `mls.bin`, so a held replay, a live copy and a redelivered live
+  copy each decrypt the same frame. `wake_draws.json` (`DrawnWakes`, the last 500 ids, under
+  `HeldStore.LOCK`) holds each id as `drawing:<process run>` or `drawn`. A visible message copy CLAIMS
+  its id before decrypting (`HeldFrameWorker.claimDraw`) and records `drawn` once the message is
+  POSTED (`markDrawn`): the replay around `replayDecryptOnLane`, the live path where
+  `handleMlsFrame` presents it (`onLiveWakePresented`, found through `HeldFrames.LIVE_WAKE_KEY` on the
+  dispatched map - not after `dispatchPush`, since the frame may be re-queued behind its Welcome). A
+  recorded draw refuses for good (the replay ends `GONE`: its line is false). A claim of THIS run
+  refuses while it stands - the other copy is drawing now - and the replay ends `DRAWING`: kept, its
+  line untouched. A claim of ANOTHER run is one a dead process left between claim and post: it is
+  RE-TAKEN, so a process killed mid-decrypt costs a replay in the next run, never a refusal that
+  withdraws a line nothing proved false (round 3's ledger recorded the intent, and did). A claim whose
+  draw did not happen, or threw, is released; a crash after the post and before `drawn` costs a second
+  post, never a lost one. A LIVE copy's claim ends in a `finally` (round 5,
+  `DrawnWakes.afterLiveFrame`). It is recorded only when `presentFrame` actually POSTED: a message
+  yielded to the app in front or read meanwhile does not count. It is carried along when the frame
+  is re-queued behind its Welcome. It is given back otherwise: a throw, a frame that stopped before
+  the lane at a guard of `dispatchPush` (the app in front, a signed-out device), a message not
+  posted. Without this, a claim left behind kept the held copy as `DRAWING` for the rest of the
+  process. The live copy takes the held copy out of the store (`supersedeHeldWake`) only
+  once it posted, and the replay checks on the lane that it is still held.
+- **What it comes to** (`HeldFrames.afterWakeFetch`, then the decrypt): `UPGRADED` (a visible wake's
+  message drawn), `REPLAYED` (a silent one's), `DRAINED` (the server answered `gone`), `CONSUMED`,
+  `GONE`, `STILL_UNREACHABLE`, `NOT_READABLE`, `FAILED` (a fault), and three kept ones: `FOREGROUND`
+  (kept for the hand-back), `UNTRIED` (no line of its own), `DRAWING`. Each wake's own
+  line `[PUSH_WAKE] replay <name> queued=... lineWithdrawn=...` is debug unless it accuses something of
+  its own (`HeldFrames.wakeLevel`: `NOT_READABLE` WARN, `FAILED` ERROR); the counts are the pass's line.
+- **The "could not be loaded" line is withdrawn only when false and standing for nothing else**
+  (`HeldFrames.withdrawsWakeLine`): after `UPGRADED`, `DRAINED` or `GONE` (read elsewhere, or drawn
+  by its live copy) -
+  when the line the shade shows carries the identity of a HELD wake (a random 64-bit id in its extras,
+  not its `when`, which two failures in one millisecond shared), and no other held wake drew a line.
+  Every post of the line and every withdrawal goes through `WakeLineShade` under `HeldStore.LOCK`, so
+  a failure never held cannot post between a replay reading the shade and cancelling it
+  (`WakeLineShadeTest` races it on threads, and fails without the lock).
+- **Ended by durable state, never a clock.** The server's row: `gone` ends it; a frame read without
+  its ACK landing is refused for good (`CONSUMED`). A server still unreachable on the validated
+  network the job waited for (WorkManager's `CONNECTED` requires a validated network) is NOT retried
+  on backoff (`HeldFrames.wakeRunEnd`: only a held lock retries): the next push, the app leaving the
+  front or the next process start replays it (`resumeAtStart`, off the main thread). A wake whose
+  account is no longer signed in, or held with no account at all (`_heldForUser` missing), answers
+  nothing and is dropped with a log (`HeldFrames.belongsTo`).
+- **Waiting for the REAL event, not a clock** (rounds 3 and 4). A pass stopped by the network's
+  silence (or by a window that closed with nothing answered) starts a watch, once per process: a
+  default-network callback that fires a pass when a network passes VALIDATION that the last one had
+  not (`NetworkDiagnostics.recovery` - the network current at registration does not count), and a
+  run-time receiver for `ACTION_RESTRICT_BACKGROUND_CHANGED` that fires one when Data Saver lets the
+  app back on. Both are delivered on the main thread; their work runs on the pass thread
+  (`onPassThread`). They die with the process, and a FROZEN process (cached in the background) hears
+  them only when it is thawed, late: the job covers what outlives either. Under Data Saver
+  (`restrictBackgroundStatus` `ENABLED`), `CONNECTED` is satisfied by the metered network the app is
+  barred from - the job would run, fail and wait for nothing - so the job ALSO enqueues a sibling with
+  `NetworkType.UNMETERED` (its own unique name, `KEEP`, under the takeover tag): Data Saver does not
+  restrict an unmetered network, so that constraint is met exactly when the fetch can work, and
+  WorkManager runs it whether this process is frozen, dead or alive. It is cancelled once the store
+  holds no wake (`cancelUnmeteredWhenIdle`, called from the pass thread: WorkManager is never called
+  from under the store's lock or the wake order's monitor). A callback alone was refused (dead or frozen with the process);
+  `UNMETERED` alone was refused (it would never run on mobile data with Data Saver off, where
+  `CONNECTED` is the right event).
+
+**Which network refused (Defect B, diagnostics only).** The `[PUSH_WAKE] no response` line and the
+background `fetchCommitsFromBackend` failure line now end with
+`net(restrictBackground=<disabled|allowed|ENABLED> active=<b> internet=<b> validated=<b>)`
+(`push/NetworkDiagnostics.kt`, read by `networkState()`): Data Saver's verdict on this app
+(`ConnectivityManager.getRestrictBackgroundStatus`) and the active network's `INTERNET` and
+`VALIDATED` capabilities. A validated network with no restriction leaves the resolver; `ENABLED` or no
+validated network is the OS withholding the network from a background app. Nothing else changed.
+
+Tests (JVM): `HeldFramesTest` (the wake cases: held as it arrived under one job with its account,
+redelivery merged, the replay's next step by cause, the takeover while a fetch runs, the wake and
+pass levels, no retry without a held lock, the cap, the withdrawal rule, `DRAWING` kept without
+stopping), `WakeReplayPassesTest` (on real threads with the real `WakeOrder`: a 200-wake pool backlog
+keeps every wake it never fetched, at most a batch in flight; EVERY held wake released before the
+triggering push, the untried at once with no deadline needed; a closed window is untried, not
+unreachable; a frame handed to the lane never holds the pass; a trigger joins the running pass, said
+once), `DrawnWakesTest` (a crash between claim and post re-taken by the next run; a replay while the
+live copy draws kept, refused for good once drawn; two live copies and a replay racing on threads:
+one draw; release never undoes a recorded draw; cap), `WakeLineShadeTest` (an unheld post racing the
+withdrawal on real threads), `WakeAnswerTest` (every failure's cause), `NetworkDiagnosticsTest`
+(`restricted`, `recovery`); the service's shape (`pushWakeReplay.test.ts`: no dispatcher in a replay,
+the pass and the fetch off the lane, the draw recorded at the post, the recovery watch on the pass
+thread and the unmetered job, the start-up hand-back off the main thread). Owed on the Mi 9T:
+[the reading](../backlog.d/reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md).
 
 #### One lane for everything that touches `mls.bin`
 
@@ -6189,11 +6355,16 @@ service's own log (`FcmLog`, the file the page takes into the in-app log as `[NA
   (importance at or below `perceptible`); a CACHED or service process reclaimed is the system working
   as designed and an `I`, recorded on purpose (`FcmLog.iRecorded`). A stop the user, the app or an
   update asked for is an `I`.
-- **Once per death, by identity.** The `pid:instant` of the newest death reported is durable state
-  (`canari_one_time_steps` / `last_process_exit_reported`), compared for EQUALITY, never ordered: a clock
-  corrected backwards cannot silence a later death. Every record in front of it in the system's list
-  (newest first, at most five) is reported, oldest first, so several deaths during direct boot are all
-  said. The marker moves only once the line REACHED the in-app log (`NativePushLog.recordLine` answers
+- **Once per death, by identity.** The SET of the instants of the deaths reported is durable state
+  (`canari_one_time_steps` / `process_exits_reported`), compared for EQUALITY, never ordered: a clock
+  corrected backwards cannot silence a later death. Every record read that is not in it is reported,
+  oldest first, so several deaths during direct boot are all said. **It was the newest identity only
+  until 2026-12-03** (`last_process_exit_reported`, `pid:instant`), and everything in front of it was
+  new: once that record was no longer among those read, every record read was reported again - the
+  owner's 1.8.4 log of 2026-12-02 carried the same `excessive-resource-usage` death at several later
+  starts. The set keeps only the identities still listed (`ProcessExitLine.remember`: the system's list
+  only loses its oldest records), and the old marker seeds it once (`ProcessExitLine.seeded`: its record
+  and every older one count as reported) and is then removed. The set moves only once the line REACHED the in-app log (`NativePushLog.recordLine` answers
   its success); a refused append is tried again at the next start. Each silent return (before Android
   11, no manager, no main-process record, already reported) leaves a logcat-only `Log.d`. A low-memory
   kill is `W` for a `top-sleeping` process too. The time carries its UTC offset.
@@ -6201,7 +6372,8 @@ service's own log (`FcmLog`, the file the page takes into the in-app log as `[NA
   defers with the rest of the storage-backed work.
 
 Tests: `ProcessExitLineTest` (the line, every documented reason named, the importance thresholds, the
-level table, once-only). The Kotlin compiles only on CI's Android job (no Linux NDK here). Reading owed
+level table, once-only whichever records are read beside it, the seed from the old marker). The Kotlin
+compiles locally (`:app:compileArm64DebugKotlin`). Reading owed
 on the Mi 9T: [reading entry](../backlog.d/reading-owed-the-next-start-logs-why-the-last-process-died.md).
 
 ## The background join says WHY it failed (owner's log of 2026-11-27, 1.8.4)
