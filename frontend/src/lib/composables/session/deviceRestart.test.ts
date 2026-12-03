@@ -80,7 +80,12 @@ describe('the automatic restart - decided by the typed code', () => {
 });
 
 describe('the account-wide forgot-PIN reset - withheld where the device restart is the remedy', () => {
-  const none = { otherAccountState: false, keyReadRefused: false, restartOffered: false };
+  const none = {
+    otherAccountState: false,
+    keyReadRefused: false,
+    restartOffered: false,
+    resealOwedElsewhere: false,
+  };
 
   it('is offered on an ordinary gate', () => {
     expect(offersForgotPinReset(none)).toBe(true);
@@ -90,6 +95,13 @@ describe('the account-wide forgot-PIN reset - withheld where the device restart 
     expect(offersForgotPinReset({ ...none, otherAccountState: true })).toBe(false);
     expect(offersForgotPinReset({ ...none, keyReadRefused: true })).toBe(false);
     expect(offersForgotPinReset({ ...none, restartOffered: true })).toBe(false);
+  });
+
+  it('is withheld while another tab holds an interrupted re-seal - it would wipe what that tab can finish', () => {
+    // `reseal_owed_elsewhere` offers no restart, so `restartOffered` alone would have turned the
+    // account-wide reset ON exactly then (delta review of #4381).
+    expect(offersDeviceRestart('reseal_owed_elsewhere')).toBe(false);
+    expect(offersForgotPinReset({ ...none, resealOwedElsewhere: true })).toBe(false);
   });
 
   it('stays offered on the saved/biometric `hardware_key_unavailable` path (no restart offered there)', () => {

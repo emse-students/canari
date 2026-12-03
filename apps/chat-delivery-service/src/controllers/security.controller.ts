@@ -535,7 +535,7 @@ export class SecurityController {
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/security/pin-reset')
   async resetPin(
-    @Body() body: { userId: string; attempt?: string },
+    @Body() body: { userId: string; attempt?: string; deviceId?: string },
     @Headers('x-user-id') headerUserId?: string
   ): Promise<{ ok: boolean; devicesPurged: number; outcome: PinResetOutcome }> {
     const safeUserId = sanitizeQueryValue(body.userId, 'userId');
@@ -544,6 +544,10 @@ export class SecurityController {
     if (attempt !== undefined && !PIN_RESET_ATTEMPT.test(attempt)) {
       throw new BadRequestException('attempt format invalid');
     }
+    // The device ASKING for the reset: every other purged device is told (`pin_reset_elsewhere`),
+    // never this one, which is committing the reset itself. Absent from an older app: all are told,
+    // and the asking page, at its PIN gate with no session, has nothing to re-seal.
+    const askingDeviceId = sanitizeOptionalQueryValue(body.deviceId, 'deviceId');
 
     // THE VERIFIER GOES FIRST, AND ITS DELETION IS THE RESET'S COMMIT POINT (round 9 of the review of
     // #2919). The client settles a reset whose answer it lost from the attempt's fate
@@ -594,6 +598,12 @@ export class SecurityController {
       try {
         await this.messagingService.purgeDeviceFootprint(safeUserId, deviceId);
         devicesPurged++;
+        if (deviceId !== askingDeviceId) {
+          // Best effort and logged inside. The durable half is the client's own check on its next
+          // reconnect (the account salt against the one its state is sealed under). Only devices
+          // holding a key package are listed here: one without is told by that check alone.
+          await this.messagingService.notifyPinResetElsewhere(safeUserId, deviceId);
+        }
       } catch (e) {
         purgeFailures++;
         this.logger.error(

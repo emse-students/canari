@@ -52,6 +52,20 @@ export type LoginErrorCode =
    */
   | 'local_state_sealed_under_old_pin'
   /**
+   * PIN accepted, and this device's local state was sealed under ANOTHER PIN SALT than the account's
+   * now (`pinSaltSealedUnder.ts`): the account's PIN was RESET on another device since. No PIN can
+   * derive the old key any more - the old salt is gone - so the old-PIN recovery is NOT offered (it
+   * could only fail); the device restart is (owner, 2026-12-02).
+   */
+  | 'local_state_sealed_before_reset'
+  /**
+   * PIN accepted, the state does not open, and ANOTHER TAB of this account holds a re-seal it was
+   * interrupted in (`resealOwedLock.ts`): the stores sit partly under each key and that tab holds the
+   * old one in memory. Neither the old-PIN recovery nor the restart is offered - the restart would
+   * wipe what that tab can still finish moving; the sentence says to finish there (review of #4381).
+   */
+  | 'reseal_owed_elsewhere'
+  /**
    * PIN accepted, and the browser's WebCrypto refused this device's v2 state on every read of this
    * start, while nothing PROVED the bytes altered (`MlsStateUnreadableNowError`: WebKit names an
    * engine fault and a failed tag alike). Nothing was rotated or written; the next start reads it
@@ -259,6 +273,10 @@ export function loginErrorCode(error: unknown): LoginErrorCode {
 export function isRecoverableWithOldPin(code: LoginErrorCode): boolean {
   // Not a lost hardware-held key: no PIN derives it, so the recovery could only fail.
   if (code === 'hardware_key_unavailable') return false;
+  // Nor a state sealed before a reset: its salt is gone, so no old PIN derives its key either.
+  if (code === 'local_state_sealed_before_reset') return false;
+  // Nor one another tab is still re-sealing: that tab finishes it, under the new PIN.
+  if (code === 'reseal_owed_elsewhere') return false;
   return provesLocalStateExists(code);
 }
 
@@ -281,6 +299,8 @@ export function provesLocalStateExists(code: LoginErrorCode): boolean {
   return (
     code === 'local_state_unopenable' ||
     code === 'local_state_sealed_under_old_pin' ||
+    code === 'local_state_sealed_before_reset' ||
+    code === 'reseal_owed_elsewhere' ||
     code === 'hardware_key_unavailable'
   );
 }
@@ -385,10 +405,12 @@ export function restartsAsNewDevice(code: LoginErrorCode | undefined): boolean {
  * True when the gate offers, DIRECTLY and without "PIN oublie ?", to start this device afresh: the PIN
  * was accepted and this device's saved state opens under no key it holds (`local_state_unopenable`).
  * The old-PIN recovery stays beside it (a PIN changed elsewhere is one of the two causes); the
- * restart discards this device's state only - the account's PIN and its other devices are untouched.
+ * restart is also offered, ALONE, for a state sealed before a reset elsewhere
+ * (`local_state_sealed_before_reset`), which no PIN opens any more. The restart discards this
+ * device's state only - the account's PIN and its other devices are untouched.
  */
 export function offersDeviceRestart(code: LoginErrorCode | undefined): boolean {
-  return code === 'local_state_unopenable';
+  return code === 'local_state_unopenable' || code === 'local_state_sealed_before_reset';
 }
 
 /** What the PIN gate currently knows, for {@link offersForgotPinReset}. */
@@ -399,6 +421,12 @@ export interface GateFacts {
   keyReadRefused: boolean;
   /** The PIN was accepted and this device's state opens under no key (`offersDeviceRestart`). */
   restartOffered: boolean;
+  /**
+   * Another tab holds an interrupted re-seal of this state (`reseal_owed_elsewhere`,
+   * `resealOwedLock.ts`): the reset would wipe the stores that tab can still finish moving AND reset
+   * the account's PIN a second time.
+   */
+  resealOwedElsewhere: boolean;
 }
 
 /**
@@ -409,7 +437,12 @@ export interface GateFacts {
  * every other device for a fault that is this one's.
  */
 export function offersForgotPinReset(facts: GateFacts): boolean {
-  return !facts.otherAccountState && !facts.keyReadRefused && !facts.restartOffered;
+  return (
+    !facts.otherAccountState &&
+    !facts.keyReadRefused &&
+    !facts.restartOffered &&
+    !facts.resealOwedElsewhere
+  );
 }
 
 /**
@@ -438,4 +471,45 @@ export function hardwareKeyLoginFailure(
     `[AT_REST_KEY] the hardware-held key could not be read (${refusal}) - retry, no reset offered`
   );
   return new LoginFailure('hardware_key_unreadable', m.auth_hardware_key_unreadable(), refusal);
+}
+
+/**
+ * Refines a "the accepted PIN does not open this state" failure by the PIN SALT the state was sealed
+ * under (`pinSaltSealedUnder.ts`, owner 2026-12-02): another salt than the account's now means the
+ * PIN was RESET elsewhere, and the failure becomes `local_state_sealed_before_reset` - no old-PIN
+ * recovery, the device restart instead. The same salt, or a failure of another kind, is returned as
+ * it is. No record: returned as it is, and SAID - a state sealed by a build before the record cannot
+ * be told apart, so the old-PIN recovery stays offered and may fail.
+ *
+ * @param cause `sealedStateCause(recorded, current)` for this account
+ */
+export function refineSealedStateFailure(
+  failure: LoginFailure,
+  cause: 'reset_elsewhere' | 'changed_elsewhere' | 'unknown',
+  log: (msg: string) => void,
+  resealOwedInAnotherTab = false
+): LoginFailure {
+  const code = failure.code;
+  if (code !== 'local_state_sealed_under_old_pin' && code !== 'local_state_unopenable') {
+    return failure;
+  }
+  if (resealOwedInAnotherTab) {
+    log('[PIN] another tab holds an interrupted re-seal of this state - no restart offered here');
+    return new LoginFailure('reseal_owed_elsewhere', m.auth_reseal_owed_elsewhere());
+  }
+  if (cause === 'reset_elsewhere') {
+    log(
+      '[PIN] the local state was sealed under a salt the account no longer has - PIN reset elsewhere'
+    );
+    return new LoginFailure(
+      'local_state_sealed_before_reset',
+      m.auth_local_state_sealed_before_reset()
+    );
+  }
+  if (cause === 'unknown') {
+    log(
+      '[PIN] WARN: no record of the salt this state was sealed under - a reset elsewhere cannot be told from a change, the old-PIN recovery stays offered'
+    );
+  }
+  return failure;
 }

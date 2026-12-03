@@ -2403,6 +2403,13 @@ export interface IMlsService {
   onDeviceRevoked(callback: () => void): void;
 
   /**
+   * Register a callback invoked when the server tells this device, while it is connected, that the
+   * account's PIN was RESET from another device (`pin_reset_elsewhere`): a session still unlocked on
+   * a PIN-derived key re-seals its history under the new PIN while it holds the old key in memory.
+   */
+  onPinResetElsewhere(callback: () => void): void;
+
+  /**
    * Asks the server whether the named device is denylisted. `false` when the question cannot be
    * reached. Ids are explicit because the answer gates a wipe and must not depend on init order.
    */

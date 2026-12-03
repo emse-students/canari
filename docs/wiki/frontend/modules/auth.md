@@ -2054,6 +2054,137 @@ the whole "biometrics only work on the second try" report, and it is determinist
 Re-entrancy is guarded separately by the component-local `_loginInProgress`, which is why releasing
 the shared flag here is safe.
 
+### A PIN reset elsewhere is re-sealed, never lost (owner decision, 2026-12-02)
+
+**Principle 2 of the charter ([L'essentiel ne se perd pas](../../../principes.md#2-lessentiel-ne-se-perd-pas))
+decides it.** A "forgot PIN" reset on device A deletes the account's `PinVerifier`, salt included,
+and the next PIN chosen mints a NEW salt. On a PIN-derived build (web, desktop, a phone whose move
+to the hardware-held key is unfinished), every other device B seals its stores under
+PBKDF2(PIN, OLD salt). No PIN can derive that key again, because the old salt is cached nowhere, on
+purpose. So B's history became unopenable at its next lock. B's gate then offered the "ancien PIN"
+recovery, which derives the old key from the CURRENT salt and so can only fail after a reset
+([backlog](../../backlog.d/p2-re-registering-the-pin-verifier-strands-every-other-client-silently-and-only.md)).
+The alternative, restarting B as a new device at once, loses that history; it was refused under
+principle 2.
+
+What is built instead, in four parts.
+
+- **The signal.**
+  - The request: `resetPin` (`security.controller.ts`) is told which device asks (`deviceId` in the
+    body, read from `ACCOUNT_KEY.deviceId`, sent beside the reset's `attempt`).
+  - The frame: after each OTHER device's footprint is purged, `notifyPinResetElsewhere` publishes a
+    `pin_reset_elsewhere` control frame to it. It travels the same channel as `device_revoked`,
+    through `publishControlFrame`.
+  - Who is told: only devices holding a key package, since those are the ones the reset lists. A
+    request naming no device tells every device; a device at its gate holds no key to re-seal and
+    ignores the frame.
+  - The frame is sent once, so it is not the durable half.
+- **The check that makes it durable.**
+  - When it runs: on every reconnect and every return to the screen (`handleReconnect`,
+    `checkPinResetElsewhere`), a live session asks `pinResetElsewhereSuspected`.
+  - `pin-status` FIRST, because `GET pin-salt` mints a salt for an account with no PIN.
+  - Then the comparison: the fingerprint of the account's salt now, against the record beside the
+    state. Another salt means a reset elsewhere. So a device asleep or offline when the frame went
+    out is offered the re-seal too, and so is one whose modal was closed.
+  - No answer from the server decides nothing.
+  - **Local facts first, quietly.** The check runs on every reconnect and every return to the
+    screen, so it first asks what costs nothing: the leader tab, and the SETTLED scheme. A follower
+    tab, or a phone on the hardware-held key, asks the server nothing and logs nothing. A phone found
+    settled on the hardware-held key drops its sealing-salt record, because no salt seals its state
+    any more. A missing record is said once per page, not on every check. `ChatBackgroundService`
+    runs one check at a time, since a reconnect and a return to the screen fire together.
+  - **The window between the two requests.** A reset landing between `pin-status` and `pin-salt`
+    makes `GET pin-salt` mint a salt for an account with no PIN. That is harmless: it is the salt
+    the next chosen PIN is registered under. The answer is then "another salt", and the re-seal checks
+    again itself (`pin-status`, then `pin-check`).
+- **The re-seal.**
+  - Who is offered it: only the account's leader tab (`thisTabMayChangeDeviceKey`) on a PIN-derived
+    key. The phone's scheme is read SETTLED (`resealApplies`); the platform having the hardware is
+    not enough.
+  - The dialog: `ChangePinModal`'s `reseal` variant asks for the NEW PIN only, twice.
+  - The checks before any move: `resealAfterResetElsewhere` (`composables/session/pinResetReseal.ts`)
+    asks `pin-status`, reads the salt, and proves the PIN with `pin-check` intent `unlock`. That
+    intent never registers anything, so a typo cannot become the PIN. `not-set`, `stale-salt` and a
+    mismatch each move nothing and say so.
+  - Already done: a new key equal to the current one is `not_needed`, and nothing moves.
+  - The move, only on `ok`: every store moves from the key held in memory to the new one, through
+    `performPinChange` itself.
+  - Privacy: the server sees a verifier, as on any unlock. Nothing else leaves the device.
+- **The sealing-salt record.**
+  - What it is: `ACCOUNT_KEY.pinSaltSealedUnder` keeps, beside the state, the fingerprint (SHA-256,
+    never the salt) of the salt the state last OPENED under (`utils/pinSaltSealedUnder.ts`).
+  - When it is written: when a session goes live through a PIN unlock, and when a re-seal finishes.
+  - What the gate does with it: when a PIN the server accepted meets a state that will not open,
+    `refineSealedStateFailure` (`loginErrors.ts`) compares the record with the account's salt now.
+    - Another salt means a reset elsewhere: `local_state_sealed_before_reset`, which offers the
+      restart ALONE and no "ancien PIN" (`isRecoverableWithOldPin` is false for it).
+    - The same salt means a change elsewhere, and the old-PIN recovery stays.
+    - No record keeps the old reading and logs a WARN that it could not tell.
+  - **A vault login (web) writes no record**, because it derives no key. Such a session cannot be
+    told about a reset by the check either; it is told by the frame alone, until its next PIN unlock
+    writes the record.
+
+**An interrupted re-seal never ends the session** (review of #4381). The PIN change ends an
+interrupted move into the recovery, where the OLD PIN finishes it, because a change keeps the salt.
+After a reset, no PIN derives the old key, and ending the session would drop the only copy of it.
+`runResealKeyChange` handles each case:
+
+- **Interrupted after data moved:** the session runs on and the old key stays held in memory
+  (`heldResealKey`). The re-seal is asked again, and the check above keeps asking until it is done.
+  - **What the user sees until the retry.** Interrupted at the `stores` stage, the session still
+    reads with the old key, so the rows already moved are hidden from it, and an outbox entry already
+    moved waits. Interrupted at the `mls` stage, the session key is already the new one, so the rows
+    NOT yet moved are the hidden ones. The retry ends both cases.
+  - **Other tabs are told, with no key.** For as long as the key is held, the tab holds a Web Lock
+    named after the account (`resealOwedLock.ts`). It is published BEFORE the move starts, so a
+    sibling queued behind the move's device-key lock finds it as soon as it can look. Every exit that
+    drops the key withdraws it, and an unexpected throw keeps both.
+    - **Why it matters.** Another tab reloaded meanwhile meets a state the new PIN does not open,
+      which would offer the restart ALONE. The restart wipes the shared stores this tab can still
+      finish moving.
+    - **What the gate does.** It reads the lock and answers `reseal_owed_elsewhere`. It offers no
+      restart, no old-PIN recovery, and no forgot-PIN reset. The forgot-PIN reset would wipe the same
+      stores AND reset the account's PIN a second time; `GateFacts.resealOwedElsewhere` withholds it.
+      The message says to finish in the other tab.
+    - **Checked again at the click.** Both the restart and the forgot-PIN reset re-read the lock
+      when clicked.
+  - **Why a lock and not a stored flag.** The browser releases a dead or reloaded tab's locks, so
+    the marker never outlives the held key, and no clock decides when it is stale.
+    - **No Web Locks:** in practice a single-realm WebView, with no other tab to tell. The holder
+      says so at ERROR, once per page.
+    - **A rejected lock request:** said at ERROR. Only the other tabs' warning is missing; the held
+      key is unaffected.
+  The retry moves from the held key, even if the session key is already the new one (the MLS step
+  comes after it). It skips what already moved: `resealDeviceKeyStores` counts those rows
+  `alreadyNew`, and the MLS step re-runs from the live client.
+- **Interrupted with nothing moved:** the session runs on unchanged.
+- **Another realm moved the key first** (`KeyChangeSupersededError`): this is the one ending.
+  Nothing moved in THIS ATTEMPT. On a first attempt, the other realm moved from the same old key and
+  holds it. It reloads to the gate, which the account's current PIN opens. On a RETRY after an
+  interruption here, that reload drops this tab's only copy of the old key over stores partly moved.
+  This is parked as a principle-2 question in
+  [open-questions](../../open-questions.md#a-re-seal-superseded-on-its-retry-parked-2026-12-02-principle-2).
+- **Wording:** no message of the re-seal mentions the old PIN.
+- **The held key is dropped** when the move finishes, when nothing had moved, and when the session
+  ends (`endSessionImpl`).
+
+**The kill window, and what it does not cover, said rather than hidden.**
+
+- **A kill or a reload during the move.** The held key lives in memory only. If the page or app is
+  killed, or RELOADED, after data moved and before the move finished, the stores not yet moved stay
+  under a key nothing derives. The app reloads the leader itself on three paths:
+  - the demotion after a freeze or a back-forward cache restore (`useChatSession.svelte.ts`);
+  - the promotion reload;
+  - `goStale` (`db/deviceKeyGate.ts`), when another tab changes the device key.
+
+  Each of these drops the held key exactly as a kill does. The durable fix is to persist the old key, wrapped under the new key, before the move, so
+  that a new-PIN unlock finishes it. It is deferred to its own entry
+  ([backlog](../../backlog.d/p2-a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives.md)).
+- **A device locked or offline during the reset.** It holds no key in memory, so its history stays
+  unopenable, and the gate now says so plainly instead of offering a recovery that cannot work. A
+  reset is "forgot PIN": the person had no PIN to type, so no derivation can rescue that case. Only a
+  live session can.
+
 ### When a state still refuses to open
 
 The PIN modal's "forgot PIN" (`handlePinReset`) wipes the server-side and local MLS state and
