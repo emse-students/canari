@@ -82,6 +82,14 @@
   import { loadFlagPrimary, saveFlagPrimary } from '$lib/minesweeper/controls';
   import { cheatVerdict, createCheatWatch, watchMove, watchReveal } from '$lib/minesweeper/cheat';
   import { springTrap } from '$lib/minesweeper/trap';
+  import {
+    createInputWitness,
+    INPUT_EVENTS,
+    isTrustedEvent,
+    noteInput,
+    scriptedInput,
+    witnessDig,
+  } from '$lib/minesweeper/trust';
   import { m } from '$lib/paraglide/messages';
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
 
@@ -192,6 +200,8 @@
    * told safe. A fresh one with every game; unranked games are not watched, nothing of them is submitted.
    */
   let cheatWatch = createCheatWatch();
+  /** The last trusted input and the digs made with none behind them (`trust.ts`): a script's digs have no hand. */
+  let inputWitness = createInputWitness();
   /** Set once `startMinesweeperChallenge` succeeds; null means casual (unranked) play. */
   let challengeId = $state<string | null>(null);
   let rankedMode = $state(false);
@@ -328,6 +338,7 @@
     clearLongPressTimer();
     moves = [];
     cheatWatch = createCheatWatch();
+    inputWitness = createInputWitness();
     submitMessage = null;
     submitError = false;
     submitPending = false;
@@ -549,6 +560,10 @@
     startGame();
     void afterBoardChange();
     const userId = currentUserId();
+    // The browser's own input events, seen at the window before any handler: what a dig is judged against.
+    const seeInput = (e: Event) => noteInput(inputWitness, isTrustedEvent(e), performance.now());
+    for (const type of INPUT_EVENTS)
+      window.addEventListener(type, seeInput, { capture: true, passive: true });
     // A resend that settles THIS game's win while the page is open is shown inline (the app-wide
     // resend, `pendingResend.ts`, toasts the others and runs the online/foreground triggers).
     const stopSettled = onPendingSettled((settled) => {
@@ -567,6 +582,8 @@
       if (!unranked) void prefetchSpareChallenge(userId);
     }
     return () => {
+      for (const type of INPUT_EVENTS)
+        window.removeEventListener(type, seeInput, { capture: true });
       stopSettled();
       stopTimer();
       clearLongPressTimer();
@@ -617,7 +634,7 @@
 
   /**
    * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace, leaps or rhythm no hand holds, or reveals
-   * the numbers could not have told safe, past one chance in a million) has a mine put under the cell it is
+   * the numbers could not have told safe, past one chance in a million; or `trust.ts`: digs no trusted input came before) has a mine put under the cell it is
    * about to open (`trap.ts`), so the game is lost the way an unlucky one is. Nothing is said, and the line below
    * is deliberately plain: the console is where a cheater reads. The server judges the same evidence on the
    * log it receives, which is what holds when this client is patched.
@@ -625,7 +642,9 @@
   function guardRankedReveal(index: number, t: number) {
     watchMove(cheatWatch, t, index % board.width, Math.floor(index / board.width));
     watchReveal(cheatWatch, board, index);
-    if (cheatVerdict(cheatWatch) === null) return;
+    // A dig with no trusted input behind it (`trust.ts`): a few of them are a script, and are trapped like a pace.
+    witnessDig(inputWitness, performance.now());
+    if (cheatVerdict(cheatWatch) === null && !scriptedInput(inputWitness)) return;
     if (springTrap(board, index)) console.debug('[minesweeper] reveal settled', { index });
   }
 

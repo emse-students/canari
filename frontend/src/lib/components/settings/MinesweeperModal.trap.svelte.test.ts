@@ -11,6 +11,13 @@ import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimatio
 import { CHALLENGE, createBoard, revealCell } from '$lib/minesweeper/game';
 
 const startChallenge = vi.hoisted(() => vi.fn());
+/** Whether the browser made the events of this test: the synthetic ones of a test never are, so the test says. */
+const input = vi.hoisted(() => ({ trusted: true }));
+
+vi.mock('$lib/minesweeper/trust', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/minesweeper/trust')>()),
+  isTrustedEvent: () => input.trusted,
+}));
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$lib/minesweeper/api', () => ({
@@ -45,6 +52,7 @@ beforeEach(() => {
   startChallenge.mockReset();
   startChallenge.mockResolvedValue({ challengeId: 'c1', seed: SEED, generatorVersion: 1 });
   vi.mocked(springTrap).mockClear();
+  input.trusted = true;
   vi.spyOn(console, 'debug').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -102,6 +110,21 @@ describe('MinesweeperModal - the trap', () => {
     }
     expect(lost()).toBe(false);
     expect(springTrap).not.toHaveBeenCalled();
+  });
+
+  it('loses a ranked game dug with no trusted input, even at a human pace (a script calling the game)', async () => {
+    await openAndDig(false);
+    // The digs below are the script's: the events they make are not the browser's.
+    input.trusted = false;
+    let now = 2_000_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    for (const i of safeCells(12)) {
+      now += 2_000;
+      dig(i);
+      flushSync();
+    }
+    expect(lost()).toBe(true);
+    expect(springTrap).toHaveBeenCalled();
   });
 
   it('never watches an unranked game: nothing is submitted, so nothing is judged', async () => {

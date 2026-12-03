@@ -890,6 +890,33 @@ fabricate ten logs, and submit each once its claimed length had passed since iss
 - **What it does not do:** a bot that really plays the game in real time is witnessed. That is a moderation matter,
   through the replay.
 
+## The review list, repeated refusals and trusted input (owner, 2026-12-03)
+
+The behavioural tests refuse what no hand does; a bot that plays like a hand passes them, so the top of the ranking
+is read by a person. Three additions make that read cheap and the lazy script costlier.
+
+- **Repeated refusals.** A forger tuning a script against the thresholds is refused again and again. Every refusal
+  now goes through `rejectChallenge`, which counts the account's refused challenges of the last 24 h (by issue time,
+  no new column) and logs `repeated rejections user=... refused_last_24h=N` at WARN from the third
+  (`REPEATED_REJECTIONS`, `minesweeper.review.ts`).
+- **The review list.** A global admin's ranking (`GET /minesweeper/leaderboard`, the `x-global-admin` header) carries
+  `review`: the reasons a place of the TOP TEN is worth a read, `unwitnessed` (the server did not see the game begin,
+  [above](#a-game-the-server-saw-begin-owner-2026-12-03)), `low_odds` (the honest odds of the game are under 1e-3,
+  stored per score in `minesweeper_scores."honestOdds"`, migration 198, where the server used to throw the number
+  away), `repeated_rejections` (the account above). The Games page shows them under the name, for an admin only; a
+  member's ranking carries nothing. A score that predates a column is never accused by it (null = not measured).
+  Honest games measured on 12 replays had a worst odds of 1.8e-2, so the 1e-3 floor reads few of them.
+- **Trusted input** (`trust.ts`, client only). A press, click or key makes events the browser marks `isTrusted`; a
+  script calling the game from the console, or dispatching events of its own, makes none. A ranked dig with no
+  trusted input in the last 1.5 s behind it is counted, and the third in a game is a script's: the trap is sprung as
+  for a pace. Three, not one, because the first dig of a game waits for its challenge to come back. Tests say their
+  synthetic events are trusted through `isTrustedEvent`, the one seam. It stops the script copied from a chat; a
+  cheater who patches the client passes it, which is why the server judges the log (`cheat.ts`) as well.
+
+**Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
+`minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`
+(digs with no trusted input are trapped even at a human pace), `page.moderation.svelte.test.ts` (the badge).
+
 ## The replay: timed moves, and a moderator who can watch a win (owner, 2026-11-17)
 
 *"register the timings of each action (place flags, mine) during each game, and send them to the server
