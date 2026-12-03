@@ -74,15 +74,31 @@ last_fire() {
 }
 
 # `cron_var TAB SCRIPT VAR` prints the value cron hands VAR on the first active line running SCRIPT:
-# the line's own `VAR=value` prefix wins over a crontab-wide `VAR=value`; prints `<unset>` when
-# neither sets it. Values with spaces or quotes are not supported - no line here uses one.
+# the line's own prefix wins over a crontab-wide `VAR=value` (indented or not) written above it;
+# prints `<unset>` when neither sets it. The prefix is read through any `cd DIR &&` and `env`
+# words, as cron's shell would; one pair of surrounding quotes is stripped, so `VAR=""` is EMPTY,
+# not the two characters `""`. A quoted value containing a space is NOT supported: awk splits it.
 cron_var() {
-  printf '%s\n' "$1" | awk -v s="$2" -v v="$3" '
+  printf '%s\n' "$1" | awk -v s="$2" -v v="$3" -v q="'" '
+    function unquote(x,   f) {
+      f = substr(x, 1, 1)
+      if (length(x) >= 2 && (f == "\"" || f == q) && substr(x, length(x), 1) == f)
+        return substr(x, 2, length(x) - 2)
+      return x
+    }
     /^[[:space:]]*#/ { next }
-    !found && index($0, v "=") == 1 { val = substr($0, length(v) + 2); has = 1; next }
+    !found {
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      if (index(line, v "=") == 1) { val = unquote(substr(line, length(v) + 2)); has = 1; next }
+    }
     !found && index($0, s) && $1 !~ /=/ {
-      for (i = 6; i <= NF && $i ~ /^[A-Za-z_][A-Za-z0-9_]*=/; i++)
-        if (index($i, v "=") == 1) { val = substr($i, length(v) + 2); has = 1 }
+      for (i = 6; i <= NF; i++) {
+        if ($i == "cd" && $(i + 2) == "&&") { i += 2; continue }
+        if ($i == "env") continue
+        if ($i !~ /^[A-Za-z_][A-Za-z0-9_]*=/) break
+        if (index($i, v "=") == 1) { val = unquote(substr($i, length(v) + 2)); has = 1 }
+      }
       found = 1
     }
     END { if (has) print val; else print "<unset>" }'
@@ -199,7 +215,7 @@ gather() {
     if [ -n "$c_host" ] && [ -z "$c_path" ]; then
       c_offsite="no-path"
     elif [ -n "$c_host" ]; then
-      c_offsite="$(remote "stat -c %s '$c_path/$c_archive' 2>/dev/null || echo absent" "$c_host")"
+      c_offsite="$(remote "stat -c %s $(printf '%q' "$c_path/$c_archive") 2>/dev/null || echo absent" "$c_host")"
     fi
   fi
 

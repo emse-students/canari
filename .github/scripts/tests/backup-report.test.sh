@@ -226,6 +226,35 @@ if [ "$(cron_var "$FIXED" "$CERCLE" BACKUP_SSH_PATH)" = "/srv/x/le-cercle" ] &&
 else
   fail "cron_var read path '$(cron_var "$FIXED" "$CERCLE" BACKUP_SSH_PATH)'"
 fi
+# A quoted EMPTY host disables the mirror: read as the two characters `""`, it raised a false
+# "no BACKUP_SSH_PATH" finding (review of #4404).
+for form in 'BACKUP_SSH_HOST=""' "BACKUP_SSH_HOST=''"; do
+  if [ -z "$(cron_var "$form
+$TAB" "$CERCLE" BACKUP_SSH_HOST)" ]; then
+    pass "a crontab-wide $form is read as empty"
+  else
+    fail "$form was read as '$(cron_var "$form
+$TAB" "$CERCLE" BACKUP_SSH_HOST)'"
+  fi
+done
+QTAB='15 4 * * * BACKUP_SSH_HOST="" BACKUP_SSH_PATH='"'"'/srv/q/le-cercle'"'"' /srv/le-cercle-backups/backup.sh'
+if [ -z "$(cron_var "$QTAB" "$CERCLE" BACKUP_SSH_HOST)" ] &&
+  [ "$(cron_var "$QTAB" "$CERCLE" BACKUP_SSH_PATH)" = "/srv/q/le-cercle" ]; then
+  pass "quoted values on the line itself are unquoted"
+else
+  fail "cron_var read host '$(cron_var "$QTAB" "$CERCLE" BACKUP_SSH_HOST)', path '$(cron_var "$QTAB" "$CERCLE" BACKUP_SSH_PATH)'"
+fi
+# The prefix as cron's shell reads it: through `cd DIR &&` and `env`, and under an indented global.
+CDTAB='  BACKUP_SSH_HOST=backup@offsite
+15 4 * * * cd /srv/le-cercle && BACKUP_SSH_PATH=/srv/cd/le-cercle /srv/le-cercle-backups/backup.sh
+15 5 * * * env BACKUP_DIR=/srv/env-dir /srv/other/le-cercle-backups/backup.sh'
+if [ "$(cron_var "$CDTAB" "$CERCLE" BACKUP_SSH_PATH)" = "/srv/cd/le-cercle" ] &&
+  [ "$(cron_var "$CDTAB" "$CERCLE" BACKUP_SSH_HOST)" = "backup@offsite" ] &&
+  [ "$(cron_var "$CDTAB" other/le-cercle-backups/backup.sh BACKUP_DIR)" = "/srv/env-dir" ]; then
+  pass "a prefix after 'cd DIR &&' or 'env', and an indented crontab-wide host, are read"
+else
+  fail "cron_var read path '$(cron_var "$CDTAB" "$CERCLE" BACKUP_SSH_PATH)', host '$(cron_var "$CDTAB" "$CERCLE" BACKUP_SSH_HOST)', env dir '$(cron_var "$CDTAB" other/le-cercle-backups/backup.sh BACKUP_DIR)'"
+fi
 noon="$(date -d 'today 12:00' +%s)"
 if [ "$(last_fire 30 3 "$noon")" = "$(date -d 'today 03:30' +%s)" ] &&
   [ "$(last_fire 30 13 "$noon")" = "$(date -d 'yesterday 13:30' +%s)" ]; then
