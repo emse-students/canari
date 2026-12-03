@@ -1796,15 +1796,17 @@ struct ResetJournal {
     from_slot: bool,
     declined_added: bool,
     unproven: Option<String>,
-    /// THE SERVER'S ANSWER BEFORE IT WAS ASKED (round 9 of the review of #2919): the fingerprint of the
-    /// account's PIN salt when the reset was staged. Its presence says the server MAY have been asked
-    /// (the stage answers the page only once the journal is down); its value is what the settle of a
-    /// page that is gone compares the server's current salt with - the server's reset deletes it, so
-    /// an equal one proves the PIN was not reset ([`adopt_unsettled_reset`]).
+    /// THE SERVER'S ANSWER BEFORE IT WAS ASKED (round 9 of the review of #2919): the reset's attempt
+    /// id, opaque here - the page mints it from the fingerprint of the account's PIN salt when the
+    /// reset was staged plus a nonce (`newPinResetAttempt`, `pinReset.ts`; a build before 2026-12-02
+    /// journalled the bare fingerprint). Its presence says the server MAY have been asked (the stage
+    /// answers the page only once the journal is down); the settle of a page that is gone fences that
+    /// attempt on the server and compares its salt ([`adopt_unsettled_reset`]).
     server_basis: Option<String>,
 }
 
-/// Whether `basis` is a salt fingerprint as the page computes it: 64 lowercase hex digits.
+/// Whether `basis` is a reset attempt (or an older build's salt fingerprint) as the page computes it:
+/// 64 lowercase hex digits.
 fn is_server_basis(basis: &str) -> bool {
     basis.len() == 64
         && basis
@@ -1920,8 +1922,9 @@ fn undo_reset_held(data_dir: &Path, staging: &Path) -> Result<(), String> {
 ///   unproven state again - which would be the one it just gave up, or another account's.
 /// - Everything beyond the rename is written to the stage's journal ([`RESET_JOURNAL_FILE`]) before it
 ///   is done, so it can be undone with nothing remembered ([`undo_reset_held`]) - with the server's
-///   basis (`server_basis`, the fingerprint of the account's PIN salt now), so a page that is gone
-///   before it settled is settled from the server's answer ([`adopt_unsettled_reset`]).
+///   basis (`server_basis`, the reset's attempt id, minted from the account's PIN salt now), so a
+///   page that is gone before it settled is settled from the server's answer
+///   ([`adopt_unsettled_reset`]).
 /// - The reset is stamped with `document`, the page that staged it: only that page, while it is the
 ///   current document, may commit or roll it back.
 ///

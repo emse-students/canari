@@ -179,6 +179,29 @@ required on the three event types.
   account with no PIN is answered `not-set`. The spec case `LEGACY: a client sending no intent still
   registers` becomes "a body with no intent is an unlock", and both log lines go.
 
+### A PIN reset with no attempt resets unconditionally (2026-12-02)
+
+- **What.** `POST /api/mls/security/pin-reset` deletes the account's verifier only for the salt the
+  client's `attempt` names, once per attempt ([auth](frontend/modules/auth.md#the-attempt-fence-2026-12-02)).
+  An app older than the fence sends no attempt, so a body with none resets unconditionally, as before
+  (`resetPin`, `security.controller.ts`). The other direction: a store build ahead of its server
+  meets `POST pin-reset-fence` answered `404`, read as `unfenced` - the salt alone decides, as before.
+  A third population: a reset STAGED by a build before the fence and left unsettled journals the
+  bare salt fingerprint, which was never sent as an attempt. Its settle fences that value (always
+  `fenced`) and decides by the salt as before; a changed salt is logged as "another reset (another
+  device, or a request from before the fence)", since that old unconditional request may have been
+  this very reset.
+- **Measured by.** `[PIN_RESET] legacy client (no attempt) for <user> - reset unconditionally` on the
+  server, and `[PIN_RESET] ERROR: the server does not fence reset attempts` in a client log (a 404
+  counts only when the service itself answers it - JSON with `statusCode: 404`; a proxy's 404 is no
+  answer).
+- **Removal condition.** The client floor passes the first stable carrying the fence, AND a week of
+  silence of the server line on production. The client's `unfenced` branch goes once every estate
+  runs that stable's server (it is the store build's gap, closed by the stable's own deploy).
+- **Then delete.** The unconditional delete of a body with no attempt (answer it `400`), the
+  `unfenced` fate, its 404 branch in `fencePinResetAttempt`, and the spec cases `LEGACY: a body with
+  no attempt` and `NO ANSWER from an OLDER server`.
+
 ### A PIN from before salts re-registers on its next check (2026-11-20)
 
 - **What.** A `pin_verifier` row with `salt IS NULL` holds a verifier derived from the old
