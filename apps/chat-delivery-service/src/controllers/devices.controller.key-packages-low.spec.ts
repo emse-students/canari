@@ -30,6 +30,9 @@ import {
  * one place that knows the count the moment it changes, so it sends `key_packages_low` to the device
  * - only to a build that routes it, and never at the cost of the claim's answer.
  */
+/** Lets the fire-and-forget signal the claim started run to its end. */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 describe('DevicesController - a claim tells a device its pool is low', () => {
   let controller: DevicesController;
   let notify: jest.Mock;
@@ -89,6 +92,8 @@ describe('DevicesController - a claim tells a device its pool is low', () => {
 
   it('tells a device whose claim left fewer than the watermark, with the count', async () => {
     const answer = await controller.getDeviceKeyPackage('u1', 'd1');
+    await settle();
+    await settle();
 
     expect(answer.keyPackage).toBe('ONE-TIME');
     expect(notify).toHaveBeenCalledTimes(1);
@@ -98,6 +103,7 @@ describe('DevicesController - a claim tells a device its pool is low', () => {
   it('says nothing while the pool still holds the watermark', async () => {
     usable = KEY_PACKAGES_LOW_WATERMARK;
     await controller.getDeviceKeyPackage('u1', 'd1');
+    await settle();
     expect(notify).not.toHaveBeenCalled();
   });
 
@@ -107,6 +113,8 @@ describe('DevicesController - a claim tells a device its pool is low', () => {
     await build();
 
     const answer = await controller.getDeviceKeyPackage('u1', 'd1');
+    await settle();
+    await settle();
 
     expect(answer.keyPackage).toBe('THE-STATIC-ROW');
     expect(notify).toHaveBeenCalledWith('u1', 'd1', 0);
@@ -115,8 +123,10 @@ describe('DevicesController - a claim tells a device its pool is low', () => {
   it('never tells a build that cannot route the frame, and does not even count for it', async () => {
     row.deviceAppVersion = '1.8.6';
     await controller.getDeviceKeyPackage('u1', 'd1');
+    await settle();
     row.deviceAppVersion = null;
     await controller.getDeviceKeyPackage('u1', 'd1');
+    await settle();
 
     expect(notify).not.toHaveBeenCalled();
     expect(oneTimeRepo.createQueryBuilder).not.toHaveBeenCalled();
@@ -124,12 +134,22 @@ describe('DevicesController - a claim tells a device its pool is low', () => {
 
   it('a peek reads, so it tells nobody', async () => {
     await controller.getDeviceKeyPackage('u1', 'd1', '1');
+    await settle();
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('the claim answers without waiting for the signal', async () => {
+    notify.mockImplementation(() => new Promise(() => undefined));
+    const answer = await controller.getDeviceKeyPackage('u1', 'd1');
+    await settle();
+    expect(answer.keyPackage).toBe('ONE-TIME');
   });
 
   it('a signal that fails never fails the claim', async () => {
     notify.mockRejectedValue(new Error('redis down'));
     const answer = await controller.getDeviceKeyPackage('u1', 'd1');
+    await settle();
+    await settle();
     expect(answer.keyPackage).toBe('ONE-TIME');
   });
 });

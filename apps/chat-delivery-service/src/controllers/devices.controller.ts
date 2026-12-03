@@ -281,8 +281,10 @@ export class DevicesController {
 
     // A CLAIM THAT LEAVES THE POOL LOW TELLS ITS DEVICE, which refills now rather than at its next
     // connection - the empty serve below included, since that claim is the one that matters most.
-    // Best-effort and never in the way of the answer: a device that misses it refills on connecting.
-    await this.signalIfPoolLow(userId, deviceId, device.deviceAppVersion);
+    // Best-effort and never in the way of the answer - NOT AWAITED, so the count and the publish never
+    // delay the claim; `signalIfPoolLow` catches and logs its own failures. A device that misses it
+    // refills on connecting.
+    void this.signalIfPoolLow(userId, deviceId, device.deviceAppVersion);
 
     // AN EMPTY POOL IS A FACT SOMEBODY SHOULD KNOW, not just a branch. It means this device is
     // being added faster than it reconnects to replenish, or that its client stopped replenishing
@@ -873,8 +875,9 @@ export class DevicesController {
    * Tells a device, over its socket, that a claim left its one-time pool low
    * (`KEY_PACKAGES_LOW_WATERMARK`), so it tops the pool up while connected instead of at its
    * next connection. Only a build that routes the frame is told, and that is checked before the
-   * count. Never throws: the claim's answer does not depend on it, and a device that is not told
-   * refills when it next connects - so a failure is logged and nothing else.
+   * count. Fired and forgotten by the claim, so it NEVER throws: the claim's answer does not depend
+   * on it, and a device that is not told refills when it next connects - a failure is logged and
+   * nothing else.
    */
   private async signalIfPoolLow(
     userId: string,

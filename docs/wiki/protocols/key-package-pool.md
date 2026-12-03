@@ -960,15 +960,27 @@ sends the claimed device a `key_packages_low` control frame (`signalIfPoolLow`,
 `devices.controller.ts`; `notifyKeyPackagesLow`, `messaging.service.ts`), the empty-pool serve
 included. The device runs the connection's round (`topUpKeyPackagesOnLowSignal`): it JOINS a round in
 flight, so a burst of claims costs one round, and that round also renews the last-resort package once
-it is past half its life. Only the leader tab mints.
+it is past half its life. Only a copy that may commit mints (`refusesCommitsHere`, the predicate
+`generateKeyPackage` refuses on).
 
 - **Only builds from `1.8.7` are told** (`KEY_PACKAGES_LOW_CLIENT_FLOOR`, read from
   `key_package.deviceAppVersion`, checked before the count): an older build answers an unknown frame
   with a WARN. An unknown build is not told.
 - **Best-effort**: a device that is not connected receives nothing and refills when it next connects;
   a failed publish is logged at error and never fails the claim.
+- **Not awaited by the claim**: the count and the publish run after the answer is decided, so a slow
+  Redis never delays an adder; `signalIfPoolLow` catches and logs its own failure.
+- **What a mid-session round costs.** It is the connection's round: on the web it holds the MLS lock
+  for the mint (a worker under `runUnderMlsLock`, so a drain or a catch-up waits behind it), then a
+  checkpoint and the publish; natively it is one `generer_key_packages_et_persister` checkpoint turn.
+  A round that finds the pool full and the last-resort young mints nothing and writes nothing.
+- **A joined round can refill nothing.** The frame JOINS a round in flight, and that round may have
+  counted the pool BEFORE the claim that sent the frame: it then tops up to 50 minus that older
+  count, and the claim's package is replaced only by the next round - the next claim below the
+  watermark (which sends the frame again) or the next connection. Joining is still right: a fresh
+  round per frame would chain one round per claim in a burst.
 - **The `[KP] one-time pool EMPTY` WARN stays** the accusing line: with the signal, it means a device
   was claimed faster than a round completes, or was not connected.
 
 Tests: `devices.controller.key-packages-low.spec.ts`, `keyPackageTopUp.test.ts`,
-`mls-core/tests/last_resort_rotation.rs`.
+`keyPackagesLowFrame.test.ts` (both dispatchers), `mls-core/tests/last_resort_rotation.rs`.

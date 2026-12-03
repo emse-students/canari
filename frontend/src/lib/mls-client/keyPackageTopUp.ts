@@ -1,5 +1,5 @@
 import type { IMlsService } from './IMlsService';
-import { getIsTabLeader } from './tabLeader';
+import { refusesCommitsHere } from './stateAuthority';
 
 /** What answering a `key_packages_low` frame came to. */
 export type KeyPackageTopUpOutcome = 'topped-up' | 'not-leader' | 'failed';
@@ -20,8 +20,9 @@ export type KeyPackageTopUpOutcome = 'topped-up' | 'not-leader' | 'failed';
  * renews that package once it is past half its life, which is what keeps the row the server serves
  * from elapsing ([mls-protocol](../../../../docs/wiki/protocols/mls-protocol.md#the-two-kinds-of-key-package)).
  *
- * Only the leader tab mints (`refusesCommitsHere`): a follower that receives the frame leaves it to
- * the leader, which received its own. A failure is logged and ends there: the next connection runs
+ * Only a copy that may commit mints, and the gate is the SAME predicate `generateKeyPackage` refuses
+ * on (`refusesCommitsHere`): a follower, or a promoted tab whose reload is pending, leaves it to the
+ * leader rather than meeting `FollowerTabKeyPackageError` and its warning. A failure is logged and ends there: the next connection runs
  * the round anyway, and a later claim sends the frame again.
  */
 export async function topUpKeyPackagesOnLowSignal(
@@ -30,8 +31,8 @@ export async function topUpKeyPackagesOnLowSignal(
   usable: number | null,
   log: (line: string) => void
 ): Promise<KeyPackageTopUpOutcome> {
-  if (!getIsTabLeader()) {
-    log('[KP] key_packages_low on a follower tab - the leader tops the pool up');
+  if (refusesCommitsHere()) {
+    log('[KP] key_packages_low on a copy that may not mint - the leader tops the pool up');
     return 'not-leader';
   }
   log(

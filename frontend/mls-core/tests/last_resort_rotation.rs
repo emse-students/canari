@@ -16,11 +16,11 @@ fn device(user: &str) -> MlsManager {
     MlsManager::load_or_create(user, "rotation-test", None).expect("create the device")
 }
 
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("a clock after 1970")
-        .as_secs()
+/// The instant `days` before a package's own `not_after`. THE TESTS READ NO WALL CLOCK: openmls
+/// stamps a package with the system time at mint and offers no way to pass one, so every instant
+/// asked about is derived from the minted package's own lifetime instead.
+fn days_before_end(not_after: u64, days: u64) -> u64 {
+    not_after - days * DAY
 }
 
 #[test]
@@ -49,10 +49,11 @@ fn a_held_package_is_republished_before_half_its_life_and_reminted_after() {
     let m = device("alice-rotation");
     let minted = m.generate_last_resort_key_package().expect("a fallback");
 
+    // 44 days before its end it has more than half its 84-day life left.
     let early = m
-        .existing_last_resort_key_package(now() + 40 * DAY)
+        .existing_last_resort_key_package(days_before_end(minted.not_after, 44))
         .expect("ask")
-        .expect("forty days on, more than half is left: the held package is republished");
+        .expect("more than half its life is left: the held package is republished");
     assert_eq!(
         early.public, minted.public,
         "republished, not reminted - reuse is what the extension means"
@@ -60,7 +61,7 @@ fn a_held_package_is_republished_before_half_its_life_and_reminted_after() {
     assert_eq!(early.not_after, minted.not_after);
 
     assert!(
-        m.existing_last_resort_key_package(now() + 44 * DAY)
+        m.existing_last_resort_key_package(days_before_end(minted.not_after, 40))
             .expect("ask")
             .is_none(),
         "past half its lifetime the device must mint: a package republished now would die on the \
@@ -71,23 +72,25 @@ fn a_held_package_is_republished_before_half_its_life_and_reminted_after() {
 #[test]
 fn a_package_too_old_to_republish_is_still_kept_for_the_peers_that_hold_it() {
     let m = device("alice-kept");
-    m.generate_last_resort_key_package().expect("a fallback");
+    let minted = m.generate_last_resort_key_package().expect("a fallback");
+    let past_half = days_before_end(minted.not_after, 40);
 
     // Past half its life the round mints a new one, but the old one may already have been served:
     // a Welcome built on it must still open. Only its own lifetime deletes it.
     assert!(
-        m.existing_last_resort_key_package(now() + 44 * DAY)
+        m.existing_last_resort_key_package(past_half)
             .expect("ask")
             .is_none()
     );
     assert_eq!(
-        m.prune_key_packages_expired_at(now() + 44 * DAY)
-            .expect("prune"),
+        m.prune_key_packages_expired_at(past_half).expect("prune"),
         0,
         "a package no longer republished is still valid, and nothing may delete it yet"
     );
     assert_eq!(
-        m.key_package_census_at(now()).expect("census").last_resort,
+        m.key_package_census_at(past_half)
+            .expect("census")
+            .last_resort,
         1
     );
 }

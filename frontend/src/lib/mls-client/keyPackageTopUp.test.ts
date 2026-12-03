@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const leader = vi.hoisted(() => ({ is: true }));
-vi.mock('./tabLeader', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./tabLeader')>()),
-  getIsTabLeader: () => leader.is,
+const authority = vi.hoisted(() => ({ refuses: false }));
+vi.mock('./stateAuthority', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./stateAuthority')>()),
+  refusesCommitsHere: () => authority.refuses,
 }));
 
 import { topUpKeyPackagesOnLowSignal } from './keyPackageTopUp';
@@ -16,7 +16,7 @@ import { topUpKeyPackagesOnLowSignal } from './keyPackageTopUp';
 describe('topUpKeyPackagesOnLowSignal', () => {
   const log = vi.fn();
   beforeEach(() => {
-    leader.is = true;
+    authority.refuses = false;
     log.mockClear();
   });
 
@@ -34,8 +34,8 @@ describe('topUpKeyPackagesOnLowSignal', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('3 one-time package(s) left'));
   });
 
-  it('leaves it to the leader on a follower tab, minting nothing', async () => {
-    leader.is = false;
+  it('leaves it to the leader on a copy that may not commit, minting nothing', async () => {
+    authority.refuses = true;
     const generateKeyPackage = vi.fn();
 
     expect(await topUpKeyPackagesOnLowSignal({ generateKeyPackage }, 'key', 0, log)).toBe(
