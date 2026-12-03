@@ -33,4 +33,11 @@ export class MinesweeperScore {
 
   @Column({ type: 'timestamptz' })
   verifiedAt!: Date;
+
+  /**
+   * Whether the server saw the game begin and the claimed length fits in the time since (`witnessStart`).
+   * NULL for a score written before the column, false for a game played offline or reported late.
+   */
+  @Column({ type: 'boolean', nullable: true })
+  witnessed!: boolean | null;
 }

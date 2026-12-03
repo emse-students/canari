@@ -91,6 +91,21 @@ describe('MinesweeperReplay', () => {
     expect(document.querySelectorAll('[data-cell]')).toHaveLength(64);
   });
 
+  it('tells a moderator a game the server did not see begin, and says nothing otherwise', async () => {
+    api.fetchReplay.mockResolvedValue({ ...GAME, witnessed: false });
+    await open();
+    expect(document.querySelector('[data-testid="replay-unwitnessed"]')?.textContent).toContain(
+      "n'a pas vu"
+    );
+
+    for (const witnessed of [true, null, undefined]) {
+      document.body.innerHTML = '';
+      api.fetchReplay.mockResolvedValue({ ...GAME, witnessed });
+      await open();
+      expect(document.querySelector('[data-testid="replay-unwitnessed"]')).toBeNull();
+    }
+  });
+
   it('shows the board after the move the scrubber is on, forwards and backwards', async () => {
     api.fetchReplay.mockResolvedValue(GAME);
     await open();

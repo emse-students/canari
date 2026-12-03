@@ -26,7 +26,12 @@ import {
   rhythmFault,
   watchReveal,
 } from './cheat';
-import { implausiblePace, timingsFault, type TimedMove } from './minesweeper.timings';
+import {
+  implausiblePace,
+  timingsFault,
+  witnessedStart,
+  type TimedMove,
+} from './minesweeper.timings';
 import { journalModerationAct } from '../moderation/moderation-journal';
 import {
   CHALLENGE as BOARD_CONFIG,
@@ -134,6 +139,13 @@ export class MinesweeperService {
     await this.challenges.query(
       `UPDATE minesweeper_challenges SET status = 'played'
        WHERE id = $1 AND "userId" = $2 AND status IN ('open', 'expired')`,
+      [challengeId, userId]
+    );
+    // WHEN THE SERVER HEARD THE GAME BEGIN: kept the first time only, so a repeated report (a retry, a
+    // second device) never moves it later. It is the anchor `witnessedStart` measures a win against.
+    await this.challenges.query(
+      `UPDATE minesweeper_challenges SET "playedAt" = now()
+       WHERE id = $1 AND "userId" = $2 AND "playedAt" IS NULL`,
       [challengeId, userId]
     );
     this.logger.debug(`minesweeper challenge started reported user=${userId} id=${challengeId}`);
@@ -401,6 +413,7 @@ export class MinesweeperService {
 
     const durationMs = dto.claimedDurationMs;
     const gapMs = serverDurationMs - durationMs;
+    const witnessed = witnessedStart(challenge.playedAt ?? null, now, durationMs);
     if (now.getTime() > challenge.expiresAt.getTime()) {
       // Accepted, and visible: a win delivered after the challenge's window. Real age only - never
       // the `expired` label, which a later start gives to every normal game's challenge.
@@ -423,6 +436,7 @@ export class MinesweeperService {
       durationMs,
       moveCount: moves.length,
       verifiedAt: now,
+      witnessed,
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -442,7 +456,7 @@ export class MinesweeperService {
     }
     await this.keepReplay(score.id, dto.moves);
     this.logger.log(
-      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length}`
+      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed}`
     );
 
     const personalBestMs = previousBest
@@ -838,6 +852,8 @@ export class MinesweeperService {
       generatorVersion: challenge.generatorVersion,
       config: { width: challenge.width, height: challenge.height, mineCount: challenge.mineCount },
       moves: replay.moves,
+      // What the ranking cannot tell: whether the server saw the game begin. A moderator's to read.
+      ...(isAdmin ? { witnessed: score.witnessed } : {}),
     };
   }
 

@@ -3987,6 +3987,7 @@
   "minesweeper_replay_open": "Replay this game",
   "minesweeper_replay_title": "{name}'s game",
   "minesweeper_replay_summary": "{time} - generator {generator} - {moves} moves",
+  "minesweeper_replay_unwitnessed": "The server did not see this game begin (played offline or reported late).",
   "minesweeper_replay_loading": "Loading the game...",
   "minesweeper_replay_failed": "Could not load the game.",
   "minesweeper_replay_missing": "This game is not available.",

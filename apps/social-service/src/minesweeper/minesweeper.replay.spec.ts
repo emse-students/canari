@@ -621,11 +621,52 @@ describe('issuing and starting challenges: nothing is voided, shopping is visibl
     expect(sql).toContain("SET status = 'played'");
     expect(sql).toContain("status IN ('open', 'expired')");
     expect(params).toEqual(['challenge-1', 'user-1']);
+    // The moment the server HEARD the game begin is kept the first time only.
+    const [anchorSql] = challenges.query.mock.calls[1] as unknown as [string];
+    expect(anchorSql).toContain('"playedAt" = now()');
+    expect(anchorSql).toContain('"playedAt" IS NULL');
     challenges.findOne.mockResolvedValue({ ...challengeRow(), status: 'submitted' });
     expect(await service.markStarted('user-1', 'challenge-1')).toEqual({ status: 'submitted' });
     challenges.findOne.mockResolvedValue(challengeRow());
     await expect(service.markStarted('user-2', 'challenge-1')).rejects.toThrow(/not found/);
   });
+});
+
+describe('a game the server saw begin (owner, 2026-12-03)', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+
+  const submitWith = async (playedAt: (claimed: number) => Date | null) => {
+    const { service, challenges, storedScores } = build();
+    const moves = winningLog();
+    const claimedDurationMs = moves[moves.length - 1].t;
+    challenges.findOne.mockResolvedValue({
+      ...challengeRow(),
+      playedAt: playedAt(claimedDurationMs),
+    });
+    const result = await service.submit('user-1', 'challenge-1', { moves, claimedDurationMs });
+    return { result, score: storedScores.get('score-1') };
+  };
+
+  it('marks a win witnessed when the server heard the start as long ago as the game took', async () => {
+    const { result, score } = await submitWith((claimed) => new Date(Date.now() - claimed - 1_000));
+    expect(result.accepted).toBe(true);
+    expect(score?.witnessed).toBe(true);
+  }, 60_000);
+
+  it('accepts but marks a win whose start was reported only just now (a game forged beforehand)', async () => {
+    const { result, score } = await submitWith(() => new Date());
+    expect(result.accepted).toBe(true);
+    expect(score?.witnessed).toBe(false);
+  }, 60_000);
+
+  it('accepts but marks a win whose start the server never heard (played offline)', async () => {
+    const { result, score } = await submitWith(() => null);
+    expect(result.accepted).toBe(true);
+    expect(score?.witnessed).toBe(false);
+  }, 60_000);
 });
 
 describe('reading a replay', () => {
@@ -662,6 +703,17 @@ describe('reading a replay', () => {
       config: { width: 18, height: 32, mineCount: 150 },
       moves,
     });
+  });
+
+  it('tells a global admin whether the server saw the game begin, and no one else', async () => {
+    const { service, challenges, replays, storedScores } = build();
+    storedScores.set('score-1', { ...score, witnessed: false } as MinesweeperScore);
+    challenges.findOne.mockResolvedValue(challengeRow());
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves: [] });
+    expect(await service.replay('score-1', 'admin-1', true)).toMatchObject({ witnessed: false });
+    expect(await service.replay('score-1', 'viewer-1', false)).not.toHaveProperty('witnessed');
+    // The admin read above logged at `log`; the next case asserts a member's read does not.
+    infoLog.mockClear();
   });
 
   it("leaves a trace of a member's read at debug only: it is routine traffic now", async () => {
