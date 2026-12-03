@@ -14,7 +14,8 @@
   import type { InboundReaction } from '$lib/utils/chat/reactionNotification';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { foldForSearch } from '$lib/utils/textFold';
-  import { goto } from '$app/navigation';
+  import { afterNavigate, goto } from '$app/navigation';
+  import { currentEntryKey, memoryOf } from '$lib/navigation/historyEntry';
   import { fade } from 'svelte/transition';
   import { m } from '$lib/paraglide/messages';
   import { showToast } from '$lib/stores/toast.svelte';
@@ -1185,6 +1186,25 @@
       convs.closeSidePanel();
       convs.sendError = '';
     });
+  });
+
+  // A BACK THAT RETURNS TO THIS ENTRY REOPENS THE CONVERSATION a navigation closed on it (a shared
+  // post opened from the thread; owner report 2026-12-03: the phone landed on the list). The
+  // conversation was carried on the entry itself (`historyEntry.ts`), so only a popstate to THAT
+  // entry reads it: a tap on the Chat tab is a push to another entry and opens the list, as before.
+  // It runs after the layout's own `afterNavigate`, which sets the current entry. Consumed once.
+  afterNavigate((nav) => {
+    if (nav.type !== 'popstate') return;
+    const memory = memoryOf(currentEntryKey());
+    const name = memory?.conversation;
+    if (!memory || !name) return;
+    delete memory.conversation;
+    if (isChannelConversationId(name) || !convs.conversations.has(name)) {
+      Log.d('chatPage', `the conversation left open (${name.slice(0, 8)}...) is not reopened here`);
+      return;
+    }
+    Log.d('chatPage', `back to the conversation left open: ${name.slice(0, 8)}...`);
+    handleSelectConversation(name, 'history-back');
   });
 
   /** Opens a discussion and loads/decrypts its history (same as channel selection). */

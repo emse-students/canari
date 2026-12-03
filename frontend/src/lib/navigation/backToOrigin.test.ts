@@ -30,6 +30,7 @@ import {
   BACK_LINK_ATTRIBUTE,
   ONE_SHOT_FORM_ROUTES,
   backDecision,
+  backOriginSection,
   backLinkTaken,
   recordArrival,
   sectionOf,
@@ -59,6 +60,20 @@ function go(
     to: { url: new URL(`http://x${to}`) },
   });
 }
+
+describe('backOriginSection - the label names the place the arrow returns to', () => {
+  it('names the origin section when the arrow walks history', () => {
+    expect(backOriginSection('/posts/p1', '/chat', '/posts')).toBe('chat');
+    expect(backOriginSection('/posts/p1', '/notifications', '/posts')).toBe('notifications');
+    expect(backOriginSection('/posts/p1', '/posts', '/posts')).toBe('posts');
+  });
+
+  it('is null when the arrow follows the structural link (cold open, same section, one-shot form)', () => {
+    expect(backOriginSection('/posts/p1', undefined, '/posts')).toBeNull();
+    expect(backOriginSection('/posts/p1', '/posts/p2', '/posts')).toBeNull();
+    expect(backOriginSection('/posts/p1', '/forms/create', '/posts', '/forms/create')).toBeNull();
+  });
+});
 
 describe('sectionOf', () => {
   it('is the first path segment, query and fragment ignored', () => {

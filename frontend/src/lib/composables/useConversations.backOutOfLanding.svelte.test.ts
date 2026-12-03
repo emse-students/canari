@@ -140,3 +140,37 @@ describe('backing out of a notification landing', () => {
     expect(notifNav.pending).toBe(other);
   });
 });
+
+describe('a navigation out of the thread carries the conversation on the entry it leaves', () => {
+  /** What `beforeNavigate` does to the overlay a thread owns: closes it with the reason `navigation`. */
+  const drain = (close: unknown) =>
+    (close as (reason: 'navigation' | 'back') => void)('navigation');
+
+  it('records the open conversation on the current entry when a navigation drains the overlay', async () => {
+    const { arriveAtEntry, memoryOf, resetEntryMemory } =
+      await import('$lib/navigation/historyEntry');
+    resetEntryMemory();
+    const state = { 'sveltekit:metadata': { navigationIndex: 4 } };
+    const { key } = arriveAtEntry(state);
+    const convs = withConversation();
+    convs.selectConversation(KEY, 'tap');
+
+    drain(pushed[0]);
+
+    expect(convs.selectedContact).toBeNull();
+    expect(memoryOf(key)?.conversation).toBe(KEY);
+  });
+
+  it("records nothing for the reader's own Back, which is meant to land on the list", async () => {
+    const { arriveAtEntry, memoryOf, resetEntryMemory } =
+      await import('$lib/navigation/historyEntry');
+    resetEntryMemory();
+    const { key } = arriveAtEntry({ 'sveltekit:metadata': { navigationIndex: 5 } });
+    const convs = withConversation();
+    convs.selectConversation(KEY, 'tap');
+
+    pushed[0]();
+
+    expect(memoryOf(key)?.conversation).toBeUndefined();
+  });
+});
