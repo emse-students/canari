@@ -567,13 +567,13 @@ while read -r route_service route_proxy route_port; do
 done <<<"$ROTATION_ROUTES"
 
 # ── Housekeeping ─────────────────────────────────────────────────────────────
-# HOST-WIDE, not per estate, and safe for both: `-a` removes only images no container references, so
-# the other estate's running images are untouched. The build cache was never pruned and reached ~30
-# GB before this existed.
-printf '\npruning unused images and old build cache\n'
-$DOCKER_CLI image prune -af --filter 'until=24h' >/dev/null || true
-$DOCKER_CLI container prune -f >/dev/null || true
-$DOCKER_CLI builder prune -af --filter 'until=168h' >/dev/null || true
+# ONLY WHAT CANARI OWNS. This daemon is SHARED with other tenants, and the host-wide prunes that
+# stood here deleted their unused images (a co-tenant's whole rollback set) on every deploy
+# (2026-12-03). The allowlist, the retention and what is never touched are in the library;
+# docs/wiki/cicd.md#housekeeping-only-what-canari-owns-2026-12-03.
+# shellcheck source-path=SCRIPTDIR source=../lib/canari-housekeeping.sh
+. "$DEPLOY_PATH/infrastructure/lib/canari-housekeeping.sh"
+canari_housekeeping "$DOCKER_CLI" "$PROJECT" "$REGISTRY/$IMAGE_PREFIX/" "https://github.com/$IMAGE_PREFIX"
 
 dc ps
 printf '\n=== the %s estate is deployed: %s at %s ===\n' "$ENVIRONMENT" "$TAG" "$BASE"
