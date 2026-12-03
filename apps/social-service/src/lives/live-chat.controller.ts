@@ -75,11 +75,13 @@ export class LiveChatController {
   }
 
   /**
-   * Hides a message, by the live's broadcaster or STAFF - D6, C14. Staff is `mayModerateLive` (a
-   * platform admin, a BDE member holding `MODERATE` whose governed spaces hold the live - scoped
-   * since 2026-11-02, like the posts' moderation controls - or a `MODERATE` member of the institution
-   * whose live it is, owner 2026-11-15). No watch check: the broadcaster is the
-   * live's own, and staff moderate what they may not watch.
+   * Hides a message - D6, C14 - by whoever speaks for the live (its broadcaster, or a holder of its
+   * association: decision 7) or STAFF. Staff is `mayModerateLive` (a platform admin, a BDE member
+   * holding `MODERATE` whose governed spaces hold the live - scoped since 2026-11-02, like the posts'
+   * moderation controls - or a `MODERATE` member of the institution whose live it is, owner
+   * 2026-11-15). After the end, staff and the holders still hide a line an open report names
+   * (decision 18, `LiveChatService.hide`). No watch check: the live's own side and staff moderate
+   * what they may not watch.
    */
   @Post(':id/messages/:messageId/hide')
   @HttpCode(200)

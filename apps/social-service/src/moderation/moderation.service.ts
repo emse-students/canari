@@ -493,7 +493,12 @@ export class ModerationService {
     reporterId: string,
     liveId: string,
     lock = false
-  ): Promise<{ broadcasterId: string; storedKey: StoredLiveKey; chatWithheld: boolean }> {
+  ): Promise<{
+    broadcasterId: string;
+    associationId: string | null;
+    storedKey: StoredLiveKey;
+    chatWithheld: boolean;
+  }> {
     const refuse = (why: string): NotFoundException => {
       this.logger.debug(
         `[REPORT] live ${sanitizeLog(liveId)} not reportable by ${sanitizeLog(reporterId)}: ${why}`
@@ -503,10 +508,11 @@ export class ModerationService {
     if (!UUID_RE.test(liveId)) throw refuse('not a live id');
     const rows: (StoredLiveKey & {
       broadcasterId: string;
+      associationId: string | null;
       visible: boolean;
       chatWithheld: boolean;
     })[] = await manager.query(
-      `SELECT "broadcasterId", ${storedLiveKeyColumns()},
+      `SELECT "broadcasterId", "associationId"::text, ${storedLiveKeyColumns()},
               ${liveVisibleToViewerSql('lives', '$2')} AS visible,
               ${liveChatWithheldFromViewerSql('lives', '$2')} AS "chatWithheld"
          FROM lives WHERE id = $1${lock ? ' FOR SHARE' : ''}`,
@@ -520,6 +526,7 @@ export class ModerationService {
     }
     return {
       broadcasterId: live.broadcasterId,
+      associationId: live.associationId ?? null,
       chatWithheld: live.chatWithheld === true,
       storedKey: {
         liveKeyCiphertext: live.liveKeyCiphertext,
@@ -678,8 +685,8 @@ export class ModerationService {
       await tx.query(
         `INSERT INTO live_chat_reported_lines ("reportId", "liveId", "messageId", seq, "authorId",
            "clientId", "sealedSha256", text, "messageCreatedAt", "keptAt", "keyId", signature,
-           "authorSignature", "reporterSignature")
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+           "authorSignature", "reporterSignature", "liveAssociationId", "liveBroadcasterId")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
         [
           report.id,
           liveId,
@@ -695,6 +702,9 @@ export class ModerationService {
           signed.signature,
           signed.authorSignature,
           signed.reporterSignature,
+          // The live's owners, so the line names its regulator after the live's purge (194).
+          live.associationId,
+          live.broadcasterId,
         ]
       );
       return report;

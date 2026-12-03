@@ -33,7 +33,7 @@
     LiveWithdrawalLift,
     LiveWithdrawalResult,
   } from '$lib/live/types';
-  import { fetchWithdrawnBroadcasters } from '$lib/live/api';
+  import { fetchWithdrawnBroadcasters, hideLiveMessage } from '$lib/live/api';
   import { liveStateLabels } from '$lib/moderation/liveState';
   import { describeModerationRefusal } from '$lib/moderation/moderationRefusal';
   import { createLatestOnly } from '$lib/utils/latestOnly';
@@ -48,6 +48,7 @@
     eraseUserBio,
     type ContentReport,
     type MutedUser,
+    type ReportedLiveChatLine,
   } from '$lib/moderation/api';
   import {
     listHiddenPosts,
@@ -528,6 +529,29 @@
     await loadReports();
   }
 
+  /**
+   * A reported chat line hidden from its report row (decision 18): the line is erased on its live
+   * wherever it is still served, and the server closes every open report on it - also after the
+   * live ended. Then the queue is read again.
+   */
+  async function handleChatLineHide(line: ReportedLiveChatLine) {
+    Log.d('admin.moderation.handleChatLineHide', `${line.messageId} on ${line.liveId}`);
+    try {
+      const hidden = await hideLiveMessage(line.liveId, line.messageId);
+      // An open live's hide closes no report: the toast says what the server did.
+      showToast(
+        hidden.closedReports > 0
+          ? m.moderation_chat_line_hidden_closed()
+          : m.moderation_chat_line_hidden(),
+        'info'
+      );
+    } catch (e) {
+      Log.w('admin.moderation.handleChatLineHide', `refused: ${String(e)}`);
+      showToast(m.moderation_chat_line_hide_failed(), 'error');
+    }
+    await loadReports();
+  }
+
   /** A broadcaster's right was given back from a report row: say what the server did, then re-read. */
   async function handleLiveLifted(result: LiveWithdrawalLift) {
     Log.d(
@@ -732,7 +756,10 @@
 
             <!-- The reported chat line: its integrity, and the live it was written in -->
             {#if report.contentType === 'live_chat'}
-              <ModerationChatLineBlock line={report.liveChat ?? null} />
+              <ModerationChatLineBlock
+                line={report.liveChat ?? null}
+                onHide={report.status === 'pending' ? handleChatLineHide : undefined}
+              />
             {/if}
 
             <!-- Content preview -->

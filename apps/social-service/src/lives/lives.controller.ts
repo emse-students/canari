@@ -380,14 +380,18 @@ export class LivesController {
     await this.lives.leave(callerOf(userId), id);
   }
 
-  /** Ends the live, by its broadcaster: idempotent while the row exists, 404 once it is deleted. */
+  /**
+   * Ends the live, by whoever speaks for it (its broadcaster, or a holder of its association -
+   * decision 7, `LivesService.speaksFor`): idempotent while the row exists, 404 once it is deleted
+   * and to anyone who does not speak for it.
+   */
   @Post(':id/end')
   @HttpCode(200)
   end(@Param('id') id: string, @Headers('x-user-id') userId: string) {
     return this.lives.end(callerOf(userId), id);
   }
 
-  /** Removes a viewer from the live, by its broadcaster: `{ viewerId }`. Idempotent. */
+  /** Removes a viewer from the live, by whoever speaks for it (decision 7): `{ viewerId }`. Idempotent. */
   @Post(':id/removed-viewers')
   @HttpCode(200)
   removeViewer(

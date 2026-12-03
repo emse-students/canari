@@ -283,3 +283,4 @@ replay apps/social-service/src/migrations/190_calendar_month_projects.sql SET ti
 replay apps/social-service/src/migrations/191_payment_queue_notices.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/192_admin_queue_seen.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 skip apps/social-service/src/migrations/193_admin_queue_seen_triggers.sql CREATE OR REPLACE is not schema-only
+skip apps/social-service/src/migrations/194_live_ended_by_its_association.sql ALTER TABLE lives is not schema-only
