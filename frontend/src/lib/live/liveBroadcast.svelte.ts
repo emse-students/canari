@@ -1283,7 +1283,7 @@ export class LiveBroadcast {
  * camera's return, the chat): a moderation cut, an end by the association's other holders
  * (decision 7), or `otherwise` - the hour, a silence.
  */
-export function serverEndCause(error: unknown, otherwise: LiveEndCause): LiveEndCause {
+function serverEndCause(error: unknown, otherwise: LiveEndCause): LiveEndCause {
   if (isLiveCut(error)) return 'cut';
   if (isLiveEndedByAssociation(error)) return 'association';
   return otherwise;
