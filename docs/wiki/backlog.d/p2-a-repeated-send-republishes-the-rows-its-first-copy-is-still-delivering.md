@@ -1,6 +1,8 @@
 ## P2 - Reading owed - a Welcome sent again is published once
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

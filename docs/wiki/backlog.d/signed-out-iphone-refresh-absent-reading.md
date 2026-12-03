@@ -1,6 +1,8 @@
 ## Reading owed - a signed-out iPhone sends no refresh at launch: who still sends one without a credential (2026-12-02)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 Built 2026-12-02 ([sessions](../sessions.md#the-credential-a-client-carries-itself), `recoverSessionWithoutSavedUser`):
 the root `load` of a cold start with no saved user no longer sends a refresh where only a carried

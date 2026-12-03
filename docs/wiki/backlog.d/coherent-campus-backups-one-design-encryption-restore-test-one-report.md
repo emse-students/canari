@@ -1,0 +1,19 @@
+## P2 - Coherent campus backups: one design, archive encryption, a nightly restore test, one report
+
+target: 1.9.0
+
+Today each service grew its own backup, so the guarantees differ by service. One design for all of
+them, decided 2026-12-03 ([decisions](../decisions/owner-decisions-of-2026-12-03.md)):
+
+- **Where**: on campus only. No third-party cloud. Immich photos are NOT added (the mirror suffices).
+- **Archive encryption**: every archive is encrypted at rest. Backup passwords stay on the servers for
+  now (owner, 2026-12-03); moving them off is a later decision.
+- **A nightly restore test**: each service's latest archive is restored into a scratch target and
+  checked (row counts, a sentinel), so a backup is believed because it restored, not because it was
+  written ([testing-methodology](../testing-methodology.md)).
+- **One unified report**: `backup-report.sh` is the one place that says, per service, when the last
+  good archive was made, whether it is encrypted, and when it last restored. It already covers Le
+  Cercle's offsite copy (fixed 2026-12-03, #4404); the rest join it.
+
+Related: [MiGallery's offsite](p2-migallery-s-only-offsite-still-lands-on-the-old-canari-vm.md).
+Host names and routes stay in the private operations notes; none belongs here.

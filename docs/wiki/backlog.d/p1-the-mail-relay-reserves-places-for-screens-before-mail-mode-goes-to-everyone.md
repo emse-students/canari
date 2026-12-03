@@ -1,6 +1,8 @@
 ## Reading owed - the mail relay keeps places for screens: the watcher's tag read on dev before `mail_mode` goes to everyone (review of #4212, lead, 2026-11-29)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 **Built** (the pull request that rewrote this entry): the new-mail watcher's connections declare
 themselves on the upgrade (`/api/mail/relay?use=watch`), the relay counts them in its ledger beside
