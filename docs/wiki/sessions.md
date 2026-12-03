@@ -916,8 +916,8 @@ which also holds **the contract a site implements**. This section is what Canari
   The audit line names the dest by its allowlist pattern (`/albums/{uuid}`), never by an album id.
   Each MiConnect site also declares its own sign-in entry, `signIn: { path, returnParam }`
   (MiGallery `/api/auth/login` reading `redirectTo`; Sky and Le Cercle `/auth/login`, reading no
-  return path). A site is minted for only while its `handoff` flag is true; **MiGallery's is true since 2026-11-14, every other flag ships
-  false**. A flag goes on only when core-service runs MiConnect's access check at mint (F3-bound,
+  return path). A site is minted for only while its `handoff` flag is true; **MiGallery's is true since 2026-11-14, Le Cercle's and Sky's
+  since 2026-12-03, Portail-etu's is false** (it signs in through nothing). A flag goes on only when core-service runs MiConnect's access check at mint (F3-bound,
   above - without it a handoff bypasses MiConnect's decisions), the site's provider `sub_mode` was read as `hashed_user_id`, and the site's
   redemption is live with handoff sessions MARKED and stepped up through a MiConnect sign-in before
   any state-changing action - the answer to login CSRF ([the design note](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md),

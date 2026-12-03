@@ -381,6 +381,15 @@ updates:
       - "dependencies"
       - "docker"
     open-pull-requests-limit: 5
+    # POSTGRESQL 19 IS A MAJOR OVER PRODUCTION'S 18 DATA DIRECTORY: the `Dependency ceiling` refuses it
+    # (the outage of 2026-09-01), and it moves by hand, in a window, with a dump and restore. The
+    # entry owning that upgrade is docs/wiki/backlog.d/postgresql-19-moves-by-hand-with-a-dump-and-restore.md;
+    # minors and digests of the major in place keep arriving.
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "library/postgres"
+        update-types: ["version-update:semver-major"]
 
   # --- The identity provider's stack ------------------------------------------------------------
   # `infrastructure/authentik/compose.yml` is MiConnect's reconstruction reference (no pipeline
@@ -408,6 +417,15 @@ updates:
       - "dependencies"
       - "docker"
     open-pull-requests-limit: 5
+    # POSTGRESQL 19 IS A MAJOR OVER PRODUCTION'S 18 DATA DIRECTORY: the `Dependency ceiling` refuses it
+    # (the outage of 2026-09-01), and it moves by hand, in a window, with a dump and restore. The
+    # entry owning that upgrade is docs/wiki/backlog.d/postgresql-19-moves-by-hand-with-a-dump-and-restore.md;
+    # minors and digests of the major in place keep arriving.
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "library/postgres"
+        update-types: ["version-update:semver-major"]
     groups:
       authentik:
         patterns:

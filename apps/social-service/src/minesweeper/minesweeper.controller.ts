@@ -62,7 +62,8 @@ export class MinesweeperController {
     @Headers('x-user-id') userId: string,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
-    @Query('promo') promo?: string
+    @Query('promo') promo?: string,
+    @Headers('x-global-admin') globalAdmin?: string
   ) {
     const n = limit ? Number.parseInt(limit, 10) : undefined;
     const o = offset ? Number.parseInt(offset, 10) : undefined;
@@ -78,7 +79,9 @@ export class MinesweeperController {
       Number.isFinite(n) ? n : undefined,
       userId,
       Number.isFinite(o) ? o : undefined,
-      promoYear
+      promoYear,
+      // A global admin's ranking says which places are worth a read; a member's says nothing of it.
+      globalAdmin === 'true'
     );
   }
 
