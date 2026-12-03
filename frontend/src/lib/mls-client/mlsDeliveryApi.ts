@@ -109,6 +109,12 @@ export type GroupUserMemberRow = {
   userId: string;
   /** As {@link PendingInvitationRow.awaitingAdmission}, for the roster read. */
   awaitingAdmission?: boolean;
+  /**
+   * What the user's devices are in the group (`SeatDeviceState` of the delivery service): `none` is a
+   * seat nobody can receive on (the panel mutes it), `joining` an Add whose Welcome is not opened yet
+   * (labelled, not muted). Absent from a server older than the field: unknown, nobody is muted.
+   */
+  deviceState?: 'active' | 'joining' | 'none';
   /** As {@link PendingInvitationRow.askId}. */
   askId?: string | null;
 };
