@@ -238,6 +238,7 @@ import type {
   DistributionFrameHandler,
   DistributionGroupInfoTransport,
   WelcomeRequestAnswer,
+  InvitationReportOutcome,
   DistributionSeat,
   DistributionGapListener,
   DistributionGapVerdict,
@@ -3278,6 +3279,16 @@ export abstract class BaseMlsService implements IMlsService {
     return this.messageScheduler.runUnderMlsLock(fn);
   }
 
+  /** @inheritdoc */
+  runUnderGroupHold<T>(
+    groupId: string,
+    fn: (lend: <R>(request: () => Promise<R>) => Promise<R>) => Promise<T>
+  ): Promise<T> {
+    return this.runCommitUnderMlsLock(groupId, () =>
+      fn((request) => this.lendMlsLockDuring(groupId, request))
+    );
+  }
+
   /**
    * Runs ONE commit of `groupId` under the MLS mutex (`MlsPerGroupScheduler.runCommitUnderMlsLock`):
    * exclusive of every other holder, and able to lend the mutex across its network round trip
@@ -4437,7 +4448,7 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async sendWelcomeRequest(
     groupId: string,
-    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean }
+    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string }
   ): Promise<WelcomeRequestAnswer> {
     const answer = await this.delivery.deliveryPost('welcome-request', {
       groupId,
@@ -4445,8 +4456,22 @@ export abstract class BaseMlsService implements IMlsService {
       requesterDeviceId: this.deviceId,
       ...(opts?.selfJoinIfNobody === true ? { selfJoinIfNobody: true } : {}),
       ...(opts?.asANewPerson === true ? { asANewPerson: true } : {}),
+      ...(opts?.spentWelcomeId ? { spentWelcomeId: opts.spentWelcomeId } : {}),
+      // This build reads an answer from its own seat (`answered`): without it the server relays
+      // the ask to a member, as it does for a build from before.
+      seatAnswers: true,
     });
     if (answer instanceof DeliveryRefusal) return { status: 'refused', reason: answer.reason };
+    if (
+      answer?.status === 'answered' &&
+      (answer.cause === 'active' || answer.cause === 'welcome_queued')
+    ) {
+      return {
+        status: 'answered',
+        cause: answer.cause,
+        ...(typeof answer.seatStamp === 'string' ? { seatStamp: answer.seatStamp } : {}),
+      };
+    }
     if (answer?.status === 'forwarded' && typeof answer.target === 'string') {
       return { status: 'forwarded', target: answer.target };
     }
@@ -6020,10 +6045,11 @@ export abstract class BaseMlsService implements IMlsService {
     deviceId: string,
     userId: string,
     groupId: string,
-    status: 'pending' | 'active'
-  ): Promise<void> {
+    status: 'pending' | 'active',
+    opts?: { seatStamp?: string }
+  ): Promise<InvitationReportOutcome> {
     assertResolvedIdentity('updateInvitationStatus', userId, deviceId);
-    return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status);
+    return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status, opts);
   }
 
   async kickStaleDevice(deviceId: string, userId: string, groupId: string): Promise<void> {
@@ -7383,7 +7409,12 @@ export abstract class BaseMlsService implements IMlsService {
         baseEpoch,
         validation.currentEpoch,
         null,
-        Array.isArray(validation.userIds) ? validation.userIds : null
+        Array.isArray(validation.userIds) ? validation.userIds : null,
+        Array.isArray(validation.devices)
+          ? validation.devices.filter(
+              (d) => typeof d?.userId === 'string' && typeof d?.deviceId === 'string'
+            )
+          : null
       );
     }
     return validation;
