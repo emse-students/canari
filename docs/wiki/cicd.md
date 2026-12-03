@@ -3385,7 +3385,7 @@ narrow list of recognised transport failures is classified as silence; anything 
 
 | bun   | the line                                                                         |
 | ----- | -------------------------------------------------------------------------------- |
-| 1.4.0 | `error: POST https://registry.npmjs.org/-/npm/v1/security/advisories/bulk - 503` |
+| 1.4.0 (Canari until 2026-12-03) | `error: POST https://registry.npmjs.org/-/npm/v1/security/advisories/bulk - 503` |
 | 1.3.8 | `error: audit request failed (status 503)`                                       |
 
 The portal met the second with a classifier that knew only the first, and it did exactly what it
@@ -4203,7 +4203,7 @@ is the tool that reads all four and records that it does not yet assert it.
 
 **Refuted: a shared or half-written cache.** Every failed job logged `Cache hit for: bun-tw6RmwqZSA0Bnj0yIUzvSupv0Nk=` with `~34 MB (35658635 B)`: the SAME key and size in all nine, and in the green jobs. That cache is `setup-bun`'s copy of the bun binary (`Using a cached version of Bun`), not a package cache. Nothing in the repo restores a package cache for `bun install`, so every install downloads from registry.npmjs.org and no entry can be shared mid-write. The runner image (`ubuntu-24.04` 20261122.23.1) and `.bun-version` did not change, so what changed on those two days is the network path, and the defect is bun's handling of it.
 
-**Fix.** `.bun-version` 1.4.0 -> 1.4.5, the one place a bun version is named. No retry loop: the retry belongs to the installer, which now has it. **What would refute this:** a stall on 1.4.5 with a retry line before the failure would put the blame on the network, and the next step would be a registry mirror.
+**Fix.** `.bun-version` 1.4.0 -> 1.4.5, the pin CI reads. The service Dockerfiles already pin `oven/bun:1.4.5-alpine` (the rolling fixture pins 1.4.3) and had run 1.4.5 with `--frozen-lockfile`, which is evidence for this bump. No retry loop: the retry belongs to the installer, which now has it. **What would refute this:** a stall on 1.4.5 with a retry line before the failure would put the blame on the network, and the next step would be a registry mirror.
 
 ## See also
 
