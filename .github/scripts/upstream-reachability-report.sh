@@ -25,6 +25,18 @@
 #   | Cloudflare block or challenge page)       |                  | MONITOR is refused, not the name  |
 #   | any other status                          | unexpected       | read the target                   |
 #   | no HTTP answer on every attempt           | unreachable      | a transport failure, not an answer|
+#   | 2xx, but the body breaks the contract of  | unhealthy        | the service: it answers and is not|
+#   | a `health` target (not `status: ok` and a |                  | healthy (a wrong database)        |
+#   | numeric `schema`)                         |                  |                                   |
+#   | 2xx, right body, slower than the target's | slow             | the service: it is degrading      |
+#   | latency budget                            |                  |                                   |
+#
+# A TARGET MAY CARRY A CHECK (2026-12-03: Le Cercle stayed down 16 h on 2026-11-30 and nobody was
+# told): `name|url|check|budget_ms`. `health` asks the body to be `{"status":"ok"}` with a numeric
+# `schema`; `page` asks only for a 2xx; both ask the answer to arrive within `budget_ms`. A target
+# without a check is judged by its status alone, as before. A slow or unhealthy answer is a reading
+# like any other: it needs ALL attempts to be bad and two consecutive runs to open an issue, so a
+# single slow request never alarms.
 #
 # ONE FAILED ATTEMPT IS NOT A READING: a runner's own network may blink. A target is down only when
 # ALL `UPSTREAM_ATTEMPTS` attempts, `UPSTREAM_SPACING` seconds apart, disagree with `up`. Targets are
@@ -63,7 +75,13 @@ UA='canari-upstream-monitor (+https://github.com/emse-students/canari)'
 UNPROBED_FROM_RUNNERS='gallery|https://gallery.mitv.fr/api/health|behind the edge bot challenge
 dev|https://dev.canari-emse.fr/api/version|behind the edge bot challenge
 legacy|https://canari-emse.fr/api/version|behind the edge bot challenge'
-DEFAULT_TARGETS='production|https://canari.emse.fr/api/version'
+# Le Cercle (public site `https://cercle.emse.fr`): `/api/health` is its deploy gate (database
+# reachable, schema version, writable); `/menu` is the one unauthenticated page that reads the database
+# and renders on the server - every other page of the site needs a session, so it is the heaviest page
+# we can ask without credentials. Measured 2026-12-03: ~0.2 s for the health, so 3 s / 5 s is generous.
+DEFAULT_TARGETS='production|https://canari.emse.fr/api/version
+cercle|https://cercle.emse.fr/api/health|health|3000
+cercle-menu|https://cercle.emse.fr/menu|page|5000'
 TARGETS="${UPSTREAM_TARGETS-$DEFAULT_TARGETS}"
 
 # The markers of a response Cloudflare's edge wrote ITSELF instead of forwarding the origin's: a
@@ -106,31 +124,50 @@ evidence() {
 TMP="$(mktemp -d)" || exit 2
 trap 'rm -rf "$TMP"' EXIT
 
-# probe_one <name> <url> <out>: writes "name<TAB>class<TAB>code<TAB>url<TAB>evidence" to <out>.
+# judge_body <check> <budget_ms> <ms> <body file> -> echoes `unhealthy`, `slow` or nothing (fine).
+judge_body() {
+  local check="$1" budget="$2" ms="$3" file="$4"
+  if [ "$check" = health ] &&
+    ! { grep -qE '"status" *: *"ok"' "$file" && grep -qE '"schema" *: *[0-9]+' "$file"; }; then
+    echo unhealthy
+  elif [ -n "$budget" ] && [ "$ms" -gt "$budget" ]; then
+    echo slow
+  fi
+}
+
+# probe_one <name> <url> <check> <budget_ms> <out>: writes
+# "name<TAB>class<TAB>code<TAB>url<TAB>evidence" to <out>.
 probe_one() {
-  local name="$1" url="$2" out="$3" i code class body hdr
+  local name="$1" url="$2" check="$3" budget="$4" out="$5" i code class body hdr secs ms verdict ev
   body="$out.body"
   hdr="$out.headers"
   for ((i = 1; i <= ATTEMPTS; i++)); do
     : >"$body"
     : >"$hdr"
-    code="$($CURL -sS -m 15 -A "$UA" -D "$hdr" -o "$body" -w '%{http_code}' "$url" 2>/dev/null || true)"
+    read -r code secs < <($CURL -sS -m 15 -A "$UA" -D "$hdr" -o "$body" -w '%{http_code} %{time_total}\n' "$url" 2>/dev/null || true)
     code="${code:-000}"
+    ms="$(awk -v s="${secs:-0}" 'BEGIN { printf "%d", s * 1000 }')"
     class="$(classify "$code" "$(head -c 4096 "$body")" "$(cat "$hdr")")"
+    if [ "$class" = up ] && [ -n "$check" ]; then
+      verdict="$(judge_body "$check" "$budget" "$ms" "$body")"
+      class="${verdict:-up}"
+    fi
     [ "$class" = up ] && break
     [ "$i" -lt "$ATTEMPTS" ] && sleep "$SPACING"
   done
+  ev="$(evidence "$hdr" "$body")"
+  [ -z "$check" ] || ev="$ev time=${ms}ms budget=${budget:--}ms"
   printf '%s	%s	%s	%s	%s
-' "$name" "$class" "$code" "$url" "$(evidence "$hdr" "$body")" >"$out"
+' "$name" "$class" "$code" "$url" "$ev" >"$out"
 }
 
 n=0
 names=()
-while IFS='|' read -r name url; do
+while IFS='|' read -r name url check budget; do
   [ -z "$name" ] && continue
   n=$((n + 1))
   names+=("$name")
-  probe_one "$name" "$url" "$TMP/$n" &
+  probe_one "$name" "$url" "${check:-}" "${budget:-}" "$TMP/$n" &
 done <<<"$TARGETS"
 wait
 

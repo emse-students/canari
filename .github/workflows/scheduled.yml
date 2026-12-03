@@ -433,7 +433,8 @@ jobs:
           bash infrastructure/authentik/deploy-stack.sh preflight --project miconnect --newer keep
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
-  # DO THE PUBLIC NAMES THE ESTATE DEPENDS ON STILL ANSWER?
+  # DO THE PUBLIC NAMES THE ESTATE DEPENDS ON STILL ANSWER? (Le Cercle too since 2026-12-03: its
+  # health body, its schema and its latency; same issues, same cadence)
   #
   # 2026-11-05: two outages, 25 minutes and five hours, were a public name whose tunnel had no live
   # connector, and nothing reported either. One reader (`upstream-reachability-report.sh`) asks every
