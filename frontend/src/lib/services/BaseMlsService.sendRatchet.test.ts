@@ -26,6 +26,7 @@ vi.mock('$lib/mls-client/sendRatchetLedger', async (original) => {
   };
 });
 
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import type { Mock } from 'vitest';
@@ -187,6 +188,8 @@ function session(model: RatchetModel, peer: Peer, disk: Disk) {
       disk.ledgers = { ...model.ledgers };
     }),
     holdRowsForExport: BaseMlsService.prototype['holdRowsForExport'],
+    checkpointBody: BaseMlsService.prototype['checkpointBody'],
+    checkpointTurns: new CheckpointTurns(),
     rowsOwed: new RowsOwedLedger(),
     bulkIngestObservers: [],
     persistCheckpoint: vi.fn((options?: { endsDocumentOnRefusal?: boolean }): Promise<void> =>

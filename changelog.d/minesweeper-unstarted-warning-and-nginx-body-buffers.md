@@ -1,0 +1,3 @@
+### Fixed - production logs: the minesweeper "unstarted challenges" warning, and nginx temp-file warnings
+
+The warning was written on every request of a player whose build predates the first-dig report (373 lines a day from 4 players); it now judges only a build that names itself and reports starts, and is written once when the limit is crossed. The nginx request-body buffers of minesweeper submits (128k), MLS sends (1m) and media uploads (10m) now fit the bodies they carry, so no temp file is written ([minesweeper](docs/wiki/frontend/modules/minesweeper.md), [nginx](docs/wiki/infrastructure/nginx.md)).

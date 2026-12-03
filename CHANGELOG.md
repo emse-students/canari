@@ -14,6 +14,96 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.8.5] - 2026-12-02
+
+### Fixed - an Android school-mail notice is taken down once the mail is read, deleted or moved elsewhere
+
+The native mail watch keeps the notices it shows in a durable list and rechecks exactly those, in one request, at the start of every run and at every wake-up the mailbox sends; a notice the reader dismissed or tapped leaves the list by its own event ([mail-client-transport](docs/wiki/mail-client-transport.md#a-notice-goes-when-its-mail-is-read-2026-12-01)).
+
+### Changed - a report now notifies, by bell and push, the moderators of its scope, and a reported nickname its community's moderators
+
+A new report was told to the global admins alone. It now also reaches the BDE or institution members holding MODERATE over the reported content, and a reported community nickname goes to that community's moderators by a notice of its own, the admins only when none can judge it; the notice leaves every bell once anyone handles the report ([decisions](docs/wiki/decisions/owner-decisions-of-2026-12-01.md)).
+
+### Changed - the commit gate reads whether an entrant holds a leaf, and counts it (admission fix-forward, slice 4)
+
+The delivery service now reads, on the base it stores, whether a person entering a group conversation by their own commit already holds a leaf there, and counts each entry no member made; it still refuses nothing. A refusal by a member could never be lifted, so the refusal will live at this gate instead ([admission-fix-forward](docs/wiki/protocols/admission-fix-forward.md#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01)).
+
+### Fixed - Android: opening the app no longer re-announces the message notifications already received
+
+Measured on the owner's log: at a cold start the queue was drained before the push cache was read, so messages the push had already shown were announced again. The cache now goes first, a tapped notification is forgotten, and a catch-up notification checks every message it covers ([mobile](docs/wiki/frontend/mobile.md#a-message-the-push-showed-is-not-announced-again-at-the-boot)).
+
+### Fixed - the dependency audit is green again: fast-xml-parser, busybox and openssl
+
+fast-xml-parser 5.12.1 in chat-delivery-service and media-service (lockfiles only); busybox r32 and openssl 3.5.10 upgraded in the images we build (nginx, adminer, frontend-ssr, which also drops its unused npm and the node-tar findings it carried); the upstream images with no fix yet are allowlisted by package version ([cicd](docs/wiki/cicd.md#the-audit-blocks-on-what-we-ship-2026-11-17)).
+
+### Added - the month's calendar is saved per space and published for its readers to download
+
+A BDE officer saves each month's sheet (photo and settings, pre-filled from the month before) and publishes it; the agenda then shows a PDF and a PNG download, frozen until republished, to the signed-in readers of that space; the files are encrypted objects of the media service ([calendar](docs/wiki/frontend/modules/calendar.md#a-month-is-a-saved-project-and-publishing-it-freezes-two-files)).
+
+### Fixed - the dependency audit is green again after the advisories of 2026-12-01
+
+`bun audit fix` within the existing ranges: `minimatch` 11.0.8 and `ws` 8.23.0 (frontend), `minimatch`, `cross-spawn` 7.1.0, `glob` 14.0.6, `fast-xml-parser` 5.12.0 and `websocket-driver` 0.8.1 (services); lockfiles only, no ignore added.
+
+### Fixed - empty conversations, and ones holding only a community invitation, sort after every conversation with a message
+
+On a new device they sat at the top of the list; one rule now orders the sidebar, the home panel and the share sheets ([chat](docs/wiki/frontend/modules/chat.md)).
+
+### Fixed - the image scan, red on main since 14:00Z, on OpenSSL `CVE-2026-124709`
+
+The frontend and adminer images now upgrade `libssl3`/`libcrypto3`/`openssl` to Alpine's `3.5.9-r2`; the upstream postgres, nginx, node and bun images, none rebuilt yet, are allowlisted by purl until they are ([cicd](docs/wiki/cicd.md#container-images-are-scanned-2026-10-23)).
+
+### Changed - a full mail relay refuses a new-mail watcher before a person's screen
+
+The watcher's connections now say so on the upgrade, and the relay lets watchers hold at most 300 of its 400 places, so an opening Mail tab always finds one ([the reserve](docs/wiki/mail-client-transport.md#the-screens-reserve-2026-12-01)).
+
+### Changed - the member editor hides the rights you may not grant instead of greying them
+
+A permission box the viewer cannot grant or revoke is no longer drawn (the summary still counts what the member holds, and with nothing to tick it is plain text) ([permissions](docs/wiki/association-permissions.md#the-grant-ceiling-who-may-write-which-bits-2026-11-02)).
+
+### Added - the Reseau console has a read-only role
+
+MiConnect's `reseau` application admits a second group, `acces-reseau-lecture`, and sends it in the `groups` claim so the console can tell its read-only operators from its admins ([authentik](docs/wiki/infrastructure/authentik.md#the-reseau-console-of-the-mde-network-owner-2026-11-25)).
+
+### Fixed - a Minesweeper lesson's bottom bar, legend and board fit at any text size
+
+At text 130% on a 360 px screen "Recommencer" was cut to "ecommencer", the legend lost its last letters and the board's last row was cut. The bar is now three columns sized on their longest word, the legend wraps, and the board takes exactly the height the counter and the gestures leave ([minesweeper](docs/wiki/frontend/modules/minesweeper.md)).
+
+### Changed - a tutorial lesson fits a phone screen without scrolling
+
+The lesson is a fixed-height column (one-row header, small Le Pic beside a full-width bubble of one fixed height that scrolls inside itself, a board sized from the height left, an 80 px bottom bar), so the page no longer scrolls ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#a-lesson-fits-the-screen-owner-2026-12-01)).
+
+### Fixed - a solved Minesweeper lesson no longer takes the board's height on a small screen at a large text size
+
+The "Leçon réussie" summary now replaces the text of the lesson's bubble and the bar under the board keeps only the actions, as tall as the playing bar, so the board has exactly the room it had before the solve; the last step's text stays under the summary, and a short screen also gives the board a little of the bubble and the row gaps ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#the-solved-state-replaces-the-bubble-and-never-the-board-2026-12-01)).
+
+### Changed - the minesweeper mode picker offers three modes, Apprentissage first
+
+"Nouvelle partie" lists Apprentissage (the tutorial, formerly a link under "Jouer"), Entraînement and Classé, in that order; the ranked grid-size line under "Classé" is gone (owner, 2026-12-01).
+
+### Changed - the end of a lesson leads to the next lesson, the cell is one tile everywhere, the replay zooms like the game
+
+After the last basics lesson the primary action is now the first pattern (the game is offered only once the path is done); the tutorial, the game and the replay draw the same cell, its corner and relief scaled to its size; the replay pinches, zooms and pans through the game's own viewport, as a spectator; and a group's count badge no longer hides behind a neighbouring frame ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#one-tile-one-viewport-and-a-lesson-that-leads-on-owner-2026-12-01)).
+
+### Added - who can refund is told to refund a payment over capacity; a delegation request and waiting cash answers are told soberly
+
+A payment landing over capacity tells the taker's refunders to refund it, and the form's managers to see the treasurer; a delegation request tells the receiver's shop managers once; cash answers waiting give a form's managers at most one bell row a day. Bell rows only, floor `1.8.5`, migration 191. See [the decisions](docs/wiki/decisions/owner-decisions-of-2026-12-01.md).
+
+### Changed - the dashboard dot goes out once the agenda and the reported posts have been seen
+
+The red dot on the dashboard place no longer stays lit for agenda items and reports the moderator has already had listed: it now means "new", kept per account on the server (migrations 192 and 193), so it is the same on every device and lights again for a new item. The counts on the dashboard rows still show the whole queue. [admin](docs/wiki/frontend/modules/admin.md#a-seen-item-the-dot-means-new-not-pending-owner-2026-12-01)
+
+### Fixed - the stored external-join base never runs ahead of the group
+
+A base refresh whose epoch is above the group's is refused with a typed answer instead of being stored, and a commit whose own base could not be stored is now said at ERROR rather than ignored ([mls-protocol](docs/wiki/protocols/mls-protocol.md#the-base-travels-inside-every-commit-submission-comm-22)).
+
+### Fixed - a notice written by the platform itself wears the Canari mark, not the initials "CA"
+
+The "form still open" question, the profile-correction answers (old rows repaired by migration 189) and every other notice whose actor is the system draw the mark in the bell, and the Android push carries it on an explicit server flag, so an association with no logo never looks written by Canari ([system-actor-avatar](docs/wiki/frontend/system-actor-avatar.md)).
+
+### Security - a sent video or photo no longer carries where, on what and when it was filmed
+
+The video re-encode copied the source's tags (an Android camera's GPS atom) and track names into the uploaded file, an unlabelled clip skipped the re-encode, and a gallery file name (its capture time) travelled with photos and videos; the muxer now writes none, the output is read back and refused if any is left, the bytes route a video, and a re-encoded file is named `photo.*` or `video.mp4` ([video-preparation](docs/wiki/frontend/video-preparation.md#the-video-leaves-without-its-metadata-2026-12-01-charter-principle-1)).
+
 ## [1.8.4] - 2026-12-01
 
 ### Changed - a validator, a parent super-admin and the platform admin no longer rewrite another body's event or form
