@@ -1662,6 +1662,7 @@ async function handleKnownGroup({
           at: Number(msg.reaction.at ?? 0),
           removed: msg.reaction.removed === true,
           changed: outcome.changed,
+          parked: outcome.parked,
           // The row this device holds, else the author the frame states (`target_author_id`).
           messageAuthorId: outcome.messageAuthorId ?? (msg.reaction.targetAuthorId || null),
           authorLookupFailed: outcome.storeFailed,
