@@ -1,6 +1,8 @@
 ## The admin queue badges and notices, owed on both phones (a reading for 1.7.1; owner, 2026-11-18)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

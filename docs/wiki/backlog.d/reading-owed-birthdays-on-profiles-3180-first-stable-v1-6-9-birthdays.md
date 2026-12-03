@@ -1,6 +1,8 @@
 ## Birthdays on profiles (#3180, first stable `v1.6.9`): "gone the next day" and the settings lock, owed on the phones (a reading moved to 1.7.1)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

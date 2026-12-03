@@ -25,3 +25,5 @@ A fallback is a signal, not a path. What is owed:
 - keep the empty-pool WARN as the accusing line it is.
 Not before the stable.
 Re-read 2026-11-11: still real - the pool is refilled to 50 only at publication on a connection (`WebMlsService.ts`, `TauriMlsService.ts`), and the `[KP] one-time pool EMPTY` WARN still serves the last-resort row (`devices.controller.ts`). Re-read again 2026-12-11.
+
+Measured 2026-12-03 on production logs after `1.8.5`: **32 devices held an EXPIRED last-resort KeyPackage**, so a joiner served the static row got a package no member could use. It is the same gap seen from the other end: a device that does not connect is neither topped up nor renewed, so the fallback is not merely routine, it is sometimes dead. Whatever tops the pool up while connected must also renew the last-resort row before it expires.

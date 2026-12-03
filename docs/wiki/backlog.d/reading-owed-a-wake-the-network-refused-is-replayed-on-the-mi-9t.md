@@ -1,6 +1,8 @@
 ## Reading owed - P1 - a wake-up push whose fetch could not reach the server becomes its message once the network is back, on the Mi 9T
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 **Built (2026-12-03), verified by the JVM suite and by COMPILING only**
 ([mobile](../frontend/mobile.md#a-wake-up-push-the-network-refused-is-held-too-2026-12-03)): a wake
@@ -34,3 +36,5 @@ with `push_mode = wake`; the app in the background, a test account):
    `source=data-saver` or `source=job` delivers the message.
 6. **`[PROCESS_EXIT]` once.** Across three starts after an exit is reported, the same
    `[PROCESS_EXIT] ... at <instant>` line appears ONCE in the exported log.
+
+**2026-12-03, `1.8.6-alpha.1` (build `100800601`), Mi 9T on dev (`push_mode = wake`): items 1, 2, 3 and 6 PASS, item 4 PARTIAL, item 5 NOT TAKEN** ([sitting](../device-verification.md#the-mi-9t-readings-of-2026-12-03-186-alpha1-a-wake-or-a-push-the-network-refused-the-reaction-kept-the-smoke)). The radio was cut by a trigger ON the phone (`logcat -e "onMessageReceived: type=wake" -m 1` then airplane mode ON), because an airplane toggle from the workstation always let the fetch succeed (FCM delivers only once the radio is back). Item 1: `[PUSH_WAKE] no response (phase=awaiting-response): UnknownHostException net(restrictBackground=disabled active=false internet=? validated=?)`, `fetch FAILED queued=<id> stage=transport ... held for a replay once a network is back`, `hold: frame held for a replay group=g:wake held=1`; airplane OFF, then `[PUSH_WAKE] replay UPGRADED queued=<id> lineWithdrawn=true` and `[PUSH_WAKE] replay pass source=job upgraded=1 replayed=0 drained=0 ended=0 failed=0 kept=0 untried=0 stoppedAt=none` at `I`; the shade holds the DM's line once (`placeholder=false`), the not-loaded line `9995` gone. Item 2 (a reaction from the web seat): `fetch FAILED ... silent=true ... nothing drawn, held`, then `replay REPLAYED ... lineWithdrawn=false` and the pass line `replayed=1`, no `[PUSH_SHOW]`. Item 3: `takenOverByApp: 1 held frame(s) kept`, `handBack`, then the pass line `drained=1`, no line drawn for the DM. Item 6: four starts (an update, three `am force-stop` + launch) each logged ONE `[PROCESS_EXIT] the previous process ended at <instant>` for its own predecessor and none repeated an earlier instant (logcat; the in-app export was not read). **Item 4, PARTIAL:** only `restrictBackground` moved (`disabled` -> `ENABLED` with Data Saver ON); `validated` read `?` every time because airplane mode leaves no active network; **Battery Saver never engaged** - the phone is USB-powered and every `[PUSH_SHOW]` read `powerSave=false` with `low_power=1` - so Defect B (DNS or the OS withholding the network) is NOT settled by this sitting. Under Data Saver on Wi-Fi the replay delivered with `source=job`. **Item 5, NOT TAKEN:** the SIM reads `OUT_OF_SERVICE`, so there is no metered network for Data Saver to withhold. **Still owed:** item 4's Battery Saver half on battery power and a cut that is not airplane mode, and item 5 on mobile data.

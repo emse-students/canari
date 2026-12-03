@@ -1,6 +1,8 @@
 ## Reading owed - an institution manages its own members (owner, 2026-12-02)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 Built 2026-12-02 (`feat/institutions-manage-their-members`): the platform-admin-only rule on an
 institution's roster is gone, and its own `MANAGE_MEMBERS` holders manage it as an association's

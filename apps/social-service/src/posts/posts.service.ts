@@ -175,6 +175,7 @@ import {
   PERSONAL_REPUBLISHING_ASSOCIATION_TYPES,
   REPUBLISHING_ASSOCIATION_TYPES,
   dropRepublicationsOf,
+  lockPostRow,
   republishersOf,
   type Republisher,
 } from './republication-sql';
@@ -2797,6 +2798,10 @@ export class PostsService {
     alsoOnChange?: (manager: EntityManager) => Promise<void>
   ): Promise<void> {
     const changed = await this.postRepo.manager.transaction(async (manager) => {
+      // THE POST'S LOCK FIRST (`FOR UPDATE`): a republication holds only `FOR KEY SHARE` while it
+      // reads an audience, which a plain UPDATE never waits for - a hide that did not wait would
+      // delete before the republication committed and leave its row on a hidden post (D38).
+      await lockPostRow(manager, postId);
       const [, affected] = (await manager.query(
         `UPDATE posts SET ${set} WHERE id = $1 AND ${was}`,
         [postId]

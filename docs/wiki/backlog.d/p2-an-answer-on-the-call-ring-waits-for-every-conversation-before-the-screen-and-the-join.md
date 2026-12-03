@@ -1,6 +1,8 @@
 ## P2 - an answer on the call ring waited for every conversation's catch-up before the screen and the join (2026-11-28)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

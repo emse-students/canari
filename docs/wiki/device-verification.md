@@ -22,6 +22,24 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The Mi 9T readings of 2026-12-03 (`1.8.6-alpha.1`): a wake or a push the network refused, the reaction kept, the smoke
+
+Dev served `1.8.6-alpha.1` (`/api/version` build `dev.1d8b35c`, `push.mode = wake`); the Mi 9T carried `100800601` (installed by the lead) and is signed in on the bench's own dev account. The peer was the rig's W2 seat (`peer`) driven over CDP. Evidence was read from `adb logcat --uid=<canari uid>` (Canari's lines only); the shade was read only through Canari's own notification records, never pictured. Nothing but Canari was opened on the phone.
+
+**How the radio was cut.** Airplane mode toggled from the workstation around a send never failed a fetch: FCM delivers the wake only once the radio is back, and by then the app's own request answers too. A trigger ON the phone does: `logcat -T 1 -e "<line>" -m 1` then `cmd connectivity airplane-mode enable`, keyed on `onMessageReceived: type=wake` (the wake path) or on `frame ahead of the stored state` (the content-bearing path, after a successful wake fetch, before the commit catch-up).
+
+| Reading | Verdict |
+| --- | --- |
+| [A wake the network refused](backlog.d/reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md), items 1-3 | **PASS.** Visible: held, then `replay pass source=job upgraded=1 ... stoppedAt=none` at `I`, the line upgraded in place and drawn once. Silent (a reaction): `replayed=1`, nothing drawn. App opened first: `takenOverByApp`, `handBack`, `drained=1`, no line |
+| The same, item 4 (the `net(...)` fragment) | **PARTIAL.** Present on every failure line; only `restrictBackground` moved with Data Saver. Battery Saver did not engage on USB power (`powerSave=false` with `low_power=1`) and `validated` reads `?` under airplane mode, so Defect B is not settled |
+| The same, item 5 (Data Saver on mobile data) | **NOT TAKEN.** No SIM in service |
+| The same, item 6 (`[PROCESS_EXIT]` once) | **PASS** in logcat across four starts; the in-app export not read |
+| [A push the network refused](backlog.d/reading-owed-a-push-the-network-refused-is-replayed-on-the-mi-9t.md), steps 1, 2, 2b, 3 | **PASS.** A member added by W2 put the stored state one commit behind; `catchup: ... -> Unreachable`, `hold:`, no `MlsBackgroundWorker`; then `doWork: replay UPGRADED` with the line redrawn `ONLY_ALERT_ONCE`, `replay GONE` when the app read it first or the line was swiped, `UPGRADED` when the app was opened offline. Steps 4-5 not taken (they need the shade, which shows other apps) |
+| #4397, a reaction made while the phone was offline | **PASS.** The app open on the DM, airplane ON, W2 reacted with a thumbs-up, airplane OFF: the reaction drawn after the catch-up; a cold start (`am force-stop`, launch): still drawn; the phone then added its own reaction to the same message and was cold-started again: both drawn, and W2 shows both. The catch-up came over the live socket; the boot-reload window the PR describes was not forced |
+| Smoke: the list, a send, a receive, a notification tap | **PASS.** The list drew; a W2 text arrived in the open DM; a phone text reached W2; with the app in the background a W2 text was pushed (a wake, `[PUSH_SHOW] outcome=posted`) and tapping its line opened that DM with the text as the last bubble |
+
+**What the sitting left.** On dev: about fifteen marker texts in the W2 DM and in a test group, a few reactions, the test group renamed `R186PUSH` with two test accounts added by W2. On the phone: Battery Saver, airplane mode and Data Saver set back to off (read back), the trigger scripts removed, Canari on its launcher.
+
 ## The iPhone readings of 2026-12-03 (`1.8.5-alpha.3` after a night, then TestFlight `1.8.5-alpha.6`): the overnight send, the video metadata, the admin dot, a push
 
 iPhone 12 (iOS 27.2.1) on dev, signed in as a bench test account, driven over WDA with the syslog captured on the side (`pymobiledevice3 syslog live`) and the app log read with `applog.mjs`; the peer was the rig's web seat W2 (CDP). Only Canari and TestFlight were opened on the phone.
