@@ -30,7 +30,7 @@ vi.mock('$lib/posts/api', async (importOriginal) => ({
   getPost: () => new Promise<never>(() => {}),
   fetchFeedAudience: () => new Promise<never>(() => {}),
 }));
-vi.mock('$lib/stores/auth', () => ({ refresh: () => hoisted.refresh!() }));
+vi.mock('$lib/stores/auth', () => ({ recoverSessionWithoutSavedUser: () => hoisted.refresh!() }));
 vi.mock('$lib/utils/sessionProfileCheck', () => ({ checkSessionUserInBackground: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto: (...a: unknown[]) => hoisted.goto(...a) }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
@@ -176,7 +176,7 @@ describe('first paint never waits on the network', () => {
       fetchMock.mockReset();
       vi.stubGlobal('fetch', fetchMock);
       const real = await vi.importActual<typeof import('$lib/stores/auth')>('$lib/stores/auth');
-      hoisted.refresh = () => real.refresh();
+      hoisted.refresh = () => real.recoverSessionWithoutSavedUser();
     });
     afterEach(() => vi.unstubAllGlobals());
 
@@ -321,7 +321,7 @@ describe('first paint never waits on the network', () => {
         );
       }
       hoisted.userId = 'user-1';
-      return Promise.resolve('token');
+      return Promise.resolve('sent');
     };
     mountGate();
     await load(event());
