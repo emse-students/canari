@@ -814,7 +814,18 @@ that never received the file stage a decrypted copy into a composer of its choos
 
 `isOwnAuthority` now also case-folds, so an authority spelled in capitals is still refused as ours.
 Every other own URI (the gallery staging under `tauri_cache`, the picker's `picked_inbox`) stays
-refused. The copy is taken at once into `shared_inbox/`, so the next share out emptying
+refused.
+
+**A cold start BY the share intent keeps the token** (review of #4413). When the OS killed Canari
+while the receiving app held the URI, that app's share back recreates the process, and the gallery
+plugin's setup (`sweep_staged`) runs on tao's `main` thread - spawned from `super.onCreate`
+(`ndk_glue::onFirstActivityCreate`), unordered against the capture thread `onCreate` starts next -
+so a launch sweep there could delete the token or the file before `claimSharedOut` reads them, and
+the member would see "n'a pas pu être repris" again. On Android the plugin's launch sweep therefore
+leaves `share_out/` alone (`SWEEP_SHARE_OUT_AT_LAUNCH`), and `IncomingShare.sweepOrphansOnce` empties
+it instead (`ShareRules.emptySharedOut`), on the UI thread BEFORE the capture and only when the launch
+carries no share (`capturesShare`). A launch carrying a share from another app leaves it to the next
+share, sign-out or launch. The copy is taken at once into `shared_inbox/`, so the next share out emptying
 `share_out/` cannot race it.
 
 **What the token does not cover, knowingly**: an app the member picked in the sheet INSTEAD of
@@ -835,7 +846,10 @@ consumed token refused; other roots, `..`, encoded separators, NUL and control c
 `java.net.URI`'s raw path), the gallery plugin's `cargo test` (a token is 32 lowercase hex and
 fresh, recorded beside the share, revoked with it) and `androidShareManifest.test.ts` (one root name
 in the rule, `SHARE_OUT_DIR` and `file_paths.xml`; one token file name on both sides; no
-FileProvider path exposes the cache root; the capture claims the token before reading). Owed: the reading on the Mi 9T
+FileProvider path exposes the cache root; the capture claims the token before reading; on Android
+the launch sweep of `share_out/` is the activity's, decided before the sweep and the sweep before the
+capture, never the plugin setup's), the plugin's `the_android_launch_sweep_leaves_a_pending_share_out_to_the_intake`
+and `ShareRulesTest.emptyingTheLastShareOutRemovesTheTokenItsTmpAndEveryShare`. Owed: the reading on the Mi 9T
 ([backlog](../backlog.d/share-out-and-back-into-canari-reading.md)).
 
 ## One copy helper, one share-failure path (2026-10-30)

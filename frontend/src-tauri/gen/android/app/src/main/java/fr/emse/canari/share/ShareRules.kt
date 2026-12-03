@@ -126,6 +126,29 @@ object ShareRules {
     }
 
     /**
+     * Empties what the last share out left under the app cache root [cacheDir]: the token record,
+     * the `.tmp` an interrupted write may have left, and every `share_out/<token>/` directory.
+     * Answers how many entries could not be removed (names are the member's attachment names, so
+     * the caller logs the count alone).
+     *
+     * Android's LAUNCH sweep of `share_out/` lives here, not in the gallery plugin's `sweep_staged`:
+     * that one runs on tao's `main` thread, unordered against the capture a cold start BY a share
+     * intent begins, and could revoke the very share being taken back. `IncomingShare` calls this
+     * on the UI thread before any capture, and not at all when the launch carries a share.
+     */
+    fun emptySharedOut(cacheDir: java.io.File): Int {
+        var kept = 0
+        for (name in listOf(SHARE_OUT_TOKEN_FILE, "$SHARE_OUT_TOKEN_FILE.tmp")) {
+            val file = java.io.File(cacheDir, name)
+            if (file.exists() && !file.delete()) kept++
+        }
+        for (entry in java.io.File(cacheDir, SHARE_OUT_ROOT).listFiles().orEmpty()) {
+            if (!entry.deleteRecursively()) kept++
+        }
+        return kept
+    }
+
+    /**
      * Whether the token a URI presents is the one the current share recorded. A missing or
      * malformed record takes nothing back. The caller deletes the record on a match, so a token is
      * never taken twice, and leaves it on a mismatch, so a forged URI cannot revoke the member's own.

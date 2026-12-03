@@ -166,4 +166,27 @@ class ShareRulesTest {
         assertFalse(ShareRules.coveredByHeldGrant("content://media/external/images/media/42", grants))
         assertFalse(ShareRules.coveredByHeldGrant("content://media/external/images/media/42", emptyList()))
     }
+
+    @Test
+    fun emptyingTheLastShareOutRemovesTheTokenItsTmpAndEveryShare() {
+        val cache = java.nio.file.Files.createTempDirectory("share-out").toFile()
+        try {
+            val token = "0123456789abcdef0123456789abcdef"
+            val dir = java.io.File(java.io.File(cache, ShareRules.SHARE_OUT_ROOT), token)
+            assertTrue(dir.mkdirs())
+            java.io.File(dir, "vocal.m4a").writeText("plaintext")
+            java.io.File(cache, ShareRules.SHARE_OUT_TOKEN_FILE).writeText(token)
+            java.io.File(cache, "${ShareRules.SHARE_OUT_TOKEN_FILE}.tmp").writeText(token)
+            val unrelated = java.io.File(cache, "shared_inbox").apply { mkdirs() }
+            assertEquals(0, ShareRules.emptySharedOut(cache))
+            assertFalse(java.io.File(cache, ShareRules.SHARE_OUT_TOKEN_FILE).exists())
+            assertFalse(java.io.File(cache, "${ShareRules.SHARE_OUT_TOKEN_FILE}.tmp").exists())
+            assertFalse(dir.exists())
+            assertTrue("only share_out and its token are touched", unrelated.exists())
+            // Nothing left to empty is not a failure.
+            assertEquals(0, ShareRules.emptySharedOut(cache))
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
 }

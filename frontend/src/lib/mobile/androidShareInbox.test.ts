@@ -37,6 +37,6 @@ describe('the Android share inbox', () => {
   });
 
   it('still sweeps what an earlier process left, from the first onCreate', () => {
-    expect(activity).toMatch(/IncomingShare\.sweepOrphansOnce\(this\)/);
+    expect(activity).toMatch(/IncomingShare\.sweepOrphansOnce\(this, capturesShare\)/);
   });
 });

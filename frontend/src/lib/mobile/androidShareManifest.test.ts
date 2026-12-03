@@ -159,4 +159,34 @@ describe('a file Canari shared out is the one own URI the capture takes back', (
     );
     expect(capture).toMatch(/if \(!claimSharedOut\(context, token, index\)\) return null/);
   });
+
+  /*
+   * A COLD START BY THE SHARE INTENT MUST NOT LOSE THE TOKEN (review of #4413). The gallery
+   * plugin's setup runs on tao's `main` thread, spawned from `super.onCreate` and unordered against
+   * the capture thread `onCreate` starts, so on Android it must not empty `share_out/`: the launch
+   * sweep is the activity's, on the UI thread, BEFORE the capture, and skipped when the launch
+   * carries a share.
+   */
+  it('sweeps the last share out on Android from the activity, before the capture, never from the plugin setup', () => {
+    expect(staged).toMatch(
+      /const SWEEP_SHARE_OUT_AT_LAUNCH: bool = !cfg!\(target_os = "android"\);/
+    );
+    expect(staged).toMatch(/sweep_cache\(&dir, SWEEP_SHARE_OUT_AT_LAUNCH\);/);
+    const activity = readFileSync(
+      resolve(
+        here,
+        '../../../src-tauri/gen/android/app/src/main/java/fr/emse/canari/MainActivity.kt'
+      ),
+      'utf8'
+    );
+    const decided = activity.indexOf('val capturesShare =');
+    const swept = activity.indexOf('IncomingShare.sweepOrphansOnce(this, capturesShare)');
+    const captured = activity.indexOf('IncomingShare.capture(this, intent)');
+    expect(decided).toBeGreaterThan(activity.indexOf('super.onCreate(savedInstanceState)'));
+    expect(swept).toBeGreaterThan(decided);
+    expect(captured).toBeGreaterThan(swept);
+    expect(capture).toMatch(
+      /if \(launchCarriesShare\) \{[^}]*\} else \{\s*val kept = ShareRules\.emptySharedOut\(context\.cacheDir\)/
+    );
+  });
 });

@@ -170,14 +170,16 @@ class MainActivity : TauriActivity() {
         // While the in-app ring plays the screen stays on: a screen that timed out mid-ring would
         // read, at `onStop`, as the power button - which silences the call (CallRingPlayer).
         CallRingPlayer.screenHold = ringScreenHold
-        // Before any capture, and once per process: no page is alive yet, so nothing is staging.
-        IncomingShare.sweepOrphansOnce(this)
-        // The file chooser's copies an earlier process left (PickedFiles), for the same reason.
-        PickedFiles.sweepOnce(this)
         // A relaunch after a configuration change, or from the recents list, re-delivers the intent
         // that STARTED the task: taking it again would offer the same share twice.
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (savedInstanceState == null && !fromHistory && IncomingShare.isShare(intent)) {
+        val capturesShare = savedInstanceState == null && !fromHistory && IncomingShare.isShare(intent)
+        // Before any capture, and once per process: no page is alive yet, so nothing is staging.
+        // Told whether this launch captures a share, which may be Canari's own file coming back.
+        IncomingShare.sweepOrphansOnce(this, capturesShare)
+        // The file chooser's copies an earlier process left (PickedFiles), for the same reason.
+        PickedFiles.sweepOnce(this)
+        if (capturesShare) {
             IncomingShare.capture(this, intent) { runOnUiThread { pushIncomingShare() } }
         }
         // An Answer on the native ring: written for the page to drain at mount, BEFORE onResume

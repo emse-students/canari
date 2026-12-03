@@ -282,9 +282,20 @@ object IncomingShare {
      * replaces an undrained one.
      */
     @Synchronized
-    fun sweepOrphansOnce(context: Context) {
+    fun sweepOrphansOnce(context: Context, launchCarriesShare: Boolean) {
         if (sweptThisProcess) return
         sweptThisProcess = true
+        // What the last process shared out (`share_out/` and its token), for the same reason - but
+        // NOT when this launch carries a share: a cold start BY the share intent may be the member
+        // taking Canari's own file back, and its capture (started next) must find the token and the
+        // file. The intake then deletes both; a share from another app leaves them to the next
+        // share, sign-out or launch.
+        if (launchCarriesShare) {
+            Log.i(TAG, "this launch carries a share: the last share out is left to its intake")
+        } else {
+            val kept = ShareRules.emptySharedOut(context.cacheDir)
+            if (kept > 0) Log.w(TAG, "the last share out: $kept entry(ies) were not removed")
+        }
         val keep = currentPendingShareId(context)
         val orphans = inboxDir(context).listFiles().orEmpty().filter { it.name != keep }
         if (orphans.isEmpty()) return

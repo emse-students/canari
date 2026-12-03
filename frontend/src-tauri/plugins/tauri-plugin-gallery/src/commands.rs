@@ -67,16 +67,36 @@ fn staged_path<R: Runtime>(app: &AppHandle<R>, session: &str) -> crate::Result<P
     Ok(dir.join(format!("{STAGED_PREFIX}{session}.mp4")))
 }
 
-/// Removes every staged file left in the app cache, and the last file shared out. Called once at
-/// start-up, when no save or share can be in flight, so neither leaves a decrypted file behind for
-/// longer than one launch.
+/// Whether the launch sweep (`sweep_staged`) empties `share_out/` and its token.
+///
+/// NOT ON ANDROID, where it would race the intake: a cold start BY a share intent (the OS killed
+/// Canari while the receiving app held the URI, and that app shares it back) runs this plugin setup
+/// on tao's `main` thread, spawned from `super.onCreate` and unordered against
+/// `MainActivity.onCreate`'s capture thread - so the sweep could delete the token, or the file,
+/// before `IncomingShare` claims it, and the member would see the take-back refused. There the
+/// launch sweep is `IncomingShare.sweepOrphansOnce`'s, on the UI thread before the capture starts,
+/// which keeps `share_out/` exactly when that launch carries a share. iOS's intake is a separate
+/// extension process that copies before the app starts, so its launch sweep stays here.
+const SWEEP_SHARE_OUT_AT_LAUNCH: bool = !cfg!(target_os = "android");
+
+/// Removes every staged file left in the app cache, and (except on Android, see
+/// `SWEEP_SHARE_OUT_AT_LAUNCH`) the last file shared out. Called once at start-up, when no save or
+/// share can be in flight, so neither leaves a decrypted file behind for longer than one launch.
 pub(crate) fn sweep_staged<R: Runtime>(app: &AppHandle<R>) {
     let Ok(dir) = app.path().app_cache_dir() else {
         log::warn!("[gallery] sweep: the app cache directory is unknown");
         return;
     };
-    empty_share_out(&dir);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    sweep_cache(&dir, SWEEP_SHARE_OUT_AT_LAUNCH);
+}
+
+/// `sweep_staged` on the cache root `dir`: the interrupted saves always, `share_out/` and its token
+/// only when `share_out` is set.
+fn sweep_cache(dir: &std::path::Path, share_out: bool) {
+    if share_out {
+        empty_share_out(dir);
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
         // No cache directory yet: nothing was ever staged.
         log::debug!("[gallery] sweep: no cache directory");
         return;
@@ -598,6 +618,27 @@ mod tests {
         assert!(!cache
             .join(format!("{}.tmp", super::SHARE_OUT_TOKEN_FILE))
             .exists());
+        std::fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn the_android_launch_sweep_leaves_a_pending_share_out_to_the_intake() {
+        // A cold start BY the share intent: the intake must still find the token and the file.
+        let cache = scratch("launch");
+        let token = super::new_share_token().unwrap();
+        let target = super::place_share_out(&cache, &token, "vocal.m4a").unwrap();
+        std::fs::write(&target, b"plaintext").unwrap();
+        let staged = cache.join(format!("{}x.mp4", super::STAGED_PREFIX));
+        std::fs::write(&staged, b"video").unwrap();
+        super::sweep_cache(&cache, false);
+        assert!(!staged.exists(), "an interrupted save is still swept");
+        assert!(target.exists());
+        let recorded = std::fs::read_to_string(cache.join(super::SHARE_OUT_TOKEN_FILE)).unwrap();
+        assert_eq!(recorded, token);
+        // Elsewhere the launch sweep empties it.
+        super::sweep_cache(&cache, true);
+        assert!(!cache.join(super::SHARE_OUT_TOKEN_FILE).exists());
+        assert!(!cache.join("share_out").join(&token).exists());
         std::fs::remove_dir_all(&cache).unwrap();
     }
 
