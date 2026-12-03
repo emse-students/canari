@@ -363,6 +363,8 @@ not in the teardown. `ChatArea.leaveDirect.svelte.test.ts` mounts the real `Chat
 `currentConvo`, leaves a DM, adds a message to the group and asserts it is drawn; it is red with the
 prop read.
 
+_2026-12-03 audit: the effect teardowns of `ChatHeader`, `ConversationTile`, `ChannelMembersList` and `ChatArea` read only captured locals. The dev replay (OFF-2 with W2 parked on a DM) is a reading in the backlog; the archived row needs its `createGroup` members mended first._
+
 ### An uncaught error in the reactive graph is PERMANENT until a reload, so boundaries are placed by blast radius
 
 An error thrown from a template, a `$derived` or an `$effect` cleanup corrupts that subtree's signal
