@@ -1,4 +1,4 @@
-## P2 - one tap from Canari signs the user into its MiConnect sites, and MiGallery's notifications go through Canari (owner, 2026-11-07: decided; Canari's half of the handoff built 2026-11-08, MiGallery's flag ON 2026-11-14, the others OFF)
+## P2 - one tap from Canari signs the user into its MiConnect sites, and MiGallery's notifications go through Canari (owner, 2026-11-07: decided; Canari's half of the handoff built 2026-11-08, MiGallery's flag ON 2026-11-14, Le Cercle's and Sky's 2026-12-03)
 
 target: 1.9.0
 
@@ -55,6 +55,31 @@ Two notes from the review of the flip (#3575), neither blocking: MiGallery's adm
 handoff session) does not cover them - admin-only, they set an impersonation cookie and write no
 user data; and at the stable that ships the flag, confirm Canari's `iss` (the first `FRONTEND_URL`)
 equals MiGallery's `CANARI_HANDOFF_ISSUER`, then open MiGallery from Canari once and read it signed in.
+
+**Le Cercle's and Sky's flags are ON since 2026-12-03** (lead, under the owner's order of 2026-11-19 and
+the feature-switch delegation of 2026-11-02; H6 is Sky's #193, H7 Le Cercle's `24b3445`). The three
+conditions, measured that day on production, read-only:
+
+1. **F3-bound at mint**: the `v1.8.5` core-service's boot logged one `[HANDOFF_ACCESS]` line per site at
+   LOG, `site=le-cercle app=cercle` and `site=sky app=sky`, each `bindings=0 flow_bindings=0
+   default_access=true` (Le Cercle's two bindings are the Alumni gate, recognised in its exact shape):
+   the reader account sees both applications and their flows, so no Authentik change was owed.
+2. **`sub_mode`**: `hashed_user_id` on `miconnect-sky` and `miconnect-cercle` (section 9), pinned in
+   `50-providers.yaml` since 2026-11-23.
+3. **The redemption is live, marked and stepped up**: the deployed Sky image is `v1.4.1` (image revision
+   `09de1b1`) and Le Cercle's is `main` at `04561a0`, both carrying `/auth/handoff`, the redemption,
+   `sessions.via_handoff` and the default-deny `stepUpHandler`; each has `CANARI_HANDOFF_ISSUER` (equal to
+   the first entry of production's `FRONTEND_URL`) and `CANARI_HANDOFF_JWKS` set, and each container
+   fetches the JWKS (200, one key). Their three vendored files hash equal to `libs/handoff/` and the
+   vectors. Probed from outside: `/auth/handoff` answers 200 with `Referrer-Policy: no-referrer` and
+   `Cache-Control: no-store`; `POST /api/auth/handoff` answers `400 invalid` to a malformed token from
+   the site's own `Origin` (so the trust is configured: unset would be `not_offered`) and `403
+   bad_origin` from another.
+
+**Dev mints nothing** (its `HANDOFF_SIGNING_KEY` is empty by design) and neither site has a dev estate,
+so the end-to-end readings - a real token signed in, its replay refused, a non-ICM account refused on
+Sky - can only be taken once a Canari stable carries the flags; they are
+[their own entry](reading-owed-the-handoff-to-sky-and-le-cercle-on-production.md).
 
 **The owner's two decisions of 2026-11-25** ([decisions](../decisions/owner-decisions-of-2026-11-25.md), item 10),
 built the same day ([sessions](../sessions.md#the-sign-in-handoff-to-the-miconnect-sites-2026-11-08)).
@@ -130,7 +155,7 @@ redemption post, the step it answers), with `libs/handoff/handoff.test.ts` runni
 the replay and the landing steps (`make test-ci-scripts`). `tools/ecosystem-shape/shape.mjs` claim 6
 compares MiGallery's three copies byte for byte, so the site's PR merges FIRST. **H4 (MiGallery)
 is a draft PR** (MiGallery #461). **Not built yet:** the `/ecosystem/[site]` tap route (it belongs
-with N1), H6, H7.
+with N1). H6 (Sky #193) and H7 (Le Cercle `24b3445`) are built and live since 2026-11-23.
 
 Everything below is design. File:line references are against `main` on 2026-11-07. Sibling
 repositories are named relative to this one (`../MiGallery`, `../Sky`, `../le-cercle`,
