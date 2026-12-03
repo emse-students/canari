@@ -8537,6 +8537,53 @@ Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `group
 Kotlin or Swift: the native callers are plumbing around the one Rust call. **Owed on hardware**:
 [the reading](../../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md).
 
+#### A group held as a 1:1 is re-typed from the server's `isGroup` (2026-12-03)
+
+**What the owner saw** (iOS, production `1.8.5`): a list entry titled with ONE person's name on an
+initials tile, above the real 1:1 with that same person - but it was a group of several members, with
+no member list and no group panel.
+
+**Why.** The client keeps no type column for a conversation (`ConversationMeta` stores only
+`kind: 'self'`): a row's type is re-derived from its stored NAME at every boot
+(`deriveConversationIdentity`, `restoredConversationRow`), and `toConversationMeta` writes a `direct`
+row's name as `self::peer`. Before 2026-09-21 a push could not say "group" (`isGroup` did not travel),
+so a push placeholder for an UNNAMED group was typed `direct` with its first sender as the peer
+(`placeholderIdentityForPushEntry`, [the 2026-09-21 fix](#an-unnamed-group-no-name-stored-the-members-first-names-drawn)).
+Persisted as `self::sender`, that row read back as a 1:1 at every boot - and nothing ever asked the
+server again: the discovery sweep re-typed only "Mes notes" (`retaggedAsSelf`), the label repair skips
+a DM-typed row (`repairGroupLabel`), and the boot's DM repair works in one direction only (a row the
+server lists `isGroup: false`). The fix of 2026-09-21 stopped new rows being born that way and never
+reached the ones already stored.
+
+**The fix carries the server's fact to where the row is kept.**
+- **Discovery** (`ensureConversationForServerGroup`, the one pass that reaches every listed group on
+  every connection): a known row typed `direct` whose server row says `isGroup: true` (and not
+  `kind: 'self'`) is re-typed (`isGroupHeldAsDirect`, `retypedAsGroup`) - its peer dropped, its name
+  set to the group id, everything else kept - and saved, BEFORE the label repair, which then gives it
+  the server's name if an older build named it. An unnamed group is drawn by its members' first names
+  on a group tile (the section above); the header and the group panel follow the type. The stored
+  name is now the id, which never parses as a 1:1, so the next boot reads a group.
+- **The boot merge of crossed 1:1 pairs** (`mergeDirectConversationDuplicates`) found its candidates
+  by the same stored name, so such a group and the real 1:1 with its first sender were a "pair" - and a
+  fold DELETES the other group on the server. A fold is now gated on the server's word, as an
+  ALLOWLIST: when a pair exists, the list is read once (`serverKindsOf`), only a row it lists as a 1:1
+  (`isGroup: false`, not "Mes notes") may fold, a row it lists as a group or does not name at all (an
+  empty answer may be transient) is no candidate, said once per row, and no answer folds nothing that
+  boot (a destructive repair gated on knowing the state is broken).
+- **The push placeholder stops guessing** (`placeholderIdentityForPushEntry`): only `isGroup: false`
+  types a row `direct`. An empty `groupName` with no `isGroup` (a native build of 2026-09-15..21, or a
+  push whose group row the server could not read) stays UNTYPED and is labelled by its id; the server
+  answers it later (the boot repair for a 1:1, discovery for a group).
+- **Measured on production before trusting `isGroup: true`** (read-only, 2026-12-03): of the live
+  non-key conversation groups, none flagged `isGroup = true` carries a 1:1's `self::peer` name (the
+  `isGroup: true` rows are named groups or unnamed ones; every `self::peer` row is `isGroup = false`).
+
+No new user-visible string: the group title and tile are the existing Paraglide ones. Tests:
+`serverGroupConversation.groupHeldAsDirect.test.ts` (the re-type, the named case, the reload, a real
+1:1 left alone, the merge refusing a listed group in both orders, a row the list does not name, no
+answer, and the anti-vacuity fold), `fcmCache.test.ts` (an empty name without `isGroup` is untyped). **Owed on
+the owner's phone**: [the reading](../../backlog.d/reading-owed-a-group-held-as-a-1-1-is-re-typed.md).
+
 ## Per-conversation nicknames ("Modifier les pseudos", 2026-11-08)
 
 The user's Messenger screen (asked 2026-10-14, rules 2026-10-14 and 2026-10-18): every member listed,
