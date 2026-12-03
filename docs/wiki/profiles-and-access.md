@@ -1308,15 +1308,28 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
     on the sibling sites**: each site erases those under its own rules, as for any person who leaves
     MiConnect; only the duplicate's account, which the merge made Canari's business, is erased by a
     job. The daily report names every job pending over 24 h and every blocked one, and the admin
-    page shows each closed merge's three site states.
+    page shows each closed merge's three site states. A closed merge with NO job at all is shown on
+    the page as an anomaly "signalée dans les journaux du serveur", and the daily report is that line
+    (`NO JOBS merge=<id>`, at error, `jobless=N` in the summary; `isJobless` over `closedMerges`, the page's own
+    population) - until 2026-12-03 nothing logged it, and the page's promise was untrue.
   - **Idempotence from durable state**: the job row says what is owed, the site's own tables say what
     is done - a duplicate subject with no account is `absent`, whether it never signed in or the
     first call already moved it.
   - **The subjects.** `merge` reads both accounts' `uid` while they exist and stores them on the row
     (`duplicateSubject`, `targetSubject`); an open row from before `1.8.3` is backfilled at its next
-    reading while the duplicate exists. A merge that completed before `1.8.3` has no subject left in
-    MiConnect: its jobs are written once, by hand, from the subject the private operations notes
-    recovered (a production data repair under [its four conditions](decisions/owner-decisions-of-2026-11-18.md)).
+    reading while the duplicate exists. **TWO merges completed before `1.8.3`** (both on 2026-11-26,
+    under `1.8.2`, while the job table did not exist - migration 030 ran on 2026-11-28; their
+    `completedBy` is null for the same reason): neither has a subject left in MiConnect, so their jobs
+    are written once, by hand, from the subjects the private operations notes recovered (a production
+    data repair under [its four conditions](decisions/owner-decisions-of-2026-11-18.md)). The first
+    reading of 2026-11-26 saw only one of them: the second completed three hours after it. Each
+    duplicate subject is recovered by proof, not by name - `sha256("<pk>-<install id>")` over the
+    pks MiConnect no longer holds, matched against the digest the duplicate's Canari erasure journalled
+    (`account_erasure_jobs."subjectId"` = `sha256:` of the Canari id, which IS the subject). Read
+    2026-12-03: on the sibling sites each duplicate left only an EMPTY MiGallery `users` row (no
+    session, favourite, grant or face data) and nothing on Sky or Le Cercle, and both targets hold
+    their own MiGallery account - so each repair owes MiGallery a `transferred` and the other two an
+    `absent`.
 - **D55 - The manual merge: the admin decides identity, with a written reason** (owner, item 2,
   amends D51 for this path only). On `/admin/alumni-duplicates`, beside each duplicate, "Rattacher à
   un autre compte" opens a search of MiConnect accounts (the editor's user search, by name) that lists
