@@ -314,10 +314,10 @@ describe('an upgrade never inserts into a conversation removed during its await 
     );
 
     expect(
-      log.mock.calls.some(([line]) =>
+      log.mock.calls.filter(([line]) =>
         String(line).includes('[ADD_MSG] p1 met 1 mutation(s) that arrived before it')
       )
-    ).toBe(true);
+    ).toHaveLength(1);
   });
 
   it('THE SHOWN PREVIEW (the live upgrade): the body is not inserted, a WARN says so', async () => {
