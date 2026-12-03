@@ -186,92 +186,168 @@ class HeldFramesTest {
     private fun wakeFields(queued: String = "q1", silent: Boolean = false) =
         mapOf("type" to WakeAnswer.WAKE_TYPE, "queuedMessageId" to queued, "silent" to silent.toString())
 
+    private val messageFrame = WakeAnswer.Outcome.Frame(mapOf("type" to HeldFrames.WAKE_FRAME_TYPE, "groupId" to "g1"))
+
     /**
      * A WAKE IS HELD AS IT ARRIVED, UNDER ONE KEY THAT IS NO CONVERSATION: one job for every held
      * wake, under the tag the takeover cancels and handed back like any conversation.
      */
     @Test
-    fun `a held wake keeps its data map, its queued id and the instant of its line, under one job`() {
-        val wake = HeldFrames.wake(wakeFields(), drawnAt = 500L)
+    fun `a held wake keeps its data map, its queued id, its line and its account, under one job`() {
+        val wake = HeldFrames.wake(wakeFields(), lineId = 500L, userId = "u1")
 
         assertTrue(HeldFrames.isWake(wake))
         assertFalse(HeldFrames.isWake(frame()))
         assertEquals("q1", wake.frameKey)
         assertEquals(setOf(500L), wake.placeholderStamps)
-        assertEquals(wakeFields(), wake.fields)
+        assertEquals(wakeFields() + (HeldFrames.HELD_FOR_KEY to "u1"), wake.fields)
         assertTrue(HeldFrames.uniqueWorkName(wake.groupId).startsWith(HeldFrames.WORK_TAG))
         assertEquals(setOf(HeldFrames.WAKE_QUEUE, "g1"), HeldFrames.groupsHeld(listOf(wake, frame())))
+        assertEquals(listOf(wake), HeldFrames.wakesHeld(listOf(frame(), wake)))
     }
 
     @Test
-    fun `a silent wake drew no line and holds no instant`() {
-        assertTrue(HeldFrames.wake(wakeFields(silent = true), drawnAt = null).placeholderStamps.isEmpty())
+    fun `a silent wake drew no line and holds no identity`() {
+        assertTrue(HeldFrames.wake(wakeFields(silent = true), lineId = null, userId = "u1").placeholderStamps.isEmpty())
     }
 
     /** The same wake redelivered is one entry; the replay fetches it once. */
     @Test
     fun `the same wake pushed twice is held once with both lines`() {
         val held = HeldFrames.hold(
-            HeldFrames.hold(emptyList(), HeldFrames.wake(wakeFields(), 500L)),
-            HeldFrames.wake(wakeFields(), 600L),
+            HeldFrames.hold(emptyList(), HeldFrames.wake(wakeFields(), 500L, "u1")),
+            HeldFrames.wake(wakeFields(), 600L, "u1"),
         )
         assertEquals(1, held.size)
         assertEquals(setOf(500L, 600L), held.single().placeholderStamps)
     }
 
+    /** NIT of the review: after an account switch, `gone` would have been said as a message reaching the new one. */
+    @Test
+    fun `a held wake belongs only to the account it was pushed for`() {
+        val wake = HeldFrames.wake(wakeFields(), 1L, "u1")
+        assertTrue(HeldFrames.belongsTo(wake, "u1"))
+        assertFalse(HeldFrames.belongsTo(wake, "u2"))
+        assertFalse("signed out: no account", HeldFrames.belongsTo(wake, null))
+        assertTrue("held before the account was known", HeldFrames.belongsTo(HeldFrames.wake(wakeFields(), 1L, null), "u2"))
+    }
+
     /**
-     * WHAT THE REPLAY'S FETCH ANSWERED DECIDES IT, AND THE SERVER'S ROW ENDS IT: a frame is
-     * dispatched (upgraded when a line was drawn, replayed when silent), `gone` is the page's drain,
-     * a server still unreachable keeps it, and any other failure is a verdict on the row.
+     * WHAT THE REPLAY'S FETCH ANSWERED DECIDES ITS NEXT STEP: the MLS row is decrypted in the replay's
+     * mode, `gone` is the page's drain, a server still unreachable keeps it, any other failure - and any
+     * frame that is not the MLS row a wake stands for (a call ring replayed late) - is a verdict.
      */
     @Test
-    fun `a wake replay comes to what its fetch answered`() {
-        val frame = WakeAnswer.Outcome.Frame(mapOf("type" to "mls_message"))
-        assertEquals(Replay.UPGRADED, HeldFrames.ofWake(frame, drawn = true))
-        assertEquals(Replay.REPLAYED, HeldFrames.ofWake(frame, drawn = false))
-        assertEquals(Replay.DRAINED, HeldFrames.ofWake(WakeAnswer.Outcome.Gone, drawn = true))
-        assertEquals(Replay.STILL_UNREACHABLE, HeldFrames.ofWake(WakeAnswer.classify(null, null, null), drawn = true))
-        assertEquals(Replay.STILL_UNREACHABLE, HeldFrames.ofWake(WakeAnswer.deadline("connecting"), drawn = false))
-        assertEquals(Replay.NOT_READABLE, HeldFrames.ofWake(WakeAnswer.classify(403, null, null), drawn = true))
-        assertEquals(Replay.NOT_READABLE, HeldFrames.ofWake(WakeAnswer.deadline("awaiting-response"), drawn = true))
-        assertTrue(HeldFrames.keeps(Replay.STILL_UNREACHABLE))
+    fun `a wake replay's fetch decides its next step`() {
+        assertEquals(HeldFrames.WakeStep.Decrypt(messageFrame.fields), HeldFrames.afterWakeFetch(messageFrame, foreground = false))
+        assertEquals(HeldFrames.WakeStep.Done(Replay.DRAINED), HeldFrames.afterWakeFetch(WakeAnswer.Outcome.Gone, foreground = false))
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.STILL_UNREACHABLE),
+            HeldFrames.afterWakeFetch(WakeAnswer.classify(null, null, null), foreground = false),
+        )
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.STILL_UNREACHABLE),
+            HeldFrames.afterWakeFetch(WakeAnswer.deadline("connecting"), foreground = false),
+        )
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.NOT_READABLE),
+            HeldFrames.afterWakeFetch(WakeAnswer.classify(403, null, null), foreground = false),
+        )
+        assertEquals(
+            HeldFrames.WakeStep.Done(Replay.NOT_READABLE),
+            HeldFrames.afterWakeFetch(WakeAnswer.Outcome.Frame(mapOf("type" to "call_ring")), foreground = false),
+        )
+        assertEquals(Replay.UPGRADED, HeldFrames.ofWakeShown(drawn = true))
+        assertEquals(Replay.REPLAYED, HeldFrames.ofWakeShown(drawn = false))
+    }
+
+    /**
+     * THE TAKEOVER AGAINST A REPLAY IN FLIGHT. The app comes in front while the wake's fetch runs:
+     * when the fetch answers, the foreground is asked THEN, the frame is not decrypted beside the
+     * app's engine, the wake is KEPT in the store, and the run ends without a retry - the app's move
+     * to the background hands it back. Played as the store sees it.
+     */
+    @Test
+    fun `the app taking over while a replay's fetch runs keeps the wake for the hand-back`() {
+        val wake = HeldFrames.wake(wakeFields(), 1L, "u1")
+        var store = listOf(wake)
+        // The fetch was started in the background...
+        val foregroundWhenStarted = false
+        assertFalse(foregroundWhenStarted)
+        // ...the app comes in front, then the fetch answers with the frame.
+        val step = HeldFrames.afterWakeFetch(messageFrame, foreground = true)
+        assertEquals(HeldFrames.WakeStep.Done(Replay.FOREGROUND), step)
+        val replay = (step as HeldFrames.WakeStep.Done).replay
+        if (!HeldFrames.keeps(replay)) store = HeldFrames.settle(store, wake)
+        assertEquals("kept for the hand-back", listOf(wake), store)
+        assertEquals(HeldFrames.RunEnd.DONE, HeldFrames.wakeRunEnd(listOf(replay)))
+        assertFalse(
+            "the not-loaded line stays while the wake is kept",
+            HeldFrames.withdrawsWakeLine(replay, store, wake, shownLine = 1L),
+        )
     }
 
     /** Each is a message a dead network had kept from the user: the export shows it reached them. */
     @Test
-    fun `upgraded, replayed and drained are said at info`() {
+    fun `upgraded, replayed and drained are said at info, a server still unreachable accuses`() {
         listOf(Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED).forEach {
-            assertEquals(it.name, HeldFrames.Level.INFO, HeldFrames.level(it))
+            assertEquals(it.name, HeldFrames.Level.INFO, HeldFrames.wakeLevel(it))
             assertFalse(it.name, HeldFrames.keeps(it))
         }
+        assertEquals(HeldFrames.Level.WARN, HeldFrames.wakeLevel(Replay.STILL_UNREACHABLE))
+        assertEquals(HeldFrames.Level.DEBUG, HeldFrames.wakeLevel(Replay.CONSUMED))
+    }
+
+    /**
+     * NO CLOCK DRIVES A WAKE: a server unreachable on the validated network the job waited for does
+     * not retry on backoff - the next push, the app leaving the front or the next start replays it.
+     * Only a held lock, a fact that passes, retries.
+     */
+    @Test
+    fun `a wake run retries only for a held lock`() {
+        assertEquals(HeldFrames.RunEnd.DONE, HeldFrames.wakeRunEnd(listOf(Replay.STILL_UNREACHABLE)))
+        assertEquals(HeldFrames.RunEnd.DONE, HeldFrames.wakeRunEnd(listOf(Replay.FOREGROUND, Replay.UPGRADED)))
+        assertEquals(HeldFrames.RunEnd.RETRY, HeldFrames.wakeRunEnd(listOf(Replay.STILL_UNREACHABLE, Replay.STATE_BUSY)))
+        assertEquals(HeldFrames.RunEnd.DONE, HeldFrames.wakeRunEnd(emptyList()))
+    }
+
+    @Test
+    fun `the wakes are bounded, the oldest dropped, the frames never`() {
+        val wakes = (1..5).map { HeldFrames.wake(wakeFields("q$it"), it.toLong(), "u1") }
+        val held = listOf(frame()) + wakes
+        val (kept, dropped) = HeldFrames.boundWakes(held, cap = 3)
+        assertEquals(listOf("q1", "q2"), dropped.map { it.frameKey })
+        assertEquals(listOf("q1", "q3", "q4", "q5"), kept.map { it.frameKey })
+        assertTrue(kept.any { !HeldFrames.isWake(it) })
+        assertTrue(HeldFrames.boundWakes(held, cap = 5).second.isEmpty())
     }
 
     @Test
     fun `the not-loaded line is withdrawn once the replay made it false and no other held wake drew it`() {
-        val a = HeldFrames.wake(wakeFields("qa"), 500L)
-        val b = HeldFrames.wake(wakeFields("qb"), 600L)
+        val a = HeldFrames.wake(wakeFields("qa"), 500L, "u1")
+        val b = HeldFrames.wake(wakeFields("qb"), 600L, "u1")
 
-        assertTrue(HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownAt = 500L))
-        assertTrue(HeldFrames.withdrawsWakeLine(Replay.DRAINED, listOf(a), a, shownAt = 500L))
-        assertFalse("another held wake still stands behind the line", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a, b), a, shownAt = 600L))
+        assertTrue(HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownLine = 500L))
+        assertTrue(HeldFrames.withdrawsWakeLine(Replay.DRAINED, listOf(a), a, shownLine = 500L))
+        assertFalse("another held wake still stands behind the line", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a, b), a, shownLine = 600L))
         assertTrue(
             "a silent held wake drew no line and holds nothing back",
-            HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a, HeldFrames.wake(wakeFields("qs", true), null)), a, shownAt = 500L),
+            HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a, HeldFrames.wake(wakeFields("qs", true), null, "u1")), a, shownLine = 500L),
         )
-        assertTrue("held frames of conversations are not wakes", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a, frame()), a, shownAt = 500L))
+        assertTrue("held frames of conversations are not wakes", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a, frame()), a, shownLine = 500L))
     }
 
     @Test
     fun `the not-loaded line stays when it is still true, gone, or drawn by a failure never held`() {
-        val a = HeldFrames.wake(wakeFields("qa"), 500L)
+        val a = HeldFrames.wake(wakeFields("qa"), 500L, "u1")
 
-        listOf(Replay.STILL_UNREACHABLE, Replay.NOT_READABLE, Replay.FOREGROUND, Replay.GONE, Replay.REPLAYED).forEach {
-            assertFalse(it.name, HeldFrames.withdrawsWakeLine(it, listOf(a), a, shownAt = 500L))
+        listOf(Replay.STILL_UNREACHABLE, Replay.NOT_READABLE, Replay.FOREGROUND, Replay.GONE, Replay.REPLAYED, Replay.CONSUMED).forEach {
+            assertFalse(it.name, HeldFrames.withdrawsWakeLine(it, listOf(a), a, shownLine = 500L))
         }
-        assertFalse("no line in the shade", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownAt = null))
+        assertFalse("no line in the shade", HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownLine = null))
         assertFalse(
             "a newer line posted by a failure that was never held is still true",
-            HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownAt = 900L),
+            HeldFrames.withdrawsWakeLine(Replay.UPGRADED, listOf(a), a, shownLine = 900L),
         )
     }
 

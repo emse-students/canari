@@ -4294,26 +4294,46 @@ when the user opened the conversation.
   network coming back changes, and stays as it was: logged, drawn, left to the next open.
 - **Held in the same store, under ONE key.** `HeldFrames.wake` holds the wake's data map as it arrived
   under `HeldFrames.WAKE_QUEUE` (a wake names no conversation, so every held wake shares one
-  `HeldFrameWorker` job), keyed by its `queuedMessageId`, with the `when` of the "could not be loaded"
-  line it posted (none for a silent wake). Same file, same lock, same `NetworkType.CONNECTED` job, same
-  takeover and hand-back. The line is posted AND the wake held in one step under the store's lock
-  (`HeldFrameWorker.underStoreLock`).
-- **Replayed by the fetch it could not make** (`replayHeldWakeOnLane`, reached through
-  `replayHeldFrameOnLane`): the same `fetchWakeFrameWithinDeadline`, and a frame goes to `dispatchPush`
-  exactly as a live answer does - its own lane work queues behind the replay, in order, and a frame
-  whose decrypt then meets the network again is held as a frame, by the path above.
-- **What it comes to** (`HeldFrames.ofWake`, said at INFO by `doWork: replay <name> group=wake`):
-  `UPGRADED` (a visible wake's frame dispatched), `REPLAYED` (a silent one's), `DRAINED` (the server
-  answered `gone`: the page drained and acknowledged it - a no-op on the message), `STILL_UNREACHABLE`
-  (kept, the run retries), `NOT_READABLE` (any other failure, WARN, dropped).
+  `HeldFrameWorker` job), keyed by its `queuedMessageId`, with the identity of the "could not be
+  loaded" line it posted (none for a silent wake) and the account it was pushed for. Same file, same
+  lock (`HeldStore.LOCK`), same `NetworkType.CONNECTED` job, same takeover and hand-back - and every
+  held frame or wake gets its job back at process start too (`resumeAtStart`: an app that died in
+  front never handed them back). The store holds at most `WAKE_CAP` wakes, the oldest dropped at ERROR.
+- **Replayed by re-arriving, never on the lane's time.** `rearriveHeldWakes` takes each held wake, in
+  the order held, through the live arrival (`arriveWake`): a `WAKE_ORDER` ticket, the fetch on
+  `WAKE_FETCH_POOL` OFF the lane, the result released in ticket order. The job does it, and so does
+  EVERY push reaching the device in the background, BEFORE that push takes its own ticket - so a held
+  Welcome still joins before the salon pushes that arrive once the network is back. A wake whose
+  replay is running (`HELD_WAKES_IN_FLIGHT`) is not started twice.
+- **A replay never re-enters the live dispatcher** (review of #4398, MUST-FIX). A frame is decrypted
+  on the lane by `replayWakeFrameOnLane` -> `replayDecryptOnLane`, the same function a held frame's
+  replay uses: a refusal for good ends at `CONSUMED` and posts NOTHING (the live push draws the generic
+  line and counts on an in-memory pairing a replay's process does not have, and the wake fetch never
+  ACKs its row, so a row the page drained without its ACK landing still answers `frame`). A silent
+  frame runs as the silent push it is. A frame whose `type` is not the MLS row a wake stands for
+  (`WAKE_FRAME_TYPE`) is not run at all - a call ring replayed late must not ring.
+- **The same wake is drawn once.** A push path never persists `mls.bin`, so a live copy of a held wake
+  fetched meanwhile defers to a running replay, and otherwise takes the held copy out of the store
+  (`supersedeHeldWake`) before it is dispatched; the replay checks on the lane that it is still held.
+- **What it comes to** (`HeldFrames.afterWakeFetch`, then the decrypt), said ONCE by
+  `[PUSH_WAKE] replay <name> queued=... lineWithdrawn=...` at `HeldFrames.wakeLevel` - the fetch's own
+  failure lines are debug in a replay: `UPGRADED` (a visible wake's message drawn) and `REPLAYED` (a
+  silent one's) and `DRAINED` (the server answered `gone`: the page drained it, a no-op) at INFO;
+  `STILL_UNREACHABLE` at WARN with the network's state; `NOT_READABLE` at WARN; `CONSUMED` at debug;
+  `FOREGROUND` (the app came in front while the fetch ran: kept for the hand-back).
 - **The "could not be loaded" line is withdrawn only when false and standing for nothing else**
-  (`HeldFrames.withdrawsWakeLine`): after `UPGRADED` or `DRAINED`, when the line the shade shows has
-  the `when` of a HELD wake (a newer line drawn by a failure never held stays true), and no other held
-  wake drew a line. Every failed wake posts under ONE notification id, which is why the instant, read
-  back from the shade, is the identity.
-- **Ended by durable state, never a clock.** The server's row: `gone` ends it; a frame the app's drain
-  read without its acknowledgement landing is refused for good when the dispatched frame meets it.
-  The app in front keeps every held wake and cancels the job; its move to the background hands it back.
+  (`HeldFrames.withdrawsWakeLine`): after `UPGRADED` or `DRAINED` - so after the message was drawn -
+  when the line the shade shows carries the identity of a HELD wake (a random 64-bit id in its extras,
+  not its `when`, which two failures in one millisecond shared), and no other held wake drew a line.
+  Every post of the line and every withdrawal goes through `WakeLineShade` under `HeldStore.LOCK`, so
+  a failure never held cannot post between a replay reading the shade and cancelling it
+  (`WakeLineShadeTest` races it on threads, and fails without the lock).
+- **Ended by durable state, never a clock.** The server's row: `gone` ends it; a frame read without
+  its ACK landing is refused for good (`CONSUMED`). A server still unreachable on the validated
+  network the job waited for (WorkManager's `CONNECTED` requires a validated network) is NOT retried
+  on backoff (`HeldFrames.wakeRunEnd`: only a held lock retries): the next push, the app leaving the
+  front or the next process start replays it. A wake whose account is no longer signed in answers
+  nothing (`HeldFrames.belongsTo`).
 
 **Which network refused (Defect B, diagnostics only).** The `[PUSH_WAKE] no response` line and the
 background `fetchCommitsFromBackend` failure line now end with
@@ -4323,9 +4343,13 @@ background `fetchCommitsFromBackend` failure line now end with
 `VALIDATED` capabilities. A validated network with no restriction leaves the resolver; `ENABLED` or no
 validated network is the OS withholding the network from a background app. Nothing else changed.
 
-Tests (JVM): `HeldFramesTest` (the wake cases: held as it arrived under one job, redelivery merged,
-the replay's verdicts, INFO, the withdrawal rule), `WakeAnswerTest` (only a server never reached is
-`unreachable`), `NetworkDiagnosticsTest`. Owed on the Mi 9T:
+Tests (JVM): `HeldFramesTest` (the wake cases: held as it arrived under one job with its account,
+redelivery merged, the replay's next step, the takeover while a fetch runs, the levels, no retry
+without a held lock, the cap, the withdrawal rule), `WakeLineShadeTest` (an unheld post racing the
+withdrawal on real threads, unique line identities), `WakeAnswerTest` (only a server never reached is
+`unreachable`), `NetworkDiagnosticsTest`; the service's shape (`pushWakeReplay.test.ts`: no dispatcher
+in a replay, a refusal for good posts nothing, the fetch off the lane and before the new push's
+ticket, the one locked shade, the start-up hand-back). Owed on the Mi 9T:
 [the reading](../backlog.d/reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md).
 
 #### One lane for everything that touches `mls.bin`
