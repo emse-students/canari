@@ -62,6 +62,15 @@ facts_for() {
     printf 'node_key=%q\n' 1
     printf 'garage_files=%q\n' 1001
     printf 'offsite_snapshot=%q\n' present
+    printf 'cercle_dir=%q\n' /srv/le-cercle-backups
+    printf 'cercle_cron=%q\n' '15 4'
+    printf 'cercle_daily=%q\n' yes
+    printf 'cercle_expected=%q\n' "$DUE"
+    printf 'cercle_archive=%q\n' cercle-backup-20261203-041501.tar.gz
+    printf 'cercle_archive_epoch=%q\n' "$AFTER"
+    printf 'cercle_archive_size=%q\n' 16690144
+    printf 'cercle_members=%q\n' 'MANIFEST.txt le_cercle.db.gz'
+    printf 'cercle_offsite_size=%q\n' 16690144
   } >"$out"
   local kv
   for kv in "$@"; do
@@ -142,6 +151,23 @@ expect "an offsite copy of a different size" "one disk holds the only whole copy
 expect "an offsite copy absent" "one disk holds the only whole copy" "offsite_archive_size=absent"
 expect "an offsite host unreachable" "cannot be reached" "offsite_archive_size=unreachable"
 
+printf '\nLe Cercle, on the same crontab (2026-10-30 to 2026-12-03: 36 nights with no offsite copy)\n'
+# ═════════════════════════════════════════════════════════════════════════════
+expect "an offsite host inherited without an offsite path (the 36 nights)" \
+  "no BACKUP_SSH_PATH" "cercle_offsite_size=no-path"
+expect "Le Cercle's archive absent offsite" "Le Cercle's only whole copy" "cercle_offsite_size=absent"
+expect "Le Cercle's offsite host unreachable" "cannot be reached" "cercle_offsite_size=unreachable"
+expect "no Le Cercle archive since its run" "no Le Cercle archive since the run due" \
+  "cercle_archive=cercle-backup-20261128-041501.tar.gz" "cercle_archive_epoch=$DAYS_AGO"
+expect "no crontab line for Le Cercle's backup.sh" "nothing schedules Le Cercle's backup.sh" "cercle_cron="
+expect "no Le Cercle archive at all" "no cercle-backup-*.tar.gz at all" "cercle_archive="
+expect "a Le Cercle archive without its database" "has no le_cercle.db.gz" "cercle_members=MANIFEST.txt"
+if [ "$(verdict "$(facts_for 'cercle_offsite_size=disabled')")" = "0" ]; then
+  pass "an empty BACKUP_SSH_HOST on Le Cercle's line is a decision, not a finding"
+else
+  fail "Le Cercle's disabled offsite was reported as a failure"
+fi
+
 printf '\nfindings accumulate, so one run names everything wrong\n'
 # ═════════════════════════════════════════════════════════════════════════════
 out="$(text_of "$(facts_for "archive_epoch=$DAYS_AGO" 'node_key=0' 'offsite_snapshot=absent')")"
@@ -176,6 +202,29 @@ if [ "$(cron_of '30 3 * * 1 cd /srv/canari && ./infrastructure/backup/backup.sh'
   pass "a weekly line is read as not daily"
 else
   fail "a weekly line was read as daily"
+fi
+CERCLE=le-cercle-backups/backup.sh
+if [ "$(cron_of "$TAB" "$CERCLE")" = "15 4 yes " ]; then
+  pass "Le Cercle's line is read as its own"
+else
+  fail "cron_of read '$(cron_of "$TAB" "$CERCLE")' for Le Cercle"
+fi
+# The shape of 2026-10-30 to 2026-12-03: a crontab-wide host meant for Canari, no path on the line.
+HOSTTAB="BACKUP_SSH_HOST=backup@offsite
+$TAB"
+if [ "$(cron_var "$HOSTTAB" "$CERCLE" BACKUP_SSH_HOST)" = "backup@offsite" ] &&
+  [ "$(cron_var "$HOSTTAB" "$CERCLE" BACKUP_SSH_PATH)" = "<unset>" ] &&
+  [ "$(cron_var "$HOSTTAB" "$CERCLE" BACKUP_DIR)" = "/srv/le-cercle-backups" ]; then
+  pass "the line inherits the crontab-wide host, and its own BACKUP_DIR wins over the crontab's"
+else
+  fail "cron_var read host '$(cron_var "$HOSTTAB" "$CERCLE" BACKUP_SSH_HOST)', path '$(cron_var "$HOSTTAB" "$CERCLE" BACKUP_SSH_PATH)', dir '$(cron_var "$HOSTTAB" "$CERCLE" BACKUP_DIR)'"
+fi
+FIXED="${HOSTTAB/BACKUP_DIR=\/srv\/le-cercle-backups /BACKUP_DIR=/srv/le-cercle-backups BACKUP_SSH_PATH=/srv/x/le-cercle }"
+if [ "$(cron_var "$FIXED" "$CERCLE" BACKUP_SSH_PATH)" = "/srv/x/le-cercle" ] &&
+  [ "$(cron_var "$TAB" "$CERCLE" BACKUP_SSH_HOST)" = "<unset>" ]; then
+  pass "a per-line BACKUP_SSH_PATH is read, and a host no line or crontab sets is unset"
+else
+  fail "cron_var read path '$(cron_var "$FIXED" "$CERCLE" BACKUP_SSH_PATH)'"
 fi
 noon="$(date -d 'today 12:00' +%s)"
 if [ "$(last_fire 30 3 "$noon")" = "$(date -d 'today 03:30' +%s)" ] &&

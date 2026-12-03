@@ -25,6 +25,15 @@
 #   | a snapshot with no garage_data file              | it backed up the wrong volumes (09-24)   |
 #   | a snapshot without node_key                      | Garage would restore as another node     |
 #   | the snapshot absent from the offsite mirror      | the run died before its step 5 (09-26)   |
+#   | Le Cercle: no line, no archive since its run     | the sibling SQLite backup stopped        |
+#   | Le Cercle: offsite host but no offsite path      | 10-30 to 12-03: its copy failed nightly  |
+#   | Le Cercle: offsite copy absent or another size   | one disk holds its only copy             |
+#
+# LE CERCLE SHARES THIS CRONTAB (its 04:15 line runs its own deployed `backup.sh`), so it shares
+# this report: its offsite copy failed 36 nights in a row (2026-10-30 to 2026-12-03) because its line
+# inherited the crontab-wide BACKUP_SSH_HOST without a BACKUP_SSH_PATH, and nothing read its log.
+# Its variables are read as cron hands them to THAT line - the crontab-wide ones, then the line's own
+# `VAR=value` prefix - never from Canari's backup-config.sh or .env, which its script never sees.
 #
 # WHEN "LAST NIGHT" IS, is read from the crontab that schedules the scripts, never written here: a
 # schedule moved there cannot leave this report judging the old hour.
@@ -64,10 +73,26 @@ last_fire() {
   printf '%s' "$t"
 }
 
-# `remote CMD` runs CMD on the offsite host; prints `unreachable` when ssh itself fails.
+# `cron_var TAB SCRIPT VAR` prints the value cron hands VAR on the first active line running SCRIPT:
+# the line's own `VAR=value` prefix wins over a crontab-wide `VAR=value`; prints `<unset>` when
+# neither sets it. Values with spaces or quotes are not supported - no line here uses one.
+cron_var() {
+  printf '%s\n' "$1" | awk -v s="$2" -v v="$3" '
+    /^[[:space:]]*#/ { next }
+    !found && index($0, v "=") == 1 { val = substr($0, length(v) + 2); has = 1; next }
+    !found && index($0, s) && $1 !~ /=/ {
+      for (i = 6; i <= NF && $i ~ /^[A-Za-z_][A-Za-z0-9_]*=/; i++)
+        if (index($i, v "=") == 1) { val = substr($i, length(v) + 2); has = 1 }
+      found = 1
+    }
+    END { if (has) print val; else print "<unset>" }'
+}
+
+# `remote CMD [HOST]` runs CMD on the offsite host (BACKUP_SSH_HOST by default); prints
+# `unreachable` when ssh itself fails.
 remote() {
   local out rc
-  out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$BACKUP_SSH_HOST" "$1" 2>/dev/null)"
+  out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "${2:-$BACKUP_SSH_HOST}" "$1" 2>/dev/null)"
   rc=$?
   if [ "$rc" -eq 255 ]; then printf 'unreachable'; else printf '%s' "$out"; fi
 }
@@ -151,6 +176,33 @@ gather() {
     fi
   fi
 
+  # LE CERCLE'S ARCHIVE, with the variables cron hands ITS line - see the header. Its script's own
+  # defaults apply where neither the crontab nor the line sets one.
+  local c_script="${CERCLE_BACKUP_SCRIPT:-le-cercle-backups/backup.sh}"
+  local c_min="" c_hour="" c_daily="" c_expected=0 c_dir c_host c_path
+  read -r c_min c_hour c_daily _ <<<"$(cron_of "$tab" "$c_script")"
+  [ "$c_daily" = "yes" ] && c_expected="$(last_fire "$c_min" "$c_hour" "$now")"
+  c_dir="$(cron_var "$tab" "$c_script" BACKUP_DIR)"
+  [ "$c_dir" != "<unset>" ] || c_dir=/srv/le-cercle-backups
+  c_host="$(cron_var "$tab" "$c_script" BACKUP_SSH_HOST)"
+  [ "$c_host" != "<unset>" ] || c_host=""
+  c_path="$(cron_var "$tab" "$c_script" BACKUP_SSH_PATH)"
+  [ "$c_path" != "<unset>" ] || c_path=""
+  local c_archive="" c_epoch=0 c_size=0 c_members="" c_offsite="disabled"
+  c_archive="$(find "$c_dir" -maxdepth 1 -name 'cercle-backup-*.tar.gz' -type f -printf '%f\n' 2>/dev/null | sort | tail -1)"
+  if [ -n "$c_archive" ]; then
+    local c_stamp="${c_archive#cercle-backup-}"
+    c_stamp="${c_stamp%.tar.gz}"
+    c_epoch="$(date -d "${c_stamp:0:8} ${c_stamp:9:2}:${c_stamp:11:2}:${c_stamp:13:2}" +%s 2>/dev/null || echo 0)"
+    c_size="$(stat -c %s "$c_dir/$c_archive")"
+    c_members="$(tar -tzf "$c_dir/$c_archive" 2>/dev/null | sed 's|^\./||' | grep -v '^$' | sort | paste -sd' ')"
+    if [ -n "$c_host" ] && [ -z "$c_path" ]; then
+      c_offsite="no-path"
+    elif [ -n "$c_host" ]; then
+      c_offsite="$(remote "stat -c %s '$c_path/$c_archive' 2>/dev/null || echo absent" "$c_host")"
+    fi
+  fi
+
   {
     printf 'host=%q\n' "$(hostname)"
     printf 'now_epoch=%q\n' "$now"
@@ -175,6 +227,15 @@ gather() {
     printf 'node_key=%q\n' "$node_key"
     printf 'garage_files=%q\n' "$garage_files"
     printf 'offsite_snapshot=%q\n' "$offsite_snapshot"
+    printf 'cercle_dir=%q\n' "$c_dir"
+    printf 'cercle_cron=%q\n' "${c_min:+$c_min $c_hour}"
+    printf 'cercle_daily=%q\n' "$c_daily"
+    printf 'cercle_expected=%q\n' "$c_expected"
+    printf 'cercle_archive=%q\n' "$c_archive"
+    printf 'cercle_archive_epoch=%q\n' "$c_epoch"
+    printf 'cercle_archive_size=%q\n' "$c_size"
+    printf 'cercle_members=%q\n' "$c_members"
+    printf 'cercle_offsite_size=%q\n' "$c_offsite"
   } >"$out"
 }
 
@@ -199,7 +260,9 @@ judge() {
   printf '    offsite     : %s\n' "$offsite_archive_size"
   printf '    snapshot    : %s (%s; %s garage_data files, node_key %s)\n' \
     "${snapshot_id:0:8}" "$(at "$snapshot_epoch")" "$garage_files" "$node_key"
-  printf '    offsite     : %s\n\n' "$offsite_snapshot"
+  printf '    offsite     : %s\n' "$offsite_snapshot"
+  printf '    le cercle   : %s (%s bytes, started %s; offsite %s)\n\n' \
+    "${cercle_archive:-NONE}" "$cercle_archive_size" "$(at "$cercle_archive_epoch")" "$cercle_offsite_size"
 
   # --- the nightly archive (backup.sh) ---
   if [ -z "$backup_cron" ]; then
@@ -256,8 +319,31 @@ judge() {
     esac
   fi
 
+  # --- Le Cercle's archive (its own backup.sh, on this same crontab) ---
+  if [ -z "$cercle_cron" ]; then
+    finding "nothing schedules Le Cercle's backup.sh in this account's crontab on ${host} - its database has no backup"
+  elif [ "$cercle_daily" != "yes" ]; then
+    finding "Le Cercle's backup.sh is scheduled '${cercle_cron}' but not daily on ${host} - this report only knows how to judge a daily run"
+  elif [ -z "$cercle_archive" ]; then
+    finding "no cercle-backup-*.tar.gz at all in ${cercle_dir} on ${host}"
+  elif [ "$cercle_archive_epoch" -lt "$cercle_expected" ]; then
+    finding "no Le Cercle archive since the run due $(at "$cercle_expected") on ${host} - the newest is ${cercle_archive}; read ${cercle_dir}/backup.log"
+  fi
+  if [ -n "$cercle_archive" ]; then
+    case " $cercle_members " in
+      *" le_cercle.db.gz "*) : ;;
+      *) finding "${cercle_archive} has no le_cercle.db.gz - a restore from it would come back empty" ;;
+    esac
+    case "$cercle_offsite_size" in
+      disabled | "$cercle_archive_size") : ;;
+      no-path) finding "Le Cercle's crontab line has an offsite host but no BACKUP_SSH_PATH on ${host} - its offsite copy fails every night" ;;
+      unreachable) finding "the offsite host cannot be reached from ${host} - ${cercle_archive} may be the only copy" ;;
+      *) finding "${cercle_archive} offsite is '${cercle_offsite_size}' against ${cercle_archive_size} bytes here - one disk holds Le Cercle's only whole copy" ;;
+    esac
+  fi
+
   if [ "$findings" -eq 0 ]; then
-    printf 'OK: last night'"'"'s archive and media snapshot on %s are whole, and both are offsite.\n' "${host}"
+    printf 'OK: last night'"'"'s archive and media snapshot, and Le Cercle'"'"'s archive, on %s are whole and offsite.\n' "${host}"
     return 0
   fi
   printf '\n%s finding(s) on %s.\n' "$findings" "${host}"
