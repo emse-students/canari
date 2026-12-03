@@ -72,14 +72,14 @@ export class PinResetFencedError extends Error {
  * PIN is reset; `superseded` - the PIN it was asked against was already reset by another device,
  * nothing done; `fenced` - a settle closed the attempt before it arrived, nothing done.
  */
-export type PinResetAnswer = 'applied' | 'superseded' | 'fenced';
+type PinResetAnswer = 'applied' | 'superseded' | 'fenced';
 
 /**
  * The fate of an attempt `pin-reset-fence` answers: `applied` - it reset the PIN; `fenced` - it did
  * not and never will. `unfenced`: the server predates the fence (a `404`, the store build ahead of
  * its server - legacy-compatibility.md), so an attempt still in flight may yet land.
  */
-export type PinResetAttemptFate = 'applied' | 'fenced' | 'unfenced';
+type PinResetAttemptFate = 'applied' | 'fenced' | 'unfenced';
 
 /** Lowercase hex of `bytes`. */
 function hexOf(bytes: Uint8Array): string {
@@ -191,13 +191,13 @@ export async function runPinReset(steps: PinResetSteps): Promise<void> {
 }
 
 /** What {@link decideStagedReset} decided, and whether the server holds a PIN now. */
-export interface StagedResetDecision {
+interface StagedResetDecision {
   action: 'commit' | 'rollback';
   serverHoldsPin: boolean;
 }
 
 /** The server facts {@link decideStagedReset} reads. */
-export interface StagedResetFacts {
+interface StagedResetFacts {
   fence: (attempt: string) => Promise<PinResetAttemptFate>;
   serverSaltFingerprint: () => Promise<string | null>;
   log: (msg: string) => void;
@@ -219,7 +219,7 @@ export interface StagedResetFacts {
  * A basis staged with no PIN on the server ({@link noServerPinBasis}) was never asked of the server:
  * commit, nothing fenced. Throws when the server does not answer - "unknown" is never either answer.
  */
-export async function decideStagedReset(
+async function decideStagedReset(
   basis: string,
   facts: StagedResetFacts
 ): Promise<StagedResetDecision> {

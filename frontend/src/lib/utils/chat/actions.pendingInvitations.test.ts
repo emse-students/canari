@@ -170,6 +170,47 @@ describe('processPendingInvitations - leaf already in tree', () => {
     expect(addMember).toHaveBeenCalled();
   });
 
+  // THE SEAT ALREADY HOLDS THE ANSWER (`admit_redundant`, nit 3 of the review of #4392): the device
+  // turned active since the sweep read the row, or its Welcome is queued. Skipped - no Welcome, no
+  // registration, no kick, no retry in the same sweep - and said once.
+  it('skips a device the gate answers admit_redundant: nothing sent, nothing retried', async () => {
+    const addMember = vi
+      .fn()
+      .mockRejectedValue(
+        new CommitRefusedError('admit_redundant', 0, 0, null, null, [
+          { userId: 'peer', deviceId: 'peer-dev' },
+        ])
+      );
+    const log = vi.fn();
+    const mlsService = makeMls({
+      getPendingInvitations: vi
+        .fn()
+        .mockResolvedValue([
+          { id: 'i1', userId: 'peer', deviceId: 'peer-dev', groupId: 'g1', status: 'pending' },
+        ]),
+      getGroupMembers: vi.fn().mockResolvedValue([{ userId: 'peer', deviceId: 'peer-dev' }]),
+      fetchDeviceKeyPackage: devicePackages([
+        { deviceId: 'peer-dev', keyPackage: new Uint8Array([1]) },
+      ]),
+      addMember,
+    });
+
+    await processPendingInvitations({
+      mlsService,
+      userId: 'self',
+      deviceKeyB64: 'pin',
+      conversations: new Map([['g1', readyConversation('g1')]]),
+      requestReAdd: () => Promise.resolve(),
+      log,
+    });
+
+    expect(addMember).toHaveBeenCalledTimes(1);
+    expect(mlsService.sendWelcome).not.toHaveBeenCalled();
+    expect(mlsService.registerMember).not.toHaveBeenCalled();
+    expect(mlsService.kickStaleDevice).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('already answered'));
+  });
+
   // A LEAF IS `userId:deviceId` AND THE WHOLE OF IT IS THE KEY. Two users can hold the same device
   // id - it is client-generated - so a suffix or substring test would let one answer for the other
   // and silently drop a real invitation.

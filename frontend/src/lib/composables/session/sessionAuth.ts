@@ -7,6 +7,7 @@
  */
 import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
+import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
 import { forgetSeenPosts } from '$lib/posts/seenPosts.svelte';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
@@ -837,6 +838,7 @@ async function eraseAccountRecordsLocally(
   localStorage.removeItem(ACCOUNT_KEY.syncGuideSeen(userIdToReset));
   forgetConversationNicknames(userIdToReset);
   forgetConversationPins(userIdToReset);
+  void forgetGroupNameMirror(userIdToReset);
   void forgetSeenPosts(userIdToReset);
   clearConversationAnchors();
 
@@ -3795,11 +3797,7 @@ export async function pinResetElsewhereSuspectedImpl(
  * a missing record only makes a later reset elsewhere undecidable at the gate - and logged when it
  * fails, never swallowed.
  */
-export function recordPinSaltSealedUnder(
-  userId: string,
-  salt: string,
-  log: (msg: string) => void
-): void {
+function recordPinSaltSealedUnder(userId: string, salt: string, log: (msg: string) => void): void {
   void pinSaltFingerprint(salt)
     .then((fp) => notePinSaltSealedUnder(localStorage, userId, fp))
     .catch((e: unknown) =>

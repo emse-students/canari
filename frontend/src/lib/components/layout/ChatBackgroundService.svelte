@@ -179,6 +179,11 @@
     noteSalonCommunities,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
+  import {
+    heldGroupNames,
+    mirrorGroupNames,
+    openGroupNameMirror,
+  } from '$lib/utils/chat/groupNameMirror';
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
@@ -647,6 +652,37 @@
   $effect(() => {
     if (!globalSession.isLoggedIn) return;
     noteSalonCommunities(globalChannels.channelWorkspaces);
+  });
+
+  // A GROUP PUSH IS TITLED BY THE NAME THIS DEVICE SHOWS (sealed names, slice B): the server is
+  // never told a group's name, so a killed app's push path reads the device's copy
+  // (`groupNameMirror.ts`). The set is derived from the rows the list draws, and restated whenever
+  // it changes; an unchanged set writes nothing. The derived value is a TEXT, so a message that
+  // changes no name re-runs the derivation but never the effect; it carries the account the rows
+  // belong to, which tags the write (never the account signed in when the write runs).
+  const groupNamesKey = $derived(
+    globalSession.isLoggedIn && globalSession.userId
+      ? JSON.stringify([globalSession.userId, heldGroupNames(globalConvs.conversations)])
+      : ''
+  );
+  // The mirror is OPENED once per signed-in session of an account, never by a later row change: a
+  // sign-out retires the account's copy while the session still reads as signed in, and only a new
+  // session (the key emptied in between) writes it again.
+  let groupNameMirrorOpenFor: string | null = null;
+  $effect(() => {
+    const key = groupNamesKey;
+    if (!key) {
+      groupNameMirrorOpenFor = null;
+      return;
+    }
+    const [account, names] = JSON.parse(key) as [string, Record<string, string>];
+    untrack(() => {
+      if (groupNameMirrorOpenFor !== account) {
+        groupNameMirrorOpenFor = account;
+        openGroupNameMirror(account);
+      }
+      void mirrorGroupNames(account, names);
+    });
   });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */

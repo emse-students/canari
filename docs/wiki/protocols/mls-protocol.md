@@ -2491,8 +2491,10 @@ Welcome gate's own refusals): `no_key_package` and `unresolved_identity` (no Key
 resolve the target by, `WELCOME_TARGET_UNKNOWN`), `not_entitled` and `departure_in_progress` (a key
 group's member gate refusing the person, which the Welcome is held to as well - `403
 WELCOME_TARGET_NOT_MEMBER`, met on RM-5 2026-10-26). NOT `not_enrolled`, which the sender's own
-`registerMember` enrols before a Welcome that then lands, nor `already_active` (a re-Add, whose
-Welcome lands); an unknown reason is inert. For the two key-group reasons nothing re-sends that
+`registerMember` enrols before a Welcome that then lands, nor `already_active` (no longer answered
+since 2026-12-02: an Add of a device whose seat already holds the answer refuses the whole commit,
+`admit_redundant` - [mls-availability-no-holder](mls-availability-no-holder.md#2-who-answers-a-further-devices-ask));
+an unknown reason is inert. For the two key-group reasons nothing re-sends that
 Welcome, and a member's next Add does not help either: the refused leaf is still in the tree, and an
 admission skips a device that already holds one. A person granted access later, or whose departure
 is decided cancelled, comes back through the device's OWN external join once its seat claim holds

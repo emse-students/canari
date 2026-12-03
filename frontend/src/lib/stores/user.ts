@@ -11,6 +11,7 @@ import { eraseNotificationPreferenceCopies } from '$lib/notifications/preference
 import { forgetStoredFeeds } from '$lib/posts/feedStoreEpoch';
 import { endPeerNames } from '$lib/utils/users/peerNameDirectory';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
+import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { currentUserId as signedInUserId } from '$lib/stores/userState.svelte';
@@ -152,6 +153,8 @@ export function clearUserLocally(): void {
   if (leaving) {
     forgetConversationNicknames(leaving);
     forgetConversationPins(leaving);
+    // The device's copy of its group names (sealed names, slice B) leaves with the account.
+    void forgetGroupNameMirror(leaving);
   }
   setCurrentUserId(null);
 }

@@ -11,6 +11,7 @@ import { canari } from '../proto/canari.js';
 import {
   callEndReasonFromWire,
   groupHangupEndsRecord,
+  groupHangupStopsRing,
   encodeAppMessage,
   mkCallAnswered,
   mkCallBusy,
@@ -58,6 +59,7 @@ import {
 } from '$lib/utils/callKeys';
 import { GROUP_CALL_VERSION, roomTokenSeats } from '$lib/utils/callRoomToken';
 import { CallLeg, ONE_TO_ONE_LEG, peerAwayCauseOf, peerUserOf } from './callLeg';
+import { CallRoomOccupancy } from './callRoomOccupancy';
 import { callMediaKind, type CallTransformOptions } from '$lib/utils/callFrameAad';
 import {
   CallE2eBypassedError,
@@ -329,7 +331,7 @@ export async function inboundAudioPackets(pc: RTCPeerConnection): Promise<number
  * every frame to its leg by them.
  */
 export type SignalFrame =
-  | { type: 'Joined'; room_id?: string; resume_token?: string }
+  | { type: 'Joined'; room_id?: string; resume_token?: string; others?: number }
   | { type: 'PeerReady'; initiator: boolean; resumed?: boolean; peer?: string }
   | { type: 'PeerLeft'; peer?: string }
   | { type: 'PeerAway'; peer?: string; disposition?: string }
@@ -494,6 +496,12 @@ export class CallService {
    * the seat back after the old one dropped. Replaced by every `Joined`.
    */
   private resumeToken: string | null = null;
+  /**
+   * Who else holds a seat in this call's room, as the relay's frames say it - never as this
+   * device's legs say it (a leg that failed is not a participant gone). A group call's answer into
+   * an empty room and its `roomEmpty` hangup are read from it.
+   */
+  private readonly room = new CallRoomOccupancy();
   /** The signalling socket dropped after the room was joined and has not been resumed yet. */
   private signallingLost = false;
   /** Resume attempts since the loss; reset when a resume is joined. See the attempt budget. */
@@ -960,7 +968,10 @@ export class CallService {
       // more to anyone.
       if (signalDeviceId !== currentDeviceId) this.dropHeldHangupOnEnd(senderNorm, callMsg);
       if (this.currentCallId === callMsg.callId) {
-        if (group && !this.groupHangupEnds(senderNorm, callMsg)) return;
+        if (group) {
+          this.onGroupHangup(senderNorm, callMsg);
+          return;
+        }
         // Remote origin. A device that was IN the 1:1 call writes its record from its own facts
         // (`endCall`); otherwise `handleCallSignalForChat` writes it from the same frame.
         this.endCall(false, callEndReasonFromWire(callMsg.endReason), true);
@@ -1315,20 +1326,34 @@ export class CallService {
   }
 
   /**
-   * Whether a GROUP call's hangup from `senderNorm` ends this device's part (WP-C11, decided
-   * 2026-11-13, reversible). One member's decline, or a participant leaving, ends nothing for the
-   * others - the call ends when the last other participant has left the room ({@link closeLeg}).
-   * Only the CALLER's unanswered end (cancelled, or its window closed) stops a ring still sounding
-   * here: no room is open for this device to join.
+   * A GROUP call's hangup from `senderNorm` (WP-C11, decided 2026-11-13, reversible). One member's
+   * decline, or a participant leaving, ends nothing for the others - the call ends when the last
+   * other participant has left the room ({@link closeLeg}). A ring still sounding here stops on two
+   * facts only ({@link groupHangupStopsRing}): the CALLER's unanswered end (cancelled, or its window
+   * closed) - its outcome closes the record - or the LAST participant leaving an answered call
+   * (`roomEmpty`): no room is left to join, and this device writes its own missed record.
    */
-  private groupHangupEnds(senderNorm: string, callMsg: canari.ICallMsg): boolean {
+  private onGroupHangup(senderNorm: string, callMsg: canari.ICallMsg): void {
     const outcome = callEndReasonFromWire(callMsg.endReason);
     const ringing = get(this.callState) === 'incoming';
-    const ends = ringing && senderNorm === this.incomingCallerId && groupHangupEndsRecord(outcome);
+    const stop = ringing
+      ? groupHangupStopsRing(callMsg, senderNorm === this.incomingCallerId)
+      : null;
+    const verdict =
+      stop === 'caller-ended'
+        ? 'the caller ended the ring, it stops here'
+        : stop === 'room-empty'
+          ? 'the last participant left the room, the ring stops here'
+          : 'the call goes on for this device';
     appendLog(
-      `[Call] group call ${callMsg.callId}: hangup from ${senderNorm} (outcome=${outcome ?? 'answered'}) - ${ends ? 'the caller ended the ring, it stops here' : 'the call goes on for this device'}`
+      `[Call] group call ${callMsg.callId}: hangup from ${senderNorm} (outcome=${outcome ?? 'answered'}${callMsg.roomEmpty ? ', room empty' : ''}) - ${verdict}`
     );
-    return ends;
+    if (stop === 'caller-ended') {
+      // Remote origin: `handleCallSignalForChat` writes this call's record from the same frame.
+      this.endCall(false, outcome, true);
+    } else if (stop === 'room-empty') {
+      this.missIncomingGroupCall(callMsg.callId!, 'stopped ringing: the room it rang for is empty');
+    }
   }
 
   /**
@@ -1338,9 +1363,22 @@ export class CallService {
    * for this device, so it writes its own missed record, then stops ringing.
    */
   private ringOutIncoming(callId: string): void {
+    if (this.incomingKind === 'group') {
+      this.missIncomingGroupCall(callId, 'rang out here');
+      return;
+    }
+    this.dismissIncomingCall();
+  }
+
+  /**
+   * A GROUP call stops ringing on this device unanswered while the others' hangups carry no outcome
+   * (someone else answered it): nobody writes this device's record, so it writes its own missed
+   * one, then stops ringing. `why` names the fact that stopped it.
+   */
+  private missIncomingGroupCall(callId: string, why: string): void {
     const groupId = this.currentGroupId;
-    if (this.incomingKind === 'group' && groupId) {
-      appendLog(`[Call] group call ${callId} rang out here - recorded as missed on this device`);
+    appendLog(`[Call] group call ${callId} ${why} - recorded as missed on this device`);
+    if (groupId) {
       void this.chatNotifier?.onCallEnded(
         groupId,
         callId,
@@ -1739,6 +1777,7 @@ export class CallService {
       this.installBackgroundHandler();
       await this.timedStep('join', () => this.connectSignalling(callId, seq));
       this.assertSetupLive(seq, 'after the join');
+      if (this.endIfAnsweredIntoEmptyRoom(callId)) return;
       if (opts.awaitCallGroup) {
         appendLog(`[CallAccept] timing: joined the room${this.sinceNativeTap()}`);
       }
@@ -1777,6 +1816,36 @@ export class CallService {
       showToast(describeCallFailure(e), 'warning');
       this.endCall(true, undefined, false, true);
     }
+  }
+
+  /**
+   * An answer to a GROUP call whose room every other participant already left: the relay's
+   * `Joined` said `others: 0`, so no `PeerReady` will ever come and nothing else would end it - a
+   * room holding nobody, microphone open. The fact ends it, never a timer: the call ends here as an
+   * answered call (no missed record - this device did answer), and its hangup says the room is
+   * empty. The CALLER never comes here: its room is empty by design until someone answers. A relay
+   * older than the count states nothing, and the call waits for a pairing as it always did.
+   * Returns whether the call was ended.
+   */
+  private endIfAnsweredIntoEmptyRoom(callId: string): boolean {
+    if (!this.groupCall) return false;
+    const others = this.room.statedAtJoin;
+    if (others === null) {
+      appendLog(
+        `[Call] group call ${callId}: the relay states no seat count (a relay older than its others field) - waiting for a pairing, an empty room cannot be told`
+      );
+      return false;
+    }
+    if (others > 0) {
+      appendLog(`[Call] group call ${callId}: answered, ${others} other seat(s) held in the room`);
+      return false;
+    }
+    appendLog(
+      `[Call] group call ${callId}: answered into an EMPTY room (others=0) - every other participant already left, the call ends here`
+    );
+    showToast(m.call_group_already_over(), 'info');
+    this.endCall(true);
+    return true;
   }
 
   /**
@@ -1882,6 +1951,12 @@ export class CallService {
     // can hold it for minutes, and a kill meanwhile would leave the row unfinalised); the server's
     // acceptance is patched in once the send answers (`onCallEndAnswered`).
     let hangup: Promise<EventTime | null> = Promise.resolve(null);
+    // A GROUP call's room, as the relay last said it: whether other users still hold seats, and
+    // whether this device leaving it leaves it EMPTY - which its hangup says, so a member still rung
+    // for a room nobody is in stops ringing. A device that never sat in the room (a decline, a
+    // setup that failed before its join) claims nothing.
+    const othersInRoom = this.groupCall ? this.room.count : 0;
+    const roomEmpty = this.groupCall && this.room.leavesEmpty;
     /** This device's id for the hangup - none when the service may no longer send. */
     let ownDeviceId: string | null = null;
     if (notify && groupId && callId) {
@@ -1893,7 +1968,7 @@ export class CallService {
       }
     }
     if (ownDeviceId !== null && groupId && callId) {
-      const frame = this.callSignalFrame(mkCallHangup(callId, ownDeviceId, outcome));
+      const frame = this.callSignalFrame(mkCallHangup(callId, ownDeviceId, outcome, roomEmpty));
       const send = () => this.sendMlsNotification(groupId, frame, endedAt);
       if (holdNotice && pendingWait) {
         appendLog(
@@ -1938,16 +2013,22 @@ export class CallService {
       // every member's ring, so it is not sent while other participants are still in the call: a
       // member still ringing may join them. A member's own ring-end stops only that member's
       // devices on the server, as a decline should.
-      const othersRemain = this.groupCall && this.connectedLegCount() > 0;
-      if (othersRemain) {
+      if (othersInRoom > 0) {
         appendLog(
-          `[Call] group call ${callId}: ${this.connectedLegCount()} participant(s) still in it - no ring-end, the members still rung may join them`
+          `[Call] group call ${callId}: ${othersInRoom} participant(s) still in the room - no ring-end, the members still rung may join them`
         );
       } else {
+        if (roomEmpty) {
+          appendLog(
+            `[Call] group call ${callId}: this device leaves the room empty - said on its hangup`
+          );
+        }
+        // `room-empty` (WP-GC7) names the fact that closed the ring: the answered call's last
+        // participant left. The server decides what it reaches (the caller's: every member).
         void this.endServerRing(
           groupId,
           callId,
-          wasCalling && !this.peerArrived ? 'cancelled' : 'ended'
+          wasCalling && !this.peerArrived ? 'cancelled' : roomEmpty ? 'room-empty' : 'ended'
         );
       }
     }
@@ -2103,6 +2184,7 @@ export class CallService {
     this.ringWindowOpen = false;
     this.peerArrived = false;
     this.resumeToken = null;
+    this.room.reset();
     this.signallingLost = false;
     this.resumeAttempts = 0;
     this.resumeInFlight = false;
@@ -2228,12 +2310,13 @@ export class CallService {
   /**
    * Stops the system-surface rings on every member device (WP-XP-5): POST /api/calls/ring-end.
    * `reason`: 'answered' (someone picked up), 'cancelled' (caller gave up before pickup),
-   * 'ended' (call over). Best-effort - the 60s local timeout covers a lost signal.
+   * 'ended' (call over), 'room-empty' (a GROUP call's last participant left, WP-GC7). Best-effort -
+   * the 60s local timeout covers a lost signal.
    */
   private async endServerRing(
     groupId: string,
     callId: string,
-    reason: 'answered' | 'cancelled' | 'ended'
+    reason: 'answered' | 'cancelled' | 'ended' | 'room-empty'
   ) {
     try {
       const { historyUrl } = resolveMlsPublicUrls();
@@ -2660,6 +2743,9 @@ export class CallService {
           appendLog(`[Call] unparseable signalling frame: ${String(err)}`);
           return;
         }
+        // The room's occupancy follows the relay's frames in the order they arrive, BEFORE any
+        // queued step runs: a hangup between two frames reads the room as the relay last said it.
+        this.trackRoomSeat(frame);
         if (frame.type === 'Joined') {
           clearTimers();
           joined = true;
@@ -2688,6 +2774,29 @@ export class CallService {
         void this.serialized(`signalling ${frame.type}`, () => this.handleSignalFrame(frame));
       };
     });
+  }
+
+  /**
+   * Keeps {@link room} in step with the relay: `Joined` seats this device with the count it states,
+   * `PeerReady` / `PeerAway` name another user's seat, `PeerLeft` frees one. A `PeerLeft` naming
+   * nobody is this device's own seat taken by a sibling - the call ends on it, and `cleanup` resets
+   * the room.
+   */
+  private trackRoomSeat(frame: SignalFrame): void {
+    switch (frame.type) {
+      case 'Joined':
+        this.room.joined(frame.others);
+        return;
+      case 'PeerReady':
+      case 'PeerAway':
+        if (frame.peer) this.room.named(peerUserOf(frame.peer));
+        return;
+      case 'PeerLeft':
+        if (frame.peer) this.room.left(peerUserOf(frame.peer));
+        return;
+      default:
+        return;
+    }
   }
 
   /**
@@ -3608,16 +3717,11 @@ export class CallService {
     this.updateReconnecting();
     if (this.legs.size > 0) return;
     appendLog('[Call] the last other participant left the group call - it ends here');
-    // Notified: the hangup ends nothing for anyone (it carries no unanswered outcome), and the
-    // ring-end stops the system rings of members still rung for a room nobody is in any more.
+    // Notified: the hangup carries no unanswered outcome, so it ends nobody's call; when the relay
+    // says no other seat is held, it says `roomEmpty` and a member still rung in the app stops
+    // ringing (`onGroupHangup`). A leg that failed while its participant is still seated leaves the
+    // room occupied: nothing is claimed.
     this.endCall(true);
-  }
-
-  /** The legs whose party is in the call now (paired, not away): who a leaving caller leaves. */
-  private connectedLegCount(): number {
-    let n = 0;
-    for (const leg of this.legs.values()) if (leg.arrived && !leg.away && leg.pc) n += 1;
-    return n;
   }
 
   /**

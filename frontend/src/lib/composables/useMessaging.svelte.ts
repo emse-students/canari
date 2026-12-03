@@ -85,6 +85,7 @@ import {
   activeReactions,
   applyReaction,
   canAddDistinctReactionEmoji,
+  mergeReactions,
 } from '$lib/utils/chat/messageReactions';
 import {
   notificationGroupName,
@@ -192,6 +193,7 @@ import {
   writeRowsIsolatingRefused,
 } from '$lib/db/rowWriteFailure';
 import { logMlsMetric } from '$lib/mls-client/mlsRecoveryMetrics';
+import { reportRowHealth } from '$lib/mls-client/rowHealthReport';
 import {
   keepPendingMutation,
   keepPendingMutationForUnreadable,
@@ -1155,9 +1157,10 @@ export function useMessaging() {
 
   /**
    * A row the store refused for what it IS: dropped, never kept. Said at ERROR with its frame, and
-   * counted - a row only memory holds, lost from this device at the next reload.
+   * counted - a row only memory holds, lost from this device at the next reload. Returns the
+   * refusal's name, which the batch reports to the server once ({@link reportPoisonRows}).
    */
-  function dropPoisonRow(write: BatchRowWrite, row: StoredMessage, cause: unknown): void {
+  function dropPoisonRow(write: BatchRowWrite, row: StoredMessage, cause: unknown): string {
     poisonRowsDropped += 1;
     const errorName = cause instanceof RowRefusedError ? cause.domName : 'unknown';
     console.error(
@@ -1165,6 +1168,23 @@ export function useMessaging() {
       cause
     );
     logMlsMetric({ kind: 'row_write_poison', errorName, total: poisonRowsDropped });
+    return errorName;
+  }
+
+  /**
+   * ONE REPORT PER BATCH AND REFUSAL NAME, never one per row (review of #4382): a batch of fifty rows
+   * the store refuses is one `[ROW_HEALTH]` line counting fifty, not fifty requests the throttle then
+   * refuses. The rate against the population is read on the server, not in this console.
+   */
+  function reportPoisonRows(errorNames: readonly string[]): void {
+    // A PLAIN RECORD, not a Map: a tally read once and dropped needs no reactivity, and a bare `Map`
+    // in a `.svelte.ts` module is what `svelte/prefer-svelte-reactivity` flags (a `SvelteMap` here
+    // would pay for signals nothing reads).
+    const byName: Record<string, number> = Object.create(null) as Record<string, number>;
+    for (const name of errorNames) byName[name] = (byName[name] ?? 0) + 1;
+    for (const [errorName, count] of Object.entries(byName)) {
+      reportRowHealth({ kind: 'poison-row', count, errorName });
+    }
   }
 
   /**
@@ -1188,7 +1208,7 @@ export function useMessaging() {
       ...write.newRows.map((row) => ({ row, upgrade: false })),
     ];
     if (rows.length === 1) {
-      dropPoisonRow(write, rows[0].row, failure);
+      reportPoisonRows([dropPoisonRow(write, rows[0].row, failure)]);
       return null;
     }
     console.warn(
@@ -1208,9 +1228,11 @@ export function useMessaging() {
       const alone = await writeBatchRows(ctx, single);
       if (alone !== null) throw alone;
     });
-    for (const { row: single, cause } of poison) {
-      dropPoisonRow(single, [...single.upgradeRows, ...single.newRows][0], cause);
-    }
+    reportPoisonRows(
+      poison.map(({ row: single, cause }) =>
+        dropPoisonRow(single, [...single.upgradeRows, ...single.newRows][0], cause)
+      )
+    );
     for (const { row: single } of transient) unstoredRowWrites.push(single);
     return transient[0]?.cause ?? null;
   }
@@ -3269,6 +3291,13 @@ export function useMessaging() {
       const settlement =
         waiting.length > 0 ? settleAgainstPending({ ...row, content }, waiting) : null;
       if (settlement) logDiscarded(settlement, row.senderId);
+      if (settlement) {
+        // The same line the ordinary path says (`settledWith`): a parked reaction or edit that
+        // settles through the preview upgrade is a settlement too.
+        console.log(
+          `[ADD_MSG] ${row.id.slice(0, 8)} met ${waiting.length} mutation(s) that arrived before it`
+        );
+      }
       upgradeRows.push({
         id: row.id,
         conversationId: normalized,
@@ -4947,12 +4976,31 @@ export function useMessaging() {
       isEdited: msg.isEdited,
       ...(msg.editedAt ? { editedAt: msg.editedAt.getTime() } : {}),
     };
+    // The reactions are JOINED onto the row's, pair by pair (`mergeReactions`), never written over
+    // them: the row may hold a reaction memory has not met (a catch-up's held write landed since), and
+    // replacing the list erased it at rest for good - the next reload had no copy to bring it back.
+    // What the row then holds goes back to the screen too (`set` joins), or a reaction the store kept
+    // would stay invisible until the conversation was opened again.
+    let heldAtRest: StoredMessage['reactions'];
     const written = await ctx.storage.mergeMessages(
       conversationId,
       [msg.id],
-      (current) => mergeStoredMessage(current, patch),
+      (current) => {
+        heldAtRest = patch.reactions
+          ? (mergeReactions(current.reactions ?? [], patch.reactions) ??
+            current.reactions ??
+            patch.reactions)
+          : current.reactions;
+        return mergeStoredMessage(current, {
+          ...patch,
+          ...(heldAtRest ? { reactions: heldAtRest } : {}),
+        });
+      },
       ctx.deviceKeyB64
     );
+    if (heldAtRest && heldAtRest.length > 0) {
+      messageReactions.set(conversationId, msg.id, heldAtRest);
+    }
     return written.has(msg.id);
   }
 

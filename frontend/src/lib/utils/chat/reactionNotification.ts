@@ -62,6 +62,12 @@ export interface InboundReaction {
    */
   changed: boolean;
   /**
+   * Whether the frame was parked because its message is held nowhere yet (`ReactionFrameOutcome.parked`).
+   * Optional: only the MLS path parks; absent reads false. A parked frame has `changed` false and is
+   * NOT a replay.
+   */
+  parked?: boolean;
+  /**
    * The reacted-to message's author: the row this device holds (screen, then store), else the author
    * the frame STATES (`ReactionMsg.target_author_id`, the reactor's own claim, the one its push to the
    * author already rests on). Null only when neither answers.
@@ -144,6 +150,12 @@ export function inboundReactionVerdict(
     return { kind: 'not-mine', why: 'not a reaction to my message' };
   }
   if (reaction.removed) return { kind: 'refused', why: 'a removal, which is never news' };
+  if (reaction.parked) {
+    return {
+      kind: 'refused',
+      why: 'parked: it arrived before its message and settles when the message lands',
+    };
+  }
   if (!reaction.changed) {
     return { kind: 'refused', why: 'a replay or an older state than the one held' };
   }

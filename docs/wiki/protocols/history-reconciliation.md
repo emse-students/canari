@@ -1617,7 +1617,8 @@ Converges without tombstones, and stays bounded - a place/remove cycle does not 
 **Shipped.** `messageReactions.ts` holds the whole rule: `applyReaction` for one frame,
 `mergeReactions` for a peer's set, both last-write-wins on `at`, and `activeReactions` for what the
 UI renders. Equal timestamps keep what is already held, so replaying a frame onto its own result is
-a no-op rather than a flip. The rule it replaces adopted a bundle's reactions **only when the
+a no-op rather than a flip - except that a removal beats a placement of the same instant
+(`supersedes`, 2026-12-03), so two devices meeting both in opposite orders hold the same one. The rule it replaces adopted a bundle's reactions **only when the
 receiver had none**, so a removal never reached anyone holding a stale placement.
 
 Three consequences worth stating, because each one was a bug in the old shape:
@@ -1634,6 +1635,41 @@ Three consequences worth stating, because each one was a bug in the old shape:
   too, so a device at the cap silently refused a frame another device accepted - a permanent
   divergence produced by the very mechanism meant to prevent one. A frame that reached the group is
   a fact; the cap now limits only what the user may place.
+
+#### A copy of the reactions is joined, never assigned (2026-12-03)
+
+**The report** (production, 1.8.5): in a group, several members saw a thumbs-up vanish that nobody
+took back. The owner's hypothesis was a new device whose sync overwrote other state; the wire state
+does not support it - a peer's copy, however stale, merges by `mergeReactions` and an ABSENT pair
+removes nothing anywhere. What did lose reactions was local, on the device that showed the loss:
+
+- the screen draws a message's reactions from `messageReactions` (`ReactionsByConversation`) alone,
+  and about twenty writers set that slot. Several set it from a copy read off the STORE - the boot
+  restore's first page and its reload after the archive replay (`conversations.ts`), a settled row
+  (`showSettled`), an upgraded preview. Since 1.8.4 (#4215) a catch-up applies a reaction to memory
+  at once and HOLDS its stored write until the window closes (`catchupWrites.ts`), so a reload read in
+  that window is older than memory, and assigning it erased the reaction that had just arrived. #4215
+  fixed one reader (`loadMessagesPage` in `useConversations`, `openMidDrain` test) and not the others;
+- `writeLocalMutation` (a reaction, an edit or a deletion by this user) wrote memory's list OVER the
+  stored row's, so once memory had lost a pair the next act on that message erased it at rest too -
+  no reload brought it back, and this device's history answers no longer carried it.
+
+**The rule now:** a reaction list is a last-write-wins set per pair and a removal is an entry of its
+own, so no correct copy ever needs to DROP a pair. `ReactionsByConversation.set` therefore JOINS
+(`mergeReactions`, the read untracked) instead of assigning; `writeLocalMutation` joins onto the row it
+folds and hands what the row then holds back to the screen; and the outbox's whole-row write after a
+send that found no row (`persistSent`) is an INSERT (`saveMessagesIfAbsent`), folding onto a row
+stored in its window instead of replacing it. The order the writers run in no longer matters, and no
+writer can be the one that forgot. Only `delete` (the message gone) and `clear` (the session) remove.
+Pinned by `heldReactionRaces.test.ts` (the real ledger racing the real boot restore and the real
+settlement - both fail on the assigning `set`), `reactionsByConversation.test.ts`,
+`useMessaging.mutationsReachTargets.svelte.test.ts` and `outbox.test.ts`.
+
+**Not measurable server-side:** a reaction frame is MLS ciphertext with no type the server keeps, so
+the affected population is "every device that booted into a catch-up carrying reactions on 1.8.4 or
+later". A pair lost on screen only came back at the next open of the conversation; one burned in by a
+later act of the same device stays lost on that device: reconciliation does not repair a reaction,
+the digest names ids only (see "What is still open" below).
 
 ### Deletion purges
 
@@ -3214,8 +3250,13 @@ no longer writes on its own microtask, it registers with the same checkpoint-bou
 EVERY fingerprint now becomes durable with the checkpoint holding its advance and never before it. Found
 through cost rather than correctness - a drain awaits between frames, so the microtask re-stringified the
 whole set per frame ([performance-audit](../frontend/performance-audit-2026-10-12.md#findings-5-9-and-10---built-2026-10-17-draft-pr-perfpk13-message-storage)).
-One path still writes `mls.bin` outside `persistCheckpoint` - Tauri's `live-ahead` resume persist - and
-leaves its marks for the next checkpoint: the survivable direction, a re-accusation if killed in between.
+Since 2026-12-02 two app-side writes that left their marks for the next checkpoint go through the
+checkpoint body: Tauri's `live-ahead` resume persist, and the device-key re-seal
+([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
+**Two native writers still export `mls.bin` without ledgers or the row holds**, possibly during a drain
+(they take a checkpoint turn, so at least never under a stale key):
+`oublier_key_packages` and `generer_key_packages_et_persister`
+([backlog](../backlog.d/p2-the-native-key-package-writers-export-mls-bin-outside-the-checkpoint.md)).
 
 **Still unmeasured**: which path spends the generations - live delivery, the queue drain, or the archive
 replay's own successful pages. A console tailer cannot answer it (the row destroys the CDP target it would

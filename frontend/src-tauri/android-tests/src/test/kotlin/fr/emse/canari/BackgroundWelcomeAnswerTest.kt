@@ -130,6 +130,24 @@ class BackgroundWelcomeAnswerTest {
         assertTrue(line, line.startsWith("REFUSED awaiting_admission"))
     }
 
+    /**
+     * A STALE ASK ANSWERED FROM A PUSH: the gate refuses an Add of a target whose seat already holds
+     * the answer (`admit_redundant`). The stage is cleared and the target recorded, so the same
+     * mls.bin does not answer that target again.
+     */
+    @Test
+    fun aRedundantAdmissionClearsTheStageAndRecordsTheTarget() {
+        val outcome = BackgroundWelcomeAnswer.classify(409, "rejected", "admit_redundant", 4)
+        assertEquals(Outcome.Refused(Refusal.ADMIT_REDUNDANT, "admit_redundant", 4), outcome)
+        assertEquals(Settlement.Clear(null, null, targetRefused = true), BackgroundWelcomeAnswer.settle(outcome, 4))
+
+        val staged = FakeStaged(report = SettleReport(ok = true, reason = null))
+        assertEquals(Applied.Cleared, BackgroundWelcomeAnswer.apply(BackgroundWelcomeAnswer.settle(outcome, 4), staged))
+        assertEquals(listOf("clear(target)"), staged.calls)
+        val line = BackgroundWelcomeAnswer.describe(outcome, 4)
+        assertTrue(line, line.startsWith("REFUSED admit_redundant"))
+    }
+
     /** The ordinary refusals of the native prepare are said quietly; anything else accuses. */
     @Test
     fun onlyAnUnexpectedPrepareRefusalIsAWarning() {

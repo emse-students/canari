@@ -3284,14 +3284,7 @@ export function useConversations() {
         const outcome =
           'unanswered' in result
             ? pendingRenameOutcome(current, { name, ...result.unanswered, over })
-            : ownRenameOutcome(
-                current,
-                name,
-                result.delivered.nameAt,
-                result.delivered.serverCopyOwed,
-                over,
-                ctx.userId
-              );
+            : ownRenameOutcome(current, name, result.delivered.nameAt, ctx.userId);
         if ('row' in outcome) {
           conversations.set(key, outcome.row);
           await saveConversation(key, ctx);

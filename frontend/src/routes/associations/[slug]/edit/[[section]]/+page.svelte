@@ -12,7 +12,6 @@
     canTakePayments,
     keepPaymentsReady,
     getMyBdeReach,
-    grantableFlags,
     type Association,
     type AssociationMember,
   } from '$lib/associations/api';
@@ -451,13 +450,8 @@
         </div>
       {/if}
 
-      {#if editSection === 'members' && rights.memberRoster}
-        <EditMembersTab
-          {asso}
-          grantable={grantableFlags(permissionContext)}
-          bind:members
-          bind:resolvedMemberNames
-        />
+      {#if editSection === 'members' && rights.members}
+        <EditMembersTab {asso} grantable={rights.grantable} bind:members bind:resolvedMemberNames />
       {/if}
 
       {#if editSection === 'documents' && canManageDocuments && asso}
