@@ -716,6 +716,8 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** Called on a `pin_reset_elsewhere` frame - see `IMlsService.onPinResetElsewhere`. */
   protected pinResetElsewhereCallback: (() => void) | null = null;
+  /** Called on a `key_packages_low` frame - see `IMlsService.onKeyPackagesLow`. */
+  protected keyPackagesLowCallback: ((usable: number | null) => void) | null = null;
 
   // ── URLs & identity ───────────────────────────────────────────────────────
   protected baseUrl: string;
@@ -2055,6 +2057,26 @@ export abstract class BaseMlsService implements IMlsService {
   /** @see deviceRevokedCallback */
   onDeviceRevoked(callback: () => void): void {
     this.deviceRevokedCallback = callback;
+  }
+
+  /** @see keyPackagesLowCallback */
+  onKeyPackagesLow(callback: (usable: number | null) => void): void {
+    this.keyPackagesLowCallback = callback;
+  }
+
+  /**
+   * Routes a `key_packages_low` control frame - the ONE copy for the web and the native dispatcher.
+   * The server sends it when a claim leaves this device's one-time pool below half; the session
+   * answers by running the key package round while connected (`topUpKeyPackagesOnLowSignal`).
+   */
+  protected routeKeyPackagesLow(frame: { usable?: unknown }): void {
+    const usable =
+      typeof frame.usable === 'number' && Number.isFinite(frame.usable) ? frame.usable : null;
+    if (!this.keyPackagesLowCallback) {
+      console.warn('[WS RCV] key_packages_low arrived before the session registered its handler');
+      return;
+    }
+    this.keyPackagesLowCallback(usable);
   }
 
   /** @see pinResetElsewhereCallback */

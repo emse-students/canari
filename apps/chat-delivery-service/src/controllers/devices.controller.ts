@@ -37,6 +37,7 @@ import { PushToken } from '../entities/push-token.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { MessagingService } from '../services/messaging.service';
+import { poolIsLow, routesKeyPackagesLow } from '../utils/key-packages-low';
 import { DeviceSignatureKeysService } from '../services/device-signature-keys.service';
 import {
   sanitizeIdentityValue,
@@ -277,6 +278,11 @@ export class DevicesController {
       }
       return null;
     });
+
+    // A CLAIM THAT LEAVES THE POOL LOW TELLS ITS DEVICE, which refills now rather than at its next
+    // connection - the empty serve below included, since that claim is the one that matters most.
+    // Best-effort and never in the way of the answer: a device that misses it refills on connecting.
+    await this.signalIfPoolLow(userId, deviceId, device.deviceAppVersion);
 
     // AN EMPTY POOL IS A FACT SOMEBODY SHOULD KNOW, not just a branch. It means this device is
     // being added faster than it reconnects to replenish, or that its client stopped replenishing
@@ -861,6 +867,31 @@ export class DevicesController {
     // many it took.
     const count = await this.countUsableOneTimePackages(safeUserId, safeDeviceId);
     return { count };
+  }
+
+  /**
+   * Tells a device, over its socket, that a claim left its one-time pool low
+   * (`KEY_PACKAGES_LOW_WATERMARK`), so it tops the pool up while connected instead of at its
+   * next connection. Only a build that routes the frame is told, and that is checked before the
+   * count. Never throws: the claim's answer does not depend on it, and a device that is not told
+   * refills when it next connects - so a failure is logged and nothing else.
+   */
+  private async signalIfPoolLow(
+    userId: string,
+    deviceId: string,
+    deviceAppVersion: string | null | undefined
+  ): Promise<void> {
+    if (!routesKeyPackagesLow(deviceAppVersion)) return;
+    try {
+      const usable = await this.countUsableOneTimePackages(userId, deviceId);
+      if (!poolIsLow(usable)) return;
+      await this.messagingService.notifyKeyPackagesLow(userId, deviceId, usable);
+    } catch (e) {
+      this.logger.error(
+        `[KP] could not tell ${userId}/${deviceId} its pool is low - it refills at its next connection`,
+        e
+      );
+    }
   }
 
   /** How many of a device's one-time packages are still usable ({@link usableOneTimePackage}). Reads, never claims. */

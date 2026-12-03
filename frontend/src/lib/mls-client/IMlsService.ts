@@ -2410,6 +2410,14 @@ export interface IMlsService {
   onPinResetElsewhere(callback: () => void): void;
 
   /**
+   * Register a callback invoked when the server tells this device, while it is connected, that a
+   * claim left its one-time KeyPackage pool low (`key_packages_low`, with the usable count or `null`
+   * when the frame carried none): the session runs the key package round now rather than at the next
+   * connection (`topUpKeyPackagesOnLowSignal`).
+   */
+  onKeyPackagesLow(callback: (usable: number | null) => void): void;
+
+  /**
    * Asks the server whether the named device is denylisted. `false` when the question cannot be
    * reached. Ids are explicit because the answer gates a wipe and must not depend on init order.
    */
