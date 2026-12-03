@@ -5,6 +5,7 @@
     AssociationPermissionFlag,
     BDE_ONLY_FLAGS,
     hasPermissionFlag,
+    mayRemoveMember,
     offersBdeOnlyFlag,
   } from '$lib/associations/api';
   import { kindOffersFlag } from '$lib/associations/editSections';
@@ -198,14 +199,16 @@
             {accessSummary}
           </span>
         {/if}
-        <button
-          type="button"
-          onclick={() => onRemove(member.userId)}
-          class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 rounded-xl border transition-colors"
-          title={m.asso_member_remove_title()}
-        >
-          <Trash2 size={16} />
-        </button>
+        {#if mayRemoveMember(permissions ?? 0, grantable)}
+          <button
+            type="button"
+            onclick={() => onRemove(member.userId)}
+            class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 rounded-xl border transition-colors"
+            title={m.asso_member_remove_title()}
+          >
+            <Trash2 size={16} />
+          </button>
+        {/if}
       </div>
     {/if}
   </div>

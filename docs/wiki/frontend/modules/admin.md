@@ -504,14 +504,13 @@ refused here: its `MANAGE_ASSO` creates through `POST /associations`, in its own
   - a name;
   - a kind;
   - its spaces (`CellPicker`, written as `toRules(cells)`);
-  - an OPTIONAL first admin, picked from the accounts and given `firstAdminPresetFor(kind)`. It carries
+  - an OPTIONAL first admin, picked from the accounts and given `adminPresetFor(kind)`. It carries
     NO role: the row takes the column's default, like any member added without a title. A label
     typed by this code would be a locale string stored as data. This is
-    the kind's admin preset, except for an institution. **An institution's members are managed by
-    the platform admin only** (owner, 2026-11-02), so its first admin never holds `MANAGE_MEMBERS`.
-    The server refuses that bit on an institution with `ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY`
-    (400, rolled back with the row), and never strips it silently - the same rule and code as every
-    member write, judged in `insertMembership`, the one member writer. `MANAGE_MEMBERS` also gates the profile, the logo
+    the kind's admin preset, an institution's included: since 2026-12-02 an institution's members
+    are managed by its own `MANAGE_MEMBERS` holders, so its first admin is its first member manager
+    ([association-permissions](../../association-permissions.md#an-institution-manages-its-own-members-owner-2026-12-02)).
+    The write is judged in `insertMembership`, the one member writer. `MANAGE_MEMBERS` also gates the profile, the logo
     and the tags (`PATCH :id`), so the platform admin keeps those as well.
 
   **The default is no member at all, and the creating admin never becomes one.** Logo, description and
@@ -539,9 +538,9 @@ Tests:
 - `admin-associations.controller.spec.ts`: the guards, and the one creation call.
 - `AdminEntityCreateForm.svelte.test.ts`: the preview and the stale answer it drops, which a control
   without the guard fails; the default with no member; the spaces and the first admin's preset; a typed
-  refusal; a blank name. `editSections.test.ts`: `firstAdminPresetFor` (no `MANAGE_MEMBERS` on an
-  institution) and `entityBase`. The integration file also refuses an institution first admin holding
-  `MANAGE_MEMBERS`.
+  refusal; a blank name. `editSections.test.ts`: `adminPresetFor` (`MANAGE_MEMBERS` on an
+  institution too) and `entityBase`. The integration file seats an institution's first admin with the
+  full preset and has it add a colleague, and refuses it a flag it lacks.
 - `page.catalogue.svelte.test.ts`: both links per row and the member count; "show more"; the server
   search; the type filter; opening the form.
   - A search answer older than the one on screen is dropped.
