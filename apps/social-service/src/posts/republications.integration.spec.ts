@@ -32,8 +32,12 @@ import { ProposalsService } from '../proposals/proposals.service';
 import { PostRepublication } from './entities/post-republication.entity';
 import type { PostNotificationsService } from './post-notifications.service';
 import { RepublicationsService } from './republications.service';
-import { dropRepublicationsOf } from './republication-sql';
-import { postVisibleToViewerSql } from '../spaces/reader-spaces';
+import { dropRepublicationsOf, lockPostRow } from './republication-sql';
+import {
+  ANNOUNCE_ENTITY_RECIPIENTS_RECORDING_REPOSTS_SQL,
+  postVisibleToViewerSql,
+} from '../spaces/reader-spaces';
+import { CLAIM_POST_ANNOUNCEMENT_SQL } from './post-announce.scheduler';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -58,6 +62,8 @@ const USERS: Record<string, { campus: string | null; formation: string | null }>
   lister: { campus: 'saint-etienne', formation: 'ICM' },
   // A NAMED READER (read grant on ICM Saint-Etienne) with no space, who may publish as A3 (WP7).
   gMember: { campus: null, formation: null },
+  // An ICM Saint-Etienne student who may publish as A2 and is also a member of it.
+  pSe: { campus: 'saint-etienne', formation: 'ICM' },
 };
 
 const A1 = '00000000-0000-4000-8000-00000000a001'; // (ICM, saint-etienne)
@@ -90,7 +96,13 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
   let ds: DataSource;
   let republications: RepublicationsService;
   let proposals: ProposalsService;
-  const told: { type: string; postId: string; recipientIds: string[]; actorName?: string }[] = [];
+  const told: {
+    type: string;
+    postId: string;
+    recipientIds: string[];
+    actorName?: string;
+    associationId?: string;
+  }[] = [];
 
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
 
@@ -138,7 +150,12 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       CREATE TABLE user_follows ("followerUserId" varchar(255), "followedUserId" varchar(255),
         status varchar(16) NOT NULL DEFAULT 'pending');
       CREATE TABLE user_blocks ("blockerId" varchar(255), "blockedId" varchar(255));
+      CREATE TABLE post_notifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        "recipientId" varchar(255) NOT NULL, type varchar NOT NULL, "postId" varchar NOT NULL,
+        "createdAt" timestamptz NOT NULL DEFAULT now());
     `);
+    await q(migration('123_member_repost_notices.sql'));
+    await q(migration('196_post_told.sql'));
     await q(
       `INSERT INTO associations (id, name, slug, type) VALUES
          ($1, 'A1', 'a1', 'association'), ($2, 'A2', 'a2', 'association'), ($3, 'L', 'l', 'list')`,
@@ -173,7 +190,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
     }
     await q(
       `INSERT INTO association_members ("associationId", "userId", permissions) VALUES
-         ($1, 'aSe', $4), ($2, 'bGa', $4), ($2, 'eSe', $4), ($3, 'lister', $4)`,
+         ($1, 'aSe', $4), ($2, 'bGa', $4), ($2, 'eSe', $4), ($3, 'lister', $4), ($2, 'pSe', $4)`,
       [A1, A2, L, POST_AS]
     );
     await q(
@@ -204,6 +221,38 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       canPostAs: (userId: string, associationId: string) => holds(userId, associationId, POST_AS),
     } as unknown as AssociationsService;
     const notifications = {
+      // The repost writes its bell rows AFTER its commit, then pushes the same readers.
+      createNotificationRows: async (data: {
+        type: string;
+        postId: string;
+        actorId: string;
+        rows: { recipientId: string }[];
+      }) => {
+        const rows = data.rows.filter((r) => r.recipientId !== data.actorId);
+        for (const r of rows) {
+          await q(
+            `INSERT INTO post_notifications ("recipientId", type, "postId") VALUES ($1, $2, $3)`,
+            [r.recipientId, data.type, data.postId]
+          );
+        }
+        return rows.length;
+      },
+      pushNotice: (data: {
+        type: string;
+        actorId: string;
+        actorName?: string;
+        associationId?: string;
+        pushData?: Record<string, string>;
+        recipientIds: string[];
+      }) => {
+        const recipientIds = [...new Set(data.recipientIds)].filter((id) => id !== data.actorId);
+        told.push({
+          ...data,
+          postId: data.pushData?.postId ?? '',
+          recipientIds: recipientIds.sort(),
+        });
+        return Promise.resolve(recipientIds.length);
+      },
       // `createNotifications` drops the actor from its own recipients; the stand-in does the same.
       createNotifications: (data: {
         type: string;
@@ -322,7 +371,8 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
     it('republishes at once, and tells ONLY those who see the post for the first time', async () => {
       expect(await sees(P(1), 'cGa')).toBe(false);
       const result = await republications.republish(P(1), A2, 'eSe', false);
-      // Gardanne: bGa (a member of A2, who could not see A1's post) and cGa. Not the ICM readers.
+      // Gardanne: bGa (a member of A2, who could not see A1's post) and cGa; and pSe, a member of A2
+      // who already sees it and was never told (2026-12-03). Not the other ICM readers.
       expect(result.newlyReached).toBe(2);
       expect(told).toEqual([
         expect.objectContaining({
@@ -362,6 +412,302 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       expect(await sees(P(3), 'cGa')).toBe(true);
     });
 
+    describe('the audience of a repost (owner, 2026-12-03, amending D38)', () => {
+      /** A fresh entity post, so no test leans on another's rows. `ledger` is what its announce told. */
+      async function entityPost(opts: {
+        author: string;
+        association?: string;
+        announced?: boolean;
+        ledger?: string[];
+        via?: 'announce' | 'backfill';
+      }): Promise<string> {
+        const rows: { id: string }[] = await q(
+          `INSERT INTO posts (id, "authorId", "associationId", markdown, "feedNotifiedAt")
+             VALUES (gen_random_uuid(), $1, $2, 'a post', $3) RETURNING id`,
+          [opts.author, opts.association ?? A1, opts.announced === false ? null : new Date()]
+        );
+        for (const u of opts.ledger ?? []) {
+          await q(`INSERT INTO post_told ("postId", "recipientId", via) VALUES ($1, $2, $3)`, [
+            rows[0].id,
+            u,
+            opts.via ?? 'announce',
+          ]);
+        }
+        return rows[0].id;
+      }
+      const toldTo = (last = told.length - 1) => told[last]?.recipientIds;
+      const ledgerOf = async (postId: string) =>
+        (
+          (await q(`SELECT "recipientId" FROM post_told WHERE "postId" = $1 ORDER BY 1`, [
+            postId,
+          ])) as {
+            recipientId: string;
+          }[]
+        ).map((r) => r.recipientId);
+      const rowsOf = async (postId: string) =>
+        (
+          (await q(`SELECT "recipientId" FROM post_notifications WHERE "postId" = $1 ORDER BY 1`, [
+            postId,
+          ])) as { recipientId: string }[]
+        ).map((r) => r.recipientId);
+
+      it('tells a reader who could already see the post and was NEVER told, with the newly reached, and rings exactly the rows it wrote', async () => {
+        // The announce told dSe, pSe and lister. eSe (a member of A2) sees the post too and was
+        // not told; bGa and cGa are newly reached.
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
+        const result = await republications.republish(post, A2, 'pSe', false);
+        expect(told).toEqual([
+          expect.objectContaining({
+            type: 'association_repost',
+            associationId: A2,
+            postId: post,
+            recipientIds: ['bGa', 'cGa', 'eSe'],
+          }),
+        ]);
+        expect(result.newlyReached).toBe(3);
+        // THE PUSH ADDRESSES EXACTLY THE ROWS WRITTEN, and the ledger now holds them.
+        expect(await rowsOf(post)).toEqual(toldTo());
+        expect(await ledgerOf(post)).toEqual(['bGa', 'cGa', 'dSe', 'eSe', 'lister', 'pSe']);
+      });
+
+      it('a SECOND repost tells nobody the first told, nor the announce', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
+        await republications.republish(post, A2, 'pSe', false);
+        told.length = 0;
+        // L reaches ICM Saint-Etienne; every reader of it is in the ledger by now (eSe by the repost).
+        await republications.republish(post, L, 'lister', false);
+        expect(told).toEqual([]);
+        expect(await rowsOf(post)).toEqual(['bGa', 'cGa', 'eSe']);
+      });
+
+      it('never tells a reader the announce already told', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['eSe'] });
+        await republications.republish(post, A2, 'pSe', false);
+        // A2's readers: bGa, cGa, eSe (in the ledger), pSe (the actor).
+        expect(toldTo()).toEqual(['bGa', 'cGa']);
+      });
+
+      it('a bell row of another kind is no record: only the ledger decides', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe'] });
+        await q(
+          `INSERT INTO post_notifications ("recipientId", type, "postId") VALUES ('eSe', 'reaction', $1)`,
+          [post]
+        );
+        await republications.republish(post, A2, 'pSe', false);
+        expect(toldTo()).toEqual(['bGa', 'cGa', 'eSe']);
+      });
+
+      it('a reader a member repost already told is not told again', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe'] });
+        await q(`INSERT INTO member_repost_notices ("postId", "recipientId") VALUES ($1, 'eSe')`, [
+          post,
+        ]);
+        await republications.republish(post, A2, 'pSe', false);
+        expect(toldTo()).toEqual(['bGa', 'cGa']);
+      });
+
+      it('never tells the post author, nor the member who reposts', async () => {
+        const post = await entityPost({ author: 'bGa', ledger: ['dSe'] });
+        await republications.republish(post, A2, 'pSe', false);
+        // bGa wrote it (a reader of A2); pSe pressed the button.
+        expect(toldTo()).toEqual(['cGa', 'eSe']);
+      });
+
+      it('consults no block, as the announcement does: an entity post speaks as its association', async () => {
+        await q(
+          `INSERT INTO user_blocks ("blockerId", "blockedId") VALUES ('cGa', 'aSe'), ('eSe', 'pSe')`
+        );
+        try {
+          const post = await entityPost({ author: 'aSe', ledger: ['dSe'] });
+          await republications.republish(post, A2, 'pSe', false);
+          expect(toldTo()).toEqual(['bGa', 'cGa', 'eSe']);
+        } finally {
+          await q(`DELETE FROM user_blocks`);
+        }
+      });
+
+      it('a post announced before the ledger existed tells only the newly reached', async () => {
+        // No `announce` row: its announcement may have told eSe by a bell row since forgotten.
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe'], via: 'backfill' });
+        await republications.republish(post, A2, 'pSe', false);
+        expect(toldTo()).toEqual(['bGa', 'cGa']);
+        expect(await ledgerOf(post)).toEqual(['bGa', 'cGa', 'dSe']);
+      });
+
+      it('a post not announced yet tells nobody and records nobody: the sweep will', async () => {
+        const post = await entityPost({ author: 'aSe', announced: false });
+        await republications.republish(post, A2, 'pSe', false);
+        expect(told).toEqual([]);
+        expect(await ledgerOf(post)).toEqual([]);
+      });
+
+      it('THE ANNOUNCE WINDOW: a repost that lands while the sweep is between its stamp and its bell rows tells nobody the sweep tells', async () => {
+        const post = await entityPost({ author: 'aSe', announced: false });
+        const sweep = ds.createQueryRunner();
+        await sweep.connect();
+        await sweep.startTransaction();
+        try {
+          // The sweep's transaction, as `stampAndReadRecipients` runs it: the claim, then ONE
+          // statement for the recipients and the ledger. Not committed yet.
+          await sweep.query(CLAIM_POST_ANNOUNCEMENT_SQL, [post, new Date()]);
+          const announced: { id: string }[] = await sweep.query(
+            ANNOUNCE_ENTITY_RECIPIENTS_RECORDING_REPOSTS_SQL,
+            [post]
+          );
+          expect(announced.map((r) => r.id)).toContain('eSe');
+          const repost = republications.republish(post, A2, 'pSe', false);
+          // The repost reaches the post's row lock and waits there.
+          // Bounded: a repost that never reaches the lock fails here, not at the jest timeout.
+          const deadline = Date.now() + 5000;
+          for (;;) {
+            const waiting: unknown[] = await q(
+              `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE%'`
+            );
+            if (waiting.length > 0) break;
+            if (Date.now() > deadline) throw new Error('the repost never waited on the post lock');
+            await new Promise((r) => setTimeout(r, 10));
+          }
+          await sweep.commitTransaction();
+          await repost;
+        } finally {
+          await sweep.release();
+        }
+        // Read after the claim committed: announced, and eSe is in the ledger the sweep wrote.
+        expect(toldTo()).toEqual(['bGa', 'cGa']);
+        const marked: { v: string }[] = await q(
+          `SELECT via AS v FROM post_told WHERE "postId" = $1 AND "recipientId" = 'eSe'`,
+          [post]
+        );
+        expect(marked).toEqual([{ v: 'announce' }]);
+      });
+
+      /** Waits, bounded, until some statement of the pattern waits on a lock. */
+      async function waitForLockWait(pattern: string): Promise<void> {
+        const deadline = Date.now() + 5000;
+        for (;;) {
+          const waiting: unknown[] = await q(
+            `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1`,
+            [pattern]
+          );
+          if (waiting.length > 0) return;
+          if (Date.now() > deadline) throw new Error(`nothing ever waited on ${pattern}`);
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      }
+
+      it('A HIDE LANDING DURING THE AUDIENCE STATEMENT waits for the repost and then deletes its row', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
+        const repost = ds.createQueryRunner();
+        const hide = ds.createQueryRunner();
+        await repost.connect();
+        await hide.connect();
+        await repost.startTransaction();
+        try {
+          // The repost's transaction, up to and including its insert, not committed: it holds
+          // FOR KEY SHARE on the post, as the audience statement does for its whole length.
+          const row = await republications.loadPostRow(post, repost.manager);
+          const applied = await republications.writeRepublication(
+            repost.manager,
+            row as NonNullable<typeof row>,
+            A2,
+            'pSe'
+          );
+          // The hide, as both hide writers run it: the post's lock, the flag, the drop.
+          await hide.startTransaction();
+          let hidden = false;
+          const hiding = (async () => {
+            await lockPostRow(hide.manager, post);
+            await hide.query(`UPDATE posts SET "hiddenByModeration" = true WHERE id = $1`, [post]);
+            await dropRepublicationsOf(hide.manager, post);
+            await hide.commitTransaction();
+            hidden = true;
+          })();
+          await waitForLockWait('%FOR UPDATE%');
+          expect(hidden).toBe(false);
+          await repost.commitTransaction();
+          await applied.after();
+          await hiding;
+        } finally {
+          await repost.release();
+          await hide.release();
+        }
+        const left: unknown[] = await q(`SELECT 1 FROM post_republications WHERE "postId" = $1`, [
+          post,
+        ]);
+        expect(left).toEqual([]);
+      });
+
+      it('a post hidden before the lock is a 404, and nothing is recorded', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
+        await q(`UPDATE posts SET "hiddenByModeration" = true WHERE id = $1`, [post]);
+        const row = await republications.loadPostRow(post);
+        await expect(
+          ds.transaction((m) =>
+            republications.writeRepublication(m, row as NonNullable<typeof row>, A2, 'pSe')
+          )
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(await ledgerOf(post)).toEqual(['dSe', 'lister', 'pSe']);
+        // And for a post not announced yet, which takes FOR UPDATE.
+        const fresh = await entityPost({ author: 'aSe', announced: false });
+        await q(`UPDATE posts SET "hiddenByModeration" = true WHERE id = $1`, [fresh]);
+        const freshRow = await republications.loadPostRow(fresh);
+        await expect(
+          ds.transaction((m) =>
+            republications.writeRepublication(
+              m,
+              freshRow as NonNullable<typeof freshRow>,
+              A2,
+              'pSe'
+            )
+          )
+        ).rejects.toBeInstanceOf(NotFoundException);
+      });
+
+      it('the repost holds KEY SHARE only: a comment (an UPDATE of the post row) is not blocked', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
+        const repost = ds.createQueryRunner();
+        const comment = ds.createQueryRunner();
+        await repost.connect();
+        await comment.connect();
+        await repost.startTransaction();
+        try {
+          const row = await republications.loadPostRow(post, repost.manager);
+          await republications.writeRepublication(
+            repost.manager,
+            row as NonNullable<typeof row>,
+            A2,
+            'pSe'
+          );
+          await comment.startTransaction();
+          // A wait would fail the statement after a second, not hang the suite.
+          await comment.query(`SET LOCAL lock_timeout = '1s'`);
+          await comment.query(`UPDATE posts SET markdown = 'edited' WHERE id = $1`, [post]);
+          await comment.commitTransaction();
+          const after: { markdown: string }[] = await q(
+            `SELECT markdown FROM posts WHERE id = $1`,
+            [post]
+          );
+          expect(after[0].markdown).toBe('edited');
+        } finally {
+          await repost.rollbackTransaction();
+          await repost.release();
+          await comment.release();
+        }
+      });
+
+      it('two reposts in two transactions tell each reader once', async () => {
+        const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
+        await Promise.all([
+          republications.republish(post, A2, 'pSe', false),
+          republications.republish(post, L, 'lister', false),
+        ]);
+        const everyone = told.flatMap((t) => t.recipientIds);
+        expect(new Set(everyone).size).toBe(everyone.length);
+        expect([...everyone].sort()).toEqual(['bGa', 'cGa', 'eSe']);
+        expect(await rowsOf(post)).toEqual(['bGa', 'cGa', 'eSe']);
+      });
+    });
+
     it('lets the association withdraw its own republication, and nobody else', async () => {
       await expect(republications.unrepublish(P(3), A2, 'dSe', false)).rejects.toBeInstanceOf(
         ForbiddenException
@@ -396,7 +742,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
           type: 'repost_proposed',
           postId: A2,
           actorName: 'A1',
-          recipientIds: ['bGa', 'eSe'],
+          recipientIds: ['bGa', 'eSe', 'pSe'],
         }),
       ]);
       // Nothing is visible yet: a proposal is a question, not a republication.
@@ -434,7 +780,10 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       expect(await sees(P(5), 'cGa')).toBe(true);
       // The acceptor is the actor; cGa is the one Gardanne reader left to tell.
       expect(told).toEqual([
-        expect.objectContaining({ type: 'association_repost', recipientIds: ['cGa'] }),
+        expect.objectContaining({
+          type: 'association_repost',
+          recipientIds: ['cGa'],
+        }),
       ]);
       await expect(proposals.accept(pending.id, 'bGa', false)).rejects.toBeInstanceOf(
         ConflictException
