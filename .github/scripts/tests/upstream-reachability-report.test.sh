@@ -57,8 +57,10 @@ if [ "$(wc -l <"$f")" -gt 1 ]; then tail -n +2 "$f" >"$f.n" && mv "$f.n" "$f"; f
 code="${line%%|*}"
 [ "$code" = fail ] && exit 7
 printf '%s' "${line#*|}" >"$out"
+tm="$(head -n1 "$f.t" 2>/dev/null)"
+if [ "$(wc -l <"$f.t" 2>/dev/null || echo 0)" -gt 1 ]; then tail -n +2 "$f.t" >"$f.tn" && mv "$f.tn" "$f.t"; fi
 printf '%s %s
-' "$code" "$(cat "$f.t" 2>/dev/null || echo 0.1)"
+' "$code" "${tm:-0.1}"
 STUB
 chmod +x "$TMP/curl"
 
@@ -155,13 +157,14 @@ expect_class b tunnel-down
 if grep -q 'canari-upstream-monitor' "$SCRIPT" && grep -qE -- '-A "\$UA"' "$SCRIPT"; then ok 'the probe sends a recognisable User-Agent'; else fail 'no User-Agent'; fi
 if grep -qE 'probe_one .* &$' "$SCRIPT" && grep -q '^wait$' "$SCRIPT"; then ok 'targets are probed in parallel'; else fail 'targets are probed in sequence'; fi
 
-
 # A TARGET WITH A CHECK (Le Cercle, 2026-12-03): `name|url|check|budget_ms`. The stub's latency is
 # the optional `<key>.t` file (seconds, as curl's `time_total`).
 set_time() {
   local key
   key="$(printf '%s' "$1" | tr -c 'a-z0-9\n' '_')"
-  printf '%s\n' "$2" >"$TMP/$key.t"
+  shift
+  printf '%s
+' "$@" >"$TMP/$key.t"
 }
 TARGETS='h|https://h.test/api/health|health|3000'
 set_stub https://h.test/api/health '200|{"status":"ok","schema":12}'
@@ -201,6 +204,33 @@ expect_class p slow
 set_time https://p.test/menu 0.2
 run 0 'a fast page'
 expect_class p up
+
+# The 3-attempt rule for the new classes: one bad attempt then a good one is `up`; every attempt bad
+# keeps the LAST attempt's class and lists them all.
+TARGETS='h|https://h.test/api/health|health|3000'
+set_stub https://h.test/api/health '200|{"status":"ok"}' '200|{"status":"ok","schema":12}'
+set_time https://h.test/api/health 0.1
+run 0 'one unhealthy attempt then a good one'
+expect_class h up
+set_stub https://h.test/api/health '200|{"status":"ok","schema":12}' '200|{"status":"ok","schema":12}'
+set_time https://h.test/api/health 4.5 0.2
+run 0 'one slow attempt then a fast one'
+expect_class h up
+set_stub https://h.test/api/health '200|{"status":"ok","schema":12}'
+set_time https://h.test/api/health 4.5
+run 0 'every attempt slow'
+expect_class h slow
+set_stub https://h.test/api/health '200|{"status":"ok","schema":12}' '200|{"status":"ok","schema":12}' '200|{"status":"nope"}'
+set_time https://h.test/api/health 4.5
+run 0 'slow, slow, then unhealthy'
+expect_class h unhealthy
+case "$(evidence_of h)" in *'attempts=slow,slow,unhealthy'*) ok 'the evidence lists every attempt, the verdict is the last' ;; *) fail "evidence: '$(evidence_of h)'" ;; esac
+
+TARGETS='nb|https://nb.test/api/health|health'
+set_stub https://nb.test/api/health '200|{"status":"ok","schema":12}'
+set_time https://nb.test/api/health 30
+run 0 'a check target without a budget'
+expect_class nb up
 
 grep -q '^cercle|https://cercle.emse.fr/api/health|health|' "$SCRIPT" && ok 'the default targets name the Le Cercle health' || fail 'Le Cercle health not in the default targets'
 grep -q '^cercle-menu|https://cercle.emse.fr/menu|page|' "$SCRIPT" && ok 'and its public menu page' || fail 'Le Cercle menu not in the default targets'

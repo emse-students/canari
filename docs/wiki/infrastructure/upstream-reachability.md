@@ -8,7 +8,7 @@ a day late. The edge itself is in [cloudflare-edge](cloudflare-edge.md).
 
 Two scripts and one job, `upstream` of `scheduled.yml` (no fifth workflow; by hand, dispatch job `upstream`).
 
-1. **The measurement**, `.github/scripts/upstream-reachability-report.sh`. Probes `/api/version` of production and Le Cercle ([below](#le-cercle-is-watched-too-2026-12-03)) (the gallery, dev and the legacy name are declared unprobed, see
+1. **The measurement**, `.github/scripts/upstream-reachability-report.sh`. Probes production (`/api/version`) and Le Cercle ([below](#le-cercle-is-watched-too-2026-12-03)) (the gallery, dev and the legacy name are declared unprobed, see
    [When the monitor is refused](#when-the-monitor-is-refused)), from a GitHub-hosted runner (the question is what a
    user's phone asks), in parallel, with a recognisable User-Agent. A target is down only when three attempts,
    ten seconds apart, all fail. Each reading is classed because the cause names who acts:
@@ -61,7 +61,7 @@ A target may now carry a check, `name|url|check|budget_ms` (in `DEFAULT_TARGETS`
 | `cercle-menu` = `/menu` | `page` | 2xx within 5 s |
 
 - **Two new classes**, beside the table above: `unhealthy` (a 2xx whose body is not `status: ok` with a schema
-  number) and `slow` (a right answer over the budget). Le Cercle's health already answers 503 for a wrong
+  number; checked with `jq`) and `slow` (a right answer over the budget). A run reports the class, status and time of its LAST attempt, and the evidence lists every attempt's class (`attempts=`); a check target without a budget skips the slow check. Le Cercle's health already answers 503 for a wrong
   schema, a read-only database or an unreadable file, which is `origin-failing`; `unhealthy` covers a 2xx that
   lies. The evidence column of a checked reading carries `time=Nms budget=Nms`.
 - **The heavy page.** Every page of Le Cercle but a few needs a session. `/menu` is the one unauthenticated
@@ -69,7 +69,7 @@ A target may now carry a check, `name|url|check|budget_ms` (in `DEFAULT_TARGETS`
   credentials (health is ~0.2 s, measured 2026-12-03; the budgets are generous on purpose). Nothing
   authenticated is probed: a credential in a scheduled job is a leak waiting to happen.
 - **How it reports** is unchanged: one failed reading is a suspect, the second consecutive one opens ONE
-  "Upstream cercle is down" (or "... cercle-menu is down") issue naming the class and the evidence, the run
+  "Upstream cercle is down" issue (worded "is slow" or "is unhealthy" for those two classes; still one issue per target) naming the class and the evidence, the run
   stays green while it is open, and the first good reading closes it with the downtime. A slow or unhealthy
   answer needs all three attempts of a run to be bad, so one slow request never alarms.
 - **What it does not see**: a Le Cercle that answers health and menu correctly while a signed-in feature is

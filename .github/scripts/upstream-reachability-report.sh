@@ -121,14 +121,17 @@ evidence() {
   printf 'server=%s cf-mitigated=%s body=%s' "${server:--}" "${mitigated:--}" "${words:--}"
 }
 
+command -v jq >/dev/null || {
+  echo '::error::upstream: jq is missing - a health body cannot be judged' >&2
+  exit 2
+}
 TMP="$(mktemp -d)" || exit 2
 trap 'rm -rf "$TMP"' EXIT
 
 # judge_body <check> <budget_ms> <ms> <body file> -> echoes `unhealthy`, `slow` or nothing (fine).
 judge_body() {
   local check="$1" budget="$2" ms="$3" file="$4"
-  if [ "$check" = health ] &&
-    ! { grep -qE '"status" *: *"ok"' "$file" && grep -qE '"schema" *: *[0-9]+' "$file"; }; then
+  if [ "$check" = health ] && ! jq -e '.status == "ok" and (.schema | type == "number")' "$file" >/dev/null 2>&1; then
     echo unhealthy
   elif [ -n "$budget" ] && [ "$ms" -gt "$budget" ]; then
     echo slow
@@ -138,7 +141,7 @@ judge_body() {
 # probe_one <name> <url> <check> <budget_ms> <out>: writes
 # "name<TAB>class<TAB>code<TAB>url<TAB>evidence" to <out>.
 probe_one() {
-  local name="$1" url="$2" check="$3" budget="$4" out="$5" i code class body hdr secs ms verdict ev
+  local name="$1" url="$2" check="$3" budget="$4" out="$5" i code class body hdr secs ms verdict ev attempts=""
   body="$out.body"
   hdr="$out.headers"
   for ((i = 1; i <= ATTEMPTS; i++)); do
@@ -152,11 +155,14 @@ probe_one() {
       verdict="$(judge_body "$check" "$budget" "$ms" "$body")"
       class="${verdict:-up}"
     fi
+    attempts="${attempts:+$attempts,}$class"
     [ "$class" = up ] && break
     [ "$i" -lt "$ATTEMPTS" ] && sleep "$SPACING"
   done
   ev="$(evidence "$hdr" "$body")"
-  [ -z "$check" ] || ev="$ev time=${ms}ms budget=${budget:--}ms"
+  # The class, code and time are the LAST attempt's (the run is bad only when every attempt was);
+  # `attempts` lists every attempt's class so a mixed run (slow, then unhealthy) stays legible.
+  [ -z "$check" ] || ev="$ev time=${ms}ms budget=${budget:--}ms attempts=$attempts"
   printf '%s	%s	%s	%s	%s
 ' "$name" "$class" "$code" "$url" "$ev" >"$out"
 }
