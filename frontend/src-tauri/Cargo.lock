@@ -566,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "canari"
-version = "1.8.5-alpha.6"
+version = "1.8.6-alpha.1"
 dependencies = [
  "aes-gcm",
  "android_logger",
@@ -3495,7 +3495,7 @@ dependencies = [
 
 [[package]]
 name = "mls-core"
-version = "1.8.5-alpha.6"
+version = "1.8.6-alpha.1"
 dependencies = [
  "argon2",
  "base64 0.23.1",
