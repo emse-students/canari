@@ -1,6 +1,8 @@
 ## P2 - the payment-queue notices: built, owed their reading
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 **What is built** ([decisions](../decisions/owner-decisions-of-2026-12-01.md)): three bell rows, no new
 push key, floor `1.8.5`, migration 191 - the refund notice to who can refund a payment over capacity

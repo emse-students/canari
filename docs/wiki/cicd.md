@@ -4115,6 +4115,31 @@ Sky, MiGallery, Portail-etu and Le Cercle keep their hooks for now. The converge
 same shape - one scope script, one command script, tracked hooks - once it has run here for a
 release ([ecosystem-convergence](ecosystem-convergence.md#6-the-gates-and-whether-anything-runs-them)).
 
+### The repository policy that lets `pull_request_target` run (2026-12-02)
+
+**What broke.** GitHub began blocking `pull_request_target` by default in public repositories. From
+2026-12-02 23:01Z every `arm-auto-merge.yml` run ended in `startup_failure`, so no pull request was
+armed and nothing merged by itself. The workflow file was untouched; the event was refused before any
+job started.
+
+**The fix is a repository setting, not a file.** One Actions policy per repository, created with
+`POST repos/<owner>/<repo>/actions/policies` and the header `X-GitHub-Api-Version: 2026-03-10`:
+
+- name: "Allow pull_request_target for arm-auto-merge only";
+- applies to the workflow path `.github/workflows/arm-auto-merge.yml` and to no other workflow;
+- one rule, `restrict_action_events`, with `allowed_events` set to `[pull_request_target]`.
+
+It exists in canari, Sky, MiGallery and refonte-portail-etu (the four repositories that carry
+`arm-auto-merge.yml`; Le Cercle is on GitLab). The allowlist is the point: the event stays refused
+for every other workflow, which is what the new default protects against.
+
+**Verify it** (read-only): `gh api repos/<owner>/<repo>/actions/policies -H "X-GitHub-Api-Version: 2026-03-10"`
+must list that policy. A repository that loses it (recreated, settings reset) goes back to
+`startup_failure` on every pull request, and the checks list looks merely idle: look at the
+`arm-auto-merge` run, not at the absence of one. The policy lives outside the tree, so a repository's
+own CI cannot see it; [ecosystem-shape](../../tools/ecosystem-shape/README.md#what-it-does-not-assert-yet)
+is the tool that reads all four and records that it does not yet assert it.
+
 ## Notable CI gotchas
 
 - **A CONFLICTING PR PRODUCES NO `pull_request` RUN, AND THE CHECKS LIST STILL LOOKS BUSY.** The `pull_request` event is computed against the MERGE ref; with a conflict GitHub cannot build one, so `CI` is never queued - not red, not skipped, simply never created. `arm-auto-merge` is `pull_request_target`, evaluates against the base, and runs anyway, so one green row sits there while nothing tests the code. PR #525 waited twice and survived a close/reopen before the state was actually asked for. `gh run list` returning nothing is an ANSWER: read `gh pr view <n> --json mergeable,mergeStateStatus` (`CONFLICTING` / `DIRTY`), then rebase on a freshly fetched `main` and `git push --force-with-lease`.
