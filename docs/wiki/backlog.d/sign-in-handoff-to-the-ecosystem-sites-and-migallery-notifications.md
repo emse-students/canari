@@ -62,8 +62,9 @@ conditions, measured that day on production, read-only:
 
 1. **F3-bound at mint**: the `v1.8.5` core-service's boot logged one `[HANDOFF_ACCESS]` line per site at
    LOG, `site=le-cercle app=cercle` and `site=sky app=sky`, each `bindings=0 flow_bindings=0
-   default_access=true` (Le Cercle's two bindings are the Alumni gate, recognised in its exact shape):
-   the reader account sees both applications and their flows, so no Authentik change was owed.
+   default_access=true`; Le Cercle's line also counts `gate_bindings=2`, the Alumni gate, which the
+   mint recognises in its exact shape and answers itself, so they are excluded from `bindings`. The
+   reader account sees both applications and their flows, so no Authentik change was owed.
 2. **`sub_mode`**: `hashed_user_id` on `miconnect-sky` and `miconnect-cercle` (section 9), pinned in
    `50-providers.yaml` since 2026-11-23.
 3. **The redemption is live, marked and stepped up**: the deployed Sky image is `v1.4.1` (image revision
@@ -75,6 +76,21 @@ conditions, measured that day on production, read-only:
    `Cache-Control: no-store`; `POST /api/auth/handoff` answers `400 invalid` to a malformed token from
    the site's own `Origin` (so the trust is configured: unset would be `not_offered`) and `403
    bad_origin` from another.
+
+**Sky's ICM rule is enforced at Sky alone.** Sky's application has no binding, so the mint lets every
+active account through; the redemption refuses `not_admitted` from the record's STORED formation and
+role (Sky's `redeem.ts`, `admits(person.formation, ...)`), where the OIDC callback reads fresh claims,
+and `gateHandler` re-checks the stored record on every request. A formation changed at MiConnect
+therefore reaches a handoff only at the person's next OIDC sign-in (F1's named cost, section 3.4);
+every write of a handoff session is stepped up through MiConnect anyway.
+
+**The kill switch is per site, on the site.** Without `CANARI_HANDOFF_ISSUER` (or `_JWKS`) a site
+answers every redemption `404 not_offered` and its landing page sends the person through the ordinary
+MiConnect sign-in. On Le Cercle that is emptying the CI variable and redeploying; on Sky the compose
+file's `${VAR:-default}` refills an empty value, so the switch is a value that trims to empty or a
+compose edit. Canari's own levers are coarser: its flag needs a release, and emptying
+`HANDOFF_SIGNING_KEY` closes the handoff for EVERY site and the Alumni merge call too (one signer,
+`handoff.service.ts`).
 
 **Dev mints nothing** (its `HANDOFF_SIGNING_KEY` is empty by design) and neither site has a dev estate,
 so the end-to-end readings - a real token signed in, its replay refused, a non-ICM account refused on
