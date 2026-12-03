@@ -3269,6 +3269,13 @@ export function useMessaging() {
       const settlement =
         waiting.length > 0 ? settleAgainstPending({ ...row, content }, waiting) : null;
       if (settlement) logDiscarded(settlement, row.senderId);
+      if (settlement) {
+        // The same line the ordinary path says (`settledWith`): a parked reaction or edit that
+        // settles through the preview upgrade is a settlement too.
+        console.log(
+          `[ADD_MSG] ${row.id.slice(0, 8)} met ${waiting.length} mutation(s) that arrived before it`
+        );
+      }
       upgradeRows.push({
         id: row.id,
         conversationId: normalized,

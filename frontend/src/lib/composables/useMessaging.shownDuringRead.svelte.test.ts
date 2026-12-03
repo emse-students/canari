@@ -297,6 +297,29 @@ describe('an upgrade never inserts into a conversation removed during its await 
     expect(warn.mock.calls.some(([line]) => String(line).includes('not inserted'))).toBe(true);
   });
 
+  it('THE STORED PREVIEW (settleStoredBodies): a parked reaction settles, and the same line as the ordinary path says so', async () => {
+    const storage = new IndexedDbStorage(freshStoreName());
+    await storage.init();
+    const d = makeDevice(useMessaging, storage);
+    // The reaction arrives BEFORE its message: parked. Then the preview is stored.
+    await reactionFrame(d, 'someone', 'p1', 'heart', 4_000);
+    await storage.saveMessage(storedPreview, KEY);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await d.messaging.batchAddMessages(
+      [{ senderId: PEER, content: BODY, messageId: 'p1', serverTimestamp: 5_000 }],
+      CONVO,
+      d.ctx,
+      'arrival'
+    );
+
+    expect(
+      log.mock.calls.some(([line]) =>
+        String(line).includes('[ADD_MSG] p1 met 1 mutation(s) that arrived before it')
+      )
+    ).toBe(true);
+  });
+
   it('THE SHOWN PREVIEW (the live upgrade): the body is not inserted, a WARN says so', async () => {
     const d = await removedOnPendingRead();
     d.conversations.set(CONVO, {

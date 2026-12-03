@@ -2254,6 +2254,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         at: 1_700_000_000_123,
         removed: false,
         changed: true,
+        parked: false,
         messageAuthorId: 'user-a',
         authorLookupFailed: false,
         live: true,
