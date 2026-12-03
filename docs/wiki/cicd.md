@@ -1248,6 +1248,31 @@ mentioned. Everything about the estate itself is on
 not part of `all`), behind the same gate. Nothing copies production's data into dev since 2026-10-16
 ([dev-environment](infrastructure/dev-environment.md#3-the-data-a-fictional-seed-and-nothing-from-production-owner-2026-10-16)).
 
+### Housekeeping: only what Canari owns (2026-12-03)
+
+**The deploy ends by reclaiming what CANARI left on the host, and nothing else.** Until 2026-12-03
+it ended on `image prune -af --filter until=24h`, `container prune -f` and `builder prune -af`
+against the whole daemon, and the daemon is SHARED with other tenants (Le Cercle, MiConnect,
+Portail-etu): every unused image of theirs older than a day went with each Canari deploy - Le
+Cercle's deploy-by-sha images included, which left it no image to roll back to - and any stopped
+container of theirs would have gone too. A denylist ("not running") is not an owner; the
+replacement, `infrastructure/lib/canari-housekeeping.sh`, is an ALLOWLIST:
+
+| Removed | Scoped by | Kept |
+| --- | --- | --- |
+| stopped containers | `--filter label=com.docker.compose.project=<this estate>` (the compose file's `name:`, `canari-prod` or `canari-dev`) | every other project's |
+| dangling images | no `-a`, `--filter label=org.opencontainers.image.source=https://github.com/<image prefix>` (stamped by `docker/metadata-action` in `build.yml`), `until=24h` | every unlabelled or foreign layer |
+| release images | by NAME, `<registry>/<image prefix>/<repository>:v<semver>`, `docker image rm <ref>` without `-f` | **the newest 3 per repository** (the running one plus two rollbacks, semver order, a pre-release below its stable), and any image a container uses, running or stopped, whatever its project |
+
+**Never touched:** volumes, networks, and the build cache - a deploy only pulls, so the cache on the
+host is not Canari's, and `builder prune` has no filter that names an owner. Each pass logs one INFO
+line per kind with its count (and each removed release ref); a refusal or a failed prune logs a WARN
+and does not fail a deploy that has already succeeded. The daily
+[docker-prune](../../infrastructure/docker-prune/README.md) follows the same allowlist.
+`canari-prune-scope.test.mjs` fails `make test-ci-scripts` on any `docker * prune` in a tracked
+script or workflow that carries no `label=` filter, and on every `system`, `builder` or `buildx`
+prune, and `canari-housekeeping.test.sh` pins the release ranking.
+
 ### The smoke sign-in (WP-SMOKE-LOGIN, decided 2026-10-18)
 
 `serve-dev.yml` runs `.github/scripts/smoke-login.mjs` right after the wasm check and BEFORE

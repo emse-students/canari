@@ -15,10 +15,13 @@ plainest possible prune, and reconstructible by the next `docker compose pull`.
 
 WHAT THIS DELETES, AND WHY THE LIST IS AN ALLOWLIST
 
-Two things only, both regenerable from a registry or from source:
-
-  - dangling IMAGES (`docker image prune`, never `-a`) - an untagged layer set no container runs;
-  - the BUILD CACHE (`docker builder prune`) - cache by definition.
+One thing by default, regenerable from the registry and CANARI'S OWN: dangling images carrying the
+`org.opencontainers.image.source` label of this repository (a prune of dangling images, never `-a`,
+`--filter label=...`) - an untagged layer set of ours no container runs. The docker daemon is
+SHARED with other tenants, so nothing here reaches an image, a container or a cache it cannot
+attribute to Canari (2026-12-03: a host-wide prune in the deploy took a co-tenant's whole rollback
+set). The build cache is not pruned at all: Canari builds in CI, never on the host, and the builder
+prune has no filter that names an owner.
 
 A THIRD, OPT-IN KIND (`--remove-releases`): unused release images. Since 2026-10-06 production
 deploys `v<version>`, so the image a deploy replaces KEEPS its tag, is not dangling, and no plain
@@ -83,8 +86,8 @@ FREE_PCT_ALERT = 15
 LEDGER_DIR = os.environ.get("CANARI_PRUNE_DIR", "/home/canari/docker-prune")
 LEDGER = os.path.join(LEDGER_DIR, "passes.ndjson")
 
-# `docker image prune` and `docker builder prune` both end on this line, and print it even when they
-# freed nothing. A run that does NOT print it is a shape change to be recorded, not a zero.
+# The image prune ends on this line, and prints it even when it freed nothing. A run that does NOT
+# print it is a shape change to be recorded, not a zero.
 RECLAIMED_RE = re.compile(r"Total reclaimed space:\s*(.+)$", re.MULTILINE)
 
 _UNITS = {"b": 1, "kb": 10**3, "mb": 10**6, "gb": 10**9, "tb": 10**12}
@@ -109,6 +112,9 @@ VOLUME_LABEL = "com.docker.compose.volume"
 # writes it in here.
 RELEASE_PREFIX = "ghcr.io/emse-students/canari/"
 RELEASE_TAG_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?")
+# The label `docker/metadata-action` stamps on every image the release build pushes: the allowlist of
+# the prune of dangling images, so a co-tenant's dangling layer is never matched.
+CANARI_IMAGE_LABEL = "org.opencontainers.image.source=https://github.com/emse-students/canari"
 # Newest releases kept per repository, the rollback margin.
 DEFAULT_KEEP = 3
 
@@ -137,12 +143,13 @@ def parse_size(text: str) -> int | None:
 
 
 def reclaim(kind: str, dry_run: bool) -> dict:
-    """Prune one regenerable kind. `kind` is "image" or "builder" - the allowlist is this check."""
-    if kind not in ("image", "builder"):
-        raise ValueError(f"refusing to prune {kind!r}: only images and build cache are regenerable")
+    """Prune Canari's own dangling images. `kind` must be "image" - the allowlist is this check,
+    and the label filter is the other half: nothing a co-tenant owns carries it."""
+    if kind != "image":
+        raise ValueError(f"refusing to prune {kind!r}: only Canari's own dangling images are pruned")
     if dry_run:
         return {"kind": kind, "skipped": "dry-run"}
-    output = docker(kind, "prune", "-f")
+    output = docker("image", "prune", "-f", "--filter", f"label={CANARI_IMAGE_LABEL}")
     match = RECLAIMED_RE.search(output)
     if match is None:
         # The command succeeded and said nothing this parser understands. That is a change in
@@ -364,7 +371,7 @@ def append(line: dict) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Reclaim dangling images and build cache.")
+    parser = argparse.ArgumentParser(description="Reclaim Canari's own dangling images.")
     parser.add_argument("--dry-run", action="store_true", help="census and print, delete nothing")
     parser.add_argument(
         "--remove-releases",
@@ -379,7 +386,7 @@ def main() -> int:
 
     try:
         before = disk()
-        reclaimed = [reclaim("image", args.dry_run), reclaim("builder", args.dry_run)]
+        reclaimed = [reclaim("image", args.dry_run)]
         after = disk()
         live = live_projects()
         release_plan = plan_release_removal(
