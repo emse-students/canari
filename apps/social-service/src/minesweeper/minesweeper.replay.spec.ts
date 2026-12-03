@@ -669,6 +669,48 @@ describe('a game the server saw begin (owner, 2026-12-03)', () => {
   }, 60_000);
 });
 
+describe('an account that keeps being refused (owner, 2026-12-03)', () => {
+  const refusals = async (count: number) => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue(challengeRow());
+    // The count of refused challenges of this account inside the window, as the database answers it.
+    challenges.query.mockResolvedValue([{ userId: 'user-1', n: count }]);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    warn.mockClear();
+    const moves = winningLog();
+    await expect(
+      service.submit('user-1', 'challenge-1', { moves, claimedDurationMs: 1_000 })
+    ).rejects.toThrow();
+    return warn;
+  };
+
+  it('says so, in a line of its own, from the third refusal in a day', async () => {
+    expect(await refusals(3)).toHaveBeenCalledWith(
+      expect.stringContaining('repeated rejections user=user-1 refused_last_24h=3')
+    );
+  });
+
+  it('stays quiet for a first or second refusal', async () => {
+    expect(await refusals(2)).not.toHaveBeenCalledWith(
+      expect.stringContaining('repeated rejections')
+    );
+  });
+});
+
+describe('keeping the honest odds of a win (owner, 2026-12-03)', () => {
+  it('stores the odds beside the score: 1 for a game that needed no guess', async () => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { service, challenges, storedScores } = build();
+    challenges.findOne.mockResolvedValue(challengeRow());
+    const moves = winningLog();
+    await service.submit('user-1', 'challenge-1', {
+      moves,
+      claimedDurationMs: moves[moves.length - 1].t,
+    });
+    expect(storedScores.get('score-1')?.honestOdds).toBe(1);
+  }, 60_000);
+});
+
 describe('reading a replay', () => {
   let readLog: jest.SpyInstance;
   let infoLog: jest.SpyInstance;

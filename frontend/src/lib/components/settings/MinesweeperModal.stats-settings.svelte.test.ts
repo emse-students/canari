@@ -8,6 +8,11 @@ import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vites
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 
+// The synthetic events of a test are never the browser's, and a ranked dig with no trusted input behind it is a script's.
+vi.mock('$lib/minesweeper/trust', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/minesweeper/trust')>()),
+  isTrustedEvent: () => true,
+}));
 vi.mock('$lib/minesweeper/api', () => ({
   startMinesweeperChallenge: vi.fn().mockRejectedValue(new Error('no server in this test')),
   submitMinesweeperChallenge: vi.fn(),

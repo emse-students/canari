@@ -40,4 +40,11 @@ export class MinesweeperScore {
    */
   @Column({ type: 'boolean', nullable: true })
   witnessed!: boolean | null;
+
+  /**
+   * The chance an honest player survives the guesses of this game (1 when it needed none). NULL for a score
+   * written before the column: a moderator's list never accuses it.
+   */
+  @Column({ type: 'double precision', nullable: true })
+  honestOdds!: number | null;
 }

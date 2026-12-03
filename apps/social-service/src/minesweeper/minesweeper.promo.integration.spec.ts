@@ -79,6 +79,7 @@ maybe('minesweeper per-promo ranking against PostgreSQL', () => {
     await q(migration('070_minesweeper_bans.sql'));
     // The score entity reads `witnessed`, so every query that loads one needs the column.
     await q(migration('197_minesweeper_witnessed_start.sql'));
+    await q(migration('198_minesweeper_honest_odds.sql'));
     // A removed score, a ban and its lift journal themselves (migration 195).
     await createModerationJournal({ query: (sql) => q(sql) });
     for (const [id, promo] of PEOPLE) {

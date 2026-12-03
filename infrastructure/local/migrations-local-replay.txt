@@ -288,3 +288,4 @@ skip apps/social-service/src/migrations/194_live_ended_by_its_association.sql AL
 replay apps/social-service/src/migrations/195_moderation_journal.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 skip apps/social-service/src/migrations/196_post_told.sql INSERT INTO post_told is not schema-only
 replay apps/social-service/src/migrations/197_minesweeper_witnessed_start.sql SET timeout, ADD COLUMN IF NOT EXISTS
+replay apps/social-service/src/migrations/198_minesweeper_honest_odds.sql SET timeout, ADD COLUMN IF NOT EXISTS
