@@ -31,9 +31,26 @@ export class ReactionsByConversation {
     return this.#slots.has(ReactionsByConversation.#key(conversationId, messageId));
   }
 
-  /** Holds `reactions` for `messageId` of `conversationId`. */
+  /**
+   * JOINS `reactions` into what is held for `messageId` of `conversationId` - never replaces it.
+   *
+   * A reaction list is a last-write-wins set per `(user, emoji)` pair (`mergeReactions`), and a
+   * removal is an entry of its own, so no correct list ever has to DROP a pair this one holds: the
+   * newer state of each pair wins whichever list carries it. Assigning instead let any writer whose
+   * copy was older than memory - a stored page read while a catch-up still held its reaction writes
+   * (`catchupWrites.ts`), the boot restore's reload, a row settled against the store - erase a
+   * reaction that had arrived, and the reaction vanished from the screen (the 1.8.5 report: "mon
+   * pouce s'est enleve tout seul"). With a join, the order the writers run in cannot matter.
+   */
   set(conversationId: string, messageId: string, reactions: MessageReaction[]): this {
-    this.#slots.set(ReactionsByConversation.#key(conversationId, messageId), reactions);
+    const key = ReactionsByConversation.#key(conversationId, messageId);
+    const held = this.#slots.get(key);
+    if (!held) {
+      this.#slots.set(key, reactions);
+      return this;
+    }
+    const joined = mergeReactions(held, reactions);
+    if (joined) this.#slots.set(key, joined);
     return this;
   }
 
@@ -45,7 +62,7 @@ export class ReactionsByConversation {
   /**
    * Carries the reactions of `messageIds` from `from` to `to`, as their stored rows move
    * (`IStorage.moveMessages`): a message the destination already holds reactions for keeps the
-   * convergent union of both (`mergeReactions`). Returns how many messages it carried.
+   * convergent union of both (`set` joins). Returns how many messages it carried.
    */
   move(from: string, to: string, messageIds: readonly string[]): number {
     let carried = 0;
@@ -53,8 +70,7 @@ export class ReactionsByConversation {
       const held = this.get(from, id);
       if (!held) continue;
       this.delete(from, id);
-      const there = this.get(to, id);
-      this.set(to, id, there ? (mergeReactions(there, held) ?? there) : held);
+      this.set(to, id, held);
       carried++;
     }
     return carried;

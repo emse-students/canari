@@ -85,6 +85,7 @@ import {
   activeReactions,
   applyReaction,
   canAddDistinctReactionEmoji,
+  mergeReactions,
 } from '$lib/utils/chat/messageReactions';
 import {
   notificationGroupName,
@@ -4947,10 +4948,24 @@ export function useMessaging() {
       isEdited: msg.isEdited,
       ...(msg.editedAt ? { editedAt: msg.editedAt.getTime() } : {}),
     };
+    // The reactions are JOINED onto the row's, pair by pair (`mergeReactions`), never written over
+    // them: the row may hold a reaction memory has not met (a catch-up's held write landed since), and
+    // replacing the list erased it at rest for good - the next reload had no copy to bring it back.
     const written = await ctx.storage.mergeMessages(
       conversationId,
       [msg.id],
-      (current) => mergeStoredMessage(current, patch),
+      (current) =>
+        mergeStoredMessage(current, {
+          ...patch,
+          ...(patch.reactions
+            ? {
+                reactions:
+                  mergeReactions(current.reactions ?? [], patch.reactions) ??
+                  current.reactions ??
+                  patch.reactions,
+              }
+            : {}),
+        }),
       ctx.deviceKeyB64
     );
     return written.has(msg.id);

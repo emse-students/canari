@@ -1635,6 +1635,37 @@ Three consequences worth stating, because each one was a bug in the old shape:
   divergence produced by the very mechanism meant to prevent one. A frame that reached the group is
   a fact; the cap now limits only what the user may place.
 
+#### A copy of the reactions is joined, never assigned (2026-12-03)
+
+**The report** (production, 1.8.5): in a group, several members saw a thumbs-up vanish that nobody
+took back. The owner's hypothesis was a new device whose sync overwrote other state; the wire state
+does not support it - a peer's copy, however stale, merges by `mergeReactions` and an ABSENT pair
+removes nothing anywhere. What did lose reactions was local, on the device that showed the loss:
+
+- the screen draws a message's reactions from `messageReactions` (`ReactionsByConversation`) alone,
+  and about twenty writers set that slot. Several set it from a copy read off the STORE - the boot
+  restore's first page and its reload after the archive replay (`conversations.ts`), a settled row
+  (`showSettled`), an upgraded preview. Since 1.8.4 (#4215) a catch-up applies a reaction to memory
+  at once and HOLDS its stored write until the window closes (`catchupWrites.ts`), so a reload read in
+  that window is older than memory, and assigning it erased the reaction that had just arrived. #4215
+  fixed one reader (`loadMessagesPage` in `useConversations`, `openMidDrain` test) and not the others;
+- `writeLocalMutation` (a reaction, an edit or a deletion by this user) wrote memory's list OVER the
+  stored row's, so once memory had lost a pair the next act on that message erased it at rest too -
+  no reload brought it back, and this device's history answers no longer carried it.
+
+**The rule now:** a reaction list is a last-write-wins set per pair and a removal is an entry of its
+own, so no correct copy ever needs to DROP a pair. `ReactionsByConversation.set` therefore JOINS
+(`mergeReactions`) instead of assigning, and `writeLocalMutation` joins onto the row it folds. The
+order the writers run in no longer matters, and no writer can be the one that forgot. Only `delete`
+(the message gone) and `clear` (the session) remove. Pinned by `reactionsByConversation.test.ts` and
+`useMessaging.mutationsReachTargets.svelte.test.ts`.
+
+**Not measurable server-side:** a reaction frame is MLS ciphertext with no type the server keeps, so
+the affected population is "every device that booted into a catch-up carrying reactions on 1.8.4 or
+later". A pair lost on screen only came back at the next open of the conversation; one burned in by a
+later act of the same device stays lost on that device: reconciliation does not repair a reaction,
+the digest names ids only (see "What is still open" below).
+
 ### Deletion purges
 
 A deletion replaces the content at rest, everywhere it lands, and removes the corresponding entry

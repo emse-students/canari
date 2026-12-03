@@ -166,6 +166,34 @@ describe('a reaction whose message is not shown', () => {
   });
 });
 
+describe('a reaction this user places on a row that holds one memory has not met (1.8.5 report)', () => {
+  it('is JOINED onto the stored reactions, never written over them', async () => {
+    const d = await device();
+    const thumb = { userId: OTHER, emoji: '👍', at: 2_000 };
+    // Memory met the row before a catch-up's held write landed a peer's thumb on it at rest.
+    d.messaging.messageReactions.set(CONVO, 'm1', []);
+    await d.storage.saveMessage(storedBody({ reactions: [thumb] }), KEY);
+    const convo = d.conversations.get(CONVO)!;
+    d.conversations.set(CONVO, {
+      ...convo,
+      messages: [
+        { id: 'm1', senderId: PEER, content: BODY, timestamp: new Date(1000), isOwn: false },
+      ],
+    });
+    d.ctx.selectedContact = CONVO;
+
+    await d.messaging.handleAddReaction('m1', '🔥', d.ctx);
+
+    const stored = (await d.storage.getMessage(CONVO, 'm1', KEY))?.reactions ?? [];
+    expect(stored.map((r) => r.emoji).sort()).toEqual(['👍', '🔥'].sort());
+    // And the store's thumb reaches the screen through the next page read, which joins too.
+    d.messaging.messageReactions.set(CONVO, 'm1', stored);
+    expect(
+      (d.messaging.messageReactions.get(CONVO, 'm1') ?? []).map((r) => r.emoji).sort()
+    ).toEqual(['👍', '🔥'].sort());
+  });
+});
+
 describe('a body re-delivered for a stored row memory does not show', () => {
   it('never writes over a stored TOMBSTONE - not through a batch, not live', async () => {
     const d = await device();
