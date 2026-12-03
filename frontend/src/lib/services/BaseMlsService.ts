@@ -75,6 +75,8 @@ import {
   activeMlsStatePersister,
 } from '$lib/mls-client/mlsStatePersisterRegistry';
 import { RowsOwedLedger, type RowOwed } from '$lib/mls-client/rowsOwed';
+import { reportRowHealth, setRowHealthReporter } from '$lib/mls-client/rowHealthReport';
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import {
   MAX_BURN_GENERATIONS,
   OwedSendBurnFailedError,
@@ -237,6 +239,7 @@ import type {
   DistributionFrameHandler,
   DistributionGroupInfoTransport,
   WelcomeRequestAnswer,
+  InvitationReportOutcome,
   DistributionSeat,
   DistributionGapListener,
   DistributionGapVerdict,
@@ -711,6 +714,9 @@ export abstract class BaseMlsService implements IMlsService {
    */
   protected deviceRevokedCallback: (() => void) | null = null;
 
+  /** Called on a `pin_reset_elsewhere` frame - see `IMlsService.onPinResetElsewhere`. */
+  protected pinResetElsewhereCallback: (() => void) | null = null;
+
   // ── URLs & identity ───────────────────────────────────────────────────────
   protected baseUrl: string;
   protected historyUrl: string;
@@ -1060,6 +1066,12 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private readonly rowsOwed = new RowsOwedLedger();
 
+  /**
+   * Checkpoints overlap, a re-seal under a new key overlaps nothing ({@link CheckpointTurns}): a
+   * checkpoint that read the old key must never land after the re-seal ({@link changeDeviceKey}).
+   */
+  private readonly checkpointTurns = new CheckpointTurns();
+
   /** See {@link IMlsService.oweRow}. */
   oweRow(): Promise<RowOwed> {
     return this.rowsOwed.owe();
@@ -1097,6 +1109,11 @@ export abstract class BaseMlsService implements IMlsService {
     // The same for a fork or forged history (`[INTEGRITY]`): seen on a device, read on the server.
     setIntegrityFindingReporter((finding) =>
       this.delivery.deliveryPost('integrity-finding', { ...finding })
+    );
+    // The same for the rows-before-ratchet events (`[ROW_HEALTH]`): withheld-ack episodes and poison
+    // rows, counted against the population by the server's log, with this client's platform.
+    setRowHealthReporter((report) =>
+      this.delivery.deliveryPost('row-health', { ...report, platform: this.platform })
     );
   }
 
@@ -1733,6 +1750,33 @@ export abstract class BaseMlsService implements IMlsService {
   protected abstract openGatewaySocket(open: GatewaySocketOpen): Promise<void>;
   abstract isWsOpen(): boolean;
   abstract sendDisconnect(): void;
+
+  /** The sockets this client has already said `disconnect` on - see {@link departureAlreadySaid}. */
+  private readonly departureSaidOn = new WeakSet<object>();
+
+  /**
+   * Whether `disconnect` was already said on `socket`. Every sender of the frame asks here first,
+   * because ONE DEPARTURE HAS SEVERAL SENDERS that fire in the same tick: the page's departure
+   * (`onPageDeparture`'s `left`, at the `pagehide`) and the pause of the screen leaving
+   * (`pauseSocket`, at the `visibilitychange` an unload fires next, or at the page-leaving release on
+   * the phone). The gateway retires the session on the first frame and reads any later frame as a
+   * client that did NOT leave: it ends the socket and logs `sent a 21-byte frame after its disconnect
+   * - its client stayed (a cancelled unload?)` - 21 bytes being exactly `{"type":"disconnect"}`.
+   * Production `1.8.4`, 48 h: 17 such lines, each 2 to 4 ms after the first frame and followed by a
+   * reconnect seconds later (a reload), never a client that stayed.
+   *
+   * The answer is per SOCKET: a socket opened after a pause or a reconnect is a new object, so its own
+   * departure is said again. A skipped frame leaves no line - it is the expected path of every reload,
+   * and the frame that WAS sent is already the evidence of the departure.
+   */
+  protected departureAlreadySaid(socket: object): boolean {
+    return this.departureSaidOn.has(socket);
+  }
+
+  /** Records that `disconnect` was said on `socket` - see {@link departureAlreadySaid}. */
+  protected noteDepartureSaid(socket: object): void {
+    this.departureSaidOn.add(socket);
+  }
   /** The platform half of {@link pauseSocket}: send `disconnect` and release the socket silently. */
   protected abstract pausePlatformSocket(): void;
 
@@ -2011,6 +2055,11 @@ export abstract class BaseMlsService implements IMlsService {
   /** @see deviceRevokedCallback */
   onDeviceRevoked(callback: () => void): void {
     this.deviceRevokedCallback = callback;
+  }
+
+  /** @see pinResetElsewhereCallback */
+  onPinResetElsewhere(callback: () => void): void {
+    this.pinResetElsewhereCallback = callback;
   }
 
   /** Asks the server whether the named device is denylisted. `false` when the question cannot be reached. */
@@ -3271,6 +3320,16 @@ export abstract class BaseMlsService implements IMlsService {
     return this.messageScheduler.runUnderMlsLock(fn);
   }
 
+  /** @inheritdoc */
+  runUnderGroupHold<T>(
+    groupId: string,
+    fn: (lend: <R>(request: () => Promise<R>) => Promise<R>) => Promise<T>
+  ): Promise<T> {
+    return this.runCommitUnderMlsLock(groupId, () =>
+      fn((request) => this.lendMlsLockDuring(groupId, request))
+    );
+  }
+
   /**
    * Runs ONE commit of `groupId` under the MLS mutex (`MlsPerGroupScheduler.runCommitUnderMlsLock`):
    * exclusive of every other holder, and able to lend the mutex across its network round trip
@@ -4430,7 +4489,7 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async sendWelcomeRequest(
     groupId: string,
-    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean }
+    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string }
   ): Promise<WelcomeRequestAnswer> {
     const answer = await this.delivery.deliveryPost('welcome-request', {
       groupId,
@@ -4438,8 +4497,22 @@ export abstract class BaseMlsService implements IMlsService {
       requesterDeviceId: this.deviceId,
       ...(opts?.selfJoinIfNobody === true ? { selfJoinIfNobody: true } : {}),
       ...(opts?.asANewPerson === true ? { asANewPerson: true } : {}),
+      ...(opts?.spentWelcomeId ? { spentWelcomeId: opts.spentWelcomeId } : {}),
+      // This build reads an answer from its own seat (`answered`): without it the server relays
+      // the ask to a member, as it does for a build from before.
+      seatAnswers: true,
     });
     if (answer instanceof DeliveryRefusal) return { status: 'refused', reason: answer.reason };
+    if (
+      answer?.status === 'answered' &&
+      (answer.cause === 'active' || answer.cause === 'welcome_queued')
+    ) {
+      return {
+        status: 'answered',
+        cause: answer.cause,
+        ...(typeof answer.seatStamp === 'string' ? { seatStamp: answer.seatStamp } : {}),
+      };
+    }
     if (answer?.status === 'forwarded' && typeof answer.target === 'string') {
       return { status: 'forwarded', target: answer.target };
     }
@@ -4977,6 +5050,12 @@ export abstract class BaseMlsService implements IMlsService {
     // minting, empty the slot, and let the next plain caller start a third round beside it - the
     // overlap this method exists to remove. The wait itself needs no clock: the predecessor is a
     // bounded round too, so it settles within its own deadline, and so on down the chain.
+    //
+    // THE ROUND'S OWN WORK NOW INCLUDES ONE WAIT (second review of #4375): on native the mint takes a
+    // shared checkpoint turn (`inSharedCheckpointTurn`), so it waits for a re-seal standing or queued.
+    // A re-seal is one write and bounded, but its time counts against this deadline. A round abandoned
+    // there still mints once the turn opens, under the NEW key read inside it: the bundles are sealed
+    // under the key the disk now holds, and publishing them is what the next round would do - harmless.
     const runBounded = (): Promise<DatedKeyPackage> =>
       raceDeadline('key-package-round', round(), KEY_PACKAGE_ROUND_DEADLINE_MS, (late) =>
         console.warn(
@@ -5903,10 +5982,6 @@ export abstract class BaseMlsService implements IMlsService {
     }
   }
 
-  async renameGroup(groupId: string, name: string): Promise<void> {
-    return this.delivery.renameGroup(groupId, name);
-  }
-
   async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
     return this.delivery.setGroupImage(groupId, mediaId);
   }
@@ -6007,10 +6082,11 @@ export abstract class BaseMlsService implements IMlsService {
     deviceId: string,
     userId: string,
     groupId: string,
-    status: 'pending' | 'active'
-  ): Promise<void> {
+    status: 'pending' | 'active',
+    opts?: { seatStamp?: string }
+  ): Promise<InvitationReportOutcome> {
     assertResolvedIdentity('updateInvitationStatus', userId, deviceId);
-    return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status);
+    return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status, opts);
   }
 
   async kickStaleDevice(deviceId: string, userId: string, groupId: string): Promise<void> {
@@ -6068,7 +6144,7 @@ export abstract class BaseMlsService implements IMlsService {
       decryptPage: (msgs) => session.decryptPage(msgs),
       finish: async () => {
         try {
-          await session.finish();
+          return await session.finish();
         } finally {
           this.endCatchUp(groupId);
         }
@@ -6183,6 +6259,54 @@ export abstract class BaseMlsService implements IMlsService {
    * sets the latch in the very transaction that refuses it.
    */
   async persistCheckpoint(options?: { endsDocumentOnRefusal?: boolean }): Promise<void> {
+    // A TURN BEFORE ANYTHING IS READ: a re-seal asked earlier runs first, and the key read below is
+    // the one it left ({@link CheckpointTurns}).
+    const endTurn = await this.checkpointTurns.shared();
+    try {
+      await this.checkpointBody(
+        'checkpoint',
+        // Read INSIDE the turn, at the write: a re-seal cannot move it until this checkpoint settled.
+        (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers),
+        options
+      );
+    } finally {
+      endTurn();
+    }
+  }
+
+  /**
+   * Runs a NATIVE WRITER OF `mls.bin` THAT IS NOT A CHECKPOINT (the key-package mint and forget,
+   * which export the state themselves) in a shared checkpoint turn ({@link CheckpointTurns}, review
+   * of #4375). Such a writer seals under a key it reads: read outside a turn, it could be the key a
+   * re-seal is moving away from, and its write land after the re-seal's - the state sealed under a
+   * key the vault no longer holds. So the writer reads its key INSIDE `write`, where no re-seal can
+   * move it until the write settled. What these writers still skip (the rows-before-ratchet holds and
+   * the ledgers) is an open entry of its own.
+   *
+   * NEVER NESTED: a writer calling this from inside a turn would wait for a re-seal queued behind
+   * that very turn.
+   */
+  protected async inSharedCheckpointTurn<T>(write: () => Promise<T>): Promise<T> {
+    const endTurn = await this.checkpointTurns.shared();
+    try {
+      return await write();
+    } finally {
+      endTurn();
+    }
+  }
+
+  /**
+   * THE ONE CHECKPOINT BODY, shared by {@link persistCheckpoint} and the re-seal of
+   * {@link changeDeviceKey}: the follower and latch refusals, both holds of rows before ratchet in
+   * their order, the ledgers staged in the same write (restaged on a failure), the decrypt gate
+   * reopened at the capture where the platform has one. Only the WRITER differs - the current key's
+   * checkpoint, or the re-seal under the new key - so neither path can drift from the other.
+   */
+  private async checkpointBody(
+    what: 'checkpoint' | 're-seal',
+    write: (latch: MlsStateWriteLatch, ledgers?: StateLedgerChanges) => Promise<void>,
+    options?: { endsDocumentOnRefusal?: boolean }
+  ): Promise<void> {
     // A CHECKPOINT HOLDS THE LEAD FROM ITS EXPORT UNTIL ITS PUT SETTLED (`leadHolds.ts`): the
     // session it belongs to may end while it seals, and given up then, the latch refuses the put as a
     // follower's. NOT across the row waits before the export (second review of #4053): those end when
@@ -6212,8 +6336,8 @@ export abstract class BaseMlsService implements IMlsService {
           Log.i(
             'MLS',
             leaderLockReleasedForUnload()
-              ? 'checkpoint not written: this tab released the leader lock to unload - a tab elected after it reads the state on disk, so nothing is written over it'
-              : `checkpoint not written: this tab does not own the MLS state (${getTabLeadership()}) - its copy is read-only and the leader tab writes it. Said once per page.`
+              ? `${what} not written: this tab released the leader lock to unload - a tab elected after it reads the state on disk, so nothing is written over it`
+              : `${what} not written: this tab does not own the MLS state (${getTabLeadership()}) - its copy is read-only and the leader tab writes it. Said once per page.`
           );
         }
         throw new MlsStateWriteRefusedError('follower-tab');
@@ -6233,7 +6357,7 @@ export abstract class BaseMlsService implements IMlsService {
       let releaseRows: () => void = () => {};
       try {
         releaseRows = await this.holdRowsForExport();
-        releaseLead = takeLeadHold('checkpoint');
+        releaseLead = takeLeadHold(what);
         const ledgers = emitted ? this.stageCheckpointLedgers(emitted) : undefined;
         // What this write holds of the inbound frames, read BEFORE it exports: a frame applied while it
         // seals is not in it ({@link durableApplied}).
@@ -6242,8 +6366,7 @@ export abstract class BaseMlsService implements IMlsService {
         // applies the ledgers and exports in this same turn, so every mark staged describes an advance
         // the export holds.
         try {
-          const writing = this.writeCheckpoint(
-            this.currentDeviceKeyB64,
+          const writing = write(
             {
               isEnded: () => this.stateWritesEnded === true,
               holdsNoLead: refusesCommitsHere,
@@ -6350,6 +6473,7 @@ export abstract class BaseMlsService implements IMlsService {
   ): void {
     if (this.acksWithheldForRows === null) {
       this.acksWithheldForRows = withheld;
+      reportRowHealth({ kind: 'acks-withheld', phase: 'opened', count: withheld });
       const what =
         framesLeft === 'unknown'
           ? 'a row observer could not say which frames left rows unstored'
@@ -6368,6 +6492,7 @@ export abstract class BaseMlsService implements IMlsService {
     console.info(
       `[ACK] every row of an applied frame is stored again - ${this.acksWithheldForRows} ack(s) had been withheld meanwhile; their frames are acknowledged as the pulls list them again`
     );
+    reportRowHealth({ kind: 'acks-withheld', phase: 'closed', count: this.acksWithheldForRows });
     this.acksWithheldForRows = null;
   }
 
@@ -6442,13 +6567,29 @@ export abstract class BaseMlsService implements IMlsService {
    * how they re-encrypt, and the bookkeeping either happens for both or is forgotten by one. The
    * field moves only AFTER the impl resolves - a re-seal that threw leaves the durable blob under
    * the old key, so the old key is what still describes it.
+   *
+   * THE RE-SEAL IS A CHECKPOINT UNDER ANOTHER KEY, AND RUNS THE SAME BODY ({@link checkpointBody},
+   * rows before ratchet, reviews of #3851 and #4375): the frames between their decrypt and their row,
+   * then the rows the observers hold in memory, are stored before the export; the ledgers are staged
+   * into the same write (restaged if it fails). A row that cannot be stored REFUSES the change
+   * ({@link MlsCheckpointNotWrittenError} at `rows`): nothing was re-sealed, the key does not move,
+   * and the caller's interrupted change is finished by the recovery. It runs in an EXCLUSIVE turn
+   * ({@link CheckpointTurns}), so no checkpoint holding the old key lands after it.
    */
   async changeDeviceKey(newDeviceKeyB64: string): Promise<void> {
     if (this.stateWritesEnded === true) throw new MlsStateWriteRefusedError('ended');
-    await this.changeDeviceKeyImpl(newDeviceKeyB64, {
-      isEnded: () => this.stateWritesEnded === true,
-    });
-    this.currentDeviceKeyB64 = newDeviceKeyB64;
+    // AN EXCLUSIVE TURN: every checkpoint in flight settles under the old key first, and none starts
+    // until the key below has moved - a checkpoint landing after the re-seal under the old key left
+    // the state sealed under a key the vault no longer holds (review of #4375).
+    const endTurn = await this.checkpointTurns.exclusiveTurn();
+    try {
+      await this.checkpointBody('re-seal', (latch, ledgers) =>
+        this.changeDeviceKeyImpl(newDeviceKeyB64, latch, ledgers)
+      );
+      this.currentDeviceKeyB64 = newDeviceKeyB64;
+    } finally {
+      endTurn();
+    }
   }
 
   /**
@@ -6757,7 +6898,8 @@ export abstract class BaseMlsService implements IMlsService {
   /** `latch`: as on {@link writeCheckpoint}, read at the put. */
   protected abstract changeDeviceKeyImpl(
     newDeviceKeyB64: string,
-    latch: MlsStateWriteLatch
+    latch: MlsStateWriteLatch,
+    ledgers?: StateLedgerChanges
   ): Promise<void>;
   protected abstract generateKeyPackageImpl(deviceKeyB64: string): Promise<DatedKeyPackage>;
   abstract publishKeyPackage(keyPackage: DatedKeyPackage): Promise<void>;
@@ -7306,7 +7448,12 @@ export abstract class BaseMlsService implements IMlsService {
         baseEpoch,
         validation.currentEpoch,
         null,
-        Array.isArray(validation.userIds) ? validation.userIds : null
+        Array.isArray(validation.userIds) ? validation.userIds : null,
+        Array.isArray(validation.devices)
+          ? validation.devices.filter(
+              (d) => typeof d?.userId === 'string' && typeof d?.deviceId === 'string'
+            )
+          : null
       );
     }
     return validation;

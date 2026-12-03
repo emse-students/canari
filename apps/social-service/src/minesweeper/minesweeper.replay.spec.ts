@@ -53,10 +53,10 @@ function build() {
     create: jest.fn((row: Partial<MinesweeperChallenge>) => ({ id: 'new', ...row })),
     query: jest.fn(async (..._args: unknown[]): Promise<unknown> => [[], 0]),
     manager: {
-      transaction: async (work: (m: typeof em) => Promise<void>) => {
+      transaction: async <T>(work: (m: typeof em) => Promise<T>): Promise<T> => {
         const before = savedChallenges.length;
         try {
-          await work(em);
+          return await work(em);
         } catch (e) {
           savedChallenges.length = before; // rolled back
           throw e;
@@ -66,12 +66,23 @@ function build() {
   };
   // The transaction a verified win is written in: the status and the score, or neither.
   const failScoreSave: { error: Error | null } = { error: null };
+  /** What the per-user advisory lock was asked for, in order with the saves and the count. */
+  const events: string[] = [];
   const em = {
+    query: async (sql: string, params: unknown[]): Promise<unknown> => {
+      if (/pg_advisory_xact_lock/.test(sql)) {
+        events.push(`lock ${String(params[0])}`);
+        return [];
+      }
+      events.push('count');
+      return challenges.query(sql, params);
+    },
     save: async (entity: unknown, row: never) => {
       if (entity === MinesweeperScore) {
         if (failScoreSave.error) throw failScoreSave.error;
         return scores.save(row);
       }
+      events.push('save');
       return challenges.save(row);
     },
   };
@@ -107,6 +118,14 @@ function build() {
     save: jest.fn(async (row: Partial<MinesweeperBan>) => void bannedUsers.add(row.userId!)),
     count: async ({ where }: { where: { userId: string } }) =>
       bannedUsers.has(where.userId) ? 1 : 0,
+    // The ban and its journal row share one transaction (decision 13).
+    manager: {
+      transaction: async (work: (m: unknown) => Promise<void>) =>
+        work({
+          save: (row: Partial<MinesweeperBan>) => bans.save(row),
+          query: async () => [],
+        }),
+    },
   };
   const service = new MinesweeperService(
     challenges as unknown as Repository<MinesweeperChallenge>,
@@ -120,6 +139,7 @@ function build() {
     scores,
     replays,
     savedChallenges,
+    events,
     savedReplays,
     storedScores,
     failScoreSave,
@@ -482,19 +502,60 @@ describe('issuing and starting challenges: nothing is voided, shopping is visibl
   });
 
   /** A start whose "issued in the last hour without a score" count is `n`. */
-  async function startWithRecentCount(n: number) {
-    const { service, challenges } = build();
+  async function startWithRecentCount(n: number, build_: string | null = '1.8.5') {
+    const { service, challenges, events } = build();
     challenges.query.mockResolvedValue([{ n }]);
     const warn = jest.spyOn(Logger.prototype, 'warn');
     warn.mockClear();
-    await service.startChallenge('user-1', 2);
-    return { warn, challenges };
+    await service.startChallenge('user-1', 2, build_ ?? undefined);
+    return { warn, challenges, events };
   }
 
   it('never voids or expires an earlier challenge at a start (a held spare of another device stays)', async () => {
     const { challenges } = await startWithRecentCount(0);
     const updates = challenges.query.mock.calls.filter(([sql]) => /UPDATE/i.test(String(sql)));
     expect(updates).toEqual([]);
+  });
+
+  it('writes the crossing line only AT the crossing count, and again when a new episode crosses it', async () => {
+    const lines = async (counts: number[]) => {
+      let n = 0;
+      for (const c of counts) {
+        const r = await startWithRecentCount(c);
+        n += r.warn.mock.calls.filter(([m]) =>
+          String(m).includes('many unstarted challenges issued')
+        ).length;
+      }
+      return n;
+    };
+    // First episode: 11 crosses, 12 and 50 add nothing. The player then starts boards again (the
+    // count falls), and a second episode crosses once more.
+    expect(await lines([11, 12, 50])).toBe(1);
+    expect(await lines([11, 12, 3, 11, 12])).toBe(2);
+  });
+
+  it('saves and counts in ONE transaction under a per-user advisory lock, lock first', async () => {
+    const { events } = await startWithRecentCount(0);
+    expect(events).toEqual(['lock minesweeper-issue:user-1', 'save', 'count']);
+  });
+
+  it('takes no lock and opens no transaction for a build it does not judge', async () => {
+    const { events } = await startWithRecentCount(11, '1.8.3');
+    expect(events).toEqual([]);
+  });
+
+  it('does not judge a build that does not report starts: it looks like a shopper and is not one', async () => {
+    for (const old of [null, '1.8.3', 'latest']) {
+      const r = await startWithRecentCount(11, old);
+      expect(r.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('many unstarted challenges issued')
+      );
+      // The count is not even read for a build it cannot judge.
+      expect(r.challenges.query).not.toHaveBeenCalled();
+    }
+    const r = await startWithRecentCount(11, '1.8.4-alpha.9');
+    expect(r.warn).toHaveBeenCalledWith(expect.stringContaining('build=1.8.4'));
+    expect(r.warn).not.toHaveBeenCalledWith(expect.stringContaining('alpha'));
   });
 
   it('stays quiet for 10 challenges without a score in the hour, warns at 11', async () => {
@@ -516,7 +577,7 @@ describe('issuing and starting challenges: nothing is voided, shopping is visibl
       });
       const warn = jest.spyOn(Logger.prototype, 'warn');
       warn.mockClear();
-      await service.startChallenge('user-1', 2);
+      await service.startChallenge('user-1', 2, '1.8.5');
       return warn;
     };
     expect(await run(Array(30).fill('played'))).not.toHaveBeenCalledWith(

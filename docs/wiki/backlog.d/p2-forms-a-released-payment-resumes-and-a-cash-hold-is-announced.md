@@ -1,6 +1,8 @@
 ## P2 - a released form payment resumes on the same answer, and a cash hold is announced before it expires (owner, 2026-11-21)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-11-29: moved to 1.8.5; the issue-unknown follow-up is BUILT (below), only the readings on dev remain._
 

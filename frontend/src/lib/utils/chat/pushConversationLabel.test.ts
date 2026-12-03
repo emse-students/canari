@@ -122,8 +122,10 @@ describe('ensureConversationForServerGroup - the label of a row that already exi
     ...over,
   });
 
-  it('relabels a group the server names differently, and persists it', async () => {
-    const conversations = new Map([[GROUP_ID, row()]]);
+  it('relabels a PLACEHOLDER group row the server names, and persists it', async () => {
+    // A placeholder holds its id (`placeholderIdentityForPushEntry`). Since sealed names step 3 a
+    // name a member chose is never relabelled from the list (below), which no build writes any more.
+    const conversations = new Map([[GROUP_ID, row({ name: GROUP_ID, contactName: GROUP_ID })]]);
     const saveConversation = vi.fn().mockResolvedValue(undefined);
     const d = deps(conversations, saveConversation);
 
@@ -134,6 +136,18 @@ describe('ensureConversationForServerGroup - the label of a row that already exi
     expect(saveConversation).toHaveBeenCalledWith(GROUP_ID);
     // A label changing under someone who is looking at it is not allowed to be silent.
     expect(d.log.mock.calls.map((c) => String(c[0])).join('\n')).toContain('relabelled');
+  });
+
+  it('keeps an undated name a member chose over the stale list, and says so', async () => {
+    const conversations = new Map([[GROUP_ID, row()]]);
+    const saveConversation = vi.fn();
+    const d = deps(conversations, saveConversation);
+
+    expect(await ensureConversationForServerGroup(group(), d)).toBe('existed');
+
+    expect(conversations.get(GROUP_ID)?.name).toBe('Canari Test Beta');
+    expect(saveConversation).not.toHaveBeenCalled();
+    expect(d.log.mock.calls.map((c) => String(c[0])).join(' ')).toContain('names it differently');
   });
 
   it('writes nothing when the two names already agree', async () => {
@@ -188,7 +202,9 @@ describe('ensureConversationForServerGroup - the label of a row that already exi
    * same key, so a group row keyed by anything else must still be found and still be repaired.
    */
   it('repairs a row held under a key that is not the group id', async () => {
-    const conversations = new Map([['some-other-key', row()]]);
+    const conversations = new Map([
+      ['some-other-key', row({ name: GROUP_ID, contactName: GROUP_ID })],
+    ]);
     const saveConversation = vi.fn().mockResolvedValue(undefined);
 
     expect(

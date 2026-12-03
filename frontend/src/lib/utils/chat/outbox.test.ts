@@ -207,6 +207,18 @@ function makeStorage(seed: OutboxEntry[] = []) {
         return written;
       }
     ),
+    // An insert where no row stands (the whole-row write after a CAS that found none); the written
+    // row lands in the same sink.
+    saveMessagesIfAbsent: vi.fn(async (msgs: StoredMessage[], deviceKey: string) => {
+      const written = new Set<string>();
+      for (const m of msgs) {
+        if (rows.has(m.id)) continue;
+        rows.set(m.id, m);
+        written.add(m.id);
+        await storageSink(m, deviceKey);
+      }
+      return written;
+    }),
     // Like the real stores: a patch of a row that is absent writes nothing.
     updateMessage: vi.fn(async (_c: string, id: string, patch: Partial<StoredMessage>) => {
       const row = rows.get(id);
@@ -1323,6 +1335,40 @@ describe('outbox flusher', () => {
       expect(inFlight).toEqual([1]);
       expect(conversationRowWritesInFlight('g1')).toBe(0);
     }
+    outbox.dispose();
+  });
+
+  // 1.8.5 REPORT: the whole-row write was a replace built from the copy on screen, so a row another
+  // writer stored in its window - with a reaction the screen had not met - lost that reaction.
+  it('a row stored between the CAS and the whole-row write is folded onto, its reactions kept', async () => {
+    const storage = makeStorage([textEntry('m1', 'g1', 100)]);
+    const conversations = new SvelteMap<string, Conversation>([['g1', convoWith('g1', ['m1'])]]);
+    const thumb = { userId: 'peer', emoji: '+1', at: 50 };
+    const realMerge = storage.mergeMessages.getMockImplementation()!;
+    let calls = 0;
+    storage.mergeMessages.mockImplementation(async (...args: Parameters<typeof realMerge>) => {
+      calls += 1;
+      if (calls === 1) {
+        // The CAS finds no row; a held catch-up write stores one with a peer's thumb meanwhile.
+        storage._messages.set('m1', {
+          id: 'm1',
+          conversationId: 'g1',
+          senderId: 'me',
+          content: 'stored meanwhile',
+          timestamp: 100,
+          reactions: [thumb],
+        });
+        return new Set<string>();
+      }
+      return realMerge(...args);
+    });
+    const outbox = createOutbox(makeDeps({ mlsService: makeMls(), storage, conversations }));
+
+    await outbox.flush();
+
+    expect(storage.saveMessagesIfAbsent).toHaveBeenCalledTimes(1);
+    expect(calls).toBe(2);
+    expect(storage._messages.get('m1')?.reactions).toEqual([thumb]);
     outbox.dispose();
   });
 

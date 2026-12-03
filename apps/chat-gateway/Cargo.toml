@@ -1,6 +1,6 @@
 [package]
 name = "chat-gateway"
-version = "1.8.5-alpha.6"
+version = "1.8.6-alpha.2"
 edition = "2024"
 
 [dependencies]

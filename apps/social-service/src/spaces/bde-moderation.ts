@@ -341,14 +341,19 @@ export function asUuidOrNullSql(text: string): string {
 
 /**
  * User `moderator` moderates, as a BDE, the live whose id is the UUID expression `liveId` - read from
- * the live, or from its cut once the row is purged (`live_cuts` repeats both owners for this). A live
- * ended, never cut and purged has nothing left to scope and is left to the platform admin.
+ * the live, or once the row is purged from its cut (`live_cuts` repeats both owners for this) or from
+ * a reported chat line of it (`live_chat_reported_lines` copies them since migration 194, so a
+ * reported line keeps its regulator for the 90 days it is kept - decision 18). A live ended, never
+ * cut, purged and with no reported line has nothing left to scope and is left to the platform admin.
  */
 export function bdeModeratesLiveSql(moderator: string, liveId: string): string {
   return `EXISTS (SELECT 1 FROM (
     SELECT ml."broadcasterId", ml."associationId" FROM lives ml WHERE ml.id = ${liveId}
     UNION ALL
     SELECT mc."broadcasterId", mc."associationId" FROM live_cuts mc WHERE mc."liveId" = ${liveId}
+    UNION ALL
+    SELECT mk."liveBroadcasterId", mk."liveAssociationId" FROM live_chat_reported_lines mk
+     WHERE mk."liveId" = ${liveId}
   ) mlive WHERE ${bdeModeratesContentSql(moderator, 'mlive."associationId"', 'mlive."broadcasterId"')})`;
 }
 
@@ -361,8 +366,9 @@ export const BDE_MODERATES_LIVE_SQL = `SELECT ${bdeModeratesLiveSql('$1', asUuid
  * - `post`: the post is in scope; `comment`: the comment is (`bdeModeratesCommentSql`: the post it sits
  *   under, and its own publisher);
  * - `user`: the reported person belongs to one of the BDE's spaces;
- * - `live`: the live is in scope; `live_chat`: the live of the kept line is (once the line is erased,
- *   nothing names its live and the report is the platform admin's).
+ * - `live`: the live is in scope; `live_chat`: the live of the kept line is - its owners are copied
+ *   onto the line (194), so this holds after the live's purge (once the line is erased, nothing names
+ *   its live and the report is the platform admin's).
  * A report whose content is gone (a deleted post or comment) is the platform admin's too.
  *
  * `contentId` is free text: each branch casts IT (`asUuidOrNullSql`), never the uuid key it meets, so

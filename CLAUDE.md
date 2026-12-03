@@ -194,8 +194,8 @@ escapes.
 
 ## **SESSION STATE (Active Memory)**
 
-**Five repos** on `main`: **Canari** (`emse-students/canari`, **PUBLIC**) is the only active one; **Sky**, **MiGallery**,
-**Portail-etu** (**PUBLIC**) and **Le Cercle** (`../Sky`, `../MiGallery`, `../refonte-portail-etu`, `../le-cercle`) are COMPLETE. **P1** security or a broken user-facing path,
+**Five repos** on `main`: **Canari** (`emse-students/canari`, **PUBLIC**) is the main active one; **Sky**, **MiGallery**,
+**Portail-etu** (**PUBLIC**) and **Le Cercle** (`../Sky`, `../MiGallery`, `../refonte-portail-etu`, `../le-cercle`) are COMPLETE chantiers; **Le Cercle is under active maintenance** (outage 2026-11-30, offsite backup fixed 2026-12-03: its state is its own `docs/wiki/status.md`). **P1** security or a broken user-facing path,
 **P2** correctness, **P3** hygiene. Nothing is parked (2026-08-18): a new item is a [backlog.d/](docs/wiki/backlog.d/README.md) file
 naming its version, deleted the day it ships. **What only
 the USER can do is ONE table** - [backlog](docs/wiki/backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks).
@@ -209,7 +209,7 @@ slowness ([report](docs/wiki/frontend/community-open-slowness-mi9t-2026-10-13.md
 
 **[plan](docs/wiki/plan.md) is the order** - every open entry under its version, P1 first then the oldest, generated
 (`bun tools/backlog-plan/plan.mjs`, run before reading it) from the `target:` line of each [backlog.d/](docs/wiki/backlog.d/README.md) file (owner, 2026-11-13). Nothing is
-listed here a second time. `1.8.5` is the next tier (`1.8.4` shipped 2026-12-01): every entry owed only a reading sits in it, as
+listed here a second time. `1.8.6` is the next tier (`1.8.5` shipped 2026-12-02): every entry owed only a reading sits in it, as
 the [checklist](docs/wiki/plan.md#readings-owed), TAKEN the day its pre-release is installed; ONE STABLE A WEEK through
 `1.8.7`, `1.9.0`-`1.9.2`, `1.10.0` (~Jan 26), everything finished in January (owner, 2026-11-27, [roadmap](docs/wiki/roadmap.md)),
 reliability first (owner, 2026-11-19, [decisions](docs/wiki/decisions/owner-decisions-of-2026-11-19.md)).

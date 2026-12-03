@@ -103,6 +103,28 @@ const IMAGE_CACHEABLE_BYTES = 256_000;
  */
 export const LEGACY_UNSALTED_VERIFIER = 'legacy-unsalted';
 
+/**
+ * A reset attempt's id, as the client mints it: 64 lowercase hex - the first 32 are
+ * {@link pinSaltPrefix} of the salt it was asked against, the last 32 a random nonce.
+ */
+const PIN_RESET_ATTEMPT = /^[0-9a-f]{64}$/;
+
+/**
+ * What `pin-reset` did with an attempt: `applied` (the PIN is reset), `superseded` (the PIN it was
+ * asked against was already reset by another one - nothing done), `fenced` (a settle closed it -
+ * nothing done).
+ */
+export type PinResetOutcome = 'applied' | 'superseded' | 'fenced';
+
+/**
+ * The first 32 hex of SHA-256(salt): what a reset attempt names the salt it was asked against by.
+ * The client computes the same (`pinSaltFingerprint` in `pinReset.ts`). A salt is not secret - the
+ * client is served it - and 128 bits tell two random salts apart.
+ */
+export function pinSaltPrefix(salt: string): string {
+  return crypto.createHash('sha256').update(salt, 'utf8').digest('hex').slice(0, 32);
+}
+
 /** PIN verifier and link-preview (SSRF-protected) endpoints. */
 @RouteParams({ userId: 'opaque' })
 @Controller()
@@ -499,7 +521,9 @@ export class SecurityController {
    * Scope (intentional):
    *   - Purges every device's MLS footprint (KeyPackages, one-time prekeys, push
    *     tokens, queued messages, Redis membership, per-device group memberships).
-   *   - Deletes the PinVerifier so the next login registers a brand-new PIN.
+   *   - Deletes the PinVerifier so the next login registers a brand-new PIN - ONLY when the salt is
+   *     still the one the client's `attempt` was asked against, once per attempt
+   *     ({@link applyResetAttempt}); a client older than the attempt resets unconditionally.
    *   - Clears revocation markers so the same physical device can re-register.
    *   - KEEPS GroupMember rows: the user stays a member of their groups/DMs and is
    *     re-invited automatically (re-add flow) once a fresh device registers.
@@ -508,29 +532,50 @@ export class SecurityController {
    * use server-assisted HKDF keys, not the PIN). Past encrypted message history is
    * permanently lost - that is inherent to forgetting the PIN.
    */
-  @UseGuards(HeaderAuthGuard)
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/security/pin-reset')
   async resetPin(
-    @Body() body: { userId: string },
+    @Body() body: { userId: string; attempt?: string; deviceId?: string },
     @Headers('x-user-id') headerUserId?: string
-  ): Promise<{ ok: boolean; devicesPurged: number }> {
+  ): Promise<{ ok: boolean; devicesPurged: number; outcome: PinResetOutcome }> {
     const safeUserId = sanitizeQueryValue(body.userId, 'userId');
     this.assertSelf(safeUserId, headerUserId);
+    const attempt = sanitizeOptionalQueryValue(body.attempt, 'attempt');
+    if (attempt !== undefined && !PIN_RESET_ATTEMPT.test(attempt)) {
+      throw new BadRequestException('attempt format invalid');
+    }
+    // The device ASKING for the reset: every other purged device is told (`pin_reset_elsewhere`),
+    // never this one, which is committing the reset itself. Absent from an older app: all are told,
+    // and the asking page, at its PIN gate with no session, has nothing to re-seal.
+    const askingDeviceId = sanitizeOptionalQueryValue(body.deviceId, 'deviceId');
 
     // THE VERIFIER GOES FIRST, AND ITS DELETION IS THE RESET'S COMMIT POINT (round 9 of the review of
-    // #2919). The client settles a reset whose answer it lost by comparing the account's salt with
-    // the one it had before asking: the salt lives in this row, so "same salt" must prove that
-    // NOTHING was done. Purging the devices first broke that - a reset cut after the purge left the
-    // salt in place, and the client restored a state whose device footprint was already gone. The
-    // purge spans Redis and other tables, so it cannot share a transaction with this delete; it runs
-    // after it, per device, each failure accused, and the answer is a 5xx when one failed - which
-    // the client reads by the salt, now gone, as a reset that happened.
+    // #2919). The client settles a reset whose answer it lost from the attempt's fate
+    // (`pin-reset-fence`) and the account's salt: the salt lives in this row, so "same salt" must
+    // prove that NOTHING was done. Purging the devices first broke that - a reset cut after the purge
+    // left the salt in place, and the client restored a state whose device footprint was already
+    // gone. The purge spans Redis and other tables, so it cannot share a transaction with this
+    // delete; it runs after it, per device, each failure accused, and the answer is a 5xx when one
+    // failed - which the client reads by the attempt's fate, `applied`, as a reset that happened.
     //
     // THE REVOCATIONS ONLY AFTER IT, never beside it (round 11): deleted together, a failed verifier
     // delete beside a committed revocations delete UN-REVOKED a stolen device while the PIN stayed.
     // A verifier delete that fails stops here, with nothing done; a revocations delete that fails
     // after it keeps the devices revoked - the safe side - and is accused like a failed purge.
-    await this.pinVerifierRepo.delete({ userId: safeUserId });
+    if (attempt === undefined) {
+      // MEASURES THE LEGACY SHIM (legacy-compatibility.md): an app older than the attempt fence.
+      this.logger.log(
+        `[PIN_RESET] legacy client (no attempt) for ${safeUserId} - reset unconditionally`
+      );
+      await this.pinVerifierRepo.delete({ userId: safeUserId });
+    } else {
+      const fate = await this.applyResetAttempt(safeUserId, attempt);
+      // A REPLAY IS ANSWERED BEFORE THE REVOCATIONS AND THE PURGE: they ran with the first
+      // application, and running them again would clear the revocations and purge the devices
+      // registered SINCE - a new device enrolled under the PIN chosen after the reset.
+      if (fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
+      if (fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: fate };
+    }
     let failures = 0;
     try {
       await this.revokedDeviceRepo.delete({ userId: safeUserId });
@@ -553,6 +598,12 @@ export class SecurityController {
       try {
         await this.messagingService.purgeDeviceFootprint(safeUserId, deviceId);
         devicesPurged++;
+        if (deviceId !== askingDeviceId) {
+          // Best effort and logged inside. The durable half is the client's own check on its next
+          // reconnect (the account salt against the one its state is sealed under). Only devices
+          // holding a key package are listed here: one without is told by that check alone.
+          await this.messagingService.notifyPinResetElsewhere(safeUserId, deviceId);
+        }
       } catch (e) {
         purgeFailures++;
         this.logger.error(
@@ -570,7 +621,122 @@ export class SecurityController {
       );
     }
 
-    return { ok: true, devicesPurged };
+    return { ok: true, devicesPurged, outcome: 'applied' };
+  }
+
+  /**
+   * Applies reset `attempt` of `userId` ONCE, in one transaction, and says what became of it.
+   *
+   * - The attempt's row is inserted as `applied` FIRST: a row already there is its fate, decided
+   *   before - `applied` (a replay, nothing redone: a PIN chosen since must not be deleted again)
+   *   or `fenced` (a settle closed it; nothing is done).
+   * - Then the account's verifier is read under a row lock and deleted ONLY when its salt is the one
+   *   the attempt was asked against (the attempt's first 32 hex are {@link pinSaltPrefix} of it).
+   *   Another salt, or none, means the PIN it was asked against is already gone - another reset -
+   *   and the attempt is `superseded`: its row is removed again, nothing is deleted.
+   *
+   * The primary key makes a concurrent `pin-reset-fence` of the same attempt wait for this
+   * transaction, so the two can never both win.
+   */
+  private async applyResetAttempt(
+    userId: string,
+    attempt: string
+  ): Promise<PinResetOutcome | 'replayed'> {
+    const outcome = await this.pinVerifierRepo.manager.transaction(async (manager) => {
+      const inserted: unknown[] = await manager.query(
+        `INSERT INTO pin_reset_attempt ("userId", attempt, state) VALUES ($1, $2, 'applied')
+         ON CONFLICT ("userId", attempt) DO NOTHING RETURNING attempt`,
+        [userId, attempt]
+      );
+      if (inserted.length === 0) {
+        const [row] = (await manager.query(
+          `SELECT state FROM pin_reset_attempt WHERE "userId" = $1 AND attempt = $2`,
+          [userId, attempt]
+        )) as { state: 'applied' | 'fenced' }[];
+        if (row?.state === 'applied') return 'replayed' as const;
+        if (row?.state === 'fenced') return 'fenced' as const;
+        // The conflicting row is gone by the time it is read: deleted meanwhile (the account's
+        // erasure, the retention prune). Never read as a fate.
+        return 'vanished' as const;
+      }
+      const pins = manager.getRepository(PinVerifier);
+      const pin = await pins.findOne({ where: { userId }, lock: { mode: 'pessimistic_write' } });
+      if (!pin?.salt || pinSaltPrefix(pin.salt) !== attempt.slice(0, 32)) {
+        await manager.query(`DELETE FROM pin_reset_attempt WHERE "userId" = $1 AND attempt = $2`, [
+          userId,
+          attempt,
+        ]);
+        return 'superseded' as const;
+      }
+      await pins.delete({ id: pin.id });
+      return 'applied' as const;
+    });
+    if (outcome === 'vanished') {
+      this.logger.error(
+        `[PIN_RESET] attempt of ${userId} conflicted with a row that was gone when read - nothing done, 500`
+      );
+      throw new InternalServerErrorException('pin reset attempt vanished while read');
+    }
+    if (outcome === 'replayed') {
+      this.logger.warn(
+        `[PIN_RESET] attempt of ${userId} asked again after it applied - nothing redone`
+      );
+      return 'replayed';
+    }
+    if (outcome === 'fenced') {
+      this.logger.warn(
+        `[PIN_RESET] attempt of ${userId} arrived after its settle fenced it - nothing done`
+      );
+    } else if (outcome === 'superseded') {
+      this.logger.log(
+        `[PIN_RESET] attempt of ${userId} asked against a PIN already reset elsewhere - nothing done`
+      );
+    } else {
+      this.logger.log(`[PIN_RESET] attempt of ${userId} applied - the verifier is deleted`);
+    }
+    return outcome;
+  }
+
+  /**
+   * Settles reset `attempt` for good: a client that lost the answer to its `pin-reset` asks this
+   * BEFORE it decides anything, and the answer is final.
+   *
+   * - `applied` - the attempt reset the PIN: the client commits its staged reset.
+   * - `fenced` - it did not, and from now on it never will: a request still in flight is refused
+   *   when it arrives ({@link applyResetAttempt}). The client then reads the salt: the same PIN
+   *   rolls its state back; another or none means ANOTHER reset happened, and it commits.
+   *
+   * One `INSERT ... ON CONFLICT DO NOTHING` then a read: durable state, never a clock, and the
+   * primary key orders it against a concurrent application of the same attempt.
+   */
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
+  @Post('mls/security/pin-reset-fence')
+  async fenceResetAttempt(
+    @Body() body: { userId: string; attempt: string },
+    @Headers('x-user-id') headerUserId?: string
+  ): Promise<{ state: 'applied' | 'fenced' }> {
+    const safeUserId = sanitizeQueryValue(body.userId, 'userId');
+    this.assertSelf(safeUserId, headerUserId);
+    const attempt = sanitizeQueryValue(body.attempt, 'attempt');
+    if (!PIN_RESET_ATTEMPT.test(attempt)) {
+      throw new BadRequestException('attempt format invalid');
+    }
+    const manager = this.pinVerifierRepo.manager;
+    await manager.query(
+      `INSERT INTO pin_reset_attempt ("userId", attempt, state) VALUES ($1, $2, 'fenced')
+       ON CONFLICT ("userId", attempt) DO NOTHING`,
+      [safeUserId, attempt]
+    );
+    const [row] = (await manager.query(
+      `SELECT state FROM pin_reset_attempt WHERE "userId" = $1 AND attempt = $2`,
+      [safeUserId, attempt]
+    )) as { state: 'applied' | 'fenced' }[];
+    if (row?.state !== 'applied' && row?.state !== 'fenced') {
+      this.logger.error(`[PIN_RESET] fence of ${safeUserId} read no fate back - 500`);
+      throw new InternalServerErrorException('pin reset attempt has no fate');
+    }
+    this.logger.log(`[PIN_RESET] fence of an attempt of ${safeUserId}: ${row.state}`);
+    return { state: row.state };
   }
 
   /**

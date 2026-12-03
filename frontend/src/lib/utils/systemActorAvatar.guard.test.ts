@@ -4,29 +4,28 @@
  * one `Avatar`; this fails when a second path appears.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { sourceFiles } from '../../test/sourceTree';
 
 const ROOT = join(__dirname, '..', '..');
 
-function walk(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) walk(p, out);
-    else if (/\.(svelte|ts)$/.test(name) && !name.endsWith('.test.ts')) out.push(p);
-  }
-  return out;
-}
-
 describe('the system actor never reaches the initials fallback', () => {
-  const files = walk(join(ROOT, 'lib')).filter((f) => !f.includes('paraglide'));
+  // The run's ONE snapshot of the tree (`test/sourceTree.ts`), never a walk of the disk: this file's
+  // own synchronous walk of ~4,200 files ran past the 5 s timeout under full-suite load. Paraglide is
+  // generated and not in the snapshot.
+  const files = sourceFiles({ under: 'src/lib', extensions: ['ts', 'svelte'], tests: 'exclude' });
 
   it('no initials are built from a literal "Canari" label', () => {
-    const offenders = files.filter((f) =>
-      /(fallbackLabel|initials)\s*[=:]\s*\{?\s*['"]Canari['"]|getInitials\(\s*['"]Canari['"]/.test(
-        readFileSync(f, 'utf8')
+    // Reading the tree it thinks it is: the one Avatar is in it.
+    expect(files.some((f) => f.path === 'src/lib/components/shared/Avatar.svelte')).toBe(true);
+    const offenders = files
+      .filter((f) =>
+        /(fallbackLabel|initials)\s*[=:]\s*\{?\s*['"]Canari['"]|getInitials\(\s*['"]Canari['"]/.test(
+          f.text
+        )
       )
-    );
+      .map((f) => f.path);
     expect(offenders).toEqual([]);
   });
 

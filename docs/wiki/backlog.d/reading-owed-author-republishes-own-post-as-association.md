@@ -1,6 +1,8 @@
 ## P3 - Reading owed - an author republishes their own post as an association (2026-11-29)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 Built: on their own personal post, an author holding `POST_AS_ASSO` sees "Republier en tant
 que...", picks the association and the card shows "Republie par X" at once; no request reaches an

@@ -818,8 +818,8 @@ serving the last addresses it knew while its resolver is silent. Nothing in this
 silent Docker resolver; the daily `resolver` job of `scheduled.yml` (`resolver-report.sh`) counts the
 edge's and the frontend's `could not be resolved` lines and goes red on any that no design explains -
 a timeout or server failure, an overlap service or a take-out's container name not found - so the
-day it happens is read rather than inferred. An exclusive service's own gap (media-service and
-call-service recreated in place) is printed with its count. And the URI, Host, keep-alive and
+day it happens is read rather than inferred. An exclusive service's own gap (media-service, recreated in place)
+is printed with its count. And the URI, Host, keep-alive and
 WebSocket behaviour of every location is unchanged: each `proxy_pass` was already a variable
 (`set $upstream_x <service>; proxy_pass http://$upstream_x...;`, the value naming the `upstream` group),
 so nginx already passed the URI the variable form passes, every proxied location already sets
@@ -834,8 +834,8 @@ declaration cannot hold:
 
 | Mode        | Meaning                                         | Services                                                                                            | What it requires                                             |
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `overlap`   | two replicas at once, as above                  | gateway, chat-delivery, core, social, frontend-ssr, frontend                                        | no host port, no writable volume, a healthcheck with `start_interval`, a `canari.deploy.rotation` naming every proxy in front (`frontend:3012,mesh:3012`) |
-| `exclusive` | recreated in place - a short gap remains        | media-service (its metadata index is one JSON file on `media_meta`), call-service (rooms in memory), adminer (built here while upstream lacks a fixed `libpq`, [legacy](legacy-compatibility.md)) | -                                                            |
+| `overlap`   | two replicas at once, as above                  | gateway, chat-delivery, core, social, call-service (2026-12-02), frontend-ssr, frontend                                      | no host port, no writable volume, a healthcheck with `start_interval`, a `canari.deploy.rotation` naming every proxy in front (`frontend:3012,mesh:3012`) |
+| `exclusive` | recreated in place - a short gap remains        | media-service (its metadata index is one JSON file on `media_meta`), adminer (built here while upstream lacks a fixed `libpq`, [legacy](legacy-compatibility.md)) | -                                                            |
 | `pinned`    | a third-party image, never changed by a release | postgres, redis, garage, `edge`, `mesh`                                                             | not an image this repository builds                          |
 
 **A PINNED DIGEST THAT MOVES IS PULLED BEFORE ANY `up`, THROUGH THE REGISTRY RETRY.** The release's
@@ -899,7 +899,7 @@ log (the redirect failed before `2>/dev/null` applied); that noise is gone too.
   its cause in the log itself.
 - A WebSocket on the retired gateway or frontend is closed, and the client reconnects - a drop, not
   an error the member sees.
-- media-service and call-service are `exclusive`: their few seconds of gap remain
+- media-service is `exclusive`: its few seconds of gap remain
   ([backlog](backlog.md)).
 - **A call from one service to another goes through the mesh** since 2026-11-07, and is covered by
   the same take-out ([below](#service-to-service-calls-go-through-the-mesh)); what it still does not
@@ -1014,7 +1014,7 @@ running proxies' logs, so the next failure names its hop. The cause itself is st
   callers not yet rolled back still call through it and can be reset as before this, and a mesh that
   restarted in that window could not load its configuration. `--remove-orphans` removes it once every
   caller is back on DNS, which bounds the window to that one deploy.
-- media-service and call-service are `exclusive`: a call to them keeps their stop-first gap, which a
+- media-service is `exclusive`: a call to it keeps its stop-first gap, which a
   caller's address cache lengthened to up to 30 s before the 2 s setting above.
 - A public throttled route called from inside (the SSR to `/api/public/*`, no `X-Real-IP`) is keyed
   on the mesh's address instead of the SSR's - one internal caller either way.
@@ -1043,6 +1043,19 @@ write the file at rest (`rotation_seed`, sourcing this library) before re-runnin
 costs ONE site-wide reset window of a few milliseconds: 1.6.2's `edge/nginx.conf` is an `upstream`
 list, and the reload onto it starts the edge's worker with a `resolve` server it has never resolved -
 the very window this section closes, crossed once, at that reload.
+
+**A rollback to 1.8.3 or any release before call-service's side file (2026-12-02).** That library
+rewrites `targets/frontend.conf` from a plan with no call-service route, and drops every line it does
+not know. call-service's target is therefore NOT a line of that list: the image's configuration
+declares `map "" $target_call_service { default call-service:3004; include .../frontend-call-service.entrie[s]; }` (an EXACT optional include: a leftover temporary file can never match it; the write goes through a dot-file),
+and the library writes a side file `targets/frontend-call-service.entries` holding either nothing (the
+default, the DNS name) or one `"" <container>:3004;` entry during a take-out. A glob matching nothing is
+not an error, so the configuration loads whatever the older library leaves, and the older library never
+touches that file. Two costs, said: a take-out left behind by a killed deploy stays in the side file
+(the next deploy of this release rewrites it at rest, `rotation_seed`), and an older release's own
+frontend image does not read it (it names call-service by DNS and is drained the old way).
+`deploy-rolling.test.sh` freezes 1.8.3's library (`rolling-fixture/rolling-v1-8-3.sh`), seeds with it over a
+directory this release wrote and an empty one, and runs `nginx -T` on the real frontend image.
 
 **Re-running an older release's deploy runs THAT release's `rolling.sh`**, and a release from before
 2026-11-01 never rewrites the lists. Had the lists rested naming containers, that rollback would
@@ -1234,6 +1247,45 @@ mentioned. Everything about the estate itself is on
 `scheduled.yml`'s `dev-reset` job empties dev and loads the fictional seed, on demand only (no cron,
 not part of `all`), behind the same gate. Nothing copies production's data into dev since 2026-10-16
 ([dev-environment](infrastructure/dev-environment.md#3-the-data-a-fictional-seed-and-nothing-from-production-owner-2026-10-16)).
+
+### Housekeeping: only what Canari owns (2026-12-03)
+
+**The deploy ends by reclaiming what CANARI left on the host, and nothing else.** Until 2026-12-03
+it ended on `image prune -af --filter until=24h`, `container prune -f` and `builder prune -af`
+against the whole daemon, and the daemon is SHARED with other tenants (Le Cercle, MiConnect,
+Portail-etu): every unused image of theirs older than a day went with each Canari deploy - Le
+Cercle's deploy-by-sha images included, which left it no image to roll back to - and any stopped
+container of theirs would have gone too. A denylist ("not running") is not an owner; the
+replacement, `infrastructure/lib/canari-housekeeping.sh`, is an ALLOWLIST:
+
+| Removed | Scoped by | Kept |
+| --- | --- | --- |
+| stopped containers | `--filter label=com.docker.compose.project=<this estate>` (the compose file's `name:`, `canari-prod` or `canari-dev`) | every other project's |
+| dangling images | no `-a`, `--filter label=org.opencontainers.image.source=https://github.com/<image prefix>` (stamped by `docker/metadata-action` in `build.yml`), `until=24h` | every unlabelled or foreign layer |
+| release images | by NAME, `<registry>/<owner>/<repo>/<repository>:v<semver>` (a prefix of any other shape is refused), `docker image rm <ref>` without `-f` | per repository, **the newest 3 STABLES** (production's running one plus two rollbacks) **and, ranked apart, the newest 3 PRE-RELEASES** (dev's), each in semver order - dev and production share the daemon, so one ranking would let three alphas newer than the stable evict every stable rollback - and any image a container uses, running or stopped, whatever its project |
+
+**Never touched:** volumes, networks, the build cache - a deploy only pulls, so the cache on the
+host is not Canari's, and `builder prune` has no filter that names an owner - and **third-party
+images**. A superseded `postgres`, `redis`, `nginx` or `garage` layer carries no Canari label, so it
+is no longer reclaimed by anything Canari runs: after a pin bump the old one stays on the disk until
+someone removes it by name. That is a slow, measurable growth (`docker system df`,
+[storage-forecast](infrastructure/storage-forecast.md)), accepted over deleting what may be a
+co-tenant's.
+
+**Nothing in it can fail a deploy.** It runs under the deploy's `set -euo pipefail` after the estate
+is serving, so every step that can fail (`mktemp`, `image ls`, a prune, a refused `image rm`) logs a
+WARN and ends the pass. Each kind logs one INFO line with its count, and each removed release ref
+its own. The daily [docker-prune](../../infrastructure/docker-prune/README.md) follows the same
+allowlist and the same two counts (`--keep`, `--keep-prereleases`).
+
+**The guards.** `canari-prune-scope.test.mjs` reads every tracked script and workflow and fails
+`make test-ci-scripts` on a prune without a `label=<key>=<value>` filter (a bare key matches any
+tenant setting it), on every `system`, `builder` or `buildx` prune, and on every removal by name
+(`rmi`, `image|container|volume|network rm`, `xargs docker rm`, `compose down -v|--rmi`) that its
+`ALLOWLIST` does not name with the reason its names are Canari's own - `docker -H x ...`, `sudo
+docker` and a `$DC` wrapper included. `canari-housekeeping.test.sh` pins the ranking, the filters as
+passed to a fake docker, the survival of a failing step under `set -e`, and that the two counts
+equal `prune.py`'s.
 
 ### The smoke sign-in (WP-SMOKE-LOGIN, decided 2026-10-18)
 
@@ -3333,7 +3385,7 @@ narrow list of recognised transport failures is classified as silence; anything 
 
 | bun   | the line                                                                         |
 | ----- | -------------------------------------------------------------------------------- |
-| 1.4.0 | `error: POST https://registry.npmjs.org/-/npm/v1/security/advisories/bulk - 503` |
+| 1.4.0 (Canari until 2026-12-03) | `error: POST https://registry.npmjs.org/-/npm/v1/security/advisories/bulk - 503` |
 | 1.3.8 | `error: audit request failed (status 503)`                                       |
 
 The portal met the second with a classifier that knew only the first, and it did exactly what it
@@ -4102,6 +4154,31 @@ Sky, MiGallery, Portail-etu and Le Cercle keep their hooks for now. The converge
 same shape - one scope script, one command script, tracked hooks - once it has run here for a
 release ([ecosystem-convergence](ecosystem-convergence.md#6-the-gates-and-whether-anything-runs-them)).
 
+### The repository policy that lets `pull_request_target` run (2026-12-02)
+
+**What broke.** GitHub began blocking `pull_request_target` by default in public repositories. From
+2026-12-02 23:01Z every `arm-auto-merge.yml` run ended in `startup_failure`, so no pull request was
+armed and nothing merged by itself. The workflow file was untouched; the event was refused before any
+job started.
+
+**The fix is a repository setting, not a file.** One Actions policy per repository, created with
+`POST repos/<owner>/<repo>/actions/policies` and the header `X-GitHub-Api-Version: 2026-03-10`:
+
+- name: "Allow pull_request_target for arm-auto-merge only";
+- applies to the workflow path `.github/workflows/arm-auto-merge.yml` and to no other workflow;
+- one rule, `restrict_action_events`, with `allowed_events` set to `[pull_request_target]`.
+
+It exists in canari, Sky, MiGallery and refonte-portail-etu (the four repositories that carry
+`arm-auto-merge.yml`; Le Cercle is on GitLab). The allowlist is the point: the event stays refused
+for every other workflow, which is what the new default protects against.
+
+**Verify it** (read-only): `gh api repos/<owner>/<repo>/actions/policies -H "X-GitHub-Api-Version: 2026-03-10"`
+must list that policy. A repository that loses it (recreated, settings reset) goes back to
+`startup_failure` on every pull request, and the checks list looks merely idle: look at the
+`arm-auto-merge` run, not at the absence of one. The policy lives outside the tree, so a repository's
+own CI cannot see it; [ecosystem-shape](../../tools/ecosystem-shape/README.md#what-it-does-not-assert-yet)
+is the tool that reads all four and records that it does not yet assert it.
+
 ## Notable CI gotchas
 
 - **A CONFLICTING PR PRODUCES NO `pull_request` RUN, AND THE CHECKS LIST STILL LOOKS BUSY.** The `pull_request` event is computed against the MERGE ref; with a conflict GitHub cannot build one, so `CI` is never queued - not red, not skipped, simply never created. `arm-auto-merge` is `pull_request_target`, evaluates against the base, and runs anyway, so one green row sits there while nothing tests the code. PR #525 waited twice and survived a close/reopen before the state was actually asked for. `gh run list` returning nothing is an ANSWER: read `gh pr view <n> --json mergeable,mergeStateStatus` (`CONFLICTING` / `DIRTY`), then rebase on a freshly fetched `main` and `git push --force-with-lease`.
@@ -4117,6 +4194,16 @@ release ([ecosystem-convergence](ecosystem-convergence.md#6-the-gates-and-whethe
 - **`softprops/action-gh-release` is no longer used in this repository, and this is why.** It can 403 with `Resource not accessible by integration` pointing at `update-a-release`, on its OWN second, `github.ref`-shaped lookup - after it has already found the release by `tag_name`. First seen for `refs/heads/main` under `workflow_dispatch` (where `github.ref` is the branch, not the tag). **The tag variant then cost Apple a whole release**: on the stable `v0.16.0` the iOS arm was refused with `Contents: write` granted and printed by the runner, on `refs/tags/v0.16.0` under a `release` event, and the re-run reproduced it - while the Android arm's identical step succeeded on the same release 24 minutes earlier, and on every stable since. The cause of that refusal is unexplained and now unanswerable, which does not matter: **attaching a file to a release needs no release UPDATE**, so both arms use `gh release upload "$TAG" ... --clobber`, one call, creating nothing when the release is absent. `release-chain.test.sh` refuses an `uses:` in either step.
 - **`github.event.pull_request.author_association` skips a real collaborator whose ORGANISATION MEMBERSHIP IS PRIVATE, silently and every time.** `arm-auto-merge.yml` used to gate on `contains(["OWNER","MEMBER","COLLABORATOR"], author_association)`. Measured on #709: `gh api repos/.../pulls/709` answered `author_association: "MEMBER"` and `gh api repos/.../collaborators/<login>/permission` answered `admin`, queried seconds apart with a token that can see private membership - while the WEBHOOK payload the `if:` reads is computed without that visibility, so it fell back to a value outside the three names and the job's `if:` was false. A private membership setting is a choice about the author's own profile, unrelated to their access to the repository, so it cannot be what decides arming. The fix asks the real question directly, in a step (not the job-level `if:`, since that cannot make an API call): `gh api repos/$REPO/collaborators/$AUTHOR/permission`, gating the merge step on `admin`/`maintain`/`write` (Dependabot still by name). `release-chain.test.sh` now refuses `author_association` to come back.
 - **A DRAFT RUN COULD CANCEL THE ARMING, BECAUSE BOTH SHARED ONE CONCURRENCY GROUP.** Measured on #1259 (2026-09-30): a push and `gh pr ready` in the same second queued a `synchronize` whose payload still read `draft: true` and a `ready_for_review`; `cancel-in-progress: true` kept one of them, and the one it kept skipped on the draft guard. The pull request sat with `CI passed` green and nothing armed, and `gh run rerun` of the cancelled run armed it. The group now ends in `-${{ github.event.pull_request.draft }}`, in all four repositories, so a draft run can only cancel another draft run; `release-chain.test.sh` asserts it.
+
+## `bun install` stalls, then fails with "Fail extracting tarball" (2026-12-03)
+
+**Symptom.** `error: Fail extracting tarball for "<pkg>"` or `error: Integrity check failed for tarball: <pkg>`, in a different job each time (the audit trees, `Test Frontend` shards), always after `bun install` sat silent for **exactly 5, 8 or 9 minutes**, and always green on a rerun. Nine runs between 2026-12-02 07:37Z and 2026-12-03 09:39Z (46833358589, 46851539169, 46913808036, 46926221895, 47031752339, 47031778977, 47031785950, 47033909934, 47076495796); none in the 250 failed runs from 2026-11-26 to 2026-12-01. The packages differ (oxlint and its `-gnu` AND `-musl` bindings, `@rolldown/binding-linux-x64-musl`, `@lucide/svelte`, `mediabunny`, `@angular-devkit/schematics-cli`, `@inlang/paraglide-js`): never one package, never one tree.
+
+**Cause.** A registry download cut short or stalled, which bun 1.4.0 (pinned since 2026-08-27) neither retries nor classifies: the dropped connection surfaces as an extraction or integrity error after the idle timeout. Fixed upstream after 1.4.0: oven-sh/bun#40063 (merged 2026-08-22, a body cut short by the connection is a failed download, in 1.4.1) and #45460 (2026-10-16, retries starting at 50 ms), tracked by #26879 and #39972. Bun fetches only the binding matching the host, and a `-gnu` binding failed the same way as the `-musl` ones, so the libc is a red herring.
+
+**Refuted: a shared or half-written cache.** Every failed job logged `Cache hit for: bun-tw6RmwqZSA0Bnj0yIUzvSupv0Nk=` with `~34 MB (35658635 B)`: the SAME key and size in all nine, and in the green jobs. That cache is `setup-bun`'s copy of the bun binary (`Using a cached version of Bun`), not a package cache. Nothing in the repo restores a package cache for `bun install`, so every install downloads from registry.npmjs.org and no entry can be shared mid-write. The runner image (`ubuntu-24.04` 20261122.23.1) and `.bun-version` did not change, so what changed on those two days is the network path, and the defect is bun's handling of it.
+
+**Fix.** `.bun-version` 1.4.0 -> 1.4.5, the pin CI reads. The service Dockerfiles already pin `oven/bun:1.4.5-alpine` (the rolling fixture pins 1.4.3) and had run 1.4.5 with `--frozen-lockfile`, which is evidence for this bump. No retry loop: the retry belongs to the installer, which now has it. **What would refute this:** a stall on 1.4.5 with a retry line before the failure would put the blame on the network, and the next step would be a registry mirror.
 
 ## See also
 

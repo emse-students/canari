@@ -1159,6 +1159,8 @@ export class InternalController {
       // In the order a push store locks them, so the two never deadlock (push-envelope.ts).
       deleteAccountPushTokens(manager, userId),
       this.pinVerifierRepo.delete({ userId }),
+      // The fate of each PIN reset attempt it made (migration 060).
+      manager.query(`DELETE FROM pin_reset_attempt WHERE "userId" = $1`, [userId]),
       this.revokedDeviceRepo.delete({ userId }),
       manager.delete(DeviceSignatureKey, { userId }),
       manager.delete(NotificationPreference, { userId }),

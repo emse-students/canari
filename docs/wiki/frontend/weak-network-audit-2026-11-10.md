@@ -196,6 +196,11 @@ rate after the release.
 
 ### 3.8 BUILT (2026-11-11) - C1, C2, C3 and the restore stop; C4, C7, C8 and `revoked-leaves` re-read
 
+**2026-12-02 update.** C2's second half is built (below, "Built 2026-12-02"). **C8 was built before this
+page was last read** (`GET /api/forms/summaries`, one batched request for every attached form of a page,
+`forms/formSummaries.ts`, #3958): the 127 + 127 per-card reads are gone, and the "not built" bullet on
+C8 below is history.
+
 Counted on a fake network (vitest, no clock), the unit being the serial level a read leaves at.
 
 | Chain | Before | After | Test |
@@ -227,6 +232,18 @@ an unhandled rejection before the component mounts. Nothing is a timer.
   client intersects with its tree by `lower(user):device`. It needs the route, a client falling back
   to the `POST` for an older server (a shim with a removal date in
   [legacy-compatibility](../legacy-compatibility.md)) and a spec: a server change of its own.
+
+**Built 2026-12-02 - C2's second half: the feed row carries where the reader stands with its author.**
+`GET /api/posts` adds `authorFollow` (`accepted` / `pending` / `none`) to each row serving a person
+author, read at serve time with ONE `userFollowStatuses` call (cached pages included, never stored with
+them), and `listPosts`' live answer hands it to the follow ledger (`follows/servedFollows.ts`) so the
+"Suivre" chips draw with the posts. Counted on a fake network (vitest, requests not a clock):
+`followState.served.svelte.test.ts` - a page of three authors costs **0** `follow-statuses` requests
+(before: 1, one level behind the posts, ~1 RTT: ~500 ms at this audit's 500 ms RTT), and an author the
+page did not state (an older server) is asked as before. Server: `posts.service.author-follow.spec.ts`.
+A chip also waits for the reader's blocks, read beside the page since C2's first half, so both now
+leave at level 1. Owed: the dev reading under DevTools throttling (the chip appearing with the first
+cards on Pour toi), with the next pre-release.
 
 **Built 2026-11-30 - `revoked-leaves` as a `GET`.** `GET mls/groups/:groupId/revoked-leaves` answers
 `{ revoked, held }`: `held` the canonical key of every ACTIVE device row of THIS group (a pending one is not disclosed; its leaf goes to the `POST`),
@@ -380,10 +397,10 @@ Also fixed in `requestGate.ts`: a needless spread (`unicorn/no-useless-spread`) 
 | 6 | C5: one bulk read for the per-community key-group triplet | designed | 2 RTT and ~3 requests per community per boot |
 | 7 | R11 (first pass): an encrypted thumbnail variant for post and chat images | designed (WP-W7) | MBs per feed screen on a thin link |
 | 8 | C4: the key-package path reads its own device list once | designed | 2 RTT per boot |
-| 9 | C1, C2, C3 (bookings, Pour toi, association page) | **built** (1 RTT each, 3.8); C2's follow statuses and C3's slug routes owed to the server | 1 RTT each |
+| 9 | C1, C2, C3 (bookings, Pour toi, association page) | **built** (1 RTT each, 3.8); C2's follow statuses **built 2026-12-02**; C3's slug routes owed to the server | 1 RTT each |
 | 10 | History restore stops on the first transport failure mid-loop (section 4.2) | **built** (3.8) | N warn lines and N dead requests per drop |
 | 11 | `revoked-leaves` as a short server answer (section 4.3) | **built 2026-11-30** (`GET`, [legacy-compatibility](../legacy-compatibility.md)) | a tree-sized body per key group per session |
-| 12 | C7, C8 (profile + photo in one read; form summary in the feed row) | designed | 1-2 requests per face batch / per form card |
+| 12 | C7 (profile + photo in one read); C8 (form summary) is **built** (`forms/summaries`, #3958) | C7 designed | 1-2 requests per face batch / per form card |
 
 **Expected boot after the built fixes, same bench:** 15 -> 11 serial levels (-3 for the status
 reads, -1 for the dismissed list), settle ~11.6 s -> ~9 s; on a ten-community account the status

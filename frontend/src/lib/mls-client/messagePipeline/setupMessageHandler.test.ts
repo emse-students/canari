@@ -1048,6 +1048,93 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
     });
   });
 
+  it('Welcome (NoMatchingKeyPackage) -> the ask it leads to names the spent Welcome by its queue id', async () => {
+    // THE COMMIT GATE REFUSES AN ADD OF A DEVICE WHOSE ADMISSION'S WELCOME IS STILL QUEUED
+    // (`admit_redundant`), and this Welcome's ACK is sent only after the recovery started: the ask
+    // names it, so the server acknowledges it before any member answers (`spentWelcomeId`).
+    const recovery = await import('$lib/utils/chat/recovery');
+    vi.mocked(recovery.requestReAdd).mockClear();
+    const gid = 'a3333333-3333-4333-8333-333333333333';
+    const deps = baseDeps({
+      conversations: createTestConversations([
+        [gid, emptyConversation(gid, { lifecycle: 'pending' })],
+      ]),
+    });
+    const mls = deps.mlsService as any;
+    mls.processWelcome = vi.fn().mockRejectedValue(new Error('NoMatchingKeyPackage'));
+    mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+    setupMessageHandler(deps as any);
+    const onMsg = mls.onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
+
+    await onMsg('peer', new Uint8Array([1]), gid, true, undefined, false, {
+      queuedMessageId: 'q-welcome-1',
+    });
+
+    expect(recovery.requestReAdd).toHaveBeenCalledWith(gid, expect.anything(), {
+      welcomeHandled: true,
+      spentWelcomeId: 'q-welcome-1',
+    });
+  });
+
+  it('Welcome installed -> the join is REPORTED before the handler lets the drain ACK it', async () => {
+    // A joined device whose Welcome is acknowledged before its `active` report reads, at the gate,
+    // as an admitted seat whose Welcome was spent without a join - which a stale ask's re-Add may
+    // replace. So the ACK (the handler's `true`) waits for the report.
+    const deps = baseDeps();
+    const mls = deps.mlsService as any;
+    mls.getLocalGroups = vi.fn().mockReturnValue([]);
+    mls.processWelcome = vi.fn().mockResolvedValue(groupId);
+    let release!: () => void;
+    mls.updateInvitationStatus = vi.fn(
+      () =>
+        new Promise<{ kind: 'reported' }>((resolve) => {
+          release = () => resolve({ kind: 'reported' });
+        })
+    );
+    setupMessageHandler(deps as any);
+    const onMsg = mls.onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
+
+    let acked = false;
+    const handled = onMsg('peer', new Uint8Array([1]), groupId, true, undefined).then((ok) => {
+      acked = ok;
+      return ok;
+    });
+    await vi.waitFor(() => expect(mls.updateInvitationStatus).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(acked).toBe(false);
+
+    release();
+    await expect(handled).resolves.toBe(true);
+  });
+
+  // THE ACK WAITS FOR AN ANSWER, NOT FOR AN ATTEMPT: a report nobody answered leaves the seat
+  // admitted-pending with its Welcome gone - the gate's "lost Welcome" - while the device holds a fresh
+  // leaf. So the Welcome is held (redelivered, reported again); a refusal is an answer and is ACKed.
+  it.each([
+    [
+      'unanswered (transport or 5xx)',
+      () => Promise.resolve({ kind: 'unanswered', status: null }),
+      false,
+    ],
+    ['thrown (unresolved identity)', () => Promise.reject(new Error('UnresolvedIdentity')), false],
+    [
+      'refused (an answer)',
+      () =>
+        Promise.resolve({ kind: 'refused', status: 403, code: 'NOT_A_MEMBER', reason: 'no_seat' }),
+      true,
+    ],
+  ])('Welcome installed, join report %s -> ACK %s', async (_label, report, ack) => {
+    const deps = baseDeps();
+    const mls = deps.mlsService as any;
+    mls.getLocalGroups = vi.fn().mockReturnValue([]);
+    mls.processWelcome = vi.fn().mockResolvedValue(groupId);
+    mls.updateInvitationStatus = vi.fn(report);
+    setupMessageHandler(deps as any);
+    const onMsg = mls.onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
+
+    await expect(onMsg('peer', new Uint8Array([1]), groupId, true, undefined)).resolves.toBe(ack);
+  });
+
   it('Welcome (GroupAlreadyExists) → noop, ACK', async () => {
     const deps = baseDeps();
     const mls = deps.mlsService as any;
@@ -1092,6 +1179,18 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
     expect(onGroupReady).toHaveBeenCalledWith(groupId);
     // Joins nothing, so the announcement must not reconcile it as a fresh join.
     expect(mls.noteWelcomeInstalled).not.toHaveBeenCalled();
+  });
+
+  it('Welcome redelivered for a held group whose join report gets no answer -> held, not ACKed', async () => {
+    const deps = baseDeps();
+    const mls = deps.mlsService as any;
+    mls.getLocalGroups = vi.fn().mockReturnValue([groupId]);
+    mls.updateInvitationStatus = vi.fn().mockResolvedValue({ kind: 'unanswered', status: 503 });
+    setupMessageHandler(deps as any);
+    const onMsg = mls.onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
+
+    await expect(onMsg('peer', new Uint8Array([1]), groupId, true, undefined)).resolves.toBe(false);
+    expect(mls.processWelcome).not.toHaveBeenCalled();
   });
 
   it('the redelivered Welcome of a group the push service JOINED is its admission - once', async () => {
@@ -2254,10 +2353,16 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         at: 1_700_000_000_123,
         removed: false,
         changed: true,
+        parked: false,
         messageAuthorId: 'user-a',
         authorLookupFailed: false,
         live: true,
       });
+    });
+
+    it('says a reaction parked for its absent message is PARKED, not a replay', async () => {
+      const seen = await deliver({ shown: false, meta: { channel: 'live' }, stated: 'user-a' });
+      expect(seen.mock.calls[0][0]).toMatchObject({ changed: false, parked: true });
     });
 
     it('names the author the frame STATES when this device holds no copy of the message', async () => {

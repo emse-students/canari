@@ -1980,26 +1980,39 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       return;
     }
     const releaseRowWrite = beginConversationRowWrite(holderKey);
+    // AN INSERT, NEVER A REPLACE: a row another writer stored since the fold above (a reaction's
+    // held catch-up write, a re-delivery) is folded onto instead, so its reactions are kept - the
+    // copy on screen may be older than the store (`history-reconciliation.md`, "joined, never
+    // assigned").
     await storage
-      .saveMessage(
-        {
-          id: m.id,
-          conversationId: liveConvId,
-          senderId: m.senderId,
-          content: m.content,
-          timestamp: m.timestamp instanceof Date ? m.timestamp.getTime() : Number(m.timestamp),
-          reactions,
-          serverTimestamp: m.serverTimestamp,
-          isDeleted: m.isDeleted,
-          isEdited: m.isEdited,
-          ...(m.editedAt ? { editedAt: m.editedAt.getTime() } : {}),
-          ...(proofs.authorship ? { authorship: proofs.authorship } : {}),
-          ...(proofs.editProof ? { editProof: proofs.editProof } : {}),
-          ...(proofs.deleteProof ? { deleteProof: proofs.deleteProof } : {}),
-          ...(proofs.restoredUnverified ? { restoredUnverified: true } : {}),
-        },
+      .saveMessagesIfAbsent(
+        [
+          {
+            id: m.id,
+            conversationId: liveConvId,
+            senderId: m.senderId,
+            content: m.content,
+            timestamp: m.timestamp instanceof Date ? m.timestamp.getTime() : Number(m.timestamp),
+            reactions,
+            serverTimestamp: m.serverTimestamp,
+            isDeleted: m.isDeleted,
+            isEdited: m.isEdited,
+            ...(m.editedAt ? { editedAt: m.editedAt.getTime() } : {}),
+            ...(proofs.authorship ? { authorship: proofs.authorship } : {}),
+            ...(proofs.editProof ? { editProof: proofs.editProof } : {}),
+            ...(proofs.deleteProof ? { deleteProof: proofs.deleteProof } : {}),
+            ...(proofs.restoredUnverified ? { restoredUnverified: true } : {}),
+          },
+        ],
         deviceKey()
       )
+      .then(async (written) => {
+        if (written.has(messageId)) return;
+        log(
+          `[OUTBOX] ${messageId.slice(0, 8)}… a row was stored under ${liveConvId.slice(0, 8)}… since the fold - this send is folded onto it`
+        );
+        await foldSend();
+      })
       .catch((e) => log(`[OUTBOX] Persist sent ${messageId.slice(0, 8)}… failed: ${String(e)}`))
       .finally(releaseRowWrite);
   }

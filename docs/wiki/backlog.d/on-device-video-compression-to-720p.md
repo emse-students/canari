@@ -1,6 +1,8 @@
 ## Reading owed - a video is compressed on the device to 720p and leaves without its metadata (owner, 2026-11-29; principle 1)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 **Built.** The compression half was already on `main` before the owner's decision: since #1327
 (2026-10-02) every video path - a picked chat attachment, a chat camera take (prepared by the outbox
@@ -28,3 +30,6 @@ picker (it hands the clip over unlabelled): the same reading. A clip with
 sound and a rotated one play upright with their sound.
 
 **2026-12-02, `1.8.5-alpha.5` (Mi 9T): the metadata half PASSES** ([readings](../device-verification.md#the-phone-readings-of-2026-12-02-morning-185-alpha5-video-metadata-the-admin-dot-the-solved-minesweeper-summary-the-iphone-push)). A 1080p MP4 carrying a GPS location atom, make, model, title, comment, artist, a 2020 creation time and named tracks, sent from the Files picker (labelled, then with no extension) arrives as a 1280x720 `video.mp4` of 2.3 MB (source 4.8 MB), and `exiftool` on the decrypted blob shows no GPS, device, key or user-data box, zeroed dates and neutral track handlers; the in-app camera take reads the same. **Owed**: the post path on the Mi 9T, the whole reading on the iPhone 12 (its TestFlight build is alpha.3, which predates #4365), and a clip with sound plus rotation metadata.
+
+
+**2026-12-03, `1.8.5-alpha.6` (iPhone 12): the metadata half PASSES on the iPhone** ([sitting](../device-verification.md#the-iphone-readings-of-2026-12-03-185-alpha3-after-a-night-then-testflight-185-alpha6-the-overnight-send-the-video-metadata-the-admin-dot-a-push)). A 10 s portrait library video sent into a DM shows the chip `video.mp4` and arrives as a 720x1280 H.264 + AAC blob of 1.9 MB with zeroed dates, neutral `Mediabunny` handlers and no `udta`, `meta`, `uuid`, `keys` or `ilst` box. The source clip's own tags were not inspected. **Owed**: the post path and a clip with a rotation tag proven against its source.

@@ -17,6 +17,7 @@ const HANDOFF_LANDING_PATH = '/auth/handoff';
 
 /** The 404 code of an estate that holds no signing key: its configured state, not a failure. */
 const HANDOFF_NOT_OFFERED = 'HANDOFF_NOT_OFFERED';
+const HANDOFF_SITE_NOT_ENABLED = 'HANDOFF_SITE_NOT_ENABLED';
 
 /**
  * The 403 codes of a person MiConnect itself must see first - the current terms, the Alumni link step
@@ -71,6 +72,13 @@ function showOpeningFeedback(): void {
 
 /** Said once per app run: an estate without the handoff opens every site plainly by design. */
 let notOfferedSaid = false;
+
+/**
+ * The sites whose flag this client holds ON and the server holds OFF, said once per app run each: a
+ * STATE (a server rolled back, or a build ahead of its server), not a failure of one tap, so
+ * repeating it on every tap would be noise. Still at `warn`: the two copies of the registry disagree.
+ */
+const siteNotEnabledSaid = new Set<string>();
 
 /**
  * `dest` as a log line may name it: its allowlist pattern (`/albums/{uuid}`, never the album id a
@@ -150,6 +158,15 @@ function urlWithoutHandoff(site: EcosystemSite, dest: string, err: unknown): str
   if (settled) {
     Log.i('ecosystemSite', `${site.id} opens through its MiConnect sign-in: ${settled}`);
     return signInSiteUrl(site, dest);
+  }
+  if (err instanceof ApiRefusalError && err.code === HANDOFF_SITE_NOT_ENABLED) {
+    if (!siteNotEnabledSaid.has(site.id)) {
+      siteNotEnabledSaid.add(site.id);
+      console.warn(
+        `[ecosystemSite] handoff to ${site.id} not minted, class=${err.code} (${err.status}) - the server holds this site's flag off while this build holds it on; it opens plainly for the rest of this run`
+      );
+    }
+    return plain;
   }
   const cls =
     err instanceof ApiRefusalError
@@ -283,8 +300,9 @@ export function openEcosystemSiteLink(href: string): boolean {
   return true;
 }
 
-/** Test seam: forgets that the not-offered state was said. */
+/** Test seam: forgets that the not-offered and site-not-enabled states were said. */
 export function resetEcosystemSiteForTests(): void {
   notOfferedSaid = false;
+  siteNotEnabledSaid.clear();
   opening.clear();
 }

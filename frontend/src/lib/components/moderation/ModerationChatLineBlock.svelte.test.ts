@@ -34,10 +34,13 @@ function line(content: ReportedLineVerdict): ReportedLiveChatLine {
 
 const mounted: (() => void)[] = [];
 
-function render(value: ReportedLiveChatLine | null): HTMLElement {
+function render(
+  value: ReportedLiveChatLine | null,
+  onHide?: (l: ReportedLiveChatLine) => Promise<void>
+): HTMLElement {
   const target = document.createElement('div');
   document.body.appendChild(target);
-  const component = mount(ModerationChatLineBlock, { target, props: { line: value } });
+  const component = mount(ModerationChatLineBlock, { target, props: { line: value, onHide } });
   flushSync();
   mounted.push(() => {
     unmount(component);
@@ -52,6 +55,18 @@ afterEach(() => {
 });
 
 describe('ModerationChatLineBlock', () => {
+  it('an open report draws the hide, which hands the line back (decision 18); a handled one draws none', async () => {
+    expect(render(line('verified')).querySelector('[data-moderation-chat-line-hide]')).toBeNull();
+    const onHide = vi.fn(async () => {});
+    const shown = line('verified');
+    const target = render(shown, onHide);
+    const button = target.querySelector<HTMLButtonElement>('[data-moderation-chat-line-hide]')!;
+    expect(button.textContent).toContain(m.moderation_chat_line_hide());
+    button.click();
+    flushSync();
+    expect(onHide).toHaveBeenCalledWith(shown);
+  });
+
   const cases: [ReportedLineVerdict, () => string][] = [
     ['verified', () => m.moderation_chat_line_verified()],
     ['altered', () => m.moderation_chat_line_altered()],
