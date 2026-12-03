@@ -2,6 +2,14 @@
 
 target: 1.8.5
 
+_2026-12-02: **production `push_mode` flipped `full` -> `wake` by the lead** (owner's yes of 2026-12-01:
+"dès la lecture réussie" on both phones). The Mi 9T read the wake on dev; the iPhone read the full push
+still arriving under `wake` (`PUSH_WAKE_DECLARED.ios` is false, so the flip changes nothing for iOS).
+Read back from `platform_config` and from production `/api/version` (`push.mode: wake`). Fifteen
+minutes later: 5 `[PUSH_SEND]` batches, all with a non-zero `mode=wake` count, 9 `[PUSH_WAKE] served`,
+no warning or error. Reverting is one `UPDATE` to `full`. What stays open here is the iOS declaration
+and step 2 (salon, social and form pushes)._
+
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
@@ -380,3 +388,5 @@ _2026-11-20, sitting [S15](../device-verification.md#the-readings-of-2026-11-20-
 5. **Once on in production**, update the register (section 8) and the privacy policy together: what
    Google and Apple receive becomes "a wake-up and an opaque id" for conversations; salons and social
    stay as they are until step 2.
+
+**2026-12-02, iPhone 12 on `1.8.5-alpha.3` under dev `push_mode = wake`** ([readings](../device-verification.md#the-phone-readings-of-2026-12-02-morning-185-alpha5-video-metadata-the-admin-dot-the-solved-minesweeper-summary-the-iphone-push)): with the app killed, and again suspended in the background, a text from another account draws its lock-screen card with the sender and the text and the tap opens the conversation. iOS is not wake-declared, so this is the FULL push still arriving (`hasAlertContent`, `hasMutableContent`), which is the point: flipping the switch changes nothing for the iPhone. The Mi 9T half passed on 2026-12-01.
