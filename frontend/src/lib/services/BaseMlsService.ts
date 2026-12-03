@@ -75,6 +75,7 @@ import {
   activeMlsStatePersister,
 } from '$lib/mls-client/mlsStatePersisterRegistry';
 import { RowsOwedLedger, type RowOwed } from '$lib/mls-client/rowsOwed';
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import {
   MAX_BURN_GENERATIONS,
   OwedSendBurnFailedError,
@@ -1059,6 +1060,12 @@ export abstract class BaseMlsService implements IMlsService {
    * checkpoint waits for before it exports ({@link oweRow}, {@link persistCheckpoint}).
    */
   private readonly rowsOwed = new RowsOwedLedger();
+
+  /**
+   * Checkpoints overlap, a re-seal under a new key overlaps nothing ({@link CheckpointTurns}): a
+   * checkpoint that read the old key must never land after the re-seal ({@link changeDeviceKey}).
+   */
+  private readonly checkpointTurns = new CheckpointTurns();
 
   /** See {@link IMlsService.oweRow}. */
   oweRow(): Promise<RowOwed> {
@@ -4977,6 +4984,12 @@ export abstract class BaseMlsService implements IMlsService {
     // minting, empty the slot, and let the next plain caller start a third round beside it - the
     // overlap this method exists to remove. The wait itself needs no clock: the predecessor is a
     // bounded round too, so it settles within its own deadline, and so on down the chain.
+    //
+    // THE ROUND'S OWN WORK NOW INCLUDES ONE WAIT (second review of #4375): on native the mint takes a
+    // shared checkpoint turn (`inSharedCheckpointTurn`), so it waits for a re-seal standing or queued.
+    // A re-seal is one write and bounded, but its time counts against this deadline. A round abandoned
+    // there still mints once the turn opens, under the NEW key read inside it: the bundles are sealed
+    // under the key the disk now holds, and publishing them is what the next round would do - harmless.
     const runBounded = (): Promise<DatedKeyPackage> =>
       raceDeadline('key-package-round', round(), KEY_PACKAGE_ROUND_DEADLINE_MS, (late) =>
         console.warn(
@@ -6183,6 +6196,54 @@ export abstract class BaseMlsService implements IMlsService {
    * sets the latch in the very transaction that refuses it.
    */
   async persistCheckpoint(options?: { endsDocumentOnRefusal?: boolean }): Promise<void> {
+    // A TURN BEFORE ANYTHING IS READ: a re-seal asked earlier runs first, and the key read below is
+    // the one it left ({@link CheckpointTurns}).
+    const endTurn = await this.checkpointTurns.shared();
+    try {
+      await this.checkpointBody(
+        'checkpoint',
+        // Read INSIDE the turn, at the write: a re-seal cannot move it until this checkpoint settled.
+        (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers),
+        options
+      );
+    } finally {
+      endTurn();
+    }
+  }
+
+  /**
+   * Runs a NATIVE WRITER OF `mls.bin` THAT IS NOT A CHECKPOINT (the key-package mint and forget,
+   * which export the state themselves) in a shared checkpoint turn ({@link CheckpointTurns}, review
+   * of #4375). Such a writer seals under a key it reads: read outside a turn, it could be the key a
+   * re-seal is moving away from, and its write land after the re-seal's - the state sealed under a
+   * key the vault no longer holds. So the writer reads its key INSIDE `write`, where no re-seal can
+   * move it until the write settled. What these writers still skip (the rows-before-ratchet holds and
+   * the ledgers) is an open entry of its own.
+   *
+   * NEVER NESTED: a writer calling this from inside a turn would wait for a re-seal queued behind
+   * that very turn.
+   */
+  protected async inSharedCheckpointTurn<T>(write: () => Promise<T>): Promise<T> {
+    const endTurn = await this.checkpointTurns.shared();
+    try {
+      return await write();
+    } finally {
+      endTurn();
+    }
+  }
+
+  /**
+   * THE ONE CHECKPOINT BODY, shared by {@link persistCheckpoint} and the re-seal of
+   * {@link changeDeviceKey}: the follower and latch refusals, both holds of rows before ratchet in
+   * their order, the ledgers staged in the same write (restaged on a failure), the decrypt gate
+   * reopened at the capture where the platform has one. Only the WRITER differs - the current key's
+   * checkpoint, or the re-seal under the new key - so neither path can drift from the other.
+   */
+  private async checkpointBody(
+    what: 'checkpoint' | 're-seal',
+    write: (latch: MlsStateWriteLatch, ledgers?: StateLedgerChanges) => Promise<void>,
+    options?: { endsDocumentOnRefusal?: boolean }
+  ): Promise<void> {
     // A CHECKPOINT HOLDS THE LEAD FROM ITS EXPORT UNTIL ITS PUT SETTLED (`leadHolds.ts`): the
     // session it belongs to may end while it seals, and given up then, the latch refuses the put as a
     // follower's. NOT across the row waits before the export (second review of #4053): those end when
@@ -6212,8 +6273,8 @@ export abstract class BaseMlsService implements IMlsService {
           Log.i(
             'MLS',
             leaderLockReleasedForUnload()
-              ? 'checkpoint not written: this tab released the leader lock to unload - a tab elected after it reads the state on disk, so nothing is written over it'
-              : `checkpoint not written: this tab does not own the MLS state (${getTabLeadership()}) - its copy is read-only and the leader tab writes it. Said once per page.`
+              ? `${what} not written: this tab released the leader lock to unload - a tab elected after it reads the state on disk, so nothing is written over it`
+              : `${what} not written: this tab does not own the MLS state (${getTabLeadership()}) - its copy is read-only and the leader tab writes it. Said once per page.`
           );
         }
         throw new MlsStateWriteRefusedError('follower-tab');
@@ -6233,7 +6294,7 @@ export abstract class BaseMlsService implements IMlsService {
       let releaseRows: () => void = () => {};
       try {
         releaseRows = await this.holdRowsForExport();
-        releaseLead = takeLeadHold('checkpoint');
+        releaseLead = takeLeadHold(what);
         const ledgers = emitted ? this.stageCheckpointLedgers(emitted) : undefined;
         // What this write holds of the inbound frames, read BEFORE it exports: a frame applied while it
         // seals is not in it ({@link durableApplied}).
@@ -6242,8 +6303,7 @@ export abstract class BaseMlsService implements IMlsService {
         // applies the ledgers and exports in this same turn, so every mark staged describes an advance
         // the export holds.
         try {
-          const writing = this.writeCheckpoint(
-            this.currentDeviceKeyB64,
+          const writing = write(
             {
               isEnded: () => this.stateWritesEnded === true,
               holdsNoLead: refusesCommitsHere,
@@ -6442,13 +6502,29 @@ export abstract class BaseMlsService implements IMlsService {
    * how they re-encrypt, and the bookkeeping either happens for both or is forgotten by one. The
    * field moves only AFTER the impl resolves - a re-seal that threw leaves the durable blob under
    * the old key, so the old key is what still describes it.
+   *
+   * THE RE-SEAL IS A CHECKPOINT UNDER ANOTHER KEY, AND RUNS THE SAME BODY ({@link checkpointBody},
+   * rows before ratchet, reviews of #3851 and #4375): the frames between their decrypt and their row,
+   * then the rows the observers hold in memory, are stored before the export; the ledgers are staged
+   * into the same write (restaged if it fails). A row that cannot be stored REFUSES the change
+   * ({@link MlsCheckpointNotWrittenError} at `rows`): nothing was re-sealed, the key does not move,
+   * and the caller's interrupted change is finished by the recovery. It runs in an EXCLUSIVE turn
+   * ({@link CheckpointTurns}), so no checkpoint holding the old key lands after it.
    */
   async changeDeviceKey(newDeviceKeyB64: string): Promise<void> {
     if (this.stateWritesEnded === true) throw new MlsStateWriteRefusedError('ended');
-    await this.changeDeviceKeyImpl(newDeviceKeyB64, {
-      isEnded: () => this.stateWritesEnded === true,
-    });
-    this.currentDeviceKeyB64 = newDeviceKeyB64;
+    // AN EXCLUSIVE TURN: every checkpoint in flight settles under the old key first, and none starts
+    // until the key below has moved - a checkpoint landing after the re-seal under the old key left
+    // the state sealed under a key the vault no longer holds (review of #4375).
+    const endTurn = await this.checkpointTurns.exclusiveTurn();
+    try {
+      await this.checkpointBody('re-seal', (latch, ledgers) =>
+        this.changeDeviceKeyImpl(newDeviceKeyB64, latch, ledgers)
+      );
+      this.currentDeviceKeyB64 = newDeviceKeyB64;
+    } finally {
+      endTurn();
+    }
   }
 
   /**
@@ -6757,7 +6833,8 @@ export abstract class BaseMlsService implements IMlsService {
   /** `latch`: as on {@link writeCheckpoint}, read at the put. */
   protected abstract changeDeviceKeyImpl(
     newDeviceKeyB64: string,
-    latch: MlsStateWriteLatch
+    latch: MlsStateWriteLatch,
+    ledgers?: StateLedgerChanges
   ): Promise<void>;
   protected abstract generateKeyPackageImpl(deviceKeyB64: string): Promise<DatedKeyPackage>;
   abstract publishKeyPackage(keyPackage: DatedKeyPackage): Promise<void>;
