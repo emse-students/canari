@@ -80,6 +80,8 @@
   import { resolve } from '$app/paths';
   import { SAFE_LEFT, SAFE_RIGHT, sideSafePadding } from '$lib/utils/sideSafeArea';
   import { loadFlagPrimary, saveFlagPrimary } from '$lib/minesweeper/controls';
+  import { cheatVerdict, createCheatWatch, watchMove, watchReveal } from '$lib/minesweeper/cheat';
+  import { springTrap } from '$lib/minesweeper/trap';
   import { m } from '$lib/paraglide/messages';
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
 
@@ -185,6 +187,11 @@
    * back. Plain, not reactive: the template never reads it.
    */
   let moves: TimedMove[] = [];
+  /**
+   * What a RANKED game has shown of a cheat (`cheat.ts`): its pace, and the reveals the numbers could not have
+   * told safe. A fresh one with every game; unranked games are not watched, nothing of them is submitted.
+   */
+  let cheatWatch = createCheatWatch();
   /** Set once `startMinesweeperChallenge` succeeds; null means casual (unranked) play. */
   let challengeId = $state<string | null>(null);
   let rankedMode = $state(false);
@@ -320,6 +327,7 @@
     vp.stopGlide();
     clearLongPressTimer();
     moves = [];
+    cheatWatch = createCheatWatch();
     submitMessage = null;
     submitError = false;
     submitPending = false;
@@ -607,12 +615,28 @@
     pressedCell = null;
   }
 
+  /**
+   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace, leaps or rhythm no hand holds, or reveals
+   * the numbers could not have told safe, past one chance in a million) has a mine put under the cell it is
+   * about to open (`trap.ts`), so the game is lost the way an unlucky one is. Nothing is said, and the line below
+   * is deliberately plain: the console is where a cheater reads. The server judges the same evidence on the
+   * log it receives, which is what holds when this client is patched.
+   */
+  function guardRankedReveal(index: number, t: number) {
+    watchMove(cheatWatch, t, index % board.width, Math.floor(index / board.width));
+    watchReveal(cheatWatch, board, index);
+    if (cheatVerdict(cheatWatch) === null) return;
+    if (springTrap(board, index)) console.debug('[minesweeper] reveal settled', { index });
+  }
+
   function dig(x: number, y: number) {
     if (board.status !== 'playing') return;
     const cell = board.cells[y * board.width + x];
     // Ghost taps after a long-press flag must not log a no-op reveal (breaks server replay).
     if (cell.state === 'flagged') return;
-    moves.push({ type: 'reveal', x, y, t: moveTime() });
+    const t = moveTime();
+    if (rankedMode && challengeId) guardRankedReveal(y * board.width + x, t);
+    moves.push({ type: 'reveal', x, y, t });
     revealCell(board, x, y);
     commit();
     handlePostMove();
@@ -622,7 +646,9 @@
     if (board.status !== 'playing') return;
     const cell = board.cells[y * board.width + x];
     if (cell.state === 'revealed') return;
-    moves.push({ type: 'flag', x, y, t: moveTime() });
+    const t = moveTime();
+    if (rankedMode && challengeId) watchMove(cheatWatch, t, x, y);
+    moves.push({ type: 'flag', x, y, t });
     toggleFlag(board, x, y);
     commit();
     handlePostMove();

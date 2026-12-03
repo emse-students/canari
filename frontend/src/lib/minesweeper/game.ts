@@ -1747,13 +1747,15 @@ export interface VerifyResult {
 /**
  * Replays `moves` on a fresh board generated from `seed` by the named `generator` (the one the
  * challenge was issued with; 1 for a challenge that predates versions).
- * Server anti-cheat uses this: a score is accepted only when replay ends in `won`.
+ * Server anti-cheat uses this: a score is accepted only when replay ends in `won`. `observe` is told of each
+ * move before it is applied, to judge the game by what the board showed then; it cannot change the replay.
  */
 export function verifySolve(
   seed: string,
   moves: ReadonlyArray<MinesweeperMove>,
   config: MinesweeperConfig = CHALLENGE,
-  generator: GeneratorVersion = 1
+  generator: GeneratorVersion = 1,
+  observe?: (board: MinesweeperBoard, move: MinesweeperMove, index: number) => void
 ): VerifyResult {
   if (moves.length === 0) {
     return { ok: false, status: 'playing', reason: 'no_moves' };
@@ -1763,7 +1765,7 @@ export function verifySolve(
   }
 
   const board = createBoard(config, seed, generator);
-  for (const move of moves) {
+  for (const [index, move] of moves.entries()) {
     if (board.status !== 'playing') break;
     if (!Number.isInteger(move.x) || !Number.isInteger(move.y)) {
       return {
@@ -1773,6 +1775,8 @@ export function verifySolve(
         generation: board.generationReport,
       };
     }
+    // The evidence of a cheat reads the board as the player saw it, BEFORE the move (`cheat.ts`); it changes nothing.
+    observe?.(board, move, index);
     if (move.type === 'reveal') revealCell(board, move.x, move.y);
     else if (move.type === 'flag') toggleFlag(board, move.x, move.y);
     else

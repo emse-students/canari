@@ -18,6 +18,14 @@ import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
+import {
+  cheatVerdict,
+  createCheatWatch,
+  leapFault,
+  paceFault,
+  rhythmFault,
+  watchReveal,
+} from './cheat';
 import { implausiblePace, timingsFault, type TimedMove } from './minesweeper.timings';
 import { journalModerationAct } from '../moderation/moderation-journal';
 import {
@@ -306,6 +314,26 @@ export class MinesweeperService {
       throw new BadRequestException(`Move timings do not match the game: ${fault}`);
     }
 
+    // A pace, hops between distant regions, or a rhythm no hand makes, that no hand holds (`cheat.ts`, owner 2026-12-02): a loop opening
+    // the board from the console. Checked before the replay, which is the expensive part, and refused
+    // whatever the board says.
+    const rhythm = rhythmFault(dto.moves);
+    const handFault = paceFault(dto.moves.map((m) => m.t))
+      ? 'impossible_pace'
+      : leapFault(dto.moves)
+        ? 'impossible_leaps'
+        : rhythm
+          ? `impossible_${rhythm}`
+          : null;
+    if (handFault) {
+      challenge.status = 'rejected';
+      await this.challenges.save(challenge);
+      this.logger.warn(
+        `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${dto.moves.length} claimed=${dto.claimedDurationMs}`
+      );
+      throw new BadRequestException('Solve verification failed: implausible');
+    }
+
     const moves: MinesweeperMove[] = dto.moves.map((m) => ({
       type: m.type,
       x: m.x,
@@ -328,6 +356,7 @@ export class MinesweeperService {
       throw new ServiceUnavailableException('Challenge was issued with an unknown generator');
     }
 
+    const watch = createCheatWatch();
     const result = verifySolve(
       challenge.seed,
       moves,
@@ -336,7 +365,11 @@ export class MinesweeperService {
         height: challenge.height,
         mineCount: challenge.mineCount,
       },
-      challenge.generatorVersion as GeneratorVersion
+      challenge.generatorVersion as GeneratorVersion,
+      // Each reveal is judged on the board as the player saw it: a guess that survives adds its odds.
+      (board, move) => {
+        if (move.type === 'reveal') watchReveal(watch, board, move.y * board.width + move.x);
+      }
     );
 
     if (result.generation?.fellBack) {
@@ -354,6 +387,16 @@ export class MinesweeperService {
         `minesweeper reject replay user=${userId} id=${challengeId} reason=${result.reason}`
       );
       throw new BadRequestException(`Solve verification failed: ${result.reason ?? 'invalid'}`);
+    }
+
+    // A win that survived more guesses than luck allows (`cheat.ts`): one chance in a million of an honest game.
+    if (cheatVerdict(watch) === 'odds') {
+      challenge.status = 'rejected';
+      await this.challenges.save(challenge);
+      this.logger.warn(
+        `minesweeper reject cheat_odds user=${userId} id=${challengeId} guesses=${watch.guesses} odds=${Math.exp(watch.logOdds).toExponential(2)}`
+      );
+      throw new BadRequestException('Solve verification failed: implausible');
     }
 
     const durationMs = dto.claimedDurationMs;
