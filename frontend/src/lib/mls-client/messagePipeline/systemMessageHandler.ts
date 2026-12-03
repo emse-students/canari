@@ -2041,18 +2041,21 @@ export async function handleSystemEvent(
       // carries them even when every message is withheld). Its entries are the relayer's word about
       // what others did, so they are taken UNVERIFIED, only about current members of the tree, dated
       // within the bundle's server time - and a broadcast or a replayed bundle carries none at all.
-      // And the group's dated name - from the inviter's JOIN PUSH only, like the nicknames: it is
-      // how a member admitted after the last rename learns the name from the members rather than
-      // from the server's list (`groupName.ts`). Bounded by the push's own server time, and taken
-      // only onto a row no frame has dated yet.
-      if (joinPush && bundleState?.groupName !== undefined) {
+      // And the group's dated name - from the inviter's JOIN PUSH, or from the REGISTER ANSWER this
+      // device asked for (like the nicknames): it is how a member admitted after the last rename
+      // learns the name from the members. Since sealed names step 3 the server's list names no group
+      // a current build created or renamed, so a newcomer whose join push never came (offline when
+      // it was admitted) learns the name ONLY from the register answer. Bounded by the bundle's own
+      // server time, and taken only onto a row no frame has dated yet - the same rule for both.
+      if ((joinPush || registerAnswer) && bundleState?.groupName !== undefined) {
+        const how = joinPush ? 'join push' : 'register answer';
         const restated = boundedRestatedGroupName(
           bundleState.groupName,
           deliveryMeta?.queuedCreatedAt
         );
         if ('refused' in restated) {
           console.error(
-            `[GROUP_NAME] REFUSED the name ${senderNorm.slice(0, 8)}'s join push restates for ${convoKey.slice(0, 8)}…: ${GROUP_NAME_REFUSAL_TEXT[restated.refused]}`
+            `[GROUP_NAME] REFUSED the name ${senderNorm.slice(0, 8)}'s ${how} restates for ${convoKey.slice(0, 8)}…: ${GROUP_NAME_REFUSAL_TEXT[restated.refused]}`
           );
         } else {
           const held = conversations.get(convoKey);
@@ -2062,15 +2065,15 @@ export async function handleSystemEvent(
             conversations.set(convoKey, named.row);
             await saveConversation?.(convoKey).catch((e: unknown) => {
               log(
-                `[GROUP_NAME] name of ${convoKey.slice(0, 8)}… taken from the join push but not persisted: ${String(e)}`
+                `[GROUP_NAME] name of ${convoKey.slice(0, 8)}… taken from the ${how} but not persisted: ${String(e)}`
               );
             });
             log(
-              `[GROUP_NAME] name of ${convoKey.slice(0, 8)}… dated ${restated.kept.at} taken from ${senderNorm.slice(0, 8)}'s join push`
+              `[GROUP_NAME] name of ${convoKey.slice(0, 8)}… dated ${restated.kept.at} taken from ${senderNorm.slice(0, 8)}'s ${how}`
             );
           } else if (named) {
             log(
-              `[GROUP_NAME] name ${senderNorm.slice(0, 8)}'s join push restates for ${convoKey.slice(0, 8)}… not taken: ${GROUP_NAME_SKIP_TEXT[named.skipped]}`
+              `[GROUP_NAME] name ${senderNorm.slice(0, 8)}'s ${how} restates for ${convoKey.slice(0, 8)}… not taken: ${GROUP_NAME_SKIP_TEXT[named.skipped]}`
             );
           }
         }

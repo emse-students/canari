@@ -707,6 +707,43 @@ test's expectation.
   then:** a link minted before this build shows "a group" until it is re-shared. The `[LEGACY]` count
   is read first, so the cost is measured before it is paid.
 
+### Removal once `minClientVersion` passes `1.8.6` - the server still accepting and serving a group's name (2026-12-01)
+
+- **What.** Since sealed names step 3 part 2 ([sealed-names](protocols/sealed-names.md#step-3-part-2---built-2026-12-01-this-build-never-tells-the-server-a-groups-name)),
+  this build sends no `name` when it creates a group and no `PATCH mls/groups/:groupId` when it
+  renames one. The server is UNCHANGED: it still stores a name a build up to `1.8.5` sends (create,
+  rename, and that build's owed-copy re-write), and still answers `dm_groups.name` in the group list,
+  the group row, the invite preview, the push `groupName` and the join-ask push - because a `1.8.5`
+  dead-app push titles a named group from `groupName` alone, and its undated rows read the list.
+- **The client's shape at rest.** A row an older build saved may hold `nameSync.serverCopy` (a copy
+  it still owed). This build drops the half on read, said once per process at INFO
+  (`[LEGACY] stored nameSync owes a server copy of a group name`, `noteLegacyServerCopyDropped` in
+  `groupName.ts`), and the row's next save removes it. Not retired by a floor (it is AT REST); it is
+  inert, and the branch goes when the line has been silent on production for a week.
+- **Accepted meanwhile (owner's order: build now, ship in `1.8.6`).** Principle 1 of
+  [Nos principes](../principes.md) ranks first, so the server stops learning new names now, at these
+  costs, each until the device updates (a `1.8.6` device titles a killed app's notification from its
+  own copy, slice B):
+  - a NEW named group has no name on the server: a killed app's notification on a build below
+    `1.8.6` titles it by the members' first names, never its name;
+  - a group renamed by a `1.8.6` device keeps its OLD name in the server's list and push: a build
+    below `1.8.6` titles its killed-app notification by that old name, and its rare undated row may
+    show it;
+  - the join-request push composes its text from the server's name, so for a group a `1.8.6` device
+    created it ends in "la conversation" on every build, until slice C composes it on the device;
+  - a `1.8.3`-`1.8.5` newcomer admitted through the register answer (the sealed history bundle, no
+    join push) cannot learn a new group's name from it - only `1.8.6` reads the name there - and
+    shows the group by its members until the next rename. Unreachable by a fix: the reader is the
+    older build.
+- **Removal condition.** The floor `1.8.6` on both estates AND the native device-held name copy
+  (slice B of the backlog entry) shipped: then slice C - the create route refuses a group `name`,
+  the rename route goes, the list, the row, the invite preview and both pushes stop naming a group -
+  and slice D, the HELD migration nulling `dm_groups.name` for groups (`"isGroup" = true` only: a
+  DM's row holds its canonical `self::peer` key there, which is no name).
+- **Measured by.** `[CREATE_GROUP]` lines with `isGroup=true` and a non-zero `nameBytes=`, and every
+  `[RENAME_GROUP]` line, in chat-delivery's log fall to zero as devices update; read them before
+  slice C.
+
 ### Removal once `minClientVersion` passes the release carrying "Mes notes" - a self group kept from a build that does not know it (2026-11-22)
 
 - **The shim.** A build before "Mes notes" reads a self group (`dm_groups.kind = 'self'`, migration

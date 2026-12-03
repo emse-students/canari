@@ -8381,12 +8381,14 @@ choose, and the label is composed from what each device already holds.
   (`notificationGroupName` takes the resolved title for a group, `useMessaging`).
 - **A push raised while the app is DEAD** (2026-11-27, the owner's entry of 2026-11-17) is titled
   the same way, composed ON THE PHONE by the one native copy of the rule,
-  `src-tauri/src/mobile/unnamed_group_label.rs`, which every native push composer calls when the
-  push declares a group (`isGroup`) and names none: the Android FCM service
-  (`nativeUnnamedGroupTitle`), and on iOS both the extension (`unnamedGroupTitle`) and the app
-  process (`CanariUnnamedGroupTitle`, `canari_push.mm`, reading the copies in the app's data
-  directory) through `canari_native_unnamed_group_title`; `messageNotificationShape.test.ts` pins the
-  two iOS call sites and both headers:
+  `src-tauri/src/mobile/unnamed_group_label.rs`, which every native push composer calls for EVERY
+  push that declares a group (`isGroup`; since sealed names slice B the device's own copy of the
+  group's name, `group_names.json`, answers first, then a name the push still carries, then the
+  members - [sealed-names](../../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device)):
+  the Android FCM service (`groupTitle`, through `nativeUnnamedGroupTitle`), and on iOS both the
+  extension (`groupTitle`) and the app process (`CanariGroupTitle`, `canari_push.mm`, reading the
+  copies in the app's data directory) through `canari_native_unnamed_group_title`;
+  `messageNotificationShape.test.ts` pins the call sites and both headers:
   - **who** is the group's current tree after the push catch-up: the push decrypt answers
     `treeMembers` (canonical user ids, sorted) from the state it just decrypted with, after its
     in-memory commit catch-up (`with_tree_members`, `background.rs`) - every commit it applied,

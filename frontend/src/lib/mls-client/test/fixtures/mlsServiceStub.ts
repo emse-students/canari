@@ -140,7 +140,6 @@ export function createMlsServiceStub(
     // classifies as an install failure.
     undismissGroup: vi.fn().mockResolvedValue(undefined),
     forceLeaveGroup: vi.fn().mockResolvedValue(undefined),
-    renameGroup: vi.fn().mockResolvedValue(undefined),
     setGroupImage: vi.fn().mockResolvedValue(undefined),
     deleteGroupOnServer: vi.fn().mockResolvedValue(undefined),
     removeMemberFromServer: vi.fn().mockResolvedValue(undefined),

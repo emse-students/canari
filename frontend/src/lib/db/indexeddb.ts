@@ -1001,7 +1001,7 @@ export class IndexedDbStorage implements IStorage {
         nameRenameAt,
         nameRenamedBy,
       }),
-      ...nameSyncField(parseNameSync(nameSync)),
+      ...nameSyncField(parseNameSync(nameSync, r.id)),
       lifecycle: normalizeConversationLifecycle(r.lifecycle, r.isReady),
       readWatermarks: parseReadWatermarks(r.readWatermarks),
       serverReadWatermarks: parseReadWatermarks(r.serverReadWatermarks),

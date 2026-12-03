@@ -229,7 +229,7 @@ static NSLock *g_cacheLock = nil;
 @property(nonatomic, assign) BOOL hasVideo;
 // The people in the group's current tree after the push catch-up, as Rust read them after its commit
 // catch-up (`treeMembers`, re-serialised as a JSON array of user ids): what an UNNAMED group's
-// banner is titled by (CanariUnnamedGroupTitle). nil when the answer carried none, with Rust's
+// banner is titled by (CanariGroupTitle). nil when the answer carried none, with Rust's
 // reason in `treeMembersError` when it could not read the tree.
 @property(nonatomic, copy, nullable) NSString *treeMembersJson;
 @property(nonatomic, copy, nullable) NSString *treeMembersError;
@@ -1375,7 +1375,10 @@ static CanariDecryptedMessage *_Nullable CanariTryDecryptWithCommitCatchup(
  * Each line is SEALED under the install's native cache key before it touches the disk. With no key
  * the entry is NOT written - never in the clear: the message is still on the server.
  */
-static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId) {
+// `cacheKey`: the install's cache key when the caller already read it for this push, nil to read it
+// here.
+static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId,
+                                      NSString *_Nullable cacheKey) {
   NSData *entryData = [NSJSONSerialization dataWithJSONObject:entry options:0 error:nil];
   if (entryData == nil) {
     NSLog(@"[CanariPush] writeFcmCache: JSON encoding failed");
@@ -1383,8 +1386,8 @@ static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId) 
   }
   NSString *plainLine =
       [[NSString alloc] initWithData:entryData encoding:NSUTF8StringEncoding];
-  char *sealedPtr = canari_native_seal_cache_line(CanariRetrieveNativeCacheKey().UTF8String,
-                                                  plainLine.UTF8String);
+  char *sealedPtr = canari_native_seal_cache_line(
+      (cacheKey ?: CanariRetrieveNativeCacheKey()).UTF8String, plainLine.UTF8String);
   if (sealedPtr == nil) {
     NSLog(@"[CanariPush] writeFcmCache: ERROR no cache key - entry NOT written messageId=%@",
           [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
@@ -1423,7 +1426,7 @@ static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId) 
 
 static void CanariWriteFcmCache(NSString *groupId, NSString *senderId, NSString *senderName,
                                 NSString *groupName, NSNumber *isGroup,
-                                CanariDecryptedMessage *msg) {
+                                CanariDecryptedMessage *msg, NSString *cacheKey) {
   if (msg.messageId.length == 0) {
     return;
   }
@@ -1448,7 +1451,7 @@ static void CanariWriteFcmCache(NSString *groupId, NSString *senderId, NSString 
   if (msg.mediaKind.length > 0) {
     entry[@"mediaKind"] = msg.mediaKind;
   }
-  CanariAppendFcmCacheEntry(entry, msg.messageId);
+  CanariAppendFcmCacheEntry(entry, msg.messageId, cacheKey);
 }
 
 /**
@@ -1486,7 +1489,7 @@ static void CanariWriteSentMessageToCache(NSString *groupId, NSString *selfUserI
           @"its sentAt until the app dates it",
           [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
   }
-  CanariAppendFcmCacheEntry(entry, messageId);
+  CanariAppendFcmCacheEntry(entry, messageId, nil);
 }
 
 /**
@@ -4855,24 +4858,28 @@ static void CanariCallKitSetup(void) {
   NSLog(@"[CanariCallKit] PushKit registry + CallKit provider installed");
 }
 
-// The title of a push for an UNNAMED group - its other members' first names, the app's label - or
-// nil, when the banner keeps "Conversation de groupe". Composed by Rust
+// The title of a push for a GROUP, or nil when the banner keeps "Conversation de groupe": the name
+// the device holds for it, else `serverName` when the push still carries one (a server before sealed
+// names slice C), else its other members' first names. Composed by Rust
 // (`canari_native_unnamed_group_title`, the one native copy of the app's rule, the extension's too)
-// from the current tree the decrypt of `decrypted` caught up to and the name copies in the app's data directory, the ones
-// CanariReadDisplayNames and CanariReadConversationNicknames read; nothing about it rode the push.
-// Every reason there is none is said here: Rust's own log reaches no logger on this path. Twin of
-// the extension's `unnamedGroupTitle` and Android's `CanariFirebaseMessagingService.unnamedGroupTitle`.
-static NSString *_Nullable CanariUnnamedGroupTitle(NSString *groupId,
-                                                   CanariDecryptedMessage *_Nullable decrypted) {
+// from the copies in the app's data directory - `group_names.json`, and for the members the current
+// tree the decrypt of `decrypted` caught up to with the copies CanariReadDisplayNames and
+// CanariReadConversationNicknames read; nothing about it rode the push. A message this process
+// could not open has no tree, but its group's name is still read. Every reason there is none is said
+// here: Rust's own log reaches no logger on this path. Twin of the extension's `groupTitle` and
+// Android's `CanariFirebaseMessagingService.groupTitle`.
+static NSString *_Nullable CanariGroupTitle(NSString *groupId,
+                                            CanariDecryptedMessage *_Nullable decrypted,
+                                            NSString *serverName, NSString *cacheKey) {
+  NSString *members = @"";
   if (decrypted == nil) {
-    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ unreadable message - no tree to name, the generic title",
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ unreadable message - no tree to name, only a name the device holds",
           groupId);
-    return nil;
-  }
-  if (decrypted.treeMembersJson == nil) {
-    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR the decrypt answer named no tree members (%@) - the generic title",
+  } else if (decrypted.treeMembersJson == nil) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR the decrypt answer named no tree members (%@) - only a name the device holds",
           groupId, decrypted.treeMembersError ?: @"absent"); // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
-    return nil;
+  } else {
+    members = decrypted.treeMembersJson;
   }
   CanariPushContext *ctx = CanariLoadPushContext();
   if (ctx == nil) {
@@ -4886,8 +4893,9 @@ static NSString *_Nullable CanariUnnamedGroupTitle(NSString *groupId,
   }
   char *raw = canari_native_unnamed_group_title(dir.UTF8String, ctx.userId.UTF8String,
                                                 groupId.UTF8String,
-                                                decrypted.treeMembersJson.UTF8String,
-                                                (ctx.locale ?: @"").UTF8String);
+                                                members.UTF8String,
+                                                (ctx.locale ?: @"").UTF8String,
+                                                cacheKey.UTF8String);
   if (raw == NULL) {
     NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR the title call returned nothing - the generic title",
           groupId);
@@ -4899,7 +4907,31 @@ static NSString *_Nullable CanariUnnamedGroupTitle(NSString *groupId,
   id parsed = jsonData == nil ? nil : [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
   NSDictionary *answer = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
   id label = answer[@"label"];
-  if ([label isKindOfClass:[NSString class]] && [(NSString *)label length] > 0) {
+  BOOL hasLabel = [label isKindOfClass:[NSString class]] && [(NSString *)label length] > 0;
+  NSString *nameReason =
+      [answer[@"nameReason"] isKindOfClass:[NSString class]] ? answer[@"nameReason"] : @"";
+  if (hasLabel && [answer[@"source"] isEqual:@"sealed"]) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ titled by the name the device holds", groupId);
+    return label;
+  }
+  if (serverName.length > 0) {
+    // Said ONCE per process per group: the line measures the drain until slice C.
+    static NSMutableSet<NSString *> *legacyTitled = nil;
+    static dispatch_once_t legacyOnce;
+    dispatch_once(&legacyOnce, ^{
+      legacyTitled = [NSMutableSet set];
+    });
+    BOOL firstTime = NO;
+    @synchronized(legacyTitled) {
+      firstTime = ![legacyTitled containsObject:groupId];
+      [legacyTitled addObject:groupId];
+    }
+    if (firstTime)
+      NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ [LEGACY] titled by the name the push carried - the device holds none (%@)",
+            groupId, nameReason); // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+    return serverName;
+  }
+  if (hasLabel) {
     NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ titled by its members' first names", groupId);
     return label;
   }
@@ -4908,9 +4940,10 @@ static NSString *_Nullable CanariUnnamedGroupTitle(NSString *groupId,
   long unknown = [answer[@"unknown"] respondsToSelector:@selector(longValue)]
                      ? [answer[@"unknown"] longValue]
                      : 0;
-  // A group of one, a member the phone has never named (added while the app was away), or a phone
-  // that never resolved a name: ordinary states. Anything else is a fault.
-  if ([@[ @"alone", @"name-unknown", @"no-name-file", @"other-account" ] containsObject:reason]) {
+  // A group of one, a member the phone has never named (added while the app was away), a phone that
+  // never resolved a name, or a message with no tree to read: ordinary states. Anything else is a fault.
+  if ([@[ @"alone", @"name-unknown", @"no-name-file", @"other-account", @"no-tree" ]
+          containsObject:reason]) {
     NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ no label (%@ unknown=%ld) - the generic title",
           groupId, reason, unknown);
   } else {
@@ -4975,6 +5008,9 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
         CanariConversationNicknameLookup(CanariLoadPushContext().userId, NO, groupId,
                                          @"[NOTIF_NAME]")(senderId)
             ?: senderName;
+    // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
+    // group's sealed name, so a missing key is said once, not once per reader.
+    NSString *cacheKey = CanariRetrieveNativeCacheKey();
     NSString *body = decrypted.text;
     if (body.length == 0) {
       if (queuedMessageId.length > 0) {
@@ -4983,15 +5019,15 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
       }
       body = CanariBuildFallbackText(shownName, groupName, isGroup);
     } else {
-      CanariWriteFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted);
+      CanariWriteFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, cacheKey);
     }
 
-    // AN UNNAMED GROUP IS TITLED BY ITS MEMBERS' FIRST NAMES, as the app's list draws it (owner,
-    // 2026-11-17) - composed here, on the phone, from the group's current tree after the push catch-up; nothing
-    // about it rode the push. The cache row above keeps the push's empty name.
+    // A GROUP IS TITLED BY THE NAME THE DEVICE HOLDS (sealed names, slice B), for EVERY group push:
+    // the one Rust rule reads the copy in the data directory, else a name the push still carries,
+    // else the members' first names (owner, 2026-11-17).
     NSString *titleName = groupName;
-    if (groupName.length == 0 && isGroup != nil && isGroup.boolValue) {
-      titleName = CanariUnnamedGroupTitle(groupId, decrypted) ?: groupName;
+    if (isGroup != nil && isGroup.boolValue) {
+      titleName = CanariGroupTitle(groupId, decrypted, groupName, cacheKey) ?: groupName;
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{

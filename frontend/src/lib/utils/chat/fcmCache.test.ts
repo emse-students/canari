@@ -349,9 +349,12 @@ describe('placeholderIdentityForPushEntry - the kind comes from the wire, not fr
     const id = placeholderIdentityForPushEntry(entry({ groupName: '', isGroup: true }), SELF);
 
     expect(id.conversationType).toBe('group');
-    // Nothing to label it with, so it keeps the last resort - but it is not given a peer.
+    // It is not given a peer, and it is labelled by its ID - never the sender's name, which would
+    // sit in the list as that person's DM and which the label repair cannot recognise (sealed
+    // names, step 3: every group push names no group once the server stops knowing the names).
     expect(id.directPeerId).toBeUndefined();
-    expect(id.name).toBe('Someone');
+    expect(id.name).toBe(GROUP_ID);
+    expect(id.contactName).toBe(GROUP_ID);
   });
 
   it('says group even when the push carried no name key at all', () => {

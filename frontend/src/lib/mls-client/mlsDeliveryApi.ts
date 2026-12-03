@@ -2952,20 +2952,6 @@ export class MlsDeliveryApi {
   }
 
   /**
-   * Renames a group on the server. Throws on non-2xx, and `NotFromApiError` on a 2xx that is not the
-   * API's (`{ status: 'renamed' }`): a portal's `200` renamed nothing.
-   */
-  async renameGroup(groupId: string, name: string): Promise<void> {
-    const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}`, {
-      method: 'PATCH',
-      headers: await this.auth({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ name }),
-    });
-    if (!res.ok) throw await refusalFromResponse(res, 'Rename failed');
-    assertAnsweredByApi(res, `PATCH /api/mls/groups (group ${groupId.slice(0, 8)})`);
-  }
-
-  /**
    * Sets or clears (mediaId=null) the group's avatar on the server. Throws on non-2xx, and
    * `NotFromApiError` on a 2xx that is not the API's (`{ status: 'updated', imageMediaId }`).
    */
