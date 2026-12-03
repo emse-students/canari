@@ -41,24 +41,24 @@
 
 /** A game with more than this many moves inside {@link PACE_WINDOW_MS} was not played by a hand. */
 export const PACE_LIMIT_MOVES = 12;
-export const PACE_WINDOW_MS = 1000;
+const PACE_WINDOW_MS = 1000;
 
 /** Two moves closer in time than this are one gesture's reach; farther in space than {@link LEAP_CELLS}, a leap. */
-export const LEAP_GAP_MS = 100;
-export const LEAP_CELLS = 15;
+const LEAP_GAP_MS = 100;
+const LEAP_CELLS = 15;
 /** This many leaps in a game are no hand. */
 export const LEAP_LIMIT = 10;
 
 /** Over this many consecutive gaps between moves... */
 export const REGULAR_WINDOW = 100;
 /** ...a spread (standard deviation over the mean) under this is a metronome, not a hand. */
-export const REGULAR_CV_FLOOR = 0.2;
+const REGULAR_CV_FLOOR = 0.2;
 /** Fisher's periodicity test reads this many consecutive gaps (odd, so a period of two is a frequency of the test)... */
-export const PERIODIC_WINDOW = 127;
+const PERIODIC_WINDOW = 127;
 /** ...every this many gaps once the window is full... */
-export const PERIODIC_STRIDE = 16;
+const PERIODIC_STRIDE = 16;
 /** ...and a probability under this that white noise made the strongest line is a program's rhythm. */
-export const PERIODIC_P_FLOOR = 1e-9;
+const PERIODIC_P_FLOOR = 1e-9;
 
 /** The probability below which a run of unexplained survivals is no longer luck: one chance in a million. */
 export const HONEST_ODDS_FLOOR = 1e-6;
