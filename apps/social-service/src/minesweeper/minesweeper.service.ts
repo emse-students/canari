@@ -32,6 +32,7 @@ import {
   witnessedStart,
   type TimedMove,
 } from './minesweeper.timings';
+import { journalModerationAct } from '../moderation/moderation-journal';
 import {
   CHALLENGE as BOARD_CONFIG,
   LATEST_GENERATOR_VERSION,
@@ -784,7 +785,16 @@ export class MinesweeperService {
   async removeScore(scoreId: string, adminId: string) {
     const score = await this.scores.findOne({ where: { id: scoreId } });
     if (!score) throw new NotFoundException('Score not found');
-    await this.scores.delete({ id: scoreId });
+    // The platform admin's act, journaled in the delete's transaction (decision 13).
+    await this.scores.manager.transaction(async (m) => {
+      await journalModerationAct(m, {
+        act: 'game_score_removed',
+        capacity: 'platform',
+        actorId: adminId,
+        target: { kind: 'game_score', id: scoreId, playerId: score.userId },
+      });
+      await m.delete(MinesweeperScore, { id: scoreId });
+    });
     this.logger.warn(
       `minesweeper score removed id=${scoreId} user=${score.userId} ms=${score.durationMs} by=${adminId}`
     );
@@ -854,17 +864,34 @@ export class MinesweeperService {
   async ban(userId: string, reason: string | undefined, adminId: string) {
     if (userId === adminId) throw new BadRequestException('You cannot ban yourself');
     const trimmed = reason?.trim();
-    await this.bans.save(
-      this.bans.create({ userId, reason: trimmed ? trimmed : null, bannedBy: adminId })
-    );
+    await this.bans.manager.transaction(async (m) => {
+      await m.save(
+        this.bans.create({ userId, reason: trimmed ? trimmed : null, bannedBy: adminId })
+      );
+      await journalModerationAct(m, {
+        act: 'game_banned',
+        capacity: 'platform',
+        actorId: adminId,
+        target: { kind: 'user', id: userId },
+        reason: trimmed,
+      });
+    });
     this.logger.warn(`minesweeper ban user=${userId} by=${adminId} reason=${trimmed ?? '-'}`);
     return { banned: true, userId };
   }
 
   /** Lifts a ban. 404 when there was none, so a stale list cannot report a success that did nothing. */
   async unban(userId: string, adminId: string) {
-    const result = await this.bans.delete({ userId });
-    if (!result.affected) throw new NotFoundException('That user is not banned');
+    await this.bans.manager.transaction(async (m) => {
+      const result = await m.delete(MinesweeperBan, { userId });
+      if (!result.affected) throw new NotFoundException('That user is not banned');
+      await journalModerationAct(m, {
+        act: 'game_unbanned',
+        capacity: 'platform',
+        actorId: adminId,
+        target: { kind: 'user', id: userId },
+      });
+    });
     this.logger.warn(`minesweeper unban user=${userId} by=${adminId}`);
     return { banned: false, userId };
   }

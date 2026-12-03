@@ -23,7 +23,7 @@ import {
 import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { Post } from './entities/post.entity';
 import { isUnsafeObjectKey } from '../common/object-keys';
 import { RedisService } from '../common/redis/redis.service';
@@ -153,6 +153,7 @@ import {
   type PostAccessIntent,
 } from '../spaces/reader-spaces';
 import { POST_EDIT_PUBLISHER_ONLY, bdeModerationReadsPostSql } from '../spaces/bde-moderation';
+import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 import { sameSideOfReviewCohort } from '../review-cohort';
 import { PINNED_FOR_VIEWER_IDS_SQL, pinnedForViewerSql, type PinSpace } from './space-pins';
 import { SpacePinsService } from './space-pins.service';
@@ -174,6 +175,7 @@ import {
   PERSONAL_REPUBLISHING_ASSOCIATION_TYPES,
   REPUBLISHING_ASSOCIATION_TYPES,
   dropRepublicationsOf,
+  lockPostRow,
   republishersOf,
   type Republisher,
 } from './republication-sql';
@@ -1377,7 +1379,7 @@ export class PostsService {
     postId: string,
     viewerId: string | undefined,
     intent: PostAccessIntent,
-    opts: { allowHidden?: boolean } = {}
+    opts: { allowHidden?: boolean; isGlobalAdmin?: boolean } = {}
   ): Promise<{ post: Post; blockedIds: string[] }> {
     const post = await this.postRepo.findOne({ where: { id: postId } });
     if (!post) {
@@ -2005,7 +2007,12 @@ export class PostsService {
     // OUTSIDE the cache's try: only a Redis failure falls through to the database, never a failure
     // of what is served on top of the page. The stored page is what this method returned before,
     // parsed: as untyped as JSON.parse was.
-    if (cachedPage !== undefined) return await this.withReplayRowFacts(cachedPage as any);
+    if (cachedPage !== undefined) {
+      return await this.withAuthorFollowFacts(
+        await this.withReplayRowFacts(cachedPage as any),
+        viewerUserId
+      );
+    }
 
     const rawPosts = await this.listPostRows(params);
     const safe = await this.decorateListRows(rawPosts, viewerUserId, isAdmin === true);
@@ -2018,8 +2025,42 @@ export class PostsService {
       }
     }
 
-    // AFTER the page is stored: a replay's cover key and the server's clock are read per serve.
-    return await this.withReplayRowFacts(safe);
+    // AFTER the page is stored: a replay's cover key and the server's clock, and where the reader
+    // stands with each author, are read per serve.
+    return await this.withAuthorFollowFacts(await this.withReplayRowFacts(safe), viewerUserId);
+  }
+
+  /**
+   * WHERE THE READER STANDS WITH EACH SERVED AUTHOR, ON THE ROW (`authorFollow`: `accepted`,
+   * `pending` or `none`), so the feed's "Suivre" chips draw with the page instead of one round trip
+   * after it (the client asked `me/follow-statuses` once the rows had named their authors: the
+   * weak-network audit's C2, docs/wiki/frontend/weak-network-audit-2026-11-10.md). Added at SERVE
+   * time on the cached and the computed page alike and never stored with it: the reader's follows
+   * change on their own clock, and a page held 30 s must not state a follow that ended.
+   *
+   * Only rows that SERVE an `authorId` carry it (an association's, an anonymous one withheld from
+   * this reader, and the reader's own carry none): the fact is the one `follow-statuses` answers for
+   * that id, from the same method. A read that fails is logged at ERROR and the rows go out without
+   * the field - the client then asks as it always did - never a 500 for a chip.
+   */
+  private async withAuthorFollowFacts<T>(page: T, viewerUserId: string | undefined): Promise<T> {
+    if (!viewerUserId || !Array.isArray(page)) return page;
+    const names = (p: any): p is { authorId: string } =>
+      !!p && !p.associationId && typeof p.authorId === 'string' && p.authorId !== viewerUserId;
+    const ids = [...new Set(page.filter(names).map((p) => p.authorId))];
+    if (ids.length === 0) return page;
+    let statuses: Record<string, string>;
+    try {
+      statuses = await this.followsService.userFollowStatuses(viewerUserId, ids);
+    } catch (e) {
+      this.logger.error(
+        `[FEED_FOLLOW] ${ids.length} author(s) served without the reader's follow status: ${e instanceof Error ? e.message : String(e)}`
+      );
+      return page;
+    }
+    return page.map((p: any) =>
+      names(p) ? { ...p, authorFollow: statuses[p.authorId] ?? 'none' } : p
+    ) as T;
   }
 
   /**
@@ -2678,42 +2719,107 @@ export class PostsService {
     return served;
   }
 
-  /** Hides a post from public feeds pending review. Moderators of it only (`mayModeratePost`). */
-  async hidePostByModeration(postId: string): Promise<{ ok: boolean }> {
-    const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
-    if (!post.hiddenByModeration) {
-      post.hiddenByModeration = true;
-      await this.postRepo.manager.transaction(async (manager) => {
-        await manager.save(post);
+  /**
+   * Hides a post from public feeds pending review. Moderators of it only (`mayModeratePost`). The
+   * act is journaled in its transaction (decision 13); a post already hidden is no act.
+   */
+  async hidePostByModeration(
+    postId: string,
+    actor: { userId: string; isGlobalAdmin: boolean }
+  ): Promise<{ ok: boolean }> {
+    const exists = await this.postRepo.exists({ where: { id: postId } });
+    if (!exists) throw new NotFoundException('Post not found');
+    // A CONDITIONAL write, as an unhide's: of two concurrent hides one changes the row, and only that
+    // one drops the republications and is journaled.
+    await this.moderatePostFlag(
+      postId,
+      actor,
+      'post_hidden',
+      `"hiddenByModeration" = true`,
+      `"hiddenByModeration" = false`,
+      async (manager) => {
         // D38: a hidden post loses every republication and pending repost proposal.
         const dropped = await dropRepublicationsOf(manager, postId);
         this.logger.log(
           `[MODERATION] post ${postId} hidden: ${dropped.republications} republication(s), ` +
             `${dropped.proposals} pending proposal(s) removed`
         );
-      });
-      await this.invalidateListCache();
-    }
+      }
+    );
     return { ok: true };
   }
 
-  /** Restores a moderation-hidden post to the feeds. Moderators of it only (`mayModeratePost`). */
-  async unhidePost(postId: string): Promise<{ ok: boolean }> {
-    await this.postRepo.manager.query(
-      `UPDATE posts SET "hiddenByModeration" = false WHERE id = $1`,
-      [postId]
+  /**
+   * Restores a moderation-hidden post to the feeds. Moderators of it only (`mayModeratePost`).
+   * Journaled when it changed something: a post that was not hidden is no act.
+   */
+  async unhidePost(
+    postId: string,
+    actor: { userId: string; isGlobalAdmin: boolean }
+  ): Promise<{ ok: boolean }> {
+    await this.moderatePostFlag(
+      postId,
+      actor,
+      'post_unhidden',
+      `"hiddenByModeration" = false`,
+      `"hiddenByModeration" = true`
     );
-    await this.invalidateListCache();
     return { ok: true };
   }
 
   /** Clears the anonymous flag, revealing the post's author again. One-directional: an author who
-   *  did not choose anonymity at creation has no route back into it later. */
-  async clearAnonymousFlag(postId: string): Promise<{ ok: boolean }> {
-    await this.postRepo.manager.query(`UPDATE posts SET anonymous = false WHERE id = $1`, [postId]);
-    await this.invalidateListCache();
+   *  did not choose anonymity at creation has no route back into it later. Journaled (decision 13). */
+  async clearAnonymousFlag(
+    postId: string,
+    actor: { userId: string; isGlobalAdmin: boolean }
+  ): Promise<{ ok: boolean }> {
+    await this.moderatePostFlag(
+      postId,
+      actor,
+      'post_unmasked',
+      `anonymous = false`,
+      `anonymous = true`
+    );
     return { ok: true };
+  }
+
+  /**
+   * One moderation write of a post's flag and its journal row, in ONE transaction: `set` is applied
+   * where `was` holds, and only a row that changed is an act to journal (a repeat changes nothing and
+   * says nothing).
+   */
+  private async moderatePostFlag(
+    postId: string,
+    actor: { userId: string; isGlobalAdmin: boolean },
+    act: 'post_hidden' | 'post_unhidden' | 'post_unmasked',
+    set: string,
+    was: string,
+    /** What else the change does, in its transaction - run only when this call changed the row. */
+    alsoOnChange?: (manager: EntityManager) => Promise<void>
+  ): Promise<void> {
+    const changed = await this.postRepo.manager.transaction(async (manager) => {
+      // THE POST'S LOCK FIRST (`FOR UPDATE`): a republication holds only `FOR KEY SHARE` while it
+      // reads an audience, which a plain UPDATE never waits for - a hide that did not wait would
+      // delete before the republication committed and leave its row on a hidden post (D38).
+      await lockPostRow(manager, postId);
+      const [, affected] = (await manager.query(
+        `UPDATE posts SET ${set} WHERE id = $1 AND ${was}`,
+        [postId]
+      )) as [unknown, number];
+      if (affected === 0) return false;
+      if (alsoOnChange) await alsoOnChange(manager);
+      await journalModerationAct(manager, {
+        act,
+        capacity: staffCapacity(actor.isGlobalAdmin),
+        actorId: actor.userId,
+        target: { kind: 'post', id: postId },
+      });
+      return true;
+    });
+    this.logger.log(
+      `[MODERATION] post ${postId} ${act} by ${actor.userId.slice(0, 8)}: ${changed ? 'changed' : 'already so'}`
+    );
+    await this.invalidateListCache();
   }
 
   /**
@@ -2850,7 +2956,7 @@ export class PostsService {
     const allowHidden = opts?.allowHidden ?? (await this.moderatesPost(post.id, opts));
     const blockedIds = await this.assertOpenable(
       post,
-      { viewerId: opts?.viewerId, allowHidden },
+      { viewerId: opts?.viewerId, allowHidden, isGlobalAdmin: opts?.isGlobalAdmin === true },
       'READ_OR_REACT'
     );
     return this.serveToReader(
@@ -2889,7 +2995,7 @@ export class PostsService {
    */
   private async assertOpenable(
     post: Post,
-    opts: { allowHidden?: boolean; viewerId?: string },
+    opts: { allowHidden?: boolean; viewerId?: string; isGlobalAdmin?: boolean },
     intent: PostAccessIntent
   ): Promise<string[]> {
     const verdict = await readPostOpenVerdict(this.postRepo.manager, post, opts, intent);
@@ -3022,6 +3128,7 @@ export class PostsService {
         viewerId,
         isGlobalAdmin: opts.isGlobalAdmin === true,
       }),
+      isGlobalAdmin: opts.isGlobalAdmin === true,
     });
     const page = pageComments((post.comments ?? []) as any[], { ...opts, blockedIds });
     const isGlobalAdmin = opts.isGlobalAdmin === true;
@@ -3324,7 +3431,19 @@ export class PostsService {
     // The repository's remove clears `post.id` on the entity it was given, so the id is kept here
     // for the reel log lines below (they read `delete of undefined`).
     const removedPostId = post.id;
-    await this.postRepo.remove(post);
+    // A moderator's delete is an act its peers read (decision 13): journaled in the delete's own
+    // transaction, BEFORE the row goes, so the place is read from it. The publisher's is not moderation.
+    await this.postRepo.manager.transaction(async (manager) => {
+      if (capacity === 'moderator') {
+        await journalModerationAct(manager, {
+          act: 'post_deleted',
+          capacity: staffCapacity(isAdmin),
+          actorId: userId,
+          target: { kind: 'post', id: removedPostId },
+        });
+      }
+      await manager.withRepository(this.postRepo).remove(post);
+    });
     // After the delete has committed, and never gating it. The post is gone either way; the worst
     // a failure here costs is objects kept past the moment they stopped being referenced, which
     // the next `release` or a manual sweep still reaches.

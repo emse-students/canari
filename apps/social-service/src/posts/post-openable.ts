@@ -8,6 +8,7 @@ import {
 } from '../spaces/reader-spaces';
 import { commentsWithheldPostIds } from './comments-withheld';
 import { isExpiredPost, type StoredPostKind } from './reel.constants';
+import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 
 /**
  * The columns of a `posts` row the open-a-post gate reads - an entity or a raw row both fit, so a
@@ -85,7 +86,13 @@ const moderationReadLog = new Logger('PostModerationRead');
 export async function readPostOpenVerdict(
   manager: EntityManager,
   post: OpenablePost,
-  opts: { viewerId?: string; allowHidden?: boolean; adminSeesCohort?: boolean },
+  opts: {
+    viewerId?: string;
+    allowHidden?: boolean;
+    adminSeesCohort?: boolean;
+    /** The moderation read's capacity, for its journal row: the platform admin's claim. */
+    isGlobalAdmin?: boolean;
+  },
   intent: PostAccessIntent
 ): Promise<PostOpenVerdict> {
   if (isExpiredPost(post)) return refuse('not-found', `reel expired at ${String(post.expiresAt)}`);
@@ -149,6 +156,16 @@ export async function readPostOpenVerdict(
     moderationReadLog.log(
       `[MODERATION_READ] ${intent} post ${post.id.slice(0, 8)} opened to ${String(opts.viewerId).slice(0, 8)} as its moderator, past: ${passed.join(', ')}`
     );
+    // The moderation read is an act its peers read (decision 13), journaled before the post is
+    // served - once per moderator and post (`UQ_moderation_journal_read`).
+    if (opts.viewerId) {
+      await journalModerationAct(manager, {
+        act: 'moderation_read',
+        capacity: staffCapacity(opts.isGlobalAdmin === true),
+        actorId: opts.viewerId,
+        target: { kind: 'post', id: post.id },
+      });
+    }
   }
   return { refusal: null, why: moderates ? 'open (moderation read)' : 'open', blockedIds };
 }

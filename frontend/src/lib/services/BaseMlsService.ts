@@ -75,6 +75,7 @@ import {
   activeMlsStatePersister,
 } from '$lib/mls-client/mlsStatePersisterRegistry';
 import { RowsOwedLedger, type RowOwed } from '$lib/mls-client/rowsOwed';
+import { reportRowHealth, setRowHealthReporter } from '$lib/mls-client/rowHealthReport';
 import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import {
   MAX_BURN_GENERATIONS,
@@ -238,6 +239,7 @@ import type {
   DistributionFrameHandler,
   DistributionGroupInfoTransport,
   WelcomeRequestAnswer,
+  InvitationReportOutcome,
   DistributionSeat,
   DistributionGapListener,
   DistributionGapVerdict,
@@ -712,6 +714,9 @@ export abstract class BaseMlsService implements IMlsService {
    */
   protected deviceRevokedCallback: (() => void) | null = null;
 
+  /** Called on a `pin_reset_elsewhere` frame - see `IMlsService.onPinResetElsewhere`. */
+  protected pinResetElsewhereCallback: (() => void) | null = null;
+
   // ── URLs & identity ───────────────────────────────────────────────────────
   protected baseUrl: string;
   protected historyUrl: string;
@@ -1104,6 +1109,11 @@ export abstract class BaseMlsService implements IMlsService {
     // The same for a fork or forged history (`[INTEGRITY]`): seen on a device, read on the server.
     setIntegrityFindingReporter((finding) =>
       this.delivery.deliveryPost('integrity-finding', { ...finding })
+    );
+    // The same for the rows-before-ratchet events (`[ROW_HEALTH]`): withheld-ack episodes and poison
+    // rows, counted against the population by the server's log, with this client's platform.
+    setRowHealthReporter((report) =>
+      this.delivery.deliveryPost('row-health', { ...report, platform: this.platform })
     );
   }
 
@@ -1740,6 +1750,33 @@ export abstract class BaseMlsService implements IMlsService {
   protected abstract openGatewaySocket(open: GatewaySocketOpen): Promise<void>;
   abstract isWsOpen(): boolean;
   abstract sendDisconnect(): void;
+
+  /** The sockets this client has already said `disconnect` on - see {@link departureAlreadySaid}. */
+  private readonly departureSaidOn = new WeakSet<object>();
+
+  /**
+   * Whether `disconnect` was already said on `socket`. Every sender of the frame asks here first,
+   * because ONE DEPARTURE HAS SEVERAL SENDERS that fire in the same tick: the page's departure
+   * (`onPageDeparture`'s `left`, at the `pagehide`) and the pause of the screen leaving
+   * (`pauseSocket`, at the `visibilitychange` an unload fires next, or at the page-leaving release on
+   * the phone). The gateway retires the session on the first frame and reads any later frame as a
+   * client that did NOT leave: it ends the socket and logs `sent a 21-byte frame after its disconnect
+   * - its client stayed (a cancelled unload?)` - 21 bytes being exactly `{"type":"disconnect"}`.
+   * Production `1.8.4`, 48 h: 17 such lines, each 2 to 4 ms after the first frame and followed by a
+   * reconnect seconds later (a reload), never a client that stayed.
+   *
+   * The answer is per SOCKET: a socket opened after a pause or a reconnect is a new object, so its own
+   * departure is said again. A skipped frame leaves no line - it is the expected path of every reload,
+   * and the frame that WAS sent is already the evidence of the departure.
+   */
+  protected departureAlreadySaid(socket: object): boolean {
+    return this.departureSaidOn.has(socket);
+  }
+
+  /** Records that `disconnect` was said on `socket` - see {@link departureAlreadySaid}. */
+  protected noteDepartureSaid(socket: object): void {
+    this.departureSaidOn.add(socket);
+  }
   /** The platform half of {@link pauseSocket}: send `disconnect` and release the socket silently. */
   protected abstract pausePlatformSocket(): void;
 
@@ -2018,6 +2055,11 @@ export abstract class BaseMlsService implements IMlsService {
   /** @see deviceRevokedCallback */
   onDeviceRevoked(callback: () => void): void {
     this.deviceRevokedCallback = callback;
+  }
+
+  /** @see pinResetElsewhereCallback */
+  onPinResetElsewhere(callback: () => void): void {
+    this.pinResetElsewhereCallback = callback;
   }
 
   /** Asks the server whether the named device is denylisted. `false` when the question cannot be reached. */
@@ -3278,6 +3320,16 @@ export abstract class BaseMlsService implements IMlsService {
     return this.messageScheduler.runUnderMlsLock(fn);
   }
 
+  /** @inheritdoc */
+  runUnderGroupHold<T>(
+    groupId: string,
+    fn: (lend: <R>(request: () => Promise<R>) => Promise<R>) => Promise<T>
+  ): Promise<T> {
+    return this.runCommitUnderMlsLock(groupId, () =>
+      fn((request) => this.lendMlsLockDuring(groupId, request))
+    );
+  }
+
   /**
    * Runs ONE commit of `groupId` under the MLS mutex (`MlsPerGroupScheduler.runCommitUnderMlsLock`):
    * exclusive of every other holder, and able to lend the mutex across its network round trip
@@ -4437,7 +4489,7 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async sendWelcomeRequest(
     groupId: string,
-    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean }
+    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string }
   ): Promise<WelcomeRequestAnswer> {
     const answer = await this.delivery.deliveryPost('welcome-request', {
       groupId,
@@ -4445,8 +4497,22 @@ export abstract class BaseMlsService implements IMlsService {
       requesterDeviceId: this.deviceId,
       ...(opts?.selfJoinIfNobody === true ? { selfJoinIfNobody: true } : {}),
       ...(opts?.asANewPerson === true ? { asANewPerson: true } : {}),
+      ...(opts?.spentWelcomeId ? { spentWelcomeId: opts.spentWelcomeId } : {}),
+      // This build reads an answer from its own seat (`answered`): without it the server relays
+      // the ask to a member, as it does for a build from before.
+      seatAnswers: true,
     });
     if (answer instanceof DeliveryRefusal) return { status: 'refused', reason: answer.reason };
+    if (
+      answer?.status === 'answered' &&
+      (answer.cause === 'active' || answer.cause === 'welcome_queued')
+    ) {
+      return {
+        status: 'answered',
+        cause: answer.cause,
+        ...(typeof answer.seatStamp === 'string' ? { seatStamp: answer.seatStamp } : {}),
+      };
+    }
     if (answer?.status === 'forwarded' && typeof answer.target === 'string') {
       return { status: 'forwarded', target: answer.target };
     }
@@ -5916,10 +5982,6 @@ export abstract class BaseMlsService implements IMlsService {
     }
   }
 
-  async renameGroup(groupId: string, name: string): Promise<void> {
-    return this.delivery.renameGroup(groupId, name);
-  }
-
   async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
     return this.delivery.setGroupImage(groupId, mediaId);
   }
@@ -6020,10 +6082,11 @@ export abstract class BaseMlsService implements IMlsService {
     deviceId: string,
     userId: string,
     groupId: string,
-    status: 'pending' | 'active'
-  ): Promise<void> {
+    status: 'pending' | 'active',
+    opts?: { seatStamp?: string }
+  ): Promise<InvitationReportOutcome> {
     assertResolvedIdentity('updateInvitationStatus', userId, deviceId);
-    return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status);
+    return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status, opts);
   }
 
   async kickStaleDevice(deviceId: string, userId: string, groupId: string): Promise<void> {
@@ -6081,7 +6144,7 @@ export abstract class BaseMlsService implements IMlsService {
       decryptPage: (msgs) => session.decryptPage(msgs),
       finish: async () => {
         try {
-          await session.finish();
+          return await session.finish();
         } finally {
           this.endCatchUp(groupId);
         }
@@ -6410,6 +6473,7 @@ export abstract class BaseMlsService implements IMlsService {
   ): void {
     if (this.acksWithheldForRows === null) {
       this.acksWithheldForRows = withheld;
+      reportRowHealth({ kind: 'acks-withheld', phase: 'opened', count: withheld });
       const what =
         framesLeft === 'unknown'
           ? 'a row observer could not say which frames left rows unstored'
@@ -6428,6 +6492,7 @@ export abstract class BaseMlsService implements IMlsService {
     console.info(
       `[ACK] every row of an applied frame is stored again - ${this.acksWithheldForRows} ack(s) had been withheld meanwhile; their frames are acknowledged as the pulls list them again`
     );
+    reportRowHealth({ kind: 'acks-withheld', phase: 'closed', count: this.acksWithheldForRows });
     this.acksWithheldForRows = null;
   }
 
@@ -7383,7 +7448,12 @@ export abstract class BaseMlsService implements IMlsService {
         baseEpoch,
         validation.currentEpoch,
         null,
-        Array.isArray(validation.userIds) ? validation.userIds : null
+        Array.isArray(validation.userIds) ? validation.userIds : null,
+        Array.isArray(validation.devices)
+          ? validation.devices.filter(
+              (d) => typeof d?.userId === 'string' && typeof d?.deviceId === 'string'
+            )
+          : null
       );
     }
     return validation;

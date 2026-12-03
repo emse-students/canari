@@ -655,6 +655,15 @@
           qu'une erreur puisse être réparée ; ce n'est jamais réécrit et vous pouvez écrire une
           nouvelle bio. Le texte effacé est supprimé au bout de 90 jours ; il reste alors seulement
           la trace de l'acte (qui, sa fonction, le motif, la date), qui disparaît avec votre compte.
+          Chaque acte de modération (masquer, supprimer, couper un direct, restreindre un compte,
+          traiter un signalement, ouvrir un contenu non publié pour le modérer...) est inscrit dans
+          un journal : l'acte, qui l'a fait et à quel titre, le contenu ou la personne visés, le
+          lieu (l'association, le BDE ou l'institution), le motif s'il y en a un, la date. Ce
+          journal est lu par les autres modérateurs du même lieu et par l'administration de la
+          plateforme. Une personne ne lit pas les actes qui visent son compte ou ses publications et
+          directs ; pour un commentaire ou une ligne de chat, le journal ne garde pas son auteur
+          mais la publication ou le direct où il se trouvait, que seul leur auteur ne lit pas. Il
+          est supprimé au bout de 90 jours, et votre nom en sort à la suppression de votre compte.
         </dd>
       </div>
       <div>
@@ -1229,6 +1238,10 @@
           <tr>
             <td>Signalements</td>
             <td>90 jours après leur traitement</td>
+          </tr>
+          <tr>
+            <td>Journal des actes de modération</td>
+            <td>90 jours après l'acte ; votre nom en sort à la suppression de votre compte</td>
           </tr>
           <tr>
             <td>Bio effacée par la modération (texte effacé, motif, fonction de l'auteur)</td>

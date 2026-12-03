@@ -9,6 +9,8 @@ Mi 9T's chat socket had gone zombie ([device readings](../device-readings-2026-1
 Owed first: the dev `call-service` log of that minute (did the callee's `Join` arrive?) and the
 iPhone's exported log, before any cause is named.
 
+_2026-12-02: still a reading, nothing to build; the reading script is #4296 (see the calls wiki). Not reproduced or refuted on a current pre-release yet._
+
 **No code is owed until the reading below names a cause** (a fix on the 2026-10-20 console excerpt alone would guess; the dev log of that minute is long rotated). The reading reproduces the trigger on a current pre-release, with BOTH logs taken at once.
 
 **The reading, Mi 9T (caller) and iPhone 12 (callee), dev, on the pre-release:**

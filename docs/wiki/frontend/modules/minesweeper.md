@@ -874,7 +874,7 @@ it is played (a spare, an offline game), so the time since ISSUE bounds nothing,
 fabricate ten logs, and submit each once its claimed length had passed since issue.
 
 - **The anchor is the first-dig report.** The client already reports it (`started`, durable, so it survives offline).
-  The server now keeps WHEN it first received it (`minesweeper_challenges."playedAt"`, migration 194, set once and
+  The server now keeps WHEN it first received it (`minesweeper_challenges."playedAt"`, migration 197, set once and
   never moved by a retry).
 - **A win is `witnessed`** when its claimed length fits in the time between that report and the submit, plus 5 s of
   slack (two network latencies; `witnessedStart` in `minesweeper.timings.ts`). A forger who reports the start and

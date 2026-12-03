@@ -799,6 +799,18 @@
     void convs.loadGroupMembers(convo.id, convCtx());
   });
 
+  // ─── Re-read the roster when a member panel opens ─────────────────────────
+  // A peer's device opening its Welcome is signalled to no other client (no frame carries it), so the
+  // one deterministic moment to show it fresh is the moment the panel is looked at.
+  $effect(() => {
+    const panel = convs.sidePanel;
+    const contact = convs.selectedContact;
+    if (!panel || !contact || !session.isLoggedIn) return;
+    const convo = convs.conversations.get(contact);
+    if (!convo?.id) return;
+    void convs.loadGroupMembers(convo.id, convCtx(), { fresh: true });
+  });
+
   // ─── Load channel members when selected channel changes ───────────────────
   $effect(() => {
     const contact = convs.selectedContact;
@@ -1988,6 +2000,8 @@
             imageMediaId={activeConversation?.imageMediaId ?? null}
             currentUserId={session.userId ?? ''}
             groupMembers={convs.groupMembers}
+            membersWithoutDevice={convs.groupMembersWithoutDevice}
+            membersJoining={convs.groupMembersJoining}
             pendingInvites={convs.pendingGroupInvites}
             onClose={convs.closeSidePanel}
             onRename={(name) => void convs.handleRenameGroup(name, convCtx())}

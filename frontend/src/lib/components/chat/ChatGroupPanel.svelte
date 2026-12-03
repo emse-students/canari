@@ -72,6 +72,13 @@
     currentUserId: string;
     /** List of member user IDs in the group. */
     groupMembers: string[];
+    /**
+     * The members of `groupMembers` holding no active device in the group: listed, muted, with "aucun
+     * appareil actif" (owner, 2026-11-19) - never hidden, never removed by the panel.
+     */
+    membersWithoutDevice?: string[];
+    /** The members of `groupMembers` whose Add landed and whose device has not opened its Welcome yet. */
+    membersJoining?: string[];
     /** User IDs with an invite currently in flight, shown as optimistic pending rows. */
     pendingInvites?: string[];
     /** Callback to close the panel (parent clears showPanel). */
@@ -104,6 +111,8 @@
     imageMediaId = null,
     currentUserId,
     groupMembers,
+    membersWithoutDevice = [],
+    membersJoining = [],
     pendingInvites = [],
     onClose,
     onRename,
@@ -138,6 +147,8 @@
   // Read by family name (user, 2026-10-05), each row frozen in place once its profile settles.
   const memberOrder = membersByFamilyName(() => groupMembers);
   const orderedMembers = $derived(memberOrder.current);
+  const withoutDevice = $derived(new Set(membersWithoutDevice));
+  const joiningDevice = $derived(new Set(membersJoining));
 
   // Decided by what the list RENDERS, never by what the roster holds: see `joiningRows`.
   const pendingDisplay = $derived(joiningRows(pendingInvites, groupMembers, orderedMembers));
@@ -549,16 +560,38 @@
                   : ''}"
               >
                 <div class="flex min-w-0 items-center gap-3">
-                  <ProfileLink userId={member}><Avatar userId={member} size="sm" /></ProfileLink>
+                  <ProfileLink userId={member}
+                    ><span class={withoutDevice.has(member) ? 'opacity-60' : ''}
+                      ><Avatar userId={member} size="sm" /></span
+                    ></ProfileLink
+                  >
                   <UserName
                     userId={member}
                     scope={groupId || null}
-                    class="text-text-main truncate text-sm font-semibold"
+                    class={withoutDevice.has(member)
+                      ? 'text-text-muted truncate text-sm font-semibold'
+                      : 'text-text-main truncate text-sm font-semibold'}
                   />
                   {#if currentUserId && member.toLowerCase() === currentUserId.toLowerCase()}
                     <span
                       class="text-2xs bg-accent/10 text-accent-text shrink-0 rounded-md px-1.5 py-0.5 font-bold"
                       >{m.common_you_label()}</span
+                    >
+                  {/if}
+                  {#if withoutDevice.has(member)}
+                    <span
+                      id="member-state-{member}"
+                      data-member-no-device={member}
+                      class="text-text-muted text-2xs shrink-0 rounded-md bg-black/5 px-1.5 py-0.5 font-bold dark:bg-white/10"
+                      >{m.chat_group_member_no_device_label()}</span
+                    >
+                  {/if}
+                  {#if joiningDevice.has(member)}
+                    <span
+                      id="member-state-{member}"
+                      data-member-joining={member}
+                      class="text-text-muted text-2xs shrink-0 rounded-md bg-black/5 px-1.5 py-0.5 font-bold dark:bg-white/10"
+                      >{m.chat_group_member_joining_label()}</span
                     >
                   {/if}
                 </div>
@@ -585,6 +618,9 @@
                         -->
                   <button
                     data-remove-member={member}
+                    aria-describedby={withoutDevice.has(member) || joiningDevice.has(member)
+                      ? `member-state-${member}`
+                      : undefined}
                     disabled={removeControlDisabled(false, memberOrder.pending)}
                     onclick={() => onRemoveMember?.(member)}
                     aria-label={m.chat_group_remove_member_label({

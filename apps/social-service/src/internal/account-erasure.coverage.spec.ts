@@ -82,6 +82,8 @@ const RAW_TABLES = [
   'follow_suggestion_dismissals',
   // Migration 192's seen markers of the admin queues: the staff member, and an item id.
   'admin_queue_seen',
+  // Migration 195's moderation journal: the actor, the place's author or the person acted on.
+  'moderation_journal',
   // Migration 156's replay cap evictions (docs/wiki/live-replays.md): a live id, byte counts and a
   // date, no account - and pruned at 30 days by the live sweep.
   'live_replay_cap_evictions',

@@ -338,17 +338,17 @@ describe('discoverMissingGroups orphan cleanup', () => {
     expect(saveConversation).toHaveBeenCalledWith('orphan-id');
   });
 
-  it('re-seeds the authoritative group name + avatar from the server onto an existing group', async () => {
-    // A device that missed the one-shot `groupRenamed` MLS message keeps a stale name ("Groupe").
-    // Discovery must converge it to the server row (source of truth), like it already does for the
-    // avatar. DM names are peer-derived and must NOT be overwritten from the server row.
+  it("replaces a PLACEHOLDER group label + the avatar from the server's row", async () => {
+    // A row that holds only its id (a push placeholder, a Welcome before the name arrived) takes
+    // the name the server's list still holds for a group an older build named, like the avatar.
+    // DM names are peer-derived and must NOT be overwritten from the server row.
     const conversations = new Map<string, Conversation>([
       [
         'g1',
         {
           id: 'g1',
           contactName: 'g1',
-          name: 'Groupe',
+          name: 'a'.repeat(64),
           messages: [],
           lifecycle: 'active',
           mlsStateHex: null,
@@ -390,7 +390,7 @@ describe('discoverMissingGroups orphan cleanup', () => {
     const said = log.mock.calls.map((c) => String(c[0]));
     expect(said.filter((l) => l.includes('relabelled'))).toHaveLength(1);
     // By LENGTH, never the text: a group name is the members' word (#3888 review, S5).
-    expect(said.join('\n')).toContain('relabelled (6 -> 9 chars)');
+    expect(said.join('\n')).toContain('relabelled (64 -> 9 chars)');
     expect(said.join('\n')).not.toContain('Les ROOTz');
   });
 
@@ -490,42 +490,32 @@ describe('discoverMissingGroups orphan cleanup', () => {
     expect(said.join('\n')).not.toContain('Groupe');
   });
 
-  // AN OWED SERVER COPY IS WRITTEN BY THE NEXT CONNECTION'S SWEEP, COMPARE-AND-SET (settleNameSync):
-  // only while the row holds the name and the server still holds the one it was renamed over. The
-  // whole matrix, the pending frame included, is serverGroupConversation.nameSync.test.ts.
-  describe('the server copy a rename still owes', () => {
-    const DATED = Date.UTC(2026, 10, 17, 9, 0, 0);
-    const owedRow = (extra: Partial<Conversation> = {}): Conversation => ({
+  // SEALED NAMES, STEP 3: no build above the floor writes a group's name to the server, so its list
+  // is the name an OLDER build last wrote, stale from the first rename made since. An undated name a
+  // member chose (an own rename answered with no server time) is no placeholder, and the list never
+  // overrides it - said once per name, by length.
+  it('never relabels an UNDATED name a member chose from the stale list, and says so once', async () => {
+    const row: Conversation = {
       id: 'g1',
       contactName: 'g1',
-      name: 'Les ROOTz',
-      nameAt: DATED,
-      nameSync: { serverCopy: { name: 'Les ROOTz', from: 'Groupe' } },
+      name: 'Plus tard',
       messages: [],
       lifecycle: 'active',
       mlsStateHex: null,
       conversationType: 'group',
       imageMediaId: null,
-      ...extra,
-    });
-    const sweepWith = async (
-      row: Conversation,
-      renameGroup = vi.fn().mockResolvedValue(undefined)
-    ) => {
-      const conversations = new Map<string, Conversation>([['g1', row]]);
-      const log = vi.fn();
-      await discoverMissingGroups({
+    };
+    const conversations = new Map<string, Conversation>([['g1', row]]);
+    const log = vi.fn();
+    const sweep = () =>
+      discoverMissingGroups({
         mlsService: makeMls({
           getUserGroups: vi
             .fn()
             .mockResolvedValue([
-              { groupId: 'g1', name: 'Groupe', isGroup: true, imageMediaId: null },
+              { groupId: 'g1', name: 'Avant', isGroup: true, imageMediaId: null },
             ]),
           getLocalGroups: vi.fn().mockReturnValue(['g1']),
-          renameGroup,
-          // This link's pull has drained the group, and the server's name read again is the list's.
-          isGroupDrained: vi.fn().mockReturnValue(true),
-          getGroupMeta: vi.fn().mockResolvedValue({ groupId: 'g1', name: 'Groupe', isGroup: true }),
         }),
         userId: 'user-a',
         deviceKeyB64: '1234',
@@ -535,31 +525,14 @@ describe('discoverMissingGroups orphan cleanup', () => {
         saveConversation: vi.fn().mockResolvedValue(undefined),
         log,
       });
-      return { row: conversations.get('g1')!, renameGroup, log };
-    };
-
-    it('writes it, clears it, and reports no disagreement the write has just ended', async () => {
-      const { row, renameGroup, log } = await sweepWith(owedRow());
-      expect(renameGroup).toHaveBeenCalledWith('g1', 'Les ROOTz');
-      expect('nameSync' in row).toBe(false);
-      expect(log.mock.calls.map((c) => String(c[0])).join('\n')).not.toContain(
-        'names it differently'
-      );
-    });
-
-    it('keeps it owed when the write fails again', async () => {
-      vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const { row } = await sweepWith(owedRow(), vi.fn().mockRejectedValue(new Error('503')));
-      expect(row.nameSync?.serverCopy).toEqual({ name: 'Les ROOTz', from: 'Groupe' });
-    });
-
-    it('drops it, unwritten, once a later name superseded the one it was owed for', async () => {
-      const { row, renameGroup } = await sweepWith(
-        owedRow({ name: 'Plus tard', nameAt: DATED + 1 })
-      );
-      expect(renameGroup).not.toHaveBeenCalled();
-      expect('nameSync' in row).toBe(false);
-    });
+    await sweep();
+    await sweep();
+    expect(conversations.get('g1')?.name).toBe('Plus tard');
+    const said = log.mock.calls.map((c) => String(c[0]));
+    expect(said.filter((l) => l.includes('names it differently'))).toHaveLength(1);
+    expect(said.some((l) => l.includes('the undated name this device holds'))).toBe(true);
+    expect(said.some((l) => l.includes('relabelled'))).toBe(false);
+    expect(said.some((l) => l.includes('Avant'))).toBe(false);
   });
 
   // CONTROL: a DM whose stored label differs from the server row must NOT be relabelled. The

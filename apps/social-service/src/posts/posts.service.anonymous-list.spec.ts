@@ -80,6 +80,7 @@ describe('PostsService feed queries mask an anonymous personal post', () => {
     const follows = {
       getFollowedAssociationIdsForUser: jest.fn(() => Promise.resolve([])),
       getFollowedUserIdsForUser: jest.fn(() => Promise.resolve(['author-1'])),
+      userFollowStatuses: jest.fn(() => Promise.resolve({})),
     };
     return new PostsService(
       postRepo as unknown as Repository<Post>,

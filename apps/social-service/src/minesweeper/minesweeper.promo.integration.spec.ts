@@ -23,6 +23,7 @@ import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { MinesweeperService } from './minesweeper.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -76,6 +77,10 @@ maybe('minesweeper per-promo ranking against PostgreSQL', () => {
       cursus jsonb NOT NULL DEFAULT '[]', posts text[] NOT NULL DEFAULT '{}')`);
     await q(migration('018_minesweeper_leaderboard.sql'));
     await q(migration('070_minesweeper_bans.sql'));
+    // The score entity reads `witnessed`, so every query that loads one needs the column.
+    await q(migration('197_minesweeper_witnessed_start.sql'));
+    // A removed score, a ban and its lift journal themselves (migration 195).
+    await createModerationJournal({ query: (sql) => q(sql) });
     for (const [id, promo] of PEOPLE) {
       await q(`INSERT INTO users (id, "displayName", promo) VALUES ($1, $2, $3)`, [
         id,

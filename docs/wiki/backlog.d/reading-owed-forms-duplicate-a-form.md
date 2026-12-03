@@ -1,6 +1,8 @@
 ## P2 - Reading owed - duplicating a form (G-DUP) on dev
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 Built (owner, 2026-11-30): "Dupliquer" in a form row's "..." menu, `POST /forms/:id/duplicate`
 ([forms](../frontend/modules/forms.md#duplicating-a-form-g-dup-owner-2026-11-30)).

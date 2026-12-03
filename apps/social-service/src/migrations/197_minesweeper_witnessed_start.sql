@@ -1,4 +1,4 @@
--- Migration 194 : a ranked Minesweeper win records whether the server SAW the game begin (owner,
+-- Migration 197 : a ranked Minesweeper win records whether the server SAW the game begin (owner,
 -- 2026-12-03: how to make a faked score as hard as possible for an AI).
 --
 -- docs/wiki/frontend/modules/minesweeper.md, "A game the server saw begin". A challenge is issued

@@ -9,7 +9,7 @@ import { AlumniDuplicateQueue } from './alumni-duplicate-queue.service';
 import { MiconnectEditorClient, type MiconnectUserListing } from './miconnect-editor.client';
 import {
   AlumniMergeSiteJobsService,
-  type AlumniMergeSiteState,
+  type AlumniClosedMerge,
 } from './alumni-merge-site-jobs.service';
 import {
   ALUMNI_MERGE_REASON_MAX,
@@ -113,17 +113,7 @@ export interface AlumniOpenMerge {
   markedAt: string | null;
 }
 
-/** A closed merge (completed, not cancelled), with what each sibling site did with it (D54). */
-export interface AlumniClosedMerge {
-  id: string;
-  duplicateUsername: string;
-  targetUuid: string;
-  mode: AlumniMergeMode;
-  reason: string | null;
-  completedAt: string;
-  completedBy: 'push' | 'reconciler' | null;
-  sites: AlumniMergeSiteState[];
-}
+export type { AlumniClosedMerge } from './alumni-merge-site-jobs.service';
 
 /**
  * What a duplicate holds in Canari, as counts the erasure would take (D48). `canariAccount: false`
@@ -638,34 +628,8 @@ export class AlumniMergeService {
   }
 
   /** The latest closed merges (completed, not cancelled), each with its three site states (D54). */
-  async listClosedMerges(): Promise<AlumniClosedMerge[]> {
-    const rows = (await this.dataSource.query(
-      `SELECT id, "duplicateUsername", "targetUuid", mode, reason, "completedAt", "completedBy"
-         FROM alumni_merges
-        WHERE "completedAt" IS NOT NULL AND "cancelledAt" IS NULL
-        ORDER BY "completedAt" DESC
-        LIMIT $1`,
-      [CLOSED_LISTED]
-    )) as Array<{
-      id: string;
-      duplicateUsername: string;
-      targetUuid: string;
-      mode: AlumniMergeMode;
-      reason: string | null;
-      completedAt: Date;
-      completedBy: Completer | null;
-    }>;
-    const sites = await this.siteJobs.statesOf(rows.map((r) => r.id));
-    return rows.map((r) => ({
-      id: r.id,
-      duplicateUsername: r.duplicateUsername,
-      targetUuid: r.targetUuid,
-      mode: r.mode,
-      reason: r.reason,
-      completedAt: new Date(r.completedAt).toISOString(),
-      completedBy: r.completedBy,
-      sites: sites.get(r.id) ?? [],
-    }));
+  listClosedMerges(): Promise<AlumniClosedMerge[]> {
+    return this.siteJobs.closedMerges(CLOSED_LISTED);
   }
 
   /**

@@ -1,6 +1,8 @@
 ## Reading owed - a video is compressed on the device to 720p and leaves without its metadata (owner, 2026-11-29; principle 1)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 **Built.** The compression half was already on `main` before the owner's decision: since #1327
 (2026-10-02) every video path - a picked chat attachment, a chat camera take (prepared by the outbox

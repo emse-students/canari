@@ -2294,9 +2294,10 @@ occupied room reaches no other member; or (2) an in-app control to join an ongoi
 test that a member whose ring was ended can still reach a live room from the conversation.
 
 - **Pinned by** `calls.service.spec.ts` (`an emptied room ends every ring (WP-GC7)`).
-- **Owed:** the client line - `CallService.endCall` sending `room-empty` exactly when its hangup
-  says `roomEmpty` - after WP-GC6; until then no client sends it, and an older server reads an
-  unknown reason as `cancelled`. Reading: a three-way call with C's app killed, C's lock-screen ring
+- **The client line is in (2026-12-02):** `CallService.endCall` sends the ring-end reason
+  `room-empty` exactly when its hangup says `roomEmpty` (the relay's `others` count says nobody else
+  holds a seat) and the call had been answered; an unanswered cancel stays `cancelled`. Pinned by
+  `CallService.p2p.test.ts` (the last member to leave sends `room-empty`). **Owed:** the reading: a three-way call with C's app killed, C's lock-screen ring
   stops when the caller, last in the room, hangs up, on the Mi 9T and the iPhone 12; and when a
   participant hangs up last, C's ring runs to the end of its window.
 
@@ -2558,7 +2559,7 @@ Pinned by `tests/p2p_signalling.rs`
 `a_second_device_replaces_the_first_and_both_ends_are_told`) and the `p2p.rs` unit tests (the
 pairings, the away resume, `a_relayed_frame_is_delivered_under_the_rooms_lock`). The client half -
 `onPeerReady` / `legForPeerReady` rebuilding on a re-announced `peer` without `resumed`, and its test
-driven by THIS wire - follows WP-GC6 ([backlog](../../backlog.d/group-calls-one-device-per-user.md)).
+driven by THIS wire - is in (2026-12-02, [the client half](#a-participants-second-device-replaces-the-first-the-client-half-wp-gc8-2026-12-02)).
 
 ## Group calls - the mesh, client half (WP-GC2, 2026-11-13)
 
@@ -2612,16 +2613,18 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   declined or outcome-less group hangup (`groupHangupEndsRecord`, `proto/codec.ts`). The caller
   sends no ring-end while connected legs remain, so a member still rung may join them. When the
   last other participant leaves, the call ends (`closeLeg` -> `endCall(true)`: its hangup carries
-  no unanswered outcome, so it stops nobody's call, and its ring-end stops the system rings of
-  members still rung for an empty room). A member whose ring window closes while others talk
+  no unanswered outcome, so it stops nobody's call, and says `roomEmpty` when the relay names no
+  other seat - [WP-GC6](#an-empty-room-is-a-fact-wp-gc6-2026-11-16); a non-caller's ring-end stops
+  only its own devices on the server, so other members' SYSTEM rings are WP-GC7's). A member whose ring window closes while others talk
   writes its own missed record (`ringOutIncoming`). **A ringing member's decline is a `group_call`
   frame** (review of #3501, 2026-11-14): the member has no room token yet, so `sendCallSignal` takes
   the kind from the invite (`incomingKind`) until the token says it - sent as `call`, the decline
   reached the caller as a 1:1 hangup and ended the whole call. The decline tests send their decline
   through a real ringing device and route the sent frame as the message pipeline does. Owed before
-  `groupMode` flips: [an empty-room answer and a ring after an outcome-less end](../../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md).
-- **A replaced device's stream is unpublished at once**: a second `PeerReady` naming a new seat of a
-  participant rebuilds the leg and takes the old stream off `remoteStreams` there, not when the new
+  `groupMode` flips: [an empty-room answer and a ring after an outcome-less end](../../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md),
+  built as [WP-GC6](#an-empty-room-is-a-fact-wp-gc6-2026-11-16).
+- **A replaced device's stream is unpublished at once**: a second `PeerReady` naming the same
+  participant (the relay's `peer` is a user id, see [one device per user](#a-participants-second-device-replaces-the-first-the-client-half-wp-gc8-2026-12-02)) rebuilds the leg and takes the old stream off `remoteStreams` there, not when the new
   device's first track arrives.
 - **Sound and picture.** Every leg's audio is mixed into ONE stream (`remoteAudioMix`) played by
   the call's one sink; the microphone switch (`CallMicSwitch`) holds one sender per leg, so the
@@ -2634,9 +2637,78 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   the token mismatch), `codec.call.test.ts` (the old-build proof), `callRoomToken.test.ts`,
   `callsAvailability.test.ts`, `CallOverlay.svelte.test.ts` (`a group call (WP-GC2)`) and
   `PushNotificationService.test.ts`.
-- **Left, named:** a callee who answers after everyone else has left joins an empty room and has
-  no proof of the end until its own hang-up (the relay says nothing of a seat that never came) - the
-  ring window bounds it; the SFU path (WP-GC3/GC4, #3497); and the bench readings ([readings owed](../../plan.md#readings-owed)).
+- **Left, named:** ~~a callee who answers after everyone else has left joins an empty room~~ -
+  [WP-GC6](#an-empty-room-is-a-fact-wp-gc6-2026-11-16); the SFU path (WP-GC3/GC4, #3497); and the bench readings ([readings owed](../../plan.md#readings-owed)).
+
+### An empty room is a fact (WP-GC6, 2026-11-16)
+
+**Built, behind `group_calls_mode`.** Two holes of the mesh, both invisible while the switch is
+`off`, closed by facts the relay states - no timer
+([backlog](../../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md)).
+
+- **The room as the relay says it** (`services/callRoomOccupancy.ts`, `CallRoomOccupancy`).
+  call-service's p2p `Joined` now carries `others`: the seats OTHER users hold at that join, an
+  away seat counted, since it may resume
+  ([call-service](../../services/call-service.md#the-mesh-wp-gc2-2026-11-13)). The client keeps the
+  room from the relay's frames, applied in the socket's own order BEFORE any queued step
+  (`trackRoomSeat`): `Joined` seats this device with that count, `PeerReady` / `PeerAway` name a
+  seat, `PeerLeft` frees one. The stated seats count before their frames name them, so the count
+  never dips below the truth between two frames. **Never from the legs**: a leg that failed
+  (`failLeg`) while its participant is still seated is not a participant gone - before, the
+  "connected legs" count read it as one, and the caller leaving such a room sent the ring-end that
+  stops every member's ring while a participant sat in the room.
+- **An answer into an empty room ends** (`endIfAnsweredIntoEmptyRoom`). A member who answers after
+  everyone left is told `others: 0`; no `PeerReady` can follow, so the call ends there (toast
+  `call_group_already_over`, log `answered into an EMPTY room (others=0)`), as an ANSWERED call - no
+  missed record, this device did answer - and its hangup says the room is empty. The caller never
+  reads it: its room is empty by design until someone answers. **A relay older than the field**
+  states nothing, and the answer waits for a pairing as before, logged `the relay states no seat
+  count`.
+- **The last hangup says `roomEmpty`** (`CallMsg.room_empty = 12`, `mkCallHangup`): set on a group
+  call's hangup when this device holds a seat and the relay names no other. A device that never sat
+  in the room (a decline, a setup that failed before its join) claims nothing. The same count
+  decides the ring-end: none is sent while another user holds a seat.
+- **A ringing member stops on two facts only** (`groupHangupStopsRing`, `onGroupHangup`): the
+  CALLER's unanswered end, as before, or a `roomEmpty` hangup - then it writes its own missed
+  record (`missIncomingGroupCall`, shared with the ring window closing), since the call was answered
+  by others and their hangups carry no outcome. One member's decline or departure still stops
+  nothing. A build older than the field ignores it and rings out its window, as before.
+- **Left, named:** WP-GC6 stops the IN-APP ring; the system ring (CallKit, the Android full-screen
+  ring) of a member whose app is not running is stopped by a server ring-end that only the caller's
+  reaches everyone with (in the app; a native ring of a killed app is not stopped by a participant's) - [WP-GC7](#an-emptied-room-ends-every-ring-wp-gc7-server-half-2026-11-16),
+  whose client line (`room-empty` on the last participant's ring-end) is now sent. **It stops only
+  that participant's own devices** unless the sender is the caller: the other members' native rings
+  (a killed app) run to `answer_by`. **An AWAY seat keeps the room non-empty**: no `roomEmpty` is
+  claimed and the ring runs to its timer. **Two last participants hanging up at the same moment
+  both still read the other as seated** (count 1) and neither says `roomEmpty`; the rung members
+  ring out their window. No client fact can resolve that, only the relay's - named in
+  [the backlog](../../backlog.d/group-call-last-departure-stated-by-the-relay.md).
+- **`others` on every p2p `Joined`, a 1:1 call's included** (a client older than the field ignores
+  it; the raw 1:1 wire test lists it). A resume's `Joined` restates it and overwrites
+  `statedAtJoin`, which the answer's empty-room check reads once, after the first join. When the last PRESENT participant leaves while an AWAY seat
+  remains, no `roomEmpty` is claimed (the away one may resume, and a member who answers may join
+  it); if that seat then expires, the rung members ring out their window.
+- **Pinned by** `CallService.p2p.test.ts` (`a group call, client side (WP-GC2)`: the empty-room
+  answer, a room still held, the older relay, the caller's own empty room, the failed leg that
+  holds the room, the ring stopping on the last hangup and not the first), `callRoomOccupancy.test.ts`,
+  `codec.call.test.ts` (`a group hangup that empties the room`) and, on the relay,
+  `a_mesh_joined_counts_the_other_seats_away_included_and_an_emptied_room_says_zero` and
+  `the_raw_one_to_one_wire_carries_exactly_the_known_fields`.
+
+### A participant's second device replaces the first: the client half (WP-GC8, 2026-12-02)
+
+The relay's wire is [above](#one-device-per-user-the-relays-wire-wp-gc8-2026-11-16): the SAME `peer`
+(a user id), no `resumed`, no `PeerLeft`. The client needed no new branch: `legForPeerReady` finds
+the leg held for that user, and `onPeerReady` - reached with a live peer connection and no `resumed` -
+closes it, resets the leg's negotiation, takes the old stream off `remoteStreams`, and builds a new
+connection with the role this `PeerReady` states. The others' legs and the call are untouched. The
+replaced device's own `PeerLeft` naming nobody ends its call here (`onPeerLeft`), and a stale answer
+from the old device reaching the new leg is dropped by the signalling-state check, logged, never a
+failed leg. What was missing was PROOF on that wire: the earlier test re-announced a new SEAT id
+(`bob:seat-b2`), which the relay never sends. **Pinned by** `CallService.p2p.test.ts` (`a
+participant's second device replaces the first on the relay's wire`, `the replaced device itself is
+told with a PeerLeft naming nobody`). **Owed:** the reading - a participant switches from the phone
+to the desktop mid-call, the two others keep hearing them.
 
 ## Noise suppression (RNNoise) - decided 2026-10-31, built, its clean-speech row fails
 

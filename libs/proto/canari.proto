@@ -138,6 +138,12 @@ message CallMsg {
   uint32 ring_timeout_ms = 9;
   /** On a hangup only: why an unanswered call ended. */
   CallEndReason end_reason = 10;
+  /**
+   * On a GROUP call's hangup only: this device leaves the room with no other participant in it -
+   * the call is over, so a member still ringing for it stops. Absent (false) on a 1:1 call, and
+   * on a hangup that leaves others in the room.
+   */
+  bool room_empty = 12;
 
   oneof payload {
     string offer_sdp     = 2; // SDP offer json string
