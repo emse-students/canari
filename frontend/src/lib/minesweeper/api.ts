@@ -43,6 +43,9 @@ export interface MinesweeperStanding {
   verifiedAt?: string;
 }
 
+/** Why the server asks a moderator to read a score of the top (`minesweeper.review.ts`). */
+export type ReviewReason = 'unwitnessed' | 'low_odds' | 'repeated_rejections';
+
 export interface LeaderboardEntry {
   /** The score row itself - what a global admin's "remove this score" names. */
   scoreId: string;
@@ -52,6 +55,8 @@ export interface LeaderboardEntry {
   durationMs: number;
   moveCount: number;
   verifiedAt: string;
+  /** Sent to a global admin only: why this place is worth a read; empty when nothing stands out. */
+  review?: ReviewReason[];
 }
 
 /** One page of the leaderboard: its entries and how many ranked players there are in all. */
@@ -294,6 +299,11 @@ export interface MinesweeperReplayData extends ReplaySource {
   /** The server-scored time of the win. */
   durationMs: number;
   verifiedAt: string;
+  /**
+   * Sent to a global admin only: false when the server did not see the game begin (played offline or
+   * reported late), null for a score that predates the mark. Absent for a member.
+   */
+  witnessed?: boolean | null;
 }
 
 /** The timed move log of one verified win (a global admin's replay; 404 when none was kept). */

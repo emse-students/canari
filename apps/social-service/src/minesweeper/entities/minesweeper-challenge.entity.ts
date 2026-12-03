@@ -50,4 +50,12 @@ export class MinesweeperChallenge {
    */
   @Column({ type: 'smallint', default: 1 })
   generatorVersion!: number;
+
+  /**
+   * When the server first received the report of the first dig (`started`). NULL until then, and for
+   * a challenge that predates the column. The time since ISSUE (`startedAt`) bounds nothing, as a spare
+   * may be held for hours; this does: a game cannot be longer than the time since the server heard it begin.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  playedAt!: Date | null;
 }
