@@ -1400,3 +1400,14 @@ The browser report attributes every console line to the ORIGIN that emitted it (
   dashboard. Restore Firefox as the device's default browser afterwards
   (`cmd role add-role-holder android.app.role.BROWSER org.mozilla.firefox`); it was switched to
   Chrome only because Firefox exposes no CDP.
+
+### The two standing bystander seats (2026-12-03)
+
+Since #3793 the "Nouvelle discussion" panel creates a group only from at least two people chosen besides
+the creator, and since sealed names the server stores no name for a group (`dm_groups.name` is NULL).
+`mlsrow.mjs` therefore does two things for every row that mints a group: `mintRowGroup` chooses the two
+**bystanders** `BYSTANDER_ACCOUNTS` (the dev-only `third` and `fourth` of `test-accounts.json`, never a
+production account, never a device a row opens) when it is given no `members`, and it finds the new group
+as the one live group of the creator that was not there before (`groupIdsCreatedBy`), not by name. The
+row's subject is still Added afterwards. No judge counts seats (each reads the roster by user and the
+epoch from `fromEpoch`), so the two extra seats change no verdict.
