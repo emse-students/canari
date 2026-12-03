@@ -5,6 +5,7 @@ import {
 } from '$lib/mls-client/IMlsService';
 import { getTabLeadership, onLeaderTabChanged } from '$lib/mls-client/tabLeader';
 import { isGraineReady, rawChannelId, requireGraineRuntime, scopeForChannel } from './runtime';
+import { GraineSessionUnavailableError } from './channelSeal';
 
 /**
  * Why a salon page is decoded WHOLE without waiting for its key group: each one is a state in which
@@ -138,4 +139,52 @@ function unwaited(tag: string, reason: SalonReadUnwaited): SalonReadGate {
     console.info(`[CHANNEL] page of ${tag} decoded without its key-group drain - ${reason}`);
   }
   return { kind: 'unwaited', reason };
+}
+
+/**
+ * Opens ONE live salon frame, and calls a missing seed missing only once its key group has drained.
+ *
+ * THE LIVE TWIN OF THE PAGE RULE ABOVE (owner's web log 1.8.3, 2026-11-28). A salon message pushed
+ * on the socket was opened the moment it arrived, while the key group's queue was still applying the
+ * frame that carried its seed: it read `no seed for session ... (repairable)`, was declared unread-
+ * able, its badge decided, and it was drawn only by the re-read the seed's landing announced half a
+ * second later. The two paths overlapped because the live verdict was taken with no regard for the
+ * queue, though the queue's state was known (`salonKeysNow`). The verdict now follows the drain:
+ * a frame whose seed is held opens at once, and a frame whose seed is missing while the key group
+ * drains is opened again after the same drain proof the page waits on - an event, never a clock.
+ *
+ * The key group's state is read BEFORE the open and again after it fails, and either answering
+ * `draining` waits: a seed frame that began applying during the open's own await is still the queue
+ * holding the seed. A frame whose seed is missing with the key group drained throws at once, as
+ * before - its seed is one this device was never sent, and the caller's report is true.
+ *
+ * Never call it from a frame of the key group itself (see {@link salonKeysNow}): the live socket
+ * dispatcher is not one, it runs beside the MLS queue (`void handleChannelEvent`).
+ *
+ * @param open Opens the frame; throws {@link GraineSessionUnavailableError} for a seed not held.
+ * @returns What `open` answers, on the first try or after the drain. Throws what the LAST try threw.
+ */
+export async function openSalonFrameAfterItsKeys<T>(
+  channelId: string,
+  messageId: string,
+  open: () => Promise<T>
+): Promise<T> {
+  const before = salonKeysNow(channelId);
+  try {
+    return await open();
+  } catch (e) {
+    if (!(e instanceof GraineSessionUnavailableError)) throw e;
+    const now = salonKeysNow(channelId);
+    const keys = now.kind === 'draining' ? now : before.kind === 'draining' ? before : null;
+    if (!keys) throw e;
+    const tag = rawChannelId(channelId).slice(0, 8);
+    console.debug(
+      `[CHANNEL] live message ${messageId.slice(0, 8)} of ${tag} has no seed yet - read again after key group ${keys.groupId.slice(0, 8)}... drains`
+    );
+    const gate = await keys.drained();
+    console.debug(
+      `[CHANNEL] live message ${messageId.slice(0, 8)} of ${tag} opened again after its key group - ${gate.kind === 'drained' ? 'drained' : gate.reason}`
+    );
+    return open();
+  }
 }

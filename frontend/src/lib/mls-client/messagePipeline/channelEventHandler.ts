@@ -3,6 +3,7 @@ import type { ChannelWritePolicy, WriteVerdicts } from '$lib/services/ChannelSer
 import { clearUnsentSalonTexts } from '$lib/utils/chat/salonUnsent';
 import { forgetDeliveredSalonSend } from '$lib/utils/chat/messaging';
 import { openChannelMessageProving } from '$lib/utils/graine/channelSeal';
+import { openSalonFrameAfterItsKeys } from '$lib/utils/graine/salonReadGate';
 import {
   reportUnreadableChannelMessage,
   type DecodedChannelReaction,
@@ -496,21 +497,26 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
       try {
         if (data.ciphertext) {
           // Opened here rather than left to the history reload: a live bubble that only appeared
-          // after a refetch is the symptom the epoch-key path used to have.
-          const opening = await openChannelMessageProving(data.channelId, {
-            // The same id the bubble is keyed by below, and the history load reads: a row opened
-            // on both paths is one row, never its own replay.
-            id: messageId,
-            senderId: String(sender || ''),
-            signature: data.signature ?? null,
-            ciphertext: data.ciphertext,
-            nonce: data.nonce ?? null,
-            senderSessionId: data.senderSessionId ?? null,
-            messageIndex:
-              data.messageIndex === undefined || data.messageIndex === null
-                ? null
-                : Number(data.messageIndex),
-          });
+          // after a refetch is the symptom the epoch-key path used to have. A SEED STILL IN ITS KEY
+          // GROUP'S QUEUE IS NOT A MISSING SEED (owner's web log 1.8.3, 2026-11-28): the open is
+          // taken again after that queue drains, so the verdict below - unreadable, the repair, the
+          // badge - is never decided while the frame that carries the seed is being applied.
+          const opening = await openSalonFrameAfterItsKeys(data.channelId, messageId, () =>
+            openChannelMessageProving(data.channelId, {
+              // The same id the bubble is keyed by below, and the history load reads: a row opened
+              // on both paths is one row, never its own replay.
+              id: messageId,
+              senderId: String(sender || ''),
+              signature: data.signature ?? null,
+              ciphertext: data.ciphertext,
+              nonce: data.nonce ?? null,
+              senderSessionId: data.senderSessionId ?? null,
+              messageIndex:
+                data.messageIndex === undefined || data.messageIndex === null
+                  ? null
+                  : Number(data.messageIndex),
+            })
+          );
           authorProven = opening.authorProven;
           const msg = decodeAppMessage(opening.bytes);
           // A reaction is a channel message now (WP-40), so it arrives on this very path. It
@@ -635,6 +641,14 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
             `[UNREAD] ${messageId.slice(0, 8)} of ${String(data.channelId).slice(0, 8)} could not be opened here - ${fromOther ? 'silent' : 'own'}, no badge owed`
           );
         }
+        return;
+      }
+      // The open may have waited for the key group's drain: a salon left or deleted meanwhile is
+      // not drawn into again.
+      if (!conversations.has(convoKey)) {
+        log(
+          `[CHANNEL] Message ${messageId.slice(0, 8)} of ${String(data.channelId).slice(0, 8)} opened after its salon left this device - not drawn`
+        );
         return;
       }
 
