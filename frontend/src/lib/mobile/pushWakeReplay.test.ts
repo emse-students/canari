@@ -71,7 +71,7 @@ describe("a held wake's replay", () => {
     for (const line of ['no response (phase=', 'cannot open the connection', 'unreadable body']) {
       expect(fetch).toMatch(
         new RegExp(
-          `if \\(replay\\) Log\\.d\\(TAG, "\\[PUSH_WAKE\\] ${line.replace(/[()[\]]/g, '\\$&')}`
+          `if \\(replay\\) Log\\.d\\(TAG, "\\[PUSH_WAKE\\] ${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`
         )
       );
     }
