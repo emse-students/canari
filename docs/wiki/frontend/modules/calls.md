@@ -975,7 +975,7 @@ the drain.
 
 **The cut.** `fetchPendingMessages` is now `askPull(...).done`; `askPull` returns the pull's two
 ends, `listed` (the listing landed or failed: `runPull`'s `onFetched`, or the owed record's
-`fetched`) and `done`. `pullForGroup` awaits `listed` only, then answers `listed` / `incomplete`
+`fetched`) and `done`; at a cold start the boot pull the seeding hold owes has its own `listed`, settled from the pull the release issues (an ask during the hold used to wait for the whole drain). `pullForGroup` awaits `listed` only, then answers `listed` / `incomplete`
 from `mailboxListedOnThisLink()` as before; the group's own idleness is the wait's next event
 (`whenGroupDrained`). No clock, no new state: the two promises already existed for the group
 barrier (`waitForGroupQueueIdle`).

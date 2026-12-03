@@ -207,6 +207,28 @@ describe('whenGroupDrained', () => {
     expect(answer).toBe('listed');
   });
 
+  it("pullForGroup asked during the seeding hold ends at the boot pull's listing, not at its drain", async () => {
+    // A cold start: the ask joins the ONE boot pull the seeding issues; another conversation's
+    // frame never applied holds that pull's `done`, and must not hold the call's own ask.
+    const svc = liveService();
+    Object.assign(svc, { awaitingRowSeeding: true });
+    inner(svc).messageScheduler.enqueue(frameOf('g-other'));
+    const hold = svc as unknown as {
+      pullForGroup(g: string): Promise<'listed' | 'incomplete'>;
+      releaseRowSeedingHold(trigger: string): void;
+    };
+    let answer: string | null = null;
+    void hold.pullForGroup('g-call').then((a) => (answer = a));
+    await flushMacrotask();
+    expect(answer).toBeNull();
+
+    hold.releaseRowSeedingHold('the restore seeded the conversation rows');
+    await flushMacrotask();
+
+    expect(answer).toBe('listed');
+    expect(svc.isGroupDrained('g-other')).toBe(false);
+  });
+
   it('asked from INSIDE one of the group frames, resolves only once that frame has returned', async () => {
     const svc = liveService();
     Object.assign(svc, { mailboxEmptiedByAPull: true });

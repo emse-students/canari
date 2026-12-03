@@ -1400,6 +1400,7 @@ export abstract class BaseMlsService implements IMlsService {
     // Nor the boot pull a seeding was going to issue: its asker is released with nothing listed.
     this.awaitingRowSeeding = false;
     this.bootPullOwed?.resolve();
+    this.bootPullOwed?.resolveListed();
     this.bootPullOwed = null;
     // Nor a wake at the end of a lock the server refused: it would re-plan through a dead client.
     this.cancelAddLockExpiryWakes();
@@ -1846,8 +1847,12 @@ export abstract class BaseMlsService implements IMlsService {
    * flush's barrier, a reconnect's, any other - for the whole mailbox: issued by the seeding.
    */
   private bootPullOwed: {
+    /** Settles when the boot pull has ended whole, drain included. */
     promise: Promise<void>;
+    /** Settles when the boot pull's listing landed (or failed): what a group's ask waits for. */
+    listed: Promise<void>;
     resolve: () => void;
+    resolveListed: () => void;
     reject: (e: unknown) => void;
   } | null = null;
 
@@ -1943,17 +1948,19 @@ export abstract class BaseMlsService implements IMlsService {
    * Joins the ask to {@link bootPullOwed}, the whole-mailbox pull the seeding issues - a superset
    * of whatever groups the ask named. See {@link fetchPendingMessages}.
    */
-  private joinBootPull(): Promise<void> {
+  private joinBootPull(): { promise: Promise<void>; listed: Promise<void> } {
     if (!this.bootPullOwed) {
       let resolve!: () => void;
       let reject!: (e: unknown) => void;
+      let resolveListed!: () => void;
       const promise = new Promise<void>((res, rej) => {
         resolve = res;
         reject = rej;
       });
-      this.bootPullOwed = { promise, resolve, reject };
+      const listed = new Promise<void>((res) => (resolveListed = res));
+      this.bootPullOwed = { promise, listed, resolve, resolveListed, reject };
     }
-    return this.bootPullOwed.promise;
+    return this.bootPullOwed;
   }
 
   /**
@@ -1974,7 +1981,9 @@ export abstract class BaseMlsService implements IMlsService {
     this.bootPullOwed = null;
     if (bootPull) {
       console.log(`[PENDING] boot pull issued - ${trigger}`);
-      this.fetchPendingMessages().then(bootPull.resolve, bootPull.reject);
+      const ask = this.askPull([]);
+      void ask.listed.then(bootPull.resolveListed);
+      ask.done.then(bootPull.resolve, bootPull.reject);
     }
     if (this.inboundReady) void this.replayHeldFrames(trigger);
   }
@@ -2971,7 +2980,7 @@ export abstract class BaseMlsService implements IMlsService {
     // DURING THE COLD START'S HOLD, THE SAME RULE AS THE WHOLE-MAILBOX BARRIER: no group is listed
     // before the restore has seeded the rows, so this group's frames come with the boot pull the
     // seeding issues (`fetchPendingMessages`), and its barrier waits for that pull.
-    if (this.awaitingRowSeeding) await this.joinBootPull().catch(() => {});
+    if (this.awaitingRowSeeding) await this.joinBootPull().promise.catch(() => {});
     // THE PULL FIRST, exactly as the whole-mailbox barrier does it: a bucket that is empty because
     // nothing has been FETCHED yet is not a bucket that has nothing left. What this skips is the
     // other twenty-eight conversations' frames, not the round trip that lists our own.
@@ -4065,8 +4074,9 @@ export abstract class BaseMlsService implements IMlsService {
 
   /**
    * {@link fetchPendingMessages} with its two ends told apart: `listed` settles when the listing of
-   * the pull this ask joined has landed (or failed), `done` when that pull has ended whole, drain
-   * included. Never rejects `listed`; `done` carries the pull's own outcome.
+   * the pull this ask joined has landed (or failed, or the client was let go of), `done` when that
+   * pull has ended whole, drain included. `listed` never rejects, on the boot path too (the hold's
+   * release settles it from the issued pull's own `listed`); `done` carries the pull's outcome.
    */
   private askPull(forGroups: readonly string[]): { listed: Promise<void>; done: Promise<void> } {
     const nothing = Promise.resolve();
@@ -4080,7 +4090,7 @@ export abstract class BaseMlsService implements IMlsService {
     // seeding, the login's `endRowSeedingHold`, or `destroy` - so the join cannot deadlock.
     if (this.awaitingRowSeeding) {
       const boot = this.joinBootPull();
-      return { listed: boot, done: boot };
+      return { listed: boot.listed, done: boot.promise };
     }
     if (this.pendingPullInFlight || this.messageScheduler.draining || this.pullRowsStillQueued()) {
       const done = this.owePull(forGroups);
