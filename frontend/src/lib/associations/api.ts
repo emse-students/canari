@@ -148,6 +148,19 @@ export const ALL_PERMISSION_FLAGS = Object.values(AssociationPermissionFlag)
   .filter((value): value is AssociationPermissionFlag => typeof value === 'number')
   .reduce<number>((mask, flag) => mask | flag, 0);
 
+/**
+ * The flags an institution's own managers never write (lead, 2026-12-02): granted, revoked and
+ * removed with their holder by the platform administrator alone - the mirror of the server's
+ * `INSTITUTION_PLATFORM_ADMIN_FLAGS`. On an institution governing a space they reach beyond it.
+ */
+export const INSTITUTION_PLATFORM_ADMIN_FLAGS =
+  AssociationPermissionFlag.VALIDATE_EVENTS |
+  AssociationPermissionFlag.MANAGE_ASSO |
+  AssociationPermissionFlag.MODERATE;
+
+/** The refusal of a non-admin member write on an institution touching one of those flags. */
+export const INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY = 'INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY';
+
 /** The refusal of a member write that changes a flag the writer does not hold itself. */
 export const MEMBER_FLAGS_BEYOND_GRANTER = 'MEMBER_FLAGS_BEYOND_GRANTER';
 
@@ -166,6 +179,16 @@ export function grantableFlags(ctx: {
 }): number {
   if (ctx.isGlobalAdmin || ctx.isSuperAdmin) return ALL_PERMISSION_FLAGS;
   return (ctx.memberPermissions ?? 0) & ALL_PERMISSION_FLAGS;
+}
+
+/**
+ * Whether a viewer who may change `grantable` may remove a member holding `held`: removing is a
+ * revocation of everything held (the server's `removeMember` judges `held -> 0` against the same
+ * ceiling, and an institution's BDE-only flags against the platform admin), so a member holding
+ * any flag outside `grantable` is not offered the button the server would refuse.
+ */
+export function mayRemoveMember(held: number, grantable: number): boolean {
+  return (held & ~grantable) === 0;
 }
 
 /**
@@ -3895,14 +3918,6 @@ export interface AdminCataloguePage {
  * `ADMIN_ASSOCIATION_ERROR.FIRST_ADMIN_UNKNOWN`). Read from `SocialApiError.code`.
  */
 export const ADMIN_ASSOCIATION_FIRST_ADMIN_UNKNOWN = 'ADMIN_ASSOCIATION_FIRST_ADMIN_UNKNOWN';
-
-/**
- * The ONE refusal of the institution rule (owner, 2026-11-02): an institution's members are the
- * platform admin's alone, so a member write on one by anyone else (403) and a write handing one of
- * its members `MANAGE_MEMBERS` (400, the create form's first admin included) carry this `code`.
- */
-export const ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY =
-  'ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY';
 
 /**
  * One page of one kind of the platform admin's catalogue - every entity, member or not, never the

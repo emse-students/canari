@@ -80,6 +80,7 @@ import { sanitizeLog } from '../common/log.utils';
 import {
   ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY,
   ASSOCIATION_FIELD_RIGHT_MISSING,
+  INSTITUTION_PLATFORM_ADMIN_FIELDS,
   rightsAskedBy,
 } from './association-update-rights';
 import { wholeCentsOf } from '../common/core-payment-error';
@@ -972,7 +973,12 @@ export class AssociationsController {
   ) {
     let patch = { ...dto };
     const isGlobalAdmin = ga === 'true';
-    const asked = rightsAskedBy(patch);
+    // The kind decides `archived` on an institution (the platform admin's alone, 2026-12-02): read
+    // only when the body carries such a field, so a profile edit pays no extra query.
+    const kind = INSTITUTION_PLATFORM_ADMIN_FIELDS.some((f) => patch[f] !== undefined)
+      ? await this.service.kindOf(id)
+      : null;
+    const asked = rightsAskedBy(patch, kind);
     this.logger.debug(
       `[ASSO] update ${sanitizeLog(id)} fields=${Object.keys(patch).join(',') || '(none)'}`
     );
