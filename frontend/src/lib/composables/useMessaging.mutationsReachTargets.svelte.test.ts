@@ -186,8 +186,7 @@ describe('a reaction this user places on a row that holds one memory has not met
 
     const stored = (await d.storage.getMessage(CONVO, 'm1', KEY))?.reactions ?? [];
     expect(stored.map((r) => r.emoji).sort()).toEqual(['👍', '🔥'].sort());
-    // And the store's thumb reaches the screen through the next page read, which joins too.
-    d.messaging.messageReactions.set(CONVO, 'm1', stored);
+    // And the thumb the store kept is drawn at once, not at the next open.
     expect(
       (d.messaging.messageReactions.get(CONVO, 'm1') ?? []).map((r) => r.emoji).sort()
     ).toEqual(['👍', '🔥'].sort());

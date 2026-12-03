@@ -4951,23 +4951,28 @@ export function useMessaging() {
     // The reactions are JOINED onto the row's, pair by pair (`mergeReactions`), never written over
     // them: the row may hold a reaction memory has not met (a catch-up's held write landed since), and
     // replacing the list erased it at rest for good - the next reload had no copy to bring it back.
+    // What the row then holds goes back to the screen too (`set` joins), or a reaction the store kept
+    // would stay invisible until the conversation was opened again.
+    let heldAtRest: StoredMessage['reactions'];
     const written = await ctx.storage.mergeMessages(
       conversationId,
       [msg.id],
-      (current) =>
-        mergeStoredMessage(current, {
+      (current) => {
+        heldAtRest = patch.reactions
+          ? (mergeReactions(current.reactions ?? [], patch.reactions) ??
+            current.reactions ??
+            patch.reactions)
+          : current.reactions;
+        return mergeStoredMessage(current, {
           ...patch,
-          ...(patch.reactions
-            ? {
-                reactions:
-                  mergeReactions(current.reactions ?? [], patch.reactions) ??
-                  current.reactions ??
-                  patch.reactions,
-              }
-            : {}),
-        }),
+          ...(heldAtRest ? { reactions: heldAtRest } : {}),
+        });
+      },
       ctx.deviceKeyB64
     );
+    if (heldAtRest && heldAtRest.length > 0) {
+      messageReactions.set(conversationId, msg.id, heldAtRest);
+    }
     return written.has(msg.id);
   }
 

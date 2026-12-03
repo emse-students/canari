@@ -1617,7 +1617,8 @@ Converges without tombstones, and stays bounded - a place/remove cycle does not 
 **Shipped.** `messageReactions.ts` holds the whole rule: `applyReaction` for one frame,
 `mergeReactions` for a peer's set, both last-write-wins on `at`, and `activeReactions` for what the
 UI renders. Equal timestamps keep what is already held, so replaying a frame onto its own result is
-a no-op rather than a flip. The rule it replaces adopted a bundle's reactions **only when the
+a no-op rather than a flip - except that a removal beats a placement of the same instant
+(`supersedes`, 2026-12-03), so two devices meeting both in opposite orders hold the same one. The rule it replaces adopted a bundle's reactions **only when the
 receiver had none**, so a removal never reached anyone holding a stale placement.
 
 Three consequences worth stating, because each one was a bug in the old shape:
@@ -1655,10 +1656,14 @@ removes nothing anywhere. What did lose reactions was local, on the device that 
 
 **The rule now:** a reaction list is a last-write-wins set per pair and a removal is an entry of its
 own, so no correct copy ever needs to DROP a pair. `ReactionsByConversation.set` therefore JOINS
-(`mergeReactions`) instead of assigning, and `writeLocalMutation` joins onto the row it folds. The
-order the writers run in no longer matters, and no writer can be the one that forgot. Only `delete`
-(the message gone) and `clear` (the session) remove. Pinned by `reactionsByConversation.test.ts` and
-`useMessaging.mutationsReachTargets.svelte.test.ts`.
+(`mergeReactions`, the read untracked) instead of assigning; `writeLocalMutation` joins onto the row it
+folds and hands what the row then holds back to the screen; and the outbox's whole-row write after a
+send that found no row (`persistSent`) is an INSERT (`saveMessagesIfAbsent`), folding onto a row
+stored in its window instead of replacing it. The order the writers run in no longer matters, and no
+writer can be the one that forgot. Only `delete` (the message gone) and `clear` (the session) remove.
+Pinned by `heldReactionRaces.test.ts` (the real ledger racing the real boot restore and the real
+settlement - both fail on the assigning `set`), `reactionsByConversation.test.ts`,
+`useMessaging.mutationsReachTargets.svelte.test.ts` and `outbox.test.ts`.
 
 **Not measurable server-side:** a reaction frame is MLS ciphertext with no type the server keeps, so
 the affected population is "every device that booted into a catch-up carrying reactions on 1.8.4 or

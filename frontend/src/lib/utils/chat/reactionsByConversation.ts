@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { MessageReaction } from '$lib/types';
 import { mergeReactions } from './messageReactions';
@@ -44,7 +45,9 @@ export class ReactionsByConversation {
    */
   set(conversationId: string, messageId: string, reactions: MessageReaction[]): this {
     const key = ReactionsByConversation.#key(conversationId, messageId);
-    const held = this.#slots.get(key);
+    // UNTRACKED: a write reads the slot only to join onto it, and an effect that writes must not come
+    // to depend on (and re-run for) the slot it writes.
+    const held = untrack(() => this.#slots.get(key));
     if (!held) {
       this.#slots.set(key, reactions);
       return this;
