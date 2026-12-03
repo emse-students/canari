@@ -1752,7 +1752,8 @@ are other notices with their own rules).
   bell rows later. Its recipients statement (`ANNOUNCE_ENTITY_RECIPIENTS_RECORDING_REPOSTS_SQL`) now
   also records every recipient in `post_told` (`via = 'announce'`), in the SAME transaction as the
   stamp, so no instant exists at which a post reads "announced" with no ledger: a repost either
-  waits on the lock and finds it complete, or ran first and the sweep finds its readers recorded.
+  sees the stamp and so the complete ledger, or sees the post unannounced, tells and records
+  nobody, and the sweep (which runs after its republication row exists) tells those readers itself.
 - **The group "could see it, was not told" needs the announcement's own record.** It is asked only
   for a post with a `via = 'announce'` row. A post announced before migration 196 has none: its
   announcement may have told readers by bell rows since forgotten, so a repost of it tells only the
@@ -1781,11 +1782,16 @@ are other notices with their own rules).
 - **Storage.** One row per (entity post, reader told), kept as long as the post: about one row per
   notification the sweep already writes, without the 90-day purge. The backfill is additive and
   bounded (the bell's 90 days, about 24,000 rows measured on 2026-11-03) and destroys nothing.
+- **Locking.** An already announced entity post takes only `FOR KEY SHARE` (its stamp is committed
+  with its ledger and never reset), after an unlocked read of the stamp; a personal post or one not
+  announced yet takes `FOR UPDATE` and reads the stamp under it. A moderation hide is not held back
+  by `KEY SHARE`, so the hidden flag is read under the lock and again just before the republication
+  row is written. A double click is a 409 before the audience statement runs.
 - **Measured** (EXPLAIN ANALYZE on PostgreSQL 18, 20,000 readers, 5,000 reached, 15,000 already in the
-  ledger): the ledger statement ran in 19 s and the previous "newly reached" query in 37 s on the same
-  fixture, noisy on a laptop but never slower; the time is the existing visibility predicate, evaluated
-  per reader, and the ledger is probed by its primary key. The audience is chosen under the post lock
-  and the 5,000-row insert is in it: the cost of a repost of a very wide post, as it already was.
+  ledger): about 3.1 s, the "announced" marker tested before the visibility predicate or after it
+  (3.2 s / 3.1 s and 4.2 s / 3.1 s over two rounds: noise, the planner already tests the cheap term
+  early). The previous "newly reached" query took twice as long on the first fixture run. The time is
+  the existing visibility predicate per reader; the ledger is probed by its primary key.
 
 ### D38b - a personal post republished with its author's consent (decided 2026-10-19, as built)
 

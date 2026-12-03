@@ -810,9 +810,9 @@ export const NOTIFY_ON_ASSOCIATION_REPOST_SQL = `WITH nr_told AS (
     AND ${postPublicAdmitsUserSql('nr_post', 'nr_user')}
     AND NOT EXISTS (SELECT 1 FROM member_repost_notices nr_mrn
       WHERE nr_mrn."postId" = nr_post.id AND nr_mrn."recipientId" = nr_user.id)
-    AND (NOT ${postVisibleToUserSql('nr_post', 'nr_user')}
-         OR EXISTS (SELECT 1 FROM post_told nr_marker
-           WHERE nr_marker."postId" = nr_post.id AND nr_marker.via = 'announce'))
+    AND (EXISTS (SELECT 1 FROM post_told nr_marker
+           WHERE nr_marker."postId" = nr_post.id AND nr_marker.via = 'announce')
+         OR NOT ${postVisibleToUserSql('nr_post', 'nr_user')})
   ON CONFLICT DO NOTHING
   RETURNING "recipientId" AS id
 ) SELECT id FROM nr_told`;
@@ -1331,9 +1331,10 @@ export function announceRecipientsSql(followersOnly: boolean): string {
  *
  * AND THE ANNOUNCEMENT'S SHARE OF `post_told` (migration 196): EVERY recipient is recorded, in the
  * same statement and so in the same transaction as the `feedNotifiedAt` claim. A republication
- * takes the post's row lock before it asks who to tell, so it either waits for this commit and then
- * finds the ledger complete, or ran first and this statement finds its readers already recorded:
- * there is no instant at which a post reads "announced" with no ledger. Written even though the bell
+ * reads the post's stamp before it asks who to tell, so it either sees the post announced - and the
+ * ledger complete, the two committed together - or sees it unannounced, tells and records nobody,
+ * and leaves its readers to this statement, which runs after the republication row exists and
+ * counts them: there is no instant at which a post reads "announced" with no ledger. Written even though the bell
  * rows follow later and may fail: the ledger is "do not ring again", never "was rung".
  */
 export const ANNOUNCE_ENTITY_RECIPIENTS_RECORDING_REPOSTS_SQL = `WITH ann_recipients AS (

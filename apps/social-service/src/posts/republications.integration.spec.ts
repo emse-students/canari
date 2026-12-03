@@ -557,12 +557,15 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
           expect(announced.map((r) => r.id)).toContain('eSe');
           const repost = republications.republish(post, A2, 'pSe', false);
           // The repost reaches the post's row lock and waits there.
+          // Bounded: a repost that never reaches the lock fails here, not at the jest timeout.
+          const deadline = Date.now() + 5000;
           for (;;) {
             const waiting: unknown[] = await q(
               `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE%'`
             );
             if (waiting.length > 0) break;
-            await new Promise((r) => setImmediate(r));
+            if (Date.now() > deadline) throw new Error('the repost never waited on the post lock');
+            await new Promise((r) => setTimeout(r, 10));
           }
           await sweep.commitTransaction();
           await repost;
