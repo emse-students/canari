@@ -1,4 +1,4 @@
-## P2 - a salon message arrives before its seed, is refused as unreadable, and heals only on the refetch (owner web log `1.8.3`, 2026-11-28 12:00:49)
+## P2 - a salon message arrives before its seed, is refused as unreadable, and heals only on the refetch (owner web log `1.8.3`, 2026-11-28)
 
 target: 1.8.6
 
@@ -11,9 +11,16 @@ frame finishes at 12:00:49.351, the channel's messages are refetched at 12:00:49
 the missing seed `arrived with this device's own backlog` (12:00:49.966). The message is drawn after
 the refetch.
 
-**A race that heals is still a defect** (CLAUDE.md). The two paths overlap because the salon frame
-is read on arrival while the MLS queue still holds the frame that carries its seed, and that fact is
-available: the inbound queue knows a frame of the community's key group is in flight. **Owed:** a
-salon message whose seed is absent waits for the key group's queue to drain (an event, not a timer)
-before it is declared unreadable, and the badge decision follows the read instead of preceding it.
-See [channel-encryption](../protocols/channel-encryption.md).
+**Cause, found 2026-12-03.** The page path already waited for the key group's drain
+(`salonKeysNow`), the live path did not: `handleChannelEvent` opened the frame at once
+(`channelEventHandler.ts`, the `openChannelMessageProving` call) and decided unreadable, repair and
+badge in its `catch`. Reproduced on dev with the web seats (W2's CPU throttled): key-group frame
+`Processing` at 46.445, message refused at 46.491, seed stored at 46.505.
+
+**Fixed in code** (`fix/salon-message-before-seed`): the live open goes through
+`openSalonFrameAfterItsKeys`, which opens a frame whose seed is missing again after the key group's
+drain before any verdict - an event, never a timer; the badge decision follows the read. Mechanism in
+[channel-encryption](../protocols/channel-encryption.md#45-a-missing-seed-is-requested-and-said-out-loud).
+What still closes it is the reading in
+[its reading entry](a-salon-message-is-drawn-before-its-key-arrives-reading.md); this file is deleted
+with it.
