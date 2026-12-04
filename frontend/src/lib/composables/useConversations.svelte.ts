@@ -491,7 +491,7 @@ export function useConversations() {
   function rememberConversationOnEntry(name: string) {
     const key = currentEntryKey();
     if (key === undefined) {
-      Log.d('conversations', 'no history entry key: the open conversation is not carried');
+      Log.w('conversations', 'no history entry key: the open conversation is not carried');
       return;
     }
     const memory = memoryFor(key);

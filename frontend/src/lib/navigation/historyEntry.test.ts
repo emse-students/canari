@@ -75,11 +75,25 @@ describe('an overlay opened before the arrival is read (owner report, 2026-12-04
     expect(entryKeyOf({ [OVERLAY_ENTRY_KEY]: '9' })).toBeUndefined();
   });
 
+  it('metadata wins when both fields are present', () => {
+    expect(entryKeyOf({ ...at(4), [OVERLAY_ENTRY_KEY]: 9 })).toBe(4);
+  });
+
+  it('a carried key on a ghost state taken by a reused overlay is copied unchanged', () => {
+    clearHistoryOverlayStack();
+    history.replaceState(at(21), '');
+    clearHistoryOverlayStack();
+    history.replaceState({ canariOverlay: 99, canariLoad: 'other', [OVERLAY_ENTRY_KEY]: 21 }, '');
+    pushHistoryOverlay(() => {});
+    expect(entryKeyOf(history.state)).toBe(21);
+    clearHistoryOverlayStack();
+  });
+
   /**
-   * EVERY cause that selects a conversation can do so before `afterNavigate` has read the state (the
-   * landing effect selects as soon as `page` names the route), and the selection pushes the thread's
-   * overlay. The arrival must still name the router entry, or the thread is not carried. The record
-   * is exhaustive over `SelectionCause`: a new way to open a conversation fails to compile here.
+   * The ways a conversation is selected (`SelectionCause`) all reach the same overlay push; the
+   * behaviour is exercised end to end in `useConversations.backOutOfLanding.svelte.test.ts`. This
+   * record is only the compile-time reminder: a new way to open one must be added here, and so be
+   * thought about against that path.
    */
   const causes = {
     tap: true,
@@ -93,11 +107,11 @@ describe('an overlay opened before the arrival is read (owner report, 2026-12-04
     'channel-autoselect': true,
   } satisfies Record<SelectionCause, true>;
 
-  it.each(Object.keys(causes))('%s: an arrival read over its overlay keeps the entry key', () => {
+  it('an arrival read over an overlay keeps the router entry key, whatever selected', () => {
+    expect(Object.keys(causes)).toHaveLength(9);
     clearHistoryOverlayStack();
     history.replaceState(at(12), '');
     pushHistoryOverlay(() => {});
-    expect(entryKeyOf(history.state)).toBe(12);
     expect(arriveAtEntry()).toEqual({ key: 12, replaced: false });
     // A second overlay over the first one (a sheet over the thread) still names the same entry.
     pushHistoryOverlay(() => {});
