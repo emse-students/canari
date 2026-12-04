@@ -10,7 +10,7 @@
  * Refresh token → HttpOnly cookie set by the backend (never accessible to JS).
  */
 
-import { saveUserLocally, clearUserLocally, currentUserId } from '$lib/stores/user';
+import { saveUserLocally, clearUserLocally, currentUserId, getSavedUserId } from '$lib/stores/user';
 import type { AccountLiveness } from '$lib/utils/accountLocalWipe';
 import { forgetDeletedAccountOnSignIn } from '$lib/utils/deletedAccountMarker';
 import { setGlobalAdmin } from '$lib/stores/userState.svelte';
@@ -1894,8 +1894,17 @@ async function clearAuthUnderway(options: {
   // deletion and a shell with no passing ending registered all reach `clearAuth` without the reset
   // that owes it, and each left MiConnect and the school CAS signed in. `leaveSignedOut`, every load
   // and the expiry seam then send it (`stores/passingLeave.ts`).
+  //
+  // ONLY WHILE THE BROWSER STILL NAMES THAT ACCOUNT (review of #4438): `currentUserId` is this TAB's
+  // memory, and a lingering tab of the passing account can run a late sign-out (another tab's
+  // deletion, `clearAuthLocally`) after the next person signed in elsewhere - owing then would sign
+  // the NEW person out of MiConnect and the CAS at their next load. The first sign-out of the
+  // passing account already owed it, while the saved user still named it.
   const leaving = currentUserId();
-  if (leaving && isVisitorAccount(leaving)) owePassingLeave();
+  if (leaving && isVisitorAccount(leaving)) {
+    if (getSavedUserId() === leaving) owePassingLeave();
+    else alog('passing account signed out in a tab the browser has moved on from - nothing owed');
+  }
   if (_signOutHandler) {
     try {
       _signOutHandler();

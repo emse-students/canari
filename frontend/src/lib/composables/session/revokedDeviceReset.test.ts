@@ -723,6 +723,8 @@ describe('a passing ending owes its identity providers a sign-out, DURABLY, from
   // and the next "Se connecter" opened the account that had left.
   const ISSUER = 'https://auth.example/application/o/canari/';
   const ID_TOKEN = `h.${btoa(JSON.stringify({ iss: ISSUER, sub: 'alice', aud: 'client' })).replace(/=+$/, '')}.s`;
+  /** `stores/user.ts`'s key of the account this browser is signed in as (read by `getSavedUserId`). */
+  const SAVED_USER_KEY = 'canari_saved_user';
   /** Whether the owed leave and the id_token were in the store when each factory wipe ran. */
   let atWipe: { owed: boolean; token: string | null }[] = [];
   /** Where the document was sent, in order. */
@@ -747,6 +749,8 @@ describe('a passing ending owes its identity providers a sign-out, DURABLY, from
     await handleOidcCallback('code', 'st');
     vi.stubGlobal('fetch', fetchMock);
     localStorage.setItem(ACCOUNT_KEY.deviceId('alice'), localDevice);
+    // What the real `saveUserLocally` (mocked in this file) leaves: the browser names alice.
+    localStorage.setItem(SAVED_USER_KEY, 'alice');
   }
 
   /** The end-session request the document was sent to, checked for its return address. */
@@ -795,6 +799,8 @@ describe('a passing ending owes its identity providers a sign-out, DURABLY, from
     forgetVisitorAccount('alice');
     localStorage.removeItem(PASSING_LEAVE_KEY);
     localStorage.removeItem('canari_oidc_id_token');
+    localStorage.removeItem(SAVED_USER_KEY);
+    sessionStorage.clear();
   });
 
   it('the sign-out somebody chose: owed before the wipe, kept by it, and the end-session carries the token', async () => {
@@ -835,6 +841,19 @@ describe('a passing ending owes its identity providers a sign-out, DURABLY, from
       endSession();
     }
   );
+
+  it('a LINGERING tab of the passing account, signing out after the next person signed in elsewhere, owes nothing', async () => {
+    await passingSignIn();
+    // The passing ending ran and its leave completed in another tab; then bob signed in there. This
+    // tab still holds alice in memory, and is told of a deletion late.
+    localStorage.setItem(SAVED_USER_KEY, 'bob');
+
+    await clearAuthLocally();
+
+    expect(localStorage.getItem(PASSING_LEAVE_KEY)).toBeNull();
+    expect(leaveAfterPassingEnding()).toBe(false);
+    expect(navigations).toEqual([]);
+  });
 
   it('the same endings on an ORDINARY account owe nothing', async () => {
     await passingSignIn();

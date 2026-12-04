@@ -330,13 +330,14 @@ echo "no gated provider refreshes a token, and the probe is seen red with the gr
 # THE PASSING LEAVE'S TWO AUTHENTIK BEHAVIOURS. A passing-computer sign-out sends an id_token hint that
 # may be hours old and reads the `state` authentik appends to the return as the proof MiConnect's leg
 # ran (docs/wiki/visitor-sign-in.md): an expired hint must be accepted with the state appended, and a
-# forged one refused (infrastructure/authentik/test-end-session.py).
-echo "end-session: an expired hint comes back with its state, a forged one is refused"
+# forged one refused; and its no-return path, the `canari-passing-leave` flow, must sign out and go on
+# to the school CAS's logout with no interactive stage (infrastructure/authentik/test-end-session.py).
+echo "end-session: an expired hint comes back with its state, a forged one is refused, the passing-leave flow reaches the CAS"
 if ! run_ak_shell "$worker" <"$here/test-end-session.py" 2>&1 | tee >(cat >&2) | grep -x 'END-SESSION-OK' >/dev/null; then
   echo "::error::authentik's end-session no longer answers a passing leave as the client expects - read the assertion above"
   exit 1
 fi
-echo "end-session accepts an expired hint and appends the state"
+echo "end-session accepts an expired hint and appends the state; the passing-leave flow signs out and reaches the CAS"
 
 # THE TERMS OF USE, DRIVEN. 45-consent.yaml builds the flow on every instance; which providers ask
 # for it is declared in 50-providers.yaml: all of them since the hold on production was lifted

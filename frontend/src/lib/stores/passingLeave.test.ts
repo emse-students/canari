@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   OIDC_ID_TOKEN_KEY,
+  PASSING_LEAVE_FLOW_SLUG,
   PASSING_LEAVE_KEY,
+  PASSING_LEG_KEY,
   PASSING_NOTICE_KEY,
   SCHOOL_CAS_LOGOUT_URL,
   carryPassingNotice,
@@ -18,6 +20,7 @@ import {
   startNewPageForTests,
   takeCarriedPassingNotice,
 } from './passingLeave';
+import { resetPageLeavingForTests } from '$lib/utils/pageUnload';
 
 /**
  * THE SIGN-OUT A PASSING COMPUTER OWES ITS IDENTITY PROVIDERS IS DURABLE STATE (review of #4438).
@@ -31,6 +34,8 @@ import {
 const ISSUER = 'https://auth.example/application/o/canari/';
 const ID_TOKEN = `h.${btoa(JSON.stringify({ iss: ISSUER, sub: 'alice' })).replace(/=+$/, '')}.s`;
 const LOGIN = 'https://canari.example/login';
+/** Canari's passing-leave flow: authentik's logout, then the CAS logout (40-authentication.yaml). */
+const FLOW = 'https://auth.example/if/flow/canari-passing-leave/';
 
 function owedState(): string {
   return (JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!) as { state: string }).state;
@@ -57,6 +62,7 @@ function leave(arrivedAt: string | null) {
 
 beforeEach(() => {
   startNewPageForTests();
+  resetPageLeavingForTests();
   localStorage.clear();
   sessionStorage.clear();
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -110,7 +116,9 @@ describe('the chain of one passing leave', () => {
     // the same inputs give the same hop, the backend unreachable or not.
     const step = planPassingLeave({
       owedState: 's',
-      sent: false,
+      sentLegs: [],
+      tabLeg: null,
+      nextLegState: 's',
       idToken: ID_TOKEN,
       authentikBase: 'https://auth.example',
       loginUrl: LOGIN,
@@ -119,22 +127,24 @@ describe('the chain of one passing leave', () => {
     expect(step.kind).toBe('miconnect');
   });
 
-  it('with no id_token, MiConnect is still signed out, without a return, and the gap is accused', () => {
+  it('with no id_token, the passing-leave flow signs out of MiConnect AND the CAS, and the gap is accused', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     owePassingLeave();
 
     const { went } = leave(null);
 
-    expect(went[0]!.url).toBe('https://auth.example/flows/-/default/invalidation/');
+    expect(went[0]!.url).toBe(FLOW);
     expect(passingLeaveOwed()).toBe(false);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('school CAS session is NOT ended'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('WITHOUT a return (no-id-token)'));
   });
 
   it('never trusts the hint to an issuer on another origin', () => {
     expect(
       planPassingLeave({
         owedState: 's',
-        sent: false,
+        sentLegs: [],
+        tabLeg: null,
+        nextLegState: 's',
         idToken: `h.${btoa(JSON.stringify({ iss: 'https://evil.example/x/' }))}.s`,
         authentikBase: 'https://auth.example',
         loginUrl: LOGIN,
@@ -155,7 +165,10 @@ describe('an owed leave always ends, whatever MiConnect answers (review of #4438
     owePassingLeave();
     const { went } = leave(null);
     expect(new URL(went[0]!.url).pathname).toBe('/application/o/canari/end-session/');
-    expect(JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!)).toMatchObject({ sent: true });
+    expect(JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!)).toMatchObject({
+      sent: [owedState()],
+    });
+    expect(sessionStorage.getItem(PASSING_LEG_KEY)).toBe(owedState());
   }
 
   it.each([
@@ -177,9 +190,8 @@ describe('an owed leave always ends, whatever MiConnect answers (review of #4438
     const { left, went } = leave(arrivedAt);
 
     expect(left).toBe(true);
-    expect(went).toEqual([
-      { url: 'https://auth.example/flows/-/default/invalidation/', owed: false, token: null },
-    ]);
+    expect(went).toEqual([{ url: FLOW, owed: false, token: null }]);
+    expect(sessionStorage.getItem(PASSING_LEG_KEY)).toBeNull();
     expect(error).toHaveBeenCalledWith(expect.stringContaining('never-returned'));
     // And the load after that is an ordinary one: the sign-in is usable again.
     expect(leave(arrivedAt).left).toBe(false);
@@ -232,6 +244,142 @@ describe('an owed leave always ends, whatever MiConnect answers (review of #4438
     expect(left).toBe(false);
     expect(passingLeaveOwed()).toBe(false);
     expect(localStorage.getItem(OIDC_ID_TOKEN_KEY)).toBeNull();
+  });
+});
+
+describe('two tabs share the marker, never the proof of a sent leg (review of #4438)', () => {
+  // Two documents of one browser: `localStorage` shared, `sessionStorage` each its own. The store
+  // stands for both; each tab's `sessionStorage` is swapped in around its loads.
+  const tabs = new Map<string, Record<string, string>>();
+
+  /** One load of the site in tab `name`, arriving at `arrivedAt`. */
+  function loadIn(name: string, arrivedAt: string | null) {
+    sessionStorage.clear();
+    for (const [k, v] of Object.entries(tabs.get(name) ?? {})) sessionStorage.setItem(k, v);
+    const result = leave(arrivedAt);
+    const kept: Record<string, string> = {};
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i)!;
+      kept[k] = sessionStorage.getItem(k)!;
+    }
+    tabs.set(name, kept);
+    return result;
+  }
+
+  /** The state of the end-session request a load sent. */
+  function legOf(went: { url: string }[]): string {
+    const url = new URL(went[0]!.url);
+    expect(url.pathname).toBe('/application/o/canari/end-session/');
+    return url.searchParams.get('state')!;
+  }
+
+  beforeEach(() => {
+    tabs.clear();
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    owePassingLeave();
+  });
+
+  it.each([
+    ['A comes back first', ['A', 'B'] as const],
+    ['B comes back first', ['B', 'A'] as const],
+  ])(
+    "tab B loads while A's leg is on its way: B sends its OWN leg, never ends A's - %s, and the CAS is reached",
+    (_order, returns) => {
+      const a = legOf(loadIn('A', null).went);
+      // B: a 401, a revoked frame, another tab's deletion, an in-app navigation - any load.
+      const b = loadIn('B', 'https://canari.example/chat');
+      const bLeg = legOf(b.went);
+      expect(bLeg).not.toBe(a);
+      expect(JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!)).toMatchObject({
+        sent: [a, bLeg],
+      });
+      const legs = { A: a, B: bLeg };
+
+      const first = loadIn(returns[0], `${LOGIN}?state=${legs[returns[0]]}`);
+      const second = loadIn(returns[1], `${LOGIN}?state=${legs[returns[1]]}`);
+
+      expect(first.went).toEqual([{ url: SCHOOL_CAS_LOGOUT_URL, owed: false, token: null }]);
+      // The other tab's return finds the leave ended: an ordinary /login.
+      expect(second).toEqual({ left: false, went: [] });
+      expect(passingLeaveOwed()).toBe(false);
+    }
+  );
+
+  it("a tab that did not send a leg never concludes another tab's leg never came back", () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    legOf(loadIn('A', null).went);
+
+    const b = loadIn('B', LOGIN);
+
+    expect(b.went[0]!.url).not.toBe(FLOW);
+    expect(error).not.toHaveBeenCalledWith(expect.stringContaining('never-returned'));
+    expect(passingLeaveOwed()).toBe(true);
+  });
+
+  it('the sending tab CLOSED mid-hop: the next tab sends its own leg, and its next load ends the leave', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    legOf(loadIn('A', null).went);
+    tabs.delete('A');
+
+    // A new tab, and its leg refused too (the worst case): two loads, then ordinary.
+    legOf(loadIn('C', null).went);
+    expect(loadIn('C', 'https://canari.example/').went[0]!.url).toBe(FLOW);
+    expect(loadIn('C', null).left).toBe(false);
+    expect(passingLeaveOwed()).toBe(false);
+  });
+});
+
+describe('a page that STAYS is no longer leaving (review of #4438)', () => {
+  const deps = (went: string[], arrivedAt: URL | null = null) => ({
+    authentikBase: 'https://auth.example',
+    loginUrl: LOGIN,
+    arrivedAt,
+    navigate: (url: string) => went.push(url),
+  });
+
+  it('a hop cancelled by a "Stay" answer: the next seam decides again from the store', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    owePassingLeave();
+    const went: string[] = [];
+    expect(continueOwedPassingLeave(deps(went))).toBe(true);
+
+    // The browser asks; the member answers "Stay" and goes on using the page.
+    window.dispatchEvent(new Event('beforeunload'));
+    window.dispatchEvent(new Event('pointerdown'));
+
+    expect(continueOwedPassingLeave(deps(went))).toBe(true);
+    // Its own leg never left: the leave ends through the flow rather than hanging the page.
+    expect(went).toHaveLength(2);
+    expect(went[1]).toBe(FLOW);
+  });
+
+  it('a page shown again from the back/forward cache after the CAS hop is an ordinary page', () => {
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    owePassingLeave();
+    const went: string[] = [];
+    const back = new URL(`${LOGIN}?state=${owedState()}`);
+    expect(continueOwedPassingLeave(deps(went, back))).toBe(true);
+    expect(went).toEqual([SCHOOL_CAS_LOGOUT_URL]);
+
+    window.dispatchEvent(new Event('beforeunload'));
+    const shown = new Event('pageshow');
+    Object.defineProperty(shown, 'persisted', { value: true });
+    window.dispatchEvent(shown);
+
+    // Nothing owed any more, and nothing holds its navigations.
+    expect(continueOwedPassingLeave(deps(went))).toBe(false);
+  });
+});
+
+describe("the passing-leave flow is the blueprint's", () => {
+  it('its slug is bound to the authentik logout then a redirect to the CAS logout', () => {
+    const blueprint = readFileSync(
+      join(process.cwd(), '..', 'infrastructure/authentik/blueprints/40-authentication.yaml'),
+      'utf8'
+    );
+    expect(blueprint).toContain(`slug: "${PASSING_LEAVE_FLOW_SLUG}"`);
+    expect(blueprint).toContain(`target_static: "${SCHOOL_CAS_LOGOUT_URL}"`);
   });
 });
 

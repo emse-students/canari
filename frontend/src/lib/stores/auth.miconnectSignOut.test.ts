@@ -470,7 +470,8 @@ describe("a passing leave is never decided by Canari's own backend (review of #4
   });
 
   it('in the phone or desktop app nothing is sent: a passing sign-in is a web-only thing', async () => {
-    const { PASSING_LEAVE_KEY, owePassingLeave } = await import('$lib/stores/passingLeave');
+    const { PASSING_LEAVE_KEY, owePassingLeave, passingLeaveOwed } =
+      await import('$lib/stores/passingLeave');
     const navigations: string[] = [];
     vi.stubGlobal('location', {
       origin: 'tauri://localhost',
@@ -483,9 +484,10 @@ describe("a passing leave is never decided by Canari's own backend (review of #4
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     try {
-      // A marker found there is never sent...
+      // A marker found there is never sent, nor holds the sign-in button...
       expect(leaveAfterPassingEnding(new URL('tauri://localhost/chat'))).toBe(false);
       expect(navigations).toEqual([]);
+      expect(passingLeaveOwed()).toBe(false);
       // ...and none is ever written there, which would hold the sign-in disabled for good.
       localStorage.removeItem(PASSING_LEAVE_KEY);
       owePassingLeave();

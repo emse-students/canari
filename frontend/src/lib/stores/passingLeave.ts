@@ -12,11 +12,19 @@
  * 2. the school CAS's logout, which answers on its own page and offers no way back (a `service`
  *    return is not followed - read 2026-12-04), so it is the last hop.
  *
+ * A leg that never comes back ends through Canari's passing-leave FLOW instead
+ * ({@link PASSING_LEAVE_FLOW_SLUG}): authentik's logout, then a redirect to the same CAS logout - both
+ * providers again, with no hint and no return.
+ *
  * THE OWED LEAVE IS DURABLE STATE, NEVER PAGE MEMORY: a marker in `localStorage` written by the reset
  * BEFORE anything is erased (the factory wipe keeps it and the id_token, {@link passingLeaveEntriesToKeep}),
- * read by the next load before anything else ({@link resumeOwedPassingLeave}), and removed only right
+ * read by the next load before anything else ({@link continueOwedPassingLeave}), and removed only right
  * before the CAS navigation - the id_token with it, once MiConnect's return proved its leg. A tab closed
  * anywhere in between leaves the marker, and the next opening of the site finishes the leave.
+ *
+ * SEVERAL TABS SHARE THE MARKER, NEVER THE PROOF OF A SENT LEG: which leg a tab sent is kept in that
+ * tab's `sessionStorage` (it survives the tab's own round trip through MiConnect), so only the tab that
+ * sent a leg may conclude it never came back. See {@link planPassingLeave}.
  *
  * Web only: the installed app never opens a passing session (core-service refuses the flag from its
  * origins). The id_token is never logged.
@@ -24,12 +32,23 @@
 
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
+import { onPageDeparture } from '$lib/utils/pageUnload';
 
 /** MiConnect's id_token for the session this device signed in with (web: `localStorage`). */
 export const OIDC_ID_TOKEN_KEY = 'canari_oidc_id_token';
 
-/** `localStorage` key of the leave a passing ending owes: `{ "state": "<nonce>" }`. */
+/** `localStorage` key of the leave a passing ending owes: `{ "state": "<nonce>", "sent"?: [...] }`. */
 export const PASSING_LEAVE_KEY = 'canari.passing.leave';
+
+/** `sessionStorage` key of the MiConnect leg THIS TAB sent (its state): the per-tab proof of sending. */
+export const PASSING_LEG_KEY = 'canari.passing.leg';
+
+/**
+ * Canari's passing-leave flow (`infrastructure/authentik/blueprints/40-authentication.yaml`): the
+ * authentik logout, then a redirect to {@link SCHOOL_CAS_LOGOUT_URL}, with no interactive stage
+ * (`test-end-session.py` pins both). The no-return path: it needs no id_token and ends both providers.
+ */
+export const PASSING_LEAVE_FLOW_SLUG = 'canari-passing-leave';
 
 /**
  * The school CAS's logout. Its origin is the CAS source's in `infrastructure/authentik/blueprints/
@@ -41,26 +60,31 @@ export const SCHOOL_CAS_LOGOUT_URL = 'https://cas.emse.fr/cas/logout';
 /** Set once this page has sent the document on a hop: see {@link continueOwedPassingLeave}. */
 let leavingThisPage = false;
 
+/** Removes the listener that lifts {@link leavingThisPage} when the page stays, once registered. */
+let stopWatchingStay: (() => void) | null = null;
+
 /**
  * Forgets that this page sent the document on a hop - what a new page load does. For the tests, which
  * stand in for several loads in one module instance; nothing in the app calls it.
  */
 export function startNewPageForTests(): void {
   leavingThisPage = false;
+  stopWatchingStay?.();
+  stopWatchingStay = null;
 }
 
 /** The query parameter authentik appends to the return address: the leave's proof of return. */
 const RETURN_STATE_PARAM = 'state';
 
 interface OwedLeave {
+  /** The ending's nonce, and the state of its FIRST MiConnect leg. */
   state: string;
   /**
-   * Written BEFORE the document is sent to MiConnect: a load that finds it with no matching return
-   * knows MiConnect was asked and never answered (a refused hint, a pending flow, no network), and
-   * ends the leave through the no-return path instead of sending it again - so a leave ends within
-   * two loads whatever MiConnect does, and nothing (a forged token, a rotated key) can make it loop.
+   * The states of the MiConnect legs sent for this ending, by any tab, each written BEFORE its
+   * navigation. A return carrying one of them proves MiConnect's leg ran. Which of them a given tab
+   * sent is in that tab's `sessionStorage` ({@link PASSING_LEG_KEY}), never here.
    */
-  sent?: true;
+  sent?: string[];
 }
 
 function log(msg: string): void {
@@ -73,7 +97,10 @@ function readOwed(): OwedLeave | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<OwedLeave>;
     if (typeof parsed.state === 'string' && parsed.state) {
-      return parsed.sent === true ? { state: parsed.state, sent: true } : { state: parsed.state };
+      const sent = Array.isArray(parsed.sent)
+        ? parsed.sent.filter((v): v is string => typeof v === 'string' && v !== '')
+        : [];
+      return sent.length ? { state: parsed.state, sent } : { state: parsed.state };
     }
     console.error('[VISITOR_LEAVE] the owed leave is unreadable - it is retried with a new state');
     return { state: '' };
@@ -85,7 +112,28 @@ function readOwed(): OwedLeave | null {
 
 /** Whether a passing ending's sign-out is owed in this browser (the sign-in button waits on it). */
 export function passingLeaveOwed(): boolean {
+  // The installed app never owes one, and never sends one: a marker there would hold the button.
+  if (isTauriRuntime()) return false;
   return readOwed() !== null;
+}
+
+/** The MiConnect leg this tab sent, or `null` (none, or `sessionStorage` unreadable - said). */
+function readTabLeg(): string | null {
+  try {
+    return sessionStorage.getItem(PASSING_LEG_KEY);
+  } catch (e) {
+    console.error(`[VISITOR_LEAVE] this tab's sent leg could not be read: ${String(e)}`);
+    return null;
+  }
+}
+
+/** Forgets this tab's sent leg (the leave ended); never throws. */
+function forgetTabLeg(): void {
+  try {
+    sessionStorage.removeItem(PASSING_LEG_KEY);
+  } catch (e) {
+    console.error(`[VISITOR_LEAVE] this tab's sent leg could not be forgotten: ${String(e)}`);
+  }
 }
 
 const owedListeners = new Set<() => void>();
@@ -200,11 +248,11 @@ export function forgetOwedPassingLeave(): void {
 
 /** Where a passing leave sends the document next. */
 export type PassingLeaveStep =
-  /** MiConnect's end-session, coming back to `/login` with the leave's state. */
-  | { kind: 'miconnect'; url: string }
+  /** MiConnect's end-session, coming back to `/login` with `legState`. */
+  | { kind: 'miconnect'; url: string; legState: string }
   /**
-   * MiConnect's end-session WITHOUT a return: no usable id_token (`reason`), so authentik ends its
-   * session and stops on its own page - the CAS leg cannot follow.
+   * Canari's passing-leave flow, WITHOUT a return: no usable id_token, or this tab's leg never came
+   * back (`reason`). authentik logs out and redirects to the CAS logout - both providers, no proof.
    */
   | {
       kind: 'miconnect-no-return';
@@ -227,8 +275,12 @@ export type PassingLeaveStep =
  */
 export function planPassingLeave(input: {
   owedState: string;
-  /** Whether MiConnect's leg was already sent once (`OwedLeave.sent`). */
-  sent: boolean;
+  /** The states of the MiConnect legs already sent for this ending, by any tab (`OwedLeave.sent`). */
+  sentLegs: string[];
+  /** The leg THIS tab sent (`sessionStorage`), or `null`. */
+  tabLeg: string | null;
+  /** The state a new leg would carry: `owedState` for the first, a fresh nonce after. */
+  nextLegState: string;
   idToken: string | null;
   authentikBase: string;
   loginUrl: string;
@@ -237,8 +289,8 @@ export function planPassingLeave(input: {
   if (!input.authentikBase) return { kind: 'none' };
   const returned = input.arrivedAt?.searchParams.get(RETURN_STATE_PARAM) ?? null;
   if (
-    input.owedState &&
-    returned === input.owedState &&
+    returned &&
+    (returned === input.owedState || input.sentLegs.includes(returned)) &&
     input.arrivedAt?.pathname === new URL(input.loginUrl).pathname
   ) {
     return { kind: 'school', url: SCHOOL_CAS_LOGOUT_URL };
@@ -251,32 +303,36 @@ export function planPassingLeave(input: {
   } catch (e) {
     console.warn(`[VISITOR_LEAVE] MiConnect issuer or base URL unparsable: ${String(e)}`);
   }
-  if (input.sent) {
-    // MiConnect was asked and did not come back with this state: it refused the hint or the return
+  const flow = `${base}/if/flow/${PASSING_LEAVE_FLOW_SLUG}/`;
+  if (input.tabLeg && input.sentLegs.includes(input.tabLeg)) {
+    // THIS TAB sent a leg and came back without its state: MiConnect refused the hint or the return
     // address (a 400 page), answered nothing (a flow plan pending in its session), or was never
-    // reached. Asking again would loop, so the leave ends here, without a return.
-    return {
-      kind: 'miconnect-no-return',
-      url: `${base}/flows/-/default/invalidation/`,
-      reason: 'never-returned',
-    };
+    // reached. Asking again would loop, so the leave ends here, through the flow, without a return.
+    //
+    // ONLY the tab that sent it may conclude that. A leg sent by ANOTHER tab may still be on its way
+    // back (that tab is mid-hop), and ending the leave here would remove the marker under it - its
+    // return would then find nothing owed and skip the CAS. Such a tab sends a leg of its own below.
+    return { kind: 'miconnect-no-return', url: flow, reason: 'never-returned' };
   }
   if (!input.idToken || !issuer || !sameOrigin) {
-    // Without a trusted hint authentik refuses any return address, and the provider (whose slug only
-    // the issuer names) is unknown: the brand's default invalidation flow ends the MiConnect session
-    // and stops on its own page.
+    // Without a trusted hint authentik refuses any return address: the passing-leave flow ends the
+    // MiConnect session and the CAS one, with no way back to prove it.
     return {
       kind: 'miconnect-no-return',
-      url: `${base}/flows/-/default/invalidation/`,
+      url: flow,
       reason: input.idToken ? 'foreign-issuer' : 'no-id-token',
     };
   }
   const params = new URLSearchParams({
     id_token_hint: input.idToken,
     post_logout_redirect_uri: input.loginUrl,
-    state: input.owedState,
+    state: input.nextLegState,
   });
-  return { kind: 'miconnect', url: `${issuer.replace(/\/+$/, '')}/end-session/?${params}` };
+  return {
+    kind: 'miconnect',
+    url: `${issuer.replace(/\/+$/, '')}/end-session/?${params}`,
+    legState: input.nextLegState,
+  };
 }
 
 /**
@@ -284,14 +340,22 @@ export function planPassingLeave(input: {
  * leave is owed (or MiConnect is not configured): the caller goes its usual way.
  *
  * Before the CAS hop - the last, since it never comes back - the marker and the id_token are removed:
- * MiConnect's return has proved its leg. Before the MiConnect hop the marker is stamped `sent`: a tab
- * closed before MiConnect answered, a refused hint, a pending flow or no network all bring the next
- * load back WITHOUT the state, and that load ends the leave through the no-return path (marker and
- * token removed, said at error) - so every owed leave ends within two loads.
+ * MiConnect's return has proved its leg. Before a MiConnect hop its state is added to the marker's
+ * `sent` AND kept as this tab's leg (`sessionStorage`): a refused hint, a pending flow or no network
+ * bring THIS tab's next load back without the state, and that load ends the leave through the flow
+ * (marker and token removed, said at error).
+ *
+ * TERMINATION, from durable state only, whatever the tabs do: a tab that did not send a leg sends its
+ * own (end-session is idempotent - a second one ends nothing more and still comes back), and a tab
+ * that sent one ends the leave at its next load, through the CAS when its return proves the leg and
+ * through the flow when it does not. So the leave ends at the first load, in ANY tab, that follows a
+ * leg it sent - a closed sending tab only hands the ending to the next tab that loads.
  *
  * ONE HOP PER PAGE: once this page has sent the document somewhere, a second seam reaching here (the
- * expiry seam after a chosen sign-out) answers `true` and sends nothing - read as `sent`, it would
- * replace MiConnect's navigation with the no-return one.
+ * expiry seam after a chosen sign-out) answers `true` and sends nothing - it would replace MiConnect's
+ * navigation. Lifted when the page turns out to have STAYED (a "Stay" answered to a `beforeunload`
+ * prompt, a bfcache restore: `utils/pageUnload.ts`), so a cancelled hop never leaves every later
+ * navigation hanging on a root load that waits for a departure that is not coming.
  *
  * @param navigate How the document leaves (`location.assign`); injected for the tests.
  */
@@ -320,9 +384,12 @@ export function continueOwedPassingLeave(deps: {
   } catch (e) {
     console.error(`[VISITOR_LEAVE] the MiConnect id_token could not be read: ${String(e)}`);
   }
+  const sentLegs = current.sent ?? [];
   const step = planPassingLeave({
     owedState: current.state,
-    sent: current.sent === true,
+    sentLegs,
+    tabLeg: readTabLeg(),
+    nextLegState: sentLegs.length ? crypto.randomUUID() : current.state,
     idToken,
     authentikBase: deps.authentikBase,
     loginUrl: deps.loginUrl,
@@ -333,33 +400,73 @@ export function continueOwedPassingLeave(deps: {
       console.error(
         '[VISITOR_LEAVE] a leave is owed but this build names no MiConnect - nothing to leave'
       );
-      localStorage.removeItem(OIDC_ID_TOKEN_KEY);
-      localStorage.removeItem(PASSING_LEAVE_KEY);
+      endLeave();
       return false;
     case 'school':
-      localStorage.removeItem(OIDC_ID_TOKEN_KEY);
-      localStorage.removeItem(PASSING_LEAVE_KEY);
+      endLeave();
       log('MiConnect signed out (its return carried the state) - leaving through the school CAS');
-      deps.navigate(step.url);
-      leavingThisPage = true;
+      leave(deps, step.url);
       return true;
     case 'miconnect-no-return':
       // The leg cannot come back, so nothing would ever prove it: the marker goes with the hop.
       console.error(
-        `[VISITOR_LEAVE] MiConnect is signed out WITHOUT a return (${step.reason}) - the school CAS session is NOT ended`
+        `[VISITOR_LEAVE] MiConnect and the school CAS are signed out through the passing-leave flow, WITHOUT a return (${step.reason})`
       );
-      localStorage.removeItem(OIDC_ID_TOKEN_KEY);
-      localStorage.removeItem(PASSING_LEAVE_KEY);
-      deps.navigate(step.url);
-      leavingThisPage = true;
+      endLeave();
+      leave(deps, step.url);
       return true;
-    case 'miconnect':
-      // `sent` BEFORE the navigation: whatever MiConnect does next, the next load either sees the
-      // state come back or ends the leave without a return.
-      localStorage.setItem(PASSING_LEAVE_KEY, JSON.stringify({ state: current.state, sent: true }));
-      log('leaving through MiConnect end-session (the marker stays until it comes back)');
-      deps.navigate(step.url);
-      leavingThisPage = true;
+    case 'miconnect': {
+      // The leg is recorded BEFORE the navigation, in the marker (any tab's return proves it) and in
+      // this tab (only this tab may conclude it never came back). A tab that cannot keep its leg
+      // could never conclude that, and would send a new leg at every load: it ends the leave through
+      // the flow instead.
+      try {
+        sessionStorage.setItem(PASSING_LEG_KEY, step.legState);
+      } catch (e) {
+        console.error(
+          `[VISITOR_LEAVE] this tab cannot keep its sent leg (${String(e)}) - leaving through the passing-leave flow instead`
+        );
+        endLeave();
+        leave(
+          deps,
+          `${deps.authentikBase.replace(/\/+$/, '')}/if/flow/${PASSING_LEAVE_FLOW_SLUG}/`
+        );
+        return true;
+      }
+      localStorage.setItem(
+        PASSING_LEAVE_KEY,
+        JSON.stringify({ state: current.state, sent: [...sentLegs, step.legState] })
+      );
+      log(
+        `leaving through MiConnect end-session (leg ${sentLegs.length + 1}; the marker stays until a leg comes back)`
+      );
+      leave(deps, step.url);
       return true;
+    }
   }
+}
+
+/** Ends the owed leave: the marker, the id_token and this tab's sent leg go together. */
+function endLeave(): void {
+  localStorage.removeItem(OIDC_ID_TOKEN_KEY);
+  localStorage.removeItem(PASSING_LEAVE_KEY);
+  forgetTabLeg();
+}
+
+/**
+ * Sends the document on `url` and marks this page leaving - lifted if the page STAYS after all (see
+ * {@link continueOwedPassingLeave}). A navigation that throws marks nothing.
+ */
+function leave(deps: { navigate: (url: string) => void }, url: string): void {
+  deps.navigate(url);
+  leavingThisPage = true;
+  stopWatchingStay ??= onPageDeparture({
+    stayed: () => {
+      if (!leavingThisPage) return;
+      leavingThisPage = false;
+      log(
+        'the page stayed after all (navigation cancelled, or shown again) - its seams may send again'
+      );
+    },
+  });
 }

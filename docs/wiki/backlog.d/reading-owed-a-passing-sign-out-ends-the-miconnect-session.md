@@ -23,7 +23,8 @@ dev has one:
 4. A leave that does not come back: in the console set `localStorage['canari.passing.leave']` to
    `{"state":"x"}` and `canari_oidc_id_token` to a token with one character of its signature changed,
    then reload twice. The first load bounces through MiConnect's refusal, the second logs
-   `never-returned` and goes to the invalidation flow, the third is an ordinary `/login` with
+   `never-returned` and goes to the passing-leave flow, which ends on the CAS's "Logout successful"
+   page (MiConnect AND the CAS signed out: check both as in 1), the third is an ordinary `/login` with
    « Se connecter » usable.
 5. A passing sign-in of an account this browser keeps durably: refused, the tab goes through both hops,
    and back on Canari in that tab `/login` shows the refusal sentence once.

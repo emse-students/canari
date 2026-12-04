@@ -65,6 +65,7 @@ beforeEach(() => {
   went.length = 0;
   vi.clearAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 afterEach(() => localStorage.clear());
@@ -84,7 +85,9 @@ describe('the root load and an owed passing leave', () => {
       expect(checkSession).not.toHaveBeenCalled();
       expect(boot.start).not.toHaveBeenCalled();
       expect(recover).not.toHaveBeenCalled();
-      expect(JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!)).toMatchObject({ sent: true });
+      expect(JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!)).toMatchObject({
+        sent: [expect.any(String)],
+      });
     }
   );
 
