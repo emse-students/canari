@@ -249,7 +249,10 @@ import type {
 } from '$lib/mls-client/IMlsService';
 import { dropGroupState } from '$lib/utils/chat/dropGroupState';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
-import { openExternalCommitWindow } from '$lib/utils/chat/externalCommitVerdict';
+import {
+  externalCommitAwaitsVerdict,
+  openExternalCommitWindow,
+} from '$lib/utils/chat/externalCommitVerdict';
 import {
   forgetSeenCipherCaches,
   hasHistoryFrameBeenConsumed,
@@ -3150,6 +3153,20 @@ export abstract class BaseMlsService implements IMlsService {
   /** @inheritdoc */
   async ownCommitState(groupId: string): Promise<OwnCommitState> {
     if (this.messageScheduler.isCommittingIn(groupId)) return 'in-flight';
+    // AN EXTERNAL JOIN IS A COMMIT OF OURS TOO, run outside the commit lock, and two facts of it are
+    // "something coming":
+    //  - ITS VERDICT WINDOW (`externalCommitVerdict.ts`): built and applied - openmls merges it as it
+    //    builds it, so the group is held at `base + 1` - and not yet answered by the gate. The one
+    //    named fact for that span, shared with the Welcome handler.
+    //  - ITS FLIGHT, FOR A GROUP NOT HELD: between two attempts (the first refused, its state
+    //    dropped) nothing is held and the next build is coming. A HELD group's flight outside the
+    //    window builds nothing (it answers `already-held`), so it holds no verdict back.
+    // Each end wakes `whenGroupFrameApplied` (`noteGroupCommitSettled`): the window's close and the
+    // flight's.
+    if (externalCommitAwaitsVerdict(this, groupId)) return 'in-flight';
+    if (externalJoinFlights.get(this)?.has(groupId) && !holdsGroupState(this, groupId)) {
+      return 'in-flight';
+    }
     return (await this.knownUnresolvedGroups()).has(groupId) ? 'unresolved' : 'none';
   }
 
@@ -10233,7 +10250,13 @@ export abstract class BaseMlsService implements IMlsService {
               // into the live group's storage rows, then read as a failed build that asked a member to
               // re-add a healthy leaf (review of #2466). Held now means joined: nothing to build.
               if (holdsGroupState(this, groupId)) return 'already-held' as const;
-              closeVerdictWindow = openExternalCommitWindow(this, groupId);
+              const closeWindow = openExternalCommitWindow(this, groupId);
+              // The window's close is the end of a commit of ours: a waiter re-reading the group's
+              // epoch hears it (`ownCommitState` read it in flight until then).
+              closeVerdictWindow = () => {
+                closeWindow();
+                this.messageScheduler.noteGroupCommitSettled(groupId);
+              };
               const built = await this.joinByExternalCommit(fromBase64(gi.groupInfo));
               // The same atomic read as every other publisher, under the lock this section already holds.
               const { base, baseEpoch } = await this.exportBaseForPublication(built.groupId);
@@ -10435,6 +10458,9 @@ export abstract class BaseMlsService implements IMlsService {
     })().finally(() => {
       // Identity-checked: a teardown cleared the map and a later join may own the entry by now.
       if (flights.get(groupId) === attempt) flights.delete(groupId);
+      // The join's commit SETTLED, whichever way: a waiter re-reading the group's epoch hears it
+      // (`ownCommitState` read it in flight until the line above).
+      this.messageScheduler.noteGroupCommitSettled(groupId);
     });
     flights.set(groupId, attempt);
     return attempt;

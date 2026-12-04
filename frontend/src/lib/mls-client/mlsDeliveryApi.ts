@@ -1208,6 +1208,57 @@ export function serverDateOf(res: Pick<Response, 'headers'>): number | undefined
   return Number.isFinite(at) && at > 0 ? at : undefined;
 }
 
+/**
+ * Every field of {@link GroupMeta}, none of them optional: the mapper below must SAY each one - a
+ * value or `undefined` - so a field added to `GroupMeta` does not compile until it is mapped.
+ */
+type EveryGroupMetaField = { [K in keyof Required<GroupMeta>]: GroupMeta[K] };
+
+/**
+ * THE ONE MAPPING OF A `GET /api/mls/groups/:id` ROW (`groups.controller.ts` `getGroup`: the
+ * `dm_groups` row, `groupId`, `baseEpoch`) into a {@link GroupMeta}, for both readers of it
+ * ({@link MlsDeliveryApi.getGroupMeta}, {@link MlsDeliveryApi.getGroupServerStatus}).
+ *
+ * There were two, and they drifted: the status reader dropped the epochs, so the call wait that
+ * reads it (`callGroupCurrent.ts`) took every real server for one that sends no epoch, and its
+ * `epoch-reached` proof never ran (backlog, 2026-12-04).
+ *
+ * THE EPOCHS ARE READ AS NUMBERS OR NOT AT ALL. A server too old to send them leaves both
+ * `undefined`, the only honest reading: a missing `activeEpoch` coerced to 0 calls every published
+ * base stale, a missing `baseEpoch` coerced to 0 calls an unpublished group stale. `baseEpoch: null`
+ * is the server's own "no base published".
+ *
+ * @param row the parsed body, already known to be an object.
+ * @param groupId the row's id, already read and checked by the caller.
+ * @param serverNow the server's clock, given only from the API's own answer (a portal's `Date` is
+ *   the portal's).
+ */
+function groupMetaOfRow(
+  row: object,
+  groupId: string,
+  serverNow: number | undefined
+): EveryGroupMetaField {
+  const g = row as Record<string, unknown>;
+  const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+  const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  return {
+    groupId,
+    name: str(g.name),
+    isGroup: typeof g.isGroup === 'boolean' ? g.isGroup : undefined,
+    deletedAt: strOrNull(g.deletedAt),
+    serverNow,
+    // THE DISCRIMINATOR A DESTRUCTIVE SWEEP NEEDS (`decideAbsentLocalGroupFate`), and what the
+    // Welcome handler tells a seed carrier from a conversation by (channel-encryption section 20).
+    distributionWorkspaceId: strOrNull(g.distributionWorkspaceId),
+    distributionChannelId: strOrNull(g.distributionChannelId),
+    // "Mes notes" (migration 056): the Welcome handler builds that row with no peer to resolve.
+    kind: str(g.kind),
+    activeEpoch: typeof g.activeEpoch === 'number' ? g.activeEpoch : undefined,
+    baseEpoch:
+      typeof g.baseEpoch === 'number' ? g.baseEpoch : g.baseEpoch === null ? null : undefined,
+  };
+}
+
 export type MlsDeliveryApiOptions = {
   historyUrl: string;
   getToken: () => Promise<string>;
@@ -3595,29 +3646,9 @@ export class MlsDeliveryApi {
       );
       return 'error';
     }
-    return {
-      groupId: id,
-      name:
-        typeof (g as { name?: string }).name === 'string'
-          ? (g as { name: string }).name
-          : undefined,
-      isGroup:
-        typeof (g as { isGroup?: boolean }).isGroup === 'boolean'
-          ? (g as { isGroup: boolean }).isGroup
-          : undefined,
-      deletedAt: (g as { deletedAt?: string | null }).deletedAt ?? null,
-      // The server's clock, from its own answer (`fromApi` is established above).
-      ...(res.serverNow !== undefined ? { serverNow: res.serverNow } : {}),
-      // CARRIED, and they were not. `GroupMeta` has documented these as "the discriminator a
-      // destructive sweep needs" since WP-22, `decideAbsentLocalGroupFate` reads them, and this
-      // mapper dropped them on the floor - so the only thing that ever kept a distribution group
-      // alive was having been registered earlier in the same session. A sweep that ran first
-      // forgot it, and the seeds stopped arriving until the next boot re-registered it.
-      distributionWorkspaceId:
-        (g as { distributionWorkspaceId?: string | null }).distributionWorkspaceId ?? null,
-      distributionChannelId:
-        (g as { distributionChannelId?: string | null }).distributionChannelId ?? null,
-    };
+    // The one mapping, every field said - the epochs included, which the call wait proves by. The
+    // server's clock is the API's own (`fromApi` is established above).
+    return groupMetaOfRow(g as object, id, res.serverNow);
   }
 
   /**
@@ -3682,12 +3713,8 @@ export class MlsDeliveryApi {
 
   /**
    * Fetches group metadata - name, `deletedAt`, and the two epochs. Returns `null` on 404 or error.
-   *
-   * THE EPOCHS ARE READ AS NUMBERS OR NOT AT ALL. A server too old to send them leaves both
-   * `undefined`, and `undefined` is the only honest reading: coercing a missing `activeEpoch` to 0
-   * would call every published base stale, and coercing a missing `baseEpoch` to 0 would call an
-   * unpublished group stale. Both mistakes are silent and one line, which is why `classifyBase`
-   * separates them explicitly too.
+   * Mapped by `groupMetaOfRow`, the one mapping {@link getGroupServerStatus} shares (the epochs read
+   * as numbers or not at all - see there).
    */
   async getGroupMeta(groupId: string): Promise<GroupMeta | null> {
     try {
@@ -3697,39 +3724,9 @@ export class MlsDeliveryApi {
       if (!g || typeof g !== 'object') return null;
       const id = (g as { id?: string; groupId?: string }).groupId ?? (g as { id?: string }).id;
       if (typeof id !== 'string' || !id) return null;
-      return {
-        groupId: id,
-        name:
-          typeof (g as { name?: string }).name === 'string'
-            ? (g as { name: string }).name
-            : undefined,
-        isGroup:
-          typeof (g as { isGroup?: boolean }).isGroup === 'boolean'
-            ? (g as { isGroup: boolean }).isGroup
-            : undefined,
-        deletedAt: (g as { deletedAt?: string | null }).deletedAt ?? null,
-        // The server's clock only from the server's own answer: a portal's `Date` is the portal's.
-        ...(res.fromApi && res.serverNow !== undefined ? { serverNow: res.serverNow } : {}),
-        // THE WELCOME HANDLER READS THESE since channel-encryption section 20 made an admitter
-        // Welcome a newcomer into a key group: without them it cannot tell a seed carrier from a
-        // conversation and builds a sidebar row for it. Same mapping as `getGroupServerStatus`.
-        distributionWorkspaceId:
-          (g as { distributionWorkspaceId?: string | null }).distributionWorkspaceId ?? null,
-        distributionChannelId:
-          (g as { distributionChannelId?: string | null }).distributionChannelId ?? null,
-        // "Mes notes" (migration 056): the Welcome handler builds that row with no peer to resolve.
-        ...(typeof (g as { kind?: unknown }).kind === 'string'
-          ? { kind: (g as { kind: string }).kind }
-          : {}),
-        activeEpoch:
-          typeof (g as { activeEpoch?: number }).activeEpoch === 'number'
-            ? (g as { activeEpoch: number }).activeEpoch
-            : undefined,
-        baseEpoch:
-          typeof (g as { baseEpoch?: number | null }).baseEpoch === 'number'
-            ? (g as { baseEpoch: number }).baseEpoch
-            : ((g as { baseEpoch?: number | null }).baseEpoch ?? undefined),
-      };
+      // The one mapping (`groupMetaOfRow`), the server's clock only from the server's own answer:
+      // a portal's `Date` is the portal's.
+      return groupMetaOfRow(g, id, res.fromApi ? res.serverNow : undefined);
     } catch {
       return null;
     }
