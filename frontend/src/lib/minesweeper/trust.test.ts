@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   createInputWitness,
   noteInput,
+  noteShape,
+  CENTRED_LIMIT,
+  TELEPORT_LIMIT,
+  type PointerShape,
   scriptedInput,
   TRUST_WINDOW_MS,
   UNTRUSTED_LIMIT,
@@ -47,5 +51,64 @@ describe('a dig that no hand made', () => {
     }
     expect(scriptedInput(w)).toBe(false);
     expect(w.unwitnessed).toBe(0);
+  });
+});
+
+const down = (x: number, y: number, centre: PointerShape['centre'] = null): PointerShape => ({
+  type: 'pointerdown',
+  pointerType: 'mouse',
+  x,
+  y,
+  centre,
+});
+const move = (x: number, y: number): PointerShape => ({ ...down(x, y), type: 'pointermove' });
+
+describe('the shape of a mouse press', () => {
+  it('is a hand when the pointer moved there before each press', () => {
+    const w = createInputWitness();
+    for (let i = 0; i < 20; i++) {
+      noteShape(w, true, move(10 + i * 30, 50));
+      noteShape(w, true, down(10 + i * 30, 50));
+    }
+    expect(w.teleports).toBe(0);
+    expect(scriptedInput(w)).toBe(false);
+  });
+
+  it('is a script when presses land far from the last pointer, with no move between', () => {
+    const w = createInputWitness();
+    noteShape(w, true, down(10, 10));
+    for (let i = 1; i <= TELEPORT_LIMIT; i++) noteShape(w, true, down(10 + i * 40, 10));
+    expect(w.teleports).toBe(TELEPORT_LIMIT);
+    expect(scriptedInput(w)).toBe(true);
+  });
+
+  it('lets the same spot be pressed twice, and never judges the first press', () => {
+    const w = createInputWitness();
+    noteShape(w, true, down(10, 10));
+    noteShape(w, true, down(12, 11));
+    expect(w.teleports).toBe(0);
+  });
+
+  it('is a script after a run of dead-centre presses, and a scattered one resets the run', () => {
+    const w = createInputWitness();
+    const c = { x: 100, y: 100 };
+    for (let i = 0; i < CENTRED_LIMIT - 1; i++) noteShape(w, true, down(100, 100, c));
+    expect(scriptedInput(w)).toBe(false);
+    noteShape(w, true, down(107, 95, c));
+    expect(w.centred).toBe(0);
+    for (let i = 0; i < CENTRED_LIMIT; i++) noteShape(w, true, down(100, 100, c));
+    expect(scriptedInput(w)).toBe(true);
+  });
+
+  it('never judges touch, a script-made event or a target too large to have a middle', () => {
+    const w = createInputWitness();
+    for (let i = 0; i < 20; i++) {
+      noteShape(w, true, { ...down(i * 99, 0, { x: i * 99, y: 0 }), pointerType: 'touch' });
+      noteShape(w, false, down(i * 99, 0, { x: i * 99, y: 0 }));
+      noteShape(w, true, move(i * 99, 0));
+      noteShape(w, true, down(i * 99, 0, null));
+    }
+    expect(w.teleports).toBe(0);
+    expect(scriptedInput(w)).toBe(false);
   });
 });
