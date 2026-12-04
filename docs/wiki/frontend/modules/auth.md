@@ -465,7 +465,9 @@ the account that had just left. Every sign-out somebody CHOSE is now `clearAuth(
 `leaveSignedOut()` (`stores/auth.ts`): the navbar, the dashboard, the PIN gate's "Se deconnecter",
 the maintenance gate, the identity-split notice and the account deletion. A DEAD session
 (`handleSessionExpired`) and a revoked device still go straight to `/login`: nobody chose to leave
-MiConnect there, and its cookie is what makes the next sign-in one tap.
+MiConnect there, and its cookie is what makes the next sign-in one tap - **except a passing
+computer's**, which owes MiConnect's and the school CAS's sign-out on every ending, durably
+([visitor-sign-in](../../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
 
 `leaveSignedOut` takes the id_token `handleOidcCallback` kept (OIDC store: `localStorage` on the web,
 the Tauri store in the apps; one use, removed whatever happens), and `planMiconnectSignOut` decides

@@ -56,7 +56,7 @@ durably; every network line read over CDP, the session rows read-only.
   rotatedAgo=70s currentReceivedAgo=70s - session revoked`, then `cause=replay retireDevice=visitor`,
   `[VISITOR_END]`, and the browser wiped itself.
 - **FAILED - the MiConnect session outlives a passing sign-out**
-  ([entry](p1-a-passing-computer-sign-out-leaves-miconnect-signed-in.md)): reproduced twice.
+  ([fixed](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04), [reading owed](reading-owed-a-passing-sign-out-ends-the-miconnect-session.md)): reproduced twice.
 - **Not taken:** step 1's message, step 2's bench-phone roster pass, the twelve-hour deadline of the
   closed browser's session (its row expires at 02:55:55 UTC on 2026-12-05; the sweep's `[VISITOR] ...
   reached their deadline` is owed), step 5.

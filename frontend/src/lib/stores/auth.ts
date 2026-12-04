@@ -10,7 +10,7 @@
  * Refresh token → HttpOnly cookie set by the backend (never accessible to JS).
  */
 
-import { saveUserLocally, clearUserLocally, currentUserId } from '$lib/stores/user';
+import { saveUserLocally, clearUserLocally, currentUserId, getSavedUserId } from '$lib/stores/user';
 import type { AccountLiveness } from '$lib/utils/accountLocalWipe';
 import { forgetDeletedAccountOnSignIn } from '$lib/utils/deletedAccountMarker';
 import { setGlobalAdmin } from '$lib/stores/userState.svelte';
@@ -47,6 +47,13 @@ import {
   isVisitorAccount,
   takeVisitorChoice,
 } from '$lib/stores/visitorSession';
+import {
+  OIDC_ID_TOKEN_KEY,
+  carryPassingNotice,
+  continueOwedPassingLeave,
+  forgetOwedPassingLeave,
+  owePassingLeave,
+} from '$lib/stores/passingLeave';
 import { getClientAppVersion, isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { openCustomTab, type CustomTabOutcome } from '$lib/services/customTabsCommands';
 import {
@@ -110,8 +117,6 @@ const OIDC_VERIFIER_KEY = 'canari_oidc_verifier';
  * with it, the client knows before posting that the proof is gone (see {@link OidcSignInError}).
  */
 const OIDC_CHALLENGED_KEY = 'canari_oidc_challenged';
-/** MiConnect's id_token for the session this device signed in with - see {@link leaveSignedOut}. */
-const OIDC_ID_TOKEN_KEY = 'canari_oidc_id_token';
 /** The account's SCHOOL address, for the mail sign-in's prefill - see {@link schoolMailAddress}. */
 const SCHOOL_MAIL_KEY = 'canari_school_mail';
 const OIDC_STORE_FILE = 'oidc-state.json';
@@ -750,10 +755,20 @@ export class OidcSignInError extends Error {
  * The logout is answered or not: either way nothing local changes, and a session the server did not
  * end dies at its own deadline (it is a passing one), which the line says.
  */
-async function refuseVisitorOnDurableBrowser(userId: string): Promise<void> {
+async function refuseVisitorOnDurableBrowser(
+  userId: string,
+  idToken: string | undefined
+): Promise<void> {
   console.warn(
     `[VISITOR] passing sign-in refused: this browser keeps ${userId.slice(0, 8)} durably - ending the session just opened, nothing local touched`
   );
+  // THE PERSON ASKED FOR A PASSING SIGN-IN, so the identity providers are signed out as for any
+  // passing ending (review of #4438): the leave is owed BEFORE the logout below, and the refusal's
+  // sentence is carried to `/login` across it. The callback hands this sign-in's id_token; a refresh
+  // has none, and the one kept here (this account's) serves as the hint.
+  if (idToken) await setOidcEntry(OIDC_ID_TOKEN_KEY, idToken);
+  owePassingLeave();
+  carryPassingNotice('visitor-refused');
   try {
     const res = await fetch(`${coreUrl()}/api/auth/logout`, {
       method: 'POST',
@@ -922,7 +937,8 @@ async function handleOidcCallbackUnderway(
 
   const data = (await res.json()) as SignedInSession;
   if (data.visitor === true && hasDurableLocalState(data.user.id)) {
-    await refuseVisitorOnDurableBrowser(data.user.id);
+    await refuseVisitorOnDurableBrowser(data.user.id, data.id_token);
+    leaveAfterPassingEnding();
     throw new OidcSignInError('visitor-refused');
   }
   // THE SESSION'S KIND IS THE SERVER'S ANSWER, never the box the page remembers: recorded before the
@@ -980,6 +996,8 @@ async function adoptSignedInSession(
   // wipe still owed on this device for the deleted one must never reach it (WP-DEL-LOCAL). First,
   // before this session's token or identity exists anywhere another tab's resume could miss.
   forgetDeletedAccountOnSignIn(data.user.id);
+  // A passing ending's owed sign-out spoke of the session that ended; this one is not owed.
+  forgetOwedPassingLeave();
   // A NEW SIGN-IN NAMES ITS OWN USER (saved just below), so a split latched for the previous
   // identity is about somebody who is no longer here.
   clearIdentitySplit();
@@ -1181,14 +1199,40 @@ export function planMiconnectSignOut(input: {
 }
 
 /**
- * Where a sign-out the USER chose goes once `clearAuth()` has run: through MiConnect's end-session,
- * so the next sign-in asks who you are (user decision, 2026-10-14). Before it, signing out of Canari
- * left the MiConnect cookie alive and the next "Se connecter" came straight back as the account that
- * had just left - on the Mi 9T the user could not reach their own account at all.
+ * Sends the document on the leave a PASSING-COMPUTER ending owes, when one is owed
+ * (`stores/passingLeave.ts`, docs/wiki/visitor-sign-in.md): MiConnect's end-session, then, once it
+ * came back, the school CAS's logout. Answers whether it did, so the caller does not ALSO send the
+ * page to `/login`, which would race the document navigation; `false` when nothing is owed.
+ *
+ * Used after an ending nobody chose (the session found ended by a refresh, the device removed, the
+ * gate's binding refused), by every chosen sign-out ({@link leaveSignedOut}), and by the first load
+ * of the site, before anything else, with the address it arrived at. Never decided by Canari's own
+ * backend being reachable: a browser error page beats a live account, and the durable marker sends
+ * the leave again at the next load.
+ */
+export function leaveAfterPassingEnding(arrivedAt: URL | null = null): boolean {
+  // The installed app never opens a passing session (core-service refuses the flag from its origins).
+  if (typeof window === 'undefined' || isTauriRuntime()) return false;
+  return continueOwedPassingLeave({
+    authentikBase: authentikUrl(),
+    loginUrl: new URL('/login', window.location.origin).href,
+    arrivedAt,
+    navigate: (url) => window.location.assign(url),
+  });
+}
+
+/**
+ * Where a sign-out the USER chose goes once `clearAuth()` has run: through MiConnect's end-session
+ * (user decision, 2026-10-14). Before it, signing out of Canari left the MiConnect cookie alive and
+ * the next "Se connecter" came straight back as the account that had just left - on the Mi 9T the
+ * user could not reach their own account at all. It ends MiConnect's session only: a session the
+ * person holds at the school CAS or at the Alumni site is theirs and stays open.
  *
  * ONLY FOR A SIGN-OUT SOMEBODY ASKED FOR. A dead session (`handleSessionExpired`) and a revoked
  * device go to `/login` directly: nobody chose to leave MiConnect there, and its cookie is what
- * makes the next sign-in one tap.
+ * makes the next sign-in one tap -
+ * EXCEPT ON A PASSING COMPUTER, where EVERY ending owes MiConnect's AND the school CAS's sign-out
+ * ({@link leaveAfterPassingEnding}): their sessions there serve only the next person.
  *
  * MiConnect is best-effort and NEVER holds the Canari sign-out hostage: `clearAuth` has already
  * revoked the session and dropped the credentials. When MiConnect is not asked (`local-only`), that
@@ -1196,6 +1240,7 @@ export function planMiconnectSignOut(input: {
  * The id_token is taken whatever happens: its lifetime is the Canari session's.
  */
 export async function leaveSignedOut(): Promise<void> {
+  if (leaveAfterPassingEnding()) return;
   const idToken = await getOidcEntry(OIDC_ID_TOKEN_KEY);
   await removeOidcEntry(OIDC_ID_TOKEN_KEY);
   const [{ goto }, { resolve }] = await Promise.all([
@@ -1664,7 +1709,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   if (data.visitor === true) {
     const passingSub = decodeTokenClaims(data.access_token)?.sub ?? null;
     if (passingSub && hasDurableLocalState(passingSub)) {
-      await refuseVisitorOnDurableBrowser(passingSub);
+      await refuseVisitorOnDurableBrowser(passingSub, undefined);
       _accessToken = null;
       clearWsSessionCookie();
       _refreshCredentialProvenDead = true;
@@ -1844,6 +1889,22 @@ async function clearAuthUnderway(options: {
 }): Promise<void> {
   // THE LIVE SESSION ENDS BEFORE ANYTHING IT USES IS GONE - see `setSignOutHandler`. A throw here is
   // a session left running for a signed-out user, so it is accused by name, and the sign-out goes on.
+  // A PASSING ACCOUNT'S SIGN-OUT FROM ITS IDENTITY PROVIDERS IS OWED BY EVERY SIGN-OUT OF IT, here at
+  // the root, before anything is dropped (review of #4438): the identity-split notice, the account
+  // deletion and a shell with no passing ending registered all reach `clearAuth` without the reset
+  // that owes it, and each left MiConnect and the school CAS signed in. `leaveSignedOut`, every load
+  // and the expiry seam then send it (`stores/passingLeave.ts`).
+  //
+  // ONLY WHILE THE BROWSER STILL NAMES THAT ACCOUNT (review of #4438): `currentUserId` is this TAB's
+  // memory, and a lingering tab of the passing account can run a late sign-out (another tab's
+  // deletion, `clearAuthLocally`) after the next person signed in elsewhere - owing then would sign
+  // the NEW person out of MiConnect and the CAS at their next load. The first sign-out of the
+  // passing account already owed it, while the saved user still named it.
+  const leaving = currentUserId();
+  if (leaving && isVisitorAccount(leaving)) {
+    if (getSavedUserId() === leaving) owePassingLeave();
+    else alog('passing account signed out in a tab the browser has moved on from - nothing owed');
+  }
   if (_signOutHandler) {
     try {
       _signOutHandler();

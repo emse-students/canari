@@ -68,9 +68,20 @@ vi.mock('$lib/utils/deviceReset', async (importOriginal) => {
   };
 });
 
-const { refresh, getToken, setToken, setSessionExpiredHandler, clearAuth } =
-  await import('$lib/stores/auth');
-const { endExpiredSession } = await import('./endExpiredSession');
+const {
+  refresh,
+  getToken,
+  setToken,
+  setSessionExpiredHandler,
+  clearAuth,
+  clearAuthLocally,
+  leaveSignedOut,
+  handleOidcCallback,
+  signOutByChoice,
+  setVisitorSignOutHandler,
+  leaveAfterPassingEnding,
+} = await import('$lib/stores/auth');
+const { endExpiredSession, leaveEndedSession } = await import('./endExpiredSession');
 const { ACCOUNT_KEY } = await import('$lib/utils/accountLocalKeys');
 const { MlsDeliveryApi } = await import('$lib/mls-client/mlsDeliveryApi');
 const {
@@ -81,6 +92,8 @@ const {
   refuseDurablyHeldBindingImpl,
 } = await import('./sessionAuth');
 const { loginErrorCode } = await import('./loginErrors');
+const { PASSING_LEAVE_KEY, PASSING_NOTICE_KEY, passingLeaveEntriesToKeep, startNewPageForTests } =
+  await import('$lib/stores/passingLeave');
 const { m } = await import('$lib/paraglide/messages');
 const { adoptVisitorAnswer, forgetVisitorAccount, isVisitorAccount } =
   await import('$lib/stores/visitorSession');
@@ -701,5 +714,285 @@ describe('a device binding core-service refuses, answered by its typed reason (r
     expect(isVisitorAccount('alice')).toBe(false);
     expect(loginErrorCode(failure)).toBe('visitor_refused');
     expect(failure.message).toBe(m.auth_visitor_refused_durable());
+  });
+});
+
+describe('a passing ending owes its identity providers a sign-out, DURABLY, from before its reset (P1, 2026-12-04)', () => {
+  // Read on dev, 1.8.7-alpha.1: alone in the browser, the whole-store wipe took
+  // `canari_oidc_id_token` with it, the leave found none (`no-id-token`), MiConnect stayed signed in,
+  // and the next "Se connecter" opened the account that had left.
+  const ISSUER = 'https://auth.example/application/o/canari/';
+  const ID_TOKEN = `h.${btoa(JSON.stringify({ iss: ISSUER, sub: 'alice', aud: 'client' })).replace(/=+$/, '')}.s`;
+  /** `stores/user.ts`'s key of the account this browser is signed in as (read by `getSavedUserId`). */
+  const SAVED_USER_KEY = 'canari_saved_user';
+  /** Whether the owed leave and the id_token were in the store when each factory wipe ran. */
+  let atWipe: { owed: boolean; token: string | null }[] = [];
+  /** Where the document was sent, in order. */
+  let navigations: string[] = [];
+
+  /** A REAL passing sign-in of alice: the callback keeps the id_token and marks the account. */
+  async function passingSignIn(): Promise<void> {
+    // The device is enrolled after the sign-in: before it, the browser keeps nothing of alice.
+    localStorage.removeItem(ACCOUNT_KEY.deviceId('alice'));
+    localStorage.setItem('canari_oidc_state', 'st');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          access_token: liveToken(),
+          id_token: ID_TOKEN,
+          visitor: true,
+          user: { id: 'alice' },
+        })
+      )
+    );
+    await handleOidcCallback('code', 'st');
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.setItem(ACCOUNT_KEY.deviceId('alice'), localDevice);
+    // What the real `saveUserLocally` (mocked in this file) leaves: the browser names alice.
+    localStorage.setItem(SAVED_USER_KEY, 'alice');
+  }
+
+  /** The end-session request the document was sent to, checked for its return address. */
+  function endSession(): URL {
+    expect(navigations).toHaveLength(1);
+    const url = new URL(navigations[0]!);
+    expect(`${url.origin}${url.pathname}`).toBe(`${ISSUER}end-session/`);
+    expect(url.searchParams.get('post_logout_redirect_uri')).toBe('https://canari.example/login');
+    expect(url.searchParams.get('id_token_hint')).toBe(ID_TOKEN);
+    return url;
+  }
+
+  beforeEach(() => {
+    vi.stubEnv('VITE_AUTHENTIK_URL', 'https://auth.example');
+    // Each test is a fresh page: the one-hop-per-page guard of the previous one does not carry over.
+    startNewPageForTests();
+    atWipe = [];
+    // The factory wipe's storage step as production runs it: the allowlist read, the store cleared,
+    // the allowlist put back (`utils/deviceReset.ts`).
+    wipeDeviceToFactory.mockImplementation(async () => {
+      atWipe.push({
+        owed: localStorage.getItem(PASSING_LEAVE_KEY) !== null,
+        token: localStorage.getItem('canari_oidc_id_token'),
+      });
+      const kept = passingLeaveEntriesToKeep();
+      localStorage.clear();
+      for (const [k, v] of kept) localStorage.setItem(k, v);
+      return [];
+    });
+    navigations = [];
+    vi.stubGlobal('location', {
+      origin: 'https://canari.example',
+      href: 'https://canari.example/chat',
+      assign: (url: string) => navigations.push(url),
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    wipeDeviceToFactory.mockImplementation(async () => {
+      if (factoryHeld) await factoryHeld;
+      return [];
+    });
+    setVisitorSignOutHandler(null);
+    forgetVisitorAccount('alice');
+    localStorage.removeItem(PASSING_LEAVE_KEY);
+    localStorage.removeItem('canari_oidc_id_token');
+    localStorage.removeItem(SAVED_USER_KEY);
+    sessionStorage.clear();
+  });
+
+  it('the sign-out somebody chose: owed before the wipe, kept by it, and the end-session carries the token', async () => {
+    await passingSignIn();
+    const s = session('alice');
+    setVisitorSignOutHandler((account) => endVisitorSessionImpl(s.ctx, s.cb, account));
+
+    await signOutByChoice();
+
+    expect(wipeDeviceToFactory).toHaveBeenCalledTimes(1);
+    expect(atWipe).toEqual([{ owed: true, token: ID_TOKEN }]);
+    endSession();
+    // Durable until MiConnect's return proves its leg.
+    expect(localStorage.getItem(PASSING_LEAVE_KEY)).not.toBeNull();
+    expect(localStorage.getItem('canari_oidc_id_token')).toBe(ID_TOKEN);
+  });
+
+  // EVERY CALLER OF `clearAuth` / `leaveSignedOut` THAT CAN END A PASSING ACCOUNT, enumerated
+  // (review of #4438): IdentitySplitOverlay (`identity-split`), SettingsDangerZone
+  // (`account-deleted`), the root layout's other-tab deletion (`clearAuthLocally`), a sign-out with no
+  // passing ending registered (`signOutByChoice` -> `clearAuth`), PlatformGateOverlay and the PIN
+  // gate's sign-out (`leaveSignedOut` after the chosen sign-out above), and the resets
+  // (`visitor-ended`, `device-revoked`, below). The leave is owed at the root, so none can forget it.
+  it.each([
+    ['the identity-split notice', () => clearAuth('identity-split')],
+    ['the account deletion in Settings', () => clearAuth('account-deleted')],
+    ['the account deleted in another tab', () => clearAuthLocally()],
+    ['a chosen sign-out with NO passing ending registered', () => signOutByChoice()],
+  ])(
+    '%s on a passing account owes the leave, and `leaveSignedOut` sends it',
+    async (_case, end) => {
+      await passingSignIn();
+
+      await end();
+      expect(localStorage.getItem(PASSING_LEAVE_KEY)).not.toBeNull();
+      await leaveSignedOut();
+
+      endSession();
+    }
+  );
+
+  it('a LINGERING tab of the passing account, signing out after the next person signed in elsewhere, owes nothing', async () => {
+    await passingSignIn();
+    // The passing ending ran and its leave completed in another tab; then bob signed in there. This
+    // tab still holds alice in memory, and is told of a deletion late.
+    localStorage.setItem(SAVED_USER_KEY, 'bob');
+
+    await clearAuthLocally();
+
+    expect(localStorage.getItem(PASSING_LEAVE_KEY)).toBeNull();
+    expect(leaveAfterPassingEnding()).toBe(false);
+    expect(navigations).toEqual([]);
+  });
+
+  it('the same endings on an ORDINARY account owe nothing', async () => {
+    await passingSignIn();
+    forgetVisitorAccount('alice');
+
+    await clearAuth('identity-split');
+
+    expect(localStorage.getItem(PASSING_LEAVE_KEY)).toBeNull();
+    expect(leaveAfterPassingEnding()).toBe(false);
+    expect(navigations).toEqual([]);
+  });
+
+  it('the session found ended by a refresh (closed browser, deadline, replay): the same leave', async () => {
+    await passingSignIn();
+    refreshAnswer = expiredRefusal;
+    const s = session('');
+
+    await refresh().catch(() => {});
+    await expect(s.settled()).resolves.toBe(true);
+    expect(atWipe).toEqual([{ owed: true, token: ID_TOKEN }]);
+    expect(navigations).toEqual([]);
+
+    expect(leaveAfterPassingEnding()).toBe(true);
+    endSession();
+  });
+
+  it('a device_revoked frame on the passing tab (reset as `revoked`): the same leave', async () => {
+    await passingSignIn();
+    refreshAnswer = revokedRefusal;
+    const s = session();
+
+    await answerDeviceRevokedFrame(s.ctx, s.cb, s.mls);
+    await s.settled();
+    expect(atWipe).toEqual([{ owed: true, token: ID_TOKEN }]);
+
+    expect(leaveAfterPassingEnding()).toBe(true);
+    endSession();
+  });
+
+  it('a binding refused at the gate (passing-device-fixed): the same leave', async () => {
+    await passingSignIn();
+    const s = session('alice');
+
+    await resetRefusedDeviceImpl(s.ctx, s.cb, 'passing-device-fixed');
+    expect(atWipe).toEqual([{ owed: true, token: ID_TOKEN }]);
+
+    expect(leaveAfterPassingEnding()).toBe(true);
+    endSession();
+  });
+
+  it('device-held-durably: the person asked for a passing sign-in, so the leave is owed and the refusal carried', async () => {
+    await passingSignIn();
+    const s = session('alice');
+
+    await refuseDurablyHeldBindingImpl(s.ctx, s.cb);
+
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(PASSING_NOTICE_KEY)).toBe('visitor-refused');
+    expect(leaveAfterPassingEnding()).toBe(true);
+    endSession();
+    sessionStorage.removeItem(PASSING_NOTICE_KEY);
+  });
+
+  it("the expiry seam (`handleSessionExpired`'s exit): a passing ending leaves, and never ALSO goes to /login", async () => {
+    await passingSignIn();
+    refreshAnswer = expiredRefusal;
+    const s = session('');
+    await refresh().catch(() => {});
+    await s.settled();
+    const goToLogin = vi.fn();
+
+    const exit = leaveEndedSession({
+      leavePassing: () => leaveAfterPassingEnding(),
+      goToLogin,
+      log: vi.fn(),
+    });
+
+    expect(exit).toBe('passing-leave');
+    expect(goToLogin).not.toHaveBeenCalled();
+    endSession();
+  });
+
+  it('the expiry seam for an ORDINARY dead session: /login, nothing owed', async () => {
+    refreshAnswer = expiredRefusal;
+    const s = session('');
+    await refresh().catch(() => {});
+    await s.settled();
+    const goToLogin = vi.fn();
+
+    expect(
+      leaveEndedSession({ leavePassing: () => leaveAfterPassingEnding(), goToLogin, log: vi.fn() })
+    ).toBe('login');
+    expect(goToLogin).toHaveBeenCalledTimes(1);
+    expect(navigations).toEqual([]);
+  });
+
+  it('a TAB KILLED between the reset and the leave: the marker survives, and the next load leaves', async () => {
+    await passingSignIn();
+    refreshAnswer = expiredRefusal;
+    const s = session('');
+    await refresh().catch(() => {});
+    await s.settled();
+    // The tab dies here: nothing left this page. The next load of the site, anywhere:
+    expect(leaveAfterPassingEnding(new URL('https://canari.example/chat'))).toBe(true);
+    endSession();
+  });
+
+  it('an ORDINARY revoked device owes nothing: the wipe takes the token as before, no leave', async () => {
+    await passingSignIn();
+    forgetVisitorAccount('alice');
+    refreshAnswer = revokedRefusal;
+    const s = session();
+
+    await answerDeviceRevokedFrame(s.ctx, s.cb, s.mls);
+    await s.settled();
+
+    expect(atWipe).toEqual([{ owed: false, token: ID_TOKEN }]);
+    expect(localStorage.getItem('canari_oidc_id_token')).toBeNull();
+    expect(leaveAfterPassingEnding()).toBe(false);
+    expect(navigations).toEqual([]);
+  });
+
+  it('the id_token never reaches a log line, on any path', async () => {
+    const lines: string[] = [];
+    const capture = (...args: unknown[]) => lines.push(args.map(String).join(' '));
+    vi.spyOn(console, 'log').mockImplementation(capture);
+    vi.spyOn(console, 'warn').mockImplementation(capture);
+    vi.spyOn(console, 'error').mockImplementation(capture);
+    vi.spyOn(console, 'debug').mockImplementation(capture);
+    vi.spyOn(console, 'info').mockImplementation(capture);
+    await passingSignIn();
+    const s = session('alice');
+    setVisitorSignOutHandler((account) => endVisitorSessionImpl(s.ctx, s.cb, account));
+
+    await signOutByChoice();
+    leaveAfterPassingEnding(new URL(`https://canari.example/login?state=x`));
+
+    const cbLines = (s.cb.log as ReturnType<typeof vi.fn>).mock.calls.flat().map(String);
+    for (const line of [...lines, ...cbLines]) expect(line).not.toContain(ID_TOKEN);
+    expect(lines.join('\n')).toContain('[VISITOR_LEAVE]');
   });
 });

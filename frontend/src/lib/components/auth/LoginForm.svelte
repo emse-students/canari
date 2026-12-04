@@ -136,6 +136,11 @@
           <span>
             <span class="text-text-main block text-sm font-medium">{m.auth_visitor_label()}</span>
             <span class="text-text-muted block text-xs">{m.auth_visitor_hint()}</span>
+            <!-- The Alumni site's session is not ended by a passing sign-out (no single logout is
+                 wired, docs/wiki/visitor-sign-in.md): said, so the person closes the browser. -->
+            <span class="text-text-muted mt-1 block text-xs" data-visitor-alumni-hint
+              >{m.auth_visitor_alumni_hint()}</span
+            >
           </span>
         </label>
       {/if}

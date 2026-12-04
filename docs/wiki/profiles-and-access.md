@@ -405,9 +405,10 @@ reads the verified id_token once at its callback and discards the rest
      read on production: every client that is code here sends `grant_type=authorization_code`; the
      `/authorize` log holds 198 of 198 `response_type=code`; since 2026-03-05, no `login` event
      carries a token/app-password method, and no device token exists;
-   - the brand's unset `flow_invalidation` / `flow_user_settings` STAY unset. authentik looks a
-     missing brand flow up by designation, measured: `/flows/-/default/invalidation/` answers
-     `302` to `default-invalidation-flow`. The settings flow is WP4's to decide;
+   - the brand's `flow_user_settings` stays unset (WP4's to decide). Its `flow_invalidation` was
+     unset too, until #4438 NAMED it `default-invalidation-flow`: authentik looks a missing brand flow
+     up by designation and slug order, and the passing-leave flow added then would have sorted first
+     ([visitor-sign-in](visitor-sign-in.md), [authentik](infrastructure/authentik.md));
    - the brand CSS header no longer says "paste this into the admin UI";
    - the OOBE instance: re-applying it changes no object (measured, rolled back), so the `error` is
      a status only. **Reset on production 2026-09-30 with the user's go**, through authentik's own

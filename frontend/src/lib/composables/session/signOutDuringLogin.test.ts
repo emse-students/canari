@@ -765,3 +765,97 @@ describe('a tab promoted to leader during its login', () => {
     expect(s.ctx.reloadForPromotion).not.toHaveBeenCalled();
   });
 });
+
+describe('a PIN unlock that meets a dead PASSING session (review of #4438)', () => {
+  // `loginImpl`'s catch forgets the user (`clearUserLocally`) BEFORE `onSessionExpired`, so the
+  // sign-out that follows finds no saved user and owes nothing at its root. The leave must come
+  // from the reset the expiry reaction runs - driven here over the REAL `loginImpl`, its catch, and
+  // `endExpiredSessionAndLeave`, the reaction ChatBackgroundService's `handleSessionExpired` runs.
+  const ISSUER = 'https://auth.example/application/o/canari/';
+  const ID_TOKEN = `h.${btoa(JSON.stringify({ iss: ISSUER, sub: 'alice' })).replace(/=+$/, '')}.s`;
+
+  afterEach(async () => {
+    const { forgetVisitorAccount } = await import('$lib/stores/visitorSession');
+    forgetVisitorAccount('alice');
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.unstubAllEnvs();
+  });
+
+  it('the refresh found dead during the unlock: the user forgotten first, and the leave owed and sent all the same', async () => {
+    const auth = await import('$lib/stores/auth');
+    const { saveUserLocally, getSavedUserId } = await import('$lib/stores/user');
+    const { adoptVisitorAnswer } = await import('$lib/stores/visitorSession');
+    const { endExpiredSessionAndLeave } = await import('./endExpiredSession');
+    const { settleSessionEndByRevocationImpl } = await import('./sessionAuth');
+    const { currentUserId } = await import('$lib/stores/user');
+    const { PASSING_LEAVE_KEY, startNewPageForTests } = await import('$lib/stores/passingLeave');
+    vi.stubEnv('VITE_AUTHENTIK_URL', 'https://auth.example');
+    startNewPageForTests();
+    const navigations: string[] = [];
+    vi.stubGlobal('location', {
+      origin: 'https://canari.example',
+      href: 'https://canari.example/chat',
+      pathname: '/chat',
+      search: '',
+      hash: '',
+      assign: (url: string) => navigations.push(url),
+    });
+    // A passing sign-in of alice: a credential of its own (no verdict of an earlier case latched),
+    // already expired so the next request refreshes, the saved user, the passing mark, the id_token.
+    const exp = Math.floor(Date.now() / 1000) - 60;
+    auth.setToken(`h.${btoa(JSON.stringify({ sub: 'alice', exp })).replace(/=+$/, '')}.s`);
+    saveUserLocally({ id: 'alice' });
+    // A device of its own: an earlier case's reset of `alice:<device>` is remembered as done.
+    localStorage.setItem(ACCOUNT_KEY.deviceId('alice'), 'passing-device');
+    adoptVisitorAnswer('alice', true);
+    localStorage.setItem('canari_oidc_id_token', ID_TOKEN);
+    // The session is dead on the server: the passing binding's refresh (`sessionScopedHeaders`) is
+    // answered 401 by core-service - the failure that reaches the login's OUTER catch
+    // (sessionAuth.ts, `_e instanceof SessionExpiredError`).
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      String(url).includes('/api/auth/refresh')
+        ? Response.json({ statusCode: 401 }, { status: 401 })
+        : answer(url, init)
+    );
+
+    const a = fakeClient();
+    const s = session([a.client]);
+    expect(getSavedUserId()).toBe('alice');
+    let savedAtExpiry: string | null = 'unread';
+    let revocationWipeRanBeforeExpiry: boolean | null = null;
+    let reaction: Promise<unknown> = Promise.resolve();
+    (s.cb as { onSessionExpired: () => void }).onSessionExpired = () => {
+      savedAtExpiry = getSavedUserId();
+      // The only other `clearUserLocally` on this path is the revocation wipe's
+      // (`wipeRevokedDevice`), which also clears the device id: not run yet means the OUTER
+      // `SessionExpiredError` catch is what forgot the user.
+      revocationWipeRanBeforeExpiry = vi
+        .mocked(s.ctx.setMyDeviceId)
+        .mock.calls.some(([id]) => id === '');
+      reaction = endExpiredSessionAndLeave({
+        settleRevocation: () =>
+          settleSessionEndByRevocationImpl(s.ctx, s.cb, s.ctx.getUserId() || currentUserId() || ''),
+        signOut: auth.clearAuth,
+        loginPath: '/login',
+        log: () => {},
+        leavePassing: () => auth.leaveAfterPassingEnding(),
+        goToLogin: () => navigations.push('/login'),
+      });
+    };
+
+    await loginImpl(s.ctx, s.cb);
+    await reaction;
+
+    // The OUTER catch forgot the user before the reaction ran, not the revocation wipe...
+    expect(savedAtExpiry).toBeNull();
+    expect(revocationWipeRanBeforeExpiry).toBe(false);
+    // ...and the passing reset owed the leave anyway: MiConnect's end-session, never /login.
+    expect(localStorage.getItem(PASSING_LEAVE_KEY)).not.toBeNull();
+    expect(navigations).toHaveLength(1);
+    const url = new URL(navigations[0]!);
+    expect(url.pathname).toBe('/application/o/canari/end-session/');
+    expect(url.searchParams.get('id_token_hint')).toBe(ID_TOKEN);
+  });
+});

@@ -14,6 +14,7 @@
   "auth_secure_login": "Secure login with your Mines account",
   "auth_visitor_label": "Shared or borrowed computer",
   "auth_visitor_hint": "The session ends when you sign out, and at the latest 12 hours after signing in. Closing the browser ends it too, unless the browser reopens your tabs when it restarts. Your messages are erased from this computer at once if you sign out, otherwise the next time it opens the site. Your other devices keep everything.",
+  "auth_visitor_alumni_hint": "Signed in through Mines Saint-Etienne Alumni? The Alumni site's own session stays open after you sign out: close the browser to end it.",
   "auth_visitor_refused_durable": "This computer already keeps your Canari account: sign in without ticking \"Shared or borrowed computer\". To make it keep nothing, remove it under \"Security & devices\" on another of your devices. Nothing was erased.",
   "auth_device_retiring_reset": "This device belonged to a \"Shared or borrowed computer\" session that has ended: it was reset. Sign in again to use it as a new device.",
   "auth_visitor_device_changed_reset": "This \"Shared or borrowed computer\" session was already using another device: it was ended and this browser reset. Sign in again to open a new one.",

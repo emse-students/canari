@@ -10,6 +10,7 @@ import { keystoreAlias } from '$lib/utils/accountLocalKeys';
 import { wipeDeletedAccountLocalData } from '$lib/utils/accountLocalWipe';
 import { markDeletedAccountWipePending } from '$lib/utils/deletedAccountMarker';
 import { otherAccountOnInstall, recordedDeviceIds } from '$lib/utils/installAccounts';
+import { passingLeaveEntriesToKeep } from '$lib/stores/passingLeave';
 
 /**
  * Everything still on this device that a factory wipe was supposed to remove.
@@ -19,10 +20,12 @@ import { otherAccountOnInstall, recordedDeviceIds } from '$lib/utils/installAcco
  */
 async function surveyDeviceStorage(): Promise<string[]> {
   const survivors: string[] = [];
+  // Kept on purpose by the wipe's allowlist, so not a survivor.
+  const allowed = new Set(passingLeaveEntriesToKeep().map(([key]) => key));
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k !== null) survivors.push(k);
+      if (k !== null && !allowed.has(k)) survivors.push(k);
     }
   } catch (e) {
     console.warn('[RESET] could not read the stored preferences back:', e);
@@ -283,8 +286,15 @@ export async function wipeDeviceToFactory(): Promise<string[]> {
   });
 
   await step('the stored preferences', async () => {
+    // ONE ALLOWLIST, TWO KEYS: the sign-out a passing computer owes its identity providers and the
+    // id_token it needs (`stores/passingLeave.ts`), present only when such a leave is owed. Read
+    // before the clear and put back after it; the leave removes both once it has run.
+    const kept = passingLeaveEntriesToKeep();
     localStorage.clear();
     sessionStorage.clear();
+    for (const [key, value] of kept) localStorage.setItem(key, value);
+    if (kept.length > 0)
+      console.log(`[RESET] kept ${kept.length} key(s) of the owed passing leave`);
   });
 
   // LAST, AND THAT IS THE WHOLE POINT. `step()` catches a rejected promise, which is every failure

@@ -46,7 +46,7 @@
     setDeviceKeyPersistence,
   } from '$lib/utils/deviceKeyVault';
   import type { SessionExpiredOutcome } from '$lib/composables/session/sessionTypes';
-  import { endExpiredSession } from '$lib/composables/session/endExpiredSession';
+  import { endExpiredSessionAndLeave } from '$lib/composables/session/endExpiredSession';
   import { setMlsSessionLostHandler, type MlsSessionLoss } from '$lib/mls-client/mlsSessionLoss';
   import { reopenAtPinGate } from '$lib/composables/session/reopenAtPinGate';
   import {
@@ -88,6 +88,7 @@
     endSessionByChoice,
     isRefreshCredentialProvenDead,
     leaveSignedOut,
+    leaveAfterPassingEnding,
   } from '$lib/stores/auth';
   import { currentUserId } from '$lib/stores/user';
   import { isVisitorAccount } from '$lib/stores/visitorSession';
@@ -841,6 +842,13 @@
   }
 
   function applyPinFailure(uid: string, code: LoginErrorCode | undefined) {
+    // A PASSING COMPUTER'S ENDING AT THE GATE (its device reset, a binding refused, the durable-browser
+    // refusal) does not wait for a "Se deconnecter": the ending recorded the owed leave, and the page
+    // leaves now through the identity providers (a closed tab leaves it to the next load).
+    if (leaveAfterPassingEnding()) {
+      appendLog(`[PIN] Passing computer (${code}) - leaving through its identity providers now.`);
+      return;
+    }
     const removedNotice = noKeypadNoticeFor(code);
     if (removedNotice) {
       // THIS DEVICE WAS REMOVED FROM THE ACCOUNT (PIN audit row 18, 2026-11-20): the gate's own state,
@@ -1188,7 +1196,9 @@
     // account is the refused credential's: on a cold start no login has named it to the session yet.
     //
     // The sign-out is `endExpiredSession`'s decision: the revoked-device reset's own `clearAuth` counts.
-    await endExpiredSession({
+    // A PASSING COMPUTER'S ENDING then leaves through its identity providers instead of `/login`
+    // (`leaveEndedSession`). One function runs both, the one the tests drive.
+    await endExpiredSessionAndLeave({
       outcome,
       settleRevocation: () =>
         globalSession.settleSessionEndByRevocation(
@@ -1198,8 +1208,9 @@
       signOut: clearAuth,
       loginPath,
       log: appendLog,
+      leavePassing: () => leaveAfterPassingEnding(),
+      goToLogin: () => void goto(resolve(internalPath(loginPath)), { replace: true }),
     });
-    void goto(resolve(internalPath(loginPath)), { replace: true });
   }
 
   /**

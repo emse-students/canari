@@ -26,6 +26,11 @@
   import { pathWithoutFragment } from '$lib/utils/logSanitize';
   import { attemptRestore } from '$lib/services/restoreCredential';
   import { rememberVisitorChoice } from '$lib/stores/visitorSession';
+  import {
+    onPassingLeaveOwed,
+    passingLeaveOwed,
+    takeCarriedPassingNotice,
+  } from '$lib/stores/passingLeave';
 
   // ─── Auth state ─────────────────────────────────────────────────────────────
   let isLoggingIn = $state(false);
@@ -59,7 +64,14 @@
   });
 
   const platformInfo = $derived(getAppVersionCheck());
-  const loginDisabled = $derived(isBelowMinClientVersion());
+  /**
+   * A passing computer's sign-out from its identity providers is owed (`stores/passingLeave.ts`): the
+   * page is about to leave for MiConnect, so the sign-in waits - a click now would be answered by the
+   * very session being ended. Written by a reset that may run while this page is up, hence the listener.
+   */
+  let passingLeavePending = $state(passingLeaveOwed());
+  $effect(() => onPassingLeaveOwed(() => (passingLeavePending = true)));
+  const loginDisabled = $derived(isBelowMinClientVersion() || passingLeavePending);
   const maintenanceNotice = $derived.by(() => {
     if (!platformInfo?.maintenance.enabled) return null;
     return platformInfo.maintenance.message || m.auth_maintenance_default();
@@ -112,6 +124,12 @@
   }
 
   // ─── Initialization ──────────────────────────────────────────────────────────
+  onMount(() => {
+    // The sentence a passing ending carried across its sign-out (the durable-browser refusal).
+    if (takeCarriedPassingNotice() === 'visitor-refused')
+      loginError = m.auth_visitor_refused_durable();
+  });
+
   onMount(() => {
     void refreshAppVersionCheck();
 

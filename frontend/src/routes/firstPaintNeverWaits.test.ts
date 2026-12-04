@@ -30,7 +30,10 @@ vi.mock('$lib/posts/api', async (importOriginal) => ({
   getPost: () => new Promise<never>(() => {}),
   fetchFeedAudience: () => new Promise<never>(() => {}),
 }));
-vi.mock('$lib/stores/auth', () => ({ recoverSessionWithoutSavedUser: () => hoisted.refresh!() }));
+vi.mock('$lib/stores/auth', () => ({
+  recoverSessionWithoutSavedUser: () => hoisted.refresh!(),
+  leaveAfterPassingEnding: () => false,
+}));
 vi.mock('$lib/utils/sessionProfileCheck', () => ({ checkSessionUserInBackground: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto: (...a: unknown[]) => hoisted.goto(...a) }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
