@@ -89,6 +89,8 @@ function makeCtx(moveEpochDuringExport: boolean) {
       publish: vi.fn().mockResolvedValue({ stored: true }),
     },
     runUnderMlsLock: <T>(fn: () => Promise<T>) => fn(),
+    // The join's end wakes a waiter on the group's epoch (`noteGroupCommitSettled`).
+    messageScheduler: { noteGroupCommitSettled: vi.fn() },
     getLocalGroups: vi.fn().mockReturnValue([]),
     createGroup: vi.fn().mockResolvedValue(undefined),
     // The door read off the served tree: a conversation join reads it on every attempt.
