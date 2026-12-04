@@ -575,6 +575,12 @@ export class TauriMlsService extends BaseMlsService {
       this.pinResetElsewhereCallback?.();
       return;
     }
+    if (msgType === 'key_packages_low') {
+      // A claim left this device's one-time pool below half (delivery service, 2026-12-03): top it
+      // up now rather than at the next connection.
+      this.routeKeyPackagesLow(parsed);
+      return;
+    }
     if (msgType === 'welcome_request') {
       const requesterUserId = (parsed.requesterUserId as string) || '';
       const requesterDeviceId = (parsed.requesterDeviceId as string) || '';

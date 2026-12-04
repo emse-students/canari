@@ -1,29 +1,34 @@
-## P2 - A device's one-time KeyPackage pool is topped up only when it connects (measured 2026-10-25, after the stable)
+## P2 - Reading owed - a device's KeyPackage pool is topped up while connected, and its last-resort row renewed at half its life
 
 target: 1.8.6
 
-The server serves a joiner's one-time KeyPackage from a per-device pool and falls back to the
-static last-resort row when the pool is empty (`[KP] one-time pool EMPTY ... serving the static
-last-resort row`). The client refills the pool in one place: on each socket connection, as tab
-leader, it asks for its count and mints up to 50 (`generateKeyPackage`, web and native alike).
-Nothing tops it up during a live connection, and nothing tops up a device that never connects.
+_2026-12-03: built; what is left is the reading below. The entry used to read "a device's one-time KeyPackage pool is topped up only when it connects" (measured 2026-10-25)._
 
-Measured read-only on dev during the `1.4.1-alpha.4` replay. Every group an account creates admits
-all of that account's devices, so each one spends a package per group.
-- The seats the rig reloads before each row held 25 to 41.
-- A phone that stayed connected for about 2 h 30 after its last top-up held 0. Its log shows one
-  publication, then only token refreshes and no reconnection.
-- Two idle browser profiles held 0.
-The server fell back to the static row for all three. So replenishment works, and it is outpaced by
-design: the fallback becomes the routine path for any device that stays connected through more than
-50 joins, or that is not connected.
+**What was wrong.** The pool was refilled only when the socket opened, so a device connected
+through more than fifty joins was served its static last-resort row (measured on dev during the
+`1.4.1-alpha.4` replay). And a round republished the held last-resort package until it ELAPSED, so
+every published row died on the server before its device replaced it: on production 2026-12-03,
+32 `key_package` rows were elapsed (3 dated, current builds away 13 to 73 days; 29 undated, builds
+below `0.18.10` with no round for 84 days), and 109 of the 541 devices that ran a round that week
+had republished a package with under 14 days left. An elapsed row costs a FAILED ADD (`404 expired`,
+the device left out until it reconnects), not a refused Welcome.
 
-A fallback is a signal, not a path. What is owed:
-- top up while connected, either on a low count or on a signal from the server that a package was
-  consumed;
-- decide what an idle device's empty pool should mean;
-- keep the empty-pool WARN as the accusing line it is.
-Not before the stable.
-Re-read 2026-11-11: still real - the pool is refilled to 50 only at publication on a connection (`WebMlsService.ts`, `TauriMlsService.ts`), and the `[KP] one-time pool EMPTY` WARN still serves the last-resort row (`devices.controller.ts`). Re-read again 2026-12-11.
+**What is built** ([key-package-pool](../protocols/key-package-pool.md#an-expired-last-resort-row-is-a-rotation-that-waited-for-the-expiry-2026-12-03)):
+- the last-resort package is republished only while half its lifetime remains, then reminted
+  (`existing_last_resort_key_package`, both platforms) - so a row elapses only after 42 days of
+  absence, and `expired` is then the true answer for an idle device;
+- a claim leaving fewer than 25 usable packages sends `key_packages_low` to a build from `1.8.7`,
+  which runs the connection's round while connected
+  ([section](../protocols/key-package-pool.md#a-claim-tells-the-device-its-pool-is-low-2026-12-03));
+- the `[KP] one-time pool EMPTY` WARN is unchanged.
+No migration.
 
-Measured 2026-12-03 on production logs after `1.8.5`: **32 devices held an EXPIRED last-resort KeyPackage**, so a joiner served the static row got a package no member could use. It is the same gap seen from the other end: a device that does not connect is neither topped up nor renewed, so the fallback is not merely routine, it is sometimes dead. Whatever tops the pool up while connected must also renew the last-resort row before it expires.
+**The reading that closes it**, once the first alpha carrying it is installed:
+1. **Bench phone, dev:** on the Mi 9T (connected, never backgrounded), have a test account create
+   groups with the phone's account until the server logs `key_packages_low` for its device; the
+   phone's log shows `[KP] key_packages_low - N one-time package(s) left, topping the pool up now`
+   and `prekeys/count` reads 50 again WITHOUT a reconnection. PASS on both.
+2. **Production, read-only, a week after the stable:** every `key_package` row with
+   `deviceAppVersion >= 1.8.7` (so published by such a build) has `notAfter - createdAt >= 42
+   days` (0 exceptions), and no such row is elapsed unless its `createdAt` is more than 42 days
+   back. Counts only.

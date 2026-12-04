@@ -7048,6 +7048,39 @@ export class MessagingService {
   }
 
   /**
+   * Tells one device, right now, that a claim left its one-time KeyPackage pool low (`usable` left,
+   * below `KEY_PACKAGES_LOW_WATERMARK`), so it runs the round a connection runs and tops the pool up
+   * - and renews its last-resort package if that is past half its life - while still connected.
+   * Before this, a pool was refilled only when a socket opened, and a device connected through more
+   * than fifty joins was served its static row from then on
+   * ([key-package-pool](../../../docs/wiki/protocols/key-package-pool.md)).
+   *
+   * BEST-EFFORT like {@link notifyDeviceRevoked}: a device that is not connected receives nothing and
+   * refills on its next connection. The same generic control frame path, so the gateway needs no
+   * change. Logged at debug when sent, since it follows every claim below the watermark.
+   */
+  async notifyKeyPackagesLow(userId: string, deviceId: string, usable: number): Promise<boolean> {
+    try {
+      const receivers = await this.publishControlFrame(userId, deviceId, {
+        type: 'key_packages_low',
+        userId,
+        deviceId,
+        usable,
+      });
+      this.logger.debug(
+        `[KP] key_packages_low signalled user=${userId} device=${deviceId} usable=${usable} gatewaySubscribers=${receivers}`
+      );
+      return true;
+    } catch (e) {
+      this.logger.error(
+        `[KP] could not signal key_packages_low user=${userId} device=${deviceId} - it refills at its next connection`,
+        e
+      );
+      return false;
+    }
+  }
+
+  /**
    * Tells one device of `userId`, right now, that the account's PIN was RESET from another device
    * (`pin-reset` purged its footprint), so a client still unlocked can re-seal its local history
    * under the new PIN while it still holds the old key in memory (owner, 2026-12-02, principle 2:

@@ -4452,5 +4452,4 @@ cut by whole characters.
 non-editor and a global admin; the unpublished revision as source; no submission touched; image copied and cited; an image failure
 creates nothing, a gone image names its question; the copies released when the create is refused or lost a race to its key; a repeated key answers the copy), `form-duplicate.spec.ts` (id remapping at depth, a grid
 left alone, a label never rewritten, no old id left in a rich fixture, the exact columns read, the create's input), `form-item-images.fetch.spec.ts` (the bound, the typed unavailable image), `forms/duplicate.test.ts` and the "duplicate" block of
-`FormsManagerList.svelte.test.ts` (the action, one copy for two taps, the refusal branch). The reading on dev is
-[a backlog entry](../../backlog.d/reading-owed-forms-duplicate-a-form.md).
+`FormsManagerList.svelte.test.ts` (the action, one copy for two taps, the refusal branch). The reading on dev PASSED on `1.8.5-alpha.3` (2026-12-02, [sitting](../../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)).
