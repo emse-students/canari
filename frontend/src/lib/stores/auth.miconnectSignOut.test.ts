@@ -46,6 +46,7 @@ const {
   schoolMailAddress,
   startSchoolMailActivation,
   clearAuth,
+  leaveAfterPassingEnding,
 } = await import('$lib/stores/auth');
 
 /** A promise the test settles by hand - the in-app browser's answer, which comes when its sheet goes. */
@@ -466,5 +467,34 @@ describe("a passing leave is never decided by Canari's own backend (review of #4
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('MiConnect session NOT ended'));
     vi.unstubAllGlobals();
     warn.mockRestore();
+  });
+
+  it('in the phone or desktop app nothing is sent: a passing sign-in is a web-only thing', async () => {
+    const { PASSING_LEAVE_KEY, owePassingLeave } = await import('$lib/stores/passingLeave');
+    const navigations: string[] = [];
+    vi.stubGlobal('location', {
+      origin: 'tauri://localhost',
+      href: 'tauri://localhost/chat',
+      assign: (url: string) => navigations.push(url),
+    });
+    localStorage.setItem('canari_oidc_id_token', idToken());
+    owePassingLeave();
+    (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      // A marker found there is never sent...
+      expect(leaveAfterPassingEnding(new URL('tauri://localhost/chat'))).toBe(false);
+      expect(navigations).toEqual([]);
+      // ...and none is ever written there, which would hold the sign-in disabled for good.
+      localStorage.removeItem(PASSING_LEAVE_KEY);
+      owePassingLeave();
+      expect(localStorage.getItem(PASSING_LEAVE_KEY)).toBeNull();
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('installed app'));
+    } finally {
+      delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      error.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });

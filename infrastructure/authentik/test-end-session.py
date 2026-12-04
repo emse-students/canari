@@ -1,0 +1,82 @@
+"""Pins, on a real authentik, the two end-session behaviours a passing-computer sign-out stands on.
+
+Canari's passing leave (frontend/src/lib/stores/passingLeave.ts, docs/wiki/visitor-sign-in.md) sends
+the document to `<issuer>end-session/` with the id_token the sign-in kept as `id_token_hint`, a return
+to `/login` and a `state`, and reads the state on its return as the proof MiConnect's leg ran. Hours
+may pass between the sign-in and that leave, so:
+
+  a. an EXPIRED hint is accepted, and the return address carries `state=<value>` (authentik 2026.8
+     decodes the hint with `verify_exp: False` and appends the state) - if either changes, every
+     passing leave stops coming back and falls to its no-return path;
+  b. a hint with a bad signature is refused (the leave then never comes back, which the client ends
+     through its no-return path at the next load - this pins the refusal it relies on).
+
+Run through `ak shell` by test-blueprints.sh after the blueprints apply (and by hand on any disposable
+instance, NEVER on production: it creates a user and a token). Prints `END-SESSION-OK` when every
+assertion held and raises otherwise. Every Canari application is probed.
+"""
+from datetime import timedelta
+
+from django.test import RequestFactory
+from django.utils import timezone
+
+from authentik.core.models import Application, User
+from authentik.providers.oauth2.errors import TokenError
+from authentik.providers.oauth2.id_token import IDToken
+from authentik.providers.oauth2.models import OAuth2Provider, RefreshToken
+from authentik.providers.oauth2.views.end_session import EndSessionView
+
+USERNAME = "end-session-probe"
+CANARI_SLUGS = ["canari", "canari-dev", "canari-local"]
+STATE = "passing-leave-probe"
+
+
+def validated(slug, params):
+    """Runs the view's own validation on a GET as the browser sends it; returns the accepted return."""
+    request = RequestFactory().get(f"/application/o/{slug}/end-session/", params, HTTP_HOST="localhost")
+    view = EndSessionView()
+    view.setup(request, application_slug=slug)
+    view.resolve_provider_application()
+    view.validate()
+    return view.post_logout_redirect_uri
+
+
+user, _ = User.objects.get_or_create(username=USERNAME, defaults={"name": "End-session probe"})
+probed = 0
+try:
+    for slug in CANARI_SLUGS:
+        application = Application.objects.filter(slug=slug).first()
+        if application is None:
+            continue
+        provider = OAuth2Provider.objects.get(pk=application.provider_id)
+        logout = [uri.url for uri in provider.post_logout_redirect_uris if uri.url.endswith("/login")]
+        assert logout, f"{slug}: no /login logout redirect URI"
+        now = timezone.now()
+        token = RefreshToken(
+            user=user, provider=provider, scope=["openid"], expires=now + timedelta(hours=1), auth_time=now
+        )
+        id_token = IDToken.new(provider, token, RequestFactory().get("/", HTTP_HOST="localhost"))
+        # Expired a day ago: the shape of a hint read at the next opening of the site.
+        id_token.exp = int((now - timedelta(days=1)).timestamp())
+        hint = id_token.to_jwt(provider)
+
+        # a. Expired hint accepted, state appended.
+        back = validated(slug, {"id_token_hint": hint, "post_logout_redirect_uri": logout[0], "state": STATE})
+        assert back == f"{logout[0]}?state={STATE}", f"{slug}: the return is {back!r}"
+        print(f"  {slug}: expired hint accepted, return {back}")
+
+        # b. A bad signature refused.
+        head, body, _sig = hint.split(".")
+        forged = f"{head}.{body}.AAAA"
+        try:
+            validated(slug, {"id_token_hint": forged, "post_logout_redirect_uri": logout[0], "state": STATE})
+        except TokenError as exc:
+            print(f"  {slug}: forged hint refused ({exc.error})")
+        else:
+            raise AssertionError(f"{slug}: a hint with a bad signature was accepted")
+        probed += 1
+    assert probed > 0, "no Canari application on this instance - the guard would be vacuous"
+finally:
+    user.delete()
+
+print("END-SESSION-OK")

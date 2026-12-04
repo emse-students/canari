@@ -1052,7 +1052,9 @@ async function runRevokedDeviceWipe(
     // Without it MiConnect and the school CAS stayed signed in and the next "Se connecter" opened the
     // account that had left. Asked of the account, not only of the cause: a `device_revoked` frame on a
     // passing tab resets it as `revoked`. The mark is still here: this reset is what removes it.
-    if (why === 'visitor' || isVisitorAccount(ctx.getUserId())) owePassingLeave();
+    // The account is the session's, or - before any login named it (a cold start) - the saved one.
+    const resetAccount = ctx.getUserId() || currentUserId() || '';
+    if (why === 'visitor' || isVisitorAccount(resetAccount)) owePassingLeave();
     void tearDownLiveSession(ctx, cb, 'revoked');
     ctx.resetMls();
     const userId = ctx.getUserId();

@@ -327,6 +327,17 @@ if ! run_ak_shell "$worker" <"$here/test-refresh-gate.py" 2>&1 | tee >(cat >&2) 
 fi
 echo "no gated provider refreshes a token, and the probe is seen red with the grant put back"
 
+# THE PASSING LEAVE'S TWO AUTHENTIK BEHAVIOURS. A passing-computer sign-out sends an id_token hint that
+# may be hours old and reads the `state` authentik appends to the return as the proof MiConnect's leg
+# ran (docs/wiki/visitor-sign-in.md): an expired hint must be accepted with the state appended, and a
+# forged one refused (infrastructure/authentik/test-end-session.py).
+echo "end-session: an expired hint comes back with its state, a forged one is refused"
+if ! run_ak_shell "$worker" <"$here/test-end-session.py" 2>&1 | tee >(cat >&2) | grep -x 'END-SESSION-OK' >/dev/null; then
+  echo "::error::authentik's end-session no longer answers a passing leave as the client expects - read the assertion above"
+  exit 1
+fi
+echo "end-session accepts an expired hint and appends the state"
+
 # THE TERMS OF USE, DRIVEN. 45-consent.yaml builds the flow on every instance; which providers ask
 # for it is declared in 50-providers.yaml: all of them since the hold on production was lifted
 # (2026-11-20), eight since Archives MINO was retired (2026-11-27). The driven test asserts that exact set, walks the page on a bound provider, and

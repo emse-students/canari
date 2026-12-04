@@ -74,6 +74,8 @@ const {
   setToken,
   setSessionExpiredHandler,
   clearAuth,
+  clearAuthLocally,
+  leaveSignedOut,
   handleOidcCallback,
   signOutByChoice,
   setVisitorSignOutHandler,
@@ -90,7 +92,7 @@ const {
   refuseDurablyHeldBindingImpl,
 } = await import('./sessionAuth');
 const { loginErrorCode } = await import('./loginErrors');
-const { PASSING_LEAVE_KEY, PASSING_NOTICE_KEY, passingLeaveEntriesToKeep } =
+const { PASSING_LEAVE_KEY, PASSING_NOTICE_KEY, passingLeaveEntriesToKeep, startNewPageForTests } =
   await import('$lib/stores/passingLeave');
 const { m } = await import('$lib/paraglide/messages');
 const { adoptVisitorAnswer, forgetVisitorAccount, isVisitorAccount } =
@@ -759,6 +761,8 @@ describe('a passing ending owes its identity providers a sign-out, DURABLY, from
 
   beforeEach(() => {
     vi.stubEnv('VITE_AUTHENTIK_URL', 'https://auth.example');
+    // Each test is a fresh page: the one-hop-per-page guard of the previous one does not carry over.
+    startNewPageForTests();
     atWipe = [];
     // The factory wipe's storage step as production runs it: the allowlist read, the store cleared,
     // the allowlist put back (`utils/deviceReset.ts`).
@@ -806,6 +810,41 @@ describe('a passing ending owes its identity providers a sign-out, DURABLY, from
     // Durable until MiConnect's return proves its leg.
     expect(localStorage.getItem(PASSING_LEAVE_KEY)).not.toBeNull();
     expect(localStorage.getItem('canari_oidc_id_token')).toBe(ID_TOKEN);
+  });
+
+  // EVERY CALLER OF `clearAuth` / `leaveSignedOut` THAT CAN END A PASSING ACCOUNT, enumerated
+  // (review of #4438): IdentitySplitOverlay (`identity-split`), SettingsDangerZone
+  // (`account-deleted`), the root layout's other-tab deletion (`clearAuthLocally`), a sign-out with no
+  // passing ending registered (`signOutByChoice` -> `clearAuth`), PlatformGateOverlay and the PIN
+  // gate's sign-out (`leaveSignedOut` after the chosen sign-out above), and the resets
+  // (`visitor-ended`, `device-revoked`, below). The leave is owed at the root, so none can forget it.
+  it.each([
+    ['the identity-split notice', () => clearAuth('identity-split')],
+    ['the account deletion in Settings', () => clearAuth('account-deleted')],
+    ['the account deleted in another tab', () => clearAuthLocally()],
+    ['a chosen sign-out with NO passing ending registered', () => signOutByChoice()],
+  ])(
+    '%s on a passing account owes the leave, and `leaveSignedOut` sends it',
+    async (_case, end) => {
+      await passingSignIn();
+
+      await end();
+      expect(localStorage.getItem(PASSING_LEAVE_KEY)).not.toBeNull();
+      await leaveSignedOut();
+
+      endSession();
+    }
+  );
+
+  it('the same endings on an ORDINARY account owe nothing', async () => {
+    await passingSignIn();
+    forgetVisitorAccount('alice');
+
+    await clearAuth('identity-split');
+
+    expect(localStorage.getItem(PASSING_LEAVE_KEY)).toBeNull();
+    expect(leaveAfterPassingEnding()).toBe(false);
+    expect(navigations).toEqual([]);
   });
 
   it('the session found ended by a refresh (closed browser, deadline, replay): the same leave', async () => {

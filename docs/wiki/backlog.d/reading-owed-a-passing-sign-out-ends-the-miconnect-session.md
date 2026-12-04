@@ -14,13 +14,19 @@ dev has one:
    `/login?state=...`, logs `MiConnect signed out (its return carried the state) - leaving through the
    school CAS`, and ends on the CAS's "Logout successful" page. Never `MiConnect session NOT ended`.
    Then `GET /api/v3/core/users/me/` on MiConnect answers anonymous, and « Se connecter » -> CAS asks
-   for the CAS password.
+   for the CAS password - the CAS hop is the one leg nothing proves in code (no return), so this
+   reading IS its proof: the CAS ticket must be gone, not only the page shown.
 2. Again, ending it by a replay (the previous refresh token presented 70 s after a used rotation): the
    same two hops, the same result.
 3. Again, then close the TAB during the sign-out (before MiConnect answers) and reopen the site: the
    first load sends the leave (`localStorage['canari.passing.leave']` was there), same result.
-4. A passing sign-in of an account this browser keeps durably: refused, the tab goes through both hops,
+4. A leave that does not come back: in the console set `localStorage['canari.passing.leave']` to
+   `{"state":"x"}` and `canari_oidc_id_token` to a token with one character of its signature changed,
+   then reload twice. The first load bounces through MiConnect's refusal, the second logs
+   `never-returned` and goes to the invalidation flow, the third is an ordinary `/login` with
+   « Se connecter » usable.
+5. A passing sign-in of an account this browser keeps durably: refused, the tab goes through both hops,
    and back on Canari in that tab `/login` shows the refusal sentence once.
-5. With an Alumni account, if dev has one: the box shows the Alumni hint; after the passing sign-out,
+6. With an Alumni account, if dev has one: the box shows the Alumni hint; after the passing sign-out,
    whether « Mines Saint-Etienne Alumni » still answers silently is the reading the
    [Alumni entry](p1-a-passing-ending-leaves-the-alumni-session-open.md) owes.

@@ -187,20 +187,32 @@ silently, as the account that left. The dev readings used a password test accoun
 3. **The leave is a chain, decided from the store and the address the page arrived at**
    (`planPassingLeave`, pure):
    - **MiConnect first**: `<issuer>end-session/?id_token_hint=...&post_logout_redirect_uri=<origin>/login&state=<uuid>`.
-     Nothing is removed before it: if the page never reaches MiConnect, the next load sends it again.
      authentik appends the `state` to the return address (`end_session.py`, 2026.8), so **arriving at
-     `/login` with that state PROVES the leg ran**.
+     `/login` with that state PROVES the leg ran**. The marker is stamped `sent: true` BEFORE the
+     navigation (review of #4438).
+   - **A sent leg that never came back ends at the next load, never later.** authentik does not return
+     the state when the hint fails its signature or issuer (400, session NOT ended: a rotated key, or a
+     marker and a forged token planted by somebody), when the return address is refused (400), when a
+     flow plan is pending in its session (an empty 200), or when the network fails. A load that finds
+     the marker `sent` and arrives anywhere but `/login?state=<that state>` takes the no-return path
+     below (`never-returned`, logged at error), which removes the marker AND the token. So an owed leave
+     ends within TWO loads whatever MiConnect answers, and « Se connecter » can never be held disabled
+     for good - resending the same leg would have bounced every load forever.
    - **Then the school CAS**: `https://cas.emse.fr/cas/logout`. The marker and the id_token are removed
      right before this navigation, because it is the last hop: the CAS does not follow a `service`
      return (read anonymously on 2026-12-04: `/cas/logout?service=...` and `/cas/oidc/oidcLogout` with a
      `post_logout_redirect_uri` both answer 200 on their own page, and the CAS registry is the school's).
      The person ends on the CAS's "Logout successful" page; with no CAS session the page is the same,
      so it runs for every passing ending, whatever source the account signed in with.
-   - **No usable id_token** (none, or an issuer on another origin): authentik refuses any return
-     address without a hint, so the leave goes to the brand's default invalidation flow
-     (`/flows/-/default/invalidation/`), which ends the MiConnect session and stops there; the CAS leg
-     cannot follow, and that is said at error. A passing sign-in always carries an id_token, so this is
-     a defect's branch, not a path.
+   - **No usable id_token** (none, or an issuer on another origin) **or a leg that never returned**:
+     authentik refuses any return address without a valid hint, so the leave goes to the brand's
+     default invalidation flow (`/flows/-/default/invalidation/`), which ends the MiConnect session and
+     stops there; the marker and the token are removed before it, the CAS leg cannot follow, and that
+     is said at error. A passing sign-in always carries an id_token that comes back, so this is a
+     defect's branch, not a path.
+   - **A build naming no MiConnect** removes the marker and the token and says so at error.
+   - **One hop per page**: once a page sent the document somewhere, every later seam of the same page
+     sends nothing (a second `assign` would replace the first).
 4. **Who sends it** (`leaveAfterPassingEnding` in `stores/auth.ts`, which answers whether it sent the
    document, so no caller ALSO goes to `/login` and races the navigation):
 
@@ -210,7 +222,8 @@ silently, as the account that left. The dev readings used a password test accoun
    | a refresh answered 401: another tab's sign-out, a replay, the deadline, the browser closed then reopened, the device removed | `handleSessionExpired` -> `leaveEndedSession` |
    | a `device_revoked` frame on the passing tab | the same seam |
    | anything the PIN gate is told (a passing reset, a binding refused, `device-held-durably`) | `applyPinFailure` asks it FIRST and stops there |
-   | **every load of the site**, before anything else (a session check, a cold-start reset, a usable `/login`) | the root `+layout.ts` load, with the address it arrived at |
+   | **every load of the site**, before anything else (a session check, a cold-start reset, a usable `/login`) | the root `+layout.ts` load, with the address it arrived at; it then returns a promise that never settles, so NO route mounts while the document leaves (a mounted `/auth/callback` could finish a sign-in, whose adoption forgets the leave, and skip the CAS hop) |
+   | the identity-split notice, the account deletion (Settings, or another tab), a sign-out with no passing ending registered | **owed at the root, `clearAuth`**, for any account carrying the passing mark - so no caller can forget it - then sent by `leaveSignedOut` or the next load |
 
    The last row is what makes it hold across a closed tab: a tab killed between the reset and the
    leave, or one that met a browser error page, leaves at the next opening. And it is the MiConnect
@@ -225,6 +238,14 @@ silently, as the account that left. The dev readings used a password test accoun
    for the hint; the refusal's sentence is carried in `sessionStorage` (`canari.passing.notice`, this
    tab only, read once) and `/login` shows it when the person comes back to Canari in that tab.
 8. A new sign-in in the browser supersedes an owed leave (`adoptSignedInSession`).
+9. **Never in the installed app**: core-service refuses a passing sign-in from its origins, so
+   `owePassingLeave` writes nothing there (accused at error) and `leaveAfterPassingEnding` sends
+   nothing - a marker there would only hold the sign-in disabled.
+
+**authentik's two behaviours it stands on are pinned** by `infrastructure/authentik/test-end-session.py`,
+run by `test-blueprints.sh` on every Canari application: an EXPIRED hint (`verify_exp: False` today)
+still returns to `/login?state=...`, and a hint with a bad signature is refused. If the first ever
+flips, every leave falls to its no-return path, and the blueprint suite says so first.
 
 **The id_token in the address.** authentik's end-session accepts POST (`EndSessionView.post`), but its
 CSRF middleware (`authentik.root.middleware.CsrfViewMiddleware`, not exempted on that route) refuses a
@@ -248,6 +269,16 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
 - **An ending whose page never reaches the providers and is never opened again** (the browser closed
   on the error page): the CAS and MiConnect cookies are browser-session cookies, so closing the
   browser drops them; a browser that restores them restores the site's tab too, whose load leaves.
+- **The CAS hop is unproven by construction.** The marker is removed right before it (nothing comes
+  back from the CAS to prove it), so a failed navigation to the CAS, or a CAS that one day asks for a
+  confirmation page the person closes, leaves the CAS ticket alive. The reading checks the CAS
+  session is really gone ([reading](backlog.d/reading-owed-a-passing-sign-out-ends-the-miconnect-session.md)).
+- **A tab closed without signing out, the browser still open**, ends nothing until Canari is opened
+  again in that browser; meanwhile the MiConnect and CAS sessions are usable from other applications
+  and pages.
+- **A hostile next person can cancel a pending leave** by clearing the site's data. The leave protects
+  only when it completes while the passing user is still there: the sign-out they chose, or the
+  ending they watch.
 
 ## What a closed browser leaves, until the next visit
 
@@ -341,12 +372,24 @@ chat-delivery already carrying the route.
   refusal, the `device_revoked` frame, the gate's binding refusal and `device-held-durably`; a tab
   killed between the reset and the leave leaves at the next load; the expiry seam's exit
   (`leaveEndedSession`) leaves and never also goes to `/login`; an ordinary revoked device owes
-  nothing; the id_token reaches no log line), `passingLeave.test.ts` (the chain: MiConnect with the
+  nothing; the id_token reaches no log line; the identity-split notice, the account deletion, the
+  other-tab deletion and a sign-out with no passing ending registered each owe the leave at `clearAuth`
+  and `leaveSignedOut` sends it, while an ordinary account owes nothing),
+  `layout.passingLeave.test.ts` (the root load, with the real leave: it goes before the session
+  check, on `/chat`, `/login` and `/auth/callback`, and the load never settles; the MiConnect return
+  goes on to the CAS; nothing owed settles as before), `LoginPage.passingLeave.svelte.test.ts`
+  (« Se connecter » disabled when owed at draw time and when owed while on screen),
+  `passingLeave.test.ts` (a sent leg that never returns - a 400, an empty 200, a network failure,
+  another state - ends at the next load through the invalidation flow, marker and token gone; a
+  planted marker with a forged token ends within two loads; one hop per page; a build naming no
+  MiConnect forgets both; the chain: MiConnect with the
   hint, the `/login` return and the state, then the CAS with the marker and the token removed before
   it; a return without the state proves nothing; no id_token signs MiConnect out without a return and
   says the CAS is not ended; a foreign issuer gets no hint; a second ending keeps the first state; the
   allowlist; a navigation that throws keeps the marker; the carried notice; the CAS logout's origin is
   the blueprint's CAS source), `auth.miconnectSignOut.test.ts` (Canari's backend unreachable: a
-  passing leave still navigates and stays owed; the expiry seam and the PIN gate ask the leave first),
+  passing leave still navigates and stays owed; the expiry seam and the PIN gate ask the leave first;
+  the installed app neither owes nor sends one), `infrastructure/authentik/test-end-session.py` (on a
+  real authentik: an expired hint returns with the state, a forged one is refused),
   `signOutCause.callSites.test.ts` (the `visitor-ended` label, `refuseDurablyHeldBindingImpl`'s
   included, native mapping included).

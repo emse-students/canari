@@ -1211,7 +1211,8 @@ export function planMiconnectSignOut(input: {
  * the leave again at the next load.
  */
 export function leaveAfterPassingEnding(arrivedAt: URL | null = null): boolean {
-  if (typeof window === 'undefined') return false;
+  // The installed app never opens a passing session (core-service refuses the flag from its origins).
+  if (typeof window === 'undefined' || isTauriRuntime()) return false;
   return continueOwedPassingLeave({
     authentikBase: authentikUrl(),
     loginUrl: new URL('/login', window.location.origin).href,
@@ -1888,6 +1889,13 @@ async function clearAuthUnderway(options: {
 }): Promise<void> {
   // THE LIVE SESSION ENDS BEFORE ANYTHING IT USES IS GONE - see `setSignOutHandler`. A throw here is
   // a session left running for a signed-out user, so it is accused by name, and the sign-out goes on.
+  // A PASSING ACCOUNT'S SIGN-OUT FROM ITS IDENTITY PROVIDERS IS OWED BY EVERY SIGN-OUT OF IT, here at
+  // the root, before anything is dropped (review of #4438): the identity-split notice, the account
+  // deletion and a shell with no passing ending registered all reach `clearAuth` without the reset
+  // that owes it, and each left MiConnect and the school CAS signed in. `leaveSignedOut`, every load
+  // and the expiry seam then send it (`stores/passingLeave.ts`).
+  const leaving = currentUserId();
+  if (leaving && isVisitorAccount(leaving)) owePassingLeave();
   if (_signOutHandler) {
     try {
       _signOutHandler();

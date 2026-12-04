@@ -15,6 +15,7 @@ import {
   passingLeaveEntriesToKeep,
   passingLeaveOwed,
   planPassingLeave,
+  startNewPageForTests,
   takeCarriedPassingNotice,
 } from './passingLeave';
 
@@ -37,6 +38,8 @@ function owedState(): string {
 
 /** Runs the leave as the app does, recording where the document went and what the store held then. */
 function leave(arrivedAt: string | null) {
+  // Each call is a new load of the site.
+  startNewPageForTests();
   const went: { url: string; owed: boolean; token: string | null }[] = [];
   const left = continueOwedPassingLeave({
     authentikBase: 'https://auth.example',
@@ -53,6 +56,7 @@ function leave(arrivedAt: string | null) {
 }
 
 beforeEach(() => {
+  startNewPageForTests();
   localStorage.clear();
   sessionStorage.clear();
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -106,6 +110,7 @@ describe('the chain of one passing leave', () => {
     // the same inputs give the same hop, the backend unreachable or not.
     const step = planPassingLeave({
       owedState: 's',
+      sent: false,
       idToken: ID_TOKEN,
       authentikBase: 'https://auth.example',
       loginUrl: LOGIN,
@@ -129,6 +134,7 @@ describe('the chain of one passing leave', () => {
     expect(
       planPassingLeave({
         owedState: 's',
+        sent: false,
         idToken: `h.${btoa(JSON.stringify({ iss: 'https://evil.example/x/' }))}.s`,
         authentikBase: 'https://auth.example',
         loginUrl: LOGIN,
@@ -139,6 +145,93 @@ describe('the chain of one passing leave', () => {
 
   it('nothing owed: nothing done', () => {
     expect(leave(LOGIN)).toEqual({ left: false, went: [] });
+  });
+});
+
+describe('an owed leave always ends, whatever MiConnect answers (review of #4438)', () => {
+  /** The first load: MiConnect's leg sent, the marker stamped `sent` before the navigation. */
+  function firstLoad(): void {
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    owePassingLeave();
+    const { went } = leave(null);
+    expect(new URL(went[0]!.url).pathname).toBe('/application/o/canari/end-session/');
+    expect(JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!)).toMatchObject({ sent: true });
+  }
+
+  it.each([
+    [
+      'a 400 (hint refused: bad signature, rotated key, wrong issuer) - the person comes back to the site',
+      'https://canari.example/',
+    ],
+    ['a 400 (return address refused) - the person types /login', LOGIN],
+    [
+      'an empty 200 (a flow plan pending in the MiConnect session) - the person reloads the chat',
+      'https://canari.example/chat',
+    ],
+    ['a network failure - the next opening of the site', null],
+    ['a return with ANOTHER state', `${LOGIN}?state=not-this-leave`],
+  ])('%s: the next load ends it without a return, marker and token gone', (_case, arrivedAt) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    firstLoad();
+
+    const { left, went } = leave(arrivedAt);
+
+    expect(left).toBe(true);
+    expect(went).toEqual([
+      { url: 'https://auth.example/flows/-/default/invalidation/', owed: false, token: null },
+    ]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('never-returned'));
+    // And the load after that is an ordinary one: the sign-in is usable again.
+    expect(leave(arrivedAt).left).toBe(false);
+    expect(passingLeaveOwed()).toBe(false);
+  });
+
+  it('a PLANTED marker with a forged token cannot brick the browser: it ends within two loads', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(PASSING_LEAVE_KEY, JSON.stringify({ state: 'planted' }));
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, `${ID_TOKEN.slice(0, -1)}X`);
+
+    expect(leave(null).left).toBe(true);
+    expect(leave(null).left).toBe(true);
+    expect(leave(null).left).toBe(false);
+    expect(passingLeaveOwed()).toBe(false);
+  });
+
+  it('the state that DOES come back after a sent leg still goes on to the CAS', () => {
+    firstLoad();
+    const state = owedState();
+    expect(leave(`${LOGIN}?state=${state}`).went[0]!.url).toBe(SCHOOL_CAS_LOGOUT_URL);
+  });
+
+  it('ONE hop per page: a second seam of the same page sends nothing (it would replace MiConnect)', () => {
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    owePassingLeave();
+    const went: string[] = [];
+    const deps = {
+      authentikBase: 'https://auth.example',
+      loginUrl: LOGIN,
+      arrivedAt: null,
+      navigate: (url: string) => went.push(url),
+    };
+    expect(continueOwedPassingLeave(deps)).toBe(true);
+    expect(continueOwedPassingLeave(deps)).toBe(true);
+    expect(went).toHaveLength(1);
+    expect(new URL(went[0]!).pathname).toBe('/application/o/canari/end-session/');
+  });
+
+  it('a build naming no MiConnect forgets the leave AND the token', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    owePassingLeave();
+    const left = continueOwedPassingLeave({
+      authentikBase: '',
+      loginUrl: LOGIN,
+      arrivedAt: null,
+      navigate: () => {},
+    });
+    expect(left).toBe(false);
+    expect(passingLeaveOwed()).toBe(false);
+    expect(localStorage.getItem(OIDC_ID_TOKEN_KEY)).toBeNull();
   });
 });
 

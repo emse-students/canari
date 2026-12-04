@@ -31,7 +31,13 @@ export const load = async (event: LoadEvent) => {
   // 2026-12-04, docs/wiki/visitor-sign-in.md): before a session check, a cold-start reset or a usable
   // `/login`. Durable state decides it - the marker its reset wrote - and the address this load
   // arrived at says whether MiConnect's leg already came back (then the school CAS is next).
-  if (typeof window !== 'undefined' && leaveAfterPassingEnding(event.url)) return;
+  //
+  // THE LOAD THEN NEVER SETTLES: the route must not mount while the document is on its way out. A
+  // mounted `/auth/callback` could finish a sign-in, whose adoption forgets the owed leave, and the
+  // school CAS hop would be skipped; a mounted `/login` could be clicked.
+  if (typeof window !== 'undefined' && leaveAfterPassingEnding(event.url)) {
+    return new Promise<never>(() => {});
+  }
 
   // Get user ID from local store and validate it against the server.
 
