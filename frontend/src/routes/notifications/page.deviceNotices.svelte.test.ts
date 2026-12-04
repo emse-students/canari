@@ -114,7 +114,9 @@ describe('/notifications, the new-device alert', () => {
     const target = await render();
     expect(unreadDeviceNoticeCount()).toBe(0);
     expect(target.querySelector('[data-device-notice]')).not.toBeNull();
-    expect(target.querySelector('[data-device-notice] .bg-accent')).not.toBeNull();
+    expect(
+      target.querySelector('[data-device-notice] [data-unread-dot-slot]:not(.invisible)')
+    ).not.toBeNull();
     expect(
       JSON.parse(localStorage.getItem(ACCOUNT_KEY.deviceNotices('alice')) ?? '{}')
     ).toMatchObject({
@@ -129,7 +131,9 @@ describe('/notifications, the new-device alert', () => {
     document.body.innerHTML = '';
     const again = await render();
     expect(again.querySelector('[data-device-notice]')).not.toBeNull();
-    expect(again.querySelector('[data-device-notice] .bg-accent')).toBeNull();
+    expect(
+      again.querySelector('[data-device-notice] [data-unread-dot-slot]:not(.invisible)')
+    ).toBeNull();
   });
 
   it('opening the list asks the server which alerted devices were revoked since', async () => {
