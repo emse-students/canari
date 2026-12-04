@@ -17,7 +17,10 @@ import {
   memoryFor,
   memoryOf,
   resetEntryMemory,
+  OVERLAY_ENTRY_KEY,
 } from './historyEntry';
+import { clearHistoryOverlayStack, pushHistoryOverlay } from '$lib/utils/historyOverlayStack';
+import type { SelectionCause } from '$lib/utils/chat/selectionCause';
 
 const kit = resolve(__dirname, '../../../node_modules/@sveltejs/kit/src/runtime/client');
 
@@ -60,5 +63,45 @@ describe('arriveAtEntry', () => {
   it('answers with no key for a state SvelteKit did not write', () => {
     expect(arriveAtEntry(null)).toEqual({ key: undefined, replaced: false });
     expect(currentEntryKey()).toBeUndefined();
+  });
+});
+
+describe('an overlay opened before the arrival is read (owner report, 2026-12-04)', () => {
+  const at = (n: number) => ({ [HISTORY_METADATA_KEY]: { navigationIndex: n } });
+
+  it('reads the router entry an overlay state carries', () => {
+    expect(entryKeyOf({ canariOverlay: 3, [OVERLAY_ENTRY_KEY]: 9 })).toBe(9);
+    expect(entryKeyOf({ canariOverlay: 3 })).toBeUndefined();
+    expect(entryKeyOf({ [OVERLAY_ENTRY_KEY]: '9' })).toBeUndefined();
+  });
+
+  /**
+   * EVERY cause that selects a conversation can do so before `afterNavigate` has read the state (the
+   * landing effect selects as soon as `page` names the route), and the selection pushes the thread's
+   * overlay. The arrival must still name the router entry, or the thread is not carried. The record
+   * is exhaustive over `SelectionCause`: a new way to open a conversation fails to compile here.
+   */
+  const causes = {
+    tap: true,
+    'notif-click': true,
+    'deep-link': true,
+    share: true,
+    'pending-open': true,
+    'reload-restore': true,
+    'history-back': true,
+    'group-create': true,
+    'channel-autoselect': true,
+  } satisfies Record<SelectionCause, true>;
+
+  it.each(Object.keys(causes))('%s: an arrival read over its overlay keeps the entry key', () => {
+    clearHistoryOverlayStack();
+    history.replaceState(at(12), '');
+    pushHistoryOverlay(() => {});
+    expect(entryKeyOf(history.state)).toBe(12);
+    expect(arriveAtEntry()).toEqual({ key: 12, replaced: false });
+    // A second overlay over the first one (a sheet over the thread) still names the same entry.
+    pushHistoryOverlay(() => {});
+    expect(entryKeyOf(history.state)).toBe(12);
+    clearHistoryOverlayStack();
   });
 });
