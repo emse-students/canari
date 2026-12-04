@@ -12,8 +12,13 @@ import { Log } from '$lib/utils/Log';
  * request leaves, every live removal is noted in every open watch, and the reader skips the noted
  * ids. A removed row is gone for good on the server, so skipping it is right whatever the page holds.
  *
- * Keyed by the server message id alone: ids are unique across salons. Bounded by the reads in
- * flight - a watch holds only what was removed during its own life, and is dropped when it closes.
+ * Keyed by the server message id alone: ids are unique across salons. Watches: bounded by the reads
+ * in flight - a watch holds only what was removed during its own life, and is dropped when it closes.
+ *
+ * A REMOVAL HERE IS PERMANENT, and both the watches and the session ledger below assume it: a
+ * future salon HIDE (a row withdrawn and possibly shown again) must not reuse
+ * `channel.message.deleted` or `markChannelMessageDeleted`, or a row hidden once is never drawn again
+ * in the session.
  */
 export interface SalonRemovalWatch {
   /** Whether the row was removed live since this watch opened. */

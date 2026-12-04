@@ -480,7 +480,9 @@ server hard-deletes), and the frame may then be parked in the catch-up buffer, a
 kept batch and drawn by a flush seconds later. So every live removal is recorded in a session ledger
 (`wasSalonRowRemoved`, `salonRemovals.ts`, forgotten at sign-out) that the handler AND both writers
 read - `addMessageToChat` and `batchAddMessages`, where every buffered path ends - and a removed row
-is never drawn back, whichever path it took. A salon left during the wait drops the frame undecided -
+is never drawn back, whichever path it took. A frame dropped as removed takes this device's
+unconfirmed copy of it too (`awaitingServerId`, keyed by the client UUID): the author deleted it
+from another device, and the removal named a server id no row here carried. A salon left during the wait drops the frame undecided -
 not drawn, not reported, no seed asked, no badge. A waited frame lands at its place,
 because the chat orders by the server's `createdAt` (`insertMessageOrdered`), not by arrival. The
 first read of the key group is silent (`groupDrainedNow`): it runs for every live message, and only

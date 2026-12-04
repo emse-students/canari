@@ -489,7 +489,7 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
        * the session's ledger that every writer reads too). Neither is unreadable: no report, no seed
        * asked, no badge.
        */
-      const abandoned = (outcome: 'opened' | 'not opened'): boolean => {
+      const abandoned = (outcome: 'opened' | 'not opened', clientMessageId?: string): boolean => {
         const tag = `${messageId.slice(0, 8)} of ${String(data.channelId).slice(0, 8)}`;
         if (!conversations.has(convoKey)) {
           log(`[CHANNEL] Message ${tag} ${outcome}, and its salon left this device - not drawn`);
@@ -497,9 +497,30 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
         }
         if (wasSalonRowRemoved(messageId)) {
           log(`[CHANNEL] Message ${tag} ${outcome}, and it was removed live meanwhile - not drawn`);
+          dropOwnEchoOfRemoved(clientMessageId);
           return true;
         }
         return false;
+      };
+      /**
+       * THIS DEVICE'S UNCONFIRMED COPY OF A REMOVED MESSAGE GOES WITH IT. The author deleted it from
+       * another device while this one still showed its echo under the client UUID
+       * (`awaitingServerId`): the removal named the server id, which no row here carried, and this
+       * frame - the one that would have settled the echo - is dropped as removed. Without this the
+       * copy stayed on screen until a reload. Only the author's own echo, as for a settle below.
+       */
+      const dropOwnEchoOfRemoved = (clientMessageId: string | undefined): void => {
+        if (
+          !clientMessageId ||
+          clientMessageId === messageId ||
+          String(sender || '').toLowerCase() !== ctx.userId.toLowerCase()
+        ) {
+          return;
+        }
+        applySalonEchoChange(conversations, convoKey, clientMessageId, { kind: 'gone' }, log);
+        // Delivered, then removed: the send must stop, and the unsent ledger must not hand it back.
+        forgetDeliveredSalonSend(clientMessageId, ctx.userId);
+        clearUnsentSalonTexts(ctx.userId, [clientMessageId]);
       };
       let content: string | undefined;
       let isSystemNotice = false;
@@ -537,9 +558,9 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
                   : Number(data.messageIndex),
             })
           );
-          if (abandoned('opened')) return;
-          authorProven = opening.authorProven;
           const msg = decodeAppMessage(opening.bytes);
+          if (abandoned('opened', msg?.messageId ? String(msg.messageId) : undefined)) return;
+          authorProven = opening.authorProven;
           // A reaction is a channel message now (WP-40), so it arrives on this very path. It
           // changes a bubble instead of adding one, and it is the ONLY live route reactions have -
           // there is no server tally left to broadcast.
@@ -666,7 +687,7 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
         return;
       }
       // Asked again here: decoding a system notice awaited too.
-      if (abandoned('opened')) return;
+      if (abandoned('opened', innerMessageId)) return;
 
       // Keyed by the SERVER row id, exactly like the history load (`decodeChannelMessageRow`).
       // Every server-side operation on a channel message - delete, pin, poll vote, reaction -

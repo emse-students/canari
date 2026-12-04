@@ -228,4 +228,34 @@ describe('a live salon message whose seed is in its key group queue', () => {
     await handled;
     expect(addMessageToChat).not.toHaveBeenCalled();
   });
+
+  it("a removed frame of this account's own message takes its unconfirmed copy with it", async () => {
+    keyGroup(() => true);
+    opener.open.mockResolvedValueOnce({
+      bytes: encodeAppMessage({ ...mkText('mine'), messageId: 'client-uuid-1' }),
+      authorProven: true,
+    });
+    const { context, addMessageToChat } = ctx();
+    context.userId = 'beta';
+    context.conversations.set(`channel_${CHANNEL}`, {
+      messages: [
+        {
+          id: 'client-uuid-1',
+          senderId: 'beta',
+          content: 'mine',
+          timestamp: new Date(0),
+          isOwn: true,
+          awaitingServerId: true,
+        },
+      ],
+    });
+    // Deleted from the author's other device before this frame was drawn: the removal named the
+    // server id, which no row here carries.
+    noteSalonRowRemoved('row-1');
+
+    await handleChannelEvent(created, context);
+
+    expect(addMessageToChat).not.toHaveBeenCalled();
+    expect(context.conversations.get(`channel_${CHANNEL}`).messages).toEqual([]);
+  });
 });

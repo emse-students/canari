@@ -141,12 +141,18 @@ describe('a salon row removed while it waits in a buffer', () => {
     expect(idsIn(conversations)).toEqual([]);
   });
 
-  it('a removal is forgotten at sign-out: the next account is not affected', async () => {
-    noteSalonRowRemoved('row-x');
-    forgetSalonRemovals();
+  it('the real sign-out forgets the removals: the next account draws the same id', async () => {
     const messaging = useMessaging();
     const { ctx, conversations } = makeContext();
+    noteSalonRowRemoved('row-x');
+    await messaging.addMessageToChat(PEER, 'x', CONVO, ctx, {
+      messageId: 'row-x',
+      skipDbSave: true,
+    });
+    expect(idsIn(conversations)).toEqual([]);
 
+    // The path the app's sign-out takes (`globalMessaging.forgetAccount(appendLog)`).
+    messaging.forgetAccount(vi.fn());
     await messaging.addMessageToChat(PEER, 'x', CONVO, ctx, {
       messageId: 'row-x',
       skipDbSave: true,
