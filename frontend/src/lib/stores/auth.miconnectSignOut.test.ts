@@ -410,7 +410,21 @@ describe('which sign-outs end MiConnect', () => {
       return text.slice(start, text.indexOf('\n  }\n', start));
     };
     expect(body('handlePinSignOut')).toContain('await leaveSignedOut()');
-    // Nobody chose to leave MiConnect there, and its cookie is what makes the sign-in one tap.
-    expect(body('handleSessionExpired')).not.toContain('leaveSignedOut');
+    // Nobody chose to leave MiConnect there, and its cookie is what makes the sign-in one tap...
+    const expired = body('handleSessionExpired');
+    expect(expired).not.toContain('leaveSignedOut()');
+    // ...EXCEPT a passing computer's ending, which leaves through MiConnect BEFORE any /login (P1,
+    // 2026-12-04): the seam asks, and the passing leave is driven in revokedDeviceReset.test.ts.
+    expect(expired).toContain('if (await leaveAfterPassingEnding()) return;');
+    expect(expired.indexOf('leaveAfterPassingEnding')).toBeLessThan(expired.indexOf('void goto('));
+  });
+
+  it("the gate's removed-device state of a passing computer leaves at once, without waiting for a tap", () => {
+    const text = src('lib/components/layout/ChatBackgroundService.svelte');
+    const start = text.indexOf('function applyPinFailure(');
+    expect(start).toBeGreaterThan(-1);
+    const removed = text.slice(start, text.indexOf('      return;\n', start));
+    expect(removed).toContain('noKeypadNoticeFor(code)');
+    expect(removed).toContain('void leaveAfterPassingEnding();');
   });
 });

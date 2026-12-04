@@ -980,6 +980,8 @@ async function adoptSignedInSession(
   // wipe still owed on this device for the deleted one must never reach it (WP-DEL-LOCAL). First,
   // before this session's token or identity exists anywhere another tab's resume could miss.
   forgetDeletedAccountOnSignIn(data.user.id);
+  // A passing ending's held MiConnect sign-out spoke of the session that ended; this one keeps its own.
+  _passingLeave = null;
   // A NEW SIGN-IN NAMES ITS OWN USER (saved just below), so a split latched for the previous
   // identity is about somebody who is no longer here.
   clearIdentitySplit();
@@ -1181,6 +1183,63 @@ export function planMiconnectSignOut(input: {
 }
 
 /**
+ * The MiConnect sign-out a PASSING-COMPUTER ending owes (docs/wiki/visitor-sign-in.md): `held` from
+ * the moment its reset took the id_token out of the store until a leave uses it, then `left`; `null`
+ * when no passing ending ran in this page since the last sign-in.
+ */
+type PassingLeave = { state: 'held'; idToken: string | null } | { state: 'left' };
+let _passingLeave: PassingLeave | null = null;
+
+/**
+ * Takes MiConnect's id_token out of the store for a PASSING-COMPUTER session that is ending, BEFORE
+ * its reset erases anything (`wipeRevokedDevice`): a browser that keeps no other account is wiped
+ * whole, `canari_oidc_id_token` with it, and the end-session that comes after the erasure needs it.
+ * Read from the store the sign-in wrote it to, so an ending met at the next opening of the site (the
+ * browser closed, the deadline passed) finds it exactly as a sign-out would: the token lives as long
+ * as the account's copy here, and the ending that erases the copy is the one that uses it.
+ *
+ * The token is held in memory only, never logged, and used ONCE by {@link leaveSignedOut}.
+ */
+export async function holdMiconnectSignOutOfPassingEnding(): Promise<void> {
+  if (_passingLeave?.state === 'held') {
+    alog('passing ending: the MiConnect sign-out is already held - kept');
+    return;
+  }
+  let idToken: string | null = null;
+  try {
+    idToken = await getOidcEntry(OIDC_ID_TOKEN_KEY);
+    await removeOidcEntry(OIDC_ID_TOKEN_KEY);
+  } catch (e) {
+    // Never thrown into the reset, which must erase whatever happens: accused, and the leave that
+    // follows says MiConnect was not ended.
+    console.error(`[A] passing ending: the MiConnect id_token could not be read - ${String(e)}`);
+  }
+  _passingLeave = { state: 'held', idToken };
+  alog(
+    `passing ending: MiConnect id_token taken before the reset (${idToken ? 'present' : 'absent'})`
+  );
+}
+
+/**
+ * Where a PASSING-COMPUTER ending nobody chose goes once its reset has run (the session found ended
+ * by a refresh, the device removed, the gate's binding refused): through MiConnect's end-session,
+ * like a chosen sign-out, because leaving the MiConnect cookie hands the account to the next person
+ * at the next "Se connecter". Answers whether it took this leave (or one is already under way),
+ * so the caller does not ALSO send the page to `/login`, which would race the document navigation.
+ * `false` when no passing ending ran: the caller goes on its usual way.
+ */
+export async function leaveAfterPassingEnding(): Promise<boolean> {
+  if (_passingLeave === null) return false;
+  if (_passingLeave.state === 'left') {
+    alog('passing ending: the MiConnect sign-out is already under way');
+    return true;
+  }
+  alog('passing ending: leaving through MiConnect end-session');
+  await leaveSignedOut();
+  return true;
+}
+
+/**
  * Where a sign-out the USER chose goes once `clearAuth()` has run: through MiConnect's end-session,
  * so the next sign-in asks who you are (user decision, 2026-10-14). Before it, signing out of Canari
  * left the MiConnect cookie alive and the next "Se connecter" came straight back as the account that
@@ -1188,15 +1247,33 @@ export function planMiconnectSignOut(input: {
  *
  * ONLY FOR A SIGN-OUT SOMEBODY ASKED FOR. A dead session (`handleSessionExpired`) and a revoked
  * device go to `/login` directly: nobody chose to leave MiConnect there, and its cookie is what
- * makes the next sign-in one tap.
+ * makes the next sign-in one tap -
+ * EXCEPT ON A PASSING COMPUTER, where EVERY ending leaves through MiConnect (see
+ * {@link holdMiconnectSignOutOfPassingEnding}): its cookie there serves only the next person.
  *
  * MiConnect is best-effort and NEVER holds the Canari sign-out hostage: `clearAuth` has already
  * revoked the session and dropped the credentials. When MiConnect is not asked (`local-only`), that
  * is said at warn, because the next sign-in on this device may then be answered by the old account.
- * The id_token is taken whatever happens: its lifetime is the Canari session's.
+ * The id_token is taken whatever happens: its lifetime is the Canari session's. A passing ending's
+ * token was taken from the store before its reset erased it, and is used from there.
  */
 export async function leaveSignedOut(): Promise<void> {
-  const idToken = await getOidcEntry(OIDC_ID_TOKEN_KEY);
+  if (_passingLeave?.state === 'left') {
+    // The passing ending's leave is already sending the page to MiConnect: a second one would race it.
+    alog('signout: the passing ending is already leaving through MiConnect - nothing more to do');
+    return;
+  }
+  let idToken: string | null;
+  if (_passingLeave?.state === 'held') {
+    // Taken synchronously, before the first await: a second leave arriving meanwhile reads `left`.
+    idToken = _passingLeave.idToken;
+    _passingLeave = { state: 'left' };
+    alog(
+      `signout of a passing-computer session: MiConnect id_token held since before its reset (${idToken ? 'present' : 'absent'})`
+    );
+  } else {
+    idToken = await getOidcEntry(OIDC_ID_TOKEN_KEY);
+  }
   await removeOidcEntry(OIDC_ID_TOKEN_KEY);
   const [{ goto }, { resolve }] = await Promise.all([
     import('$app/navigation'),
@@ -1231,6 +1308,8 @@ export async function leaveSignedOut(): Promise<void> {
     );
   }
   await goto(loginPath, { replace: true });
+  // The page stays (no document navigation): the leave is over, and a later session's sign-out is its own.
+  _passingLeave = null;
 }
 
 /**

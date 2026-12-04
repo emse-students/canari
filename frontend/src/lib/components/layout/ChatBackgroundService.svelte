@@ -88,6 +88,7 @@
     endSessionByChoice,
     isRefreshCredentialProvenDead,
     leaveSignedOut,
+    leaveAfterPassingEnding,
   } from '$lib/stores/auth';
   import { currentUserId } from '$lib/stores/user';
   import { isVisitorAccount } from '$lib/stores/visitorSession';
@@ -854,6 +855,9 @@
       appendLog(
         `[PIN] This device was removed from the account (${code}) - gate shown without a keypad.`
       );
+      // A PASSING COMPUTER does not wait at the gate for its "Se deconnecter": a closed tab would
+      // leave MiConnect signed in to the account. Its reset held the id_token; the page leaves now.
+      void leaveAfterPassingEnding();
       return;
     }
     if (code === 'account_deleted') {
@@ -1199,6 +1203,9 @@
       loginPath,
       log: appendLog,
     });
+    // A PASSING COMPUTER'S ENDING leaves through MiConnect instead (its reset held the id_token): the
+    // MiConnect cookie left behind would answer the next person's "Se connecter" with this account.
+    if (await leaveAfterPassingEnding()) return;
     void goto(resolve(internalPath(loginPath)), { replace: true });
   }
 

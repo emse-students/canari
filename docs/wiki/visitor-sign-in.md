@@ -153,6 +153,57 @@ every message (principle 2), and what the passing device sent stays in every con
       passing session first has already removed: a `device_revoked` frame met by a second tab, the
       deadline's sweep met by an open tab, and the owner removing the passing device from their phone
       all erase the passing account alone when the computer's owner keeps theirs here.
+12. **MiConnect's session ends with it**, on every one of those paths - next section.
+
+## The MiConnect session ends with every passing ending (P1, 2026-12-04)
+
+**Read on dev, `1.8.7-alpha.1`, twice:** on a browser holding only the passing account, the sign-out
+logged `[A] signout: MiConnect session NOT ended (no-id-token)`, MiConnect still answered the account,
+and after the session ended (the replay ending too) one click on « Se connecter » with nothing typed
+opened a new Canari session for the account that had left - stopped only by the PIN gate. The
+cause was an ORDER: the whole-browser wipe (`wipeDeviceToFactory`) took `canari_oidc_id_token` with it,
+and `leaveSignedOut`, which builds the end-session request from that token, runs after the wipe. Beside
+another account the scoped wipe left the key and the sign-out worked, which is why it was missed.
+
+**The design: the reset takes the token first, and every passing ending leaves through end-session.**
+
+- **One take, in the one reset.** `runRevokedDeviceWipe` calls `holdMiconnectSignOutOfPassingEnding`
+  (`stores/auth.ts`) before its first step, whenever the cause is `visitor` OR the account carries the
+  passing mark (a `device_revoked` frame on the passing tab resets it as `revoked`). The token moves
+  from the store into memory (`held`), never logged, and is used once. Taken in the reset, not in each
+  caller, because the reset is the one thing that erases it: no path can reach the erasure without
+  passing the take.
+- **The end-session request comes AFTER the reset, never before**: on the web it is a document
+  navigation, which would abort the logout request and the erasure still running on this page.
+  `leaveSignedOut` uses the held token, marks the leave `left`, and a second leave arriving meanwhile
+  does nothing (it would race the navigation).
+- **Every seam that ends a passing session leaves**:
+
+  | Ending | Seam | Leave |
+  | --- | --- | --- |
+  | « Se déconnecter » (navbar, dashboard, PIN gate, maintenance gate) | `endSessionByChoice` -> `endVisitorSessionImpl` | `leaveSignedOut` (already the chosen sign-out's) |
+  | a refresh answered 401: the sign-out in another tab, a replay, the deadline, the browser closed then reopened, the device removed from the phone | `handleSessionExpired` -> `settleSessionEndByRevocationImpl` -> `endVisitorSessionImpl` | `leaveAfterPassingEnding`, before any `goto('/login')` |
+  | a `device_revoked` frame on the passing tab | `answerDeviceRevokedFrame` -> `onSessionExpired` | the same seam |
+  | the gate's removed-device state (`passing-device-fixed`, `device-retiring`, a PIN route refused) | `resetRefusedDeviceImpl` / `settlePinSessionRefusal` -> `applyPinFailure` | `leaveAfterPassingEnding` at once: a passing computer does not wait for a tap, a closed tab would leave MiConnect signed in |
+
+  `leaveAfterPassingEnding` answers `false` when no passing ending ran in the page, and the seam goes
+  its usual way (`/login`, the gate's notice). A new sign-in voids anything held.
+- **The ending met only at the next opening** (the browser closed, the deadline passed meanwhile) is
+  the same row of the table: the token lives in the store exactly as long as the account's copy does,
+  and the ending that erases the copy is the one that takes it. If the browser dropped MiConnect's
+  cookie on close (a browser-session cookie, read absent after `Browser.close`), end-session ends
+  nothing and comes back to `/login`; if it restored the cookie, end-session ends it. The client
+  cannot see the cookie (another origin), so it always asks - deterministic, never inferred.
+- **Rejected:** `prompt=login` on the next sign-in (it would need a mark surviving the very wipe that
+  erases everything, and it protects only the next sign-in made through Canari, not MiConnect's own
+  pages); bounding MiConnect's session (an IdP setting for every application, not this feature's).
+
+**Not covered, stated:** an ending with no network (`planMiconnectSignOut` answers `local-only
+offline` and says so at warn: nothing reaches MiConnect; closing the browser drops its cookie). The
+**durable-browser refusals** (the callback, the refresh, `device-held-durably`) end no MiConnect
+session, on purpose: by decision item 6 the browser is the person's, it keeps that very account, and
+the refusal's own page (`auth_visitor_refused_durable`) would be lost to the navigation, since the
+provider accepts `/login` alone as a return address (`matching_mode: strict`).
 
 ## What a closed browser leaves, until the next visit
 
@@ -240,6 +291,11 @@ chat-delivery already carrying the route.
   owner's removal of the passing device starts the reset; a second passing sign-out still ends the
   session; an ordinary one keeps its stores; another account's mark erases nothing; the three binding
   refusals - `device-retiring` and `passing-device-fixed` reset the device with a sentence saying why,
-  `device-held-durably` ends the passing session and erases nothing),
+  `device-held-durably` ends the passing session and erases nothing; and, on a browser keeping no
+  other account and a wipe that empties the store as production's does, the end-session request
+  carries the id_token taken before the wipe for the chosen sign-out, the refresh refusal, the
+  `device_revoked` frame and the gate's binding refusal, while an ordinary revoked device and
+  `device-held-durably` leave nothing), `auth.miconnectSignOut.test.ts` (the expiry seam asks
+  `leaveAfterPassingEnding` before `/login`, the gate's removed-device state leaves at once),
   `signOutCause.callSites.test.ts` (the `visitor-ended` label, `refuseDurablyHeldBindingImpl`'s
   included, native mapping included).

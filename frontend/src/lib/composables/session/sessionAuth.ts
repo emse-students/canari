@@ -96,6 +96,7 @@ import {
   SignOutInProgressError,
   revokedDeviceOfEndedSession,
   signOutGeneration,
+  holdMiconnectSignOutOfPassingEnding,
 } from '$lib/stores/auth';
 import { IdentitySplitError, isIdentitySplit } from '$lib/stores/tokenIdentity.svelte';
 import {
@@ -1045,6 +1046,14 @@ async function runRevokedDeviceWipe(
   // what this spans - and being released in `finally`, it can never leave a real user locked out.
   ctx.setWipingRevokedDevice(true);
   try {
+    // A PASSING ACCOUNT'S MICONNECT SIGN-OUT IS TAKEN BEFORE ANYTHING IS ERASED (P1, 2026-12-04): the
+    // whole-browser wipe below deletes `canari_oidc_id_token`, and the end-session that follows the
+    // erasure needs it - without it MiConnect stayed signed in and the next "Se connecter" opened
+    // the account that had left. Asked of the account, not only of the cause: a `device_revoked` frame
+    // on a passing tab resets it as `revoked`. The mark is still here: this reset is what removes it.
+    if (why === 'visitor' || isVisitorAccount(ctx.getUserId())) {
+      await holdMiconnectSignOutOfPassingEnding();
+    }
     void tearDownLiveSession(ctx, cb, 'revoked');
     ctx.resetMls();
     const userId = ctx.getUserId();

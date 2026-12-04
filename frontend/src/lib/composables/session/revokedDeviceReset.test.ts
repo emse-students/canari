@@ -68,8 +68,17 @@ vi.mock('$lib/utils/deviceReset', async (importOriginal) => {
   };
 });
 
-const { refresh, getToken, setToken, setSessionExpiredHandler, clearAuth } =
-  await import('$lib/stores/auth');
+const {
+  refresh,
+  getToken,
+  setToken,
+  setSessionExpiredHandler,
+  clearAuth,
+  handleOidcCallback,
+  signOutByChoice,
+  setVisitorSignOutHandler,
+  leaveAfterPassingEnding,
+} = await import('$lib/stores/auth');
 const { endExpiredSession } = await import('./endExpiredSession');
 const { ACCOUNT_KEY } = await import('$lib/utils/accountLocalKeys');
 const { MlsDeliveryApi } = await import('$lib/mls-client/mlsDeliveryApi');
@@ -701,5 +710,166 @@ describe('a device binding core-service refuses, answered by its typed reason (r
     expect(isVisitorAccount('alice')).toBe(false);
     expect(loginErrorCode(failure)).toBe('visitor_refused');
     expect(failure.message).toBe(m.auth_visitor_refused_durable());
+  });
+});
+
+describe('a passing ending leaves through MiConnect with the id_token taken BEFORE its reset (P1, 2026-12-04)', () => {
+  // Read on dev, 1.8.7-alpha.1: alone in the browser, the whole-store wipe took
+  // `canari_oidc_id_token` with it, the leave found none (`no-id-token`), MiConnect stayed signed in,
+  // and the next "Se connecter" opened the account that had left.
+  const ISSUER = 'https://auth.example/application/o/canari/';
+  const ID_TOKEN = `h.${btoa(JSON.stringify({ iss: ISSUER, sub: 'alice', aud: 'client' })).replace(/=+$/, '')}.s`;
+  /** What the store held under `canari_oidc_id_token` when each whole-browser wipe ran. */
+  let tokenAtWipe: (string | null)[] = [];
+  /** Where the leave sent the document, if it did. */
+  let documentHref: string | null = null;
+
+  /** A REAL passing sign-in of alice: the callback keeps the id_token and marks the account. */
+  async function passingSignIn(): Promise<void> {
+    // The device is enrolled after the sign-in: before it, the browser keeps nothing of alice.
+    localStorage.removeItem(ACCOUNT_KEY.deviceId('alice'));
+    localStorage.setItem('canari_oidc_state', 'st');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          access_token: liveToken(),
+          id_token: ID_TOKEN,
+          visitor: true,
+          user: { id: 'alice' },
+        })
+      )
+    );
+    await handleOidcCallback('code', 'st');
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.setItem(ACCOUNT_KEY.deviceId('alice'), localDevice);
+  }
+
+  function endSessionHint(): string | null {
+    if (!documentHref) return null;
+    const url = new URL(documentHref);
+    expect(`${url.origin}${url.pathname}`).toBe(`${ISSUER}end-session/`);
+    return url.searchParams.get('id_token_hint');
+  }
+
+  beforeEach(() => {
+    vi.stubEnv('VITE_AUTHENTIK_URL', 'https://auth.example');
+    tokenAtWipe = [];
+    // The whole-browser wipe as production runs it on a browser keeping no other account.
+    wipeDeviceToFactory.mockImplementation(async () => {
+      tokenAtWipe.push(localStorage.getItem('canari_oidc_id_token'));
+      localStorage.clear();
+      return [];
+    });
+    documentHref = null;
+    vi.stubGlobal('location', {
+      origin: 'https://canari.example',
+      get href() {
+        return documentHref ?? 'https://canari.example/chat';
+      },
+      set href(v: string) {
+        documentHref = v;
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    wipeDeviceToFactory.mockImplementation(async () => {
+      if (factoryHeld) await factoryHeld;
+      return [];
+    });
+    setVisitorSignOutHandler(null);
+    forgetVisitorAccount('alice');
+  });
+
+  it('the sign-out somebody chose: end-session carries the token the wipe would have erased', async () => {
+    await passingSignIn();
+    const s = session('alice');
+    setVisitorSignOutHandler((account) => endVisitorSessionImpl(s.ctx, s.cb, account));
+
+    await signOutByChoice();
+
+    expect(wipeDeviceToFactory).toHaveBeenCalledTimes(1);
+    expect(tokenAtWipe).toEqual([null]);
+    expect(endSessionHint()).toBe(ID_TOKEN);
+  });
+
+  it('the session found ended by a refresh (closed browser, deadline, replay): the same leave', async () => {
+    await passingSignIn();
+    refreshAnswer = expiredRefusal;
+    const s = session('');
+
+    await refresh().catch(() => {});
+    await expect(s.settled()).resolves.toBe(true);
+    expect(tokenAtWipe).toEqual([null]);
+    expect(documentHref).toBeNull();
+
+    await expect(leaveAfterPassingEnding()).resolves.toBe(true);
+    expect(endSessionHint()).toBe(ID_TOKEN);
+    // A second seam meeting the same ending leaves nothing to race the document navigation.
+    await expect(leaveAfterPassingEnding()).resolves.toBe(true);
+  });
+
+  it('a device_revoked frame on the passing tab (reset as `revoked`): the same leave', async () => {
+    await passingSignIn();
+    refreshAnswer = revokedRefusal;
+    const s = session();
+
+    await answerDeviceRevokedFrame(s.ctx, s.cb, s.mls);
+    await s.settled();
+    expect(tokenAtWipe).toEqual([null]);
+
+    await expect(leaveAfterPassingEnding()).resolves.toBe(true);
+    expect(endSessionHint()).toBe(ID_TOKEN);
+  });
+
+  it('a binding refused at the gate (passing-device-fixed): the same leave', async () => {
+    await passingSignIn();
+    const s = session('alice');
+
+    await resetRefusedDeviceImpl(s.ctx, s.cb, 'passing-device-fixed');
+    expect(tokenAtWipe).toEqual([null]);
+
+    await expect(leaveAfterPassingEnding()).resolves.toBe(true);
+    expect(endSessionHint()).toBe(ID_TOKEN);
+  });
+
+  it('an ORDINARY revoked device takes nothing and leaves nothing: it goes to /login as before', async () => {
+    await passingSignIn();
+    forgetVisitorAccount('alice');
+    // A new sign-in voids any held leave; the account is an ordinary one from here.
+    localStorage.setItem('canari_oidc_state', 'st');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({ access_token: liveToken(), id_token: ID_TOKEN, user: { id: 'alice' } })
+      )
+    );
+    localStorage.removeItem(ACCOUNT_KEY.deviceId('alice'));
+    await handleOidcCallback('code', 'st');
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.setItem(ACCOUNT_KEY.deviceId('alice'), localDevice);
+    refreshAnswer = revokedRefusal;
+    const s = session();
+
+    await answerDeviceRevokedFrame(s.ctx, s.cb, s.mls);
+    await s.settled();
+
+    expect(tokenAtWipe).toEqual([ID_TOKEN]);
+    await expect(leaveAfterPassingEnding()).resolves.toBe(false);
+    expect(documentHref).toBeNull();
+  });
+
+  it('device-held-durably ends no MiConnect session: this browser keeps the account (decision item 6)', async () => {
+    await passingSignIn();
+    const s = session('alice');
+
+    await refuseDurablyHeldBindingImpl(s.ctx, s.cb);
+
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+    await expect(leaveAfterPassingEnding()).resolves.toBe(false);
+    expect(documentHref).toBeNull();
   });
 });
