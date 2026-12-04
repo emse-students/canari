@@ -190,6 +190,52 @@ describe('BaseMlsService.externalJoin - a join of ours is a commit of ours in fl
     vi.restoreAllMocks();
   });
 
+  it('the VERDICT WINDOW alone reads in-flight on a group the build made held, and its close wakes before the flight ends', async () => {
+    // Held from the build on (openmls merges the external commit as it builds it), so the
+    // flight-and-not-held rule cannot answer: only the window does.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = makeCtx();
+    let built = false;
+    ctx.getLocalGroups.mockImplementation(() => (built ? ['g'] : []));
+    let epoch = 5;
+    ctx.getEpoch.mockImplementation(() => epoch);
+    ctx.joinByExternalCommit.mockImplementation(async () => {
+      built = true;
+      epoch += 1;
+      return { groupId: 'g', commit: new Uint8Array([9]) };
+    });
+    ctx.forgetGroup.mockImplementation(() => {
+      built = false;
+      epoch = 5;
+    });
+    let firstAnswer!: (v: unknown) => void;
+    let secondBase!: (v: unknown) => void;
+    ctx.delivery.fetchGroupInfo
+      .mockResolvedValueOnce(BASE)
+      .mockReturnValueOnce(new Promise((resolve) => (secondBase = resolve)));
+    ctx.delivery.submitCommit
+      .mockReturnValueOnce(new Promise((resolve) => (firstAnswer = resolve)))
+      .mockResolvedValue({ accepted: true, newEpoch: 7 });
+
+    const join = externalJoin(ctx, 'g');
+    await vi.waitFor(() => expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(1));
+    expect(ctx.getLocalGroups()).toEqual(['g']);
+    expect(await ownCommitState(ctx, 'g')).toBe('in-flight');
+    expect(ctx.messageScheduler.noteGroupCommitSettled).not.toHaveBeenCalled();
+
+    // A non-final refusal: the window closes and wakes, the flight goes on to its next attempt.
+    firstAnswer({ accepted: false, reason: 'epoch_mismatch', currentEpoch: 6 });
+    await vi.waitFor(() => expect(ctx.delivery.fetchGroupInfo).toHaveBeenCalledTimes(2));
+    expect(ctx.messageScheduler.noteGroupCommitSettled).toHaveBeenCalledWith('g');
+
+    // How the second attempt ends is the other cases' business; that it clears the flag is this one's.
+    secondBase({ groupInfo: 'AA==', baseEpoch: 6, activeEpoch: 6 });
+    await join;
+    built = false;
+    expect(await ownCommitState(ctx, 'g')).toBe('none');
+    vi.restoreAllMocks();
+  });
+
   it('a HELD group whose flight builds nothing holds no verdict back', async () => {
     const ctx = makeCtx();
     ctx.getLocalGroups.mockReturnValue(['g']);

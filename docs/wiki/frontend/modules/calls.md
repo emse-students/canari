@@ -1026,7 +1026,11 @@ it, for both readers.
     the commit state was consulted: a commit staged at the server's epoch moves the group a moment
     later, and a join built on base N, held at N+1 unanswered, matches a server another member's
     commit moved to N+1 - the gate then refuses the join and the keys came from a fork. The proof
-    (and `drained-no-server-epoch`) now needs `ownCommitState === 'none'`.
+    (and `drained-no-server-epoch`) now needs `ownCommitState === 'none'`. An `unresolved` commit blocks it
+    too, at equal epochs: its outcome is unknown and it may still land. The cost, named: a
+    settlement that throws (not a session end) with the link up, or leaves the commit unresolved,
+    now ends the call `CallGroupCommitUnresolvedError` where the wait used to prove - deliberately,
+    since keys taken at an epoch an unresolved commit of ours may move are not proven.
   - **A server epoch read before the frames moved the group** (two commits applied in one wake carry
     it past the epoch read) read as AHEAD: a WARN and a needless pull before the next read healed
     it. A state above the server with nothing of ours coming is now read again at once, once per

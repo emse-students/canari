@@ -17,10 +17,13 @@
  *   WITHOUT an epoch (a build predating the field): then a held group drained on this link is the
  *   only fact there is, and it is accepted, said.
  * - AN OWN COMMIT OF THE GROUP (`ownCommitState`, an external join of ours included, held or not)
- *   means "something is coming", and no pull and no verdict while it stands - the proof included. One IN FLIGHT (holding the MLS mutex) settles by itself and wakes the
- *   wait. One UNRESOLVED (kept, its outcome unknown) is settled by nothing until the next send or
- *   reconnect, so the wait asks its settlement (`settleUnresolvedCommits([group])`) once per state of
- *   the facts; still unresolved after it, the wait ends ({@link CallGroupCommitUnresolvedError}).
+ *   means "something is coming", and no pull and no verdict while it stands - the proof included.
+ *   One IN FLIGHT - holding the MLS mutex, or an external join awaiting the gate's answer without
+ *   it - settles by itself and wakes the wait. One UNRESOLVED (kept, its outcome unknown) is settled
+ *   by nothing until the next send or reconnect, so the wait asks its settlement
+ *   (`settleUnresolvedCommits([group])`) once per state of the facts; still unresolved after it, the
+ *   wait ends ({@link CallGroupCommitUnresolvedError}) - at equal epochs too, since a commit whose
+ *   outcome is unknown may still land and move the group.
  *
  * OFFLINE IS A WAIT, NEVER A FAILURE. While the gateway socket is down the wait asks nothing - no
  * pull, no settlement - says `network` to the call screen, and waits for the reconnect's catch-up.
