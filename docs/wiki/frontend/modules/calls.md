@@ -983,7 +983,7 @@ from `mailboxListedOnThisLink()` as before; the group's own idleness is the wait
 (`whenGroupDrained`). No clock, no new state: the two promises already existed for the group
 barrier (`waitForGroupQueueIdle`).
 
-**Measured** (vitest, `BaseMlsService.groupDrained.test.ts`, both cases FAIL on the old code and pass now): with another conversation's frame queued and never applied, `pullForGroup` answers `listed` at once (before: it never answered); asked behind a running pull it answers at the owed pull's listing. **Still owed:** the device reading, [backlog](../../backlog.d/reading-owed-call-answer-pull-ends-at-listing.md).
+**Measured** (vitest, `BaseMlsService.groupDrained.test.ts`, both cases FAIL on the old code and pass now): with another conversation's frame queued and never applied, `pullForGroup` answers `listed` at once (before: it never answered); asked behind a running pull it answers at the owed pull's listing. **Read on a device (Mi 9T, `1.8.7-alpha.2`, 2026-12-04): PASS** ([device verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)): with the call group behind the server the wait logs `the server's is N`, `a pull is asked for it`, then `current (epoch-reached)`; with other conversations' frames in the mailbox it ends BEFORE `[QUEUE] Drain complete`, and with the call group's frames alone about 0.45 s AFTER it, at `no longer leads the drain` (the wait's next event is the group's own release, not the mailbox's end).
 
 ### The status read carries the server's epoch (1.8.7, 2026-12-04)
 
@@ -1045,7 +1045,7 @@ it, for both readers.
     quiet (no race with the drain), rung 1 only for a group drained BELOW the server after a listed
     pull, and only a log that answered and could not heal keeps the gap's mark for the watchdog.
 
-**Still owed:** the device reading, [backlog](../../backlog.d/reading-owed-call-answer-pull-ends-at-listing.md).
+**Read on a device (Mi 9T, `1.8.7-alpha.2`, 2026-12-04): PASS** ([device verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)): with the call group behind the server the wait logs `the server's is N`, `a pull is asked for it`, then `current (epoch-reached)`; with other conversations' frames in the mailbox it ends BEFORE `[QUEUE] Drain complete`, and with the call group's frames alone about 0.45 s AFTER it, at `no longer leads the drain` (the wait's next event is the group's own release, not the mailbox's end).
 
 ### A decline on the ring reaches the caller (2026-10-30)
 
