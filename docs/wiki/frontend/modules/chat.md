@@ -4520,7 +4520,7 @@ window, the orphan buffer, by [the one after it](#rows-before-ratchet-the-orphan
 
 The step above stores what the BUFFERS hold. Its first follow-up, a poison row told from a
 transient failure, is built [below](#a-poison-row-is-dropped-not-kept-2026-11-19); the other, a metric
-for the withheld acks, is [a backlog entry](../../backlog.d/p2-rows-before-ratchet-withheld-ack-metric.md). Two windows of the same class were left (the
+for the withheld acks, is [built below](#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02). Two windows of the same class were left (the
 backlog entry, raised by the review of #3786), each
 milliseconds long - and the [charter](../../../principes.md)'s second principle does not count in
 milliseconds.
@@ -4740,6 +4740,173 @@ while a hold's step runs is settled by that step without spending the failing-st
 a window's close; one key holding both kinds; a settle whose write fails or that throws keeps the row
 and refuses the hold; the cap does not refuse a framed orphan.
 
+#### Rows before ratchet: the redelivered dispatch, the walk's marks, and the rate (2026-12-02)
+
+Three follow-ups of the reviews of #3851, one pull request.
+
+**1. A frame whose dispatch threw is redelivered as a LOSS, not a duplicate.** A frame that decrypted
+and whose dispatch threw is not acknowledged ([below](#a-poison-row-is-dropped-not-kept-2026-11-19)).
+But its generation is spent and its fingerprint was noted consumed before the dispatch. So the next
+copy failed `SecretReuseError`, and `handleUnreadableFrame` acknowledged it as a duplicate: its effect
+was lost. A MESSAGE is safe, because its add keeps the row with its `frameId`. A frame carrying no
+message (a reaction, a system event, a call signal) had nothing keeping it.
+
+Now, for such a frame, the handler TAKES BACK its consumption (`retractFrameConsumed`,
+`utils/chat/history.ts`):
+
+- the ring entry becomes a failed dispatch (`noteFrameDispatchFailed`, `inboundFrameLedger.ts`);
+- the durable mark leaves the seen set, which is re-registered so the next checkpoint writes it
+  without the mark;
+- a checkpoint is asked AT ONCE (`persistNow`, review of #4382). One taken during the dispatch's
+  awaits may already have made the mark durable; without a checkpoint after the retraction, a kill
+  brought the mark back at the reload and the copy was acknowledged as a duplicate.
+
+**What this asks of a system handler.** The events of `SYSTEM_EVENTS_OWING_THEIR_ROW` carry no
+message, so their consumption is retracted when their dispatch throws, and the reconcile may deliver
+the same event again. A side effect such a handler applied BEFORE it threw then runs twice, so each
+of those handlers must be idempotent: deleting a deleted row, or removing a removed reaction, is a
+no-op.
+
+The next copy is then judged a loss and raises the id-addressed reconcile (`raiseReconcile`). In this
+session it is read once by `takeFrameDispatchFailed` and said `its dispatch threw`; after a reload no
+ledger holds it. Removing a mark is the survivable direction: at worst a re-accusation.
+
+**2. The archive walk's marks wait for its rows and its install.** The walk added its marks to the
+SHARED seen set as it decrypted. That was before the replay wrote the rows and, for the crypto-worker
+session, before `finish` installed the worker's state into the live client. A checkpoint taken
+mid-walk sealed marks ahead of both, and a kill then a reload SKIPPED those frames as read. A refused
+install (`installUnlessOvertaken`, `swapClientMonotonic`, a failed `finalize`) left them pending too.
+
+Now the walk keeps its marks in a set of its own (`markSeen`). `publishWalkMarks` adds them to the
+shared set at the end, and only when both hold:
+
+- every row write returned;
+- `MlsDecryptSession.finish()` resolved `true`, meaning the advance is the live client's. That is
+  always true for a sequential session, and the install's verdict for a worker one.
+
+Otherwise they are dropped, said once, and the next replay walks those rows again. **The stream
+cursor follows the same verdict** (review of #4382): a walk whose advance was not installed returns
+no commit, decided after `finish`. A cursor committed over a refused install skipped those frames for
+good, and the walk the drop line promised never ran. Within the walk, a row is "already read" when
+it is in the shared set OR in the walk's own marks (`alreadySeen`): a row met again on a later page
+is not decrypted twice. The live copy of a
+frame decrypted mid-walk still reads as already read, because the walk notes the in-memory ring at
+the decrypt (WP-FALSELOSS-2).
+
+**The ring entries are NOT taken back on a refused install** (review of #4382), and nothing is lost by
+it. A refused worker install discards the advance, so the frames are unspent in the live client: a
+live copy arriving in this session is acknowledged as already read, and its row was written by the
+walk. The ring lives only in memory, and the next walk, which commits no cursor past those frames,
+decrypts them again. A refused install logs once at WARN where it is decided
+(`installUnlessOvertaken`, a failed finalize). The walk then adds one INFO line for both of its
+consequences: the marks dropped and the cursor not committed.
+
+**The sequential session, decided (2026-12-02, reversible).** On Tauri and the web fallback the session
+decrypts IN PLACE: the live client's ratchet advances at `decryptPage`, before the rows are written.
+Two ways to cover that were refused:
+
+- **A row mark held for the whole session.** Between its first decrypt and its write, the walk awaits
+  network page fetches and HTTP lookups. A checkpoint waiting on it closes the decrypt gate, so one
+  hung request would stop every checkpoint and every live decrypt.
+- **Refusing checkpoints during the walk.** It would refuse commits and joins too.
+
+So a checkpoint mid-walk may still make that advance durable without its rows. With the marks
+deferred, a kill there costs a RE-ACCUSATION, not a silent loss. The next replay finds those frames
+spent and says `frame never read here and unreadable for good`. `escalateReconciliation` then asks a
+peer, which re-sends what this device lacks. If a reading shows it matters, the way to close it is to
+write the rows per PAGE ([backlog](../../backlog.d/p2-rows-before-ratchet-history-catch-up-decrypt.md)).
+
+**3. The rate, on the server.** The withheld-ack episodes and the poison rows used to show only in the
+device's console and in `logMlsMetric` (behind `canari_mls_debug`). Both now reach
+`POST mls/row-health` (`rowHealthReport.ts`, wired by `BaseMlsService` with its platform). The
+endpoint stores nothing and logs one line per report, at WARN except a closed episode, which is a
+recovery and goes to INFO:
+
+- `[ROW_HEALTH] kind=acks-withheld reporter=... platform=... count=N phase=opened|closed`: an episode
+  is reported when it opens, then with its count when it closes. An `opened` with no `closed` is a
+  failure that never clears.
+- `kind=poison-row ... count=N errorName=...`: one line per write BATCH and refusal name, counting
+  the rows it dropped, so a large refused batch is one request rather than one per row (review of
+  #4382). A report the server does not take (offline, throttled) is said at WARN once per page,
+  then at debug.
+
+The rate against the population is one query of the chat-delivery-service log.
+
+**Pinned by:**
+
+- `setupMessageHandler.lostFrame.test.ts`, "a frame redelivered after its dispatch threw": a call
+  signal's copy is a loss, reconciled once, with its durable mark gone; a checkpoint taken during the
+  dispatch is followed by one written after the retraction; a message's copy is a duplicate.
+- `history.checkpointBoundMarks.test.ts`: a checkpoint before `finish` carries none of the walk's
+  marks; a refused install drops them and commits no cursor; a row read on an earlier page is not
+  decrypted again.
+- `mlsDecryptSession.test.ts` and `rowHealthReport.test.ts`.
+- `BaseMlsService.leadLostAck.test.ts`: the episode is reported opened, then closed with its count.
+- `useMessaging.rowsBeforeRatchet.svelte.test.ts`: a poison drop is reported, and two in one batch
+  are one report counting two.
+- `messaging.controller.row-health.spec.ts`: the line, and no field forging one.
+
+#### Rows before ratchet: the re-seal and the resume write (2026-12-02)
+
+Two writes of the MLS state ran outside `persistCheckpoint`, so outside both holds above (reviews of
+#3851). Each could make durable a ratchet advance whose row was only in memory.
+
+- **The device-key change** (`BaseMlsService.changeDeviceKey`) re-seals the live state under the new
+  key, which is an export. It is now a CHECKPOINT UNDER ANOTHER KEY: it runs the same body as
+  `persistCheckpoint` (`checkpointBody`). The writer is the only difference: the re-seal instead of
+  the current key's write. The body does four things:
+  - it takes both holds, in their order;
+  - it stages the ledgers into the same write, and restages them if the write fails (review of #4375,
+    which caught the first build staging none);
+  - on the web, it reopens the decrypt gate at the capture;
+  - when a row cannot be stored, it REFUSES the change (`MlsCheckpointNotWrittenError` at `rows`).
+    Nothing is re-sealed, the key does not move, and the PIN change ends
+    `interrupted at the mls step`, which the recovery finishes.
+
+  **It runs in an EXCLUSIVE turn** (`CheckpointTurns`, review of #4375). A checkpoint that had read the
+  OLD key could otherwise land after the re-seal: native orders writes by the export lock, and the
+  web's version guard accepts a later capture. That left `mls.bin` sealed under a key the vault no
+  longer held, and a kill before the next checkpoint opened the recovery at the next launch. Now the
+  re-seal waits for every checkpoint in flight, every checkpoint asked meanwhile waits for it, and
+  the key moves inside the turn. Checkpoints still overlap one another.
+- **The Tauri resume's `live-ahead` write** (`TauriMlsService.reloadStateFromDisk`) was a bare
+  `persistState`. It is now `persistCheckpoint`: both holds, and the ledgers staged in the same
+  write. Before, that write left the seen marks for a later checkpoint, so a kill in between
+  re-accused frames already read
+  ([cold start](../../protocols/history-reconciliation.md#a-cold-start-re-accuses-frames-it-already-read-the-mark-must-be-one-write-with-the-advance-tab-3b-measured-2026-09-08)).
+  **The hand-off is released BEFORE the write.** A row mark could otherwise wait on an operation the
+  hand-off parks, while the write waits on that mark. The reload has answered, so the parked work
+  runs against the live state, and the write takes it too. A refusal is logged and the resume goes
+  on, as a failed persist did: the file stays behind frames the server still lists. A refusal at
+  `rows` is said once, at ERROR, where it is decided; the resume adds one info line. **The resume can
+  wait on a hung row write**: the write waits for its rows like any checkpoint, and a row write that
+  never settles holds it (no timeout, for the reason given above).
+
+**Two more writers stay outside both holds**: the native `oublier_key_packages` and
+`generer_key_packages_et_persister` export `mls.bin` themselves, without ledgers
+([backlog](../../backlog.d/p2-the-native-key-package-writers-export-mls-bin-outside-the-checkpoint.md)).
+They DO take a shared turn now (`inSharedCheckpointTurn`, second review of #4375) and read the key
+inside it, so neither can seal under a key a re-seal is moving away from. The Tauri re-seal also
+moves its own key field (`_deviceKeyB64`) only once its write landed: set before it, a rejected
+write left the next forget sealing `mls.bin` under a key the vault never received.
+
+**Pinned by:**
+
+- `BaseMlsService.rowsBeforeRatchet.test.ts`, "changeDeviceKey - rows before ratchet": the owed row,
+  then the buffered rows, then the re-seal, then the release; a decrypt asked during the re-seal
+  waits; the change is refused while a row cannot be stored, and the key does not move; both holds
+  are released on a failed re-seal.
+- `BaseMlsService.checkpointLedgers.test.ts`, "changeDeviceKey": the ledgers ride the re-seal and are
+  restaged on failure; a checkpoint in flight settles before the re-seal, and one asked during it
+  writes under the NEW key, after it.
+- `TauriMlsService.resumeReload.test.ts`: a live-ahead write waits for an owed row, is taken only once
+  the hand-off is released, and carries the ledgers; the re-seal hands its new key and its ledgers to
+  the one native write, a failed re-seal leaves the key where the disk is, and a forget asked during
+  the re-seal runs after it under the new key.
+- `WebMlsService.changeDeviceKey.test.ts`: the ledgers are applied before the re-sealed export.
+- `checkpointTurns.test.ts`: two queued re-seals run one after the other, and a checkpoint and a
+  re-seal woken by the same release never overlap.
+
 #### A poison row is dropped, not kept (2026-11-19)
 
 **The defect (review of #3851).** A kept write is retried by every checkpoint's hold, and while it
@@ -4791,7 +4958,7 @@ history exchange for the conversation that names what this device holds would ca
 meet the same refusal. The alternative was the stall: no checkpoint (no commit, no join, no send's
 durable state) and a frame never acknowledged, for good, for one row nothing on this device can ever
 store. A poison row is a defect in the row's construction, so it is said where a reader sees it, and
-its rate is owed ([the metric](../../backlog.d/p2-rows-before-ratchet-withheld-ack-metric.md)).
+its rate is read on the server ([the metric](#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)).
 
 **A frame that decrypted and whose DISPATCH threw is not a decrypt failure** (review of #3851).
 `handleKnownGroup`'s `catch` was written for decrypt failures; a throw from `addMessageToChat`,
@@ -8320,12 +8487,14 @@ choose, and the label is composed from what each device already holds.
   (`notificationGroupName` takes the resolved title for a group, `useMessaging`).
 - **A push raised while the app is DEAD** (2026-11-27, the owner's entry of 2026-11-17) is titled
   the same way, composed ON THE PHONE by the one native copy of the rule,
-  `src-tauri/src/mobile/unnamed_group_label.rs`, which every native push composer calls when the
-  push declares a group (`isGroup`) and names none: the Android FCM service
-  (`nativeUnnamedGroupTitle`), and on iOS both the extension (`unnamedGroupTitle`) and the app
-  process (`CanariUnnamedGroupTitle`, `canari_push.mm`, reading the copies in the app's data
-  directory) through `canari_native_unnamed_group_title`; `messageNotificationShape.test.ts` pins the
-  two iOS call sites and both headers:
+  `src-tauri/src/mobile/unnamed_group_label.rs`, which every native push composer calls for EVERY
+  push that declares a group (`isGroup`; since sealed names slice B the device's own copy of the
+  group's name, `group_names.json`, answers first, then a name the push still carries, then the
+  members - [sealed-names](../../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device)):
+  the Android FCM service (`groupTitle`, through `nativeUnnamedGroupTitle`), and on iOS both the
+  extension (`groupTitle`) and the app process (`CanariGroupTitle`, `canari_push.mm`, reading the
+  copies in the app's data directory) through `canari_native_unnamed_group_title`;
+  `messageNotificationShape.test.ts` pins the call sites and both headers:
   - **who** is the group's current tree after the push catch-up: the push decrypt answers
     `treeMembers` (canonical user ids, sorted) from the state it just decrypted with, after its
     in-memory commit catch-up (`with_tree_members`, `background.rs`) - every commit it applied,
@@ -8367,6 +8536,53 @@ Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `group
 `a_changed_name_without_a_first_name_drops_the_stale_one` (`display_names.rs`). Nothing here runs
 Kotlin or Swift: the native callers are plumbing around the one Rust call. **Owed on hardware**:
 [the reading](../../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md).
+
+#### A group held as a 1:1 is re-typed from the server's `isGroup` (2026-12-03)
+
+**What the owner saw** (iOS, production `1.8.5`): a list entry titled with ONE person's name on an
+initials tile, above the real 1:1 with that same person - but it was a group of several members, with
+no member list and no group panel.
+
+**Why.** The client keeps no type column for a conversation (`ConversationMeta` stores only
+`kind: 'self'`): a row's type is re-derived from its stored NAME at every boot
+(`deriveConversationIdentity`, `restoredConversationRow`), and `toConversationMeta` writes a `direct`
+row's name as `self::peer`. Before 2026-09-21 a push could not say "group" (`isGroup` did not travel),
+so a push placeholder for an UNNAMED group was typed `direct` with its first sender as the peer
+(`placeholderIdentityForPushEntry`, [the 2026-09-21 fix](#an-unnamed-group-no-name-stored-the-members-first-names-drawn)).
+Persisted as `self::sender`, that row read back as a 1:1 at every boot - and nothing ever asked the
+server again: the discovery sweep re-typed only "Mes notes" (`retaggedAsSelf`), the label repair skips
+a DM-typed row (`repairGroupLabel`), and the boot's DM repair works in one direction only (a row the
+server lists `isGroup: false`). The fix of 2026-09-21 stopped new rows being born that way and never
+reached the ones already stored.
+
+**The fix carries the server's fact to where the row is kept.**
+- **Discovery** (`ensureConversationForServerGroup`, the one pass that reaches every listed group on
+  every connection): a known row typed `direct` whose server row says `isGroup: true` (and not
+  `kind: 'self'`) is re-typed (`isGroupHeldAsDirect`, `retypedAsGroup`) - its peer dropped, its name
+  set to the group id, everything else kept - and saved, BEFORE the label repair, which then gives it
+  the server's name if an older build named it. An unnamed group is drawn by its members' first names
+  on a group tile (the section above); the header and the group panel follow the type. The stored
+  name is now the id, which never parses as a 1:1, so the next boot reads a group.
+- **The boot merge of crossed 1:1 pairs** (`mergeDirectConversationDuplicates`) found its candidates
+  by the same stored name, so such a group and the real 1:1 with its first sender were a "pair" - and a
+  fold DELETES the other group on the server. A fold is now gated on the server's word, as an
+  ALLOWLIST: when a pair exists, the list is read once (`serverKindsOf`), only a row it lists as a 1:1
+  (`isGroup: false`, not "Mes notes") may fold, a row it lists as a group or does not name at all (an
+  empty answer may be transient) is no candidate, said once per row, and no answer folds nothing that
+  boot (a destructive repair gated on knowing the state is broken).
+- **The push placeholder stops guessing** (`placeholderIdentityForPushEntry`): only `isGroup: false`
+  types a row `direct`. An empty `groupName` with no `isGroup` (a native build of 2026-09-15..21, or a
+  push whose group row the server could not read) stays UNTYPED and is labelled by its id; the server
+  answers it later (the boot repair for a 1:1, discovery for a group).
+- **Measured on production before trusting `isGroup: true`** (read-only, 2026-12-03): of the live
+  non-key conversation groups, none flagged `isGroup = true` carries a 1:1's `self::peer` name (the
+  `isGroup: true` rows are named groups or unnamed ones; every `self::peer` row is `isGroup = false`).
+
+No new user-visible string: the group title and tile are the existing Paraglide ones. Tests:
+`serverGroupConversation.groupHeldAsDirect.test.ts` (the re-type, the named case, the reload, a real
+1:1 left alone, the merge refusing a listed group in both orders, a row the list does not name, no
+answer, and the anti-vacuity fold), `fcmCache.test.ts` (an empty name without `isGroup` is untyped). **Owed on
+the owner's phone**: [the reading](../../backlog.d/reading-owed-a-group-held-as-a-1-1-is-re-typed.md).
 
 ## Per-conversation nicknames ("Modifier les pseudos", 2026-11-08)
 

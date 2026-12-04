@@ -24,6 +24,10 @@
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
+/* A SHORT WINDOW: under 44rem of height (a 640 px phone, a 130 % zoom on a laptop). The ONE breakpoint of the Minesweeper
+   lesson - `short:` in a class, never a repeated media query. */
+@custom-variant short (@media (max-height: 44rem));
+
 @theme {
   /* TWO FAMILIES, AND THE DISPLAY ONE IS THE EXCEPTION (owner, 2026-11-09). `--font-body` (Nunito) is
      every heading, label and sentence; `--font-display` (Fredoka) is the PAGE title (`h1`), a NAME

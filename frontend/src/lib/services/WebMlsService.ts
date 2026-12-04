@@ -651,6 +651,21 @@ export class WebMlsService extends BaseMlsService {
       this.deviceRevokedCallback?.();
       return;
     }
+    if (msg.type === 'pin_reset_elsewhere') {
+      // The account's PIN was reset from another device, which purged this device's footprint. The
+      // session, if it is still unlocked on a PIN-derived key, re-seals its history under the new PIN
+      // (owner, 2026-12-02). The frame is sent once: a device that misses it finds the reset on its
+      // next reconnect or return to the screen (`pinResetElsewhereSuspected`).
+      console.warn('[WS RCV] pin_reset_elsewhere - the account PIN was reset on another device');
+      this.pinResetElsewhereCallback?.();
+      return;
+    }
+    if (msg.type === 'key_packages_low') {
+      // A claim left this device's one-time pool below half (delivery service, 2026-12-03): top it
+      // up now rather than at the next connection.
+      this.routeKeyPackagesLow(msg);
+      return;
+    }
     if (msg.type === 'welcome_request') {
       const requesterUserId = (msg.requesterUserId as string) || '';
       const requesterDeviceId = (msg.requesterDeviceId as string) || '';
@@ -759,9 +774,13 @@ export class WebMlsService extends BaseMlsService {
 
   /** Sends a disconnect control frame over the browser WebSocket so the gateway removes the presence key immediately. */
   sendDisconnect(): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    const ws = this.ws;
+    if (ws && ws.readyState === WebSocket.OPEN && !this.departureAlreadySaid(ws)) {
       try {
-        this.ws.send(JSON.stringify({ type: 'disconnect' }));
+        ws.send(JSON.stringify({ type: 'disconnect' }));
+        // Recorded only once the browser took the frame: `send` is synchronous here, so a send that
+        // threw leaves the socket free for the next sender to try.
+        this.noteDepartureSaid(ws);
       } catch {
         // Best-effort - ignore if the socket is already closing
       }
@@ -1123,8 +1142,12 @@ export class WebMlsService extends BaseMlsService {
    */
   protected async changeDeviceKeyImpl(
     newDeviceKeyB64: string,
-    latch: MlsStateWriteLatch
+    latch: MlsStateWriteLatch,
+    ledgers?: StateLedgerChanges
   ): Promise<void> {
+    // IN THIS TURN, BEFORE THE EXPORT, as `writeCheckpoint` does: the re-sealed state carries the
+    // ledgers beside the ratchets they describe (`stateLedgers.ts`).
+    if (ledgers) this.client.apply_app_ledgers(JSON.stringify(ledgers));
     const newState = await this.saveState(newDeviceKeyB64);
     const outcome = await saveMlsState(this.userId, newState, latch);
     if (outcome !== 'written') {
@@ -1658,7 +1681,7 @@ export class WebMlsService extends BaseMlsService {
         decryptPage: (msgs) => seq.decryptPage(msgs),
         finish: async () => {
           try {
-            await seq.finish();
+            return await seq.finish();
           } finally {
             // The sequential path mutates the live client in place: no snapshot, so no swap and no
             // rewind - nothing here can rewind a ratchet.
@@ -1693,20 +1716,22 @@ export class WebMlsService extends BaseMlsService {
              * Refusing costs nothing: the decrypted plaintexts were already handed to the caller,
              * so only the catch-up's ratchet advance is thrown away, and the next replay redoes it.
              */
-            // The verdict is not read here because a REFUSAL reports itself: `installUnlessOvertaken`
-            // warns with the reason before returning false, so a caller storing the boolean would be
-            // a second place to keep the same fact - which is what the field deleted with this line
-            // was, written five times and read nowhere.
-            await this.installUnlessOvertaken(
+            // The REFUSAL reports itself (`installUnlessOvertaken` warns with the reason); the verdict
+            // is handed to the walk, which publishes its seen marks only for an installed advance
+            // (`publishWalkMarks`) - a mark for a discarded advance skips frames nobody read.
+            return await this.installUnlessOvertaken(
               `catch-up (${groupId.slice(0, 8)}…)`,
               mutationsAtSnapshot,
               () => this.reloadClientFromPlainState(finalState)
             );
           }
+          // Nothing decrypted: the live client already holds everything this session touched.
+          return true;
         } catch (e) {
           // A page or finalize failed: leave the live client at the untouched snapshot
           // (worker mode never mutates it). The conversation is retried on the next catch-up.
           console.warn('[MLS] decrypt session finalize failed, live client left at snapshot:', e);
+          return false;
         } finally {
           this.endCatchUp(groupId);
           session.dispose();

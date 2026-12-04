@@ -14,7 +14,8 @@
 #   up,   outage issue open             -> comment "back after <duration>", close it
 #   down, outage issue open             -> nothing: the outage is already recorded, the run stays green
 #   down, no issue, NOT yet suspected   -> record "suspect since <time>"
-#   down, no issue, already suspected   -> open "Upstream <name> is down", saying since the first
+#   down, no issue, already suspected   -> open "Upstream <name> is down" ("is slow" / "is unhealthy"
+#                                          for those two classes; still ONE issue per target), saying since the first
 #                                          failure, and clear the suspicion
 #
 # AND A THIRD KIND OF READING, `edge-refused`: the edge in front of the name refused THE MONITOR
@@ -133,9 +134,17 @@ close_with() {
 while IFS=$'\t' read -r name class code url evidence; do
   [ -n "$name" ] || continue
   evidence="${evidence:--}"
-  title="Upstream $name is down"
+  down_title="Upstream $name is down"
+  case "$class" in
+  slow) title="Upstream $name is slow" ;;
+  unhealthy) title="Upstream $name is unhealthy" ;;
+  *) title="$down_title" ;;
+  esac
   blind_title="Upstream monitor cannot read $name"
-  open_no="$(find_open "$title")"
+  # ONE issue per target whatever its class: the open one may carry any of the three titles.
+  open_no="$(find_open "$down_title")"
+  [ -n "$open_no" ] || open_no="$(find_open "Upstream $name is slow")"
+  [ -n "$open_no" ] || open_no="$(find_open "Upstream $name is unhealthy")"
   blind_no="$(find_open "$blind_title")"
 
   # THE MONITOR SEES AGAIN: any reading the name (or its tunnel, or its origin) wrote. Not

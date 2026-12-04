@@ -18,6 +18,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   Repository,
   In,
+  Raw,
   MoreThanOrEqual,
   LessThan,
   LessThanOrEqual,
@@ -37,6 +38,12 @@ import {
   publishIfAddressable,
   type Addressability,
 } from './addressing';
+import { isUuidShaped } from '../common/route-params';
+import {
+  redundantAdmissions,
+  type RedundancyCause,
+  type RedundantAdmission,
+} from '../utils/redundant-admission';
 import { getApps } from 'firebase-admin/app';
 import { getMessaging, type Message } from 'firebase-admin/messaging';
 import { QueuedMessage } from '../entities/queued-message.entity';
@@ -400,13 +407,21 @@ export interface ValidateCommitResult {
    * not ({@link MessagingService.enrolAdmittedPeople}). Nothing advanced; rebuild without them.
    */
   userIds?: string[];
+  /**
+   * On a refusal `admit_redundant` only: the devices whose seat already holds the answer the commit
+   * would give them, each with why ({@link redundantAdmissions}). Nothing advanced, and the ask that
+   * led to the commit is ANSWERED - the client drops it, never rebuilds or retries it.
+   */
+  devices?: RedundantAdmission[];
 }
 
 /**
  * Why a declared admit was not recorded - the `reason=` of its `ADMIT_REFUSED` (or `NOT_ENROLLED`)
  * line, as a value. `committer` and `unresolved_identity` are not admits at all; `no_key_package`
- * is a device with no KeyPackage row (revoked, erased, never registered); `already_active` is
- * routed already; `not_entitled` / `departure_in_progress` are a key group's seat claim refusing it;
+ * is a device with no KeyPackage row (revoked, erased, never registered); `already_active` is no
+ * longer answered: an admit of a routed device refuses the whole commit (`admit_redundant`, read
+ * under the seat lock), since dropping only the admit accepted a commit that replaced a leaf its
+ * device holds; `not_entitled` / `departure_in_progress` are a key group's seat claim refusing it;
  * `not_enrolled` is no longer answered: a person the roster refuses
  * ({@link MessagingService.enrolAdmittedPeople}) refuses the whole commit instead.
  */
@@ -531,6 +546,23 @@ class AdmitRefused extends Error {
 }
 
 /**
+ * Thrown inside the advance's transaction when the commit would admit a device whose seat already
+ * holds the answer ({@link redundantAdmissions}): an `active` device, or one whose admission's
+ * Welcome is still queued for it. Accepting it - what the gate did for an `active` device, dropping
+ * only the admit - replaced the leaf that device holds: a new epoch, a new Welcome, and the device's
+ * own state superseded (`ADMIT_REFUSED ... already_active` with `EXCLUSION_DROPPED`, production
+ * `1.8.4`, 2026-12-02). So the whole commit rolls back, ANSWERED `200 {accepted: false, reason:
+ * 'admit_redundant', devices}`: the ask that led to it is already answered, and the client drops it.
+ * A type, so the catch never reads a message.
+ */
+class AdmitRedundant extends Error {
+  constructor(readonly devices: RedundantAdmission[]) {
+    super(`admit redundant: ${devices.length} device(s)`);
+    this.name = 'AdmitRedundant';
+  }
+}
+
+/**
  * The seat a Welcome is stored for, as {@link MessagingService.lockWelcomeSeat} re-reads it. In a
  * key group, `claim` is the target's seat claim, taken before social-service was asked whether the
  * target is entitled (`utils/seat-eviction.ts`); a conversation's seat is its roster row, so null.
@@ -616,6 +648,25 @@ export interface NotifyWelcomeRequestBody {
    * the asker, so it needs no proof: a client lying with it loses its own background answer.
    */
   asANewPerson?: boolean;
+  /**
+   * THE WELCOME THIS DEVICE SPENT WITHOUT JOINING: the queue row id of a Welcome for this group the
+   * requesting device handled and could not install (`NoMatchingKeyPackage`, `GroupAlreadyExists`).
+   * The row is acknowledged HERE, before the ask is forwarded or stored - the acknowledgement the
+   * device's drain sends anyway, moved ahead of every member's answer. The commit gate refuses an Add
+   * of a device whose admission's Welcome is still queued (`admit_redundant`), so without it the
+   * re-Add this ask leads to would be judged on whether the drain's ACK or the member's commit
+   * arrived first. Scoped as the ACK is: that one id, the caller's own device, this group, a Welcome.
+   */
+  spentWelcomeId?: string;
+  /**
+   * THE REQUESTER READS AN ANSWER FROM ITS OWN SEAT (`{status: 'answered', cause, seatStamp?}`): a
+   * client that sends this acts on both causes - it waits for a queued Welcome, and demotes its own
+   * `active` seat at `seatStamp` before asking again. An ask WITHOUT it (a build from before) is
+   * relayed to a member exactly as before: such a client does not know the answer, and an `active`
+   * seat whose device lost its state would be asked by nobody. The gate still bounds what that
+   * relay can do (`admit_redundant`).
+   */
+  seatAnswers?: boolean;
 }
 
 /**
@@ -3071,6 +3122,18 @@ export class MessagingService {
             });
             return false;
           });
+          // AN ADD WHOSE ANSWER THE SEAT ALREADY HOLDS IS REFUSED WHOLE, judged here from durable
+          // state under the seat lock - never from the ask that brought the Add, which may be a copy
+          // stored before the device was admitted and drained by a member connecting minutes later
+          // ({@link redundantAdmissions}, {@link AdmitRedundant}). The inline Welcome's target is an
+          // admission too.
+          const redundant = await redundantAdmissions(m, groupId, [
+            ...admitted,
+            ...(welcome && !admitted.some((a) => a.deviceId === welcome.deviceId)
+              ? [{ userId: welcome.userId, deviceId: welcome.deviceId }]
+              : []),
+          ]);
+          if (redundant.length > 0) throw new AdmitRedundant(redundant);
           // A SELF GROUP ("MES NOTES") TAKES IN ONLY A DEVICE WHOSE BUILD KNOWS IT - an Admit, the
           // inline Welcome's target, or the committer of an external join: an older build would read
           // the group as an ordinary one it may delete, and its delete ends the notes on every device
@@ -3357,6 +3420,7 @@ export class MessagingService {
         if (
           e instanceof SeatClaimOvertaken ||
           e instanceof AdmitRefused ||
+          e instanceof AdmitRedundant ||
           e instanceof WelcomeSeatGone ||
           e instanceof AskNotAnswerable ||
           (e instanceof EpochAdvanceLost && e.lost === 'epoch_moved')
@@ -3396,6 +3460,22 @@ export class MessagingService {
                 reason: 'admit_refused',
                 userIds: e.userIds,
               };
+        }
+        // The seat already holds what the commit would give: nothing was written, and the ask that
+        // led here is answered. Said once, at LOG: an ordinary answer to a stale ask, not a defect -
+        // the defect was accepting it.
+        if (e instanceof AdmitRedundant) {
+          this.logger.log(
+            `[COMMIT][${traceId}] ADMIT_REDUNDANT group=${groupId} baseEpoch=${baseEpoch} ` +
+              `devices=${e.devices.map((d) => `${cutUserId(d.userId)}:${cutDeviceId(d.deviceId)}(${d.cause})`).join(',')} - ` +
+              `the seat already holds this answer; nothing advanced, the ask is answered`
+          );
+          return {
+            accepted: false,
+            currentEpoch: group.activeEpoch,
+            reason: 'admit_redundant',
+            devices: e.devices,
+          };
         }
         // A push tried to answer an invitation link's ask: nothing was written.
         if (e instanceof AskNotAnswerable) {
@@ -4402,20 +4482,13 @@ export class MessagingService {
         })
       ).map((kp) => `${kp.userId}:${kp.deviceId}`)
     );
-    // A DEVICE ALREADY ROUTED IS NOT ADMITTED. An admit is what lets the commit's fan-out skip a
-    // device, and an `active` row is one that receives every frame of the group - admitting it would
-    // let a committer take a member's device out of the fan-out of a commit it must process.
-    const routed = new Set(
-      (
-        await this.deviceGroupRepo.find({
-          where: pairs.map((p) => ({ ...p, groupId, status: 'active' as const })),
-          select: { userId: true, deviceId: true },
-        })
-      ).map((m) => `${m.userId}:${m.deviceId}`)
-    );
+    // A DEVICE ALREADY ROUTED IS NOT DROPPED HERE: its admit refuses the WHOLE commit, read under the
+    // seat lock in the advance's transaction ({@link redundantAdmissions}). Dropping only the admit -
+    // what this read did, outside any lock - accepted a commit that replaced the leaf the device
+    // holds, and handed it to that device as a commit to process (`EXCLUSION_DROPPED`).
     return candidates.filter((c) => {
       const key = `${c.userId}:${c.deviceId}`;
-      const reason = !known.has(key) ? 'no_key_package' : routed.has(key) ? 'already_active' : null;
+      const reason = !known.has(key) ? 'no_key_package' : null;
       if (reason === null) return true;
       this.logger.warn(
         `[COMMIT][${traceId}] ADMIT_REFUSED group=${groupId} device=${key} reason=${reason}`
@@ -6641,11 +6714,18 @@ export class MessagingService {
       removedFromTreeAt,
       seatId,
       tag = 'MEMBERSHIP_PENDING',
+      ifActiveAtStamp,
     }: {
       removedFromTreeAt: Date | null;
       /** The `id` of the row the caller read, when it read one. */
       seatId?: string;
       tag?: string;
+      /**
+       * Demote ONLY an `active` seat last written at this stamp (`askAlreadyAnswered`'s `seatStamp`,
+       * epoch microseconds of `updatedAt`): a seat written since is not touched, and its route is
+       * kept - it may be a healthy join.
+       */
+      ifActiveAtStamp?: string;
     }
   ): Promise<boolean> {
     // A placeholder names no device, so it names no seat: demoting it grants nothing and costs
@@ -6673,8 +6753,20 @@ export class MessagingService {
     // report read. That is the fresh grace window `cleanupStalePendingInvitations` always meant a
     // demoted device to have, and could not give it: it was reading `updatedAt`, which somebody
     // else's write moves.
+    const where = seatId
+      ? { id: seatId, userId, deviceId, groupId }
+      : { userId, deviceId, groupId };
     const demoted = await this.deviceGroupRepo.update(
-      seatId ? { id: seatId, userId, deviceId, groupId } : { userId, deviceId, groupId },
+      ifActiveAtStamp === undefined
+        ? where
+        : {
+            ...where,
+            status: 'active' as const,
+            updatedAt: Raw(
+              (column) => `(extract(epoch from ${column}) * 1000000)::bigint::text = :stamp`,
+              { stamp: ifActiveAtStamp }
+            ),
+          },
       {
         status: 'pending' as const,
         pendingSince: new Date(),
@@ -6689,6 +6781,16 @@ export class MessagingService {
           : {}),
       }
     );
+
+    // A CONDITIONAL DEMOTION THAT MATCHED NOTHING TOUCHES NOTHING: the seat was written since the
+    // stamp (or is gone), and a route it holds may be a healthy join's.
+    if (ifActiveAtStamp !== undefined && (demoted.affected ?? 0) === 0) {
+      this.logger.log(
+        `[${tag}] NOT DEMOTED group=${groupId} device=${cutUserId(userId)}:${cutDeviceId(deviceId)} ` +
+          `reason=seat_changed - the seat was written since the answer it was demoted on; nothing touched`
+      );
+      return false;
+    }
 
     // UNCONDITIONAL, and that is the whole fusion: the row now says the device cannot decrypt this
     // group - or there is no row - so the gateway must stop routing to it and stop electing it.
@@ -6926,23 +7028,12 @@ export class MessagingService {
    * from one that was never sent.
    */
   async notifyDeviceRevoked(userId: string, deviceId: string): Promise<boolean> {
-    const notification = JSON.stringify({
-      type: 'device_revoked',
-      userId,
-      deviceId,
-    });
     try {
-      const receivers = await this.redis.publish(
-        'chat:messages',
-        JSON.stringify({
-          recipientId: userId,
-          deviceId,
-          proto: Buffer.from(notification).toString('base64'),
-          isWelcomeRequest: true,
-          senderId: userId,
-          senderDeviceId: deviceId,
-        })
-      );
+      const receivers = await this.publishControlFrame(userId, deviceId, {
+        type: 'device_revoked',
+        userId,
+        deviceId,
+      });
       this.logger.log(
         `[DEVICE_REVOKED] signalled user=${userId} device=${deviceId} gatewaySubscribers=${receivers}`
       );
@@ -6954,6 +7045,93 @@ export class MessagingService {
       );
       return false;
     }
+  }
+
+  /**
+   * Tells one device, right now, that a claim left its one-time KeyPackage pool low (`usable` left,
+   * below `KEY_PACKAGES_LOW_WATERMARK`), so it runs the round a connection runs and tops the pool up
+   * - and renews its last-resort package if that is past half its life - while still connected.
+   * Before this, a pool was refilled only when a socket opened, and a device connected through more
+   * than fifty joins was served its static row from then on
+   * ([key-package-pool](../../../docs/wiki/protocols/key-package-pool.md)).
+   *
+   * BEST-EFFORT like {@link notifyDeviceRevoked}: a device that is not connected receives nothing and
+   * refills on its next connection. The same generic control frame path, so the gateway needs no
+   * change. Logged at debug when sent, since it follows every claim below the watermark.
+   */
+  async notifyKeyPackagesLow(userId: string, deviceId: string, usable: number): Promise<boolean> {
+    try {
+      const receivers = await this.publishControlFrame(userId, deviceId, {
+        type: 'key_packages_low',
+        userId,
+        deviceId,
+        usable,
+      });
+      this.logger.debug(
+        `[KP] key_packages_low signalled user=${userId} device=${deviceId} usable=${usable} gatewaySubscribers=${receivers}`
+      );
+      return true;
+    } catch (e) {
+      this.logger.error(
+        `[KP] could not signal key_packages_low user=${userId} device=${deviceId} - it refills at its next connection`,
+        e
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Tells one device of `userId`, right now, that the account's PIN was RESET from another device
+   * (`pin-reset` purged its footprint), so a client still unlocked can re-seal its local history
+   * under the new PIN while it still holds the old key in memory (owner, 2026-12-02, principle 2:
+   * nothing is lost). The durable half is the account's salt, which the reset deleted: a device that
+   * misses this frame finds out at its next unlock, where the gate tells a reset from a change by the
+   * salt its state was sealed under.
+   *
+   * BEST-EFFORT like {@link notifyDeviceRevoked}, and logged either way. The same generic control
+   * frame path, so the gateway needs no change.
+   */
+  async notifyPinResetElsewhere(userId: string, deviceId: string): Promise<boolean> {
+    try {
+      const receivers = await this.publishControlFrame(userId, deviceId, {
+        type: 'pin_reset_elsewhere',
+        userId,
+        deviceId,
+      });
+      this.logger.log(
+        `[PIN_RESET] signalled user=${userId} device=${deviceId} gatewaySubscribers=${receivers}`
+      );
+      return true;
+    } catch (e) {
+      this.logger.error(
+        `[PIN_RESET] could not signal user=${userId} device=${deviceId} - it will find out at its next unlock`,
+        e
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Publishes one control frame to ONE device over the gateway's generic control path
+   * (`isWelcomeRequest` is that flag's name; the inner `type` drives the client). Returns how many
+   * gateway subscribers received it. Throws when Redis refuses the publish.
+   */
+  private async publishControlFrame(
+    userId: string,
+    deviceId: string,
+    payload: Record<string, unknown>
+  ): Promise<number> {
+    return this.redis.publish(
+      'chat:messages',
+      JSON.stringify({
+        recipientId: userId,
+        deviceId,
+        proto: Buffer.from(JSON.stringify(payload)).toString('base64'),
+        isWelcomeRequest: true,
+        senderId: userId,
+        senderDeviceId: deviceId,
+      })
+    );
   }
 
   /**
@@ -7064,7 +7242,14 @@ export class MessagingService {
   async notifyWelcomeRequest(
     authUserIdRaw: string | undefined,
     body: NotifyWelcomeRequestBody
-  ): Promise<{ status: string; target?: string; facts?: NoHolderFacts; selfJoin?: boolean }> {
+  ): Promise<{
+    status: string;
+    target?: string;
+    facts?: NoHolderFacts;
+    selfJoin?: boolean;
+    cause?: RedundancyCause;
+    seatStamp?: string;
+  }> {
     const traceId = this.makeTraceId('welcome-req');
     const groupId = sanitizeQueryValue(body.groupId, 'groupId');
     const requesterUserId = sanitizeQueryValue(body.requesterUserId, 'requesterUserId');
@@ -7105,6 +7290,16 @@ export class MessagingService {
       );
     }
 
+    if (body.spentWelcomeId) {
+      await this.acknowledgeSpentWelcome(
+        groupId,
+        requesterUserId,
+        requesterDeviceId,
+        body.spentWelcomeId,
+        traceId
+      );
+    }
+
     // Atomically pick one online group member that is not the requester.
     // Using a single server-side selection avoids the multi-connection race that
     // occurs when the gateway forwards the WS frame: each concurrent connection
@@ -7114,6 +7309,30 @@ export class MessagingService {
     // invitation.
     const members = await this.routableMembers(groupId, traceId, 'WELCOME_REQ');
     const senderKey = `${requesterUserId}:${requesterDeviceId}`;
+
+    // A LIVE ASK WHOSE ANSWER THE SEAT ALREADY HOLDS IS ANSWERED HERE, never put to a member: a
+    // member's Add would claim a KeyPackage and be refused at the gate (`admit_redundant`) - on every
+    // cadence, for ever, for an `active` seat that lost its state. The requester is told which
+    // (`cause`) and acts on it: `welcome_queued`, its Welcome is in its own mailbox; `active`, it
+    // demotes its own seat AT `seatStamp` (`POST mls/invitations/status`, `pending`) and asks again,
+    // after which a member's re-Add is legitimate. ADVISORY: read outside the seat lock, so a stale
+    // copy of an ask is still proved at the gate, which stays the one judge. ONLY FOR A REQUESTER
+    // THAT READS THE ANSWER (`seatAnswers`): an older build's ask is relayed as before.
+    const answered =
+      body.seatAnswers === true
+        ? await this.askAlreadyAnswered(groupId, requesterUserId, requesterDeviceId, traceId)
+        : null;
+    if (answered) {
+      await this.withdrawStoredWelcomeRequest(
+        groupId,
+        requesterUserId,
+        requesterDeviceId,
+        senderKey,
+        members,
+        traceId
+      );
+      return { status: 'answered', ...answered };
+    }
     // AN ASK OF A SEAT AWAITING A MEMBER is relayed exactly as before, and said only at its 1st,
     // 10th, 100th... repeat for this device ({@link awaitingAskRepeats}): every line below is the
     // same sentence on every cadence of a wait that may last the 14 days of the ask.
@@ -7323,6 +7542,122 @@ export class MessagingService {
       ...(facts ? { facts } : {}),
       selfJoin: this.furtherDeviceSelfJoinOpen,
     };
+  }
+
+  /**
+   * Whether the requesting device's seat already holds the answer to its ask: the cause when it
+   * does, `null` when a member's Add is owed - or when it could not be read, said at WARN, since the
+   * ask is then put as any other and the gate proves the Add it leads to.
+   *
+   * - `welcome_queued` WHENEVER A WELCOME IS QUEUED FOR THE DEVICE IN THIS GROUP, WHATEVER THE SEAT
+   *   SAYS. A seat can be `active` with its Welcome still queued - a member's sweep vouched for the
+   *   leaf, or the device's report was written but its answer lost, so its ACK is held - and telling
+   *   such a device to demote would clear the admission and let a member's re-Add replace the leaf
+   *   that Welcome is about to install. Stricter than the gate's {@link redundantAdmissions}, which
+   *   needs only "is this Add redundant": the route answers "what should this device do".
+   * - `active`, with the seat's `seatStamp` - its last write (`updatedAt`) in epoch microseconds,
+   *   read and compared IN SQL, never through a JS Date, which keeps milliseconds. The demotion the
+   *   device sends back applies only to the seat as it was here ({@link deactivateDeviceMembership}'s
+   *   `ifActiveAtStamp`): a seat written since - a join reported - is not demoted.
+   *
+   * The requester is matched in both spellings the route accepts as the caller. Said at the 1st,
+   * 10th, 100th... repeat per device and cause: a device that cannot act re-asks on its cadence.
+   */
+  private async askAlreadyAnswered(
+    groupId: string,
+    requesterUserId: string,
+    requesterDeviceId: string,
+    traceId: string
+  ): Promise<{ cause: RedundancyCause; seatStamp?: string } | null> {
+    const who = `${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)}`;
+    const spellings = [...new Set([requesterUserId, canonicalUserId(requesterUserId)])];
+    const say = (cause: RedundancyCause, line: string) => {
+      const nth = this.awaitingAskRepeats.hit(
+        `answered|${cause}|${groupId}|${requesterUserId}:${requesterDeviceId}`
+      );
+      if (nth !== null) {
+        this.logger.log(
+          `[WELCOME_REQ][${traceId}] ANSWERED cause=${cause} group=${groupId} requester=${who} repeat=${nth} (said at 1, 10, 100...) - ${line}`
+        );
+      }
+    };
+    try {
+      const queued = await this.queuedMessageRepo.count({
+        where: {
+          groupId,
+          deviceId: requesterDeviceId,
+          recipientId: In(spellings),
+          isWelcome: true,
+        },
+      });
+      if (queued > 0) {
+        say('welcome_queued', "a Welcome is in the device's own mailbox: no member is asked");
+        return { cause: 'welcome_queued' };
+      }
+      const seats: { status: string; stamp: string }[] = await this.deviceGroupRepo.query(
+        `SELECT status, (extract(epoch from "updatedAt") * 1000000)::bigint::text AS stamp
+           FROM dm_device_group_memberships
+          WHERE "groupId" = $1 AND "deviceId" = $2 AND "userId" = ANY($3)`,
+        [groupId, requesterDeviceId, spellings]
+      );
+      const active = seats.find((s) => s.status === 'active');
+      if (!active) return null;
+      say(
+        'active',
+        'the seat is active: no member is asked; the device demotes its own seat at this stamp to be re-added'
+      );
+      return { cause: 'active', seatStamp: active.stamp };
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_REQ][${traceId}] seat of ${who} in group=${groupId} unreadable - the ask is put to a member, and the gate judges the Add: ${String(e)}`
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Acknowledges the one Welcome a requesting device names as spent ({@link
+   * NotifyWelcomeRequestBody.spentWelcomeId}): deletes that queue row when it is a Welcome for THIS
+   * group addressed to THIS device of the caller - the bounds `acknowledgeMessages` holds an ACK to,
+   * plus the group and the Welcome kind. Awaited before the ask goes anywhere; a failure is said and
+   * the ask goes on (the drain's own ACK still follows, and until it lands the gate refuses the
+   * re-Add as `admit_redundant`, which the device's next ask repairs).
+   */
+  private async acknowledgeSpentWelcome(
+    groupId: string,
+    requesterUserId: string,
+    requesterDeviceId: string,
+    spentWelcomeId: string,
+    traceId: string
+  ): Promise<void> {
+    const id = spentWelcomeId;
+    if (!isUuidShaped(id)) {
+      this.logger.warn(
+        `[WELCOME_REQ][${traceId}] spentWelcomeId unusable for group=${groupId} requester=${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)} - not acknowledged here`
+      );
+      return;
+    }
+    try {
+      // THE REQUESTER'S OWN IDENTITY, in both spellings this route accepts as the caller
+      // (`assertRequesterMatchesCaller` compares case-insensitively): the one it sent - the one its
+      // drain's ACK names (`acknowledgeMessages`) - and the canonical one a Welcome row is written
+      // under. Nobody else's row can match either.
+      const result = await this.queuedMessageRepo.delete({
+        id,
+        groupId,
+        recipientId: In([...new Set([requesterUserId, canonicalUserId(requesterUserId)])]),
+        deviceId: requesterDeviceId,
+        isWelcome: true,
+      });
+      this.logger.log(
+        `[WELCOME_REQ][${traceId}] SPENT_WELCOME acknowledged=${result.affected ?? 0} group=${groupId} ` +
+          `requester=${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)} - acknowledged before the ask is put`
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_REQ][${traceId}] the spent Welcome of ${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)} in group=${groupId} could not be acknowledged - a re-Add stays refused until the drain's ACK lands: ${String(e)}`
+      );
+    }
   }
 
   /**

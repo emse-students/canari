@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Copy, ShieldAlert, ShieldCheck } from '@lucide/svelte';
+  import { Copy, EyeOff, ShieldAlert, ShieldCheck } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { copyId } from '$lib/utils/copyId';
   import type { ReportedLineVerdict, ReportedLiveChatLine } from '$lib/moderation/api';
@@ -7,9 +8,25 @@
   interface Props {
     /** The kept line as the queue states it; null once the server erased it. */
     line: ReportedLiveChatLine | null;
+    /**
+     * Hides the line on its live and closes the report (decision 18: also after the live ended, as
+     * long as the report is open). Absent - a handled report - draws no button.
+     */
+    onHide?: (line: ReportedLiveChatLine) => Promise<void>;
   }
 
-  let { line }: Props = $props();
+  let { line, onHide }: Props = $props();
+  let hiding = $state(false);
+
+  async function hide(target: ReportedLiveChatLine): Promise<void> {
+    if (!onHide || hiding) return;
+    hiding = true;
+    try {
+      await onHide(target);
+    } finally {
+      hiding = false;
+    }
+  }
 
   /**
    * One sentence per verdict. Anything but `verified` says WHY the queue shows no text: the server
@@ -60,6 +77,19 @@
         <Copy size={10} />
       </button>
     </div>
+    {#if onHide}
+      {@const target = line}
+      <Button
+        variant="secondary"
+        size="compact"
+        loading={hiding}
+        onclick={() => void hide(target)}
+        data-moderation-chat-line-hide
+      >
+        <EyeOff size={12} />
+        {m.moderation_chat_line_hide()}
+      </Button>
+    {/if}
   {:else}
     <p class="text-text-muted italic" data-moderation-chat-line-erased>
       {m.moderation_chat_line_erased()}

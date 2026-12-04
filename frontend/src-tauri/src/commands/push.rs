@@ -3354,6 +3354,13 @@ pub(crate) fn remove_account_push_and_name_files(
             );
             names_error.get_or_insert(e);
         }
+        // The group names copy carries its owner the same way (sealed names, slice B).
+        if let Err(e) = crate::commands::group_names::remove_group_names_of(dir, user_id) {
+            log::error!(
+                "[DEL-LOCAL] group names copy not removed, the other push files still are: {e}"
+            );
+            names_error.get_or_insert(e);
+        }
         // The record of the posts this device displayed carries its owner too, and goes on its proof.
         if let Err(e) = crate::commands::seen_posts::remove_seen_posts_of(dir, user_id) {
             log::error!(

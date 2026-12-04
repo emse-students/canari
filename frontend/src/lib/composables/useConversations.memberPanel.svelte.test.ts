@@ -143,3 +143,21 @@ describe('the group panel after a bulk Add', () => {
     expect(convs.groupMembers).toEqual(['u1']);
   });
 });
+
+describe('the group panel and a seat with no active device', () => {
+  it('keeps the seat in the roster and names it in groupMembersWithoutDevice', async () => {
+    const { mls } = makeServer();
+    mls.getGroupUserMembers = vi.fn(async () => [
+      { userId: 'u1', deviceState: 'active' },
+      { userId: 'gone', deviceState: 'none' },
+    ]);
+    const convs = useConversations();
+    convs.conversations.set(CONTACT, conversation());
+    convs.selectConversation(CONTACT, 'tap');
+
+    await convs.loadGroupMembers(GROUP_ID, makeCtx(mls));
+
+    expect(convs.groupMembers).toEqual(['u1', 'gone']);
+    expect(convs.groupMembersWithoutDevice).toEqual(['gone']);
+  });
+});

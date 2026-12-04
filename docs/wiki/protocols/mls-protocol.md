@@ -1997,7 +1997,7 @@ one caller for both, `mintKeyPackages()` in `frontend/src/lib/mls-client/keyPack
 
 | | Static fallback | One-time prekey (OTKP) |
 |---|---|---|
-| Server row | `key_package`, one per device, replaced on each connection | `one_time_key_package`, a pool, FIFO |
+| Server row | `key_package`, one per device, republished on each round; a new package from half its lifetime | `one_time_key_package`, a pool, FIFO |
 | Served when | the pool is empty - to **every** caller, unchanged | there is one left; the row is deleted with the claim |
 | MLS marking | `last_resort` extension, `LastResort` in the leaf capabilities | none |
 | After a join | private bundle **kept** | private bundle deleted by `into_group` |
@@ -2020,6 +2020,20 @@ message could not be decrypted.
 being served twice, the pool prekey must not - and
 `apps/chat-delivery-service/src/controllers/devices.controller.static-fallback.spec.ts` pins the
 server's side of the promise, so the pair cannot drift apart silently.
+
+**When the fallback is replaced (2026-12-03).** A round republishes the last-resort package the
+device already holds, and mints a new one only once no held package has **half its lifetime** left
+(`existing_last_resort_key_package`, `LAST_RESORT_REPUBLISH_MIN_REMAINING`). Until then the
+threshold was the package's own expiry, so every published row died on the server before its device
+replaced it, and stayed dead for as long as the device was away. Now a published row outlives 42
+days of absence; a row that still elapses belongs to a device that ran no round for that long, and
+the server answers `expired` for it. The replaced package stays on the device until its own lifetime
+ends, because a peer may hold it. Pinned by `frontend/mls-core/tests/last_resort_rotation.rs`;
+measurement in [key-package-pool](key-package-pool.md#an-expired-last-resort-row-is-a-rotation-that-waited-for-the-expiry-2026-12-03).
+
+**The pool is topped up while connected.** A claim that leaves fewer than 25 usable one-time packages
+sends the device a `key_packages_low` control frame, and the device runs the round a connection
+runs ([key-package-pool](key-package-pool.md#a-claim-tells-the-device-its-pool-is-low-2026-12-03)).
 
 ### The 84-day lifetime outlives the device
 
@@ -2491,8 +2505,10 @@ Welcome gate's own refusals): `no_key_package` and `unresolved_identity` (no Key
 resolve the target by, `WELCOME_TARGET_UNKNOWN`), `not_entitled` and `departure_in_progress` (a key
 group's member gate refusing the person, which the Welcome is held to as well - `403
 WELCOME_TARGET_NOT_MEMBER`, met on RM-5 2026-10-26). NOT `not_enrolled`, which the sender's own
-`registerMember` enrols before a Welcome that then lands, nor `already_active` (a re-Add, whose
-Welcome lands); an unknown reason is inert. For the two key-group reasons nothing re-sends that
+`registerMember` enrols before a Welcome that then lands, nor `already_active` (no longer answered
+since 2026-12-02: an Add of a device whose seat already holds the answer refuses the whole commit,
+`admit_redundant` - [mls-availability-no-holder](mls-availability-no-holder.md#2-who-answers-a-further-devices-ask));
+an unknown reason is inert. For the two key-group reasons nothing re-sends that
 Welcome, and a member's next Add does not help either: the refused leaf is still in the tree, and an
 admission skips a device that already holds one. A person granted access later, or whose departure
 is decided cancelled, comes back through the device's OWN external join once its seat claim holds

@@ -46,6 +46,7 @@ import {
 } from '$lib/utils/chat/serverGroupConversation';
 import type { NoticeWriter } from '$lib/utils/chat/visibleNotices';
 import { isGroupInCreation } from '$lib/utils/chat/groupsInCreation';
+import { takeLegacyServerCopyRows } from '$lib/utils/chat/groupName';
 import { retireConversation } from '$lib/utils/chat/conversations';
 import {
   refusalIsTemporary,
@@ -67,7 +68,11 @@ import {
 import { forEachBounded, NETWORK_READ_CONCURRENCY } from '$lib/utils/boundedConcurrency';
 import { saveBlobAs } from '$lib/utils/fileDownload';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
-import { isCommitRaceRefusal, refusedAdmits } from '$lib/mls-client/CommitRefusedError';
+import {
+  isCommitRaceRefusal,
+  isRedundantAdmit,
+  refusedAdmits,
+} from '$lib/mls-client/CommitRefusedError';
 import { AddAbortedError, rebuildOnRace } from './commitRace';
 import { readConfirmedTree, type TreeReading } from './confirmedTree';
 import { sameDeviceIdentity, treeHoldsDevice, treeHoldsUser } from '$lib/mls-client/leafIdentity';
@@ -1063,6 +1068,16 @@ export async function processPendingInvitations(params: {
             );
             continue;
           }
+          // THE SEAT ALREADY HOLDS THIS ADD'S ANSWER (`admit_redundant`): the device turned active
+          // since this sweep read the row, or its admission's Welcome is still in its mailbox. Nothing
+          // advanced. Skipped - never rebuilt, never retried: an active seat is not served again, and
+          // a queued Welcome is the device's to take (or to name as spent when it asks again).
+          if (isRedundantAdmit(e)) {
+            log(
+              `[PENDING] Add of ${inv.deviceId} to ${groupId.slice(0, 8)}... already answered (its seat holds the join or a queued Welcome) - skipped, nothing committed`
+            );
+            continue;
+          }
           // THE PREMISE WENT BEFORE ANY STAGE: nothing committed, nothing registered, no history.
           // The row is left as the server holds it - the next sweep reads it again, or finds it gone.
           if (e instanceof AddAbortedError) {
@@ -1078,9 +1093,7 @@ export async function processPendingInvitations(params: {
           // row on every sync (root cause of the repeated "already a member" reprocessing every
           // login). Best-effort; on failure it is simply retried next cycle. Do not kick.
           if (errStr.includes('ALREADY_MEMBER')) {
-            void mlsService
-              .updateInvitationStatus(inv.deviceId, inv.userId, inv.groupId, 'active')
-              .catch(() => {});
+            vouchInvitationFulfilled(mlsService, inv, inv.groupId, log);
             log(
               `[PENDING] ${inv.deviceId} already a member of ${groupId.slice(0, 8)}... - invitation fulfilled, marked active`
             );
@@ -1587,6 +1600,36 @@ export async function discoverMissingGroups(params: {
     });
   }
 
+  // A ROW READ BACK WITH AN OLDER BUILD'S OWED SERVER COPY is saved once, so the half, dropped on
+  // read (sealed names, step 3), leaves the store and its `[LEGACY]` line goes quiet - every such
+  // row, a group this account left included, which the pass above never visits.
+  const legacyNoted = takeLegacyServerCopyRows();
+  const legacyRows = legacyNoted.filter((key) => conversations.has(key));
+  if (legacyRows.length < legacyNoted.length) {
+    // A row read back but no longer in memory (removed since): its next read notes it again.
+    log(
+      `[LEGACY] ${legacyNoted.length - legacyRows.length} row(s) with an owed server copy are no longer in memory - not saved, noted again at their next read`
+    );
+  }
+  if (legacyRows.length > 0 && !saveConversation) {
+    // The set was emptied above: with no store to write to, these rows keep the half until the next
+    // start reads them again. A sweep with no store is a wiring fault, said as one.
+    console.error(
+      `[LEGACY] ${legacyRows.length} row(s) hold an owed server copy and this sweep has no store to save them - the next start drops it again`
+    );
+  } else if (legacyRows.length > 0 && saveConversation) {
+    for (const key of legacyRows) {
+      await saveConversation(key).catch((e: unknown) =>
+        console.warn(
+          `[GROUP_NAME] ${key.slice(0, 8)} legacy server copy dropped in memory, not yet in the store - the next start drops it again: ${String(e).slice(0, 120)}`
+        )
+      );
+    }
+    log(
+      `[LEGACY] owed server copy of an older build removed from the store on ${legacyRows.length} row(s)`
+    );
+  }
+
   // Whether each row is an invitation-link ask no member has answered, as the list says of THIS
   // device's seat: the sidebar reads it as waiting rather than established, and the sweep above
   // removes such a row once the list stops naming it.
@@ -2013,11 +2056,12 @@ export async function handleWelcomeRequest(params: {
     const targetDevice: DeviceKeyPackage = answer.device;
 
     // ── Check if the device's leaf is already in the MLS tree ────────────
-    // Do not check status='active' here: sendWelcome marks the device active
-    // optimistically before the phone processes the Welcome. If the device loses its
-    // WASM state (restart, fresh-install, NoMatchingKeyPackage), it resends a
-    // welcome_request while already marked 'active' server-side.
-    // -> always replace (remove + add, ONE commit) when the leaf is present in the tree.
+    // This device does not judge whether the requester still needs the Add: the commit gate does,
+    // from the requester's seat under the seat lock, and refuses a redundant one whole
+    // (`admit_redundant`, handled in the catch below) - an `active` seat, or one whose admission's
+    // Welcome is still queued. What reaches the gate from here is a replace when the leaf is in our
+    // tree (remove + add, ONE commit): the device consumed its Welcome without joining, or it was
+    // never stored.
     // Read the TREE, not the routing table - see `leafIsInLocalTree`. This decides a REMOVAL, and the
     // Rustdoc on `member_identities` is explicit that a decision to remove a leaf reads the tree.
     // `=== true` keeps the old fall-through: on an unreadable tree the Add is still attempted.
@@ -2158,6 +2202,16 @@ export async function handleWelcomeRequest(params: {
     if (refusedAdmits(e) !== null) {
       log(
         `[WELCOME_REQ] ${requesterDeviceId.slice(0, 12)}... refused: the server does not admit ${requesterUserId} in ${groupId.slice(0, 8)}... - nothing committed`
+      );
+      return;
+    }
+    // THE ASK WAS ALREADY ANSWERED (`admit_redundant`): the device's seat holds what this Add would
+    // give - it joined, or its Welcome is queued for it. The server judged it from durable state;
+    // this ask is typically a copy stored before the device was admitted and drained here later.
+    // Nothing advanced, and the ask is DROPPED here - never rebuilt, never retried.
+    if (isRedundantAdmit(e)) {
+      log(
+        `[WELCOME_REQ] ${requesterDeviceId.slice(0, 12)}... in ${groupId.slice(0, 8)}... already answered (its seat holds the join or a queued Welcome) - ask dropped, nothing committed`
       );
       return;
     }

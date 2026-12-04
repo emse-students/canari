@@ -58,3 +58,28 @@ export function implausiblePace(
   if (recordMs !== null && durationMs < recordMs / 2) reasons.push('beats_record');
   return reasons;
 }
+
+/**
+ * Slack between the first dig and the server hearing of it, and between the last move and the submit
+ * arriving: two network latencies that differ. A forger gains at most this per game, which is a
+ * rounding error on a time of minutes.
+ */
+export const WITNESS_SLACK_MS = 5_000;
+
+/**
+ * Whether the server SAW this game begin and the claimed length fits in the time since (owner,
+ * 2026-12-03). The first-dig report is what the server dates, never the issue of the challenge (a
+ * spare may be held for hours, so that bounds nothing): a game cannot be longer than the time between
+ * the server hearing it start and the win arriving. False for a game played offline (the report came
+ * late, or never): it is accepted and marked, never refused, because a win is never lost to a clock.
+ * A forger who solves the seed offline is thereby made to wait out the length he claims AFTER the start
+ * is reported, or be marked.
+ */
+export function witnessedStart(
+  playedAt: Date | null,
+  submittedAt: Date,
+  claimedDurationMs: number
+): boolean {
+  if (playedAt === null) return false;
+  return claimedDurationMs <= submittedAt.getTime() - playedAt.getTime() + WITNESS_SLACK_MS;
+}

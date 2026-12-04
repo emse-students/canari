@@ -12,6 +12,8 @@ pub mod app_group_share;
 pub mod conversation_nicknames;
 pub mod cookies;
 pub mod display_names;
+// The names of this account's groups, held on the device for the native push title (sealed names).
+pub mod group_names;
 pub mod handoff;
 // The mail client's native socket: one destination, raw bytes both ways (2026-11-27).
 pub mod mail_socket;

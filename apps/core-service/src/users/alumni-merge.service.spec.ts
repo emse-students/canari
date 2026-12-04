@@ -274,6 +274,7 @@ describe('AlumniMergeService', () => {
       writeJobs: jest.fn(async () => undefined),
       drain: jest.fn(async () => undefined),
       statesOf: jest.fn(async () => new Map()),
+      closedMerges: jest.fn(async (): Promise<unknown[]> => []),
     };
     const service = new AlumniMergeService(
       dataSource as unknown as DataSource,
@@ -1067,25 +1068,12 @@ describe('AlumniMergeService', () => {
       expect(flagsDropped).toEqual([]);
     });
 
-    it('lists a closed merge with its site states', async () => {
-      const { service, siteJobs } = make({
-        rows: [{ markedAt: new Date(), completedAt: new Date(), completedBy: 'push', ...subjects }],
-      });
-      siteJobs.statesOf.mockResolvedValue(
-        new Map([
-          [
-            'row-0',
-            [{ site: 'sky', state: 'done', outcome: 'absent', attempts: 0, lastError: null }],
-          ],
-        ])
-      );
-      expect(await service.listClosedMerges()).toEqual([
-        expect.objectContaining({
-          id: 'row-0',
-          completedBy: 'push',
-          sites: [expect.objectContaining({ site: 'sky', state: 'done' })],
-        }),
-      ]);
+    it("lists the closed merges through the site jobs' ONE query, bounded to the page's 20", async () => {
+      const { service, siteJobs } = make({});
+      const listed = [{ id: 'row-0', sites: [] }];
+      siteJobs.closedMerges.mockResolvedValue(listed);
+      expect(await service.listClosedMerges()).toBe(listed);
+      expect(siteJobs.closedMerges).toHaveBeenCalledWith(20);
     });
   });
 

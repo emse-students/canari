@@ -80,6 +80,18 @@
   import { resolve } from '$app/paths';
   import { SAFE_LEFT, SAFE_RIGHT, sideSafePadding } from '$lib/utils/sideSafeArea';
   import { loadFlagPrimary, saveFlagPrimary } from '$lib/minesweeper/controls';
+  import { cheatVerdict, createCheatWatch, watchMove, watchReveal } from '$lib/minesweeper/cheat';
+  import { springTrap } from '$lib/minesweeper/trap';
+  import {
+    createInputWitness,
+    INPUT_EVENTS,
+    isTrustedEvent,
+    noteShape,
+    pointerShape,
+    noteInput,
+    scriptedInput,
+    witnessDig,
+  } from '$lib/minesweeper/trust';
   import { m } from '$lib/paraglide/messages';
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
 
@@ -185,6 +197,13 @@
    * back. Plain, not reactive: the template never reads it.
    */
   let moves: TimedMove[] = [];
+  /**
+   * What a RANKED game has shown of a cheat (`cheat.ts`): its pace, and the reveals the numbers could not have
+   * told safe. A fresh one with every game; unranked games are not watched, nothing of them is submitted.
+   */
+  let cheatWatch = createCheatWatch();
+  /** The last trusted input and the digs made with none behind them (`trust.ts`): a script's digs have no hand. */
+  let inputWitness = createInputWitness();
   /** Set once `startMinesweeperChallenge` succeeds; null means casual (unranked) play. */
   let challengeId = $state<string | null>(null);
   let rankedMode = $state(false);
@@ -320,6 +339,8 @@
     vp.stopGlide();
     clearLongPressTimer();
     moves = [];
+    cheatWatch = createCheatWatch();
+    inputWitness = createInputWitness();
     submitMessage = null;
     submitError = false;
     submitPending = false;
@@ -541,6 +562,15 @@
     startGame();
     void afterBoardChange();
     const userId = currentUserId();
+    // The browser's own input events, seen at the window before any handler: what a dig is judged against.
+    const seeInput = (e: Event) => {
+      const trusted = isTrustedEvent(e);
+      noteInput(inputWitness, trusted, performance.now());
+      const shape = pointerShape(e);
+      if (shape) noteShape(inputWitness, trusted, shape);
+    };
+    for (const type of INPUT_EVENTS)
+      window.addEventListener(type, seeInput, { capture: true, passive: true });
     // A resend that settles THIS game's win while the page is open is shown inline (the app-wide
     // resend, `pendingResend.ts`, toasts the others and runs the online/foreground triggers).
     const stopSettled = onPendingSettled((settled) => {
@@ -559,6 +589,8 @@
       if (!unranked) void prefetchSpareChallenge(userId);
     }
     return () => {
+      for (const type of INPUT_EVENTS)
+        window.removeEventListener(type, seeInput, { capture: true });
       stopSettled();
       stopTimer();
       clearLongPressTimer();
@@ -607,12 +639,30 @@
     pressedCell = null;
   }
 
+  /**
+   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace, leaps or rhythm no hand holds, or reveals
+   * the numbers could not have told safe, past one chance in a million; or `trust.ts`: digs no trusted input came before) has a mine put under the cell it is
+   * about to open (`trap.ts`), so the game is lost the way an unlucky one is. Nothing is said, and the line below
+   * is deliberately plain: the console is where a cheater reads. The server judges the same evidence on the
+   * log it receives, which is what holds when this client is patched.
+   */
+  function guardRankedReveal(index: number, t: number) {
+    watchMove(cheatWatch, t, index % board.width, Math.floor(index / board.width));
+    watchReveal(cheatWatch, board, index);
+    // A dig with no trusted input behind it (`trust.ts`): a few of them are a script, and are trapped like a pace.
+    witnessDig(inputWitness, performance.now());
+    if (cheatVerdict(cheatWatch) === null && !scriptedInput(inputWitness)) return;
+    if (springTrap(board, index)) console.debug('[minesweeper] reveal settled', { index });
+  }
+
   function dig(x: number, y: number) {
     if (board.status !== 'playing') return;
     const cell = board.cells[y * board.width + x];
     // Ghost taps after a long-press flag must not log a no-op reveal (breaks server replay).
     if (cell.state === 'flagged') return;
-    moves.push({ type: 'reveal', x, y, t: moveTime() });
+    const t = moveTime();
+    if (rankedMode && challengeId) guardRankedReveal(y * board.width + x, t);
+    moves.push({ type: 'reveal', x, y, t });
     revealCell(board, x, y);
     commit();
     handlePostMove();
@@ -622,7 +672,9 @@
     if (board.status !== 'playing') return;
     const cell = board.cells[y * board.width + x];
     if (cell.state === 'revealed') return;
-    moves.push({ type: 'flag', x, y, t: moveTime() });
+    const t = moveTime();
+    if (rankedMode && challengeId) watchMove(cheatWatch, t, x, y);
+    moves.push({ type: 'flag', x, y, t });
     toggleFlag(board, x, y);
     commit();
     handlePostMove();

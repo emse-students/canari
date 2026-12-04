@@ -216,6 +216,25 @@ pub struct DatedKeyPackage {
     pub not_after: u64,
 }
 
+/// The share of a last-resort package's lifetime that must REMAIN for a round to republish it
+/// rather than mint a new one: one half, so the row a round publishes always outlives the next
+/// 42 days of its device's absence (openmls mints 84-day packages).
+///
+/// A FRACTION OF THE PACKAGE'S OWN LIFETIME, NOT A NUMBER OF DAYS, so the rule holds whatever
+/// lifetime openmls mints with. See [`MlsManager::existing_last_resort_key_package`].
+pub const LAST_RESORT_REPUBLISH_MIN_REMAINING: (u64, u64) = (1, 2);
+
+/// Whether a last-resort package with this lifetime still has enough left at `now_secs` to be
+/// republished ([`LAST_RESORT_REPUBLISH_MIN_REMAINING`]). Integer arithmetic, so the boundary is
+/// exact and the same on wasm and native.
+pub fn life_left_to_republish(not_before: u64, not_after: u64, now_secs: u64) -> bool {
+    let (num, den) = LAST_RESORT_REPUBLISH_MIN_REMAINING;
+    let total = not_after.saturating_sub(not_before);
+    let left = not_after.saturating_sub(now_secs);
+    // left / total >= num / den, without a division that would round.
+    left.saturating_mul(den) >= total.saturating_mul(num)
+}
+
 pub struct MlsManager {
     // OpenMlsRustCrypto owns the MemoryStorage internally and implements OpenMlsProvider
     pub(crate) provider: OpenMlsRustCrypto,
@@ -1524,10 +1543,27 @@ impl MlsManager {
     /// Measured on a Mi 9T on 2026-09-09: **269 last-resort bundles**, one per connection since the
     /// store was last empty, 9% of a 3051-bundle keystore.
     ///
-    /// Republishing the one already held makes the rotation cadence the package's own lifetime -
-    /// every 84 days, when this returns `None` because nothing valid is left - instead of every
-    /// time the socket comes back. That is a cadence a reader can state, which is what the previous
-    /// one was not.
+    /// Republishing the one already held makes the rotation cadence a property of the package -
+    /// instead of every time the socket comes back. That is a cadence a reader can state, which is
+    /// what the previous one was not.
+    ///
+    /// ## Why HALF its lifetime, and not the end of it (2026-12-03)
+    ///
+    /// The server serves the row a device last published until that device publishes again, which
+    /// it does only when it runs a round - on a connection. Republishing a package until it ELAPSED
+    /// therefore guaranteed that every published row died before its device replaced it, and the
+    /// row stayed dead for as long as the device was away: rotation was triggered by the very event
+    /// it should have prevented. Measured on production 2026-12-03 (read-only): 109 of the 541
+    /// devices that published that week had republished a package with under 14 days left, and
+    /// three current-build rows had elapsed while their devices were away, one of them published
+    /// with 12 days to live and not seen for 13.
+    ///
+    /// So a held package is offered only while AT LEAST HALF its lifetime remains
+    /// ([`LAST_RESORT_REPUBLISH_MIN_REMAINING`]). Every row a round publishes then lives at least 42
+    /// more days, and a row elapses only when its device has run no round for that long - an
+    /// absence, which the server answers with the `expired` refusal, never a package served dead. The
+    /// package that is no longer republished is kept until it elapses: a peer may have been served
+    /// it, and the prune deletes it on its own lifetime. So a device holds at most two.
     ///
     /// ## Why the newest, and why validity is checked here
     ///
@@ -1565,6 +1601,11 @@ impl MlsManager {
             // for being from the future - the same asymmetry the prune documents from the other
             // side, where that package is the one thing that must not be deleted.
             if life.not_after() < now_secs || life.not_before() > now_secs {
+                return;
+            }
+            // HALF ITS LIFETIME LEFT, or it is not republished - see the docblock: a package
+            // republished closer to its end dies on the server before its device's next round.
+            if !life_left_to_republish(life.not_before(), life.not_after(), now_secs) {
                 return;
             }
             let Ok(public) = kp.tls_serialize_detached() else {

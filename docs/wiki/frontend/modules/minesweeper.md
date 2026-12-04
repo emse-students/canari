@@ -781,6 +781,149 @@ Measured on dev (1.8.4-alpha.9): the shell scroller overflowed on 203 of 204 goa
 
 **Budget at 360x640 (24/24 insets, tab bar 49 px), computed, NOT measured in a browser** (the local dev server would not come up in this session): the column is about 503 px; header 52 (68 when a long title wraps to a second line) + bubble 96 + legend 16 + bar 80 + four gaps 32 = 276, so 227 px for the board region. `counter` (5 rows) needs 5 x 28 + 80 = 220: fits. **`chain` (8 rows, the tallest lesson) cannot: at the 24 px floor it needs 272 px, 45 px more.** The region then scrolls INSIDE itself (`overflow-y-auto`, `justify-center-safe` so the top is never cut) and nothing else moves; a lesson with fewer rows than 8 fits at 360x640. **Owed:** the real measure with `tutorial-captures/capture.mjs` against dev, at 360x640 and 393x852, text 100 % and 130 %; and whether 24 px cells are acceptable for `chain` or the bar / bubble should give it more room.
 
+## Cheat evidence: pace, odds, and a trap (owner, 2026-12-02)
+
+Someone found a one-line way to win a ranked game: a loop from the console opening every safe cell. The board
+lives in the browser, so it cannot be hidden from the person playing it (minifying, closures and devtools
+detection only slow a reader down). What can be done is to JUDGE a game by what no hand and no reasoning would
+produce, and to hold the judgement to a probability. `cheat.ts` does it, **declared identical in the client and the
+server** (`declared-duplicates.mjs`; it imports nothing, which is what lets the copies be identical), so both reach
+the same verdict from the same moves.
+
+**Pace.** More than 12 moves (digs and flags, chords included) inside one second (`paceFault`): above the clicking
+speed of the fastest hands, so an honest game never meets it. The console loop opens everything in a few
+milliseconds.
+
+**Leaps** (owner, 2026-12-02: *"flag des sauts tres rapides entre des regions eloignees"*). A hand does not cross the
+board in a blink: two moves less than 100 ms apart that land 15 cells or more apart are a leap, and 10 leaps in a
+game are no hand (`leapFault` on the log, the same count kept move by move on the client). A bot hopping between
+distant regions makes dozens; a person with two thumbs makes a few. **The three constants are a judgement, not a
+measurement** - they sit well clear of what two hands do - and the stored replays are what to tune them from.
+
+**Rhythm** (owner, 2026-12-02: *"une mesure de variance entre les coups"*, then *"plutot qu'un ecart-type, facile a
+tromper en alternant coup lent et rapide, une analyse de serie temporelle plus poussee"*). A hand is irregular, a
+program is not, and the gaps between moves are a time series. Two tests on it, one verdict each:
+
+- **`regular` (narrow):** over any 100 consecutive gaps a spread (standard deviation over the mean) under 0.2 is a
+  metronome - a fixed sleep, or that sleep plus a small random jitter. It stays because it is the only cheap answer
+  to a NARROW random bot; alternating a slow and a fast gap beats it, which is what the next test is for.
+- **`periodic` (the series):** over the last 127 gaps, on a log scale (a pause and a flick weigh by ratio),
+  **Fisher's test of a hidden periodicity**: the strongest line of the periodogram against all of them, as the
+  probability that white noise would put that much power in one frequency (the first term of Fisher's exact sum, so
+  never more accusing than the exact test), read every 16 gaps once the window is full, refused below 1e-9. The
+  window is odd so that a period of two (alternating slow and fast) is a frequency the test has. An even window
+  silently excluded it: alternating with 20 percent noise then scored 1e-2 instead of 1e-41.
+
+**Measured** (12 human games of the ranking, and synthetic bots on 700 gaps; the numbers are the worst window of a
+game): the humans never go under **8e-6** (the least regular, 456 moves) and their serial structure is close to
+white noise (lag-1 autocorrelation -0.12 to 0.35, permutation entropy 0.986 to 0.997 of its maximum). Alternating
+80/400 ms is 1e-43, with 40 percent noise 1e-28; a cycle of five gaps 1e-14; a slow sinusoid of the pace 1e-49; a
+constant gap 0. **What it cannot see, and nothing in the time series can**: a bot whose gaps are independent draws
+from a human-looking distribution (log-normal, or a shuffle of real gaps) is white noise like the humans, which is
+why the reveals have their own test.
+
+Timing fixtures never tap evenly nor in a sawtooth (`handTime`: a hash of the index): the golden ratio's fractional
+part is one frequency, and the test refuses it.
+
+**Odds.** A reveal the numbers could not have told safe is a GUESS, and a guess survives with the probability of
+not being a mine; the survivals multiply, and below **one chance in a million** (`HONEST_ODDS_FLOOR`, about 46
+guesses at a quarter mine density) the player was not guessing. "Could the numbers have told" is `analyse`: the
+reasoning the generator's own solver has and people play with - a number whose mines are all its unknown cells
+(or none), one number's cells inside another's (the 1-2 and 1-2-1), every assignment the numbers allow with the
+mines counter closing the sum (groups up to 40 cells, a counted node budget, as the engine's global tier), and
+the sea deduced all safe or all mines when every reachable total says so. Each deduction is a FACT about the
+position, nothing is opened, and facts feed the next one; **flags are a claim, not information**, so they are
+unknown cells. A cell told safe has odds 0; one the numbers leave open has the density of the numbers around it,
+taken at its lowest, so a deduction `analyse` cannot follow costs the player little and never accuses alone.
+
+**Measured** (18 boards: six seeds, three first clicks each, generator 2): the facts-only closure SOLVES every one
+(`analyse` at 1-3 ms a position), never tells a mine safe, and an honest game played on it has **zero guesses**.
+The reading-order cheat (the console loop, slowed past the pace test) leaves 1.3e-12 of honest odds, the reverse
+order 1.5e-9; a careful cheater who always opens the cell farthest from every open one stays at about 1e-6, the
+limit of what the test sees (a stronger estimate of the density would catch it; the floor is one constant).
+
+**The trap (client).** A ranked game judged a cheat has a mine put under the cell it is about to open (`trap.ts`):
+taken from a hidden mine no open number touches, so the mines count stays right and no number elsewhere moves, the
+numbers around the two cells recomputed. The reveal then does what any reveal of a mine does - the game is lost the
+way an unlucky game is - and nothing is submitted. Ranked only: an unranked game submits nothing, so a cheat there
+changes no ranking, and a player practising with the lamp opens deducible cells legitimately. The one console line
+is deliberately plain ("reveal settled"): the console is where a cheater reads. **It is a deterrent, not a lock**:
+the client's code is the cheater's to read.
+
+**The server's net.** `submit` refuses a log whose pace, leaps or rhythm are impossible (`impossible_pace`, `impossible_leaps`, `impossible_regular`, `impossible_periodic`, before the replay, the cheap tests) and a
+won replay whose guesses are past the floor (`verifySolve` takes an `observe` callback, told of each move on the
+board as the player saw it, before it is applied; it cannot change the replay). Both store the challenge as
+`rejected`, say `implausible` to the client and log the evidence (`reject impossible_pace`, `reject cheat_odds`,
+with the number of guesses and the odds). This is what holds when the client is patched. The existing "implausible
+pace" WARN (a median gap under 120 ms, a game under half the record) stays a signal for moderators, never a refusal.
+
+**What it does not catch, said plainly:** a cheater who opens only what the numbers tell safe (an automated solver)
+plays honestly by this evidence and is the moderator's, watching the replay; one who keeps under 12 moves a second
+and opens only cells beside open numbers makes few guesses `analyse` can see. **Test fixtures:** a log that opens
+every safe cell in reading order IS the cheat, so specs submit an honest one (`honest-play.it-fixture.ts`).
+
+**Pinned:** `cheat.test.ts` (pace, what the numbers tell, the 18-board measurement in miniature, the verdicts),
+`trap.test.ts`, `MinesweeperModal.trap.svelte.test.ts` (a burst of safe cells is lost, the same cells 150 ms apart
+are not, an unranked game is not watched), `minesweeper.replay.spec.ts` (the refusals and the honest win).
+
+## A game the server saw begin (owner, 2026-12-03)
+
+The behavioural tests above cannot catch a forger who solves the seed offline and writes a log with human-like
+gaps: nothing in it is abnormal. What they can be made to cost is TIME. A challenge is issued possibly hours before
+it is played (a spare, an offline game), so the time since ISSUE bounds nothing, and a forger could hold ten spares,
+fabricate ten logs, and submit each once its claimed length had passed since issue.
+
+- **The anchor is the first-dig report.** The client already reports it (`started`, durable, so it survives offline).
+  The server now keeps WHEN it first received it (`minesweeper_challenges."playedAt"`, migration 197, set once and
+  never moved by a retry).
+- **A win is `witnessed`** when its claimed length fits in the time between that report and the submit, plus 5 s of
+  slack (two network latencies; `witnessedStart` in `minesweeper.timings.ts`). A forger who reports the start and
+  submits a game of 3 minutes has to wait 3 minutes in between; one who does not report it is marked.
+- **A win that is not witnessed is ACCEPTED and marked, never refused** (a win is never lost to a clock, owner,
+  2026-11-30, and ranked is playable offline): `minesweeper_scores.witnessed` is false (null for a score that predates
+  the column), the `score ok` log line carries `witnessed=`, and the replay a global admin reads says so
+  (`replay-unwitnessed`). A member's replay does not carry the field, so an honest offline player is not marked in
+  public.
+- **Why not a live stream of the moves** (the first idea, every 5 s): it adds an endpoint, traffic and server state
+  and bounds nothing the anchor does not, since a forger can pace fabricated beats as easily as he can wait. It is
+  worth building only to judge a game WHILE it is played (live cheat verdicts), which nothing asks for.
+- **What it does not do:** a bot that really plays the game in real time is witnessed. That is a moderation matter,
+  through the replay.
+
+## The review list, repeated refusals and trusted input (owner, 2026-12-03)
+
+The behavioural tests refuse what no hand does; a bot that plays like a hand passes them, so the top of the ranking
+is read by a person. Three additions make that read cheap and the lazy script costlier.
+
+- **Repeated refusals.** A forger tuning a script against the thresholds is refused again and again. Every refusal
+  now goes through `rejectChallenge`, which counts the account's refused challenges of the last 24 h (by issue time,
+  no new column) and logs `repeated rejections user=... refused_last_24h=N` at WARN from the third
+  (`REPEATED_REJECTIONS`, `minesweeper.review.ts`).
+- **The review list.** A global admin's ranking (`GET /minesweeper/leaderboard`, the `x-global-admin` header) carries
+  `review`: the reasons a place of the TOP TEN is worth a read, `unwitnessed` (the server did not see the game begin,
+  [above](#a-game-the-server-saw-begin-owner-2026-12-03)), `low_odds` (the honest odds of the game are under 1e-3,
+  stored per score in `minesweeper_scores."honestOdds"`, migration 198, where the server used to throw the number
+  away), `repeated_rejections` (the account above). The Games page shows them under the name, for an admin only; a
+  member's ranking carries nothing. A score that predates a column is never accused by it (null = not measured).
+  Honest games measured on 12 replays had a worst odds of 1.8e-2, so the 1e-3 floor reads few of them.
+- **Trusted input** (`trust.ts`, client only). A press, click or key makes events the browser marks `isTrusted`; a
+  script calling the game from the console, or dispatching events of its own, makes none. A ranked dig with no
+  trusted input in the last 1.5 s behind it is counted, and the third in a game is a script's: the trap is sprung as
+  for a pace. Three, not one, because the first dig of a game waits for its challenge to come back. Tests say their
+  synthetic events are trusted through `isTrustedEvent`, the one seam. It stops the script copied from a chat; a
+  cheater who patches the client passes it, which is why the server judges the log (`cheat.ts`) as well.
+- **The shape of a trusted mouse press** (`noteShape`, same module, owner, 2026-12-03). Trusted is not human: an
+  automation driving the browser makes trusted events. Two tells of it, read on mouse presses only (touch has no
+  hover and is never judged): a press more than 4 px from where the pointer last was with no move event between
+  (a real mouse arrives through moves), three of them in a game; and eight presses in a row within 1 px of the
+  middle of their target (a hand scatters over a 20 px cell), a target over 80 px having no meaningful middle.
+  Either makes the game a script's, like the count above. Both are still client-side, so patched away by a cheater
+  who edits the client.
+
+**Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
+`minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`
+(digs with no trusted input are trapped even at a human pace), `page.moderation.svelte.test.ts` (the badge).
+
 ## The replay: timed moves, and a moderator who can watch a win (owner, 2026-11-17)
 
 *"register the timings of each action (place flags, mine) during each game, and send them to the server

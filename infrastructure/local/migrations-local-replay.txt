@@ -63,6 +63,7 @@ skip apps/chat-delivery-service/src/migrations/056_dm_groups_self_kind.sql DO $$
 replay apps/chat-delivery-service/src/migrations/057_dm_group_last_message.sql SET timeout, CREATE TABLE, CREATE INDEX
 replay apps/chat-delivery-service/src/migrations/058_queued_message_delivery_ran.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/chat-delivery-service/src/migrations/059_push_token_destination_indexes.sql SET timeout, transaction wrapper, CREATE INDEX
+replay apps/chat-delivery-service/src/migrations/060_pin_reset_attempt.sql SET timeout, transaction wrapper, CREATE TABLE
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql DO $$ is not schema-only
@@ -98,8 +99,8 @@ replay apps/core-service/src/migrations/032_users_mail_class.sql SET timeout, AD
 skip apps/core-service/src/migrations/033_platform_config_mail_mode.sql ALTER TABLE platform_config is not schema-only
 replay apps/core-service/src/migrations/034_account_erasure_successor.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/035_bio_erasures.sql CREATE TABLE, CREATE INDEX
-replay apps/core-service/src/migrations/037_auth_session_token_received.sql SET timeout, ADD COLUMN IF NOT EXISTS
-skip apps/core-service/src/migrations/038_auth_session_token_received_backfill.sql UPDATE auth_sessions SET is not schema-only
+replay apps/core-service/src/migrations/038_auth_session_token_received.sql SET timeout, ADD COLUMN IF NOT EXISTS
+skip apps/core-service/src/migrations/039_auth_session_token_received_backfill.sql UPDATE auth_sessions SET is not schema-only
 skip apps/social-service/src/migrations/001_permissions_bitmask.sql DO $$ is not schema-only
 replay apps/social-service/src/migrations/002_form_closed_at.sql ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/003_channels_missing_columns.sql transaction wrapper, ADD COLUMN IF NOT EXISTS
@@ -285,3 +286,8 @@ replay apps/social-service/src/migrations/190_calendar_month_projects.sql SET ti
 replay apps/social-service/src/migrations/191_payment_queue_notices.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/192_admin_queue_seen.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 skip apps/social-service/src/migrations/193_admin_queue_seen_triggers.sql CREATE OR REPLACE is not schema-only
+skip apps/social-service/src/migrations/194_live_ended_by_its_association.sql ALTER TABLE lives is not schema-only
+replay apps/social-service/src/migrations/195_moderation_journal.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
+skip apps/social-service/src/migrations/196_post_told.sql INSERT INTO post_told is not schema-only
+replay apps/social-service/src/migrations/197_minesweeper_witnessed_start.sql SET timeout, ADD COLUMN IF NOT EXISTS
+replay apps/social-service/src/migrations/198_minesweeper_honest_odds.sql SET timeout, ADD COLUMN IF NOT EXISTS

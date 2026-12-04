@@ -20,6 +20,7 @@
     Copy,
     ExternalLink,
     Radio,
+    ScrollText,
   } from '@lucide/svelte';
   import ModerationPostPreviewModal from '$lib/components/moderation/ModerationPostPreviewModal.svelte';
   import ModerationMuteDialog from '$lib/components/moderation/ModerationMuteDialog.svelte';
@@ -27,13 +28,14 @@
   import ModerationLiveBlock from '$lib/components/moderation/ModerationLiveBlock.svelte';
   import ModerationWithdrawnList from '$lib/components/moderation/ModerationWithdrawnList.svelte';
   import ModerationChatLineBlock from '$lib/components/moderation/ModerationChatLineBlock.svelte';
+  import ModerationJournalList from '$lib/components/moderation/ModerationJournalList.svelte';
   import type {
     LiveBroadcasterStanding,
     LiveCutResult,
     LiveWithdrawalLift,
     LiveWithdrawalResult,
   } from '$lib/live/types';
-  import { fetchWithdrawnBroadcasters } from '$lib/live/api';
+  import { fetchWithdrawnBroadcasters, hideLiveMessage } from '$lib/live/api';
   import { liveStateLabels } from '$lib/moderation/liveState';
   import { describeModerationRefusal } from '$lib/moderation/moderationRefusal';
   import { createLatestOnly } from '$lib/utils/latestOnly';
@@ -47,7 +49,11 @@
     deleteReportedComment,
     eraseUserBio,
     type ContentReport,
+    listModerationJournal,
+    MODERATION_JOURNAL_PAGE,
     type MutedUser,
+    type ReportedLiveChatLine,
+    type ModerationJournalRow,
   } from '$lib/moderation/api';
   import {
     listHiddenPosts,
@@ -71,7 +77,7 @@
   import { m } from '$lib/paraglide/messages';
   import { copyId } from '$lib/utils/copyId';
 
-  const TABS = ['reports', 'hidden', 'muted', 'withdrawn'] as const;
+  const TABS = ['reports', 'hidden', 'muted', 'withdrawn', 'journal'] as const;
   type Tab = (typeof TABS)[number];
 
   // `?tab=` keeps the segment across a reload; written as a shallow `goto`, see `tabQuery`.
@@ -88,6 +94,13 @@
   let withdrawnLoaded = $state(false);
   let loadingMuted = $state(false);
   let loadingHidden = $state(false);
+  /** The moderation journal (decision 13): read on first view, a page at a time, newest first. */
+  let journal = $state<ModerationJournalRow[]>([]);
+  let loadingJournal = $state(false);
+  let journalHasMore = $state(false);
+  /** The journal tab's own error, as the withdrawn tab keeps its own. */
+  let journalError = $state('');
+  const beginJournalLoad = createLatestOnly();
   let error = $state('');
   let processingId = $state<string | null>(null);
   /** Resolved display names keyed by user ID. */
@@ -131,7 +144,35 @@
     // Arriving on `?tab=hidden|muted`: the other lists load on first view, so load the open one.
     if (tab === 'muted') void loadMuted();
     if (tab === 'hidden') void loadHidden();
+    if (tab === 'journal') void loadJournal();
   });
+
+  /**
+   * Reads the journal: from the top (`more` false, a refresh) or the page after the rows held. A
+   * newer read supersedes an older one, so a refresh racing a "show more" never interleaves pages.
+   */
+  async function loadJournal(more = false) {
+    const isCurrent = beginJournalLoad();
+    const offset = more ? journal.length : 0;
+    loadingJournal = true;
+    journalError = '';
+    try {
+      const page = await listModerationJournal(offset);
+      if (!isCurrent()) {
+        Log.d('admin.moderation.loadJournal', 'a newer load superseded this answer - ignored');
+        return;
+      }
+      journal = more ? [...journal, ...page] : page;
+      journalHasMore = page.length === MODERATION_JOURNAL_PAGE;
+      Log.d('admin.moderation.loadJournal', `${page.length} rows at offset ${offset}`);
+    } catch (e) {
+      if (!isCurrent()) return;
+      Log.w('admin.moderation.loadJournal failed', e);
+      journalError = m.moderation_journal_error();
+    } finally {
+      if (isCurrent()) loadingJournal = false;
+    }
+  }
 
   /** Resolves a set of user IDs to display names asynchronously. */
   async function resolveNames(ids: string[]) {
@@ -240,6 +281,7 @@
     if (t === 'hidden' && hiddenPosts.length === 0) void loadHidden();
     // Read on every visit: a withdrawal is rare and the list is the lift's door - never a stale one.
     if (t === 'withdrawn') void loadWithdrawn();
+    if (t === 'journal' && journal.length === 0) void loadJournal();
   }
 
   async function handleReview(reportId: string, action: 'reviewed' | 'dismissed') {
@@ -528,6 +570,29 @@
     await loadReports();
   }
 
+  /**
+   * A reported chat line hidden from its report row (decision 18): the line is erased on its live
+   * wherever it is still served, and the server closes every open report on it - also after the
+   * live ended. Then the queue is read again.
+   */
+  async function handleChatLineHide(line: ReportedLiveChatLine) {
+    Log.d('admin.moderation.handleChatLineHide', `${line.messageId} on ${line.liveId}`);
+    try {
+      const hidden = await hideLiveMessage(line.liveId, line.messageId);
+      // An open live's hide closes no report: the toast says what the server did.
+      showToast(
+        hidden.closedReports > 0
+          ? m.moderation_chat_line_hidden_closed()
+          : m.moderation_chat_line_hidden(),
+        'info'
+      );
+    } catch (e) {
+      Log.w('admin.moderation.handleChatLineHide', `refused: ${String(e)}`);
+      showToast(m.moderation_chat_line_hide_failed(), 'error');
+    }
+    await loadReports();
+  }
+
   /** A broadcaster's right was given back from a report row: say what the server did, then re-read. */
   async function handleLiveLifted(result: LiveWithdrawalLift) {
     Log.d(
@@ -579,15 +644,20 @@
         if (tab === 'reports') void loadReports();
         else if (tab === 'hidden') void loadHidden();
         else if (tab === 'withdrawn') void loadWithdrawn();
+        else if (tab === 'journal') void loadJournal();
         else void loadMuted();
       }}
-      disabled={loadingReports || loadingHidden || loadingMuted || loadingWithdrawn}
+      disabled={loadingReports ||
+        loadingHidden ||
+        loadingMuted ||
+        loadingWithdrawn ||
+        loadingJournal}
       class="ui-icon-button border-cn-border text-text-muted hover:text-text-main rounded-xl border transition-colors disabled:opacity-40"
       aria-label={m.moderation_refresh()}
     >
       <RefreshCw
         size={18}
-        class={loadingReports || loadingHidden || loadingMuted || loadingWithdrawn
+        class={loadingReports || loadingHidden || loadingMuted || loadingWithdrawn || loadingJournal
           ? 'animate-spin'
           : ''}
       />
@@ -627,6 +697,7 @@
       badge: withdrawnLoaded ? withdrawn.length : 0,
       badgeClass: 'bg-red-500 text-white',
     },
+    { key: 'journal', label: m.moderation_journal_tab(), icon: ScrollText },
   ]}
   value={tab}
   onSelect={switchTab}
@@ -732,7 +803,10 @@
 
             <!-- The reported chat line: its integrity, and the live it was written in -->
             {#if report.contentType === 'live_chat'}
-              <ModerationChatLineBlock line={report.liveChat ?? null} />
+              <ModerationChatLineBlock
+                line={report.liveChat ?? null}
+                onHide={report.status === 'pending' ? handleChatLineHide : undefined}
+              />
             {/if}
 
             <!-- Content preview -->
@@ -1228,6 +1302,21 @@
     {formatDate}
     reasonLabel={(code) => reasonLabel[code] ?? code}
     onLifted={handleLiveLifted}
+  />
+{/if}
+
+{#if tab === 'journal'}
+  {#if journalError}
+    <div class="bg-red-err/10 text-red-err border-red-err/30 mb-6 rounded-xl border p-4 text-sm">
+      {journalError}
+    </div>
+  {/if}
+  <ModerationJournalList
+    rows={journal}
+    loading={loadingJournal}
+    hasMore={journalHasMore}
+    {formatDate}
+    onMore={() => void loadJournal(true)}
   />
 {/if}
 

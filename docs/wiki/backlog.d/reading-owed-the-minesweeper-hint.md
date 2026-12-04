@@ -1,6 +1,8 @@
 ## Reading owed - the Minesweeper pages, levels, bulb and tutorial read well on a phone (2026-11-25)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
@@ -41,3 +43,5 @@ the end) and a Debutant game finished without guessing (item 7's last clause). T
 before the first dig; the current one draws it dimmed until the first dig (`hintReady`,
 [minesweeper](../frontend/modules/minesweeper.md)), which is what item 2 says - so item 2 is read again
 on the next alpha.
+
+**2026-11-29, `1.8.4-alpha.1`:** read on both phones, see [device-verification](../device-verification.md): the tutorial path, lesson 1, the mode sheet, the lamp and a game on each level PASS on the Mi 9T and the iPhone 12 (items 1, 2, 4, 6 to 9, 11 and 13 as far as the sitting went); no game was played to its end, so item 3 (five presses) and the ranked path are not closed.

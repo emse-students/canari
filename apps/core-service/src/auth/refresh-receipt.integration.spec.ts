@@ -3,7 +3,7 @@
 /**
  * THE PREVIOUS REFRESH TOKEN IS ANSWERED UNTIL THE CURRENT ONE IS PROVEN RECEIVED - against a real
  * PostgreSQL, through a real TypeORM DataSource (docs/wiki/sessions.md, "The previous token is answered
- * until the current one is proven received"). Migration 037 applied over the table an older release
+ * until the current one is proven received"). Migration 038 applied over the table an older release
  * built and replayed; the rotation clearing the receipt in the SAME statement that changes `tokenId`;
  * the receipt write conditional on the token it names, so a receipt and a rotation racing on one row
  * can never mark the token the rotation just issued - none of which the in-memory spec can vouch for.
@@ -29,12 +29,12 @@ const URL = process.env.CORE_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
 const MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '037_auth_session_token_received.sql'),
+  join(__dirname, '..', 'migrations', '038_auth_session_token_received.sql'),
   'utf8'
 );
 /** The backfill: a rotation older than the old 60 s clock keeps today's verdict across the deploy. */
 const BACKFILL = readFileSync(
-  join(__dirname, '..', 'migrations', '038_auth_session_token_received_backfill.sql'),
+  join(__dirname, '..', 'migrations', '039_auth_session_token_received_backfill.sql'),
   'utf8'
 );
 const PUSH_END_MIGRATION = readFileSync(
@@ -60,7 +60,7 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
-    // The column is the MIGRATION's, not `synchronize`'s: dropped, then 037 and 038 applied over a
+    // The column is the MIGRATION's, not `synchronize`'s: dropped, then 038 and 039 applied over a
     // table with live rows - each TWICE, as the deploy ledger replays a file whose successor failed.
     // Three pre-deploy rows: rotated a day ago, rotated 10 s ago, never rotated.
     await ds.query(`ALTER TABLE auth_sessions DROP COLUMN "tokenReceivedAt"`);

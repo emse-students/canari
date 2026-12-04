@@ -964,7 +964,7 @@ export class SqliteStorage implements IStorage {
         ...(typeof r.name_renamed_by === 'string' ? { nameRenamedBy: r.name_renamed_by } : {}),
       }),
       // JSON TEXT, validated on the way out: an unreadable value reads as nothing owed.
-      ...nameSyncField(parseNameSync(r.name_sync)),
+      ...nameSyncField(parseNameSync(r.name_sync, r.id)),
       // NULL is a state of its own here (no seed: a backup import or an older build), never read as 0.
       localReadSeed: parseLocalReadSeed(r.local_read_seed),
       // "Mes notes", or nothing: any other value is an ordinary conversation.

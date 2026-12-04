@@ -1,6 +1,8 @@
 ## P2 - an answer on the call ring waited for every conversation's catch-up before the screen and the join (2026-11-28)
 
-target: 1.8.5
+target: 1.8.6
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
@@ -12,3 +14,5 @@ _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 - `[Call] timing: group ... current (epoch-reached) after N ms` - in well under the drain's `[QUEUE] Drain complete` time, with no `AHEAD of the server` or `could not be read` line, no pull asked by the wait (`a pull is asked for it`), and never `call=... not joined` (an answer of the wait: behind, ahead, not held, epoch unknown);
 - `[CallAccept] timing: joined the room` and the `E2E proven` line's suffix against the 10.7 s + 2.3 s of 1.8.2;
 - a hang-up on the connecting screen before the join: the screen closes at once, `hangup notice of ... held until its group is proven current` then the notice sent, the caller's call ended.
+
+_2026-12-03: the one chain left in code - the wait's own pull (`pullForGroup`) resolved at the whole drain, never at its listing - is cut in 1.8.6 ([reading](reading-owed-call-answer-pull-ends-at-listing.md))._

@@ -18,7 +18,27 @@ import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
-import { implausiblePace, timingsFault, type TimedMove } from './minesweeper.timings';
+import {
+  cheatVerdict,
+  createCheatWatch,
+  leapFault,
+  paceFault,
+  rhythmFault,
+  watchReveal,
+} from './cheat';
+import {
+  implausiblePace,
+  timingsFault,
+  witnessedStart,
+  type TimedMove,
+} from './minesweeper.timings';
+import { journalModerationAct } from '../moderation/moderation-journal';
+import {
+  REJECTION_WINDOW_MS,
+  REPEATED_REJECTIONS,
+  reviewReasons,
+  type ReviewReason,
+} from './minesweeper.review';
 import {
   CHALLENGE as BOARD_CONFIG,
   LATEST_GENERATOR_VERSION,
@@ -125,6 +145,13 @@ export class MinesweeperService {
     await this.challenges.query(
       `UPDATE minesweeper_challenges SET status = 'played'
        WHERE id = $1 AND "userId" = $2 AND status IN ('open', 'expired')`,
+      [challengeId, userId]
+    );
+    // WHEN THE SERVER HEARD THE GAME BEGIN: kept the first time only, so a repeated report (a retry, a
+    // second device) never moves it later. It is the anchor `witnessedStart` measures a win against.
+    await this.challenges.query(
+      `UPDATE minesweeper_challenges SET "playedAt" = now()
+       WHERE id = $1 AND "userId" = $2 AND "playedAt" IS NULL`,
       [challengeId, userId]
     );
     this.logger.debug(`minesweeper challenge started reported user=${userId} id=${challengeId}`);
@@ -244,6 +271,37 @@ export class MinesweeperService {
   }
 
   /**
+   * Stores a challenge as rejected and says so when this account keeps being refused. A forger tuning a
+   * script against the thresholds is refused again and again, and each refusal is otherwise one line among
+   * thousands: the third inside a day is a line of its own, which a moderator can search for.
+   */
+  private async rejectChallenge(challenge: MinesweeperChallenge, userId: string): Promise<void> {
+    challenge.status = 'rejected';
+    await this.challenges.save(challenge);
+    const since = new Date(Date.now() - REJECTION_WINDOW_MS);
+    const counts = await this.rejectionsSince([userId], since);
+    const refused = counts.get(userId) ?? 0;
+    if (refused >= REPEATED_REJECTIONS) {
+      this.logger.warn(
+        `minesweeper repeated rejections user=${userId} refused_last_24h=${refused}`
+      );
+    }
+  }
+
+  /** Refused challenges per account since `since`: an issue time, as the challenge keeps no other. */
+  private async rejectionsSince(userIds: string[], since: Date): Promise<Map<string, number>> {
+    const rows = (await this.challenges.query(
+      `SELECT "userId", COUNT(*)::int AS n FROM minesweeper_challenges
+       WHERE "userId" = ANY($1) AND status = 'rejected' AND "startedAt" > $2
+       GROUP BY "userId"`,
+      [userIds, since]
+    )) as Array<{ userId?: string; n?: number | string }>;
+    const out = new Map<string, number>();
+    for (const r of rows) if (r?.userId) out.set(r.userId, Number(r.n ?? 0));
+    return out;
+  }
+
+  /**
    * Verifies a claimed clear: regenerates the board from the challenge seed, replays the moves, checks
    * the timings, and records the CLAIMED duration when valid.
    *
@@ -278,8 +336,7 @@ export class MinesweeperService {
     const now = new Date();
     const serverDurationMs = now.getTime() - challenge.startedAt.getTime();
     if (dto.claimedDurationMs < MIN_DURATION_MS) {
-      challenge.status = 'rejected';
-      await this.challenges.save(challenge);
+      await this.rejectChallenge(challenge, userId);
       this.logger.warn(
         `minesweeper reject too_fast user=${userId} id=${challengeId} claimed=${dto.claimedDurationMs}`
       );
@@ -288,8 +345,7 @@ export class MinesweeperService {
 
     // Reject claims that beat the server clock by more than tiny skew (impossible play).
     if (dto.claimedDurationMs > serverDurationMs + CLIENT_CLOCK_SKEW_MS) {
-      challenge.status = 'rejected';
-      await this.challenges.save(challenge);
+      await this.rejectChallenge(challenge, userId);
       throw new BadRequestException('Claimed duration exceeds server elapsed time');
     }
 
@@ -297,12 +353,30 @@ export class MinesweeperService {
     // cheaper test, and a log that fails it is no record of a game whatever the board says.
     const fault = timingsFault(dto.moves, dto.claimedDurationMs);
     if (fault !== null) {
-      challenge.status = 'rejected';
-      await this.challenges.save(challenge);
+      await this.rejectChallenge(challenge, userId);
       this.logger.warn(
         `minesweeper reject ${fault} user=${userId} id=${challengeId} claimed=${dto.claimedDurationMs} last=${dto.moves[dto.moves.length - 1]?.t ?? 'none'}`
       );
       throw new BadRequestException(`Move timings do not match the game: ${fault}`);
+    }
+
+    // A pace, hops between distant regions, or a rhythm no hand makes, that no hand holds (`cheat.ts`, owner 2026-12-02): a loop opening
+    // the board from the console. Checked before the replay, which is the expensive part, and refused
+    // whatever the board says.
+    const rhythm = rhythmFault(dto.moves);
+    const handFault = paceFault(dto.moves.map((m) => m.t))
+      ? 'impossible_pace'
+      : leapFault(dto.moves)
+        ? 'impossible_leaps'
+        : rhythm
+          ? `impossible_${rhythm}`
+          : null;
+    if (handFault) {
+      await this.rejectChallenge(challenge, userId);
+      this.logger.warn(
+        `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${dto.moves.length} claimed=${dto.claimedDurationMs}`
+      );
+      throw new BadRequestException('Solve verification failed: implausible');
     }
 
     const moves: MinesweeperMove[] = dto.moves.map((m) => ({
@@ -327,6 +401,7 @@ export class MinesweeperService {
       throw new ServiceUnavailableException('Challenge was issued with an unknown generator');
     }
 
+    const watch = createCheatWatch();
     const result = verifySolve(
       challenge.seed,
       moves,
@@ -335,7 +410,11 @@ export class MinesweeperService {
         height: challenge.height,
         mineCount: challenge.mineCount,
       },
-      challenge.generatorVersion as GeneratorVersion
+      challenge.generatorVersion as GeneratorVersion,
+      // Each reveal is judged on the board as the player saw it: a guess that survives adds its odds.
+      (board, move) => {
+        if (move.type === 'reveal') watchReveal(watch, board, move.y * board.width + move.x);
+      }
     );
 
     if (result.generation?.fellBack) {
@@ -347,16 +426,25 @@ export class MinesweeperService {
     }
 
     if (!result.ok) {
-      challenge.status = 'rejected';
-      await this.challenges.save(challenge);
+      await this.rejectChallenge(challenge, userId);
       this.logger.warn(
         `minesweeper reject replay user=${userId} id=${challengeId} reason=${result.reason}`
       );
       throw new BadRequestException(`Solve verification failed: ${result.reason ?? 'invalid'}`);
     }
 
+    // A win that survived more guesses than luck allows (`cheat.ts`): one chance in a million of an honest game.
+    if (cheatVerdict(watch) === 'odds') {
+      await this.rejectChallenge(challenge, userId);
+      this.logger.warn(
+        `minesweeper reject cheat_odds user=${userId} id=${challengeId} guesses=${watch.guesses} odds=${Math.exp(watch.logOdds).toExponential(2)}`
+      );
+      throw new BadRequestException('Solve verification failed: implausible');
+    }
+
     const durationMs = dto.claimedDurationMs;
     const gapMs = serverDurationMs - durationMs;
+    const witnessed = witnessedStart(challenge.playedAt ?? null, now, durationMs);
     if (now.getTime() > challenge.expiresAt.getTime()) {
       // Accepted, and visible: a win delivered after the challenge's window. Real age only - never
       // the `expired` label, which a later start gives to every normal game's challenge.
@@ -379,6 +467,8 @@ export class MinesweeperService {
       durationMs,
       moveCount: moves.length,
       verifiedAt: now,
+      witnessed,
+      honestOdds: Math.exp(watch.logOdds),
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -398,7 +488,7 @@ export class MinesweeperService {
     }
     await this.keepReplay(score.id, dto.moves);
     this.logger.log(
-      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length}`
+      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed}`
     );
 
     const personalBestMs = previousBest
@@ -501,7 +591,13 @@ export class MinesweeperService {
    * is `users.promo` - the cursus' entry year, the one column populated in production - so only an
    * account WITH a cursus can appear in a promo ranking; ranks are then counted inside that promo.
    */
-  async leaderboard(limit = LEADERBOARD_LIMIT, viewerId?: string, offset = 0, promo?: number) {
+  async leaderboard(
+    limit = LEADERBOARD_LIMIT,
+    viewerId?: string,
+    offset = 0,
+    promo?: number,
+    isAdmin = false
+  ) {
     const capped = Math.min(Math.max(limit, 1), 50);
     const start = Math.max(Math.trunc(offset) || 0, 0);
     const rows: Array<{
@@ -510,6 +606,8 @@ export class MinesweeperService {
       durationMs: number;
       moveCount: number;
       verifiedAt: Date;
+      witnessed: boolean | null;
+      honestOdds: number | null;
     }> = await this.scores.query(
       `
       SELECT DISTINCT ON (s."userId")
@@ -517,7 +615,9 @@ export class MinesweeperService {
         s."userId" AS "userId",
         s."durationMs" AS "durationMs",
         s."moveCount" AS "moveCount",
-        s."verifiedAt" AS "verifiedAt"
+        s."verifiedAt" AS "verifiedAt",
+        s.witnessed AS witnessed,
+        s."honestOdds" AS "honestOdds"
       FROM minesweeper_scores s
       WHERE NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
         AND ${sameSideAsSql(viewerId, 's."userId"')}
@@ -543,6 +643,20 @@ export class MinesweeperService {
       }
     }
 
+    // WHAT A MODERATOR IS ASKED TO READ (`minesweeper.review.ts`): only a global admin is told, and only
+    // for the top places, so the refusals are counted for the players of this page only when asked.
+    const refused =
+      isAdmin && userIds.length > 0
+        ? await this.rejectionsSince(userIds, new Date(Date.now() - REJECTION_WINDOW_MS))
+        : new Map<string, number>();
+    const reviewOf = (r: (typeof top)[number], rank: number): ReviewReason[] =>
+      reviewReasons({
+        rank,
+        witnessed: r.witnessed ?? null,
+        honestOdds: r.honestOdds ?? null,
+        rejections: refused.get(r.userId) ?? 0,
+      });
+
     return {
       total: rows.length,
       entries: top.map((r, i) => ({
@@ -554,6 +668,7 @@ export class MinesweeperService {
         durationMs: r.durationMs,
         moveCount: r.moveCount,
         verifiedAt: new Date(r.verifiedAt).toISOString(),
+        ...(isAdmin ? { review: reviewOf(r, start + i + 1) } : {}),
       })),
     };
   }
@@ -727,7 +842,16 @@ export class MinesweeperService {
   async removeScore(scoreId: string, adminId: string) {
     const score = await this.scores.findOne({ where: { id: scoreId } });
     if (!score) throw new NotFoundException('Score not found');
-    await this.scores.delete({ id: scoreId });
+    // The platform admin's act, journaled in the delete's transaction (decision 13).
+    await this.scores.manager.transaction(async (m) => {
+      await journalModerationAct(m, {
+        act: 'game_score_removed',
+        capacity: 'platform',
+        actorId: adminId,
+        target: { kind: 'game_score', id: scoreId, playerId: score.userId },
+      });
+      await m.delete(MinesweeperScore, { id: scoreId });
+    });
     this.logger.warn(
       `minesweeper score removed id=${scoreId} user=${score.userId} ms=${score.durationMs} by=${adminId}`
     );
@@ -785,6 +909,8 @@ export class MinesweeperService {
       generatorVersion: challenge.generatorVersion,
       config: { width: challenge.width, height: challenge.height, mineCount: challenge.mineCount },
       moves: replay.moves,
+      // What the ranking cannot tell: whether the server saw the game begin. A moderator's to read.
+      ...(isAdmin ? { witnessed: score.witnessed } : {}),
     };
   }
 
@@ -795,17 +921,34 @@ export class MinesweeperService {
   async ban(userId: string, reason: string | undefined, adminId: string) {
     if (userId === adminId) throw new BadRequestException('You cannot ban yourself');
     const trimmed = reason?.trim();
-    await this.bans.save(
-      this.bans.create({ userId, reason: trimmed ? trimmed : null, bannedBy: adminId })
-    );
+    await this.bans.manager.transaction(async (m) => {
+      await m.save(
+        this.bans.create({ userId, reason: trimmed ? trimmed : null, bannedBy: adminId })
+      );
+      await journalModerationAct(m, {
+        act: 'game_banned',
+        capacity: 'platform',
+        actorId: adminId,
+        target: { kind: 'user', id: userId },
+        reason: trimmed,
+      });
+    });
     this.logger.warn(`minesweeper ban user=${userId} by=${adminId} reason=${trimmed ?? '-'}`);
     return { banned: true, userId };
   }
 
   /** Lifts a ban. 404 when there was none, so a stale list cannot report a success that did nothing. */
   async unban(userId: string, adminId: string) {
-    const result = await this.bans.delete({ userId });
-    if (!result.affected) throw new NotFoundException('That user is not banned');
+    await this.bans.manager.transaction(async (m) => {
+      const result = await m.delete(MinesweeperBan, { userId });
+      if (!result.affected) throw new NotFoundException('That user is not banned');
+      await journalModerationAct(m, {
+        act: 'game_unbanned',
+        capacity: 'platform',
+        actorId: adminId,
+        target: { kind: 'user', id: userId },
+      });
+    });
     this.logger.warn(`minesweeper unban user=${userId} by=${adminId}`);
     return { banned: false, userId };
   }

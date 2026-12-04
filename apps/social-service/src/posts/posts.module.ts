@@ -19,6 +19,7 @@ import { RepublicationsService } from './republications.service';
 import { RepublicationsController } from './republications.controller';
 import { PersonalRepublicationsService } from './personal-republications.service';
 import { MemberRepost } from './entities/member-repost.entity';
+import { PostTold } from './entities/post-told.entity';
 import { MemberRepostNotice } from './entities/member-repost-notice.entity';
 import { UserRepostSetting } from './entities/user-repost-setting.entity';
 import { MemberRepostsService } from './member-reposts.service';
@@ -43,6 +44,7 @@ import { ModerationModule } from '../moderation/moderation.module';
       PostRepublication,
       MemberRepost,
       MemberRepostNotice,
+      PostTold,
       UserRepostSetting,
     ]),
     ConfigModule,

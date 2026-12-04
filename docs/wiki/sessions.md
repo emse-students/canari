@@ -92,7 +92,7 @@ refresh and a restore-key registration racing it ([account-restore](account-rest
 carrying both tokens, and every access token now carries `rti` - the `jti` of the refresh token
 minted with it. `sessionOfToken` (`/api/auth/verify` and every session route) already reads the row
 by `sid`; when the token's `rti` equals the row's `tokenId` and no receipt is recorded, it writes
-`tokenReceivedAt` (migration 037) with ONE conditional `UPDATE ... WHERE id = :id AND "tokenId" =
+`tokenReceivedAt` (migration 038) with ONE conditional `UPDATE ... WHERE id = :id AND "tokenId" =
 :rti AND "tokenReceivedAt" IS NULL`. Once per rotation; the rotating `UPDATE` clears it in the SAME
 statement that changes `tokenId`, so a receipt can only ever name the token it was written for - a
 receipt racing a rotation either lands first (and is cleared) or matches no row
@@ -208,20 +208,20 @@ nothing (the row is untouched, so a receipt racing the read serializes either wa
 the one that came first), every retry of a lost answer converges on one token, and the access token
 of the reissue carries that same `rti`, so its use proves the receipt like the original's would.
 
-**The migrations: 037 is plain, 038 is HELD.** 037 adds one nullable `TIMESTAMPTZ` with no default -
+**The migrations: 038 is plain, 039 is HELD.** 038 adds one nullable `TIMESTAMPTZ` with no default -
 a catalog change, no table rewrite - under `SET lock_timeout = '5s'` (every verify and every session
-route reads `auth_sessions`), idempotent (`ADD COLUMN IF NOT EXISTS`). 038 is its BACKFILL, kept apart
-so 037 stays schema-only for the local replay: `SET "tokenReceivedAt" = now()` where the last rotation
+route reads `auth_sessions`), idempotent (`ADD COLUMN IF NOT EXISTS`). 039 is its BACKFILL, kept apart
+so 038 stays schema-only for the local replay: `SET "tokenReceivedAt" = now()` where the last rotation
 is more than 60 s old and nothing is recorded yet - one statement under the same `lock_timeout`,
 idempotent (NULL rows only), measured read-only on production on 2026-12-02 at 552 rows, 494 of them
-matching, so no batching. The judge does not match an `UPDATE`, so 038 carries
+matching, so no batching. The judge does not match an `UPDATE`, so 039 carries
 `-- canari:hold-for-owner` by the author's call ([cicd](cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)):
 it is approved after a pass on dev. `now()` is the database's clock and `rotatedAt` core-service's,
 on the same host: a skew moves only a rotation at the 60 s edge.
 
 **A receipt counts only for the rotation it follows - an order of events, not a duration.** A
 release that predates the column ROTATES without clearing it: the old core-service still serving
-between the deploy's migrations and its `up -d`, or after a rollback. A row backfilled by 038 and then
+between the deploy's migrations and its `up -d`, or after a rollback. A row backfilled by 039 and then
 rotated by that code would carry a receipt OLDER than its rotation, and its previous token - a client
 whose answer was lost - would be an immediate replay. So `isCurrentTokenReceived` reads a receipt only
 when it is not older than `rotatedAt`, and the receipt write's `WHERE` re-records one that is
@@ -410,10 +410,10 @@ one generation behind); `older` is a token spent two or more rotations ago, a re
 cleared by reading, 2026-10-06:** no second JS context refreshes (the Rust side and the Swift/Kotlin
 code never call `/api/auth/refresh`; `bench.rs` only deletes the stored key), `_pendingRefresh` is set
 synchronously and cleared only after the awaited store write, every other caller goes through
-`refresh()`. **Open, by construction and not yet observed:** a lost response older than the grace
-window is revoked as a replay; if the next replay line reads `presented=previous` with a large
-`rotatedAgo`, the fix is to end the grace on proof of receipt rather than on a clock. Not built before
-that line has been seen. **Seen 2026-12-02 (nine lines in 48 h) and built:**
+`refresh()`. **A lost response older than the grace window is revoked as a replay - OBSERVED
+2026-12-02:** nine `presented=previous` lines in 48 h of production `1.8.4`, `rotatedAgo` from 728 s
+to 237006 s, seven of them native (six iPhones), none `older`. The fix named here - end the grace on
+proof of receipt rather than on a clock - is built:
 [the previous token is answered until the current one is proven received](#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02).
 
 ## The cookie's own attributes are a DEPLOYMENT fact, not a per-request one
@@ -512,6 +512,16 @@ infers the other's platform, and nothing is learnt by being refused.
   `tauri.localhost` shell against a plain-HTTP API (`onlyCarriedCredentialCanExist`): there the empty
   store IS the answer, so a cold start with no saved user sends no recovery refresh
   (`hasStoredSession`, 2026-11-13); macOS and Linux still ask, their cookie never measured.
+  **Both askers go through ONE decision, `recoverSessionWithoutSavedUser` (2026-12-02).** The
+  2026-11-13 guard lived in `hasStoredSession`, which only the login screen calls; the root `load`
+  of a cold start on any other path called `refresh` directly, so a signed-out iPhone still sent a
+  refresh with nothing to carry at every launch. Production `1.8.4`, 48 h: 62 `Refresh refused for
+  the NATIVE app: no canari_refresh cookie. cookies=[] x-canari-refresh=absent`, 54 of them from
+  `tauri://localhost` (iPhones and iPads, 43 of those on `1.8.3`). Each is a device already signed
+  out - its saved user was empty, so `notifySessionExpired` (gated on one) signed nobody out - and
+  about half are followed within minutes by a sign-in, several of them minutes after the same
+  account's `Refresh token replay detected` (the entry linked above). The eight Android lines are
+  the cookie path's own witness (an empty jar the page cannot see) and stay.
 
 **What it costs, stated plainly:** on those platforms the credential is readable by the app's own
 JavaScript instead of being `httpOnly`. It is the same trade Android already makes in substance - its
@@ -1083,8 +1093,8 @@ which also holds **the contract a site implements**. This section is what Canari
   The audit line names the dest by its allowlist pattern (`/albums/{uuid}`), never by an album id.
   Each MiConnect site also declares its own sign-in entry, `signIn: { path, returnParam }`
   (MiGallery `/api/auth/login` reading `redirectTo`; Sky and Le Cercle `/auth/login`, reading no
-  return path). A site is minted for only while its `handoff` flag is true; **MiGallery's is true since 2026-11-14, every other flag ships
-  false**. A flag goes on only when core-service runs MiConnect's access check at mint (F3-bound,
+  return path). A site is minted for only while its `handoff` flag is true; **MiGallery's is true since 2026-11-14, Le Cercle's and Sky's
+  since 2026-12-03, Portail-etu's is false** (it signs in through nothing). A flag goes on only when core-service runs MiConnect's access check at mint (F3-bound,
   above - without it a handoff bypasses MiConnect's decisions), the site's provider `sub_mode` was read as `hashed_user_id`, and the site's
   redemption is live with handoff sessions MARKED and stepped up through a MiConnect sign-in before
   any state-changing action - the answer to login CSRF ([the design note](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md),

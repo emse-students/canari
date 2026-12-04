@@ -62,7 +62,7 @@ export class AuthSession {
   /**
    * When {@link tokenId} was first proven RECEIVED: an access token minted beside it (its `rti`
    * claim) was presented to `/api/auth/verify` or a session route. Null from the rotation that
-   * issued it until then (migration 037).
+   * issued it until then (migration 038).
    *
    * It is what ends {@link previousTokenId}'s acceptance - a durable fact, never a clock: before it,
    * nobody is known to hold the current token, so the previous one's holder is answered with it;

@@ -75,7 +75,7 @@ double refresh is routine: exactly one wins, and the loser presents a token one 
 through no fault of anyone, and a phone whose rotation answer was lost comes back hours later with
 the token it sent. `previousTokenId` keeps the replaced token answerable - the server hands back the
 **current** token without rotating again - until `tokenReceivedAt` records that the current one was
-RECEIVED: the first use of an access token whose `rti` claim names it (migration 037, since
+RECEIVED: the first use of an access token whose `rti` claim names it (migration 038, since
 2026-12-02; a 60 s clock until then). Only a token two rotations old, or the previous one after that
 receipt, counts as theft ([sessions](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)).
 

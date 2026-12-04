@@ -1483,7 +1483,7 @@ export class AuthController {
    * A database failure is NOT an answer and is not turned into one: it propagates, nginx's
    * `auth_request` then fails the request with a 5xx, and a client keeps its session on a 5xx.
    *
-   * A token carrying `rti` (every one minted since migration 037) is also the proof that the refresh
+   * A token carrying `rti` (every one minted since migration 038) is also the proof that the refresh
    * token minted beside it was received - `isLive` records it, which ends the previous refresh token's
    * acceptance (`docs/wiki/sessions.md`). A token without it proves nothing, and is still live.
    */

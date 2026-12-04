@@ -80,7 +80,12 @@ describe('the automatic restart - decided by the typed code', () => {
 });
 
 describe('the account-wide forgot-PIN reset - withheld where the device restart is the remedy', () => {
-  const none = { otherAccountState: false, keyReadRefused: false, restartOffered: false };
+  const none = {
+    otherAccountState: false,
+    keyReadRefused: false,
+    restartOffered: false,
+    resealOwedElsewhere: false,
+  };
 
   it('is offered on an ordinary gate', () => {
     expect(offersForgotPinReset(none)).toBe(true);
@@ -90,6 +95,13 @@ describe('the account-wide forgot-PIN reset - withheld where the device restart 
     expect(offersForgotPinReset({ ...none, otherAccountState: true })).toBe(false);
     expect(offersForgotPinReset({ ...none, keyReadRefused: true })).toBe(false);
     expect(offersForgotPinReset({ ...none, restartOffered: true })).toBe(false);
+  });
+
+  it('is withheld while another tab holds an interrupted re-seal - it would wipe what that tab can finish', () => {
+    // `reseal_owed_elsewhere` offers no restart, so `restartOffered` alone would have turned the
+    // account-wide reset ON exactly then (delta review of #4381).
+    expect(offersDeviceRestart('reseal_owed_elsewhere')).toBe(false);
+    expect(offersForgotPinReset({ ...none, resealOwedElsewhere: true })).toBe(false);
   });
 
   it('stays offered on the saved/biometric `hardware_key_unavailable` path (no restart offered there)', () => {
@@ -164,9 +176,12 @@ describe('runDeviceRestart - the forgot-PIN reset LOCAL half, and only it', () =
     // The next sign-in: the server still holds the account's PIN (its salt is not the empty one).
     const commit = vi.fn(async () => {});
     const rollback = vi.fn(async () => {});
+    const fence = vi.fn(async () => 'fenced' as const);
     const outcome = await settleUnsettledPinReset({
       adopt: async () => state.journal,
       serverSaltFingerprint: async () => 'f'.repeat(64),
+      // Never asked: a restart's no-PIN basis was never an attempt the server could apply.
+      fence,
       commit,
       rollback,
       log: quiet,
@@ -174,6 +189,7 @@ describe('runDeviceRestart - the forgot-PIN reset LOCAL half, and only it', () =
     expect(outcome).toBe('committed_pin_chosen');
     expect(commit).toHaveBeenCalledTimes(1);
     expect(rollback).not.toHaveBeenCalled();
+    expect(fence).not.toHaveBeenCalled();
   });
 });
 

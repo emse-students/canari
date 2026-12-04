@@ -219,6 +219,9 @@
           generator: String(data.generatorVersion),
           moves: String(data.moves.length),
         })}
+        {#if data.witnessed === false}
+          <span data-testid="replay-unwitnessed">{m.minesweeper_replay_unwitnessed()}</span>
+        {/if}
       </p>
 
       <!-- The stage takes every pixel the controls leave. The grid keeps its natural size (the game's cell size) inside a

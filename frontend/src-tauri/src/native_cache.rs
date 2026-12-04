@@ -69,6 +69,9 @@ pub(crate) enum Purpose {
     /// the app's stores seal, in a file the extension reads and writes with the app shut.
     #[cfg(any(target_os = "ios", test))]
     AnnouncedLedger,
+    /// The `groups` of `group_names.json` (`commands/group_names.rs`): the names this account's
+    /// groups carry on the device, which the server is never told (sealed names, slice B).
+    GroupNames,
 }
 
 impl Purpose {
@@ -82,6 +85,7 @@ impl Purpose {
             Purpose::QuickReply => b"canari/native-cache/v1/quick-reply",
             #[cfg(any(target_os = "ios", test))]
             Purpose::AnnouncedLedger => b"canari/native-cache/v1/announced-ledger",
+            Purpose::GroupNames => b"canari/native-cache/v1/group-names",
         }
     }
 }

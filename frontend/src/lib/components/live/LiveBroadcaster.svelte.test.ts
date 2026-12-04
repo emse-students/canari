@@ -109,6 +109,7 @@ beforeEach(() => {
       liveId,
       messageId,
       hidden: true as const,
+      closedReports: 0,
     }));
   for (const level of ['debug', 'log', 'warn'] as const) {
     vi.spyOn(console, level).mockImplementation(() => {});

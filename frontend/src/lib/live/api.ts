@@ -85,6 +85,16 @@ export function isLiveCut(error: unknown): boolean {
   return error instanceof LiveRefusalError && error.kind === 'ended' && error.endReason === 'cut';
 }
 
+/**
+ * Whether `error` is the `410` of a live a holder of its association ended - not its broadcaster
+ * (owner, 2026-11-15, decision 7): the broadcaster's end screen says the association stopped it.
+ */
+export function isLiveEndedByAssociation(error: unknown): boolean {
+  return (
+    error instanceof LiveRefusalError && error.kind === 'ended' && error.endReason === 'association'
+  );
+}
+
 /** Whether `error` is a lives refusal of that kind - the one test a screen needs. */
 export function isLiveRefusal(error: unknown, kind: LiveRefusalKind): error is LiveRefusalError {
   return error instanceof LiveRefusalError && error.kind === kind;
@@ -138,6 +148,7 @@ export function classifyLiveRefusal(
 
 const LIVE_END_REASONS: ReadonlySet<string> = new Set<LiveEndReason>([
   'broadcaster',
+  'association',
   'dropped',
   'erased',
   'cut',
@@ -534,8 +545,10 @@ export async function putLivePoster(
 }
 
 /**
- * `POST /api/lives/:id/end` - the broadcaster ends it. Idempotent while the row exists; once the
- * end's purge deleted it, a repeat is `not-found`, which means "ended and deleted" (no replay, L3).
+ * `POST /api/lives/:id/end` - whoever speaks for the live ends it: its broadcaster, or a holder of
+ * its association (decision 7; `endReason` then `association`). Idempotent while the row exists;
+ * once the end's purge deleted it, a repeat is `not-found`, which means "ended and deleted" (no
+ * replay, L3) - and so is a caller who does not speak for it.
  */
 export async function endLive(liveId: string): Promise<LiveEndResult> {
   console.debug(`[LIVE] end ${liveId}`);
@@ -620,8 +633,9 @@ export async function leaveLiveSeat(liveId: string): Promise<void> {
 }
 
 /**
- * `POST /api/lives/:id/removed-viewers` - the broadcaster removes a viewer (L6). Idempotent;
- * `LIVE_VIEWER_IS_SELF` / `LIVE_VIEWER_INVALID` are `refused`, an ended live `ended`.
+ * `POST /api/lives/:id/removed-viewers` - whoever speaks for the live (its broadcaster, or a holder
+ * of its association, decision 7) removes a viewer (L6). Idempotent; `LIVE_VIEWER_IS_SELF`,
+ * `LIVE_VIEWER_IS_BROADCASTER` and `LIVE_VIEWER_INVALID` are `refused`, an ended live `ended`.
  */
 export async function removeLiveViewer(
   liveId: string,

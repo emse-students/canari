@@ -57,8 +57,8 @@ describe('createSequentialDecryptSession', () => {
     expect(results[1]).toEqual({ ok: true, plaintext: new Uint8Array([2]), author: 'unsigned' });
   });
 
-  it('finish is a no-op (live client already advanced)', async () => {
+  it('finish commits nothing and says the advance is live (decrypted in place)', async () => {
     const session = createSequentialDecryptSession({ processIncomingMessage: vi.fn() }, 'g1');
-    await expect(session.finish()).resolves.toBeUndefined();
+    await expect(session.finish()).resolves.toBe(true);
   });
 });

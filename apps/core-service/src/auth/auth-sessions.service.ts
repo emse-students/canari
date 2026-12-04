@@ -41,7 +41,7 @@ export function isPreviousTokenAnswerable(
  * not a duration. This release clears the receipt in the rotating statement, but a release that
  * predates the column rotates without touching it: the old core-service still serving between the
  * deploy's migrations and its `up -d`, or after a rollback. Without the order, a row backfilled by
- * migration 038 and then rotated by that code would carry a stale receipt, and its previous token -
+ * migration 039 and then rotated by that code would carry a stale receipt, and its previous token -
  * a client whose answer was lost - would be an immediate replay.
  */
 export function isCurrentTokenReceived(

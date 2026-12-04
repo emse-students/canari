@@ -325,6 +325,15 @@ limit_req_zone $binary_remote_addr zone=mail_relay:1m rate=10r/s;\n\
 \n\
 include /etc/nginx/targets/frontend.conf;\n\
 \n\
+# call-service's target is NOT a line of that list (rolling.sh, ROTATION_SIDE_SERVICES): an older\n\
+# release's library, run by a rollback, rewrites the list without a line it does not know, and a\n\
+# variable the list had to define would refuse this whole configuration. The resting form is the\n\
+# default; a take-out adds one entry through the glob, which matches nothing when no file exists.\n\
+map "" $target_call_service {\n\
+    default call-service:3004;\n\
+    include /etc/nginx/targets/frontend-call-service.entrie[s];\n\
+}\n\
+\n\
 server {\n\
     listen 80;\n\
     # SERVER LEVEL ON PURPOSE: the base image's nginx.conf declares `access_log ... main` at http level,\n\
@@ -896,10 +905,9 @@ server {\n\
     proxy_set_header X-Global-Admin $global_admin;\n\
     proxy_set_header X-Internal-Token $internal_token;\n\
     proxy_set_header X-Session-Id $session_id;\n\
-    set $upstream_call call-service:3004;\n\
     rewrite ^/api/call(.*) /ws$1 break;\n\
     proxy_set_header X-Internal-Secret "";\n\
-    proxy_pass http://$upstream_call;\n\
+    proxy_pass http://$target_call_service;\n\
     proxy_http_version 1.1;\n\
     proxy_set_header Upgrade $http_upgrade;\n\
     proxy_set_header Connection "upgrade";\n\
