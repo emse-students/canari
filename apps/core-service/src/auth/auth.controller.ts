@@ -204,6 +204,12 @@ interface RefreshedSession {
   access_token: string;
   refresh_token?: string;
   avatar_token?: string;
+  /**
+   * Present, and true, on a PASSING-COMPUTER session's refresh (review of #4427): the client applies
+   * the refusal it applies at the sign-in on EVERY adoption - a passing session of an account the
+   * browser keeps durably is never adopted, whichever page load meets its cookie first.
+   */
+  visitor?: true;
 }
 
 /** `{ avatar_token }` for `sessionId`, or nothing when this estate cannot mint one. */
@@ -1030,10 +1036,19 @@ export class AuthController {
     // carrying its own copy must persist the new one before relying on it.
     this.setRefreshCookie(res, new_refresh, visitor);
     if (this.carriesOwnRefreshCredential(req.get('origin'))) {
-      return { access_token, refresh_token: new_refresh, ...avatarTokenField(sessionId) };
+      return {
+        access_token,
+        refresh_token: new_refresh,
+        ...avatarTokenField(sessionId),
+        ...(visitor ? { visitor: true as const } : {}),
+      };
     }
 
-    return { access_token, ...avatarTokenField(sessionId) };
+    return {
+      access_token,
+      ...avatarTokenField(sessionId),
+      ...(visitor ? { visitor: true as const } : {}),
+    };
   }
 
   // ─── Logout ────────────────────────────────────────────────────────────────

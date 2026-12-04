@@ -193,6 +193,35 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     ]);
   });
 
+  it('a racing binding never ends in a retired durable device: refused while queued, skipped once bound (review of #4427)', async () => {
+    // The ending committed retireDevice=true without seeing a binding.
+    const passing = await sessions.create('user-1', {}, { visitor: true });
+    await sessions.bindDevice('user-1', passing.sessionId, 'web-x');
+    await sessions.revoke(passing.sessionId);
+    // The first pass runs at once; the row then waits for its final pass, still queued.
+    await outbox.drain();
+    expect(await ds.query(`SELECT "retireDevice" FROM session_push_endings`)).toEqual([
+      { retireDevice: true },
+    ]);
+    axios.delete.mockClear();
+    const durable = await sessions.create('user-1');
+
+    // A binding after the row: refused while the retirement is queued.
+    await expect(sessions.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe(false);
+
+    // A binding that won the race (written beside the queued row): the drain re-reads and skips.
+    await ds.query(`UPDATE auth_sessions SET "deviceId" = 'web-x' WHERE id = $1`, [
+      durable.sessionId,
+    ]);
+    await dueNow();
+    await outbox.drain();
+    expect(
+      axios.delete.mock.calls
+        .map(([url]: [string]) => url)
+        .filter((u: string) => u.includes('visitor-end'))
+    ).toEqual([]);
+  });
+
   it('a logout commits the session delete and its ending together; a 5xx keeps the ending', async () => {
     const sid = await boundSession('user-1', 'phone-1');
     axios.delete.mockRejectedValue(Object.assign(new Error('fail'), { response: { status: 503 } }));

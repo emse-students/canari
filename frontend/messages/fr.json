@@ -13,7 +13,7 @@
   "auth_test_login_password": "Se connecter avec un mot de passe",
   "auth_secure_login": "Connexion sécurisée via votre compte Mines",
   "auth_visitor_label": "Ordinateur de passage",
-  "auth_visitor_hint": "La session se termine quand vous vous déconnectez ou fermez le navigateur, et au plus tard 12 heures après la connexion. Vos messages sont alors effacés de cet ordinateur dès sa prochaine ouverture du site, ou tout de suite si vous vous déconnectez. Vos autres appareils gardent tout.",
+  "auth_visitor_hint": "La session se termine quand vous vous déconnectez, et au plus tard 12 heures après la connexion. Fermer le navigateur la termine aussi, sauf s'il rouvre vos onglets au redémarrage. Vos messages sont effacés de cet ordinateur tout de suite si vous vous déconnectez, sinon à la prochaine ouverture du site. Vos autres appareils gardent tout.",
   "auth_visitor_refused_durable": "Cet ordinateur garde déjà votre compte Canari : connectez-vous sans cocher « Ordinateur de passage ». Pour qu'il ne garde plus rien, retirez-le depuis « Sécurité & appareils » sur un autre de vos appareils. Rien n'a été effacé.",
   "auth_account_erasure_pending": "Ce compte est en cours de suppression. Réessayez plus tard pour en créer un nouveau.",
   "auth_user_id_invalid": "Votre identifiant de connexion n'est pas accepté par Canari. Contactez le bureau.",

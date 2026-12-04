@@ -1388,7 +1388,11 @@ fenced-then-late, replay, the reset/fence race, legacy) and `pinReset.test.ts`.
   unproven owner, or a slot another record names all say "present"; an answer the native side cannot
   give is read as "present", accused). Otherwise `wipeAccountOfRevokedDevice`: the session ended
   without a sweep, then the deleted account's per-account wipe (`wipeDeletedAccountLocalData`, with
-  `accountStillExists` so this process does not hold B as deleted for its whole life).
+  `accountStillExists` so this process does not hold B as deleted for its whole life). **The web asks
+  the same question of the browser** (review of #4427): the account alone when the browser recorded
+  another account's device identity, the whole browser store otherwise - a passing-computer sign-in
+  beside its owner's account never costs the owner theirs, whatever starts the reset
+  ([visitor-sign-in](../../visitor-sign-in.md)).
 
   **The scope is read FIRST, and decides what the session end erases** (round 7):
   `endAccountSessionLocally(..., { eraseAccountRecords: scope === 'install' })`. For one account it

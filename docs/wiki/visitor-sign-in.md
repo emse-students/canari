@@ -50,7 +50,12 @@ every message (principle 2), and what the passing device sent stays in every con
    (`hasDurableLocalState`: its `mls_device_id_<userId>` is here with no passing mark), the passing
    sign-in is REFUSED (decision item 6, choice 3): the session just opened is ended (`POST
    /api/auth/logout`; it named no device, so nothing is retired), nothing is adopted, nothing local is
-   touched, and the callback page says why (`OidcSignInError('visitor-refused')`). Otherwise the
+   touched, and the callback page says why (`OidcSignInError('visitor-refused')`). The SAME refusal
+   runs on EVERY adoption: the refresh answer carries `visitor: true` too, so a passing cookie whose
+   logout was lost (or whose tab closed first) is refused by the next load that meets it, and the
+   browser is signed out keeping its stores. The refusal costs the durable session this browser held:
+   its cookie was replaced, so that session (S0) is unreachable from here and stays on the account's
+   sessions list until its idle window ends or the device's next binding ends it as a stray. Otherwise the
    account is marked (`adoptVisitorAnswer`): in memory for this run, and in `localStorage` under ONE KEY
    PER ACCOUNT (`canari.visitor.account.<userId>`), so a second passing account never overwrites the
    first one's mark.
@@ -60,8 +65,12 @@ every message (principle 2), and what the passing device sent stays in every con
 5. **Unlock** (`loginImpl`): the device is named to its session (`PUT /api/auth/sessions/current/device`)
    AWAITED, before any key package is published - a refusal fails the login. Without the binding the
    session's end could not name a device to retire, and an unnamed published device is the orphan this
-   exists to stop. An offline session does the same on promotion (`promoteOfflineSession`). A passing
-   session names ONE device for its life: `bindDevice` refuses to re-bind it to another id.
+   exists to stop. An offline session does the same on promotion (`promoteOfflineSession`). `bindDevice`
+   refuses three bindings: a passing session re-bound to another id (it names ONE device for its life),
+   a passing session bound to a device an ordinary live session of the account holds (a passing
+   session never takes a durable device), and any session bound to a device whose retirement is queued
+   (`SessionPushEndService.retirementPending`: the ban is coming, the client enrols a fresh device once
+   it lands).
 6. **An ordinary sign-in on a browser where the account was a passing one** takes the device over: the
    mark is cleared and a take-over mark (`canari.visitor.takeover.<userId>`) makes the binding AWAITED
    too (`bindMustPrecedePublishing`), until it is written (`noteDeviceBound`). The binding ends the
@@ -83,7 +92,10 @@ every message (principle 2), and what the passing device sent stays in every con
    `DELETE /api/internal/mls/devices/users/:userId/:deviceId/visitor-end` - the same sequence as an
    owner's device delete (`banAndPurgeDevice`, `utils/device-ban.ts`): purge the memberships, key
    packages, one-time packages and queued rows (recording the key groups held), ban the id as
-   `retired`, signal a live socket. The retirement and the push ending are two steps of one pass, each
+   `retired`, signal a live socket. **Re-read at every pass**: a device a live session holds at drain
+   time is not retired - a binding committed concurrently with the ending could not be seen by the
+   ending's own check, and a binding after this read is refused while the row is pending (step 5), so
+   no order retires a durable device. The retirement and the push ending are two steps of one pass, each
    named in the error line when it fails; a failed retirement does not stop the push ending, and the row
    stays until both succeeded. Retried with backoff until 2xx; the final pass (one access-token lifetime
    after the end) repeats it, which also covers a key package a still-valid access token could publish
@@ -92,9 +104,8 @@ every message (principle 2), and what the passing device sent stays in every con
 11. **The browser erases the account - that account only**:
     - **A sign-out** from the navbar, the dashboard, the PIN gate or the maintenance gate goes through
       `endSessionByChoice`, which for a passing account runs `endVisitorSessionImpl`: the ONE device
-      reset (`wipeRevokedDevice`, cause `visitor`), ALWAYS account-scoped
-      (`wipeAccountOfRevokedDevice`, never `wipeDeviceToFactory`: the browser may keep its owner's own
-      account), whose `clearAuth('visitor-ended')` ends the session server-side; then the marks are
+      reset (`wipeRevokedDevice`, cause `visitor`), whose `clearAuth('visitor-ended')` ends the session
+      server-side; then the marks are
       forgotten. When the reset did not reach its `clearAuth` - it threw, or it was already done for
       this device (a second passing sign-out at the PIN gate) - `endVisitorSessionImpl` runs it in
       `finally`, so the session always ends, and never twice.
@@ -102,6 +113,13 @@ every message (principle 2), and what the passing device sent stays in every con
       session revoked from the phone - is met by the next refresh, refused with a 401, at a cold start or
       live. `settleSessionEndByRevocationImpl` answers it with the same reset when the refused account is
       marked as a passing one. A transport failure is not an answer and erases nothing.
+    - **What the reset erases is a fact about the browser, for EVERY cause** (`revokedWipeScope`): the
+      account alone (`wipeAccountOfRevokedDevice`) when the browser recorded another account's device
+      identity (`recordedDeviceIds`), the whole browser store otherwise. The same question native
+      asks of its install. It is never read from the passing mark, which the tab that ended the
+      passing session first has already removed: a `device_revoked` frame met by a second tab, the
+      deadline's sweep met by an open tab, and the owner removing the passing device from their phone
+      all erase the passing account alone when the computer's owner keeps theirs here.
 
 ## What a closed browser leaves, until the next visit
 
@@ -116,8 +134,9 @@ is sealed:
   passing mark naming the account id, and what every account leaves (the in-app log, the HTTP cache).
   Keeping the conversation list in memory only for a passing account would need a second, in-memory
   implementation of the whole storage interface the session uses; the login hint therefore promises no
-  more than is true: the session ends at the sign-out, at the browser's close or twelve hours after the
-  sign-in, and the messages are erased at the sign-out or at the next opening of the site. Closing the
+  more than is true: the session ends at the sign-out, at the browser's close unless the browser
+  restores its tabs, and at the latest twelve hours after the sign-in; the messages are erased at the
+  sign-out or at the next opening of the site. Closing the
   gap is planned: [a passing computer keeps no readable metadata after a close](backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md).
 
 The next open of the site in that browser erases the account's stores. A browser set to restore its
@@ -142,19 +161,25 @@ person left it, and the server's deadline, twelve hours after the sign-in, still
 
 - core-service: `auth-sessions.service.spec.ts` (the absolute lifetime across rotations, every ending
   carries the flag, the sweep ENDS an expired passing session, a passing session never re-binds, a
-  passing stray is ended as `device-rebound`), `session-push-end.service.spec.ts` (the retirement
+  passing stray is ended as `device-rebound`, a passing session never takes a device an ordinary live
+  session holds, a device with a queued retirement is never bound), `session-push-end.service.spec.ts`
+  (the drain-time re-read skips a device a live session holds, the retirement
   before the push pass, no retirement when another live session holds the device, a refused retirement
   is retried while the push ending still runs, each step named), `session-push-end.integration.spec.ts`
   (migration 037 twice, the sweep's outbox row and call, an ordinary binding that ends a passing stray
   without retiring the device, on PostgreSQL), `auth.controller.spec.ts`
   (callback, cookie without `Max-Age`, the token's `exp` is the row's deadline and survives every
   refresh, the app's origins refused).
+- frontend, the wipe scope: `deviceReset.revokedScope.test.ts` (the web erases the account alone when
+  the browser recorded another account).
 - chat-delivery: `internal.controller.visitor-end.spec.ts` (purge, ban `retired`, signal, in order;
   the internal secret).
 - frontend: `visitorSession.test.ts` (choice read once, a mark per account from the answer, the answer
   held in memory, the take-over, the durable-state test), `auth.pkce.test.ts` (a passing sign-in of a
-  durably kept account is refused and ends its session, nothing local touched),
-  `revokedDeviceReset.test.ts` (a passing session's refusal runs the ONE reset, account-scoped; two
-  accounts on one browser - the owner's keeps everything; a second passing sign-out still ends the
+  durably kept account is refused and ends its session, nothing local touched; with the logout LOST,
+  the next load's refresh refuses the passing cookie too),
+  `revokedDeviceReset.test.ts` (a passing session's refusal runs the ONE reset; two
+  accounts on one browser - the owner's keeps everything, including when a `device_revoked` frame or the
+  owner's removal of the passing device starts the reset; a second passing sign-out still ends the
   session; an ordinary one keeps its stores; another account's mark erases nothing),
   `signOutCause.callSites.test.ts` (the `visitor-ended` label, native mapping included).

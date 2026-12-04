@@ -1053,16 +1053,11 @@ async function runRevokedDeviceWipe(
     // what the session end erases (round 7): the ONE-account wipe needs the device id and the at-rest
     // marker to name the account's keystore entry, so the session end leaves them to it.
     //
-    // A PASSING COMPUTER IS ALWAYS THE ACCOUNT ALONE (review of #4427): it is someone else's browser by
-    // definition, and the factory wipe would erase every account it keeps - its owner's included. The
-    // web has one store per account, so the account-scoped wipe names everything the passing account
-    // wrote.
-    const scope = why === 'visitor' ? 'account' : await revokedWipeScope(userId);
-    if (why === 'visitor') {
-      cb.log(
-        '[VISITOR] Only the passing account is erased - every other account here keeps its own.'
-      );
-    }
+    // ONE QUESTION FOR EVERY CAUSE (review of #4427): whether another account lives in this browser or
+    // install is a fact `revokedWipeScope` reads from the device identities it recorded - a passing
+    // computer beside its owner's account, revoked by a frame, a sweep or the owner's phone, erases the
+    // passing account alone; a browser that keeps nothing else is returned to a fresh one.
+    const scope = await revokedWipeScope(userId);
     await endAccountSessionLocally(ctx, userId, cb, { eraseAccountRecords: scope === 'install' });
     if (why === 'visitor') await clearAuth('visitor-ended');
     else await clearAuth('device-revoked');

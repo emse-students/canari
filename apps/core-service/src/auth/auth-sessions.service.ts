@@ -416,7 +416,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         { id: sessionId, userId },
         { userId, deviceId: trimmed },
       ],
-      select: { id: true, userId: true, deviceId: true, visitor: true },
+      select: { id: true, userId: true, deviceId: true, visitor: true, expiresAt: true },
     });
     const own = rows.find((row) => row.id === sessionId);
     if (!own) {
@@ -436,6 +436,32 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
 
     const strays = rows.filter((row) => row.id !== sessionId);
     if (strays.length === 0 && own.deviceId === trimmed) return true;
+
+    // A PASSING SESSION NEVER TAKES A DURABLE DEVICE (review of #4427): an ordinary live session of the
+    // account holding it means this browser keeps the account durably - the passing session is the one
+    // a refused sign-in could not end (its logout lost), adopted on a later load. Binding it would end
+    // the durable session as a stray, and the passing deadline would then retire the durable device.
+    if (own.visitor === true) {
+      const now = Date.now();
+      const durable = strays.find((row) => row.visitor !== true && row.expiresAt.getTime() > now);
+      if (durable) {
+        this.logger.warn(
+          `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: device ` +
+            `${trimmed} is held by ordinary session ${durable.id.slice(0, 8)} - a passing session ` +
+            `never takes a durable device`
+        );
+        return false;
+      }
+    }
+    // A DEVICE WHOSE RETIREMENT IS QUEUED IS NOT BOUND AGAIN (review of #4427): the ban is coming, and
+    // a session bound to it now is the race the outbox's drain-time re-read closes from the other side.
+    if (own.deviceId !== trimmed && (await this.pushEnd.retirementPending(userId, trimmed))) {
+      this.logger.warn(
+        `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: device ` +
+          `${trimmed} has a retirement queued - the client enrols a fresh device once it is banned`
+      );
+      return false;
+    }
 
     // Deleted by explicit id rather than by `deviceId`, so the statement cannot reach the session we
     // are about to stamp with that very value. ONE transaction with the stamp, so the ending of a

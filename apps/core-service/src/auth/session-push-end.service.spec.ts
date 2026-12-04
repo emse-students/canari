@@ -61,7 +61,7 @@ describe('SessionPushEndService', () => {
       query: jest.fn(async (sql: string, params?: unknown[]): Promise<unknown> => {
         queries.push([sql, params]);
         if (sql.includes('RETURNING "sessionId"')) return [claims[claim++] ?? [], 0];
-        if (sql.includes('FROM auth_sessions')) return live ? [{ '?column?': 1 }] : [];
+        if (sql.includes('FROM auth_sessions')) return live ? [{ id: 'live-session-1' }] : [];
         return [[], 1];
       }),
     };
@@ -177,6 +177,30 @@ describe('SessionPushEndService', () => {
       const lines = error.mock.calls.map(([line]) => String(line));
       expect(lines.some((l) => l.includes('the device retirement FAILED'))).toBe(true);
       expect(lines.some((l) => l.includes('the device retirement did NOT complete'))).toBe(true);
+    });
+
+    it('re-reads at drain time: a device a live session holds NOW is not retired (review of #4427)', async () => {
+      const { service, deleted } = make(
+        [[claimed({ deviceId: 'web-x', retireDevice: true })]],
+        true
+      );
+
+      await service.drain();
+
+      expect(axiosMock.delete.mock.calls.map(([url]) => url)).toEqual([`${BASE}/sessions/${SID}`]);
+      expect(deleted()).toEqual([[expect.any(String), [SID]]]);
+    });
+
+    it('answers whether a retirement of a device is queued', async () => {
+      const dataSource = {
+        query: jest.fn(async (_sql: string, _params?: unknown[]) => [{ '?column?': 1 }]),
+      };
+      const service = new SessionPushEndService(dataSource as unknown as DataSource);
+
+      await expect(service.retirementPending('user-1', 'web-x')).resolves.toBe(true);
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(sql).toContain('"retireDevice" = true');
+      expect(params).toEqual(['user-1', 'web-x']);
     });
 
     it('an ordinary ending never calls the retirement route', async () => {

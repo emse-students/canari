@@ -520,7 +520,9 @@ describe('AuthController sessions', () => {
       });
       const out = makeRes();
 
-      await controller.refreshToken(req, out.res);
+      const answer = await controller.refreshToken(req, out.res);
+      // The client refuses a passing session on every adoption: the answer says what it is.
+      expect((answer as { visitor?: boolean }).visitor).toBe(true);
 
       expect(sessions.rotate).toHaveBeenCalledWith(
         'sid-1',

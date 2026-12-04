@@ -27,8 +27,10 @@ when it is closed. Nothing is lost, and the orphan is no longer created.
 
 - **Principle 1, your messages are yours** ([principes](../../principes.md)): a passing computer keeps
   nothing of the account once its session ends - the device key stays tab-scoped ("Rester connecté"
-  is never offered), the session's refresh cookie dies with the browser, and the sign-out itself, or
-  the next visit, erases the account's local stores with the ONE device reset, scoped to that account.
+  is never offered), the session's refresh cookie dies with the browser (unless the browser restores
+  its session; the twelve-hour deadline holds regardless), and the sign-out itself, or the next visit,
+  erases the account's local stores with the ONE device reset, which never reaches another account
+  the browser keeps.
   Between a closed browser and the next visit the message bodies are sealed under a key that is not on
   the disk, but the conversation list (names, read state) is stored in clear and stays readable there
   until that visit - said as such on the login page and in [visitor-sign-in](../visitor-sign-in.md),
@@ -61,6 +63,8 @@ when it is closed. Nothing is lost, and the orphan is no longer created.
      account's stores are kept.
   4. Offered in a browser only, never in the installed app, which is the person's own device - and
      core-service refuses `visitor: true` from the app's own origins.
-  5. The passing account's local erasure is ALWAYS scoped to that account (review of #4427), never the
-     factory wipe: the browser is someone else's, and may keep its owner's account.
+  5. What a revoked or ended device erases on the web is a fact about the browser (review of #4427), as
+     it is on native: the account alone when the browser recorded another account's device identity,
+     the whole browser store otherwise - for every cause, so a passing computer never costs its owner
+     the account they keep there.
 - **Mechanism, tests and what is not covered**: [visitor-sign-in](../visitor-sign-in.md).

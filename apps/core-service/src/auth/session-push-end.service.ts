@@ -175,6 +175,21 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Whether a retirement of `deviceId` is queued and not finished - what `bindDevice` reads to refuse
+   * binding a session to a device about to be banned (review of #4427). The client then meets the
+   * refusal and, once the ban lands, the revocation reset that enrols a fresh device.
+   */
+  async retirementPending(userId: string, deviceId: string): Promise<boolean> {
+    const rows = (await this.dataSource.query(
+      `SELECT 1 FROM session_push_endings
+        WHERE "userId" = $1 AND "deviceId" = $2 AND "retireDevice" = true
+        LIMIT 1`,
+      [userId, deviceId]
+    )) as unknown[];
+    return rows.length > 0;
+  }
+
+  /**
    * Runs every due ending once. Single-flight inside the process; across processes, the claim is a
    * `FOR UPDATE SKIP LOCKED` that pushes the row's due time forward by a lease. Never rejects: the
    * queue survives in the database and the next tick picks it up again.
@@ -255,6 +270,24 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
    */
   private async retireVisitorDevice(row: ClaimedEnding, who: string): Promise<void> {
     if (!row.retireDevice || !row.deviceId) return;
+    // RE-READ AT EVERY PASS (review of #4427): the ending's own check ran in its transaction, and a
+    // binding committed concurrently could not be seen there. A device a live session holds NOW is
+    // that session's and is never retired; a binding that would come after this read is refused by
+    // `AuthSessionsService.bindDevice` while this row is pending (`retirementPending`). The two
+    // together leave no order in which a durable device is retired.
+    const holder = (await this.dataSource.query(
+      `SELECT id FROM auth_sessions
+        WHERE "userId" = $1 AND "deviceId" = $2 AND "expiresAt" > now()
+        LIMIT 1`,
+      [row.userId, row.deviceId]
+    )) as Array<{ id: string }>;
+    if (holder.length > 0) {
+      this.logger.log(
+        `[VISITOR] retirement skipped ${who}: live session ${holder[0].id.slice(0, 8)} holds the ` +
+          `device now - it is that session's`
+      );
+      return;
+    }
     const res = await axios.delete<{ status?: string }>(
       chatDeliveryUrl(
         `internal/mls/devices/users/${encodeURIComponent(row.userId)}/${encodeURIComponent(row.deviceId)}/visitor-end`

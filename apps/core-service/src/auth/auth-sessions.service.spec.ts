@@ -296,15 +296,17 @@ function makeService(): {
   enqueue: jest.Mock;
   drain: jest.Mock;
   queued: () => string[];
+  retirementPending: jest.Mock;
 } {
   const repo = new FakeRepo();
   const enqueue = jest.fn((_manager: unknown, ended: unknown[], _cause: string) =>
     Promise.resolve(ended.length)
   );
   const drain = jest.fn(() => Promise.resolve());
+  const retirementPending = jest.fn((_userId: string, _deviceId: string) => Promise.resolve(false));
   const service = new AuthSessionsService(
     repo as never,
-    { enqueue, drain } as never,
+    { enqueue, drain, retirementPending } as never,
     repo.revoked as never
   );
   const queued = () =>
@@ -313,7 +315,7 @@ function makeService(): {
         (row) => `${row.userId}/${row.deviceId ?? 'unnamed'}/${row.id}/${cause}`
       )
     );
-  return { service, repo, enqueue, drain, queued };
+  return { service, repo, enqueue, drain, queued, retirementPending };
 }
 
 describe('AuthSessionsService', () => {
@@ -1010,6 +1012,31 @@ describe('AuthSessionsService', () => {
       expect(repo.rows[0].deviceId).toBe('web-v-1');
       // Re-stating its own device is still fine.
       await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-1')).resolves.toBe(true);
+    });
+
+    it('a passing session never takes a device an ordinary live session holds (review of #4427)', async () => {
+      // The refused sign-in whose logout was lost: its passing cookie is adopted on a later load.
+      const { service, repo, queued } = makeService();
+      const durable = await service.create('user-1');
+      await service.bindDevice('user-1', durable.sessionId, 'web-d');
+      const passing = await service.create('user-1', {}, { visitor: true });
+
+      await expect(service.bindDevice('user-1', passing.sessionId, 'web-d')).resolves.toBe(false);
+
+      expect(repo.rows.find((r) => r.id === durable.sessionId)?.deviceId).toBe('web-d');
+      expect(repo.rows.find((r) => r.id === passing.sessionId)?.deviceId).toBeUndefined();
+      expect(queued()).toEqual([]);
+    });
+
+    it('a device whose retirement is queued is never bound again (review of #4427)', async () => {
+      const { service, repo, retirementPending } = makeService();
+      const opened = await service.create('user-1');
+      retirementPending.mockResolvedValueOnce(true);
+
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-x')).resolves.toBe(false);
+
+      expect(retirementPending).toHaveBeenCalledWith('user-1', 'web-x');
+      expect(repo.rows[0].deviceId).toBeUndefined();
     });
 
     it('a passing stray on the device a new session binds is ENDED (device-rebound), an ordinary one only dropped', async () => {

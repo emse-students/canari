@@ -1466,7 +1466,12 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // A 2xx that is not the API's JSON (a captive portal's `200 text/html`) is NO ANSWER: typed at the
   // throw as `NotFromApiError`, a transport failure, so the boot says "cannot reach" instead of
   // sending the user to login on a `SyntaxError`.
-  let data: { access_token: string; refresh_token?: string; avatar_token?: string };
+  let data: {
+    access_token: string;
+    refresh_token?: string;
+    avatar_token?: string;
+    visitor?: true;
+  };
   try {
     data = (await readApiJson(res, 'POST /api/auth/refresh')) as typeof data;
   } catch (e) {
@@ -1485,6 +1490,26 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   if (localAtStart && currentUserId() !== localAtStart && _accessToken) {
     alog('refresh✗superseded by a sign-in as another account - stale answer dropped');
     return _accessToken;
+  }
+  // A PASSING SESSION IS REFUSED ON EVERY ADOPTION, NOT ONLY AT THE SIGN-IN (review of #4427): a
+  // refused sign-in whose logout was lost (or whose tab closed first) leaves its passing cookie, and
+  // the next load meets it here. Of an account this browser keeps durably it is never adopted: it is
+  // ended, and the browser is signed out keeping its stores (no passing mark is written, so the
+  // session-end reaction erases nothing). Before the token is published anywhere.
+  if (data.visitor === true) {
+    const passingSub = decodeTokenClaims(data.access_token)?.sub ?? null;
+    if (passingSub && hasDurableLocalState(passingSub)) {
+      await refuseVisitorOnDurableBrowser(passingSub);
+      _accessToken = null;
+      clearWsSessionCookie();
+      _refreshCredentialProvenDead = true;
+      _sessionEndedByDeviceRevocation = null;
+      setAvatarToken(null);
+      noteSessionAnswered(null);
+      notifySessionExpired();
+      throw new SessionExpiredError();
+    }
+    if (passingSub && !isVisitorAccount(passingSub)) adoptVisitorAnswer(passingSub, true);
   }
   // WHOSE TOKEN IS THIS? Compared with the local/MLS identity BEFORE it is published anywhere: a
   // token for another account must never reach the socket cookie, or the gateway registers this
