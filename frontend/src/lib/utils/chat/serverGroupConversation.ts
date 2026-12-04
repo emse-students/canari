@@ -3,9 +3,11 @@ import type { Conversation } from '$lib/types';
 import {
   buildConversationRow,
   findDirectConversationByPeer,
+  isGroupHeldAsDirect,
   isRawId,
   resolveDirectPeerId,
   retaggedAsSelf,
+  retypedAsGroup,
   selfConversationIdentity,
 } from './conversations';
 import { holdsGroupState } from './groupUsability';
@@ -900,6 +902,23 @@ export async function ensureConversationForServerGroup(
     }
     await recordGroupStart(known[0], group, conversations, saveConversation);
     return 'existed';
+  }
+  // A GROUP HELD AS A 1:1 is put right from the server's `isGroup` before anything reads it: the label
+  // repair below skips a DM-typed row, so without this it kept one member's name for good.
+  if (known && isGroupHeldAsDirect(known[1], group)) {
+    const retyped = retypedAsGroup(known[1]);
+    conversations.set(known[0], retyped);
+    known[1] = retyped;
+    log(
+      `[DISCOVERY] ${groupIdShort(groupId)} held as a 1:1 but listed as a group by the server - re-typed as a group`
+    );
+    if (saveConversation) {
+      try {
+        await saveConversation(known[0]);
+      } catch (e) {
+        log(`[WARN] Group re-type persistence failed for ${groupId}: ${String(e)}`);
+      }
+    }
   }
   if (known) {
     // What a rename still owes first: a pending frame is settled by the connection sweep only, and

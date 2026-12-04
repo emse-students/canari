@@ -162,6 +162,7 @@ import {
 import { endSessionStatePersister, whenEndedSessionStateWritten } from './sessionStatePersisterEnd';
 import { forgetRefusedRotationReloads } from '$lib/mls-client/refusedRotationReloads';
 import { disarmForegroundRerun } from '$lib/mls-client/initializeConnection';
+import { topUpKeyPackagesOnLowSignal } from '$lib/mls-client/keyPackageTopUp';
 import {
   setupMessageHandler,
   openGatewayConnection,
@@ -2826,6 +2827,11 @@ export async function loginImpl(
     mlsService.onPinResetElsewhere(() => {
       cb.log('[PIN_RESEAL] the server says the account PIN was reset on another device');
       cb.onPinResetElsewhere?.();
+    });
+
+    // A claim left this device's one-time pool low: the round a connection runs, now (2026-12-03).
+    mlsService.onKeyPackagesLow((usable) => {
+      void topUpKeyPackagesOnLowSignal(mlsService, ctx.getDeviceKey(), usable, cb.log);
     });
 
     mlsService.onDeviceRevoked(() => {
