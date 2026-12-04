@@ -3150,6 +3150,11 @@ export abstract class BaseMlsService implements IMlsService {
   /** @inheritdoc */
   async ownCommitState(groupId: string): Promise<OwnCommitState> {
     if (this.messageScheduler.isCommittingIn(groupId)) return 'in-flight';
+    // AN EXTERNAL JOIN IS A COMMIT OF OURS TOO, run outside the commit lock: openmls merges it as it
+    // builds it, so the group is held at `base + 1` while the gate has not answered - ABOVE the
+    // server's epoch, a legitimate state the call wait must read as "something coming", never as a
+    // fork. Its flight's end wakes `whenGroupFrameApplied` (`noteGroupCommitSettled`).
+    if (externalJoinFlights.get(this)?.has(groupId)) return 'in-flight';
     return (await this.knownUnresolvedGroups()).has(groupId) ? 'unresolved' : 'none';
   }
 
@@ -10435,6 +10440,9 @@ export abstract class BaseMlsService implements IMlsService {
     })().finally(() => {
       // Identity-checked: a teardown cleared the map and a later join may own the entry by now.
       if (flights.get(groupId) === attempt) flights.delete(groupId);
+      // The join's commit SETTLED, whichever way: a waiter re-reading the group's epoch hears it
+      // (`ownCommitState` read it in flight until the line above).
+      this.messageScheduler.noteGroupCommitSettled(groupId);
     });
     flights.set(groupId, attempt);
     return attempt;

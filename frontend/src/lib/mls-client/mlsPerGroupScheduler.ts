@@ -519,6 +519,16 @@ export class MlsPerGroupScheduler {
     return n;
   }
 
+  /**
+   * Wakes `groupId`'s {@link whenGroupFrameApplied} waiters for a change of its state that went
+   * through neither the queue nor {@link runCommitUnderMlsLock}: an external join of it settled
+   * (accepted, refused or dropped). Its commit is this device's too, and a waiter re-reading the
+   * group's epoch must hear its end like any other commit's.
+   */
+  noteGroupCommitSettled(groupId: string): void {
+    this.notifyGroupFrameApplied(groupId);
+  }
+
   /** Wakes the {@link whenGroupFrameApplied} waiters of the bucket whose frame was just applied. */
   private notifyGroupFrameApplied(key: string): void {
     const waiters = this.groupFrameWaiters.get(key);

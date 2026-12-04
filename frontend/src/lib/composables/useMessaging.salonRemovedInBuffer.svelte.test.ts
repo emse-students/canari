@@ -46,7 +46,6 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 const { useMessaging } = await import('./useMessaging.svelte');
 type MessagingContext = import('./useMessaging.svelte').MessagingContext;
 import type { Conversation } from '$lib/types';
-import { createMlsServiceStub } from '../mls-client/test/fixtures/mlsServiceStub';
 
 const ME = 'me-user-id';
 const PEER = 'peer-user-id';

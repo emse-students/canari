@@ -218,19 +218,37 @@ describe('waitForCallGroupCurrent - the proof', () => {
     expect(outcome.proof).toBe('drained-no-server-epoch');
   });
 
-  it('a local epoch AHEAD of the server proves nothing: WARN, and the server is read again', async () => {
+  it('a local epoch AHEAD of the server proves nothing: read afresh, WARN only if it holds, read again', async () => {
     const w = world({ local: 6, status: { groupId: 'group-1', activeEpoch: 5 } });
     w.state.ready = true;
     const { outcome } = start(w);
     await flush();
     expect(outcome.proof).toBeNull();
+    // The first read, then the fresh one the ahead state asked for at once.
+    expect(w.mls.getGroupServerStatus).toHaveBeenCalledTimes(2);
     expect(w.warned('AHEAD of the server (6 > 5)')).toBe(true);
 
     w.state.status = { groupId: 'group-1', activeEpoch: 6 };
     w.frame.fire();
     await flush();
-    expect(w.mls.getGroupServerStatus).toHaveBeenCalledTimes(2);
+    expect(w.mls.getGroupServerStatus).toHaveBeenCalledTimes(3);
     expect(outcome.proof).toBe('epoch-reached');
+  });
+
+  it('ahead of a server epoch read BEFORE the frames moved the group is a stale read: read afresh, no WARN, no pull', async () => {
+    const w = world({ local: 4, status: { groupId: 'group-1', activeEpoch: 5 } });
+    w.state.ready = true;
+    const { outcome } = start(w);
+    await flush();
+    expect(outcome.proof).toBeNull();
+    // Two commits applied in one wake carry the group past the server epoch it read (5).
+    w.state.drained = true;
+    w.state.status = { groupId: 'group-1', activeEpoch: 6 };
+    w.applyFrame(6);
+    await flush();
+    expect(outcome.proof).toBe('epoch-reached');
+    expect(w.lines.some((l) => l.includes('AHEAD'))).toBe(false);
+    expect(w.pullsAsked).toBe(0);
   });
 
   it('logs the epoch only when it changes', async () => {

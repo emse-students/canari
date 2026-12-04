@@ -46,6 +46,10 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
       storeGroupInfo: vi.fn().mockResolvedValue(undefined),
     },
     runUnderMlsLock: <T>(fn: () => Promise<T>) => fn(),
+    // The join's end wakes a waiter on the group's epoch (`noteGroupCommitSettled`); no commit of
+    // the commit lock is running in these cases.
+    messageScheduler: { noteGroupCommitSettled: vi.fn(), isCommittingIn: vi.fn(() => false) },
+    knownUnresolvedGroups: vi.fn(async () => new Set<string>()),
     // The groups this device holds, read by `externalJoin` under the lock. Empty: a joiner.
     getLocalGroups: vi.fn((): string[] => []),
     // The REAL routing method, not a stand-in: `externalJoin` no longer reaches the delivery client
@@ -93,6 +97,41 @@ const externalJoin = (ctx: unknown, groupId: string): Promise<ExternalJoinOutcom
   (
     BaseMlsService.prototype.externalJoin as unknown as (g: string) => Promise<ExternalJoinOutcome>
   ).call(ctx, groupId);
+
+const ownCommitState = (ctx: unknown, groupId: string): Promise<string> =>
+  (BaseMlsService.prototype.ownCommitState as unknown as (g: string) => Promise<string>).call(
+    ctx,
+    groupId
+  );
+
+/**
+ * AN EXTERNAL JOIN IS A COMMIT OF OURS, held at `base + 1` before the gate answers (openmls merges it
+ * as it builds it): ABOVE the server's epoch. The call wait (`callGroupCurrent.ts`) reads that state
+ * through `ownCommitState`, and judged it a fork while the join ran outside the commit lock.
+ */
+describe('BaseMlsService.externalJoin - a join in flight is a commit of ours in flight', () => {
+  it('reads in-flight until the gate answered, then none, and its end wakes the group waiters', async () => {
+    const ctx = makeCtx();
+    ctx.delivery.fetchGroupInfo.mockResolvedValue({
+      groupInfo: 'AA==',
+      baseEpoch: 5,
+      activeEpoch: 5,
+    });
+    let answer!: (v: unknown) => void;
+    ctx.delivery.submitCommit.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+    const join = externalJoin(ctx, 'g');
+    await vi.waitFor(() => expect(ctx.delivery.submitCommit).toHaveBeenCalled());
+    expect(await ownCommitState(ctx, 'g')).toBe('in-flight');
+    expect(await ownCommitState(ctx, 'other')).toBe('none');
+    expect(ctx.messageScheduler.noteGroupCommitSettled).not.toHaveBeenCalled();
+
+    answer({ accepted: true, newEpoch: 6 });
+    expect(await join).toEqual({ joined: true });
+    expect(await ownCommitState(ctx, 'g')).toBe('none');
+    expect(ctx.messageScheduler.noteGroupCommitSettled).toHaveBeenCalledWith('g');
+  });
+});
 
 describe('BaseMlsService.externalJoin', () => {
   // The registry mock is module-scoped, so an implementation set by one case would otherwise be the

@@ -46,6 +46,12 @@
  * {@link CallGroupLogUnreachableError} online, its mark taken back - never `behind`. The call path
  * itself marks nothing and repairs nothing destructively.
  *
+ * ABOVE THE SERVER IS FIRST A STALE READ. Our own commits merge only once the gate accepted them, and
+ * an external join of ours in flight is a commit in flight (`ownCommitState`), so with nothing of ours
+ * coming a local epoch above the server's is a server epoch read before the frames moved the group:
+ * it is read again at once, once per state, and only a state that holds across that fresh read is
+ * said (WARN) and judged.
+ *
  * ANY OTHER STATE THAT HELD ACROSS A COMPLETE PULL THIS WAIT ASKED FOR, WITH NOTHING OF OURS COMING,
  * IS AN ANSWER, typed ({@link CallGroupUnprovenError}): ahead of the server, not held, or its epoch
  * still unreadable. The call fails visibly.
@@ -367,6 +373,8 @@ export function waitForCallGroupCurrent(
     /** The state the commit log was replayed for, and how many replays were held for it. */
     let replayedFor: string | null = null;
     let replaysHeld = 0;
+    /** The state above the server's that a fresh read of the server's epoch was asked for (one per state). */
+    let aheadRereadFor: string | null = null;
     for (;;) {
       throwIfStopped();
       // ARM, THEN CHECK: every fact below is read after this round's waiters exist.
@@ -410,18 +418,28 @@ export function waitForCallGroupCurrent(
         const state = `${local}/${target}`;
         const server = typeof target === 'number' ? target : null;
         if (server !== null) {
+          if (local === server) return 'epoch-reached';
+          const ahead = local !== null && local > server;
+          if (ahead && own === 'none' && aheadRereadFor !== state) {
+            // ABOVE A SERVER EPOCH READ BEFORE THE LOCAL ONE MOVED IS A STALE READ, not a fork: the
+            // frames of the round's wait (two commits in one wake) carried the group past it. The
+            // server's epoch is read again at once - no line, no pull - and only a state that
+            // holds across that fresh read is said, and judged.
+            aheadRereadFor = state;
+            readTarget = true;
+            continue;
+          }
           if (state !== lastSaid) {
             lastSaid = state;
             log(
               `[Call] group ${short} ${held ? `at epoch ${local}` : 'not held here'}, the server's is ${server}`
             );
-            if (local !== null && local > server) {
+            if (ahead && own === 'none') {
               log(
-                `[Call] WARN group ${short} is AHEAD of the server (${local} > ${server}) - a commit of ours not accepted yet proves nothing; the server's epoch is read again at the next event`
+                `[Call] WARN group ${short} is AHEAD of the server (${local} > ${server}) across a fresh read, with no commit of ours in flight or unresolved - a state that holds across a complete pull is an answer`
               );
             }
           }
-          if (local === server) return 'epoch-reached';
         } else if (target === 'none' && held && drained) {
           return 'drained-no-server-epoch';
         }
