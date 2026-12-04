@@ -1924,7 +1924,9 @@ export interface IMlsService {
    */
   leadGroup(groupId: string): () => void;
   /**
-   * Pulls the mailbox for `groupId` ({@link fetchPendingMessages}) and says whether that pull LISTED
+   * Pulls the mailbox for `groupId` and resolves when that pull's LISTING has landed - NOT when the
+   * drain of every other conversation's frames has ended ({@link fetchPendingMessages} does that);
+   * the group's own idleness is {@link whenGroupDrained}'s. Says whether the pull LISTED
    * it whole on this link: `incomplete` when it could not (the socket down, a page refused, a pull
    * still owed). For a caller that must tell "nothing more is coming" from "nothing was asked".
    */
