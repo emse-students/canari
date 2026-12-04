@@ -233,3 +233,68 @@ describe('startOidcLogin on a phone answers the in-app browser outcome', () => {
     await expect(startOidcLogin('/chat')).rejects.toThrow(/failed/);
   });
 });
+
+/**
+ * A PASSING SIGN-IN OF AN ACCOUNT THIS BROWSER KEEPS DURABLY IS REFUSED (review of #4427, owner
+ * decisions of 2026-12-03 item 6): the account is known only from the server's answer, so the session
+ * it just opened is ended at once, nothing is adopted, and nothing local is touched.
+ */
+describe('a passing sign-in on a browser that keeps the account', () => {
+  beforeEach(() => {
+    invokeMock.mockReset().mockResolvedValue({ outcome: 'completed' });
+    env.native = false;
+    env.oidcPkce = true;
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  function serverAnswers(visitor: boolean) {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      String(url).includes('/oidc/callback')
+        ? new Response(
+            JSON.stringify({
+              access_token: 'h.e30.s',
+              user: { id: 'user-1' },
+              ...(visitor ? { visitor: true } : {}),
+            }),
+            { status: 200 }
+          )
+        : new Response('', { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('ends the session just opened and says why - the durable account is untouched', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    localStorage.setItem('mls_device_id_user-1', 'web-durable-1');
+    await startOidcLogin('/chat');
+    const state = openedAuthorizeUrl().searchParams.get('state')!;
+    sessionStorage.setItem('canari.visitor.choice', '1');
+    const fetchMock = serverAnswers(true);
+
+    const err = await handleOidcCallback('code', state).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(OidcSignInError);
+    expect((err as OidcSignInError).failure).toBe('visitor-refused');
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.endsWith('/api/auth/logout'))).toBe(true);
+    // Nothing local changed: the durable device stays, no passing mark was written.
+    expect(localStorage.getItem('mls_device_id_user-1')).toBe('web-durable-1');
+    expect(localStorage.getItem('canari.visitor.account.user-1')).toBeNull();
+  });
+
+  it('a passing sign-in of an account this browser does NOT keep goes through', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await startOidcLogin('/chat');
+    const state = openedAuthorizeUrl().searchParams.get('state')!;
+    sessionStorage.setItem('canari.visitor.choice', '1');
+    const fetchMock = serverAnswers(true);
+
+    await expect(handleOidcCallback('code', state)).resolves.toEqual(
+      expect.objectContaining({ id: 'user-1' })
+    );
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/api/auth/logout'))).toBe(false);
+    expect(localStorage.getItem('canari.visitor.account.user-1')).toBe('1');
+  });
+});

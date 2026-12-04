@@ -43,6 +43,7 @@ import { pathWithoutFragment } from '$lib/utils/logSanitize';
 import type { SignOutCause } from '$lib/stores/signOutCause';
 import {
   adoptVisitorAnswer,
+  hasDurableLocalState,
   isVisitorAccount,
   takeVisitorChoice,
 } from '$lib/stores/visitorSession';
@@ -710,15 +711,55 @@ export async function startOidcLogin(
  *   of the request that produced it (a new tab, a PWA handing off), so it was never posted.
  * - `code-refused`: core-service answered `OIDC_PKCE_REFUSED` or `OIDC_CODE_REFUSED` - MiConnect
  *   would not redeem the code (spent, expired, or a verifier that does not match).
+ * - `visitor-refused`: a passing-computer sign-in of an account this browser already keeps durably
+ *   (review of #4427): the session the server just opened is ended, nothing local is touched, and the
+ *   person is told to sign that account out first.
  * The message is already localized; the callback page renders it on `instanceof`, never on its text.
  */
-export type OidcSignInFailure = 'verifier-lost' | 'code-refused';
+export type OidcSignInFailure = 'verifier-lost' | 'code-refused' | 'visitor-refused';
 
 /** A sign-in failure classified where it is known - see {@link OidcSignInFailure}. */
 export class OidcSignInError extends Error {
   constructor(readonly failure: OidcSignInFailure) {
-    super(failure === 'verifier-lost' ? m.auth_oidc_verifier_lost() : m.auth_oidc_code_refused());
+    super(
+      failure === 'verifier-lost'
+        ? m.auth_oidc_verifier_lost()
+        : failure === 'visitor-refused'
+          ? m.auth_visitor_refused_durable()
+          : m.auth_oidc_code_refused()
+    );
     this.name = 'OidcSignInError';
+  }
+}
+
+/**
+ * Refuses a PASSING-COMPUTER sign-in of an account this browser already keeps durably (owner
+ * decisions of 2026-12-03, item 6, as amended by the review of #4427): this computer is the person's,
+ * so nothing is taken over and nothing is wiped. The account is known only from the server's answer,
+ * so the session it just opened is ended at once - it named no device, so its ending retires nothing -
+ * and the session is never adopted: no token is kept, no store is opened.
+ *
+ * The logout is answered or not: either way nothing local changes, and a session the server did not
+ * end dies at its own deadline (it is a passing one), which the line says.
+ */
+async function refuseVisitorOnDurableBrowser(userId: string): Promise<void> {
+  console.warn(
+    `[VISITOR] passing sign-in refused: this browser keeps ${userId.slice(0, 8)} durably - ending the session just opened, nothing local touched`
+  );
+  try {
+    const res = await fetch(`${coreUrl()}/api/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (res.ok) alog(`visitor refused: the session just opened is ended (${res.status})`);
+    else
+      awarn(
+        `visitor refused: logout answered ${res.status} - the passing session ends at its own deadline`
+      );
+  } catch (e) {
+    awarn(
+      `visitor refused: logout unreachable (${String(e)}) - the passing session ends at its own deadline`
+    );
   }
 }
 
@@ -872,6 +913,10 @@ async function handleOidcCallbackUnderway(
   }
 
   const data = (await res.json()) as SignedInSession;
+  if (data.visitor === true && hasDurableLocalState(data.user.id)) {
+    await refuseVisitorOnDurableBrowser(data.user.id);
+    throw new OidcSignInError('visitor-refused');
+  }
   // THE SESSION'S KIND IS THE SERVER'S ANSWER, never the box the page remembers: recorded before the
   // session is adopted, so nothing this account writes on this browser predates the mark.
   adoptVisitorAnswer(data.user.id, data.visitor === true);

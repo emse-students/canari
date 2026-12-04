@@ -118,11 +118,11 @@ export class AuthSession {
   /**
    * A sign-in on a passing computer ("ordinateur de passage", migration 037): the person said at sign-in
    * that this computer is not theirs. Written once, by the OIDC callback, and never changed - the
-   * refresh token carries the same fact (`vis`) so a rotation needs no read to pick the idle window.
+   * refresh token carries the same fact (`vis`), and its deadline as `exp`, so a rotation needs no read.
    *
-   * It decides two things, both in `AuthSessionsService`: the session's idle lifetime
-   * (`VISITOR_SESSION_TTL_SECONDS` instead of seven days), and that EVERY ending of this session also
-   * retires the device it was bound to ({@link deviceId}) - the outbox row its ending writes says so
+   * It decides two things, both in `AuthSessionsService`: the session's lifetime, ABSOLUTE from the
+   * sign-in (`VISITOR_SESSION_TTL_SECONDS` instead of seven idle days), and that EVERY ending of this
+   * session also retires the device it was bound to ({@link deviceId}) - the outbox row its ending writes says so
    * (`session_push_endings."retireDevice"`). docs/wiki/visitor-sign-in.md.
    */
   @Column({ type: 'boolean', default: false })

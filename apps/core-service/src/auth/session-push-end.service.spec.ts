@@ -111,10 +111,35 @@ describe('SessionPushEndService', () => {
         'expired'
       );
 
-      expect(manager.query.mock.calls.map(([, p]) => p)).toEqual([
+      expect(
+        manager.query.mock.calls
+          .filter(([sql]) => (sql as string).includes('INSERT INTO session_push_endings'))
+          .map(([, p]) => p)
+      ).toEqual([
         [SID, 'user-1', 'web-visitor-1', 'expired', true],
         [OLD, 'user-1', null, 'expired', false],
       ]);
+    });
+
+    it('does NOT retire a device another live session of the account is bound to (review of #4427)', async () => {
+      const { service } = make();
+      // The read in the caller's transaction finds the durable session that took the device over.
+      const manager = {
+        query: jest.fn(async (sql: string, _params?: unknown[]) =>
+          sql.includes('FROM auth_sessions') ? [{ id: 'durable-session-1' }] : []
+        ),
+      };
+
+      await service.enqueue(
+        manager as unknown as EntityManager,
+        [{ id: SID, userId: 'user-1', deviceId: 'web-x', visitor: true }],
+        'expired'
+      );
+
+      const [lookup, insert] = manager.query.mock.calls;
+      expect(lookup[0]).toContain('"expiresAt" > now()');
+      expect(lookup[1]).toEqual(['user-1', 'web-x', SID]);
+      expect(insert[1]).toEqual([SID, 'user-1', 'web-x', 'expired', false]);
     });
 
     it('retires the device BEFORE the push pass, with the internal secret', async () => {
@@ -132,19 +157,26 @@ describe('SessionPushEndService', () => {
       expect(deleted()).toEqual([[expect.any(String), [SID]]]);
     });
 
-    it('a retirement chat-delivery did not confirm keeps the row for a retry, push pass not run', async () => {
-      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    it('a retirement chat-delivery did not confirm keeps the row for a retry - the push pass still runs, the step is named', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       axiosMock.delete.mockRejectedValueOnce(
         Object.assign(new Error('Service Unavailable'), { response: { status: 503 } })
       );
-      const { service, deleted } = make([
+      const { service, deleted, queries } = make([
         [claimed({ deviceId: 'web-visitor-1', retireDevice: true })],
       ]);
 
       await service.drain();
 
-      expect(axiosMock.delete).toHaveBeenCalledTimes(1);
+      expect(axiosMock.delete.mock.calls.map(([url]) => url)).toEqual([
+        `${RETIRE}/web-visitor-1/visitor-end`,
+        `${BASE}/sessions/${SID}`,
+      ]);
       expect(deleted()).toEqual([]);
+      expect(queries.some(([sql]) => sql.includes('SET attempts'))).toBe(true);
+      const lines = error.mock.calls.map(([line]) => String(line));
+      expect(lines.some((l) => l.includes('the device retirement FAILED'))).toBe(true);
+      expect(lines.some((l) => l.includes('the device retirement did NOT complete'))).toBe(true);
     });
 
     it('an ordinary ending never calls the retirement route', async () => {

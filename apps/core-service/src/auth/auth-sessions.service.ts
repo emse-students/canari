@@ -11,16 +11,21 @@ import { EndedSession, SessionEndCause, SessionPushEndService } from './session-
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 /**
- * Idle lifetime of a PASSING-COMPUTER session ({@link AuthSession.visitor}, owner decision of
- * 2026-12-03). An open tab renews its access token every hour, so a session in use never reaches it;
- * a computer left behind with no tab open is ended this long after its last refresh - and with the
- * session, its device (docs/wiki/visitor-sign-in.md). The ending is the credential's own deadline: past
- * it no refresh can succeed, so nothing this device holds can act again - a proof, not a guess.
- * Twelve hours covers a day of classes with the laptop asleep between two of them.
+ * Lifetime of a PASSING-COMPUTER session ({@link AuthSession.visitor}, owner decision of 2026-12-03),
+ * ABSOLUTE: counted from the sign-in, and no refresh moves it (review of #4427). An idle window alone
+ * let an open tab, or a browser that restores its session cookies at restart, keep the session for
+ * ever by refreshing hourly. Past it the session is ended by the hourly sweep - and with it, its device
+ * (docs/wiki/visitor-sign-in.md). The ending is the credential's own deadline: every refresh token of
+ * the session carries the SAME `exp` ({@link AuthSessionsService.rotate}), so past it no refresh can
+ * succeed and nothing this device holds can act again - a proof, not a guess. Twelve hours covers a
+ * day of classes on a borrowed laptop.
  */
 export const VISITOR_SESSION_TTL_SECONDS = 12 * 60 * 60;
 
-/** The idle lifetime of a session, by its one distinguishing fact. */
+/**
+ * The window a session is opened with, by its one distinguishing fact: idle for an ordinary session
+ * (every refresh moves it), absolute for a passing one (nothing moves it).
+ */
 export function sessionTtlSeconds(visitor: boolean): number {
   return visitor ? VISITOR_SESSION_TTL_SECONDS : SESSION_TTL_SECONDS;
 }
@@ -199,7 +204,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
     if (visitor) {
       this.logger.log(
         `[VISITOR] session opened sid=${saved.id} user=${userId.slice(0, 8)} - a passing computer: ` +
-          `idle window ${VISITOR_SESSION_TTL_SECONDS}s, its device ends with it`
+          `lifetime ${VISITOR_SESSION_TTL_SECONDS}s from now, its device ends with it`
       );
     } else {
       this.logger.debug(`Session opened sid=${saved.id} user=${userId}`);
@@ -219,18 +224,19 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
    * to the classification below, and lands in the grace window rather than in
    * the replay branch.
    *
-   * `visitor` is the presented refresh token's own claim (`vis`), signed from the row at the sign-in
-   * and carried unchanged by every rotation: it picks the idle window without a read on the
-   * cold-start critical section.
+   * `visitorDeadline` is set for a PASSING-COMPUTER session only: the presented refresh token's own
+   * `exp`, signed from the row's deadline at the sign-in and carried unchanged by every rotation. The
+   * row keeps that deadline (a passing session's lifetime is absolute, never moved by a refresh), and
+   * it costs no read on the cold-start critical section.
    */
   async rotate(
     sessionId: string,
     presentedTokenId: string,
     client: SessionClientInfo = {},
-    visitor = false
+    visitorDeadline: Date | null = null
   ): Promise<RotateResult> {
     const now = new Date();
-    const expiresAt = expiryFrom(now, visitor);
+    const expiresAt = visitorDeadline ?? expiryFrom(now, false);
     const nextTokenId = randomUUID();
 
     const updated = await this.sessions
@@ -410,28 +416,53 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         { id: sessionId, userId },
         { userId, deviceId: trimmed },
       ],
-      select: { id: true, deviceId: true },
+      select: { id: true, userId: true, deviceId: true, visitor: true },
     });
     const own = rows.find((row) => row.id === sessionId);
     if (!own) {
       this.logger.warn(`Device binding refused sid=${sessionId} user=${userId}: no such session`);
       return false;
     }
-
-    // Deleted by explicit id rather than by `deviceId`, so the statement cannot
-    // reach the session we are about to stamp with that very value.
-    // The ONE revocation that does not end a push registration: every stray names the device this
-    // very session is being bound to, so the device's registration is the live session's.
-    const strays = rows.filter((row) => row.id !== sessionId).map((row) => row.id);
-    if (strays.length > 0) {
-      await this.sessions.delete({ id: In(strays) });
+    // A PASSING SESSION NAMES ONE DEVICE FOR ITS WHOLE LIFE (review of #4427): its ending retires the
+    // device it names, so a re-bind would leave the first device - already published - to nobody.
+    // A browser that re-enrols mid-session signs in again; the session it leaves ends its device.
+    if (own.visitor === true && own.deviceId && own.deviceId !== trimmed) {
       this.logger.warn(
-        `Revoked ${strays.length} unreachable session(s) claiming device ${trimmed} for user=${userId} - kept sid=${sessionId}`
+        `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: the passing ` +
+          `session already names device ${own.deviceId}, never another (${trimmed})`
       );
+      return false;
     }
 
+    const strays = rows.filter((row) => row.id !== sessionId);
+    if (strays.length === 0 && own.deviceId === trimmed) return true;
+
+    // Deleted by explicit id rather than by `deviceId`, so the statement cannot reach the session we
+    // are about to stamp with that very value. ONE transaction with the stamp, so the ending of a
+    // passing stray reads this session as the device's live owner (`SessionPushEndService`
+    // `deviceStillBound`) and never retires the device it now belongs to.
+    //
+    // An ORDINARY stray is the one revocation that does not end a push registration: it names the
+    // device this very session is being bound to, so the device's registration is the live session's.
+    // A PASSING stray is ENDED (review of #4427): its ending is the one the account's other devices
+    // and the outbox must hear of, and the bound-device check keeps the device itself alive.
+    const passing = strays.filter((row) => row.visitor === true);
+    await this.endSessions('device-rebound', async (repo) => {
+      if (strays.length > 0) {
+        await repo.delete({ id: In(strays.map((row) => row.id)) });
+      }
+      if (own.deviceId !== trimmed) {
+        await repo.update({ id: sessionId, userId }, { deviceId: trimmed });
+      }
+      return { ended: passing, result: undefined };
+    });
+    if (strays.length > 0) {
+      this.logger.warn(
+        `Revoked ${strays.length} unreachable session(s) claiming device ${trimmed} for user=${userId} ` +
+          `(${passing.length} passing, ended) - kept sid=${sessionId}`
+      );
+    }
     if (own.deviceId !== trimmed) {
-      await this.sessions.update({ id: sessionId, userId }, { deviceId: trimmed });
       this.logger.debug(`Session sid=${sessionId} bound to device ${trimmed}`);
     }
     return true;
@@ -568,7 +599,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       });
       if (visitorsEnded > 0) {
         this.logger.log(
-          `[VISITOR] ${visitorsEnded} passing-computer session(s) reached their idle deadline - ended, ` +
+          `[VISITOR] ${visitorsEnded} passing-computer session(s) reached their deadline - ended, ` +
             `their devices queued for retirement`
         );
       }

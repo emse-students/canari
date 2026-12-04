@@ -267,7 +267,7 @@ describe('AuthController sessions', () => {
 
       await controller.refreshToken(req, out.res);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), false);
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), null);
       const cookie = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
         sid: string;
         jti: string;
@@ -496,35 +496,45 @@ describe('AuthController sessions', () => {
    * device round trip is otherwise the only witness to it.
    */
   describe('refresh of a passing-computer session', () => {
-    it('rotates with the visitor window and keeps the claim and the session cookie', async () => {
+    it('rotates with the SAME deadline (absolute lifetime), keeping the claim and the session cookie', async () => {
       sessions.rotate.mockResolvedValue({
         status: 'rotated',
         tokenId: 'jti-2',
         expiresAt: new Date(Date.now() + 1000),
       } as RotateResult);
+      const deadline = Math.floor(Date.now() / 1000) + 3600;
       const req = makeReq({
         cookies: {
-          canari_refresh: signRefresh({
-            sub: 'user-1',
-            type: 'refresh',
-            sid: 'sid-1',
-            jti: 'jti-1',
-            vis: true,
-          }),
+          canari_refresh: jwt.sign(
+            {
+              sub: 'user-1',
+              type: 'refresh',
+              sid: 'sid-1',
+              jti: 'jti-1',
+              vis: true,
+              exp: deadline,
+            },
+            JWT_SECRET
+          ),
         },
       });
       const out = makeRes();
 
       await controller.refreshToken(req, out.res);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), true);
+      expect(sessions.rotate).toHaveBeenCalledWith(
+        'sid-1',
+        'jti-1',
+        expect.anything(),
+        new Date(deadline * 1000)
+      );
       const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
         vis?: boolean;
         exp: number;
-        iat: number;
       };
       expect(claims.vis).toBe(true);
-      expect(claims.exp - claims.iat).toBe(VISITOR_SESSION_TTL_SECONDS);
+      // No refresh extends a passing session: the next token carries the very same deadline.
+      expect(claims.exp).toBe(deadline);
       expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBeUndefined();
     });
   });
@@ -545,7 +555,7 @@ describe('AuthController sessions', () => {
 
       const body = await controller.refreshToken(req, out.res);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), false);
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), null);
       // Without this the client has nothing to persist, and the next cold start is a fresh login.
       expect(body.refresh_token).toBeDefined();
       const next = jwt.verify(body.refresh_token as string, JWT_SECRET) as { jti: string };
@@ -601,7 +611,7 @@ describe('AuthController sessions', () => {
 
       const body = await controller.refreshToken(req, out.res);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), false);
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), null);
       // It is still TOLD to carry it from now on: that is how an updated client stops needing the shim.
       expect(body.refresh_token).toBeDefined();
     });
@@ -808,6 +818,12 @@ describe('AuthController sessions', () => {
       }
 
       it('opens a visitor session, says so, and sets a browser-session cookie', async () => {
+        const deadline = new Date(Date.now() + VISITOR_SESSION_TTL_SECONDS * 1000);
+        sessions.create.mockResolvedValueOnce({
+          sessionId: 'sid-new',
+          tokenId: 'jti-new',
+          expiresAt: deadline,
+        });
         const { body, out } = await signIn(true);
         expect(sessions.create).toHaveBeenCalledWith('user-1', expect.anything(), {
           visitor: true,
@@ -821,7 +837,27 @@ describe('AuthController sessions', () => {
           iat: number;
         };
         expect(claims.vis).toBe(true);
-        expect(claims.exp - claims.iat).toBe(VISITOR_SESSION_TTL_SECONDS);
+        // The token's deadline IS the row's: what every rotation copies.
+        expect(claims.exp).toBe(Math.floor(deadline.getTime() / 1000));
+      });
+
+      it('refuses a passing sign-in from the installed app (review of #4427)', async () => {
+        authentikAnswers('h.idtoken.s');
+        for (const origin of ['http://tauri.localhost', 'tauri://localhost']) {
+          const err = await callbackController()
+            .oidcCallback(
+              {
+                code: 'c',
+                redirect_uri: 'https://canari.example/auth/callback',
+                visitor: true,
+              } as never,
+              makeReq({ origin }),
+              makeRes().res
+            )
+            .catch((e: unknown) => e);
+          expect(err).toBeInstanceOf(BadRequestException);
+        }
+        expect(sessions.create).not.toHaveBeenCalled();
       });
 
       it('leaves an ordinary sign-in exactly as it was', async () => {

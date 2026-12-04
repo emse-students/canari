@@ -34,7 +34,6 @@ import { PlatformService } from '../platform/platform.service';
 import {
   AuthSessionsService,
   SESSION_TTL_SECONDS,
-  sessionTtlSeconds,
   type SessionClientInfo,
 } from './auth-sessions.service';
 import {
@@ -128,6 +127,8 @@ interface RefreshClaims {
    * carried unchanged by every rotation. Absent on every other token.
    */
   vis?: boolean;
+  /** The token's own deadline (seconds): a passing session's ABSOLUTE end, the same on every rotation. */
+  exp?: number;
 }
 
 /** One session as returned by `GET /api/auth/sessions`. */
@@ -221,6 +222,11 @@ const ANDROID_APP_ORIGINS: readonly string[] = [
   'http://tauri.localhost',
   'https://tauri.localhost',
 ];
+
+/** Whether `origin` is the installed app's own WebView ({@link TAURI_WEBVIEW_ORIGINS}). */
+function isTauriWebviewOrigin(origin: string | undefined): boolean {
+  return TAURI_WEBVIEW_ORIGINS.includes(origin as (typeof TAURI_WEBVIEW_ORIGINS)[number]);
+}
 
 /** A restore refusal, as a code the client branches on (never on the message). */
 function restoreRefusal(code: string, message: string): { code: string; message: string } {
@@ -387,7 +393,7 @@ export class AuthController {
       path: '/api/auth',
       // A PASSING COMPUTER GETS A BROWSER-SESSION COOKIE: no `Max-Age`, so closing the browser drops
       // the credential, and the next visit finds no session and erases what the visit left
-      // (docs/wiki/visitor-sign-in.md). The server end does not rest on it: the row's own idle
+      // (docs/wiki/visitor-sign-in.md). The server end does not rest on it: the row's own
       // deadline ends the session whatever the browser keeps.
       ...(visitor ? {} : { maxAge: REFRESH_MAX_AGE * 1000 }), // express uses milliseconds
     });
@@ -404,22 +410,18 @@ export class AuthController {
     userId: string,
     sessionId: string,
     tokenId: string,
-    visitor = false
+    visitorDeadline: Date | null = null
   ): string {
-    return jwt.sign(
-      {
-        sub: userId,
-        type: 'refresh',
-        sid: sessionId,
-        jti: tokenId,
-        ...(visitor ? { vis: true } : {}),
-      },
-      this.jwtSecret,
-      {
-        // The token and the row agree on the window: a visitor token dies with its row's deadline.
-        expiresIn: sessionTtlSeconds(visitor),
-      }
-    );
+    const claims = { sub: userId, type: 'refresh', sid: sessionId, jti: tokenId };
+    if (visitorDeadline) {
+      // A PASSING SESSION'S TOKENS ALL CARRY ITS ONE DEADLINE (review of #4427): `exp` is the row's
+      // absolute end, signed at the sign-in and copied by every rotation, so no refresh extends it.
+      return jwt.sign(
+        { ...claims, vis: true, exp: Math.floor(visitorDeadline.getTime() / 1000) },
+        this.jwtSecret
+      );
+    }
+    return jwt.sign(claims, this.jwtSecret, { expiresIn: REFRESH_MAX_AGE });
   }
 
   /**
@@ -618,6 +620,14 @@ export class AuthController {
     if (code_verifier !== undefined && typeof code_verifier !== 'string') {
       throw new BadRequestException('code_verifier must be a string');
     }
+    if (visitor === true && isTauriWebviewOrigin(req.get('origin'))) {
+      // The installed app is the person's own device and never offers the box: a passing session
+      // asked from its origin is a client defect, refused rather than honoured (review of #4427).
+      this.logger.warn(
+        `[VISITOR] passing-computer sign-in refused from a native shell origin (${req.get('origin')})`
+      );
+      throw new BadRequestException('visitor is offered in a browser only');
+    }
     if (!code_verifier) {
       // A sign-in with no proof that the caller started it: a build older than PKCE, or a caller
       // that is not the app at all. THIS LINE IS THE REMOVAL METRIC of the legacy branch
@@ -806,7 +816,7 @@ export class AuthController {
       user.id,
       session.sessionId,
       session.tokenId,
-      visitor
+      visitor ? session.expiresAt : null
     );
 
     // The race the check before the mint cannot close: a `DELETE /users/me` that committed after it.
@@ -980,7 +990,13 @@ export class AuthController {
     }
 
     const visitor = payload.vis === true;
-    const result = await this.authSessions.rotate(sessionId, payload.jti, client, visitor);
+    if (visitor && typeof payload.exp !== 'number') {
+      // Every token this server signs carries `exp`; a passing one without it has no deadline to keep.
+      this.logger.error(`[VISITOR] refresh refused sid=${sessionId}: a passing token with no exp`);
+      throw new UnauthorizedException('Session revoked or expired - please log in again');
+    }
+    const visitorDeadline = visitor ? new Date((payload.exp as number) * 1000) : null;
+    const result = await this.authSessions.rotate(sessionId, payload.jti, client, visitorDeadline);
     if (result.status === 'device-revoked') {
       // A CODE, NOT A SENTENCE: the device answers this refusal with a full local reset instead of
       // a sign-out that keeps its stores, and it may only branch on a typed field. `statusCode`
@@ -1007,7 +1023,7 @@ export class AuthController {
     const nextTokenId = result.tokenId;
 
     const access_token = this.signAccessToken(payload.sub, isAdmin, sessionId);
-    const new_refresh = this.signRefreshToken(payload.sub, sessionId, nextTokenId, visitor);
+    const new_refresh = this.signRefreshToken(payload.sub, sessionId, nextTokenId, visitorDeadline);
 
     // Rotate on BOTH transports the caller can hold, for the reason above. From this moment the old
     // value is spent, and 60 s from now it reads as a replay that revokes the row - so a client

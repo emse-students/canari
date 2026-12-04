@@ -975,7 +975,7 @@ describe('AuthSessionsService', () => {
   });
 
   describe('a passing-computer session (owner decision of 2026-12-03)', () => {
-    it('opens with the visitor idle window, and keeps it at every rotation', async () => {
+    it('opens with the visitor lifetime, and NO rotation moves its deadline (absolute)', async () => {
       const { service, repo } = makeService();
       const before = Date.now();
       const opened = await service.create('user-1', {}, { visitor: true });
@@ -984,12 +984,48 @@ describe('AuthSessionsService', () => {
       expect(window).toBeGreaterThanOrEqual(VISITOR_SESSION_TTL_SECONDS * 1000 - 1000);
       expect(window).toBeLessThanOrEqual(VISITOR_SESSION_TTL_SECONDS * 1000 + 1000);
 
-      const rotated = await service.rotate(opened.sessionId, opened.tokenId, {}, true);
-      expect(rotated.status).toBe('rotated');
-      const after = (rotated as { expiresAt: Date }).expiresAt.getTime() - Date.now();
-      expect(after).toBeLessThanOrEqual(VISITOR_SESSION_TTL_SECONDS * 1000 + 1000);
+      // The deadline the token carries is the one the row keeps, rotation after rotation.
+      const first = await service.rotate(opened.sessionId, opened.tokenId, {}, opened.expiresAt);
+      expect(first).toEqual(
+        expect.objectContaining({ status: 'rotated', expiresAt: opened.expiresAt })
+      );
+      const next = await service.rotate(
+        opened.sessionId,
+        (first as { tokenId: string }).tokenId,
+        {},
+        opened.expiresAt
+      );
+      expect((next as { expiresAt: Date }).expiresAt).toEqual(opened.expiresAt);
+      expect(repo.rows[0].expiresAt).toEqual(opened.expiresAt);
       expect(sessionTtlSeconds(true)).toBe(VISITOR_SESSION_TTL_SECONDS);
       expect(sessionTtlSeconds(false)).toBe(SESSION_TTL_SECONDS);
+    });
+
+    it('a passing session never re-binds to another device (review of #4427)', async () => {
+      const { service, repo } = makeService();
+      const opened = await service.create('user-1', {}, { visitor: true });
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-1')).resolves.toBe(true);
+
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-2')).resolves.toBe(false);
+      expect(repo.rows[0].deviceId).toBe('web-v-1');
+      // Re-stating its own device is still fine.
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-1')).resolves.toBe(true);
+    });
+
+    it('a passing stray on the device a new session binds is ENDED (device-rebound), an ordinary one only dropped', async () => {
+      const { service, repo, queued } = makeService();
+      const passing = await service.create('user-1', {}, { visitor: true });
+      const ordinaryStray = await service.create('user-1');
+      repo.rows[0].deviceId = 'web-x';
+      repo.rows[1].deviceId = 'web-x';
+      const durable = await service.create('user-1');
+
+      await expect(service.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe(true);
+
+      expect(repo.rows.map((r) => r.id)).toEqual([durable.sessionId]);
+      expect(repo.rows[0].deviceId).toBe('web-x');
+      expect(queued()).toEqual([`user-1/web-x/${passing.sessionId}/device-rebound`]);
+      expect(queued().some((q) => q.includes(ordinaryStray.sessionId))).toBe(false);
     });
 
     it('an ordinary session is not a visitor one', async () => {

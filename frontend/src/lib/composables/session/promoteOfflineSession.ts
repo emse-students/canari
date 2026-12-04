@@ -16,7 +16,7 @@
 import { getToken, SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import { bindCurrentSessionDevice } from '$lib/services/authSessions';
-import { isVisitorAccount } from '$lib/stores/visitorSession';
+import { bindMustPrecedePublishing, noteDeviceBound } from '$lib/stores/visitorSession';
 import { ensureRestoreKey } from '$lib/services/restoreCredential';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { startPushService } from '$lib/services/PushNotificationService';
@@ -128,10 +128,12 @@ async function runPromotion(
   //     Skipping it here would make an ordinary reconnect look like a stolen cookie.
   //     A PASSING COMPUTER awaits it, and a refusal stops the promotion before the connection below
   //     publishes a key package: its session's ending retires the device it names, so an unnamed one
-  //     would be a device nothing ends (docs/wiki/visitor-sign-in.md). The next reconnect retries.
-  if (isVisitorAccount(ctx.getUserId())) {
+  //     would be a device nothing ends (docs/wiki/visitor-sign-in.md). The next reconnect retries. So
+  //     does an ordinary session that took a passing device over, which the passing session still names.
+  if (bindMustPrecedePublishing(ctx.getUserId())) {
     try {
       await bindCurrentSessionDevice(ctx.getMyDeviceId());
+      noteDeviceBound(ctx.getUserId());
       cb.log(
         '[PROMOTE] [VISITOR] Device named to its passing session before anything is published.'
       );

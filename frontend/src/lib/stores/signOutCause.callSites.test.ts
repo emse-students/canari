@@ -51,6 +51,7 @@ const EXITS = [
     'runRevokedDeviceWipe',
     ['visitor-ended', 'device-revoked'],
   ],
+  ['lib/composables/session/sessionAuth.ts', 'endVisitorSessionImpl', ['visitor-ended']],
   ['lib/stores/auth.ts', 'signOutByChoice', ['chosen']],
 ] as const;
 

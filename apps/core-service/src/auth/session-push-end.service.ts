@@ -33,8 +33,9 @@ export interface EndedSession {
 /**
  * Why a session ended - for the log line only. `restored`: a restore key consumed on a new phone
  * ended the session it was bound to (`RestoreCredentialsService.consume`). `expired`: a
- * passing-computer session the sweep found past its idle deadline - the one expiry that is ended
- * rather than only dropped (`AuthSessionsService.deleteExpired`).
+ * passing-computer session the sweep found past its deadline - the one expiry that is ended
+ * rather than only dropped (`AuthSessionsService.deleteExpired`). `device-rebound`: a passing session
+ * left unreachable on a device another session of the account just bound (`bindDevice`).
  */
 export type SessionEndCause =
   | 'logout'
@@ -42,7 +43,8 @@ export type SessionEndCause =
   | 'revoked-others'
   | 'replay'
   | 'restored'
-  | 'expired';
+  | 'expired'
+  | 'device-rebound';
 
 interface ClaimedEnding {
   sessionId: string;
@@ -124,7 +126,8 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
     cause: SessionEndCause
   ): Promise<number> {
     for (const row of ended) {
-      const retireDevice = row.visitor === true && !!row.deviceId;
+      const retireDevice =
+        row.visitor === true && !!row.deviceId && !(await this.deviceStillBound(manager, row));
       await manager.query(
         `INSERT INTO session_push_endings ("sessionId", "userId", "deviceId", cause, "retireDevice")
          VALUES ($1, $2, $3, $4, $5)
@@ -146,6 +149,29 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return ended.length;
+  }
+
+  /**
+   * Whether ANOTHER live session of the account is bound to the device an ended passing session named
+   * (review of #4427): the device then belongs to that session - a later ordinary sign-in in the same
+   * browser that took it over - and retiring it would end a durable device. Read in the caller's
+   * transaction, AFTER the delete, so the answer is the fact this ending commits with, never a guess
+   * about what happened earlier. Logged when it holds, because it changes what the ending does.
+   */
+  private async deviceStillBound(manager: EntityManager, row: EndedSession): Promise<boolean> {
+    const bound = (await manager.query(
+      `SELECT id FROM auth_sessions
+        WHERE "userId" = $1 AND "deviceId" = $2 AND id <> $3 AND "expiresAt" > now()
+        LIMIT 1`,
+      [row.userId, row.deviceId, row.id]
+    )) as Array<{ id: string }>;
+    if (bound.length === 0) return false;
+    this.logger.log(
+      `[VISITOR] session=${row.id.slice(0, 8)} user=${row.userId.slice(0, 8)} ended, but device ` +
+        `${row.deviceId} is bound to live session ${bound[0].id.slice(0, 8)} - the device is that ` +
+        `session's now, NOT retired`
+    );
+    return true;
   }
 
   /**
@@ -243,8 +269,21 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
     const who =
       `user=${row.userId.slice(0, 8)} device=${row.deviceId ?? 'unnamed'} ` +
       `session=${row.sessionId.slice(0, 8)} cause=${row.cause}`;
+    // TWO STEPS, EACH NAMED WHEN IT FAILS (review of #4427), and the push ending does not wait on the
+    // retirement: a chat-delivery route that refuses one still lets the other complete. The row stays
+    // until BOTH succeeded, so a failed retirement is retried whatever the push pass did.
+    let retirementFailure: unknown = null;
     try {
       await this.retireVisitorDevice(row, who);
+    } catch (err) {
+      retirementFailure = err;
+      this.logger.error(
+        `[VISITOR] the device retirement FAILED ${who} error=${describeFailure(err)} - the push ` +
+          `ending still runs, and the row is kept for a retry`
+      );
+    }
+    let step = 'push ending';
+    try {
       const ifBoundTo = await this.staleBinding(row);
       const res = await axios.delete<{ removed?: number }>(
         chatDeliveryUrl(
@@ -258,6 +297,10 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
       );
       // Only reached on a 2xx: axios rejects every other status.
       const removed = res.data?.removed ?? 'unstated';
+      if (retirementFailure !== null) {
+        step = 'device retirement';
+        throw retirementFailure;
+      }
       const credentialsExpireAt = new Date(
         new Date(row.endedAt).getTime() +
           (ACCESS_TOKEN_TTL_SECONDS + CREDENTIAL_SKEW_SECONDS) * 1000
@@ -283,17 +326,22 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
         );
       }
     } catch (err) {
-      await this.recordFailure(row, who, err);
+      await this.recordFailure(row, who, err, step);
     }
   }
 
-  private async recordFailure(row: ClaimedEnding, who: string, err: unknown): Promise<void> {
+  private async recordFailure(
+    row: ClaimedEnding,
+    who: string,
+    err: unknown,
+    step: string
+  ): Promise<void> {
     const failure = describeFailure(err);
     const status = (err as { response?: { status?: number } })?.response?.status;
     if (status === 400) {
       // The route refused the ADDRESS itself (an id it does not accept): no retry can change that,
       // so retrying for ever would only repeat this line. Accused once, and the row goes.
-      await this.dropPermanent(row, who, failure);
+      await this.dropPermanent(row, `${who} step=${step}`, failure);
       return;
     }
     const attempts = row.attempts + 1;
@@ -314,7 +362,7 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
     }
     const ageSeconds = Math.round((Date.now() - new Date(row.endedAt).getTime()) / 1000);
     this.logger.error(
-      `[PUSH_SESSION_END] the push registration was NOT ended ${who} attempts=${attempts} ` +
+      `[PUSH_SESSION_END] the ${step} did NOT complete ${who} attempts=${attempts} ` +
         `age=${ageSeconds}s error=${failure} - retried in ${delaySeconds}s`
     );
   }

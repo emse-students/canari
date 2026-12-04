@@ -26,23 +26,36 @@ device reads and writes, but it is NOT a durable member of the account's groups,
 when it is closed. Nothing is lost, and the orphan is no longer created.
 
 - **Principle 1, your messages are yours** ([principes](../../principes.md)): a passing computer keeps
-  nothing readable once its session ends - the device key stays tab-scoped ("Rester connecté" is
-  never offered), the session's refresh cookie dies with the browser, and the next visit, or the
-  sign-out itself, erases the account's local stores with the ONE device reset. E2EE is not weakened:
+  nothing of the account once its session ends - the device key stays tab-scoped ("Rester connecté"
+  is never offered), the session's refresh cookie dies with the browser, and the sign-out itself, or
+  the next visit, erases the account's local stores with the ONE device reset, scoped to that account.
+  Between a closed browser and the next visit the message bodies are sealed under a key that is not on
+  the disk, but the conversation list (names, read state) is stored in clear and stays readable there
+  until that visit - said as such on the login page and in [visitor-sign-in](../visitor-sign-in.md). E2EE is not weakened:
   the passing device is an ordinary MLS member while it lives (no server-side read path, no shared
   key), and it is removed from every tree by the members' existing revocation sweep once it ends.
 - **Principle 2, the essential is never lost**: the account's OTHER devices are untouched and keep
   everything; what the passing device sent stays in every conversation; its history arrives through
   the existing history-bundle path a new device already uses.
 - **What "ends" means is a proof, never a clock** (the standing directive): the session's own refresh
-  deadline (twelve idle hours for a passing session, `VISITOR_SESSION_TTL_SECONDS`), a sign-out, a
+  deadline (twelve hours from the sign-in for a passing session, `VISITOR_SESSION_TTL_SECONDS`), a sign-out, a
   revocation or a replay - every ending writes, in the transaction that deletes the session, the
   order to retire the device it was bound to. Past the deadline no refresh can succeed, so the device
   provably cannot act again.
 - **The lead's reversible choices** (lead, 2026-12-03, written here so nobody re-asks):
-  1. Twelve idle hours for a passing session (an open tab renews hourly and never reaches it).
+  1. Twelve hours ABSOLUTE from the sign-in for a passing session: no refresh moves the deadline,
+     every refresh token of the session carries the same `exp` (review of #4427: an idle window let an
+     open tab, or a browser restoring its session cookies, keep the session for ever).
   2. The retired device is banned `retired`, not `owner`: nobody disowned it, its session ended.
-  3. A passing sign-in on a browser that already holds the account's durable device ends THAT device
-     too - the person declared the computer a passing one; the other devices keep everything.
-  4. Offered in a browser only, never in the installed app, which is the person's own device.
+  3. **Lead, review of #4427, replacing "takes that device over"**: a passing sign-in of an account
+     this browser already keeps DURABLY is REFUSED. The server's answer names the account, so the
+     session it just opened is ended at once (it named no device, nothing is retired), nothing is
+     adopted, nothing is taken over or wiped, and the person is told that this computer already keeps
+     their account (`auth_visitor_refused_durable`). An ordinary sign-in will not clear that state - a
+     sign-out keeps the stores by the owner's decision - so the message names the one control that
+     does: removing the device from "Sécurité & appareils" on another device.
+  4. Offered in a browser only, never in the installed app, which is the person's own device - and
+     core-service refuses `visitor: true` from the app's own origins.
+  5. The passing account's local erasure is ALWAYS scoped to that account (review of #4427), never the
+     factory wipe: the browser is someone else's, and may keep its owner's account.
 - **Mechanism, tests and what is not covered**: [visitor-sign-in](../visitor-sign-in.md).

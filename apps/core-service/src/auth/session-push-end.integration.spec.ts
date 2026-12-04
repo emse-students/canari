@@ -168,6 +168,31 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     );
   });
 
+  it('an ordinary sign-in binding a passing device ENDS the passing session and does not retire the device', async () => {
+    const passing = await sessions.create('user-1', {}, { visitor: true });
+    await sessions.bindDevice('user-1', passing.sessionId, 'web-x');
+    const durable = await sessions.create('user-1');
+
+    await expect(sessions.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe(true);
+
+    expect(await ds.query(`SELECT id, "deviceId" FROM auth_sessions`)).toEqual([
+      { id: durable.sessionId, deviceId: 'web-x' },
+    ]);
+    // Read in the very transaction that stamped the durable session: the device is that session's.
+    expect(
+      await ds.query(
+        `SELECT "sessionId", "deviceId", cause, "retireDevice" FROM session_push_endings`
+      )
+    ).toEqual([
+      {
+        sessionId: passing.sessionId,
+        deviceId: 'web-x',
+        cause: 'device-rebound',
+        retireDevice: false,
+      },
+    ]);
+  });
+
   it('a logout commits the session delete and its ending together; a 5xx keeps the ending', async () => {
     const sid = await boundSession('user-1', 'phone-1');
     axios.delete.mockRejectedValue(Object.assign(new Error('fail'), { response: { status: 503 } }));

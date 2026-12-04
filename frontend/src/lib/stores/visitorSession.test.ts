@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  VISITOR_ACCOUNT_KEY,
   VISITOR_CHOICE_KEY,
   adoptVisitorAnswer,
+  bindMustPrecedePublishing,
   forgetVisitorAccount,
+  hasDurableLocalState,
   isVisitorAccount,
+  noteDeviceBound,
   rememberVisitorChoice,
   takeVisitorChoice,
+  visitorAccountKey,
+  visitorTakeoverKey,
 } from './visitorSession';
 
 /**
@@ -16,6 +20,8 @@ import {
  * server's answer, and only that answer marks the account on this browser.
  */
 afterEach(() => {
+  // The answer is held in memory for the run: forgotten as the wipe forgets it.
+  for (const account of ['alice', 'bob']) forgetVisitorAccount(account);
   sessionStorage.clear();
   localStorage.clear();
   vi.restoreAllMocks();
@@ -69,9 +75,36 @@ describe("the server's answer", () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     adoptVisitorAnswer('alice', true);
     adoptVisitorAnswer('bob', false);
-    expect(localStorage.getItem(VISITOR_ACCOUNT_KEY)).toBe('alice');
+    expect(localStorage.getItem(visitorAccountKey('alice'))).toBe('1');
     adoptVisitorAnswer('alice', false);
     expect(isVisitorAccount('alice')).toBe(false);
+  });
+
+  it('two passing accounts keep a mark EACH - the second never overwrites the first (review of #4427)', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    adoptVisitorAnswer('alice', true);
+    adoptVisitorAnswer('bob', true);
+    expect(isVisitorAccount('alice')).toBe(true);
+    expect(isVisitorAccount('bob')).toBe(true);
+    forgetVisitorAccount('bob');
+    expect(isVisitorAccount('alice')).toBe(true);
+  });
+
+  it('the in-memory answer decides even when the storage cannot be written', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const blocked = () => {
+      throw new Error('blocked');
+    };
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked, removeItem: blocked });
+    try {
+      adoptVisitorAnswer('alice', true);
+      expect(warn).toHaveBeenCalled();
+      expect(isVisitorAccount('alice')).toBe(true);
+      expect(bindMustPrecedePublishing('alice')).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('the mark is forgotten only for the account it names', () => {
@@ -81,5 +114,35 @@ describe("the server's answer", () => {
     expect(isVisitorAccount('alice')).toBe(true);
     forgetVisitorAccount('alice');
     expect(isVisitorAccount('alice')).toBe(false);
+  });
+});
+
+describe('an ordinary sign-in that takes a passing device over (review of #4427)', () => {
+  it('awaits the binding until it is written, across a reload', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    adoptVisitorAnswer('alice', true);
+    adoptVisitorAnswer('alice', false);
+    expect(isVisitorAccount('alice')).toBe(false);
+    expect(localStorage.getItem(visitorTakeoverKey('alice'))).toBe('1');
+    expect(bindMustPrecedePublishing('alice')).toBe(true);
+    noteDeviceBound('alice');
+    expect(bindMustPrecedePublishing('alice')).toBe(false);
+  });
+
+  it('an ordinary sign-in with no passing mark awaits nothing', () => {
+    adoptVisitorAnswer('bob', false);
+    expect(bindMustPrecedePublishing('bob')).toBe(false);
+  });
+});
+
+describe('a browser that keeps the account durably (review of #4427)', () => {
+  it("is the account's recorded device identity with no passing mark", () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(hasDurableLocalState('alice')).toBe(false);
+    localStorage.setItem('mls_device_id_alice', 'web-a');
+    expect(hasDurableLocalState('alice')).toBe(true);
+    expect(hasDurableLocalState('bob')).toBe(false);
+    adoptVisitorAnswer('alice', true);
+    expect(hasDurableLocalState('alice')).toBe(false);
   });
 });
