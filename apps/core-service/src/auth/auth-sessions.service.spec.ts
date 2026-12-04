@@ -274,8 +274,24 @@ class FakeQueryBuilder {
         (r) => r.id === id && r.tokenId === presented && r.expiresAt.getTime() > now.getTime()
       );
       if (!row) return Promise.resolve({ affected: 0 });
-      Object.assign(row, this.patch);
-      return Promise.resolve({ affected: 1 });
+      const { expiresAt, ...rest } = this.patch as Partial<AuthSession> & {
+        expiresAt?: Date | (() => string);
+      };
+      Object.assign(row, rest);
+      if (typeof expiresAt === 'function') {
+        // `CASE WHEN visitor THEN "expiresAt" ELSE :nextExpiresAt END`, as PostgreSQL runs it.
+        if (expiresAt() !== 'CASE WHEN visitor THEN "expiresAt" ELSE :nextExpiresAt END') {
+          throw new Error(`FakeRepo does not know this expiresAt expression: ${expiresAt()}`);
+        }
+        if (row.visitor !== true) row.expiresAt = this.params.nextExpiresAt as Date;
+      } else if (expiresAt !== undefined) {
+        row.expiresAt = expiresAt;
+      }
+      // RETURNING, in the driver's shape.
+      const raw = this.returned.length
+        ? [Object.fromEntries(this.returned.map((c) => [c, row[c as keyof AuthSession]]))]
+        : undefined;
+      return Promise.resolve({ affected: 1, raw });
     }
 
     const { userId, keep, deviceId, except, now } = this.params as {
@@ -429,6 +445,7 @@ describe('AuthSessionsService', () => {
         status: 'reissued',
         tokenId: lost.tokenId,
         expiresAt: lost.expiresAt,
+        visitor: false,
       });
       expect(repo.rows).toHaveLength(1);
       expect(repo.rows[0].tokenId).toBe(lost.tokenId);
@@ -1352,25 +1369,23 @@ describe('AuthSessionsService', () => {
       expect(window).toBeGreaterThanOrEqual(VISITOR_SESSION_TTL_SECONDS * 1000 - 1000);
       expect(window).toBeLessThanOrEqual(VISITOR_SESSION_TTL_SECONDS * 1000 + 1000);
 
-      // The deadline the token carries is the one the row keeps, rotation after rotation.
-      const first = await service.rotate(
-        opened.sessionId,
-        opened.tokenId,
-        'receipt',
-        {},
-        opened.expiresAt
-      );
+      // Whole seconds, so the token's `exp` and the row's deadline are the same instant.
+      expect(opened.expiresAt.getTime() % 1000).toBe(0);
+      // THE ROW KEEPS ITS DEADLINE, whatever the presented token claimed - nothing is handed in - and
+      // answers it with the flag, so the next token is signed from durable state (review of #4427).
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt', {
+        ip: '10.0.0.9',
+      });
       expect(first).toEqual(
-        expect.objectContaining({ status: 'rotated', expiresAt: opened.expiresAt })
+        expect.objectContaining({ status: 'rotated', expiresAt: opened.expiresAt, visitor: true })
       );
       const next = await service.rotate(
         opened.sessionId,
         (first as { tokenId: string }).tokenId,
-        'receipt',
-        {},
-        opened.expiresAt
+        'receipt'
       );
       expect((next as { expiresAt: Date }).expiresAt).toEqual(opened.expiresAt);
+      expect(next).toEqual(expect.objectContaining({ visitor: true }));
       expect(repo.rows[0].expiresAt).toEqual(opened.expiresAt);
       expect(sessionTtlSeconds(true)).toBe(VISITOR_SESSION_TTL_SECONDS);
       expect(sessionTtlSeconds(false)).toBe(SESSION_TTL_SECONDS);

@@ -1017,24 +1017,11 @@ export class AuthController {
       throw new UnauthorizedException('Session revoked or expired - please log in again');
     }
 
-    const visitor = payload.vis === true;
-    if (visitor && typeof payload.exp !== 'number') {
-      // Every token this server signs carries `exp`; a passing one without it has no deadline to keep.
-      this.logger.error(`[VISITOR] refresh refused sid=${sessionId}: a passing token with no exp`);
-      throw new UnauthorizedException('Session revoked or expired - please log in again');
-    }
-    const visitorDeadline = visitor ? new Date((payload.exp as number) * 1000) : null;
     // WHICH RULE ANSWERS THE PREVIOUS TOKEN is what the client's own code declares, never a version
     // guessed from `clientVersion`: an old web tab (never reloaded on a deploy) and an old native
     // build keep the 60 s clock they were built against (`RefreshProtocol`).
     const protocol = refreshProtocolOf(receipt);
-    const result = await this.authSessions.rotate(
-      sessionId,
-      payload.jti,
-      protocol,
-      client,
-      visitorDeadline
-    );
+    const result = await this.authSessions.rotate(sessionId, payload.jti, protocol, client);
     if (result.status === 'device-revoked') {
       // A CODE, NOT A SENTENCE: the device answers this refusal with a full local reset instead of
       // a sign-out that keeps its stores, and it may only branch on a typed field. `statusCode`
@@ -1059,9 +1046,24 @@ export class AuthController {
       );
     }
     const nextTokenId = result.tokenId;
+    // A PASSING SESSION IS WHAT THE ROW SAYS, never what the presented token claims (review of #4427):
+    // a token an older release signed carries no `vis`, and the next one is re-derived from durable
+    // state - the flag and the deadline the rotating UPDATE kept and returned.
+    const visitor = result.visitor;
+    if (visitor && payload.vis !== true) {
+      this.logger.log(
+        `[VISITOR] refresh sid=${sessionId}: a passing session presented a token with no vis claim ` +
+          `(signed by an earlier release) - its deadline is re-derived from the row`
+      );
+    }
 
     const access_token = this.signAccessToken(payload.sub, isAdmin, sessionId, nextTokenId);
-    const new_refresh = this.signRefreshToken(payload.sub, sessionId, nextTokenId, visitorDeadline);
+    const new_refresh = this.signRefreshToken(
+      payload.sub,
+      sessionId,
+      nextTokenId,
+      visitor ? result.expiresAt : null
+    );
 
     // Rotate on BOTH transports the caller can hold, for the reason above. From the first use of the
     // access token minted here the old value reads as a replay that revokes the row - so a client

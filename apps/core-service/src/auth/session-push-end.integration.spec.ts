@@ -281,6 +281,31 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     ).toEqual([{ deviceId: null }]);
   });
 
+  it('the rotating UPDATE keeps a PASSING row deadline and returns it with the flag; an ordinary one moves (review of #4427)', async () => {
+    const passing = await sessions.create('user-1', {}, { visitor: true });
+    const ordinary = await sessions.create('user-1');
+    expect(passing.expiresAt.getTime() % 1000).toBe(0);
+    // Nothing is handed in: whatever the presented token claimed, the row decides.
+    const p1 = await sessions.rotate(passing.sessionId, passing.tokenId, 'receipt', {
+      ip: '10.0.0.9',
+    });
+    const o1 = await sessions.rotate(ordinary.sessionId, ordinary.tokenId, 'receipt');
+
+    expect(p1).toEqual(
+      expect.objectContaining({ status: 'rotated', visitor: true, expiresAt: passing.expiresAt })
+    );
+    expect(o1).toEqual(expect.objectContaining({ status: 'rotated', visitor: false }));
+    expect((o1 as { expiresAt: Date }).expiresAt.getTime()).toBeGreaterThan(
+      ordinary.expiresAt.getTime() - 1000
+    );
+    const rows = (await ds.query(`SELECT id, "expiresAt" FROM auth_sessions WHERE id = ANY($1)`, [
+      [passing.sessionId, ordinary.sessionId],
+    ])) as Array<{ id: string; expiresAt: Date }>;
+    const byId = new Map(rows.map((r) => [r.id, r.expiresAt.getTime()]));
+    expect(byId.get(passing.sessionId)).toBe(passing.expiresAt.getTime());
+    expect(byId.get(ordinary.sessionId)).toBe((o1 as { expiresAt: Date }).expiresAt.getTime());
+  });
+
   it('a logout commits the session delete and its ending together; a 5xx keeps the ending', async () => {
     const sid = await boundSession('user-1', 'phone-1');
     axios.delete.mockRejectedValue(Object.assign(new Error('fail'), { response: { status: 503 } }));

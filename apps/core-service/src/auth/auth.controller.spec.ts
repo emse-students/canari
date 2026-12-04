@@ -196,6 +196,7 @@ describe('AuthController sessions', () => {
       sessions.rotate.mockResolvedValue({
         status: 'rotated',
         tokenId: 'jti-2',
+        visitor: false,
         expiresAt: new Date(Date.now() + 1000),
       } as RotateResult);
       const req = makeReq({
@@ -257,6 +258,7 @@ describe('AuthController sessions', () => {
       sessions.rotate.mockResolvedValue({
         status: 'rotated',
         tokenId: 'jti-2',
+        visitor: false,
         expiresAt: new Date(Date.now() + 1000),
       });
       const req = makeReq({
@@ -272,19 +274,14 @@ describe('AuthController sessions', () => {
 
       await controller.refreshToken(req, makeRes().res, undefined, declared);
 
-      expect(sessions.rotate).toHaveBeenCalledWith(
-        'sid-1',
-        'jti-1',
-        protocol,
-        expect.anything(),
-        null
-      );
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', protocol, expect.anything());
     });
 
     it('rotates the session and hands back a cookie carrying the new jti', async () => {
       const rotated: RotateResult = {
         status: 'rotated',
         tokenId: 'jti-2',
+        visitor: false,
         expiresAt: new Date(Date.now() + 1000),
       };
       sessions.rotate.mockResolvedValue(rotated);
@@ -304,13 +301,7 @@ describe('AuthController sessions', () => {
       await controller.refreshToken(req, out.res);
 
       // No declaration: the 60 s clock every release before the receipt protocol applied.
-      expect(sessions.rotate).toHaveBeenCalledWith(
-        'sid-1',
-        'jti-1',
-        'clock',
-        expect.anything(),
-        null
-      );
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', 'clock', expect.anything());
       const cookie = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
         sid: string;
         jti: string;
@@ -328,6 +319,7 @@ describe('AuthController sessions', () => {
       sessions.rotate.mockResolvedValue({
         status: 'rotated',
         tokenId: 'jti-2',
+        visitor: false,
         expiresAt: new Date(Date.now() + 1000),
       });
       const req = makeReq({
@@ -357,6 +349,7 @@ describe('AuthController sessions', () => {
       sessions.rotate.mockResolvedValue({
         status: 'reissued',
         tokenId: 'jti-current',
+        visitor: false,
         expiresAt: new Date(Date.now() + 1000),
       });
       const req = makeReq({
@@ -382,6 +375,7 @@ describe('AuthController sessions', () => {
         sessions.rotate.mockResolvedValue({
           status: 'rotated',
           tokenId: 'jti-2',
+          visitor: false,
           expiresAt: new Date(Date.now() + 1000),
         });
         const req = makeReq({
@@ -565,13 +559,64 @@ describe('AuthController sessions', () => {
    * device round trip is otherwise the only witness to it.
    */
   describe('refresh of a passing-computer session', () => {
-    it('rotates with the SAME deadline (absolute lifetime), keeping the claim and the session cookie', async () => {
+    /** The row's deadline, which the rotating UPDATE kept and returned (whole seconds, as created). */
+    const deadline = Math.floor(Date.now() / 1000) + 3600;
+    const keptByTheRow: RotateResult = {
+      status: 'rotated',
+      tokenId: 'jti-2',
+      expiresAt: new Date(deadline * 1000),
+      visitor: true,
+    };
+
+    it.each([
+      ['a token carrying the claim', { vis: true, exp: deadline }],
+      // A token an earlier release signed: no `vis`, the ordinary 7-day `exp`. The ROW decides.
+      ['a token signed by an earlier release, with no claim', {}],
+    ])(
+      'rotates from %s with the ROW deadline, re-deriving the claim, keeping the session cookie (review of #4427)',
+      async (_case, extra) => {
+        jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+        sessions.rotate.mockResolvedValue(keptByTheRow);
+        const req = makeReq({
+          cookies: {
+            canari_refresh: jwt.sign(
+              { sub: 'user-1', type: 'refresh', sid: 'sid-1', jti: 'jti-1', ...extra },
+              JWT_SECRET,
+              'exp' in extra ? undefined : { expiresIn: '7d' }
+            ),
+          },
+        });
+        const out = makeRes();
+
+        const answer = await controller.refreshToken(req, out.res);
+        // The client refuses a passing session on every adoption: the answer says what it is.
+        expect((answer as { visitor?: boolean }).visitor).toBe(true);
+
+        // The deadline is never handed to the rotation: the row keeps its own.
+        expect(sessions.rotate).toHaveBeenCalledWith(
+          'sid-1',
+          'jti-1',
+          expect.anything(),
+          expect.anything()
+        );
+        const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
+          vis?: boolean;
+          exp: number;
+        };
+        expect(claims.vis).toBe(true);
+        // No refresh extends a passing session: the next token carries the row's very deadline.
+        expect(claims.exp).toBe(deadline);
+        expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBeUndefined();
+      }
+    );
+
+    it('a token CLAIMING vis on an ordinary row is an ordinary session: the row decides', async () => {
       sessions.rotate.mockResolvedValue({
         status: 'rotated',
         tokenId: 'jti-2',
-        expiresAt: new Date(Date.now() + 1000),
+        expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000),
+        visitor: false,
       } as RotateResult);
-      const deadline = Math.floor(Date.now() / 1000) + 3600;
       const req = makeReq({
         cookies: {
           canari_refresh: jwt.sign(
@@ -590,24 +635,11 @@ describe('AuthController sessions', () => {
       const out = makeRes();
 
       const answer = await controller.refreshToken(req, out.res);
-      // The client refuses a passing session on every adoption: the answer says what it is.
-      expect((answer as { visitor?: boolean }).visitor).toBe(true);
 
-      expect(sessions.rotate).toHaveBeenCalledWith(
-        'sid-1',
-        'jti-1',
-        expect.anything(),
-        expect.anything(),
-        new Date(deadline * 1000)
-      );
-      const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
-        vis?: boolean;
-        exp: number;
-      };
-      expect(claims.vis).toBe(true);
-      // No refresh extends a passing session: the next token carries the very same deadline.
-      expect(claims.exp).toBe(deadline);
-      expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBeUndefined();
+      expect((answer as { visitor?: boolean }).visitor).toBeUndefined();
+      const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as { vis?: boolean };
+      expect(claims.vis).toBeUndefined();
+      expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBeDefined();
     });
   });
 
@@ -615,6 +647,7 @@ describe('AuthController sessions', () => {
     const rotated: RotateResult = {
       status: 'rotated',
       tokenId: 'jti-2',
+      visitor: false,
       expiresAt: new Date(Date.now() + 1000),
     };
     const carried = () =>
@@ -631,8 +664,7 @@ describe('AuthController sessions', () => {
         'sid-1',
         'jti-1',
         expect.anything(),
-        expect.anything(),
-        null
+        expect.anything()
       );
       // Without this the client has nothing to persist, and the next cold start is a fresh login.
       expect(body.refresh_token).toBeDefined();
@@ -693,8 +725,7 @@ describe('AuthController sessions', () => {
         'sid-1',
         'jti-1',
         expect.anything(),
-        expect.anything(),
-        null
+        expect.anything()
       );
       // It is still TOLD to carry it from now on: that is how an updated client stops needing the shim.
       expect(body.refresh_token).toBeDefined();

@@ -92,8 +92,12 @@ every message (principle 2), and what the passing device sent stays in every con
    passing session still naming the device (`bindDevice`: a passing stray is ENDED, cause
    `device-rebound`, in the transaction that stamps the new session), and its ending does not retire the
    device, which now belongs to a live session (step 8).
-7. **Every refresh** copies the token's `exp` into the next token and the row (`rotate(...,
-   visitorDeadline)`, no read on the cold-start path): the deadline is ABSOLUTE, so neither an open tab
+7. **Every refresh** keeps the ROW's deadline and signs the next token from it: the rotating UPDATE
+   leaves `expiresAt` alone when `visitor` is set (`CASE WHEN visitor THEN "expiresAt" ...`) and
+   RETURNS the deadline and the flag, so the next token's `vis` and `exp` are re-derived from durable
+   state, never trusted from the presented token, at no extra read. A token an earlier release signed
+   (no `vis`) cannot move a passing row to the ordinary window. The deadline is created in whole seconds,
+   the unit of `exp`, so the token's and the row's are one instant. It is ABSOLUTE: neither an open tab
    nor a browser that restores its session cookies keeps the session past twelve hours.
 8. **Every ending of the session** goes through `AuthSessionsService.endSessions`, whose transaction
    writes the `session_push_endings` row with `"retireDevice" = true` when the session was a passing one
@@ -193,9 +197,11 @@ chat-delivery already carrying the route.
 - **A browser whose site data is never opened again** keeps the stores described above on disk; the
   server side is ended by the deadline regardless.
 - **A rolling deploy or a rollback** (migration 037): a replica of the previous release reads no
-  `visitor` and signs no `vis`, so for the overlap a passing session it refreshes gets the ordinary
+  `visitor` and signs no `vis`, so for the overlap a passing session IT refreshes gets the ordinary
   7-day window back, and an ending it handles queues no retirement - the device is then the ordinary
-  orphan it would have been without this feature.
+  orphan it would have been without this feature. The next refresh this release answers puts the
+  passing deadline back in the token only if the row still carries it; one the old replica moved stays
+  moved.
 - **The installed app** never offers the box: it is the person's own device, and core-service refuses
   the flag from its origins.
 

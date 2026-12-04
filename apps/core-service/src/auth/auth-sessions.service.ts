@@ -113,10 +113,12 @@ export function isCurrentTokenReceived(
 /**
  * How often expired rows are swept. An expired row is already refused, so for AUTHENTICATION this is
  * housekeeping - but the sweep is also what deletes `lastIp` and `userAgent`, and the privacy
- * policy promises IP logs are kept 90 days at most. Every write of `lastIp` moves `expiresAt` to
- * `SESSION_TTL_SECONDS` later in the same statement, so a stored IP is never older than the TTL
- * plus this interval: 7 days and 1 hour, with no job of its own
- * (docs/wiki/infrastructure/logging.md, "the 90-day ceiling").
+ * policy promises IP logs are kept 90 days at most. Every write of `lastIp` on an ordinary session
+ * moves `expiresAt` to `SESSION_TTL_SECONDS` later in the same statement, so a stored IP is never
+ * older than the TTL plus this interval: 7 days and 1 hour, with no job of its own
+ * (docs/wiki/infrastructure/logging.md, "the 90-day ceiling"). A PASSING session's `lastIp` write
+ * does not move its `expiresAt`, which is at most `VISITOR_SESSION_TTL_SECONDS` after the sign-in,
+ * so its IP is kept 12 hours and 1 hour at most - the 90-day bound holds there too.
  */
 export const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -142,12 +144,12 @@ export interface SessionClientInfo {
 /** Outcome of {@link AuthSessionsService.rotate}, which the caller turns into a cookie or a 401. */
 export type RotateResult =
   /** The presented `jti` was current: the session now expects `tokenId`. */
-  | { status: 'rotated'; tokenId: string; expiresAt: Date }
+  | { status: 'rotated'; tokenId: string; expiresAt: Date; visitor: boolean }
   /**
    * The presented `jti` was the previous one and the current token has not been proven received: hand
    * back the current token unchanged (the SAME `jti`, never a new one).
    */
-  | { status: 'reissued'; tokenId: string; expiresAt: Date }
+  | { status: 'reissued'; tokenId: string; expiresAt: Date; visitor: boolean }
   /** The presented `jti` is neither: two holders share one cookie, so the session was destroyed. */
   | { status: 'replayed' }
   /**
@@ -280,7 +282,8 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       rotatedAt: null,
       createdAt: now,
       lastUsedAt: now,
-      expiresAt: expiryFrom(now, visitor),
+      // A passing deadline is signed into every refresh token's `exp`, which is in seconds.
+      expiresAt: visitor ? toWholeSeconds(expiryFrom(now, true)) : expiryFrom(now, false),
       userAgent: truncateUserAgent(client.userAgent),
       lastIp: client.ip ?? null,
       visitor,
@@ -314,20 +317,20 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
    * `tokenId`, so a receipt can only ever be recorded against the token it names: the receipt write
    * is conditional on `tokenId` too ({@link isLive}).
    *
-   * `visitorDeadline` is set for a PASSING-COMPUTER session only: the presented refresh token's own
-   * `exp`, signed from the row's deadline at the sign-in and carried unchanged by every rotation. The
-   * row keeps that deadline (a passing session's lifetime is absolute, never moved by a refresh), and
-   * it costs no read on the cold-start critical section.
+   * A PASSING-COMPUTER row keeps its deadline, and THE ROW DECIDES IT, never the presented token
+   * (review of #4427): the rotating UPDATE itself leaves `expiresAt` alone when `visitor` is set, and
+   * RETURNS the deadline and the flag, so the caller signs the next token from durable state at no
+   * extra read. A token signed by an older release carries no `vis` claim - a rolling deploy, a
+   * rollback - and trusting the claim would have moved a passing row to the ordinary idle window.
    */
   async rotate(
     sessionId: string,
     presentedTokenId: string,
     protocol: RefreshProtocol,
-    client: SessionClientInfo = {},
-    visitorDeadline: Date | null = null
+    client: SessionClientInfo = {}
   ): Promise<RotateResult> {
     const now = new Date();
-    const expiresAt = visitorDeadline ?? expiryFrom(now, false);
+    const nextExpiresAt = expiryFrom(now, false);
     const nextTokenId = randomUUID();
 
     const updated = await this.sessions
@@ -339,7 +342,8 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         rotatedAt: now,
         tokenReceivedAt: null,
         lastUsedAt: now,
-        expiresAt,
+        // An ordinary session's idle window moves; a passing one's absolute deadline does not.
+        expiresAt: () => ROTATED_EXPIRES_AT,
         userAgent: truncateUserAgent(client.userAgent),
         lastIp: client.ip ?? null,
       })
@@ -347,11 +351,19 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         id: sessionId,
         presented: presentedTokenId,
         now,
+        nextExpiresAt,
       })
+      .returning(['expiresAt', 'visitor'])
       .execute();
 
     if (updated.affected === 1) {
-      return { status: 'rotated', tokenId: nextTokenId, expiresAt };
+      const [kept] = (updated.raw ?? []) as Array<{ expiresAt: Date | string; visitor: boolean }>;
+      return {
+        status: 'rotated',
+        tokenId: nextTokenId,
+        expiresAt: kept ? new Date(kept.expiresAt) : nextExpiresAt,
+        visitor: kept?.visitor === true,
+      };
     }
 
     const row = await this.sessions.findOne({ where: { id: sessionId } });
@@ -386,7 +398,12 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         this.logger.debug(
           `Concurrent refresh accepted sid=${sessionId} protocol=clock (60 s window) rotatedAgo=${secondsSince(row.rotatedAt, now)}`
         );
-        return { status: 'reissued', tokenId: row.tokenId, expiresAt: row.expiresAt };
+        return {
+          status: 'reissued',
+          tokenId: row.tokenId,
+          expiresAt: row.expiresAt,
+          visitor: row.visitor === true,
+        };
       }
       // Said at `log`, not `debug`: past a race of two tabs (milliseconds) this is a client that lost
       // the answer of its last rotation and would have been signed out by the 60 s clock this replaced -
@@ -398,6 +415,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         status: 'reissued',
         tokenId: row.tokenId,
         expiresAt: row.expiresAt,
+        visitor: row.visitor === true,
       };
     }
 
@@ -827,6 +845,19 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
 function expiryFrom(from: Date, visitor: boolean): Date {
   return new Date(from.getTime() + sessionTtlSeconds(visitor) * 1000);
 }
+
+/**
+ * `date` ROUNDED DOWN TO THE SECOND, for a PASSING session's deadline at its creation: a refresh
+ * token's `exp` is in seconds, and every next token is signed from the row's deadline - a millisecond
+ * remainder would make the two differ, and the first rotation would read as moving it (review of
+ * #4427). An ordinary session keeps the exact idle window, which the IP bound is stated in.
+ */
+function toWholeSeconds(date: Date): Date {
+  return new Date(date.getTime() - (date.getTime() % 1000));
+}
+
+/** The rotating UPDATE's `expiresAt`: moved for an ordinary row, kept for a passing one. */
+const ROTATED_EXPIRES_AT = 'CASE WHEN visitor THEN "expiresAt" ELSE :nextExpiresAt END';
 
 /** Keeps the stored User-Agent inside the column, and normalises "absent" to null. */
 function truncateUserAgent(value: string | null | undefined): string | null {
