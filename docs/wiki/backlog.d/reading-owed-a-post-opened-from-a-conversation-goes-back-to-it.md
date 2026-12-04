@@ -23,3 +23,16 @@ share sheet, the landing being the same code (`landShareOn`) as the in-app sheet
 **The feed-origin label cannot be read by a touch:** no control of a feed card opens the post page
 (the comment link expands in place), so "a post opened from the feed" does not exist as a gesture;
 the label is the cold-open one.
+
+**Reading 2026-12-04, `1.8.7-alpha.3`, iPhone 12 ([evidence](../device-verification.md#the-iphone-12-and-mi-9t-readings-of-2026-12-04-187-alpha3-the-call-answered-cold-the-back-link-the-dead-app-pushes)):
+PASS for the share round trip and the link.** The app was on build `1.8.7 (100800703)` from TestFlight. A feed
+post shared into a conversation through the in-app sheet (tile of the DM, the post link staged in the
+composer, sent), the card tapped: the page reads "Back to the conversation" (the only back control on it),
+and the link landed IN the conversation, composer and the last message on screen, never the list or the
+feed. Read twice. **The swipe-back does not exist on iOS** (the arrow IS the Back, as the page above says):
+a rightward drag from the screen edge on the post page is the SHELL's section swipe and opens the CanaReels
+camera; closing it leaves the same post page reading "Back to posts" (the conversation origin is gone,
+and that link then lands on the feed), see [the camera detour](p3-a-section-swipe-over-a-post-opened-from-a-conversation-loses-its-origin.md).
+**Still owed:** the cold-opened post link on the iPhone (an https URL of the dev host opens Safari, never the
+app, so it needs a production link or a notification tap) and on the Mi 9T, and the Android system share
+sheet.

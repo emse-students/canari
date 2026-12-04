@@ -42,3 +42,13 @@ left. `[GROUP_LABEL]` in the logcat / the extension's log says which way each ba
 **2026-11-30, `1.8.4-alpha.6` (Mi 9T): NOT taken.** The reading is "app killed" (and a member removed while it stays dead); this lane may neither kill nor force-stop the app, and creating an unnamed group of three on dev for a backgrounded (not dead) app would exercise the web path, not the native title. Owed to a sitting that may kill the app.
 
 **2026-12-04, `1.8.7-alpha.1` (Mi 9T), the unnamed group and its dead-app push PASS** ([evidence](../device-verification.md#the-mi-9t-readings-of-2026-12-04-187-alpha1-the-share-round-trip-the-back-link-the-notifications-filter-an-unnamed-group-and-a-call-answered-from-the-ring)): a group of three started with no name shows "Canari Test Beta et Canari Test Gamma" on the phone's list and header (a group tile, opened as a group); with the process ended by `am crash`, a text from the rig seat logged `[GROUP_LABEL] group=... titled by its members' first names (chars=37)` and the banner title read "Canari Test Beta et Canari Test Gamma : Canari Test Beta". **Still owed:** the member removed while the app stays dead (and its next push titled with the one left), the RENAMED group's push (the rename through the web seat's panel did not apply: its "Valider" was pressed by a script that set the field without a typed input event, which is a rig fault until shown otherwise), and everything on the iPhone 12. `am kill` does not end the process (the mail watch's foreground service); `am force-stop` stops FCM delivery until the next launch, so `am crash` is the way to a killed app.
+
+**Reading 2026-12-04, `1.8.7-alpha.3`, iPhone 12: the unnamed group's dead-app push PASS.** The app was
+ended with `terminate` after being opened once on build `1.8.7 (100800703)`, the phone on the home screen. A
+text from the rig seat into the existing unnamed three-person group (the phone's account, the seat's and
+a third test account) arrived as a banner whose thread line read "Canari Test Beta and Canari Test Gamma"
+(the group named by its members, in the English the phone runs), the sender above it and the text below,
+never "Group" or "Group conversation". **Still owed:** the member removed while the app stays dead (and the
+next push titled with the one left), the RENAMED group's push on both phones (not retaken: the rename
+through the web seat's panel needs a typed input event, a rig step still to write), and the Mi 9T on
+`alpha.3` (read on `alpha.1`, unchanged code).
