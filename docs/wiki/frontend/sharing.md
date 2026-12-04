@@ -822,10 +822,20 @@ plugin's setup (`sweep_staged`) runs on tao's `main` thread - spawned from `supe
 (`ndk_glue::onFirstActivityCreate`), unordered against the capture thread `onCreate` starts next -
 so a launch sweep there could delete the token or the file before `claimSharedOut` reads them, and
 the member would see "n'a pas pu être repris" again. On Android the plugin's launch sweep therefore
-leaves `share_out/` alone (`SWEEP_SHARE_OUT_AT_LAUNCH`), and `IncomingShare.sweepOrphansOnce` empties
-it instead (`ShareRules.emptySharedOut`), on the UI thread BEFORE the capture and only when the launch
-carries no share (`capturesShare`). A launch carrying a share from another app leaves it to the next
-share, sign-out or launch. The copy is taken at once into `shared_inbox/`, so the next share out emptying
+leaves `share_out/` alone (`SWEEP_SHARE_OUT_AT_LAUNCH`), and the activity empties it instead
+(`IncomingShare.sweepSharedOutOnce` -> `ShareRules.emptySharedOut`) at the process's FIRST
+`onResume`, and not at all when a capture began in that process (`SharedOutGate`). **Why the first
+resume and not `onCreate`**: `MainActivity` is `singleTask`, so when the OS killed Canari while the
+receiving app held the URI the task usually stays in recents, and the relaunch runs `onCreate` with a
+saved state and the OLD intent - the share then arrives through `onNewIntent`. Android delivers
+`onNewIntent` before `onResume`, so by the first resume both doors have told the gate
+(`IncomingShare.capture` calls `captureBegan()` on the UI thread, before its copy thread). A process
+that took in a share from another app leaves the copy to the next share, sign-out or launch.
+
+**A sign-out cuts a take-back in flight, by design**: a cold start whose refresh answers 401 runs
+`clearAuth` -> `discard_shared_out`, which revokes the token and deletes the copy; a capture that has
+not claimed it yet is then refused. The session the copy was decrypted in has ended, and the copy
+goes with it (charter principle 1). The copy is taken at once into `shared_inbox/`, so the next share out emptying
 `share_out/` cannot race it.
 
 **What the token does not cover, knowingly**: an app the member picked in the sheet INSTEAD of
@@ -847,9 +857,11 @@ consumed token refused; other roots, `..`, encoded separators, NUL and control c
 fresh, recorded beside the share, revoked with it) and `androidShareManifest.test.ts` (one root name
 in the rule, `SHARE_OUT_DIR` and `file_paths.xml`; one token file name on both sides; no
 FileProvider path exposes the cache root; the capture claims the token before reading; on Android
-the launch sweep of `share_out/` is the activity's, decided before the sweep and the sweep before the
-capture, never the plugin setup's), the plugin's `the_android_launch_sweep_leaves_a_pending_share_out_to_the_intake`
-and `ShareRulesTest.emptyingTheLastShareOutRemovesTheTokenItsTmpAndEveryShare`. Owed: the reading on the Mi 9T
+the launch sweep of `share_out/` is `onResume`'s, never `onCreate`'s, `onNewIntent`'s or the plugin
+setup's, and the capture tells the gate before its thread starts), the plugin's
+`the_android_launch_sweep_leaves_a_pending_share_out_to_the_intake`,
+`ShareRulesTest.emptyingTheLastShareOutRemovesTheTokenItsTmpAndEveryShare` and `SharedOutGateTest`
+(a fresh task and a task recreated from recents whose share arrives by `onNewIntent` both keep it). Owed: the reading on the Mi 9T
 ([backlog](../backlog.d/share-out-and-back-into-canari-reading.md)).
 
 ## One copy helper, one share-failure path (2026-10-30)

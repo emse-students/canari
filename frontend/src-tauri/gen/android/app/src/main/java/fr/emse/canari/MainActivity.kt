@@ -173,13 +173,12 @@ class MainActivity : TauriActivity() {
         // A relaunch after a configuration change, or from the recents list, re-delivers the intent
         // that STARTED the task: taking it again would offer the same share twice.
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        val capturesShare = savedInstanceState == null && !fromHistory && IncomingShare.isShare(intent)
         // Before any capture, and once per process: no page is alive yet, so nothing is staging.
-        // Told whether this launch captures a share, which may be Canari's own file coming back.
-        IncomingShare.sweepOrphansOnce(this, capturesShare)
+        // (What the last process SHARED OUT waits for the first resume: see onResume.)
+        IncomingShare.sweepOrphansOnce(this)
         // The file chooser's copies an earlier process left (PickedFiles), for the same reason.
         PickedFiles.sweepOnce(this)
-        if (capturesShare) {
+        if (savedInstanceState == null && !fromHistory && IncomingShare.isShare(intent)) {
             IncomingShare.capture(this, intent) { runOnUiThread { pushIncomingShare() } }
         }
         // An Answer on the native ring: written for the page to drain at mount, BEFORE onResume
@@ -984,6 +983,10 @@ class MainActivity : TauriActivity() {
     override fun onResume() {
         super.onResume()
         isInForeground = true
+        // What an earlier process shared out, once per process - HERE because every door a share
+        // comes in by (`onCreate`, `onNewIntent`) has been passed by the first resume, so a share
+        // being taken back keeps its token and file (IncomingShare.sweepSharedOutOnce).
+        IncomingShare.sweepSharedOutOnce(this)
         // Off the main thread; the page is told once the fresh snapshot is on disk, so a permission
         // answered in the system dialog or a switch flipped in the settings reaches the server now.
         NotificationDeliveryState.writeAsync(this) {

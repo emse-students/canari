@@ -74,8 +74,8 @@ fn staged_path<R: Runtime>(app: &AppHandle<R>, session: &str) -> crate::Result<P
 /// on tao's `main` thread, spawned from `super.onCreate` and unordered against
 /// `MainActivity.onCreate`'s capture thread - so the sweep could delete the token, or the file,
 /// before `IncomingShare` claims it, and the member would see the take-back refused. There the
-/// launch sweep is `IncomingShare.sweepOrphansOnce`'s, on the UI thread before the capture starts,
-/// which keeps `share_out/` exactly when that launch carries a share. iOS's intake is a separate
+/// launch sweep is `IncomingShare.sweepSharedOutOnce`'s, at the process's first `onResume` (after
+/// both share doors, `onCreate` and `onNewIntent`), which keeps `share_out/` when a capture began. iOS's intake is a separate
 /// extension process that copies before the app starts, so its launch sweep stays here.
 const SWEEP_SHARE_OUT_AT_LAUNCH: bool = !cfg!(target_os = "android");
 

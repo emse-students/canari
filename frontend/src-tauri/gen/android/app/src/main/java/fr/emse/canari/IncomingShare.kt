@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.core.content.pm.ShortcutManagerCompat
 import fr.emse.canari.share.ShareRules
 import fr.emse.canari.share.SharedFileName
+import fr.emse.canari.share.SharedOutGate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -59,6 +60,9 @@ object IncomingShare {
             return
         }
         val appContext = context.applicationContext
+        // Before the copy thread, on the caller's UI thread: the first resume's share-out sweep
+        // (`sweepSharedOutOnce`) must see that this process is taking a share in.
+        sharedOutGate.captureBegan()
         // READ WHEN THE CAPTURE STARTS, not when it ends: a copy still running when the member signs
         // out belongs to the session that ended, and its manifest must say so (`share_epoch`,
         // advanced by every sign-out - see `commands/handoff.rs`).
@@ -75,6 +79,9 @@ object IncomingShare {
 
     /** Set once the inbox has been swept in this process (`sweepOrphansOnce`). */
     private var sweptThisProcess = false
+
+    /** Whether the first resume empties `share_out/` (`sweepSharedOutOnce`), for this process. */
+    private val sharedOutGate = SharedOutGate()
 
     /**
      * One capture at a time: two shares arriving together would otherwise race on the pending file
@@ -282,25 +289,42 @@ object IncomingShare {
      * replaces an undrained one.
      */
     @Synchronized
-    fun sweepOrphansOnce(context: Context, launchCarriesShare: Boolean) {
+    fun sweepOrphansOnce(context: Context) {
         if (sweptThisProcess) return
         sweptThisProcess = true
-        // What the last process shared out (`share_out/` and its token), for the same reason - but
-        // NOT when this launch carries a share: a cold start BY the share intent may be the member
-        // taking Canari's own file back, and its capture (started next) must find the token and the
-        // file. The intake then deletes both; a share from another app leaves them to the next
-        // share, sign-out or launch.
-        if (launchCarriesShare) {
-            Log.i(TAG, "this launch carries a share: the last share out is left to its intake")
-        } else {
-            val kept = ShareRules.emptySharedOut(context.cacheDir)
-            if (kept > 0) Log.w(TAG, "the last share out: $kept entry(ies) were not removed")
-        }
         val keep = currentPendingShareId(context)
         val orphans = inboxDir(context).listFiles().orEmpty().filter { it.name != keep }
         if (orphans.isEmpty()) return
         Log.i(TAG, "sweeping ${orphans.size} share(s) left by an earlier process")
         for (entry in orphans) deleteDir(entry, "orphan share")
+    }
+
+    /**
+     * Empties what an earlier process shared out (`share_out/` and its token,
+     * `ShareRules.emptySharedOut`) - once per process, at the FIRST `onResume`, and not at all when
+     * a capture already began in this process.
+     *
+     * WHY THE FIRST RESUME, NOT `onCreate`: the share that may be Canari's own file coming back can
+     * arrive through either door. A process recreated from recents runs `onCreate` with a saved
+     * state and the OLD intent, and only then receives the share through `onNewIntent` - which
+     * Android always delivers BEFORE `onResume`. By the first resume every door has been passed, so
+     * the capture flag (`SharedOutGate`) answers for both. A capture deletes what it takes back (`deleteSharedOut`); a
+     * share from another app leaves the copy to the next share, sign-out or launch.
+     *
+     * Never from the gallery plugin's setup on Android: that runs on tao's `main` thread, unordered
+     * against all of this (`SWEEP_SHARE_OUT_AT_LAUNCH` in `commands.rs`).
+     */
+    fun sweepSharedOutOnce(context: Context) {
+        when (sharedOutGate.atResume()) {
+            SharedOutGate.Decision.DONE -> return
+            SharedOutGate.Decision.KEEP -> {
+                Log.i(TAG, "a share is being taken in: the last share out is left to its intake")
+                return
+            }
+            SharedOutGate.Decision.EMPTY -> {}
+        }
+        val kept = ShareRules.emptySharedOut(context.cacheDir)
+        if (kept > 0) Log.w(TAG, "the last share out: $kept entry(ies) were not removed")
     }
 
     /**

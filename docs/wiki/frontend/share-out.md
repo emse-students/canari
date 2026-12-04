@@ -59,10 +59,10 @@ it is deleted by the first of these events:
 - **a sign-out** (`clearAuth` / `clearAuthLocally` -> `discardSharedOut` ->
   `discard_shared_out`) - plaintext does not outlive the session it was decrypted in;
 - **the next launch**: on iOS `sweep_staged` at plugin setup, with the gallery's `gallery-*` files;
-  on Android `IncomingShare.sweepOrphansOnce` (`ShareRules.emptySharedOut`) on the UI thread before
-  any capture, and NOT when that launch carries a share - the plugin setup runs on tao's `main`
-  thread, unordered against the capture, and a cold start BY the share intent would lose the token
-  it is taking back ([sharing](sharing.md#a-message-shared-out-and-back-into-canari-2026-12-03)).
+  on Android `IncomingShare.sweepSharedOutOnce` (`ShareRules.emptySharedOut`) at the process's
+  FIRST `onResume`, and NOT when a capture began in that process (`SharedOutGate`) - the plugin
+  setup runs on tao's `main` thread, unordered against the capture, and a cold start BY the share
+  intent would lose the token it is taking back ([sharing](sharing.md#a-message-shared-out-and-back-into-canari-2026-12-03)).
 
 **THE TRADE-OFF, TAKEN KNOWINGLY: a fast second share deletes the first file while its reader may
 still be using it.** An app that keeps reading the `content://` URI (an upload that starts later, a

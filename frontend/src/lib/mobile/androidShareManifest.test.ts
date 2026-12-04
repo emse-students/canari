@@ -161,13 +161,14 @@ describe('a file Canari shared out is the one own URI the capture takes back', (
   });
 
   /*
-   * A COLD START BY THE SHARE INTENT MUST NOT LOSE THE TOKEN (review of #4413). The gallery
+   * A COLD START BY THE SHARE INTENT MUST NOT LOSE THE TOKEN (reviews of #4413). The gallery
    * plugin's setup runs on tao's `main` thread, spawned from `super.onCreate` and unordered against
-   * the capture thread `onCreate` starts, so on Android it must not empty `share_out/`: the launch
-   * sweep is the activity's, on the UI thread, BEFORE the capture, and skipped when the launch
-   * carries a share.
+   * the capture, so on Android it must not empty `share_out/`. The activity does, at its FIRST
+   * resume: a task recreated from recents runs `onCreate` with its OLD intent and receives the share
+   * through `onNewIntent`, which Android delivers before `onResume`, so by then every door a share
+   * comes in by has told the gate (`SharedOutGateTest` plays both lifecycles).
    */
-  it('sweeps the last share out on Android from the activity, before the capture, never from the plugin setup', () => {
+  it('empties the last share out at the first resume, after both share doors, never from the plugin setup', () => {
     expect(staged).toMatch(
       /const SWEEP_SHARE_OUT_AT_LAUNCH: bool = !cfg!\(target_os = "android"\);/
     );
@@ -179,14 +180,25 @@ describe('a file Canari shared out is the one own URI the capture takes back', (
       ),
       'utf8'
     );
-    const decided = activity.indexOf('val capturesShare =');
-    const swept = activity.indexOf('IncomingShare.sweepOrphansOnce(this, capturesShare)');
-    const captured = activity.indexOf('IncomingShare.capture(this, intent)');
-    expect(decided).toBeGreaterThan(activity.indexOf('super.onCreate(savedInstanceState)'));
-    expect(swept).toBeGreaterThan(decided);
-    expect(captured).toBeGreaterThan(swept);
+    const body = (name: string): string => {
+      const start = activity.indexOf(`override fun ${name}(`);
+      expect(start, name).toBeGreaterThan(-1);
+      const end = activity.indexOf('\n    override fun ', start + 1);
+      return activity.slice(start, end === -1 ? undefined : end);
+    };
+    // Both doors capture; neither empties `share_out/`.
+    for (const door of ['onCreate', 'onNewIntent']) {
+      expect(body(door), door).toMatch(/IncomingShare\.capture\(this, intent\)/);
+      expect(body(door), door).not.toMatch(/sweepSharedOutOnce|emptySharedOut/);
+    }
+    expect(body('onResume')).toMatch(/IncomingShare\.sweepSharedOutOnce\(this\)/);
+    // The capture tells the gate on the caller's thread, before its copy thread starts.
+    const captureFn = capture.slice(capture.indexOf('fun capture('), capture.indexOf('Thread {'));
+    expect(captureFn).toMatch(/sharedOutGate\.captureBegan\(\)/);
+    // The gate's EMPTY alone reaches the deletion.
     expect(capture).toMatch(
-      /if \(launchCarriesShare\) \{[^}]*\} else \{\s*val kept = ShareRules\.emptySharedOut\(context\.cacheDir\)/
+      /SharedOutGate\.Decision\.EMPTY -> \{\}\s*\}\s*val kept = ShareRules\.emptySharedOut\(context\.cacheDir\)/
     );
+    expect(capture.match(/ShareRules\.emptySharedOut\(/g)).toHaveLength(1);
   });
 });
