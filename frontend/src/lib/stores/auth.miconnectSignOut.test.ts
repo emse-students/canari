@@ -413,18 +413,58 @@ describe('which sign-outs end MiConnect', () => {
     // Nobody chose to leave MiConnect there, and its cookie is what makes the sign-in one tap...
     const expired = body('handleSessionExpired');
     expect(expired).not.toContain('leaveSignedOut()');
-    // ...EXCEPT a passing computer's ending, which leaves through MiConnect BEFORE any /login (P1,
-    // 2026-12-04): the seam asks, and the passing leave is driven in revokedDeviceReset.test.ts.
-    expect(expired).toContain('if (await leaveAfterPassingEnding()) return;');
-    expect(expired.indexOf('leaveAfterPassingEnding')).toBeLessThan(expired.indexOf('void goto('));
+    // ...EXCEPT a passing computer's ending, which leaves through its identity providers INSTEAD of
+    // /login (P1, 2026-12-04): the exit is `leaveEndedSession`, driven in revokedDeviceReset.test.ts.
+    expect(expired).toContain('leaveEndedSession({');
+    expect(expired).toContain('leavePassing: () => leaveAfterPassingEnding()');
+    expect(expired).toMatch(/goToLogin: \(\) => void goto\(resolve\(internalPath\(loginPath\)\)/);
   });
 
-  it("the gate's removed-device state of a passing computer leaves at once, without waiting for a tap", () => {
+  it('the PIN gate answers ANY failure of a passing ending by leaving at once, before its own states', () => {
+    // The decision (`leaveAfterPassingEnding`) is driven in revokedDeviceReset.test.ts and
+    // passingLeave.test.ts; what is pinned here is that the gate asks it FIRST and stops there.
     const text = src('lib/components/layout/ChatBackgroundService.svelte');
     const start = text.indexOf('function applyPinFailure(');
     expect(start).toBeGreaterThan(-1);
-    const removed = text.slice(start, text.indexOf('      return;\n', start));
-    expect(removed).toContain('noKeypadNoticeFor(code)');
-    expect(removed).toContain('void leaveAfterPassingEnding();');
+    const head = text.slice(start, text.indexOf('const removedNotice', start));
+    expect(head).toMatch(/if \(leaveAfterPassingEnding\(\)\) \{[\s\S]*?return;\s*\}/);
+  });
+});
+
+describe("a passing leave is never decided by Canari's own backend (review of #4438)", () => {
+  beforeEach(() => {
+    mobile.value = false;
+    gotoMock.mockReset().mockResolvedValue(undefined);
+    connectivity.reset();
+    localStorage.clear();
+  });
+
+  it('the backend unreachable: an ordinary sign-out stays local, a PASSING one still sends the document to MiConnect', async () => {
+    const { PASSING_LEAVE_KEY, owePassingLeave } = await import('$lib/stores/passingLeave');
+    const navigations: string[] = [];
+    vi.stubGlobal('location', {
+      origin: 'https://canari.example',
+      href: 'https://canari.example/chat',
+      assign: (url: string) => navigations.push(url),
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    connectivity.notifyServerUnreachable('test: core-service does not answer');
+    expect(connectivity.isOffline).toBe(true);
+    localStorage.setItem('canari_oidc_id_token', idToken());
+    owePassingLeave();
+
+    await leaveSignedOut();
+
+    expect(navigations).toHaveLength(1);
+    const url = new URL(navigations[0]!);
+    expect(url.pathname).toBe('/application/o/canari/end-session/');
+    expect(url.searchParams.get('post_logout_redirect_uri')).toBe('https://canari.example/login');
+    expect(gotoMock).not.toHaveBeenCalled();
+    // Still owed until MiConnect comes back: an error page here is retried by the next load.
+    expect(localStorage.getItem(PASSING_LEAVE_KEY)).not.toBeNull();
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('MiConnect session NOT ended'));
+    vi.unstubAllGlobals();
+    warn.mockRestore();
   });
 });

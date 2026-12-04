@@ -1,18 +1,26 @@
-## Reading owed - a passing-computer ending ends the MiConnect session too, on a browser holding one account
+## Reading owed - a passing-computer ending signs out of MiConnect and the school CAS, on a browser holding one account
 
 target: 1.8.6
 
-Built for `1.8.7` ([visitor-sign-in](../visitor-sign-in.md#the-miconnect-session-ends-with-every-passing-ending-p1-2026-12-04)):
-the reset takes MiConnect's id_token before it erases the browser, and every passing ending leaves
-through end-session. Reading on dev, desktop Chrome, a fresh profile holding ONE test account, once the
-pre-release carrying it is deployed:
+Built for `1.8.7` ([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)):
+the reset records the owed leave durably before it erases the browser, and every passing ending leaves
+through MiConnect's end-session, then the school CAS's logout. Reading on dev, desktop Chrome, a fresh
+profile holding ONE account, once the pre-release carrying it is deployed, **with an account that signs
+in through the CAS** (a password test account cannot show the CAS half), and with an Alumni account if
+dev has one:
 
-1. A passing sign-in, then « Se déconnecter »: the console says `passing ending: MiConnect id_token taken
-   before the reset (present)` and `signout→MiConnect end-session (document)`, never `MiConnect session
-   NOT ended`; then `GET /api/v3/core/users/me/` on MiConnect answers anonymous, and « Se connecter »
-   asks for credentials.
+1. A passing sign-in through the CAS, then « Se déconnecter »: the console says `[VISITOR_LEAVE] leave
+   owed (id_token present)` then `leaving through MiConnect end-session`; the tab comes back to
+   `/login?state=...`, logs `MiConnect signed out (its return carried the state) - leaving through the
+   school CAS`, and ends on the CAS's "Logout successful" page. Never `MiConnect session NOT ended`.
+   Then `GET /api/v3/core/users/me/` on MiConnect answers anonymous, and « Se connecter » -> CAS asks
+   for the CAS password.
 2. Again, ending it by a replay (the previous refresh token presented 70 s after a used rotation): the
-   tab leaves through end-session (`passing ending: leaving through MiConnect end-session`), MiConnect
-   answers anonymous.
-3. Again, then close the browser and reopen the site: the boot's refused refresh erases the copy and
-   leaves through end-session, which comes back to `/login`.
+   same two hops, the same result.
+3. Again, then close the TAB during the sign-out (before MiConnect answers) and reopen the site: the
+   first load sends the leave (`localStorage['canari.passing.leave']` was there), same result.
+4. A passing sign-in of an account this browser keeps durably: refused, the tab goes through both hops,
+   and back on Canari in that tab `/login` shows the refusal sentence once.
+5. With an Alumni account, if dev has one: the box shows the Alumni hint; after the passing sign-out,
+   whether « Mines Saint-Etienne Alumni » still answers silently is the reading the
+   [Alumni entry](p1-a-passing-ending-leaves-the-alumni-session-open.md) owes.

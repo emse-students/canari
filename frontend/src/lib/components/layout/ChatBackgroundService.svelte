@@ -46,7 +46,7 @@
     setDeviceKeyPersistence,
   } from '$lib/utils/deviceKeyVault';
   import type { SessionExpiredOutcome } from '$lib/composables/session/sessionTypes';
-  import { endExpiredSession } from '$lib/composables/session/endExpiredSession';
+  import { endExpiredSession, leaveEndedSession } from '$lib/composables/session/endExpiredSession';
   import { setMlsSessionLostHandler, type MlsSessionLoss } from '$lib/mls-client/mlsSessionLoss';
   import { reopenAtPinGate } from '$lib/composables/session/reopenAtPinGate';
   import {
@@ -842,6 +842,13 @@
   }
 
   function applyPinFailure(uid: string, code: LoginErrorCode | undefined) {
+    // A PASSING COMPUTER'S ENDING AT THE GATE (its device reset, a binding refused, the durable-browser
+    // refusal) does not wait for a "Se deconnecter": the ending recorded the owed leave, and the page
+    // leaves now through the identity providers (a closed tab leaves it to the next load).
+    if (leaveAfterPassingEnding()) {
+      appendLog(`[PIN] Passing computer (${code}) - leaving through its identity providers now.`);
+      return;
+    }
     const removedNotice = noKeypadNoticeFor(code);
     if (removedNotice) {
       // THIS DEVICE WAS REMOVED FROM THE ACCOUNT (PIN audit row 18, 2026-11-20): the gate's own state,
@@ -855,9 +862,6 @@
       appendLog(
         `[PIN] This device was removed from the account (${code}) - gate shown without a keypad.`
       );
-      // A PASSING COMPUTER does not wait at the gate for its "Se deconnecter": a closed tab would
-      // leave MiConnect signed in to the account. Its reset held the id_token; the page leaves now.
-      void leaveAfterPassingEnding();
       return;
     }
     if (code === 'account_deleted') {
@@ -1203,10 +1207,12 @@
       loginPath,
       log: appendLog,
     });
-    // A PASSING COMPUTER'S ENDING leaves through MiConnect instead (its reset held the id_token): the
-    // MiConnect cookie left behind would answer the next person's "Se connecter" with this account.
-    if (await leaveAfterPassingEnding()) return;
-    void goto(resolve(internalPath(loginPath)), { replace: true });
+    // A PASSING COMPUTER'S ENDING leaves through its identity providers instead (`leaveEndedSession`).
+    leaveEndedSession({
+      leavePassing: () => leaveAfterPassingEnding(),
+      goToLogin: () => void goto(resolve(internalPath(loginPath)), { replace: true }),
+      log: appendLog,
+    });
   }
 
   /**

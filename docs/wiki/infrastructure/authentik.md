@@ -1480,7 +1480,10 @@ loses either, or the flow loses its logout stage.
 wiki ask again at their next sign-in (whether the wiki and the Archives, which carry a
 `logout_uri`, are also told by back-channel was not measured). And the school CAS keeps ITS OWN session: the next sign-in may go through CAS
 without a password, as the same CAS account. Choosing another CAS identity is CAS's sign-out, which
-Canari does not call.
+an ordinary Canari sign-out does not call. **A passing-computer ending does** (2026-12-04): MiConnect's
+end-session, then `https://cas.emse.fr/cas/logout`, which answers on its own page (it follows no
+`service` return); the Alumni (SAML) session is not ended
+([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
 
 **Applying it is a production write to the identity provider, owed to the user.** Like every
 blueprint change it is applied by the next STABLE release; a pre-release only dry-runs it. Until it

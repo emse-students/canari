@@ -153,57 +153,101 @@ every message (principle 2), and what the passing device sent stays in every con
       passing session first has already removed: a `device_revoked` frame met by a second tab, the
       deadline's sweep met by an open tab, and the owner removing the passing device from their phone
       all erase the passing account alone when the computer's owner keeps theirs here.
-12. **MiConnect's session ends with it**, on every one of those paths - next section.
+12. **The identity providers are signed out with it**, on every one of those paths - next section.
 
-## The MiConnect session ends with every passing ending (P1, 2026-12-04)
+## The identity providers are signed out with every passing ending (P1, 2026-12-04)
 
 **Read on dev, `1.8.7-alpha.1`, twice:** on a browser holding only the passing account, the sign-out
 logged `[A] signout: MiConnect session NOT ended (no-id-token)`, MiConnect still answered the account,
 and after the session ended (the replay ending too) one click on « Se connecter » with nothing typed
-opened a new Canari session for the account that had left - stopped only by the PIN gate. The
-cause was an ORDER: the whole-browser wipe (`wipeDeviceToFactory`) took `canari_oidc_id_token` with it,
-and `leaveSignedOut`, which builds the end-session request from that token, runs after the wipe. Beside
-another account the scoped wipe left the key and the sign-out worked, which is why it was missed.
+opened a new Canari session for the account that had left - stopped only by the PIN gate. The cause
+was an ORDER: the whole-browser wipe (`wipeDeviceToFactory`) took `canari_oidc_id_token` with it, and
+`leaveSignedOut`, which builds the end-session request from that token, runs after the wipe. Beside
+another account the scoped wipe left the key, which is why it was missed.
 
-**The design: the reset takes the token first, and every passing ending leaves through end-session.**
+**And MiConnect is not the only session** (review of #4438): authentik's end-session runs its
+invalidation flow, which ends authentik's session alone. The school CAS keeps its own
+([authentik](infrastructure/authentik.md#signing-out-of-canari-ends-the-miconnect-session-2026-10-14)), so
+on an account that signs in through the CAS the next person's « Se connecter » went through the CAS
+silently, as the account that left. The dev readings used a password test account and could not see it.
 
-- **One take, in the one reset.** `runRevokedDeviceWipe` calls `holdMiconnectSignOutOfPassingEnding`
-  (`stores/auth.ts`) before its first step, whenever the cause is `visitor` OR the account carries the
-  passing mark (a `device_revoked` frame on the passing tab resets it as `revoked`). The token moves
-  from the store into memory (`held`), never logged, and is used once. Taken in the reset, not in each
-  caller, because the reset is the one thing that erases it: no path can reach the erasure without
-  passing the take.
-- **The end-session request comes AFTER the reset, never before**: on the web it is a document
-  navigation, which would abort the logout request and the erasure still running on this page.
-  `leaveSignedOut` uses the held token, marks the leave `left`, and a second leave arriving meanwhile
-  does nothing (it would race the navigation).
-- **Every seam that ends a passing session leaves**:
+### The design (lead's decision, 2026-12-04, reversible)
 
-  | Ending | Seam | Leave |
-  | --- | --- | --- |
-  | « Se déconnecter » (navbar, dashboard, PIN gate, maintenance gate) | `endSessionByChoice` -> `endVisitorSessionImpl` | `leaveSignedOut` (already the chosen sign-out's) |
-  | a refresh answered 401: the sign-out in another tab, a replay, the deadline, the browser closed then reopened, the device removed from the phone | `handleSessionExpired` -> `settleSessionEndByRevocationImpl` -> `endVisitorSessionImpl` | `leaveAfterPassingEnding`, before any `goto('/login')` |
-  | a `device_revoked` frame on the passing tab | `answerDeviceRevokedFrame` -> `onSessionExpired` | the same seam |
-  | the gate's removed-device state (`passing-device-fixed`, `device-retiring`, a PIN route refused) | `resetRefusedDeviceImpl` / `settlePinSessionRefusal` -> `applyPinFailure` | `leaveAfterPassingEnding` at once: a passing computer does not wait for a tap, a closed tab would leave MiConnect signed in |
+**A passing ending owes a sign-out from the identity providers, and the debt is DURABLE STATE**
+(`stores/passingLeave.ts`):
 
-  `leaveAfterPassingEnding` answers `false` when no passing ending ran in the page, and the seam goes
-  its usual way (`/login`, the gate's notice). A new sign-in voids anything held.
-- **The ending met only at the next opening** (the browser closed, the deadline passed meanwhile) is
-  the same row of the table: the token lives in the store exactly as long as the account's copy does,
-  and the ending that erases the copy is the one that takes it. If the browser dropped MiConnect's
-  cookie on close (a browser-session cookie, read absent after `Browser.close`), end-session ends
-  nothing and comes back to `/login`; if it restored the cookie, end-session ends it. The client
-  cannot see the cookie (another origin), so it always asks - deterministic, never inferred.
-- **Rejected:** `prompt=login` on the next sign-in (it would need a mark surviving the very wipe that
-  erases everything, and it protects only the next sign-in made through Canari, not MiConnect's own
-  pages); bounding MiConnect's session (an IdP setting for every application, not this feature's).
+1. **Owed before anything is erased.** The ONE reset (`runRevokedDeviceWipe`) calls `owePassingLeave`
+   before its first step whenever the cause is `visitor` OR the account carries the passing mark (a
+   `device_revoked` frame on the passing tab resets it as `revoked`). It writes
+   `localStorage['canari.passing.leave'] = { state: <uuid> }` and leaves the id_token where the sign-in
+   wrote it. A leave already owed is kept as it is: its state may already be on its way to MiConnect.
+2. **The factory wipe keeps it, by ALLOWLIST.** Its storage step reads `passingLeaveEntriesToKeep`
+   (the marker and the id_token, and nothing when no leave is owed), clears, and puts those two back;
+   the survey does not count them as survivors. An ordinary revoked device keeps nothing, as before.
+3. **The leave is a chain, decided from the store and the address the page arrived at**
+   (`planPassingLeave`, pure):
+   - **MiConnect first**: `<issuer>end-session/?id_token_hint=...&post_logout_redirect_uri=<origin>/login&state=<uuid>`.
+     Nothing is removed before it: if the page never reaches MiConnect, the next load sends it again.
+     authentik appends the `state` to the return address (`end_session.py`, 2026.8), so **arriving at
+     `/login` with that state PROVES the leg ran**.
+   - **Then the school CAS**: `https://cas.emse.fr/cas/logout`. The marker and the id_token are removed
+     right before this navigation, because it is the last hop: the CAS does not follow a `service`
+     return (read anonymously on 2026-12-04: `/cas/logout?service=...` and `/cas/oidc/oidcLogout` with a
+     `post_logout_redirect_uri` both answer 200 on their own page, and the CAS registry is the school's).
+     The person ends on the CAS's "Logout successful" page; with no CAS session the page is the same,
+     so it runs for every passing ending, whatever source the account signed in with.
+   - **No usable id_token** (none, or an issuer on another origin): authentik refuses any return
+     address without a hint, so the leave goes to the brand's default invalidation flow
+     (`/flows/-/default/invalidation/`), which ends the MiConnect session and stops there; the CAS leg
+     cannot follow, and that is said at error. A passing sign-in always carries an id_token, so this is
+     a defect's branch, not a path.
+4. **Who sends it** (`leaveAfterPassingEnding` in `stores/auth.ts`, which answers whether it sent the
+   document, so no caller ALSO goes to `/login` and races the navigation):
 
-**Not covered, stated:** an ending with no network (`planMiconnectSignOut` answers `local-only
-offline` and says so at warn: nothing reaches MiConnect; closing the browser drops its cookie). The
-**durable-browser refusals** (the callback, the refresh, `device-held-durably`) end no MiConnect
-session, on purpose: by decision item 6 the browser is the person's, it keeps that very account, and
-the refusal's own page (`auth_visitor_refused_durable`) would be lost to the navigation, since the
-provider accepts `/login` alone as a return address (`matching_mode: strict`).
+   | Ending | Seam |
+   | --- | --- |
+   | « Se déconnecter » (navbar, dashboard, PIN gate, maintenance gate) | `leaveSignedOut` asks it first |
+   | a refresh answered 401: another tab's sign-out, a replay, the deadline, the browser closed then reopened, the device removed | `handleSessionExpired` -> `leaveEndedSession` |
+   | a `device_revoked` frame on the passing tab | the same seam |
+   | anything the PIN gate is told (a passing reset, a binding refused, `device-held-durably`) | `applyPinFailure` asks it FIRST and stops there |
+   | **every load of the site**, before anything else (a session check, a cold-start reset, a usable `/login`) | the root `+layout.ts` load, with the address it arrived at |
+
+   The last row is what makes it hold across a closed tab: a tab killed between the reset and the
+   leave, or one that met a browser error page, leaves at the next opening. And it is the MiConnect
+   return's landing (`/login?state=...`) that sends the CAS hop.
+5. **Never decided by Canari's own backend.** `planMiconnectSignOut`'s `offline` answer (which includes
+   core-service being slow) does not apply to a passing leave: it navigates anyway - a browser error
+   page beats a live account - and the marker retries at the next load.
+6. **« Se connecter » waits** while a leave is owed (`LoginPage`: `passingLeaveOwed`, and a listener
+   for a reset that runs while the page is up).
+7. **The durable-browser refusals leave too** (the callback, a refresh, `device-held-durably`): the
+   person explicitly asked for a passing sign-in. The callback stores the id_token it just received
+   for the hint; the refusal's sentence is carried in `sessionStorage` (`canari.passing.notice`, this
+   tab only, read once) and `/login` shows it when the person comes back to Canari in that tab.
+8. A new sign-in in the browser supersedes an owed leave (`adoptSignedInSession`).
+
+**The id_token in the address.** authentik's end-session accepts POST (`EndSessionView.post`), but its
+CSRF middleware (`authentik.root.middleware.CsrfViewMiddleware`, not exempted on that route) refuses a
+cross-origin form without its token, so the request stays a GET and the hint is in the shared
+computer's history. What it gives whoever reads it: an id_token with `iss`, `sub`, `aud` and times only
+(no profile claim, `include_claims_in_id_token: false`), whose one use is to sign that account out
+of MiConnect. Accepted, stated.
+
+**Rejected:** `prompt=login` on the next sign-in (it would protect only sign-ins made through Canari,
+not the CAS or MiConnect pages, and needs the same durable mark anyway); bounding MiConnect's session
+(an identity-provider setting for every application).
+
+**Not covered, stated:**
+
+- **The Alumni (SAML) session stays open.** Alumnforce publishes a single-logout endpoint
+  (HTTP-Redirect), but authentik 2026.8's SAML source `SLOView` only logs out locally and redirects
+  to it bare, with no signed `LogoutRequest`, and whether a bare GET ends an Alumnforce session was
+  not read; the source has no `slo_url` set. The passing box says so (`auth_visitor_alumni_hint`: close
+  the browser), and the gap is planned:
+  [the Alumni session outlives a passing ending](backlog.d/p1-a-passing-ending-leaves-the-alumni-session-open.md).
+- **An ending whose page never reaches the providers and is never opened again** (the browser closed
+  on the error page): the CAS and MiConnect cookies are browser-session cookies, so closing the
+  browser drops them; a browser that restores them restores the site's tab too, whose load leaves.
 
 ## What a closed browser leaves, until the next visit
 
@@ -292,10 +336,17 @@ chat-delivery already carrying the route.
   session; an ordinary one keeps its stores; another account's mark erases nothing; the three binding
   refusals - `device-retiring` and `passing-device-fixed` reset the device with a sentence saying why,
   `device-held-durably` ends the passing session and erases nothing; and, on a browser keeping no
-  other account and a wipe that empties the store as production's does, the end-session request
-  carries the id_token taken before the wipe for the chosen sign-out, the refresh refusal, the
-  `device_revoked` frame and the gate's binding refusal, while an ordinary revoked device and
-  `device-held-durably` leave nothing), `auth.miconnectSignOut.test.ts` (the expiry seam asks
-  `leaveAfterPassingEnding` before `/login`, the gate's removed-device state leaves at once),
+  other account and a wipe that runs production's allowlist, the leave is owed before the wipe and
+  kept by it, and the end-session request carries the id_token, for the chosen sign-out, the refresh
+  refusal, the `device_revoked` frame, the gate's binding refusal and `device-held-durably`; a tab
+  killed between the reset and the leave leaves at the next load; the expiry seam's exit
+  (`leaveEndedSession`) leaves and never also goes to `/login`; an ordinary revoked device owes
+  nothing; the id_token reaches no log line), `passingLeave.test.ts` (the chain: MiConnect with the
+  hint, the `/login` return and the state, then the CAS with the marker and the token removed before
+  it; a return without the state proves nothing; no id_token signs MiConnect out without a return and
+  says the CAS is not ended; a foreign issuer gets no hint; a second ending keeps the first state; the
+  allowlist; a navigation that throws keeps the marker; the carried notice; the CAS logout's origin is
+  the blueprint's CAS source), `auth.miconnectSignOut.test.ts` (Canari's backend unreachable: a
+  passing leave still navigates and stays owed; the expiry seam and the PIN gate ask the leave first),
   `signOutCause.callSites.test.ts` (the `visitor-ended` label, `refuseDurablyHeldBindingImpl`'s
   included, native mapping included).

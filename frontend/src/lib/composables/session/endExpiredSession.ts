@@ -45,3 +45,29 @@ export async function endExpiredSession(deps: EndExpiredSessionDeps): Promise<bo
   await deps.signOut('session-expired').catch(() => {});
   return true;
 }
+
+/** What {@link leaveEndedSession} needs, injected so both ways out can be driven by a test. */
+export interface LeaveEndedSessionDeps {
+  /** The passing computer's owed leave (`leaveAfterPassingEnding`): `true` when it sent the document. */
+  leavePassing: () => boolean;
+  /** The usual way out of a dead session: `/login`, carrying where the user was going. */
+  goToLogin: () => void;
+  log: (msg: string) => void;
+}
+
+/**
+ * Where the page goes once a dead session is signed out: a PASSING COMPUTER's owed leave first
+ * (MiConnect's end-session, then the school CAS - docs/wiki/visitor-sign-in.md), because their
+ * sessions left behind would answer the next person's "Se connecter" with the account that left;
+ * otherwise `/login`. Never both: a `goto` after the document navigation started would race it.
+ */
+export function leaveEndedSession(deps: LeaveEndedSessionDeps): 'passing-leave' | 'login' {
+  if (deps.leavePassing()) {
+    deps.log(
+      '[AUTH] Session expired on a passing computer - leaving through its identity providers.'
+    );
+    return 'passing-leave';
+  }
+  deps.goToLogin();
+  return 'login';
+}

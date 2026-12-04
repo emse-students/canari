@@ -96,8 +96,8 @@ import {
   SignOutInProgressError,
   revokedDeviceOfEndedSession,
   signOutGeneration,
-  holdMiconnectSignOutOfPassingEnding,
 } from '$lib/stores/auth';
+import { carryPassingNotice, owePassingLeave } from '$lib/stores/passingLeave';
 import { IdentitySplitError, isIdentitySplit } from '$lib/stores/tokenIdentity.svelte';
 import {
   bindCurrentSessionDevice,
@@ -1046,14 +1046,13 @@ async function runRevokedDeviceWipe(
   // what this spans - and being released in `finally`, it can never leave a real user locked out.
   ctx.setWipingRevokedDevice(true);
   try {
-    // A PASSING ACCOUNT'S MICONNECT SIGN-OUT IS TAKEN BEFORE ANYTHING IS ERASED (P1, 2026-12-04): the
-    // whole-browser wipe below deletes `canari_oidc_id_token`, and the end-session that follows the
-    // erasure needs it - without it MiConnect stayed signed in and the next "Se connecter" opened
-    // the account that had left. Asked of the account, not only of the cause: a `device_revoked` frame
-    // on a passing tab resets it as `revoked`. The mark is still here: this reset is what removes it.
-    if (why === 'visitor' || isVisitorAccount(ctx.getUserId())) {
-      await holdMiconnectSignOutOfPassingEnding();
-    }
+    // A PASSING ACCOUNT'S SIGN-OUT FROM ITS IDENTITY PROVIDERS IS OWED BEFORE ANYTHING IS ERASED (P1,
+    // 2026-12-04): recorded durably, so a tab closed at any point of this reset still leaves at the
+    // next load, and the factory wipe below keeps the marker and the id_token it needs (an allowlist).
+    // Without it MiConnect and the school CAS stayed signed in and the next "Se connecter" opened the
+    // account that had left. Asked of the account, not only of the cause: a `device_revoked` frame on a
+    // passing tab resets it as `revoked`. The mark is still here: this reset is what removes it.
+    if (why === 'visitor' || isVisitorAccount(ctx.getUserId())) owePassingLeave();
     void tearDownLiveSession(ctx, cb, 'revoked');
     ctx.resetMls();
     const userId = ctx.getUserId();
@@ -1309,6 +1308,10 @@ export async function refuseDurablyHeldBindingImpl(
       `${account.slice(0, 8)} is ended, nothing local is touched.`
   );
   forgetVisitorAccount(account);
+  // The person asked for a passing sign-in: its identity providers are signed out as for any passing
+  // ending, and the refusal's sentence is carried to `/login` across that leave (review of #4438).
+  owePassingLeave();
+  carryPassingNotice('visitor-refused');
   await clearAuth('visitor-ended');
   return new LoginFailure('visitor_refused', m.auth_visitor_refused_durable());
 }

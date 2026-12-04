@@ -5,7 +5,7 @@
 import type { LoadEvent } from '@sveltejs/kit';
 import { currentUserId } from '$lib/stores/user';
 import { checkSessionUserInBackground } from '$lib/utils/sessionProfileCheck';
-import { recoverSessionWithoutSavedUser } from '$lib/stores/auth';
+import { leaveAfterPassingEnding, recoverSessionWithoutSavedUser } from '$lib/stores/auth';
 import { settleBootSession, startBootSession } from '$lib/stores/bootSession.svelte';
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
@@ -26,6 +26,12 @@ export const load = async (event: LoadEvent) => {
   // login, no session. Asked FIRST, so the address it captures is the one the visitor was sent; the
   // layout then draws only the way out (`$lib/mobile/inAppBrowserGuard`).
   if (typeof window !== 'undefined' && inAppBrowserGuard()) return;
+
+  // A PASSING COMPUTER'S OWED SIGN-OUT FROM ITS IDENTITY PROVIDERS GOES BEFORE ANYTHING ELSE (P1,
+  // 2026-12-04, docs/wiki/visitor-sign-in.md): before a session check, a cold-start reset or a usable
+  // `/login`. Durable state decides it - the marker its reset wrote - and the address this load
+  // arrived at says whether MiConnect's leg already came back (then the school CAS is next).
+  if (typeof window !== 'undefined' && leaveAfterPassingEnding(event.url)) return;
 
   // Get user ID from local store and validate it against the server.
 
