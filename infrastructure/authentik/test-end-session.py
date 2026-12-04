@@ -12,7 +12,11 @@ may pass between the sign-in and that leave, so:
      through its no-return path at the next load - this pins the refusal it relies on);
   c. that no-return path, the `canari-passing-leave` flow, ends the authentik session AND sends the
      browser on to the school CAS's logout with no interactive stage, signed in or not - if a stage
-     ever asks something there, a passing leave stops on it and the CAS stays signed in.
+     ever asks something there, a passing leave stops on it and the CAS stays signed in;
+  d. that flow is NOT the brand's logout: `/flows/-/default/invalidation/` (/if/user/'s "Sign out", any
+     application sending its people there) still resolves to `default-invalidation-flow`. With no
+     brand flow, authentik takes the first invalidation flow by slug, which would be ours - and would
+     sign every MiConnect user out of the school CAS (70-brand.yaml names it for that reason).
 
 Run through `ak shell` by test-blueprints.sh after the blueprints apply (and by hand on any disposable
 instance, NEVER on production: it creates a user and a token). Prints `END-SESSION-OK` when every
@@ -139,6 +143,18 @@ try:
     assert anonymous.get("component") == "xak-flow-redirect", f"anonymous: {anonymous!r}"
     assert anonymous.get("to") == CAS_LOGOUT, f"anonymous: the flow goes to {anonymous.get('to')!r}"
     print(f"  {PASSING_LEAVE_FLOW}: with no session, still on to {CAS_LOGOUT}")
+
+    # d. The brand's logout is still authentik's own, for a person signed in and for nobody.
+    for label, client in (
+        ("signed in", signed_in_client(user, password)),
+        ("anonymous", Client(HTTP_HOST="localhost")),
+    ):
+        answer = client.get("/flows/-/default/invalidation/")
+        target = answer.get("Location", "")
+        assert answer.status_code == 302 and "/if/flow/default-invalidation-flow/" in target, (
+            f"{label}: the brand's logout resolves to {answer.status_code} {target!r}"
+        )
+        print(f"  brand logout ({label}): default-invalidation-flow")
 finally:
     user.delete()
 

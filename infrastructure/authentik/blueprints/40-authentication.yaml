@@ -250,8 +250,10 @@ entries:
   # passing computer's sign-out goes when MiConnect's end-session cannot come back (no usable id_token,
   # or a leg that never returned). The authentik logout, then the school CAS's logout - both identity
   # providers, no hint needed, no interactive stage (test-end-session.py drives it and pins that).
-  # Reached by URL only (`/if/flow/canari-passing-leave/`): no provider or brand names it, so no other
-  # application's sign-out changes. Nothing on the CAS is configured: its logout is a plain GET.
+  # Reached by URL only (`/if/flow/canari-passing-leave/`): no provider names it, and the brand NAMES
+  # its own logout (`default-invalidation-flow`, 70-brand.yaml) - left unset, the default lookup takes
+  # the first invalidation flow by slug, which would be this one. Nothing on the CAS is configured:
+  # its logout is a plain GET.
   - model: authentik_flows.flow
     identifiers:
       slug: "canari-passing-leave"

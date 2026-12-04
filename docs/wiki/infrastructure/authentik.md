@@ -1462,10 +1462,14 @@ and `authentik/flows/stage.py` at the `version/2026.8.0` tag, not assumed):
   `miconnect-invalidation-signout` (`40-authentication.yaml`), which binds authentik's own
   `default-invalidation-logout` (a `user_logout` stage).
 - **`canari-passing-leave`** (`40-authentication.yaml`, 2026-12-04) binds the same logout stage, then
-  a static redirect stage to the school CAS's logout. Named by no provider and no brand: only a
-  passing computer's sign-out reaches it by URL, when MiConnect's end-session cannot come back
+  a static redirect stage to the school CAS's logout. Named by no provider: only a passing
+  computer's sign-out reaches it by URL, when MiConnect's end-session cannot come back
   ([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
   `test-end-session.py` drives it and pins that no stage asks anything.
+- **The brand names its logout, `default-invalidation-flow`** (`70-brand.yaml`, 2026-12-04). Left
+  unset, `/flows/-/default/invalidation/` takes the first invalidation flow by slug the request may
+  run (`ToDefaultFlow` -> `Flow.with_policy`, ordered by slug) - which `canari-passing-leave` would
+  have become, signing every user out of the CAS. `test-end-session.py` asserts the resolution.
 - **A `post_logout_redirect_uri` is refused without an `id_token_hint`** once the provider lists any
   `logout` redirect URI, and refused unless it matches one exactly (strict). The hint's expiry is
   NOT checked. Hence core-service returns MiConnect's id_token from `/api/auth/oidc/callback`, and

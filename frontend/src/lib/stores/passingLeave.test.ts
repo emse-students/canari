@@ -316,6 +316,21 @@ describe('two tabs share the marker, never the proof of a sent leg (review of #4
     expect(passingLeaveOwed()).toBe(true);
   });
 
+  it('a DUPLICATED tab (its sessionStorage copied, leg included) ends the leave through the flow, which still ends the CAS', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const a = legOf(loadIn('A', null).went);
+    // The browser's "Duplicate tab" copies sessionStorage: B believes it sent A's leg.
+    tabs.set('B', { ...tabs.get('A')! });
+
+    const b = loadIn('B', 'https://canari.example/chat');
+
+    // B cannot tell itself from A: it ends the leave through the flow - authentik's logout, then the
+    // CAS logout - so neither provider survives, even though A's return proves nothing any more.
+    expect(b.went[0]!.url).toBe(FLOW);
+    expect(loadIn('A', `${LOGIN}?state=${a}`)).toEqual({ left: false, went: [] });
+    expect(passingLeaveOwed()).toBe(false);
+  });
+
   it('the sending tab CLOSED mid-hop: the next tab sends its own leg, and its next load ends the leave', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     legOf(loadIn('A', null).went);
@@ -329,7 +344,7 @@ describe('two tabs share the marker, never the proof of a sent leg (review of #4
   });
 });
 
-describe('a page that STAYS is no longer leaving (review of #4438)', () => {
+describe('only a FACT says a hop was not taken (review of #4438)', () => {
   const deps = (went: string[], arrivedAt: URL | null = null) => ({
     authentikBase: 'https://auth.example',
     loginUrl: LOGIN,
@@ -337,21 +352,75 @@ describe('a page that STAYS is no longer leaving (review of #4438)', () => {
     navigate: (url: string) => went.push(url),
   });
 
-  it('a hop cancelled by a "Stay" answer: the next seam decides again from the store', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+  /** The browser's `beforeunload`, its prompt raised (an editor's unsaved changes) or not. */
+  async function beforeUnload(prompted: boolean): Promise<void> {
+    const ev = new Event('beforeunload', { cancelable: true });
+    if (prompted) ev.preventDefault();
+    window.dispatchEvent(ev);
+    // The page still runs a task after it: with a prompt raised, the member answered "Stay".
+    await new Promise((r) => setTimeout(r, 0));
+  }
+
+  it('"Stay" on the MiConnect hop: the next seam sends THE SAME hop - no flow, no false accusation', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
     owePassingLeave();
     const went: string[] = [];
     expect(continueOwedPassingLeave(deps(went))).toBe(true);
 
-    // The browser asks; the member answers "Stay" and goes on using the page.
-    window.dispatchEvent(new Event('beforeunload'));
-    window.dispatchEvent(new Event('pointerdown'));
+    await beforeUnload(true);
 
     expect(continueOwedPassingLeave(deps(went))).toBe(true);
-    // Its own leg never left: the leave ends through the flow rather than hanging the page.
     expect(went).toHaveLength(2);
-    expect(went[1]).toBe(FLOW);
+    expect(went[1]).toBe(went[0]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('"Stay" on the FLOW hop: what it removed is put back, and the next seam sends it again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    owePassingLeave(); // no id_token: the flow
+    const went: string[] = [];
+    expect(continueOwedPassingLeave(deps(went))).toBe(true);
+    expect(went).toEqual([FLOW]);
+    expect(passingLeaveOwed()).toBe(false);
+
+    await beforeUnload(true);
+
+    // Still owed: closing the tab now leaves the next load to finish it.
+    expect(passingLeaveOwed()).toBe(true);
+    expect(continueOwedPassingLeave(deps(went))).toBe(true);
+    expect(went).toEqual([FLOW, FLOW]);
+    expect(passingLeaveOwed()).toBe(false);
+  });
+
+  it('"Stay" on the CAS hop: the marker is put back too', async () => {
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    owePassingLeave();
+    const went: string[] = [];
+    const back = new URL(`${LOGIN}?state=${owedState()}`);
+    expect(continueOwedPassingLeave(deps(went, back))).toBe(true);
+    expect(passingLeaveOwed()).toBe(false);
+
+    await beforeUnload(true);
+
+    expect(passingLeaveOwed()).toBe(true);
+    expect(continueOwedPassingLeave(deps(went))).toBe(true);
+    expect(went).toEqual([SCHOOL_CAS_LOGOUT_URL, SCHOOL_CAS_LOGOUT_URL]);
+  });
+
+  it('a pointer, a key or a visible page during a slow navigation with NO prompt says nothing', async () => {
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    owePassingLeave();
+    const went: string[] = [];
+    expect(continueOwedPassingLeave(deps(went))).toBe(true);
+
+    await beforeUnload(false);
+    window.dispatchEvent(new Event('pointerdown'));
+    window.dispatchEvent(new Event('keydown'));
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    expect(continueOwedPassingLeave(deps(went))).toBe(true);
+    expect(went).toHaveLength(1);
   });
 
   it('a page shown again from the back/forward cache after the CAS hop is an ordinary page', () => {
@@ -362,13 +431,48 @@ describe('a page that STAYS is no longer leaving (review of #4438)', () => {
     expect(continueOwedPassingLeave(deps(went, back))).toBe(true);
     expect(went).toEqual([SCHOOL_CAS_LOGOUT_URL]);
 
-    window.dispatchEvent(new Event('beforeunload'));
     const shown = new Event('pageshow');
     Object.defineProperty(shown, 'persisted', { value: true });
     window.dispatchEvent(shown);
 
-    // Nothing owed any more, and nothing holds its navigations.
+    // The hop was taken: nothing owed any more, nothing put back, and nothing holds its navigations.
+    expect(passingLeaveOwed()).toBe(false);
     expect(continueOwedPassingLeave(deps(went))).toBe(false);
+  });
+});
+
+describe('a leg that cannot be recorded ends the leave deterministically (review of #4438)', () => {
+  it.each([
+    ['sessionStorage refuses the tab leg', 'session'],
+    ['localStorage refuses the marker', 'local'],
+  ] as const)('%s: the flow, logged at error, and nothing escapes into the page', (_c, which) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    owePassingLeave();
+    const real = which === 'session' ? sessionStorage : localStorage;
+    const refusedKey = which === 'session' ? PASSING_LEG_KEY : PASSING_LEAVE_KEY;
+    // The same store, refusing that one write (a full quota, a locked-down browser).
+    vi.stubGlobal(which === 'session' ? 'sessionStorage' : 'localStorage', {
+      getItem: (k: string) => real.getItem(k),
+      removeItem: (k: string) => real.removeItem(k),
+      setItem: (k: string, v: string) => {
+        if (k === refusedKey) throw new DOMException('quota', 'QuotaExceededError');
+        real.setItem(k, v);
+      },
+    });
+
+    let result: ReturnType<typeof leave>;
+    try {
+      result = leave(null);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const { left, went } = result;
+
+    expect(left).toBe(true);
+    expect(went).toEqual([{ url: FLOW, owed: false, token: null }]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('cannot be recorded'));
+    expect(sessionStorage.getItem(PASSING_LEG_KEY)).toBeNull();
   });
 });
 

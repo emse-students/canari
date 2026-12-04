@@ -32,7 +32,6 @@
 
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
-import { onPageDeparture } from '$lib/utils/pageUnload';
 
 /** MiConnect's id_token for the session this device signed in with (web: `localStorage`). */
 export const OIDC_ID_TOKEN_KEY = 'canari_oidc_id_token';
@@ -57,20 +56,29 @@ export const PASSING_LEAVE_FLOW_SLUG = 'canari-passing-leave';
  */
 export const SCHOOL_CAS_LOGOUT_URL = 'https://cas.emse.fr/cas/logout';
 
-/** Set once this page has sent the document on a hop: see {@link continueOwedPassingLeave}. */
-let leavingThisPage = false;
+/** What a hop that ENDED the leave removed, so a hop the page did not take can put it back. */
+type RemovedEntries = { store: 'local' | 'session'; key: string; value: string }[];
 
-/** Removes the listener that lifts {@link leavingThisPage} when the page stays, once registered. */
-let stopWatchingStay: (() => void) | null = null;
+/**
+ * The hop THIS PAGE sent the document on, once it sent one: see {@link continueOwedPassingLeave}.
+ * `leaving` until the page is known to have stayed (`cancelled`: a "Stay" answered to a prompt).
+ */
+let sentHop: {
+  url: string;
+  ends: boolean;
+  removed: RemovedEntries;
+  state: 'leaving' | 'cancelled';
+} | null = null;
+
+/** Whether this page listens for the answers that say a hop was not taken (installed once). */
+let watchingHops = false;
 
 /**
  * Forgets that this page sent the document on a hop - what a new page load does. For the tests, which
  * stand in for several loads in one module instance; nothing in the app calls it.
  */
 export function startNewPageForTests(): void {
-  leavingThisPage = false;
-  stopWatchingStay?.();
-  stopWatchingStay = null;
+  sentHop = null;
 }
 
 /** The query parameter authentik appends to the return address: the leave's proof of return. */
@@ -124,15 +132,6 @@ function readTabLeg(): string | null {
   } catch (e) {
     console.error(`[VISITOR_LEAVE] this tab's sent leg could not be read: ${String(e)}`);
     return null;
-  }
-}
-
-/** Forgets this tab's sent leg (the leave ended); never throws. */
-function forgetTabLeg(): void {
-  try {
-    sessionStorage.removeItem(PASSING_LEG_KEY);
-  } catch (e) {
-    console.error(`[VISITOR_LEAVE] this tab's sent leg could not be forgotten: ${String(e)}`);
   }
 }
 
@@ -353,9 +352,16 @@ export function planPassingLeave(input: {
  *
  * ONE HOP PER PAGE: once this page has sent the document somewhere, a second seam reaching here (the
  * expiry seam after a chosen sign-out) answers `true` and sends nothing - it would replace MiConnect's
- * navigation. Lifted when the page turns out to have STAYED (a "Stay" answered to a `beforeunload`
- * prompt, a bfcache restore: `utils/pageUnload.ts`), so a cancelled hop never leaves every later
- * navigation hanging on a root load that waits for a departure that is not coming.
+ * navigation. Only two FACTS change that, never a pointer or a visibility change during a slow
+ * navigation (review of #4438):
+ * - a `beforeunload` whose prompt was raised (`defaultPrevented`, an editor's unsaved changes) and a
+ *   page still running after it: the member answered "Stay", the hop was NOT taken. What the hop
+ *   removed (a CAS or flow hop ends the leave before it) is put back, and the next seam sends THE
+ *   SAME HOP again - re-planned, it would read this tab's own leg as one that never returned;
+ * - a `pageshow` from the back/forward cache: the hop WAS taken and the page came back; it is an
+ *   ordinary page again, and the store says what is still owed.
+ * So a cancelled hop never leaves every later navigation hanging on a root load that waits for a
+ * departure that is not coming, and never loses what it owed.
  *
  * @param navigate How the document leaves (`location.assign`); injected for the tests.
  */
@@ -365,8 +371,16 @@ export function continueOwedPassingLeave(deps: {
   arrivedAt: URL | null;
   navigate: (url: string) => void;
 }): boolean {
-  if (leavingThisPage) {
+  if (sentHop?.state === 'leaving') {
     log('this page is already leaving - nothing more sent');
+    return true;
+  }
+  if (sentHop?.state === 'cancelled') {
+    // The member kept the page: the SAME hop is owed, sent again as it was.
+    const again = sentHop;
+    if (again.ends) endLeave();
+    log('a hop this page did not take is sent again');
+    sendHop(deps, again.url, again.ends ? again.removed : []);
     return true;
   }
   const owed = readOwed();
@@ -402,71 +416,121 @@ export function continueOwedPassingLeave(deps: {
       );
       endLeave();
       return false;
-    case 'school':
-      endLeave();
+    case 'school': {
+      const removed = endLeave();
       log('MiConnect signed out (its return carried the state) - leaving through the school CAS');
-      leave(deps, step.url);
+      sendHop(deps, step.url, removed);
       return true;
+    }
     case 'miconnect-no-return':
       // The leg cannot come back, so nothing would ever prove it: the marker goes with the hop.
       console.error(
         `[VISITOR_LEAVE] MiConnect and the school CAS are signed out through the passing-leave flow, WITHOUT a return (${step.reason})`
       );
-      endLeave();
-      leave(deps, step.url);
+      sendHop(deps, step.url, endLeave());
       return true;
     case 'miconnect': {
       // The leg is recorded BEFORE the navigation, in the marker (any tab's return proves it) and in
       // this tab (only this tab may conclude it never came back). A tab that cannot keep its leg
-      // could never conclude that, and would send a new leg at every load: it ends the leave through
-      // the flow instead.
+      // could never conclude that, and would send a new leg at every load; a marker that cannot be
+      // written would let no return prove anything. Either ends the leave through the flow instead,
+      // deterministically, and never escapes into the page (the root load runs this).
       try {
         sessionStorage.setItem(PASSING_LEG_KEY, step.legState);
+        localStorage.setItem(
+          PASSING_LEAVE_KEY,
+          JSON.stringify({ state: current.state, sent: [...sentLegs, step.legState] })
+        );
       } catch (e) {
         console.error(
-          `[VISITOR_LEAVE] this tab cannot keep its sent leg (${String(e)}) - leaving through the passing-leave flow instead`
+          `[VISITOR_LEAVE] the sent leg cannot be recorded (${String(e)}) - leaving through the passing-leave flow instead`
         );
-        endLeave();
-        leave(
+        sendHop(
           deps,
-          `${deps.authentikBase.replace(/\/+$/, '')}/if/flow/${PASSING_LEAVE_FLOW_SLUG}/`
+          `${deps.authentikBase.replace(/\/+$/, '')}/if/flow/${PASSING_LEAVE_FLOW_SLUG}/`,
+          endLeave()
         );
         return true;
       }
-      localStorage.setItem(
-        PASSING_LEAVE_KEY,
-        JSON.stringify({ state: current.state, sent: [...sentLegs, step.legState] })
-      );
       log(
         `leaving through MiConnect end-session (leg ${sentLegs.length + 1}; the marker stays until a leg comes back)`
       );
-      leave(deps, step.url);
+      sendHop(deps, step.url, []);
       return true;
     }
   }
 }
 
-/** Ends the owed leave: the marker, the id_token and this tab's sent leg go together. */
-function endLeave(): void {
-  localStorage.removeItem(OIDC_ID_TOKEN_KEY);
-  localStorage.removeItem(PASSING_LEAVE_KEY);
-  forgetTabLeg();
+/**
+ * Ends the owed leave: the marker, the id_token and this tab's sent leg go together. Answers what it
+ * removed, so a hop the page did not take can put it back. Never throws: each removal that fails is
+ * accused.
+ */
+function endLeave(): RemovedEntries {
+  const removed: RemovedEntries = [];
+  for (const [store, key] of [
+    ['local', OIDC_ID_TOKEN_KEY],
+    ['local', PASSING_LEAVE_KEY],
+    ['session', PASSING_LEG_KEY],
+  ] as const) {
+    try {
+      const storage = store === 'local' ? localStorage : sessionStorage;
+      const value = storage.getItem(key);
+      if (value !== null) removed.push({ store, key, value });
+      storage.removeItem(key);
+    } catch (e) {
+      console.error(`[VISITOR_LEAVE] ${key} could not be removed: ${String(e)}`);
+    }
+  }
+  return removed;
 }
 
 /**
- * Sends the document on `url` and marks this page leaving - lifted if the page STAYS after all (see
- * {@link continueOwedPassingLeave}). A navigation that throws marks nothing.
+ * Sends the document on `url` and marks this page leaving; `removed` is what the hop's ending took
+ * (put back if the member keeps the page). A navigation that throws marks nothing.
  */
-function leave(deps: { navigate: (url: string) => void }, url: string): void {
+function sendHop(
+  deps: { navigate: (url: string) => void },
+  url: string,
+  removed: RemovedEntries
+): void {
+  watchHops();
   deps.navigate(url);
-  leavingThisPage = true;
-  stopWatchingStay ??= onPageDeparture({
-    stayed: () => {
-      if (!leavingThisPage) return;
-      leavingThisPage = false;
-      log(
-        'the page stayed after all (navigation cancelled, or shown again) - its seams may send again'
-      );
-    },
+  sentHop = { url, ends: removed.length > 0, removed, state: 'leaving' };
+}
+
+/** Listens, once per page, for the two facts that say a hop was not taken or was come back from. */
+function watchHops(): void {
+  if (watchingHops || typeof window === 'undefined') return;
+  watchingHops = true;
+  window.addEventListener('beforeunload', (ev) => {
+    // Read after the WHOLE dispatch: a prompt raised by any handler sets `defaultPrevented`. A task
+    // that runs at all after a raised prompt is a page the member kept; one that left runs none.
+    setTimeout(() => {
+      const hop = sentHop;
+      if (!ev.defaultPrevented || hop?.state !== 'leaving') return;
+      hop.state = 'cancelled';
+      putBack(hop.removed);
+      log('the member kept the page at the prompt - the hop is owed again, sent by the next seam');
+    }, 0);
   });
+  window.addEventListener('pageshow', (ev) => {
+    if (!ev.persisted || !sentHop) return;
+    sentHop = null;
+    log('shown again from the back/forward cache - the hop was taken; an ordinary page again');
+  });
+}
+
+/** Puts back what a hop not taken had removed - only where nothing newer was written since. */
+function putBack(removed: RemovedEntries): void {
+  for (const { store, key, value } of removed) {
+    try {
+      const storage = store === 'local' ? localStorage : sessionStorage;
+      if (storage.getItem(key) === null) storage.setItem(key, value);
+    } catch (e) {
+      console.error(
+        `[VISITOR_LEAVE] ${key} could not be put back - the leave may be lost: ${String(e)}`
+      );
+    }
+  }
 }

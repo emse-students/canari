@@ -214,8 +214,15 @@ silently, as the account that left. The dev readings used a password test accoun
      a leg that tab sent. A sending tab closed mid-hop only hands the ending to the next tab that
      loads, which needs two loads at worst. Waiting for the sending tab instead was rejected: nothing
      but a clock tells a tab mid-hop from a closed one.
-   - **A tab that cannot keep its leg** (`sessionStorage` refused) could never conclude anything and
-     would send a leg at every load: it takes the no-return path at once, said at error.
+   - **A leg that cannot be recorded** (`sessionStorage` refusing the tab's leg, or `localStorage`
+     the marker) could never be concluded and would send a leg at every load: the no-return path at
+     once, said at error, and nothing escapes into the root load.
+   - **A DUPLICATED tab** (the browser's "Duplicate tab" copies `sessionStorage`, the leg with it)
+     cannot tell itself from the tab it was copied from, so it may conclude `never-returned` while
+     that tab is still on its way: it ends the leave through the flow, which ends MiConnect AND the
+     CAS, and the original tab's return finds nothing owed. Nothing survives; only the proof is lost
+     and the error line accuses a leg that did return. Accepted: a duplicated tab of a passing session
+     during its own leave.
    - **Then the school CAS**: `https://cas.emse.fr/cas/logout`. The marker and the id_token are removed
      right before this navigation, because it is the last hop: the CAS does not follow a `service`
      return (read anonymously on 2026-12-04: `/cas/logout?service=...` and `/cas/oidc/oidcLogout` with a
@@ -229,15 +236,29 @@ silently, as the account that left. The dev readings used a password test accoun
      providers end, with no hint and no interactive stage; nothing comes back to prove it. The marker
      and the token are removed before it, and it is said at error. A passing sign-in always carries an
      id_token that comes back, so this is a defect's branch, not a path. The flow is reached by URL
-     only: no provider or brand names it, so no other application's sign-out changes, and nothing is
+     only: no provider names it (and the brand names its own, below), so no other application's sign-out changes, and nothing is
      configured on the CAS (its logout is a plain GET).
+   - **The brand NAMES its logout** (`flow_invalidation: default-invalidation-flow`, `70-brand.yaml`,
+     review of #4438). It was unset, and authentik 2026.8 then resolves `/flows/-/default/invalidation/`
+     (/if/user/'s "Sign out", and any application sending its people there) to the first
+     invalidation-designated flow, by slug, that the request may run (`ToDefaultFlow` and
+     `Flow.with_policy`, read in the pinned image): `canari-passing-leave` sorts before
+     `default-invalidation-flow`, so adding it would have signed EVERY MiConnect user out of the CAS.
+     Naming the flow the lookup already resolved to changes nothing for anyone, and
+     `test-end-session.py` asserts the resolution, signed in and not. Every provider already names
+     its own invalidation flow (`50-providers.yaml`); none is changed.
    - **A build naming no MiConnect** removes the marker and the token and says so at error.
    - **One hop per page**: once a page sent the document somewhere, every later seam of the same page
-     sends nothing (a second `assign` would replace the first). **Lifted when the page STAYS** (the
-     three-state model of `utils/pageUnload.ts`: a "Stay" answered to a `beforeunload` prompt then a
-     pointer or a key, the page visible again, or a `pageshow` - the bfcache bringing the page back
-     after the CAS hop): otherwise every later navigation would hang on a root load waiting for a
-     departure that is not coming. The next seam then decides again from the store.
+     sends nothing (a second `assign` would replace the first). **Changed by two FACTS only**, never
+     by a pointer or a visible page during a slow navigation (which re-planned, lost the proof and
+     logged a false `never-returned`):
+     - a `beforeunload` whose prompt was raised (`defaultPrevented`: an editor's unsaved changes) and
+       a page still running a task after it: the member answered "Stay", the hop was NOT taken. What
+       the hop removed (a CAS or flow hop ends the leave before it) is PUT BACK, so the leave stays
+       owed, and the next seam sends the SAME hop again;
+     - a `pageshow` from the back/forward cache: the hop WAS taken, and the page is an ordinary one
+       again.
+     Either way no later navigation hangs on a root load waiting for a departure that is not coming.
 4. **Who sends it** (`leaveAfterPassingEnding` in `stores/auth.ts`, which answers whether it sent the
    document, so no caller ALSO goes to `/login` and races the navigation):
 
@@ -412,8 +433,11 @@ chat-delivery already carrying the route.
   gone; two tabs sharing the store, both orders: the second tab sends its own leg and never ends the
   first's, whichever comes back first reaches the CAS and the other finds nothing owed; a tab without
   a leg never concludes `never-returned`; the sending tab closed: the next tab ends it within two
-  loads; a hop cancelled by "Stay" and a bfcache restore lift the page's leaving; the flow's slug and
-  CAS target are the blueprint's; a
+  loads; a duplicated tab ends it through the flow; "Stay" on the MiConnect, the flow and the CAS hop
+  sends the same hop again, the removed marker put back; a pointer, a key or a visible page with no
+  prompt changes nothing; a bfcache restore after the CAS hop is an ordinary page; a refused
+  `sessionStorage` or `localStorage` write takes the flow; the flow's slug and CAS target are the
+  blueprint's; a
   planted marker with a forged token ends within two loads; one hop per page; a build naming no
   MiConnect forgets both; the chain: MiConnect with the
   hint, the `/login` return and the state, then the CAS with the marker and the token removed before
