@@ -32,8 +32,10 @@ durably; every network line read over CDP, the session rows read-only.
 - **Passed - the sign-out ends the device.** core `[PUSH_SESSION_END] queued ... cause=logout
   retireDevice=visitor`, then `[VISITOR] device retired ... status=device_retired`; chat-delivery
   `[VISITOR_END] ... reason=retired groupsCleaned=63 keyPackagesDeleted=1 oneTimeKeyPackagesDeleted=50
-  ... signalled=true`; `revoked_device` row `reason = retired`, 0 memberships left. The outbox row stays
-  for its final pass, one access-token lifetime later, as designed. IndexedDB, `localStorage` and the
+  ... signalled=true`; `revoked_device` row `reason = retired`, 0 memberships left. The outbox row stayed
+  for its final pass, one access-token lifetime later, as designed, and that pass consumed it
+  (`[VISITOR] device retired ... status=device_retired` again, then `[PUSH_SESSION_END] ended ...
+  attempts=0`, the row gone; the same for the replay's row). IndexedDB, `localStorage` and the
   Cache Storage are empty afterwards. An ordinary sign-out of the other account wrote `retireDevice = f`.
 - **Passed - two accounts.** The passing sign-in of the account the profile keeps durably is refused
   (`[VISITOR] passing sign-in refused ...`, the session just opened ended by `POST /api/auth/logout`
