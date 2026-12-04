@@ -81,6 +81,8 @@ every message (principle 2), and what the passing device sent stays in every con
      revoked one (`resetRefusedDeviceImpl`, login code `device_revoked`, a sentence saying why) and the
      next sign-in enrols a fresh id. The server's answer IS the revocation check here: it knows the
      queued retirement, the client's own gate could not.
+     A binding that waited on the device's lock while a retirement SUCCEEDED is answered
+     `device-retiring` too: the row stays queued until its final pass, so the binding reads it.
 
    A promotion that meets a refusal stays offline, publishing nothing, and logs the reason; the next
    start answers it.
@@ -113,8 +115,11 @@ every message (principle 2), and what the passing device sent stays in every con
    re-read and its call) both take one transaction-scoped advisory lock on (account, device)
    (`SessionPushEndService.lockDevice`, `pg_advisory_xact_lock`), and the pending read is made inside
    the binding's transaction: whichever takes the lock first, the other sees it - a binding committed
-   first is the holder the re-read finds (no retirement), a retirement first leaves its row queued for
-   the binding to read (`device-retiring`). The lock is held across the call, bounded by its timeout.
+   first is the holder the re-read finds, a retirement first leaves its row queued for the binding to
+   read (`device-retiring`). **A skip is written, not re-checked**: finding a holder sets the row's
+   `"retireDevice" = false` in the same locked transaction, so no later pass - the final one, after the
+   holder itself ended - retires a device a durable session owned. The lock is held across the call,
+   bounded ABSOLUTELY (`AbortSignal.timeout`, beside axios' inactivity `timeout`).
    The ending itself (`enqueue`) does not take it: its transaction has already deleted its session row,
    which a binding deletes as a stray while holding the lock, so the two orders would deadlock - and the
    ending retires nothing; the retirement, the one act that can harm a durable device, is the one
@@ -202,12 +207,14 @@ chat-delivery already carrying the route.
   session holds, a device with a queued retirement is never bound - each a typed `BindOutcome`, read
   under the device's lock taken first and on the same transaction; the ordinary restart takes no lock),
   `session-push-end.service.spec.ts` (the drain-time re-read and the call run under the device's lock,
+  a skip writes `"retireDevice" = false` under it, the call carries an absolute abort signal,
   the drain-time re-read skips a device a live session holds, the retirement
   before the push pass, no retirement when another live session holds the device, a refused retirement
   is retried while the push ending still runs, each step named), `session-push-end.integration.spec.ts`
   (migration 037 twice, the sweep's outbox row and call, an ordinary binding that ends a passing stray
   without retiring the device, and a binding racing a retirement WAITS on the device's lock - read in
-  `pg_locks`, never on a clock - then is refused; without the lock it fails, on PostgreSQL),
+  `pg_locks`, never on a clock - then is refused; without the lock it fails; a skipped retirement stays
+  withdrawn after the holder ends, on PostgreSQL),
   `auth.controller.spec.ts` (callback, cookie without `Max-Age`, the token's `exp` is the row's
   deadline and survives every refresh, the app's origins refused, the three refusals answered 409 with
   their code). `deploy-replace.test.sh`: chat-delivery is replaced before core on both estates.

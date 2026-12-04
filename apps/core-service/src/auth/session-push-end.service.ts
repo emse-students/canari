@@ -307,8 +307,16 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
         [row.userId, deviceId]
       )) as Array<{ id: string }>;
       if (holder.length > 0) {
+        // THE SKIP IS WRITTEN, NOT RE-CHECKED (review of #4427): the device is the holder's from now on,
+        // so the row stops asking for its retirement in the same locked transaction. A later pass -
+        // the final one, after the holder itself ended - must never retire a device a durable session
+        // owned; the holder's own ending decides that device's fate.
+        await manager.query(
+          `UPDATE session_push_endings SET "retireDevice" = false WHERE "sessionId" = $1`,
+          [row.sessionId]
+        );
         this.logger.log(
-          `[VISITOR] retirement skipped ${who}: live session ${holder[0].id.slice(0, 8)} holds the ` +
+          `[VISITOR] retirement withdrawn ${who}: live session ${holder[0].id.slice(0, 8)} holds the ` +
             `device now - it is that session's`
         );
         return;
@@ -317,7 +325,13 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
         chatDeliveryUrl(
           `internal/mls/devices/users/${encodeURIComponent(row.userId)}/${encodeURIComponent(deviceId)}/visitor-end`
         ),
-        { headers: this.headers(), timeout: CALL_TIMEOUT_MS }
+        // An ABSOLUTE bound, not only axios' inactivity `timeout`: the device's lock is held across
+        // this call, and a peer trickling bytes must not hold it longer (review of #4427).
+        {
+          headers: this.headers(),
+          timeout: CALL_TIMEOUT_MS,
+          signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+        }
       );
       this.logger.log(`[VISITOR] device retired ${who} status=${res.data?.status ?? 'unstated'}`);
     });

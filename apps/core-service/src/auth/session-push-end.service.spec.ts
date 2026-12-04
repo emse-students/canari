@@ -196,6 +196,31 @@ describe('SessionPushEndService', () => {
       expect(deleted()).toEqual([[expect.any(String), [SID]]]);
     });
 
+    it('a skip is WRITTEN: the row stops asking for the retirement, in the locked transaction (review of #4427)', async () => {
+      const { service, queries } = make(
+        [[claimed({ deviceId: 'web-x', retireDevice: true })]],
+        true
+      );
+
+      await service.drain();
+
+      const lock = queries.findIndex(([sql]) => sql.includes('pg_advisory_xact_lock'));
+      const withdrawn = queries.findIndex(([sql]) => sql.includes('SET "retireDevice" = false'));
+      expect(withdrawn).toBeGreaterThan(lock);
+      expect(queries[withdrawn][1]).toEqual([SID]);
+    });
+
+    it('bounds the retirement call ABSOLUTELY, since the device lock is held across it', async () => {
+      const { service } = make([[claimed({ deviceId: 'web-x', retireDevice: true })]]);
+
+      await service.drain();
+
+      const retire = axiosMock.delete.mock.calls.find(([url]) =>
+        String(url).includes('visitor-end')
+      );
+      expect(retire?.[1]).toEqual(expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    });
+
     it('re-reads and retires UNDER THE DEVICE LOCK a binding takes (review of #4427)', async () => {
       const { service, queries } = make([[claimed({ deviceId: 'web-x', retireDevice: true })]]);
       const order: string[] = [];

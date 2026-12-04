@@ -222,6 +222,22 @@ maybe('the push-ending outbox against PostgreSQL', () => {
         .map(([url]: [string]) => url)
         .filter((u: string) => u.includes('visitor-end'))
     ).toEqual([]);
+    // The skip is durable state: the row no longer asks for the retirement, so a later pass - after
+    // the holder itself ended - cannot retire a device a durable session owned.
+    expect(
+      await ds.query(`SELECT "retireDevice" FROM session_push_endings WHERE "sessionId" = $1`, [
+        passing.sessionId,
+      ])
+    ).toEqual([{ retireDevice: false }]);
+    await sessions.revoke(durable.sessionId);
+    await outbox.drain();
+    await dueNow();
+    await outbox.drain();
+    expect(
+      axios.delete.mock.calls
+        .map(([url]: [string]) => url)
+        .filter((u: string) => u.includes('visitor-end'))
+    ).toEqual([]);
   });
 
   it('a binding racing the retirement WAITS for it under the device lock, then is refused (review of #4427)', async () => {
