@@ -27,6 +27,7 @@ import { serverView } from './invariant.mjs';
 import { forgivingProvoked, rowGroupName } from './rowkit.mjs';
 import { ESTATE } from './site.mjs';
 import {
+  GROUP_MINT_NARRATION,
   PAGE_BOOT_NARRATION,
   forgivingSocketCloses,
   ignoringExpectedLog,
@@ -97,6 +98,9 @@ export async function observersOf(seats, { refusals = {}, logs = {}, provoked = 
     // page that booted unasked is still a finding. Met on the first live FLOOR draw (2026-10-25).
     // A route's first preload in a window with no replaced document is forgiven by `gate` itself.
     if ((rep.documentsReplaced ?? 0) > 0) rep = ignoringExpectedLog(rep, PAGE_BOOT_NARRATION);
+    // EVERY MLS ROW MINTS A GROUP AND ADDS SOMEONE TO IT (`mintRowGroup`), and that says the same words on
+    // the creator and the newcomer on every row.
+    rep = ignoringExpectedLog(rep, GROUP_MINT_NARRATION);
     if (offline.includes(device)) rep = ignoringOfflineCut(rep);
     if (provoked[device]?.length) rep = forgivingProvoked(rep, provoked[device]);
     if (refusals[device]?.length) rep = ignoringExpectedRefusal(rep, refusals[device]);

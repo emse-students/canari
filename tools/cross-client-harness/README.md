@@ -1411,3 +1411,5 @@ production account, never a device a row opens) when it is given no `members`, a
 as the one live GROUP (never a DM) of the creator that was not there before and holds exactly the chosen members (`groupIdsCreatedBy`, fail closed on none or several), not by name. `third` and `fourth` are the accounts of W4 and W5, so a row that opens those seats gets a client of a bystander. The
 row's subject is still Added afterwards. No judge counts seats (each reads the roster by user and the
 epoch from `fromEpoch`), so the two extra seats change no verdict.
+
+**The group sweeps go by the ledger, not by name.** `cleanup.mjs` takes a live group only when the campaign ledger recorded its id AND the name recorded beside it has a throwaway shape (`debris.mjs` `groupDebrisRows`): since sealed names the server stores no group name, the old name filter matched nothing and reported a clean estate. It prints how many live groups it left alone (not recorded, or another shape), and a named `--only` id that is not a candidate refuses the whole sweep.
