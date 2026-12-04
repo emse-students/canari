@@ -49,24 +49,41 @@ const wipeDeviceToFactory = vi.fn(async (): Promise<string[]> => {
   if (factoryHeld) await factoryHeld;
   return [];
 });
-/** Whose data the wipe may erase - the whole install unless a case says another account lives here. */
-let wipeScope: 'install' | 'account' = 'install';
-const revokedWipeScope = vi.fn(async (_userId: string) => wipeScope);
+/**
+ * Whose data the wipe may erase: the REAL answer, read from the browser's recorded device identities
+ * (review of #4427), unless a case forces one.
+ */
+let wipeScope: 'install' | 'account' | null = null;
+let realWipeScope: ((userId: string) => Promise<'install' | 'account'>) | null = null;
+const revokedWipeScope = vi.fn(async (userId: string) => wipeScope ?? realWipeScope!(userId));
 const wipeAccountOfRevokedDevice = vi.fn(async (_userId: string): Promise<string[]> => []);
-vi.mock('$lib/utils/deviceReset', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/utils/deviceReset')>()),
-  wipeDeviceToFactory: () => wipeDeviceToFactory(),
-  revokedWipeScope: (userId: string) => revokedWipeScope(userId),
-  wipeAccountOfRevokedDevice: (userId: string) => wipeAccountOfRevokedDevice(userId),
-}));
+vi.mock('$lib/utils/deviceReset', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('$lib/utils/deviceReset')>();
+  realWipeScope = actual.revokedWipeScope;
+  return {
+    ...actual,
+    wipeDeviceToFactory: () => wipeDeviceToFactory(),
+    revokedWipeScope: (userId: string) => revokedWipeScope(userId),
+    wipeAccountOfRevokedDevice: (userId: string) => wipeAccountOfRevokedDevice(userId),
+  };
+});
 
 const { refresh, getToken, setToken, setSessionExpiredHandler, clearAuth } =
   await import('$lib/stores/auth');
 const { endExpiredSession } = await import('./endExpiredSession');
 const { ACCOUNT_KEY } = await import('$lib/utils/accountLocalKeys');
 const { MlsDeliveryApi } = await import('$lib/mls-client/mlsDeliveryApi');
-const { answerDeviceRevokedFrame, settleSessionEndByRevocationImpl } =
-  await import('./sessionAuth');
+const {
+  answerDeviceRevokedFrame,
+  settleSessionEndByRevocationImpl,
+  endVisitorSessionImpl,
+  resetRefusedDeviceImpl,
+  refuseDurablyHeldBindingImpl,
+} = await import('./sessionAuth');
+const { loginErrorCode } = await import('./loginErrors');
+const { m } = await import('$lib/paraglide/messages');
+const { adoptVisitorAnswer, forgetVisitorAccount, isVisitorAccount } =
+  await import('$lib/stores/visitorSession');
 
 function deferred() {
   let resolve!: () => void;
@@ -173,7 +190,7 @@ beforeEach(() => {
   removeMlsState.mockImplementation(async () => {});
   revokedWipeScope.mockClear();
   wipeAccountOfRevokedDevice.mockClear();
-  wipeScope = 'install';
+  wipeScope = null;
   factoryHeld = null;
   currentUserId.mockReturnValue('alice');
   localDevice = `device-${++deviceSeq}`;
@@ -511,5 +528,178 @@ describe('the sign-out count of a session that died', () => {
     expect(a.logs()).not.toContain('not this device');
     expect(wipeDeviceToFactory).toHaveBeenCalledTimes(1);
     expect(logouts()).toHaveLength(1);
+  });
+});
+
+describe('a passing-computer session that ends (owner decision of 2026-12-03)', () => {
+  const logouts = () =>
+    fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/auth/logout'));
+
+  afterEach(() => {
+    forgetVisitorAccount('alice');
+    forgetVisitorAccount('bob');
+    localStorage.removeItem(ACCOUNT_KEY.deviceId('owner-of-the-computer'));
+  });
+
+  it('an ordinary refusal of a PASSING session runs the ONE reset, scoped to the account, then forgets the mark', async () => {
+    // The browser was closed: its session cookie is gone, the refresh is refused as any dead session.
+    refreshAnswer = expiredRefusal;
+    adoptVisitorAnswer('alice', true);
+    const s = session('');
+
+    await refresh().catch(() => {});
+    await expect(s.settled()).resolves.toBe(true);
+
+    // Alone in this browser: it returns to a fresh one (the two-account case below keeps the owner's).
+    expect(wipeDeviceToFactory).toHaveBeenCalledTimes(1);
+    expect(isVisitorAccount('alice')).toBe(false);
+    expect(s.logs()).toContain('[VISITOR] The passing-computer session of alice has ended');
+    expect(s.logs()).toContain('[VISITOR] Passing-computer reset starting');
+    expect(s.logs()).not.toContain('Revoked-device reset starting');
+  });
+
+  it("TWO ACCOUNTS: the passing one is erased, the computer owner's durable account keeps everything", async () => {
+    // The computer's owner keeps their own account here: the browser's records say so.
+    localStorage.setItem(ACCOUNT_KEY.deviceId('owner-of-the-computer'), 'web-owner-1');
+    refreshAnswer = expiredRefusal;
+    adoptVisitorAnswer('alice', true);
+    const s = session('');
+
+    await refresh().catch(() => {});
+    await expect(s.settled()).resolves.toBe(true);
+
+    expect(revokedWipeScope).toHaveBeenCalledWith('alice');
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+    expect(wipeAccountOfRevokedDevice).toHaveBeenCalledTimes(1);
+    expect(wipeAccountOfRevokedDevice).toHaveBeenCalledWith('alice');
+    expect(localStorage.getItem(ACCOUNT_KEY.deviceId('owner-of-the-computer'))).toBe('web-owner-1');
+  });
+
+  it('a second passing sign-out finds the reset done and STILL ends the session on the server (review of #4427)', async () => {
+    // Beside another account, so the account-scoped reset runs and the guard records this device.
+    localStorage.setItem(ACCOUNT_KEY.deviceId('owner-of-the-computer'), 'web-owner-1');
+    adoptVisitorAnswer('alice', true);
+    const s = session('alice');
+
+    await endVisitorSessionImpl(s.ctx, s.cb, 'alice');
+    expect(logouts()).toHaveLength(1);
+    expect(wipeAccountOfRevokedDevice).toHaveBeenCalledTimes(1);
+
+    // Signed in again as a passing session at the PIN gate, then signed out before any new device:
+    // the reset is recorded as done for this device, so it erases nothing again - but the session the
+    // second sign-in opened must end all the same.
+    setToken(liveToken());
+    adoptVisitorAnswer('alice', true);
+    await endVisitorSessionImpl(s.ctx, s.cb, 'alice');
+
+    expect(wipeAccountOfRevokedDevice).toHaveBeenCalledTimes(1);
+    expect(logouts()).toHaveLength(2);
+    expect(s.logs()).toContain('[VISITOR] The reset did not end the session of alice');
+  });
+
+  it('a device_revoked FRAME on a passing account beside another account erases the passing one alone (review of #4427)', async () => {
+    // (a) a second tab hears the frame after the first tab ended the passing session and removed its
+    // mark: the scope is read from the browser's records, never from that mark.
+    localStorage.setItem(ACCOUNT_KEY.deviceId('owner-of-the-computer'), 'web-owner-1');
+    refreshAnswer = revokedRefusal;
+    const s = session();
+
+    await answerDeviceRevokedFrame(s.ctx, s.cb, s.mls);
+    await s.settled();
+
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+    expect(wipeAccountOfRevokedDevice).toHaveBeenCalledWith('alice');
+    expect(localStorage.getItem(ACCOUNT_KEY.deviceId('owner-of-the-computer'))).toBe('web-owner-1');
+  });
+
+  it('a passing device its OWNER removed, beside another account, erases the passing one alone (review of #4427)', async () => {
+    // (c) the refusal says the session died by its owner revoking this device.
+    localStorage.setItem(ACCOUNT_KEY.deviceId('owner-of-the-computer'), 'web-owner-1');
+    adoptVisitorAnswer('alice', true);
+    refreshAnswer = revokedRefusal;
+    const s = session('');
+
+    await refresh().catch(() => {});
+    await expect(s.settled()).resolves.toBe(true);
+
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+    expect(wipeAccountOfRevokedDevice).toHaveBeenCalledWith('alice');
+    expect(localStorage.getItem(ACCOUNT_KEY.deviceId('owner-of-the-computer'))).toBe('web-owner-1');
+  });
+
+  it('the same refusal of an ORDINARY session resets nothing - its stores are kept', async () => {
+    refreshAnswer = expiredRefusal;
+    const s = session('');
+
+    await refresh().catch(() => {});
+    await expect(s.settled()).resolves.toBe(false);
+
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+    expect(wipeAccountOfRevokedDevice).not.toHaveBeenCalled();
+  });
+
+  it("a passing mark of ANOTHER account never erases this one's stores", async () => {
+    refreshAnswer = expiredRefusal;
+    adoptVisitorAnswer('bob', true);
+    const s = session('');
+
+    await refresh().catch(() => {});
+    await expect(s.settled()).resolves.toBe(false);
+
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+    expect(wipeAccountOfRevokedDevice).not.toHaveBeenCalled();
+    expect(isVisitorAccount('bob')).toBe(true);
+  });
+});
+
+describe('a device binding core-service refuses, answered by its typed reason (review of #4427)', () => {
+  const logouts = () =>
+    fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/auth/logout'));
+
+  afterEach(() => {
+    forgetVisitorAccount('alice');
+  });
+
+  it('device-retiring: the device is reset and the login fails with the reason, never unexplained', async () => {
+    // An ordinary sign-in that took over a passing device whose retirement is already queued.
+    const s = session('alice');
+
+    const failure = await resetRefusedDeviceImpl(s.ctx, s.cb, 'device-retiring');
+
+    expect(wipeDeviceToFactory).toHaveBeenCalledTimes(1);
+    expect(logouts()).toHaveLength(1);
+    expect(loginErrorCode(failure)).toBe('device_revoked');
+    expect(failure.message).toBe(m.auth_device_retiring_reset());
+    expect(s.logs()).toContain('Device binding refused (device-retiring)');
+  });
+
+  it('passing-device-fixed: the passing session ends, the browser is reset as a passing one, the mark goes', async () => {
+    adoptVisitorAnswer('alice', true);
+    const s = session('alice');
+
+    const failure = await resetRefusedDeviceImpl(s.ctx, s.cb, 'passing-device-fixed');
+
+    expect(wipeDeviceToFactory).toHaveBeenCalledTimes(1);
+    expect(logouts()).toHaveLength(1);
+    expect(isVisitorAccount('alice')).toBe(false);
+    expect(loginErrorCode(failure)).toBe('device_revoked');
+    expect(failure.message).toBe(m.auth_visitor_device_changed_reset());
+    expect(s.logs()).toContain('[VISITOR] Passing-computer reset starting');
+  });
+
+  it('device-held-durably: the passing session is ended and NOTHING local is erased', async () => {
+    adoptVisitorAnswer('alice', true);
+    const s = session('alice');
+
+    const failure = await refuseDurablyHeldBindingImpl(s.ctx, s.cb);
+
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+    expect(wipeAccountOfRevokedDevice).not.toHaveBeenCalled();
+    expect(removeMlsState).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ACCOUNT_KEY.deviceId('alice'))).toBe(localDevice);
+    expect(logouts()).toHaveLength(1);
+    expect(isVisitorAccount('alice')).toBe(false);
+    expect(loginErrorCode(failure)).toBe('visitor_refused');
+    expect(failure.message).toBe(m.auth_visitor_refused_durable());
   });
 });

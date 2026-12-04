@@ -12,7 +12,17 @@ import {
   RECEIPT_WHERE,
   SESSION_TTL_SECONDS,
   SWEEP_INTERVAL_MS,
+  VISITOR_SESSION_TTL_SECONDS,
+  sessionTtlSeconds,
 } from './auth-sessions.service';
+
+/** One session as the outbox receives it. */
+interface EndedRow {
+  id: string;
+  userId: string;
+  deviceId?: string | null;
+  visitor?: boolean;
+}
 import { AuthSession } from './entities/auth-session.entity';
 import { DeviceRevokedSession } from './entities/device-revoked-session.entity';
 import { CREDENTIAL_SKEW_SECONDS } from './token-lifetimes';
@@ -178,6 +188,7 @@ class FakeRepo {
 const UPDATE_WHERE = 'id = :id AND "tokenId" = :presented AND "expiresAt" > :now';
 const DELETE_WHERE = '"userId" = :userId';
 const DELETE_DEVICE_WHERE = '"userId" = :userId AND "deviceId" = :deviceId';
+const DELETE_EXPIRED_VISITORS_WHERE = '"expiresAt" < :now AND visitor = true';
 const DELETE_AND_WHERE = 'id != :keep';
 const DELETE_DEVICE_AND_WHERE = 'id != :except';
 
@@ -187,6 +198,8 @@ class FakeQueryBuilder {
   private patch: Partial<AuthSession> = {};
   private params: Record<string, unknown> = {};
   private returned: string[] = [];
+  /** The sweep's visitor delete: rows past `now` whose `visitor` is true. */
+  private expiredVisitors = false;
 
   constructor(private readonly repo: FakeRepo) {}
 
@@ -214,10 +227,12 @@ class FakeQueryBuilder {
       sql !== UPDATE_WHERE &&
       sql !== RECEIPT_WHERE &&
       sql !== DELETE_WHERE &&
-      sql !== DELETE_DEVICE_WHERE
+      sql !== DELETE_DEVICE_WHERE &&
+      sql !== DELETE_EXPIRED_VISITORS_WHERE
     ) {
       throw new Error(`FakeRepo does not know this WHERE clause: ${sql}`);
     }
+    if (sql === DELETE_EXPIRED_VISITORS_WHERE) this.expiredVisitors = true;
     this.whereSql = sql;
     Object.assign(this.params, params);
     return this;
@@ -259,21 +274,41 @@ class FakeQueryBuilder {
         (r) => r.id === id && r.tokenId === presented && r.expiresAt.getTime() > now.getTime()
       );
       if (!row) return Promise.resolve({ affected: 0 });
-      Object.assign(row, this.patch);
-      return Promise.resolve({ affected: 1 });
+      const { expiresAt, ...rest } = this.patch as Partial<AuthSession> & {
+        expiresAt?: Date | (() => string);
+      };
+      Object.assign(row, rest);
+      if (typeof expiresAt === 'function') {
+        // `CASE WHEN visitor THEN "expiresAt" ELSE :nextExpiresAt END`, as PostgreSQL runs it.
+        if (expiresAt() !== 'CASE WHEN visitor THEN "expiresAt" ELSE :nextExpiresAt END') {
+          throw new Error(`FakeRepo does not know this expiresAt expression: ${expiresAt()}`);
+        }
+        if (row.visitor !== true) row.expiresAt = this.params.nextExpiresAt as Date;
+      } else if (expiresAt !== undefined) {
+        row.expiresAt = expiresAt;
+      }
+      // RETURNING, in the driver's shape.
+      const raw = this.returned.length
+        ? [Object.fromEntries(this.returned.map((c) => [c, row[c as keyof AuthSession]]))]
+        : undefined;
+      return Promise.resolve({ affected: 1, raw });
     }
 
-    const { userId, keep, deviceId, except } = this.params as {
+    const { userId, keep, deviceId, except, now } = this.params as {
       userId: string;
       keep?: string;
       deviceId?: string;
       except?: string;
+      now?: Date;
     };
+    const expiredVisitors = this.expiredVisitors;
     const deleted = (r: AuthSession) =>
-      r.userId === userId &&
-      (keep === undefined || r.id !== keep) &&
-      (deviceId === undefined || r.deviceId === deviceId) &&
-      (except === undefined || r.id !== except);
+      expiredVisitors
+        ? r.visitor === true && r.expiresAt.getTime() < (now as Date).getTime()
+        : r.userId === userId &&
+          (keep === undefined || r.id !== keep) &&
+          (deviceId === undefined || r.deviceId === deviceId) &&
+          (except === undefined || r.id !== except);
     // RETURNING: the deleted rows, reduced to the columns asked for, as the driver hands them back.
     const raw = this.repo.rows
       .filter(deleted)
@@ -294,15 +329,23 @@ function makeService(): {
   enqueue: jest.Mock;
   drain: jest.Mock;
   queued: () => string[];
+  retirementPending: jest.Mock;
+  lockDevice: jest.Mock;
 } {
   const repo = new FakeRepo();
   const enqueue = jest.fn((_manager: unknown, ended: unknown[], _cause: string) =>
     Promise.resolve(ended.length)
   );
   const drain = jest.fn(() => Promise.resolve());
+  const retirementPending = jest.fn((_manager: unknown, _userId: string, _deviceId: string) =>
+    Promise.resolve(false)
+  );
+  const lockDevice = jest.fn((_manager: unknown, _userId: string, _deviceId: string) =>
+    Promise.resolve()
+  );
   const service = new AuthSessionsService(
     repo as never,
-    { enqueue, drain } as never,
+    { enqueue, drain, retirementPending, lockDevice } as never,
     repo.revoked as never
   );
   const queued = () =>
@@ -311,7 +354,7 @@ function makeService(): {
         (row) => `${row.userId}/${row.deviceId ?? 'unnamed'}/${row.id}/${cause}`
       )
     );
-  return { service, repo, enqueue, drain, queued };
+  return { service, repo, enqueue, drain, queued, retirementPending, lockDevice };
 }
 
 describe('AuthSessionsService', () => {
@@ -402,6 +445,7 @@ describe('AuthSessionsService', () => {
         status: 'reissued',
         tokenId: lost.tokenId,
         expiresAt: lost.expiresAt,
+        visitor: false,
       });
       expect(repo.rows).toHaveLength(1);
       expect(repo.rows[0].tokenId).toBe(lost.tokenId);
@@ -1143,7 +1187,9 @@ describe('AuthSessionsService', () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
 
-      await expect(service.bindDevice('user-1', opened.sessionId, 'web-a-b')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-a-b')).resolves.toBe(
+        'bound'
+      );
       expect(repo.rows[0].deviceId).toBe('web-a-b');
       await expect(service.listForUser('user-1')).resolves.toEqual([
         expect.objectContaining({ deviceId: 'web-a-b' }),
@@ -1156,7 +1202,9 @@ describe('AuthSessionsService', () => {
       const { service, repo } = makeService();
       const victim = await service.create('user-2');
 
-      await expect(service.bindDevice('user-1', victim.sessionId, 'web-a-b')).resolves.toBe(false);
+      await expect(service.bindDevice('user-1', victim.sessionId, 'web-a-b')).resolves.toBe(
+        'no-session'
+      );
       expect(repo.rows[0].deviceId).toBeUndefined();
     });
 
@@ -1168,7 +1216,9 @@ describe('AuthSessionsService', () => {
       await service.bindDevice('user-1', opened.sessionId, 'web-a-b');
       const writes = jest.spyOn(repo, 'update');
 
-      await expect(service.bindDevice('user-1', opened.sessionId, 'web-a-b')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-a-b')).resolves.toBe(
+        'bound'
+      );
       expect(writes).not.toHaveBeenCalled();
     });
 
@@ -1177,7 +1227,9 @@ describe('AuthSessionsService', () => {
       const opened = await service.create('user-1');
       await service.bindDevice('user-1', opened.sessionId, 'web-a-b');
 
-      await expect(service.bindDevice('user-1', opened.sessionId, 'web-c-d')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-c-d')).resolves.toBe(
+        'bound'
+      );
       expect(repo.rows[0].deviceId).toBe('web-c-d');
     });
 
@@ -1187,10 +1239,12 @@ describe('AuthSessionsService', () => {
       const opened = await service.create('user-1');
 
       for (const bad of ['dev 1', 'dev/1', 'dev+1', 'dev;1']) {
-        await expect(service.bindDevice('user-1', opened.sessionId, bad)).resolves.toBe(false);
+        await expect(service.bindDevice('user-1', opened.sessionId, bad)).resolves.toBe(
+          'unusable-device-id'
+        );
       }
       await expect(service.bindDevice('user-1', opened.sessionId, 'web-a:b@c.d_1')).resolves.toBe(
-        true
+        'bound'
       );
       expect(repo.rows[0].deviceId).toBe('web-a:b@c.d_1');
     });
@@ -1211,9 +1265,11 @@ describe('AuthSessionsService', () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
 
-      await expect(service.bindDevice('user-1', opened.sessionId, '   ')).resolves.toBe(false);
+      await expect(service.bindDevice('user-1', opened.sessionId, '   ')).resolves.toBe(
+        'unusable-device-id'
+      );
       await expect(service.bindDevice('user-1', opened.sessionId, 'x'.repeat(129))).resolves.toBe(
-        false
+        'unusable-device-id'
       );
       expect(repo.rows[0].deviceId).toBeUndefined();
     });
@@ -1227,7 +1283,9 @@ describe('AuthSessionsService', () => {
       await service.bindDevice('user-1', first.sessionId, 'web-a-b');
       const second = await service.create('user-1');
 
-      await expect(service.bindDevice('user-1', second.sessionId, 'web-a-b')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', second.sessionId, 'web-a-b')).resolves.toBe(
+        'bound'
+      );
       expect(repo.rows.map((r) => r.id)).toEqual([second.sessionId]);
       expect(repo.rows[0].deviceId).toBe('web-a-b');
     });
@@ -1242,7 +1300,7 @@ describe('AuthSessionsService', () => {
       repo.rows[1].deviceId = 'web-a-b';
       const writes = jest.spyOn(repo, 'update');
 
-      await expect(service.bindDevice('user-1', mine.sessionId, 'web-a-b')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', mine.sessionId, 'web-a-b')).resolves.toBe('bound');
       expect(repo.rows.map((r) => r.id)).toEqual([mine.sessionId]);
       expect(repo.rows.map((r) => r.id)).not.toContain(stray.sessionId);
       expect(writes).not.toHaveBeenCalled();
@@ -1256,7 +1314,7 @@ describe('AuthSessionsService', () => {
       const theirs = await service.create('user-2');
       repo.rows[1].deviceId = 'web-a-b';
 
-      await expect(service.bindDevice('user-1', mine.sessionId, 'web-a-b')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', mine.sessionId, 'web-a-b')).resolves.toBe('bound');
       expect(repo.rows.map((r) => r.id)).toEqual([mine.sessionId, theirs.sessionId]);
     });
   });
@@ -1298,6 +1356,173 @@ describe('AuthSessionsService', () => {
     it('keeps a stored IP far inside the 90 days the privacy policy promises', () => {
       const promiseMs = 90 * 24 * 60 * 60 * 1000;
       expect(TTL_MS + SWEEP_INTERVAL_MS).toBeLessThan(promiseMs);
+    });
+  });
+
+  describe('a passing-computer session (owner decision of 2026-12-03)', () => {
+    it('opens with the visitor lifetime, and NO rotation moves its deadline (absolute)', async () => {
+      const { service, repo } = makeService();
+      const before = Date.now();
+      const opened = await service.create('user-1', {}, { visitor: true });
+      expect(repo.rows[0].visitor).toBe(true);
+      const window = opened.expiresAt.getTime() - before;
+      expect(window).toBeGreaterThanOrEqual(VISITOR_SESSION_TTL_SECONDS * 1000 - 1000);
+      expect(window).toBeLessThanOrEqual(VISITOR_SESSION_TTL_SECONDS * 1000 + 1000);
+
+      // Whole seconds, so the token's `exp` and the row's deadline are the same instant.
+      expect(opened.expiresAt.getTime() % 1000).toBe(0);
+      // THE ROW KEEPS ITS DEADLINE, whatever the presented token claimed - nothing is handed in - and
+      // answers it with the flag, so the next token is signed from durable state (review of #4427).
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt', {
+        ip: '10.0.0.9',
+      });
+      expect(first).toEqual(
+        expect.objectContaining({ status: 'rotated', expiresAt: opened.expiresAt, visitor: true })
+      );
+      const next = await service.rotate(
+        opened.sessionId,
+        (first as { tokenId: string }).tokenId,
+        'receipt'
+      );
+      expect((next as { expiresAt: Date }).expiresAt).toEqual(opened.expiresAt);
+      expect(next).toEqual(expect.objectContaining({ visitor: true }));
+      expect(repo.rows[0].expiresAt).toEqual(opened.expiresAt);
+      expect(sessionTtlSeconds(true)).toBe(VISITOR_SESSION_TTL_SECONDS);
+      expect(sessionTtlSeconds(false)).toBe(SESSION_TTL_SECONDS);
+    });
+
+    it('a passing session never re-binds to another device (review of #4427)', async () => {
+      const { service, repo } = makeService();
+      const opened = await service.create('user-1', {}, { visitor: true });
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-1')).resolves.toBe(
+        'bound'
+      );
+
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-2')).resolves.toBe(
+        'passing-device-fixed'
+      );
+      expect(repo.rows[0].deviceId).toBe('web-v-1');
+      // Re-stating its own device is still fine.
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-1')).resolves.toBe(
+        'bound'
+      );
+    });
+
+    it('a passing session never takes a device an ordinary live session holds (review of #4427)', async () => {
+      // The refused sign-in whose logout was lost: its passing cookie is adopted on a later load.
+      const { service, repo, queued } = makeService();
+      const durable = await service.create('user-1');
+      await service.bindDevice('user-1', durable.sessionId, 'web-d');
+      const passing = await service.create('user-1', {}, { visitor: true });
+
+      await expect(service.bindDevice('user-1', passing.sessionId, 'web-d')).resolves.toBe(
+        'device-held-durably'
+      );
+
+      expect(repo.rows.find((r) => r.id === durable.sessionId)?.deviceId).toBe('web-d');
+      expect(repo.rows.find((r) => r.id === passing.sessionId)?.deviceId).toBeUndefined();
+      expect(queued()).toEqual([]);
+    });
+
+    it('a device whose retirement is queued is never bound again (review of #4427)', async () => {
+      const { service, repo, retirementPending, lockDevice } = makeService();
+      const opened = await service.create('user-1');
+      retirementPending.mockResolvedValueOnce(true);
+
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-x')).resolves.toBe(
+        'device-retiring'
+      );
+
+      expect(retirementPending).toHaveBeenCalledWith(expect.anything(), 'user-1', 'web-x');
+      expect(repo.rows[0].deviceId).toBeUndefined();
+      // Read under the device's lock, in the same transaction (the manager the lock was taken on).
+      expect(lockDevice).toHaveBeenCalledWith(expect.anything(), 'user-1', 'web-x');
+      expect(lockDevice.mock.invocationCallOrder[0]).toBeLessThan(
+        retirementPending.mock.invocationCallOrder[0]
+      );
+      expect(retirementPending.mock.calls[0][0]).toBe(lockDevice.mock.calls[0][0]);
+    });
+
+    it('the ordinary restart takes no lock and reads no outbox (review of #4427)', async () => {
+      const { service, retirementPending, lockDevice } = makeService();
+      const opened = await service.create('user-1');
+      await service.bindDevice('user-1', opened.sessionId, 'web-x');
+      lockDevice.mockClear();
+      retirementPending.mockClear();
+
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-x')).resolves.toBe('bound');
+
+      expect(lockDevice).not.toHaveBeenCalled();
+      expect(retirementPending).not.toHaveBeenCalled();
+    });
+
+    it('a passing stray on the device a new session binds is ENDED (device-rebound), an ordinary one only dropped', async () => {
+      const { service, repo, queued } = makeService();
+      const passing = await service.create('user-1', {}, { visitor: true });
+      const ordinaryStray = await service.create('user-1');
+      repo.rows[0].deviceId = 'web-x';
+      repo.rows[1].deviceId = 'web-x';
+      const durable = await service.create('user-1');
+
+      await expect(service.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe('bound');
+
+      expect(repo.rows.map((r) => r.id)).toEqual([durable.sessionId]);
+      expect(repo.rows[0].deviceId).toBe('web-x');
+      expect(queued()).toEqual([`user-1/web-x/${passing.sessionId}/device-rebound`]);
+      expect(queued().some((q) => q.includes(ordinaryStray.sessionId))).toBe(false);
+    });
+
+    it('an ordinary session is not a visitor one', async () => {
+      const { service, repo } = makeService();
+      await service.create('user-1');
+      expect(repo.rows[0].visitor).toBe(false);
+    });
+
+    it('the sign-out hands the outbox a visitor ending, device included', async () => {
+      const { service, repo, enqueue } = makeService();
+      const opened = await service.create('user-1', {}, { visitor: true });
+      repo.rows[0].deviceId = 'web-visitor-1';
+
+      await service.revoke(opened.sessionId);
+
+      const [, ended, cause] = enqueue.mock.calls[0] as [unknown, EndedRow[], string];
+      expect(cause).toBe('logout');
+      expect(ended).toEqual([
+        expect.objectContaining({ id: opened.sessionId, deviceId: 'web-visitor-1', visitor: true }),
+      ]);
+    });
+
+    it('every bulk ending returns the visitor flag, so the outbox can retire the device', async () => {
+      const { service, repo, enqueue } = makeService();
+      const visitor = await service.create('user-1', {}, { visitor: true });
+      const kept = await service.create('user-1');
+      repo.rows[0].deviceId = 'web-visitor-1';
+
+      await service.revokeOthers('user-1', kept.sessionId);
+
+      const [, ended] = enqueue.mock.calls[0] as [unknown, EndedRow[], string];
+      expect(ended).toEqual([
+        { id: visitor.sessionId, userId: 'user-1', deviceId: 'web-visitor-1', visitor: true },
+      ]);
+    });
+
+    it('the sweep ENDS an expired visitor session (cause expired) and only drops an ordinary one', async () => {
+      const { service, repo, queued } = makeService();
+      await service.create('user-1', {}, { visitor: true });
+      await service.create('user-1');
+      await service.create('user-1', {}, { visitor: true });
+      repo.rows[0].deviceId = 'web-visitor-1';
+      repo.rows[0].expiresAt = new Date(Date.now() - 1000);
+      repo.rows[1].expiresAt = new Date(Date.now() - 1000);
+      const expiredVisitor = repo.rows[0].id;
+      const ordinary = repo.rows[1].id;
+
+      await service.deleteExpired();
+
+      // The live visitor session is untouched; the ordinary expired one is dropped without an ending.
+      expect(repo.rows).toHaveLength(1);
+      expect(queued()).toEqual([`user-1/web-visitor-1/${expiredVisitor}/expired`]);
+      expect(queued().some((q) => q.includes(ordinary))).toBe(false);
     });
   });
 

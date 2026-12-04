@@ -2,6 +2,7 @@
 
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Logger,
   NotFoundException,
@@ -13,7 +14,12 @@ import * as jwt from 'jsonwebtoken';
 import { mintAvatarToken } from './avatar-token';
 import { AuthController } from './auth.controller';
 import { UserRowGoneError } from '../users/user-write';
-import type { AuthSessionsService, RotateResult } from './auth-sessions.service';
+import {
+  SESSION_TTL_SECONDS,
+  VISITOR_SESSION_TTL_SECONDS,
+  type AuthSessionsService,
+  type RotateResult,
+} from './auth-sessions.service';
 
 const JWT_SECRET = 'test-secret-not-the-production-one';
 
@@ -131,7 +137,7 @@ describe('AuthController sessions', () => {
       revokeOwned: jest.fn().mockResolvedValue(true),
       revokeOthers: jest.fn().mockResolvedValue(2),
       listForUser: jest.fn().mockResolvedValue([]),
-      bindDevice: jest.fn().mockResolvedValue(true),
+      bindDevice: jest.fn().mockResolvedValue('bound'),
       isLive: jest.fn().mockResolvedValue(true),
     } as never;
 
@@ -190,6 +196,7 @@ describe('AuthController sessions', () => {
       sessions.rotate.mockResolvedValue({
         status: 'rotated',
         tokenId: 'jti-2',
+        visitor: false,
         expiresAt: new Date(Date.now() + 1000),
       } as RotateResult);
       const req = makeReq({
@@ -251,6 +258,7 @@ describe('AuthController sessions', () => {
       sessions.rotate.mockResolvedValue({
         status: 'rotated',
         tokenId: 'jti-2',
+        visitor: false,
         expiresAt: new Date(Date.now() + 1000),
       });
       const req = makeReq({
@@ -273,6 +281,7 @@ describe('AuthController sessions', () => {
       const rotated: RotateResult = {
         status: 'rotated',
         tokenId: 'jti-2',
+        visitor: false,
         expiresAt: new Date(Date.now() + 1000),
       };
       sessions.rotate.mockResolvedValue(rotated);
@@ -310,6 +319,7 @@ describe('AuthController sessions', () => {
       sessions.rotate.mockResolvedValue({
         status: 'rotated',
         tokenId: 'jti-2',
+        visitor: false,
         expiresAt: new Date(Date.now() + 1000),
       });
       const req = makeReq({
@@ -339,6 +349,7 @@ describe('AuthController sessions', () => {
       sessions.rotate.mockResolvedValue({
         status: 'reissued',
         tokenId: 'jti-current',
+        visitor: false,
         expiresAt: new Date(Date.now() + 1000),
       });
       const req = makeReq({
@@ -364,6 +375,7 @@ describe('AuthController sessions', () => {
         sessions.rotate.mockResolvedValue({
           status: 'rotated',
           tokenId: 'jti-2',
+          visitor: false,
           expiresAt: new Date(Date.now() + 1000),
         });
         const req = makeReq({
@@ -546,10 +558,96 @@ describe('AuthController sessions', () => {
    * `am force-stop` with a single `refresh 200`. These pin the seam that closes that gap, because a
    * device round trip is otherwise the only witness to it.
    */
+  describe('refresh of a passing-computer session', () => {
+    /** The row's deadline, which the rotating UPDATE kept and returned (whole seconds, as created). */
+    const deadline = Math.floor(Date.now() / 1000) + 3600;
+    const keptByTheRow: RotateResult = {
+      status: 'rotated',
+      tokenId: 'jti-2',
+      expiresAt: new Date(deadline * 1000),
+      visitor: true,
+    };
+
+    it.each([
+      ['a token carrying the claim', { vis: true, exp: deadline }],
+      // A token an earlier release signed: no `vis`, the ordinary 7-day `exp`. The ROW decides.
+      ['a token signed by an earlier release, with no claim', {}],
+    ])(
+      'rotates from %s with the ROW deadline, re-deriving the claim, keeping the session cookie (review of #4427)',
+      async (_case, extra) => {
+        jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+        sessions.rotate.mockResolvedValue(keptByTheRow);
+        const req = makeReq({
+          cookies: {
+            canari_refresh: jwt.sign(
+              { sub: 'user-1', type: 'refresh', sid: 'sid-1', jti: 'jti-1', ...extra },
+              JWT_SECRET,
+              'exp' in extra ? undefined : { expiresIn: '7d' }
+            ),
+          },
+        });
+        const out = makeRes();
+
+        const answer = await controller.refreshToken(req, out.res);
+        // The client refuses a passing session on every adoption: the answer says what it is.
+        expect((answer as { visitor?: boolean }).visitor).toBe(true);
+
+        // The deadline is never handed to the rotation: the row keeps its own.
+        expect(sessions.rotate).toHaveBeenCalledWith(
+          'sid-1',
+          'jti-1',
+          expect.anything(),
+          expect.anything()
+        );
+        const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
+          vis?: boolean;
+          exp: number;
+        };
+        expect(claims.vis).toBe(true);
+        // No refresh extends a passing session: the next token carries the row's very deadline.
+        expect(claims.exp).toBe(deadline);
+        expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBeUndefined();
+      }
+    );
+
+    it('a token CLAIMING vis on an ordinary row is an ordinary session: the row decides', async () => {
+      sessions.rotate.mockResolvedValue({
+        status: 'rotated',
+        tokenId: 'jti-2',
+        expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000),
+        visitor: false,
+      } as RotateResult);
+      const req = makeReq({
+        cookies: {
+          canari_refresh: jwt.sign(
+            {
+              sub: 'user-1',
+              type: 'refresh',
+              sid: 'sid-1',
+              jti: 'jti-1',
+              vis: true,
+              exp: deadline,
+            },
+            JWT_SECRET
+          ),
+        },
+      });
+      const out = makeRes();
+
+      const answer = await controller.refreshToken(req, out.res);
+
+      expect((answer as { visitor?: boolean }).visitor).toBeUndefined();
+      const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as { vis?: boolean };
+      expect(claims.vis).toBeUndefined();
+      expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBeDefined();
+    });
+  });
+
   describe('refresh transport', () => {
     const rotated: RotateResult = {
       status: 'rotated',
       tokenId: 'jti-2',
+      visitor: false,
       expiresAt: new Date(Date.now() + 1000),
     };
     const carried = () =>
@@ -815,6 +913,94 @@ describe('AuthController sessions', () => {
         makeRes().res
       );
       expect(body.id_token).toBe('h.idtoken.s');
+    });
+
+    describe('a passing-computer sign-in (owner decision of 2026-12-03)', () => {
+      async function signIn(visitor: unknown) {
+        authentikAnswers('h.idtoken.s');
+        const out = makeRes();
+        const body = await callbackController().oidcCallback(
+          {
+            code: 'c',
+            redirect_uri: 'https://canari.example/auth/callback',
+            code_verifier: 'v'.repeat(43),
+            ...(visitor === undefined ? {} : { visitor }),
+          } as never,
+          makeReq({ origin: 'https://canari.example' }),
+          out.res
+        );
+        return { body, out };
+      }
+
+      it('opens a visitor session, says so, and sets a browser-session cookie', async () => {
+        const deadline = new Date(Date.now() + VISITOR_SESSION_TTL_SECONDS * 1000);
+        sessions.create.mockResolvedValueOnce({
+          sessionId: 'sid-new',
+          tokenId: 'jti-new',
+          expiresAt: deadline,
+        });
+        const { body, out } = await signIn(true);
+        expect(sessions.create).toHaveBeenCalledWith('user-1', expect.anything(), {
+          visitor: true,
+        });
+        expect(body.visitor).toBe(true);
+        // No Max-Age: closing the browser drops the credential.
+        expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBeUndefined();
+        const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
+          vis?: boolean;
+          exp: number;
+          iat: number;
+        };
+        expect(claims.vis).toBe(true);
+        // The token's deadline IS the row's: what every rotation copies.
+        expect(claims.exp).toBe(Math.floor(deadline.getTime() / 1000));
+      });
+
+      it('refuses a passing sign-in from the installed app (review of #4427)', async () => {
+        authentikAnswers('h.idtoken.s');
+        for (const origin of ['http://tauri.localhost', 'tauri://localhost']) {
+          const err = await callbackController()
+            .oidcCallback(
+              {
+                code: 'c',
+                redirect_uri: 'https://canari.example/auth/callback',
+                visitor: true,
+              } as never,
+              makeReq({ origin }),
+              makeRes().res
+            )
+            .catch((e: unknown) => e);
+          expect(err).toBeInstanceOf(BadRequestException);
+        }
+        expect(sessions.create).not.toHaveBeenCalled();
+      });
+
+      it('leaves an ordinary sign-in exactly as it was', async () => {
+        const { body, out } = await signIn(undefined);
+        expect(sessions.create).toHaveBeenCalledWith('user-1', expect.anything(), {
+          visitor: false,
+        });
+        expect(body.visitor).toBeUndefined();
+        expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBe(SESSION_TTL_SECONDS * 1000);
+        const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as { vis?: boolean };
+        expect(claims.vis).toBeUndefined();
+      });
+
+      it('refuses a visitor field that is not a boolean', async () => {
+        authentikAnswers('h.idtoken.s');
+        const err = await callbackController()
+          .oidcCallback(
+            {
+              code: 'c',
+              redirect_uri: 'https://canari.example/auth/callback',
+              visitor: 'yes',
+            } as never,
+            makeReq({ origin: 'https://canari.example' }),
+            makeRes().res
+          )
+          .catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(BadRequestException);
+      });
     });
 
     /** A users service whose upsert answers the row as stored, with `mailClass`. */
@@ -1212,6 +1398,7 @@ describe('AuthController sessions', () => {
           userAgent: 'Firefox',
           lastIp: '10.0.0.1',
           deviceId: 'web-a-b',
+          visitor: false,
         },
         {
           id: 'sid-2',
@@ -1221,6 +1408,7 @@ describe('AuthController sessions', () => {
           userAgent: null,
           lastIp: null,
           deviceId: null,
+          visitor: true,
         },
       ]);
 
@@ -1239,10 +1427,11 @@ describe('AuthController sessions', () => {
       const { sessions: listed } = await controller.listSessions(req);
 
       expect(listed.map((s) => s.current)).toEqual([false, true]);
+      expect(listed.map((s) => s.visitor)).toEqual([false, true]);
     });
 
     it('binds the calling session to the device the client names', async () => {
-      sessions.bindDevice.mockResolvedValue(true);
+      sessions.bindDevice.mockResolvedValue('bound');
       const req = makeReq({
         bearer: signAccess('user-1'),
         cookies: {
@@ -1266,7 +1455,7 @@ describe('AuthController sessions', () => {
     it('binds only the session the request came from, never one named in the body', async () => {
       // The session id is read from the caller's own cookie and is not an input, so there is no
       // shape of request that stamps a device onto somebody else's login.
-      sessions.bindDevice.mockResolvedValue(true);
+      sessions.bindDevice.mockResolvedValue('bound');
       const req = makeReq({
         bearer: signAccess('user-1'),
         cookies: {
@@ -1310,7 +1499,7 @@ describe('AuthController sessions', () => {
     });
 
     it('reports a session that is already gone rather than recreating one', async () => {
-      sessions.bindDevice.mockResolvedValue(false);
+      sessions.bindDevice.mockResolvedValue('no-session');
       const req = makeReq({
         bearer: signAccess('user-1'),
         cookies: {
@@ -1327,6 +1516,30 @@ describe('AuthController sessions', () => {
         controller.bindCurrentSessionDevice(req, { deviceId: 'web-a-b' })
       ).rejects.toThrow(NotFoundException);
     });
+
+    it.each(['device-retiring', 'device-held-durably', 'passing-device-fixed'] as const)(
+      'answers a passing-computer refusal as a 409 typed %s, never the 404 of a gone session (review of #4427)',
+      async (code) => {
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        sessions.bindDevice.mockResolvedValue(code);
+        const req = makeReq({
+          bearer: signAccess('user-1'),
+          cookies: {
+            canari_refresh: signRefresh({ sub: 'user-1', type: 'refresh', sid: 'sid-2', jti: 'j' }),
+          },
+        });
+
+        const refused = await controller
+          .bindCurrentSessionDevice(req, { deviceId: 'web-a-b' })
+          .then(() => null)
+          .catch((err: unknown) => err);
+
+        expect(refused).toBeInstanceOf(ConflictException);
+        expect((refused as ConflictException).getResponse()).toEqual(
+          expect.objectContaining({ code })
+        );
+      }
+    );
 
     it('refuses a refresh token presented as a bearer access token', async () => {
       const req = makeReq({

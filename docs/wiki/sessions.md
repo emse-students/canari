@@ -929,6 +929,16 @@ install that has not passed the gate yet it reads off.
 
 Tests: `deviceKeyVault.test.ts`, `pinGateStaySignedInDefault`.
 
+## A passing-computer session ends its device (owner, 2026-12-03)
+
+A web sign-in with « Ordinateur de passage » ticked opens a session with `visitor = true`: a 12-hour
+lifetime counted from the sign-in that no refresh moves, a refresh cookie with no `Max-Age`, and an
+ending that also retires the device the session is bound to, through the same outbox as the push ending
+(unless another live session of the account is bound to that device). "Rester connecte" is never
+offered there, and the browser erases the account's local copy - that account only - at the sign-out or
+at the next refused refresh. The whole
+chain: [visitor-sign-in](visitor-sign-in.md).
+
 ## A sign-out keeps "Rester connecte sur cet appareil", by design (2026-11-16)
 
 **What a reading sees, and why it is not a defect.** With the box ticked (the app's default since the owner's

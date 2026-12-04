@@ -22,6 +22,7 @@ import { AuthSession } from './entities/auth-session.entity';
 import { DeviceRevokedSession } from './entities/device-revoked-session.entity';
 import { AuthSessionsService } from './auth-sessions.service';
 import { SessionPushEndService } from './session-push-end.service';
+import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
 
 jest.mock('axios');
 
@@ -35,10 +36,6 @@ const MIGRATION = readFileSync(
 /** The backfill: a rotation older than the old 60 s clock keeps today's verdict across the deploy. */
 const BACKFILL = readFileSync(
   join(__dirname, '..', 'migrations', '039_auth_session_token_received_backfill.sql'),
-  'utf8'
-);
-const PUSH_END_MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '016_session_push_endings.sql'),
   'utf8'
 );
 
@@ -76,7 +73,8 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     await ds.query(MIGRATION);
     await ds.query(BACKFILL);
     await ds.query(BACKFILL);
-    await ds.query(PUSH_END_MIGRATION);
+    // The outbox's table, from EVERY migration that shapes it (not a file named here).
+    await applyMigrationsShaping(ds, 'session_push_endings', 2);
     for (const level of ['log', 'warn', 'error', 'debug'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
     }

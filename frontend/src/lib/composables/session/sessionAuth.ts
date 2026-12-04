@@ -69,6 +69,7 @@ import {
   isVaultRefusal,
   loginErrorCode,
   refineSealedStateFailure,
+  signsOutOnPurpose,
 } from './loginErrors';
 import {
   SavedStateUnopenedError,
@@ -97,7 +98,17 @@ import {
   signOutGeneration,
 } from '$lib/stores/auth';
 import { IdentitySplitError, isIdentitySplit } from '$lib/stores/tokenIdentity.svelte';
-import { bindCurrentSessionDevice } from '$lib/services/authSessions';
+import {
+  bindCurrentSessionDevice,
+  DeviceBindingRefusedError,
+  type DeviceBindingRefusal,
+} from '$lib/services/authSessions';
+import {
+  bindMustPrecedePublishing,
+  forgetVisitorAccount,
+  isVisitorAccount,
+  noteDeviceBound,
+} from '$lib/stores/visitorSession';
 import { ensureRestoreKey } from '$lib/services/restoreCredential';
 import {
   clearRestoreKey,
@@ -926,6 +937,13 @@ export async function releaseDeletedAccountImpl(
 let revokedDeviceWipe: Promise<void> | null = null;
 
 /**
+ * How far the running reset got: whether its `clearAuth` - the server-side end of the session - has
+ * run. Read by a passing-computer ending once the reset settles, run or joined, so the session is
+ * ended whatever the reset did and never twice ({@link endVisitorSessionImpl}).
+ */
+let revokedDeviceWipeProgress: { authCleared: boolean } = { authCleared: false };
+
+/**
  * The devices (`userId:deviceId`) a revoked-device reset has COMPLETED for in this page. A fact, not a
  * window: a discoverer arriving after the reset finished - a late `device_revoked` frame, a replay of
  * the session-expired verdict to a handler registered late - finds its device here and erases nothing
@@ -938,6 +956,13 @@ const revokedDevicesReset = new Set<string>();
 function storedDeviceIdOf(userId: string): string | null {
   return userId ? localStorage.getItem(ACCOUNT_KEY.deviceId(userId)) : null;
 }
+
+/**
+ * Why a device's local state is being erased whole: its owner revoked it (`revoked`), or it was a
+ * passing-computer sign-in whose session ended (`visitor`, docs/wiki/visitor-sign-in.md). ONE reset
+ * for both - only the log and the sign-out's stated cause differ.
+ */
+export type DeviceWipeCause = 'revoked' | 'visitor';
 
 /**
  * Returns a revoked device to a fresh install, whatever discovered the revocation.
@@ -967,7 +992,11 @@ function storedDeviceIdOf(userId: string): string | null {
  * had just been returned to a fresh install. `tearDownLiveSession` is that step done properly, and
  * it runs BEFORE the first delete rather than alongside it.
  */
-export async function wipeRevokedDevice(ctx: SessionContext, cb: ChatSessionCallbacks) {
+export async function wipeRevokedDevice(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  why: DeviceWipeCause = 'revoked'
+) {
   if (revokedDeviceWipe) {
     cb.log('[SECURITY] Revoked-device reset already running - joined, not run twice.');
     return revokedDeviceWipe;
@@ -976,10 +1005,17 @@ export async function wipeRevokedDevice(ctx: SessionContext, cb: ChatSessionCall
   const device = `${ctx.getUserId()}:${storedDeviceIdOf(ctx.getUserId()) ?? ''}`;
   if (revokedDevicesReset.has(device)) {
     cb.log('[SECURITY] Revoked-device reset already done for this device - nothing erased again.');
+    // Nothing ran HERE, so nothing ended the session here: a passing ending reads this and ends it.
+    revokedDeviceWipeProgress = { authCleared: false };
     return;
   }
-  cb.log('[SECURITY] Revoked-device reset starting.');
-  revokedDeviceWipe = runRevokedDeviceWipe(ctx, cb);
+  cb.log(
+    why === 'visitor'
+      ? '[VISITOR] Passing-computer reset starting - this browser keeps nothing of the account.'
+      : '[SECURITY] Revoked-device reset starting.'
+  );
+  revokedDeviceWipeProgress = { authCleared: false };
+  revokedDeviceWipe = runRevokedDeviceWipe(ctx, cb, why, revokedDeviceWipeProgress);
   try {
     await revokedDeviceWipe;
     revokedDevicesReset.add(device);
@@ -989,7 +1025,12 @@ export async function wipeRevokedDevice(ctx: SessionContext, cb: ChatSessionCall
 }
 
 /** The ordered steps of {@link wipeRevokedDevice}; the order is the mechanism. */
-async function runRevokedDeviceWipe(ctx: SessionContext, cb: ChatSessionCallbacks) {
+async function runRevokedDeviceWipe(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  why: DeviceWipeCause,
+  progress: { authCleared: boolean }
+) {
   // BEFORE THE FIRST STEP, BECAUSE THE FIRST STEP IS WHAT OPENS THE DOOR. `tearDownLiveSession`
   // sets `isLoggedIn` false, and that is one of the three flags `loginImpl` reads to decide nobody
   // owns the flow - so the wipe was itself the event that let a login start and undo it. Measured on
@@ -1016,9 +1057,16 @@ async function runRevokedDeviceWipe(ctx: SessionContext, cb: ChatSessionCallback
     // THE SCOPE IS READ FIRST, while every record the answer reads is still in place - and it decides
     // what the session end erases (round 7): the ONE-account wipe needs the device id and the at-rest
     // marker to name the account's keystore entry, so the session end leaves them to it.
+    //
+    // ONE QUESTION FOR EVERY CAUSE (review of #4427): whether another account lives in this browser or
+    // install is a fact `revokedWipeScope` reads from the device identities it recorded - a passing
+    // computer beside its owner's account, revoked by a frame, a sweep or the owner's phone, erases the
+    // passing account alone; a browser that keeps nothing else is returned to a fresh one.
     const scope = await revokedWipeScope(userId);
     await endAccountSessionLocally(ctx, userId, cb, { eraseAccountRecords: scope === 'install' });
-    await clearAuth('device-revoked');
+    if (why === 'visitor') await clearAuth('visitor-ended');
+    else await clearAuth('device-revoked');
+    progress.authCleared = true;
     if (scope === 'install') {
       await wipeDeviceToFactory();
     } else {
@@ -1112,7 +1160,20 @@ export async function settleSessionEndByRevocationImpl(
   account: string
 ): Promise<boolean> {
   const revoked = revokedDeviceOfEndedSession();
-  if (!revoked) return false;
+  if (!revoked) {
+    // A PASSING-COMPUTER SESSION THAT ENDED, WHATEVER ENDED IT - its sign-out elsewhere, a revocation,
+    // its deadline, or a browser closed since (its session cookie is gone): the server has ended
+    // its device, and this browser keeps nothing of the account (docs/wiki/visitor-sign-in.md). The
+    // mark was written from the server's sign-in answer, so it is a fact about THIS account here.
+    if (account && isVisitorAccount(account)) {
+      cb.log(
+        `[VISITOR] The passing-computer session of ${account.slice(0, 8)} has ended - erasing this browser's copy.`
+      );
+      await endVisitorSessionImpl(ctx, cb, account);
+      return true;
+    }
+    return false;
+  }
   if (!account) {
     cb.log(
       '[SECURITY] Session ended by a device revocation, but no account is known on this device - nothing to reset.'
@@ -1149,6 +1210,98 @@ export async function settleSessionEndByRevocationImpl(
   );
   await wipeRevokedDevice(ctx, cb);
   return true;
+}
+
+/**
+ * Ends a PASSING-COMPUTER session on this browser (docs/wiki/visitor-sign-in.md): the ONE device reset
+ * ({@link wipeRevokedDevice}, cause `visitor`, scoped to the account) - whose own `clearAuth` ends the
+ * session on the server, and the server's outbox then retires the device - followed by the removal of
+ * the account's passing mark, once nothing of the account is left for it to name.
+ *
+ * THE SESSION ENDS WHATEVER THE RESET DID (review of #4427): a reset that threw before its `clearAuth`,
+ * or one found already done for this account (a second sign-out at the PIN gate, after the first
+ * erased the device id), still owes the server-side end - it is run here, in `finally`, exactly when
+ * the reset did not run it.
+ *
+ * @throws Whatever the reset throws - the caller accuses it; a passing computer whose stores remain is
+ *   never a silent outcome.
+ */
+export async function endVisitorSessionImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  account: string
+): Promise<void> {
+  if (ctx.getUserId() !== account) ctx.setUserId(account);
+  // Read after the reset settles: a fresh run replaces the object, a joined one reports the run joined.
+  let progress: { authCleared: boolean } = { authCleared: false };
+  try {
+    const run = wipeRevokedDevice(ctx, cb, 'visitor');
+    progress = revokedDeviceWipeProgress;
+    await run;
+    forgetVisitorAccount(account);
+    cb.log(
+      `[VISITOR] Passing-computer session of ${account.slice(0, 8)} ended - nothing of it remains here.`
+    );
+  } finally {
+    if (!progress.authCleared) {
+      cb.log(
+        `[VISITOR] The reset did not end the session of ${account.slice(0, 8)} - ending it on the server now.`
+      );
+      await clearAuth('visitor-ended');
+    }
+  }
+}
+
+/**
+ * Answers a binding core-service refused because the DEVICE cannot be this session's
+ * (`device-retiring`, `passing-device-fixed`; review of #4427), and returns the failure the login
+ * throws. Both say the same thing about this browser's device: it is, or is about to be, retired -
+ * its retirement is queued, or the passing session's ending will retire the device it already names
+ * and this one would be left to nobody. So it is reset exactly as a revoked device is
+ * ({@link wipeRevokedDevice}: the session is ended on the server, then everything local goes), and
+ * the next sign-in enrols a fresh device id. The server's typed answer IS the revocation check: it
+ * knows the queued retirement, the client's own gate could not.
+ */
+export async function resetRefusedDeviceImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  refusal: Exclude<DeviceBindingRefusal, 'device-held-durably'>
+): Promise<LoginFailure> {
+  const account = ctx.getUserId();
+  const passing = isVisitorAccount(account);
+  cb.log(
+    `[VISITOR] Device binding refused (${refusal}) - this device is reset and the next sign-in ` +
+      `enrols a fresh one.`
+  );
+  await wipeRevokedDevice(ctx, cb, passing ? 'visitor' : 'revoked');
+  if (passing) forgetVisitorAccount(account);
+  return new LoginFailure(
+    'device_revoked',
+    refusal === 'device-retiring'
+      ? m.auth_device_retiring_reset()
+      : m.auth_visitor_device_changed_reset()
+  );
+}
+
+/**
+ * Answers `device-held-durably` (review of #4427): a PASSING session asked for the device an ordinary
+ * session of the account holds, so this browser keeps the account durably - the refusal the callback
+ * and every refresh make (`refuseVisitorOnDurableBrowser`), met here because the client's own marks
+ * could not see it. The passing session is ended on the server and its mark forgotten; nothing local
+ * is wiped, since the device is the durable session's. Returns the failure the login throws.
+ */
+export async function refuseDurablyHeldBindingImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks
+): Promise<LoginFailure> {
+  const account = ctx.getUserId();
+  cb.log(
+    `[VISITOR] Device binding refused (device-held-durably) - the passing session of ` +
+      `${account.slice(0, 8)} is ended, nothing local is touched.`
+  );
+  forgetVisitorAccount(account);
+  await clearAuth('visitor-ended');
+  return new LoginFailure('visitor_refused', m.auth_visitor_refused_durable());
 }
 
 /**
@@ -2063,6 +2216,33 @@ export async function loginImpl(
     ctx.setStorage(storageSettled.value);
     ctx.setMyDeviceId(mlsService.getDeviceId());
     cb.log(`MLS identity initialised (device: ${ctx.getMyDeviceId()})`);
+    // A PASSING COMPUTER NAMES ITS DEVICE TO ITS SESSION BEFORE IT PUBLISHES ANYTHING: the session's
+    // ending retires the device it is bound to (docs/wiki/visitor-sign-in.md), so a key package
+    // published by an unnamed device would be a device nothing ends - the orphan this exists to stop.
+    // Awaited, and a refusal fails the login: nothing is published past this line without the binding.
+    // An offline session binds on promotion, before its connection publishes (`promoteOfflineSession`).
+    // THE SAME FOR AN ORDINARY SESSION THAT TOOK A PASSING DEVICE OVER (review of #4427): the passing
+    // session still names this device until this binding ends it, and its deadline would retire it.
+    if (!offlineSession && bindMustPrecedePublishing(ctx.getUserId())) {
+      cb.log(
+        isVisitorAccount(ctx.getUserId())
+          ? '[VISITOR] Naming this device to its passing session before anything is published.'
+          : '[VISITOR] Naming the passing device this sign-in took over before anything is published.'
+      );
+      try {
+        await bindCurrentSessionDevice(ctx.getMyDeviceId());
+      } catch (e) {
+        // A TYPED REFUSAL IS ANSWERED, NEVER LEFT AS A FAILED LOGIN WITH NO WHY (review of #4427).
+        if (!(e instanceof DeviceBindingRefusedError)) throw e;
+        if (e.refusal === 'device-held-durably') throw await refuseDurablyHeldBindingImpl(ctx, cb);
+        withdrawLandingPreview(`device binding refused (${e.refusal})`);
+        if (landingPreview) await landingPreview;
+        startOwnWipe();
+        throw await resetRefusedDeviceImpl(ctx, cb, e.refusal);
+      }
+      noteDeviceBound(ctx.getUserId());
+      stopIfSignedOut('visitor-device-binding');
+    }
     console.log(
       `[INIT] MLS initialized for userId=${ctx.getUserId()} device=${ctx.getMyDeviceId()}`
     );
@@ -2223,7 +2403,7 @@ export async function loginImpl(
     // fully functional, it simply shows as a row of its own - so a failure is
     // reported and dropped rather than delaying a screen the user is waiting on.
     // Skipped offline: there is no token yet, and promoteOfflineSession re-runs it.
-    if (!offlineSession) {
+    if (!offlineSession && !bindMustPrecedePublishing(ctx.getUserId())) {
       void bindCurrentSessionDevice(ctx.getMyDeviceId()).catch((e) =>
         cb.log(`[WARN] Session/device binding failed: ${String(e)}`)
       );
@@ -3043,7 +3223,7 @@ export async function loginImpl(
     if (
       _e instanceof SignOutInProgressError ||
       _e instanceof LoginStoppedBySignOutError ||
-      (signedOutSinceStart() && loginErrorCode(_e) !== 'device_revoked')
+      (signedOutSinceStart() && !signsOutOnPurpose(loginErrorCode(_e)))
     ) {
       const lost = _e instanceof LoginStoppedBySignOutError && _e.by === 'lost session';
       withdrawLandingPreview(

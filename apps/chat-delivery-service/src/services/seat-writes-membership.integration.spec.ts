@@ -14,8 +14,6 @@
  *
  * A throwaway schema, dropped at the end; Redis is a set in memory.
  */
-import { readFileSync } from 'fs';
-import { join } from 'path';
 import { HttpException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
@@ -37,6 +35,7 @@ import { GroupMembershipInterval } from '../entities/group-membership-interval.e
 import { InvitationsController } from '../controllers/invitations.controller';
 import { isEntitledToDistributionGroup } from '../internal/distribution-entitlement';
 import { memberCommitFrame } from '../testing/mlsFrameFixture';
+import { applyMigrationsShaping } from '../testing/migrations';
 
 // social-service's entitlement answer, set by each case.
 jest.mock('../internal/distribution-entitlement', () => ({
@@ -49,11 +48,6 @@ const entitled = isEntitledToDistributionGroup as jest.MockedFunction<
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
-
-const migration = readFileSync(
-  join(__dirname, '..', 'migrations', '036_seat_evictions.sql'),
-  'utf8'
-);
 
 const KEY_GROUP = '00000000-0000-4000-8000-0000000000f1';
 const WORKSPACE = '00000000-0000-4000-8000-0000000000a1';
@@ -186,7 +180,9 @@ maybe('seat writes check membership in a key-distribution group (PostgreSQL)', (
     });
     await ds.initialize();
     await ds.synchronize();
-    await q(migration);
+    // The eviction record as production gets it: EVERY migration that shapes it, never a file
+    // named here (039 added a column 036 lacks).
+    await applyMigrationsShaping(ds, 'dm_seat_evictions', 2);
     service = new MessagingService(
       ds.getRepository(QueuedMessage),
       ds.getRepository(GroupMember),

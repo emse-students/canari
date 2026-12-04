@@ -76,6 +76,12 @@ interface OidcCallbackDto {
    * (docs/wiki/legacy-compatibility.md).
    */
   code_verifier?: string;
+  /**
+   * The person ticked "ordinateur de passage" before leaving for MiConnect (owner decision of
+   * 2026-12-03): this computer is not theirs, so the session is a passing one and its device ends with
+   * it (`AuthSession.visitor`, docs/wiki/visitor-sign-in.md). Absent or false: an ordinary sign-in.
+   */
+  visitor?: boolean;
 }
 
 /**
@@ -121,6 +127,13 @@ interface RefreshClaims {
   type: string;
   sid?: string;
   jti?: string;
+  /**
+   * A passing-computer session (`AuthSession.visitor`), signed from the row at the sign-in and
+   * carried unchanged by every rotation. Absent on every other token.
+   */
+  vis?: boolean;
+  /** The token's own deadline (seconds): a passing session's ABSOLUTE end, the same on every rotation. */
+  exp?: number;
 }
 
 /** One session as returned by `GET /api/auth/sessions`. */
@@ -134,6 +147,8 @@ interface SessionDto {
   lastIp: string | null;
   /** MLS device this login belongs to, or null when the client never named one. */
   deviceId: string | null;
+  /** A passing-computer sign-in, whose device ends with it (docs/wiki/visitor-sign-in.md). */
+  visitor: boolean;
 }
 
 /** Body of `PUT /auth/sessions/current/device`. */
@@ -181,6 +196,12 @@ interface IssuedSession {
    */
   avatar_token?: string;
   user: SignedInUserDto;
+  /**
+   * Present, and true, only on a passing-computer sign-in: the client keeps nothing of this account
+   * once the session ends (docs/wiki/visitor-sign-in.md). The SESSION is the fact; the client's own
+   * memory of the box it ticked is not.
+   */
+  visitor?: true;
 }
 
 /** What a refresh answers: the next access token, and the avatar token of the same session. */
@@ -188,6 +209,12 @@ interface RefreshedSession {
   access_token: string;
   refresh_token?: string;
   avatar_token?: string;
+  /**
+   * Present, and true, on a PASSING-COMPUTER session's refresh (review of #4427): the client applies
+   * the refusal it applies at the sign-in on EVERY adoption - a passing session of an account the
+   * browser keeps durably is never adopted, whichever page load meets its cookie first.
+   */
+  visitor?: true;
 }
 
 /** `{ avatar_token }` for `sessionId`, or nothing when this estate cannot mint one. */
@@ -206,6 +233,11 @@ const ANDROID_APP_ORIGINS: readonly string[] = [
   'http://tauri.localhost',
   'https://tauri.localhost',
 ];
+
+/** Whether `origin` is the installed app's own WebView ({@link TAURI_WEBVIEW_ORIGINS}). */
+function isTauriWebviewOrigin(origin: string | undefined): boolean {
+  return TAURI_WEBVIEW_ORIGINS.includes(origin as (typeof TAURI_WEBVIEW_ORIGINS)[number]);
+}
 
 /** A restore refusal, as a code the client branches on (never on the message). */
 function restoreRefusal(code: string, message: string): { code: string; message: string } {
@@ -364,13 +396,17 @@ export class AuthController {
    * `Secure` with `SameSite=none`, because the mobile app calls in cross-origin from
    * `tauri.localhost`.
    */
-  private setRefreshCookie(res: Response, token: string): void {
+  private setRefreshCookie(res: Response, token: string, visitor = false): void {
     res.cookie(REFRESH_COOKIE, token, {
       httpOnly: true,
       secure: !this.allowInsecureCookies,
       sameSite: this.allowInsecureCookies ? 'lax' : 'none',
       path: '/api/auth',
-      maxAge: REFRESH_MAX_AGE * 1000, // express uses milliseconds
+      // A PASSING COMPUTER GETS A BROWSER-SESSION COOKIE: no `Max-Age`, so closing the browser drops
+      // the credential, and the next visit finds no session and erases what the visit left
+      // (docs/wiki/visitor-sign-in.md). The server end does not rest on it: the row's own
+      // deadline ends the session whatever the browser keeps.
+      ...(visitor ? {} : { maxAge: REFRESH_MAX_AGE * 1000 }), // express uses milliseconds
     });
   }
 
@@ -381,14 +417,22 @@ export class AuthController {
    * token the row currently accepts. A token whose `jti` no longer matches has
    * already been spent - see {@link AuthSessionsService.rotate}.
    */
-  private signRefreshToken(userId: string, sessionId: string, tokenId: string): string {
-    return jwt.sign(
-      { sub: userId, type: 'refresh', sid: sessionId, jti: tokenId },
-      this.jwtSecret,
-      {
-        expiresIn: REFRESH_MAX_AGE,
-      }
-    );
+  private signRefreshToken(
+    userId: string,
+    sessionId: string,
+    tokenId: string,
+    visitorDeadline: Date | null = null
+  ): string {
+    const claims = { sub: userId, type: 'refresh', sid: sessionId, jti: tokenId };
+    if (visitorDeadline) {
+      // A PASSING SESSION'S TOKENS ALL CARRY ITS ONE DEADLINE (review of #4427): `exp` is the row's
+      // absolute end, signed at the sign-in and copied by every rotation, so no refresh extends it.
+      return jwt.sign(
+        { ...claims, vis: true, exp: Math.floor(visitorDeadline.getTime() / 1000) },
+        this.jwtSecret
+      );
+    }
+    return jwt.sign(claims, this.jwtSecret, { expiresIn: REFRESH_MAX_AGE });
   }
 
   /**
@@ -594,11 +638,22 @@ export class AuthController {
       school_mail?: string;
     }
   > {
-    const { code, redirect_uri, code_verifier } = body ?? {};
+    const { code, redirect_uri, code_verifier, visitor } = body ?? {};
     if (!code) throw new BadRequestException('code is required');
+    if (visitor !== undefined && typeof visitor !== 'boolean') {
+      throw new BadRequestException('visitor must be a boolean');
+    }
     if (!redirect_uri) throw new BadRequestException('redirect_uri is required');
     if (code_verifier !== undefined && typeof code_verifier !== 'string') {
       throw new BadRequestException('code_verifier must be a string');
+    }
+    if (visitor === true && isTauriWebviewOrigin(req.get('origin'))) {
+      // The installed app is the person's own device and never offers the box: a passing session
+      // asked from its origin is a client defect, refused rather than honoured (review of #4427).
+      this.logger.warn(
+        `[VISITOR] passing-computer sign-in refused from a native shell origin (${req.get('origin')})`
+      );
+      throw new BadRequestException('visitor is offered in a browser only');
     }
     if (!code_verifier) {
       // A sign-in with no proof that the caller started it: a build older than PKCE, or a caller
@@ -718,7 +773,7 @@ export class AuthController {
     await this.usersService.claimLegacyCotisations(user);
 
     // 5. Issue internal JWT pair, backed by a session row so the refresh can be revoked.
-    const issued = await this.issueSession(user, req, res);
+    const issued = await this.issueSession(user, req, res, visitor === true);
 
     if (!tokenData.id_token) {
       // An `openid` exchange always carries one, so its absence is a provider misconfiguration - and
@@ -765,10 +820,15 @@ export class AuthController {
    * The access token, the session row, the erasure check that only the row can close, the cookie for
    * everyone and the body copy for the clients that carry their own credential.
    */
-  private async issueSession(user: User, req: Request, res: Response): Promise<IssuedSession> {
+  private async issueSession(
+    user: User,
+    req: Request,
+    res: Response,
+    visitor = false
+  ): Promise<IssuedSession> {
     // The session first: the access token names it (`sid`), so what it registers is bound to this
     // login.
-    const session = await this.authSessions.create(user.id, this.clientInfo(req));
+    const session = await this.authSessions.create(user.id, this.clientInfo(req), { visitor });
     // The admin flag is read AFTER the session exists, never taken from the row read before it: a
     // role change that commits after that earlier read either lands before this read (and is read
     // here) or after the session exists (and the sessions it ends include this one).
@@ -779,7 +839,12 @@ export class AuthController {
       );
     }
     const access_token = this.signAccessToken(user.id, admin, session.sessionId, session.tokenId);
-    const refresh_token = this.signRefreshToken(user.id, session.sessionId, session.tokenId);
+    const refresh_token = this.signRefreshToken(
+      user.id,
+      session.sessionId,
+      session.tokenId,
+      visitor ? session.expiresAt : null
+    );
 
     // The race the check before the mint cannot close: a `DELETE /users/me` that committed after it.
     // Under the erasure's per-subject lock, so it is either seen here (and what this sign-in wrote is
@@ -791,7 +856,7 @@ export class AuthController {
     // the page's own JavaScript, so it stays the preferred transport wherever it survives - and
     // `tauri://localhost` covers desktop builds where it may well survive. The body copy is added
     // only for origins whose engine can refuse the cookie, and only they are told to carry it.
-    this.setRefreshCookie(res, refresh_token);
+    this.setRefreshCookie(res, refresh_token, visitor);
     const bodyTransport = this.carriesOwnRefreshCredential(req.get('origin'));
     if (bodyTransport) {
       this.logger.debug(
@@ -811,6 +876,7 @@ export class AuthController {
         bio: user.bio ?? null,
         admin,
       },
+      ...(visitor ? { visitor: true as const } : {}),
     };
   }
 
@@ -980,19 +1046,43 @@ export class AuthController {
       );
     }
     const nextTokenId = result.tokenId;
+    // A PASSING SESSION IS WHAT THE ROW SAYS, never what the presented token claims (review of #4427):
+    // a token an older release signed carries no `vis`, and the next one is re-derived from durable
+    // state - the flag and the deadline the rotating UPDATE kept and returned.
+    const visitor = result.visitor;
+    if (visitor && payload.vis !== true) {
+      this.logger.log(
+        `[VISITOR] refresh sid=${sessionId}: a passing session presented a token with no vis claim ` +
+          `(signed by an earlier release) - its deadline is re-derived from the row`
+      );
+    }
 
     const access_token = this.signAccessToken(payload.sub, isAdmin, sessionId, nextTokenId);
-    const new_refresh = this.signRefreshToken(payload.sub, sessionId, nextTokenId);
+    const new_refresh = this.signRefreshToken(
+      payload.sub,
+      sessionId,
+      nextTokenId,
+      visitor ? result.expiresAt : null
+    );
 
     // Rotate on BOTH transports the caller can hold, for the reason above. From the first use of the
     // access token minted here the old value reads as a replay that revokes the row - so a client
     // carrying its own copy must persist the new one before it publishes that access token.
-    this.setRefreshCookie(res, new_refresh);
+    this.setRefreshCookie(res, new_refresh, visitor);
     if (this.carriesOwnRefreshCredential(req.get('origin'))) {
-      return { access_token, refresh_token: new_refresh, ...avatarTokenField(sessionId) };
+      return {
+        access_token,
+        refresh_token: new_refresh,
+        ...avatarTokenField(sessionId),
+        ...(visitor ? { visitor: true as const } : {}),
+      };
     }
 
-    return { access_token, ...avatarTokenField(sessionId) };
+    return {
+      access_token,
+      ...avatarTokenField(sessionId),
+      ...(visitor ? { visitor: true as const } : {}),
+    };
   }
 
   // ─── Logout ────────────────────────────────────────────────────────────────
@@ -1250,6 +1340,7 @@ export class AuthController {
         userAgent: row.userAgent,
         lastIp: row.lastIp,
         deviceId: row.deviceId,
+        visitor: row.visitor,
       })),
     };
   }
@@ -1266,6 +1357,10 @@ export class AuthController {
    *
    * A 404 means the session behind the cookie is gone, which the client
    * reports and does not retry: its next request is answered with a 401 anyway.
+   * A 409 is a binding a passing computer forbids, its reason typed in `code`
+   * (a `BindOutcome`) so the client acts on the reason, never on prose:
+   * `device-retiring` (reset the device and enrol a new one),
+   * `device-held-durably` and `passing-device-fixed` (review of #4427).
    */
   @Put('sessions/current/device')
   @HttpCode(200)
@@ -1277,9 +1372,19 @@ export class AuthController {
     const sessionId = this.currentSessionId(req);
     if (!sessionId) throw new UnauthorizedException('No session behind this request');
     if (typeof body?.deviceId !== 'string') throw new BadRequestException('deviceId is required');
-    const bound = await this.authSessions.bindDevice(userId, sessionId, body.deviceId);
-    if (!bound) throw new NotFoundException('No live session to bind');
-    return { bound: true };
+    const outcome = await this.authSessions.bindDevice(userId, sessionId, body.deviceId);
+    switch (outcome) {
+      case 'bound':
+        return { bound: true };
+      case 'no-session':
+      case 'unusable-device-id':
+        throw new NotFoundException('No live session to bind');
+      case 'device-retiring':
+      case 'device-held-durably':
+      case 'passing-device-fixed':
+        this.logger.warn(`[VISITOR] device binding refused: ${outcome}`);
+        throw new ConflictException({ code: outcome, message: 'Device binding refused' });
+    }
   }
 
   /**

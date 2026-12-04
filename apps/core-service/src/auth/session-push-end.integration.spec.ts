@@ -15,8 +15,6 @@
  *
  *   CORE_IT_DATABASE_URL=postgres://user:pass@localhost:5432/auth_db bun run test -- session-push-end.integration
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthSession } from './entities/auth-session.entity';
@@ -25,26 +23,12 @@ import { AuthSessionsService } from './auth-sessions.service';
 import { SessionPushEndService } from './session-push-end.service';
 import { RestoreCredentialsService } from './restore/restore-credentials.service';
 import { ACCESS_TOKEN_TTL_SECONDS, CREDENTIAL_SKEW_SECONDS } from './token-lifetimes';
+import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
 
 jest.mock('axios');
 
 const URL = process.env.CORE_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
-
-const MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '016_session_push_endings.sql'),
-  'utf8'
-);
-/** The sessions an owner's device revocation ended, read back by a refused refresh. */
-const REVOKED_MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '017_device_revoked_sessions.sql'),
-  'utf8'
-);
-/** The restore keys (WP-RESTORE-1): a restore is the one session end outside AuthSessionsService. */
-const RESTORE_MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '013_restore_credentials.sql'),
-  'utf8'
-);
 
 maybe('the push-ending outbox against PostgreSQL', () => {
   const schema = `push_end_it_${Date.now()}`;
@@ -67,16 +51,16 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     });
     await ds.initialize();
     // Applied TWICE: the deploy ledger replays a file whose successor failed.
-    await ds.query(MIGRATION);
-    await ds.query(MIGRATION);
-    // The revocation record's table is the MIGRATION's, not `synchronize`'s: dropped, then 017 run.
+    // Applied TWICE: the deploy ledger replays a file whose successor failed. From EVERY migration
+    // that shapes the table, never a file named here.
+    await applyMigrationsShaping(ds, 'session_push_endings', 2, 2);
+    // The revocation record's table is the MIGRATIONS', not `synchronize`'s: dropped, then rebuilt.
     await ds.query(`DROP TABLE device_revoked_sessions`);
-    await ds.query(REVOKED_MIGRATION);
-    await ds.query(REVOKED_MIGRATION);
-    // 013 references `users`, which only its id matters to; applied twice, like 016.
+    await applyMigrationsShaping(ds, 'device_revoked_sessions', 1, 2);
+    // The restore keys (WP-RESTORE-1), the one session end outside AuthSessionsService. Their
+    // migration references `users`, which only its id matters to; applied twice too.
     await ds.query(`CREATE TABLE users (id VARCHAR(255) PRIMARY KEY)`);
-    await ds.query(RESTORE_MIGRATION);
-    await ds.query(RESTORE_MIGRATION);
+    await applyMigrationsShaping(ds, 'restore_credentials', 1, 2);
     for (const level of ['log', 'warn', 'error', 'debug'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
     }
@@ -127,8 +111,176 @@ maybe('the push-ending outbox against PostgreSQL', () => {
       `INSERT INTO session_push_endings ("sessionId", "userId", "deviceId", cause)
        VALUES (gen_random_uuid(), 'user-1', 'phone-1', 'logout')`
     );
-    await ds.query(MIGRATION);
+    await applyMigrationsShaping(ds, 'session_push_endings', 2);
     expect(await outboxRows()).toHaveLength(1);
+  });
+
+  it('the sweep ends an expired passing-computer session and its outbox row retires the device', async () => {
+    const visitor = await sessions.create('user-1', {}, { visitor: true });
+    await sessions.bindDevice('user-1', visitor.sessionId, 'web-visitor-1');
+    const ordinary = await boundSession('user-1', 'phone-1');
+    await ds.query(`UPDATE auth_sessions SET "expiresAt" = now() - interval '1 second'`);
+
+    await sessions.deleteExpired();
+
+    expect(await ds.query(`SELECT id FROM auth_sessions`)).toEqual([]);
+    expect(
+      await ds.query(
+        `SELECT "sessionId", "deviceId", cause, "retireDevice" FROM session_push_endings`
+      )
+    ).toEqual([
+      {
+        sessionId: visitor.sessionId,
+        deviceId: 'web-visitor-1',
+        cause: 'expired',
+        retireDevice: true,
+      },
+    ]);
+    expect(ordinary).not.toBe(visitor.sessionId);
+
+    await dueNow();
+    await outbox.drain();
+    expect(axios.delete.mock.calls[0][0]).toContain(
+      'internal/mls/devices/users/user-1/web-visitor-1/visitor-end'
+    );
+  });
+
+  it('an ordinary sign-in binding a passing device ENDS the passing session and does not retire the device', async () => {
+    const passing = await sessions.create('user-1', {}, { visitor: true });
+    await sessions.bindDevice('user-1', passing.sessionId, 'web-x');
+    const durable = await sessions.create('user-1');
+
+    await expect(sessions.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe('bound');
+
+    expect(await ds.query(`SELECT id, "deviceId" FROM auth_sessions`)).toEqual([
+      { id: durable.sessionId, deviceId: 'web-x' },
+    ]);
+    // Read in the very transaction that stamped the durable session: the device is that session's.
+    expect(
+      await ds.query(
+        `SELECT "sessionId", "deviceId", cause, "retireDevice" FROM session_push_endings`
+      )
+    ).toEqual([
+      {
+        sessionId: passing.sessionId,
+        deviceId: 'web-x',
+        cause: 'device-rebound',
+        retireDevice: false,
+      },
+    ]);
+  });
+
+  it('a racing binding never ends in a retired durable device: refused while queued, skipped once bound (review of #4427)', async () => {
+    // The ending committed retireDevice=true without seeing a binding.
+    const passing = await sessions.create('user-1', {}, { visitor: true });
+    await sessions.bindDevice('user-1', passing.sessionId, 'web-x');
+    await sessions.revoke(passing.sessionId);
+    // The first pass runs at once; the row then waits for its final pass, still queued.
+    await outbox.drain();
+    expect(await ds.query(`SELECT "retireDevice" FROM session_push_endings`)).toEqual([
+      { retireDevice: true },
+    ]);
+    axios.delete.mockClear();
+    const durable = await sessions.create('user-1');
+
+    // A binding after the row: refused while the retirement is queued.
+    await expect(sessions.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe(
+      'device-retiring'
+    );
+
+    // A binding that won the race (written beside the queued row): the drain re-reads and skips.
+    await ds.query(`UPDATE auth_sessions SET "deviceId" = 'web-x' WHERE id = $1`, [
+      durable.sessionId,
+    ]);
+    await dueNow();
+    await outbox.drain();
+    expect(
+      axios.delete.mock.calls
+        .map(([url]: [string]) => url)
+        .filter((u: string) => u.includes('visitor-end'))
+    ).toEqual([]);
+    // The skip is durable state: the row no longer asks for the retirement, so a later pass - after
+    // the holder itself ended - cannot retire a device a durable session owned.
+    expect(
+      await ds.query(`SELECT "retireDevice" FROM session_push_endings WHERE "sessionId" = $1`, [
+        passing.sessionId,
+      ])
+    ).toEqual([{ retireDevice: false }]);
+    await sessions.revoke(durable.sessionId);
+    await outbox.drain();
+    await dueNow();
+    await outbox.drain();
+    expect(
+      axios.delete.mock.calls
+        .map(([url]: [string]) => url)
+        .filter((u: string) => u.includes('visitor-end'))
+    ).toEqual([]);
+  });
+
+  it('a binding racing the retirement WAITS for it under the device lock, then is refused (review of #4427)', async () => {
+    // The interleaving the lock removes: the drain re-read "no holder" and is calling chat-delivery
+    // while a binding of the same device runs. Without the lock the binding could commit between the
+    // re-read and the call, and a durable session would end on a retired device.
+    let reachedCall!: () => void;
+    const callReached = new Promise<void>((resolve) => (reachedCall = resolve));
+    let releaseCall!: () => void;
+    const callReleased = new Promise<void>((resolve) => (releaseCall = resolve));
+    axios.delete.mockImplementation(async (url: string) => {
+      if (url.includes('visitor-end')) {
+        reachedCall();
+        await callReleased;
+      }
+      return { data: { removed: 0, status: 'retired' } };
+    });
+    const passing = await sessions.create('user-1', {}, { visitor: true });
+    await sessions.bindDevice('user-1', passing.sessionId, 'web-x');
+    const durable = await sessions.create('user-1');
+    await sessions.revoke(passing.sessionId);
+    const draining = outbox.drain();
+    await callReached;
+
+    const binding = sessions.bindDevice('user-1', durable.sessionId, 'web-x');
+    // The binding is parked on the device's lock, not racing: proven by the lock table, not a clock.
+    let waiting = 0;
+    for (let i = 0; i < 500 && waiting === 0; i++) {
+      const [row] = (await ds.query(
+        `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+      )) as Array<{ n: number }>;
+      waiting = row.n;
+    }
+    releaseCall();
+    await draining;
+    expect(waiting).toBe(1);
+
+    await expect(binding).resolves.toBe('device-retiring');
+    expect(
+      await ds.query(`SELECT "deviceId" FROM auth_sessions WHERE id = $1`, [durable.sessionId])
+    ).toEqual([{ deviceId: null }]);
+  });
+
+  it('the rotating UPDATE keeps a PASSING row deadline and returns it with the flag; an ordinary one moves (review of #4427)', async () => {
+    const passing = await sessions.create('user-1', {}, { visitor: true });
+    const ordinary = await sessions.create('user-1');
+    expect(passing.expiresAt.getTime() % 1000).toBe(0);
+    // Nothing is handed in: whatever the presented token claimed, the row decides.
+    const p1 = await sessions.rotate(passing.sessionId, passing.tokenId, 'receipt', {
+      ip: '10.0.0.9',
+    });
+    const o1 = await sessions.rotate(ordinary.sessionId, ordinary.tokenId, 'receipt');
+
+    expect(p1).toEqual(
+      expect.objectContaining({ status: 'rotated', visitor: true, expiresAt: passing.expiresAt })
+    );
+    expect(o1).toEqual(expect.objectContaining({ status: 'rotated', visitor: false }));
+    expect((o1 as { expiresAt: Date }).expiresAt.getTime()).toBeGreaterThan(
+      ordinary.expiresAt.getTime() - 1000
+    );
+    const rows = (await ds.query(`SELECT id, "expiresAt" FROM auth_sessions WHERE id = ANY($1)`, [
+      [passing.sessionId, ordinary.sessionId],
+    ])) as Array<{ id: string; expiresAt: Date }>;
+    const byId = new Map(rows.map((r) => [r.id, r.expiresAt.getTime()]));
+    expect(byId.get(passing.sessionId)).toBe(passing.expiresAt.getTime());
+    expect(byId.get(ordinary.sessionId)).toBe((o1 as { expiresAt: Date }).expiresAt.getTime());
   });
 
   it('a logout commits the session delete and its ending together; a 5xx keeps the ending', async () => {

@@ -32,6 +32,13 @@ export const ACCOUNT_KEY = {
    */
   deviceId: (userId: string) => `mls_device_id_${userId}`,
   /**
+   * `visitorSession.ts`: the account's session on this browser is a PASSING-COMPUTER one, written from
+   * the server's sign-in answer (docs/wiki/visitor-sign-in.md). One key per account.
+   */
+  visitorAccount: (userId: string) => `canari.visitor.account.${userId}`,
+  /** `visitorSession.ts`: an ordinary sign-in took the account's passing device over, until bound. */
+  visitorTakeover: (userId: string) => `canari.visitor.takeover.${userId}`,
+  /**
    * `pinFirstSetup.ts`: the server has ACCEPTED or REGISTERED this account's PIN on this device - the
    * one local fact that may draw the gate as "returning" without asking `pin-status`.
    */
@@ -345,6 +352,8 @@ function exactKeys(userId: string): string[] {
   return [
     ACCOUNT_KEY.sendRatchetLedger(userId),
     ACCOUNT_KEY.deviceId(userId),
+    ACCOUNT_KEY.visitorAccount(userId),
+    ACCOUNT_KEY.visitorTakeover(userId),
     ACCOUNT_KEY.pinProven(userId),
     ACCOUNT_KEY.pinSaltSealedUnder(userId),
     ACCOUNT_KEY.retiringDeviceIds(userId),

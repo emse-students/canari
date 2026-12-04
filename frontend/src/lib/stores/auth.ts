@@ -41,6 +41,12 @@ import { eraseIncomingShare } from '$lib/mobile/incomingShareSignOut';
 import { endPushRegistration } from '$lib/services/PushNotificationService';
 import { pathWithoutFragment } from '$lib/utils/logSanitize';
 import type { SignOutCause } from '$lib/stores/signOutCause';
+import {
+  adoptVisitorAnswer,
+  hasDurableLocalState,
+  isVisitorAccount,
+  takeVisitorChoice,
+} from '$lib/stores/visitorSession';
 import { getClientAppVersion, isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { openCustomTab, type CustomTabOutcome } from '$lib/services/customTabsCommands';
 import {
@@ -458,6 +464,45 @@ export function setSignOutHandler(fn: (() => void) | null): void {
   _signOutHandler = fn;
 }
 
+/**
+ * The ending of a PASSING-COMPUTER session (docs/wiki/visitor-sign-in.md): erases everything the
+ * account left on this browser, its own `clearAuth` included (which ends the session on the server,
+ * and with it the device). Registered by the app shell, which owns the live session the erasure tears
+ * down first; `account` is the leaving account.
+ */
+type VisitorSignOutHandler = (account: string) => Promise<void>;
+let _visitorSignOutHandler: VisitorSignOutHandler | null = null;
+
+/** Registers (or, with null, removes) the passing-computer ending - see {@link signOutByChoice}. */
+export function setVisitorSignOutHandler(fn: VisitorSignOutHandler | null): void {
+  _visitorSignOutHandler = fn;
+}
+
+/**
+ * Ends the signed-in account's session the way its KIND requires, and answers whether it did it the
+ * passing-computer way. A passing computer keeps nothing: the erasure runs (and signs out); any
+ * other session signs out keeping its stores, by the user's decision. ONE decision for every control
+ * a person signs out with (the navbar, the dashboard, the PIN gate).
+ *
+ * An account marked as a passing one with no ending registered is a defect of the shell, accused at
+ * error: the plain sign-out still ends the session on the server (and so the device), but the local
+ * copy stays until the next visit's session check erases it.
+ */
+export async function endSessionByChoice(cause: SignOutCause): Promise<void> {
+  const account = currentUserId();
+  if (account && isVisitorAccount(account)) {
+    if (_visitorSignOutHandler) {
+      alog(`signout of a passing-computer session (${cause}) - erasing this browser's copy`);
+      await _visitorSignOutHandler(account);
+      return;
+    }
+    console.error(
+      '[VISITOR] passing-computer sign-out with no erasure registered - the local copy stays until the next visit'
+    );
+  }
+  await clearAuth(cause);
+}
+
 /** Records that a live refresh credential exists again, voiding both verdicts above. */
 function noteRefreshCredentialAlive(): void {
   _refreshCredentialProvenDead = false;
@@ -674,15 +719,55 @@ export async function startOidcLogin(
  *   of the request that produced it (a new tab, a PWA handing off), so it was never posted.
  * - `code-refused`: core-service answered `OIDC_PKCE_REFUSED` or `OIDC_CODE_REFUSED` - MiConnect
  *   would not redeem the code (spent, expired, or a verifier that does not match).
+ * - `visitor-refused`: a passing-computer sign-in of an account this browser already keeps durably
+ *   (review of #4427): the session the server just opened is ended, nothing local is touched, and the
+ *   person is told to sign that account out first.
  * The message is already localized; the callback page renders it on `instanceof`, never on its text.
  */
-export type OidcSignInFailure = 'verifier-lost' | 'code-refused';
+export type OidcSignInFailure = 'verifier-lost' | 'code-refused' | 'visitor-refused';
 
 /** A sign-in failure classified where it is known - see {@link OidcSignInFailure}. */
 export class OidcSignInError extends Error {
   constructor(readonly failure: OidcSignInFailure) {
-    super(failure === 'verifier-lost' ? m.auth_oidc_verifier_lost() : m.auth_oidc_code_refused());
+    super(
+      failure === 'verifier-lost'
+        ? m.auth_oidc_verifier_lost()
+        : failure === 'visitor-refused'
+          ? m.auth_visitor_refused_durable()
+          : m.auth_oidc_code_refused()
+    );
     this.name = 'OidcSignInError';
+  }
+}
+
+/**
+ * Refuses a PASSING-COMPUTER sign-in of an account this browser already keeps durably (owner
+ * decisions of 2026-12-03, item 6, as amended by the review of #4427): this computer is the person's,
+ * so nothing is taken over and nothing is wiped. The account is known only from the server's answer,
+ * so the session it just opened is ended at once - it named no device, so its ending retires nothing -
+ * and the session is never adopted: no token is kept, no store is opened.
+ *
+ * The logout is answered or not: either way nothing local changes, and a session the server did not
+ * end dies at its own deadline (it is a passing one), which the line says.
+ */
+async function refuseVisitorOnDurableBrowser(userId: string): Promise<void> {
+  console.warn(
+    `[VISITOR] passing sign-in refused: this browser keeps ${userId.slice(0, 8)} durably - ending the session just opened, nothing local touched`
+  );
+  try {
+    const res = await fetch(`${coreUrl()}/api/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (res.ok) alog(`visitor refused: the session just opened is ended (${res.status})`);
+    else
+      awarn(
+        `visitor refused: logout answered ${res.status} - the passing session ends at its own deadline`
+      );
+  } catch (e) {
+    awarn(
+      `visitor refused: logout unreachable (${String(e)}) - the passing session ends at its own deadline`
+    );
   }
 }
 
@@ -787,6 +872,7 @@ async function handleOidcCallbackUnderway(
       code,
       redirect_uri: redirectUri,
       ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
+      ...(takeVisitorChoice() ? { visitor: true } : {}),
     }),
   });
   console.debug('[auth] core-service response status:', res.status);
@@ -835,6 +921,13 @@ async function handleOidcCallbackUnderway(
   }
 
   const data = (await res.json()) as SignedInSession;
+  if (data.visitor === true && hasDurableLocalState(data.user.id)) {
+    await refuseVisitorOnDurableBrowser(data.user.id);
+    throw new OidcSignInError('visitor-refused');
+  }
+  // THE SESSION'S KIND IS THE SERVER'S ANSWER, never the box the page remembers: recorded before the
+  // session is adopted, so nothing this account writes on this browser predates the mark.
+  adoptVisitorAnswer(data.user.id, data.visitor === true);
   await adoptSignedInSession(data, 'miconnect');
   console.debug('[auth] handleOidcCallback complete');
   return data.user;
@@ -853,6 +946,11 @@ export interface SignedInSession {
    * stored nowhere on the server, which keeps only its class - see {@link schoolMailAddress}.
    */
   school_mail?: string;
+  /**
+   * Present only on a passing-computer sign-in (owner decision of 2026-12-03): nothing of this
+   * account stays on this browser once the session ends (docs/wiki/visitor-sign-in.md).
+   */
+  visitor?: true;
   user: {
     id: string;
     email: string;
@@ -1145,7 +1243,7 @@ export async function leaveSignedOut(): Promise<void> {
 export async function signOutByChoice(): Promise<void> {
   alog('signout requested by the user');
   try {
-    await clearAuth('chosen');
+    await endSessionByChoice('chosen');
     await leaveSignedOut();
   } catch (e) {
     console.error('[auth] sign-out the user chose failed:', e);
@@ -1527,7 +1625,12 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // A 2xx that is not the API's JSON (a captive portal's `200 text/html`) is NO ANSWER: typed at the
   // throw as `NotFromApiError`, a transport failure, so the boot says "cannot reach" instead of
   // sending the user to login on a `SyntaxError`.
-  let data: { access_token: string; refresh_token?: string; avatar_token?: string };
+  let data: {
+    access_token: string;
+    refresh_token?: string;
+    avatar_token?: string;
+    visitor?: true;
+  };
   try {
     data = (await readRefreshBody(exchange, () =>
       readApiJson(res, 'POST /api/auth/refresh')
@@ -1552,6 +1655,26 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   if (localAtStart && currentUserId() !== localAtStart && _accessToken) {
     alog('refresh✗superseded by a sign-in as another account - stale answer dropped');
     return _accessToken;
+  }
+  // A PASSING SESSION IS REFUSED ON EVERY ADOPTION, NOT ONLY AT THE SIGN-IN (review of #4427): a
+  // refused sign-in whose logout was lost (or whose tab closed first) leaves its passing cookie, and
+  // the next load meets it here. Of an account this browser keeps durably it is never adopted: it is
+  // ended, and the browser is signed out keeping its stores (no passing mark is written, so the
+  // session-end reaction erases nothing). Before the token is published anywhere.
+  if (data.visitor === true) {
+    const passingSub = decodeTokenClaims(data.access_token)?.sub ?? null;
+    if (passingSub && hasDurableLocalState(passingSub)) {
+      await refuseVisitorOnDurableBrowser(passingSub);
+      _accessToken = null;
+      clearWsSessionCookie();
+      _refreshCredentialProvenDead = true;
+      _sessionEndedByDeviceRevocation = null;
+      setAvatarToken(null);
+      noteSessionAnswered(null);
+      notifySessionExpired();
+      throw new SessionExpiredError();
+    }
+    if (passingSub && !isVisitorAccount(passingSub)) adoptVisitorAnswer(passingSub, true);
   }
   // WHOSE TOKEN IS THIS? Compared with the local/MLS identity BEFORE it is published anywhere: a
   // token for another account must never reach the socket cookie, or the gateway registers this

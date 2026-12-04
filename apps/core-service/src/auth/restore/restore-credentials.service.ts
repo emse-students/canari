@@ -512,7 +512,7 @@ export class RestoreCredentialsService implements OnModuleInit, OnModuleDestroy 
       // ending names exactly the row THIS delete removed: a concurrent revocation that won the
       // delete has recorded the ending itself.
       const [ended] = (await manager.query(
-        `DELETE FROM auth_sessions WHERE id = $1 RETURNING id, "userId", "deviceId"`,
+        `DELETE FROM auth_sessions WHERE id = $1 RETURNING id, "userId", "deviceId", visitor`,
         [sessionId]
       )) as [EndedSession[], number];
       const queued = await this.pushEnd.enqueue(manager, ended, 'restored');
