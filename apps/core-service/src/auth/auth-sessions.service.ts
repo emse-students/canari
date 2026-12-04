@@ -11,31 +11,83 @@ import { EndedSession, SessionEndCause, SessionPushEndService } from './session-
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 /**
- * How long the previous `jti` stays acceptable after a rotation.
+ * Which rule answers the previous token, decided by what the CLIENT declares on its refresh - never by
+ * a version it is guessed to run (docs/wiki/sessions.md, "A client that does not declare the receipt
+ * keeps the 60 s clock").
  *
- * Two tabs (or a retried request whose response was lost) can present the same
- * refresh cookie within milliseconds of each other. Exactly one wins the
- * rotation; without this window the loser looks like a thief and the honest
- * user is signed out. A minute is far shorter than the 7-day token it protects.
+ * - `receipt`: the client publishes its access token only once the rotated refresh token is durable,
+ *   and its web tabs refresh one at a time under a Web Lock, so the use of that access token PROVES
+ *   the receipt, and the previous token is answered until then, and never for less than the clock
+ *   ({@link isPreviousTokenAnswerable}).
+ * - `clock`: a client that does not declare it - a web tab still running the bundle loaded before the
+ *   deploy, which is never reloaded on its own, or a native build older than the protocol. It neither
+ *   holds the lock nor waits for its write, so a receipt proven by a sibling tab says nothing about
+ *   it: it keeps the rule it was built against, EXACTLY - the previous token answered for
+ *   {@link LEGACY_ROTATION_GRACE_SECONDS} after the rotation, whatever the receipt, and never longer.
  */
-export const ROTATION_GRACE_SECONDS = 60;
+export type RefreshProtocol = 'receipt' | 'clock';
 
 /**
- * Whether `presented` is the `jti` the session's last rotation replaced, still inside
- * {@link ROTATION_GRACE_SECONDS}. ONE predicate for every caller that accepts that token: the
- * refresh itself, and a restore-key registration racing it (docs/wiki/account-restore.md).
+ * The window a `clock` client's previous token is answered for after the rotation: the rule every
+ * release before the receipt protocol applied to every client, kept for those that do not declare it.
+ * Not a timer on the receipt path - the receipt rule never reads it.
  */
-export function isPreviousTokenInGrace(
-  row: Pick<AuthSession, 'previousTokenId' | 'rotatedAt'>,
+export const LEGACY_ROTATION_GRACE_SECONDS = 60;
+
+/**
+ * Whether `presented` is the `jti` the session's last rotation replaced AND is still answered under
+ * the rule the client declared ({@link RefreshProtocol}). ONE predicate for every caller that accepts
+ * that token: the refresh itself, and a restore-key registration racing it (docs/wiki/account-restore.md).
+ *
+ * NEVER WIDER THAN EITHER RULE, so dropping or adding the declaration buys a holder of a stolen
+ * previous token nothing beyond what that rule gives the legitimate client: without it, at most the
+ * 60 s every release gave; with it, until the current token is used (which the owner's next request
+ * does) and never less than those same 60 s - the union of two rules anyone may already pick.
+ *
+ * THE GRACE ENDS ON A FACT, NEVER ON A CLOCK (docs/wiki/sessions.md, "The previous token is answered
+ * until the current one is proven received"). A rotation's answer can be lost - a phone suspended with
+ * the request in flight, a deadline that abandoned it - and the client then comes back, minutes or days
+ * later, with the token it sent. Until the token that rotation issued has been USED
+ * ({@link AuthSession.tokenReceivedAt}, written by {@link AuthSessionsService.isLive} from the access
+ * token minted beside it), nobody is known to hold it, and the previous token's holder is answered with
+ * it. From that use on - and once the 60 s every release answered have passed - a second holder of
+ * the previous token is a fork, and a replay as before.
+ */
+export function isPreviousTokenAnswerable(
+  row: Pick<AuthSession, 'previousTokenId' | 'tokenReceivedAt' | 'rotatedAt'>,
   presented: string,
+  protocol: RefreshProtocol,
   now: Date
 ): boolean {
-  return (
-    row.previousTokenId === presented &&
+  if (row.previousTokenId === null || row.previousTokenId === undefined) return false;
+  if (row.previousTokenId !== presented) return false;
+  const insideClock =
     row.rotatedAt !== null &&
     row.rotatedAt !== undefined &&
-    now.getTime() - row.rotatedAt.getTime() <= ROTATION_GRACE_SECONDS * 1000
-  );
+    now.getTime() - row.rotatedAt.getTime() <= LEGACY_ROTATION_GRACE_SECONDS * 1000;
+  // NEVER SHORTER THAN THE CLOCK, the mirror of the old-bundle race: an undeclared tab (no lock) may
+  // rotate and USE its answer while a declaring tab, inside its own lock, presents the same previous
+  // token. The receipt alone would call that a replay where every release answered it; a thief gains
+  // nothing, since anyone may choose either rule.
+  if (protocol === 'receipt') return !isCurrentTokenReceived(row) || insideClock;
+  return insideClock;
+}
+
+/**
+ * Whether the receipt on the row speaks for its CURRENT token: one is recorded, and it is not older
+ * than the last rotation. A receipt counts only for the rotation it FOLLOWS - an order of events,
+ * not a duration. This release clears the receipt in the rotating statement, but a release that
+ * predates the column rotates without touching it: the old core-service still serving between the
+ * deploy's migrations and its `up -d`, or after a rollback. Without the order, a row backfilled by
+ * migration 039 and then rotated by that code would carry a stale receipt, and its previous token -
+ * a client whose answer was lost - would be an immediate replay.
+ */
+export function isCurrentTokenReceived(
+  row: Pick<AuthSession, 'tokenReceivedAt' | 'rotatedAt'>
+): boolean {
+  if (row.tokenReceivedAt === null || row.tokenReceivedAt === undefined) return false;
+  if (row.rotatedAt === null || row.rotatedAt === undefined) return true;
+  return row.tokenReceivedAt.getTime() >= row.rotatedAt.getTime();
 }
 
 /**
@@ -48,6 +100,19 @@ export function isPreviousTokenInGrace(
  */
 export const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
+/**
+ * The one WHERE of the receipt write: the token named is still current, and no receipt recorded since
+ * its rotation ({@link isCurrentTokenReceived}).
+ * Exported so the in-memory spec can recognise it.
+ */
+export const RECEIPT_WHERE =
+  'id = :id AND "tokenId" = :tokenId AND ("tokenReceivedAt" IS NULL OR "tokenReceivedAt" < "rotatedAt")';
+
+/** Whole seconds from `then` to `now`, as the replay and reissue lines print it; `never` when unset. */
+function secondsSince(then: Date | null | undefined, now: Date): string {
+  return then ? `${Math.round((now.getTime() - then.getTime()) / 1000)}s` : 'never';
+}
+
 /** Client facts recorded on the session, refreshed on every rotation. */
 export interface SessionClientInfo {
   userAgent?: string | null;
@@ -58,7 +123,10 @@ export interface SessionClientInfo {
 export type RotateResult =
   /** The presented `jti` was current: the session now expects `tokenId`. */
   | { status: 'rotated'; tokenId: string; expiresAt: Date }
-  /** The presented `jti` was the previous one, inside the grace window: hand back the current token unchanged. */
+  /**
+   * The presented `jti` was the previous one and the current token has not been proven received: hand
+   * back the current token unchanged (the SAME `jti`, never a new one).
+   */
   | { status: 'reissued'; tokenId: string; expiresAt: Date }
   /** The presented `jti` is neither: two holders share one cookie, so the session was destroyed. */
   | { status: 'replayed' }
@@ -183,12 +251,18 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
    *
    * The rotation is a single conditional UPDATE, so two concurrent refreshes
    * cannot both win: the second finds `tokenId` already changed, falls through
-   * to the classification below, and lands in the grace window rather than in
-   * the replay branch.
+   * to the classification below, and is answered with the current token rather
+   * than read as a replay - as long as that token has not been proven received
+   * ({@link isPreviousTokenAnswerable}).
+   *
+   * The rotation clears {@link AuthSession.tokenReceivedAt} in the SAME statement that changes
+   * `tokenId`, so a receipt can only ever be recorded against the token it names: the receipt write
+   * is conditional on `tokenId` too ({@link isLive}).
    */
   async rotate(
     sessionId: string,
     presentedTokenId: string,
+    protocol: RefreshProtocol,
     client: SessionClientInfo = {}
   ): Promise<RotateResult> {
     const now = new Date();
@@ -202,6 +276,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         tokenId: nextTokenId,
         previousTokenId: presentedTokenId,
         rotatedAt: now,
+        tokenReceivedAt: null,
         lastUsedAt: now,
         expiresAt,
         userAgent: truncateUserAgent(client.userAgent),
@@ -242,8 +317,22 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       return { status: 'unknown' };
     }
 
-    if (isPreviousTokenInGrace(row, presentedTokenId, now)) {
-      this.logger.debug(`Concurrent refresh accepted sid=${sessionId} (grace window)`);
+    // AN ANSWER, NOT A WRITE: the row is not touched, so the classification above and a receipt
+    // recorded at the same instant serialize either way - this answer is then the one that came first.
+    if (isPreviousTokenAnswerable(row, presentedTokenId, protocol, now)) {
+      if (protocol === 'clock') {
+        // The rule every release applied before the receipt: a concurrent refresh inside the window.
+        this.logger.debug(
+          `Concurrent refresh accepted sid=${sessionId} protocol=clock (60 s window) rotatedAgo=${secondsSince(row.rotatedAt, now)}`
+        );
+        return { status: 'reissued', tokenId: row.tokenId, expiresAt: row.expiresAt };
+      }
+      // Said at `log`, not `debug`: past a race of two tabs (milliseconds) this is a client that lost
+      // the answer of its last rotation and would have been signed out by the 60 s clock this replaced -
+      // the count of these lines is what the fix is measured by.
+      this.logger.log(
+        `Refresh answered from the previous token sid=${sessionId} rotatedAgo=${secondsSince(row.rotatedAt, now)} - the current one was never used, so its answer was lost or is still in flight`
+      );
       return {
         status: 'reissued',
         tokenId: row.tokenId,
@@ -260,15 +349,13 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       return { ended: (res.affected ?? 0) > 0 ? [row] : [], result: undefined };
     });
     // Two causes end here and look identical from outside: the previous token presented AFTER the
-    // window (a client that lost the response of its last rotation, e.g. a suspended phone) and a
-    // token spent two or more rotations ago (the credential genuinely forked). Say which, and how
-    // long ago the last rotation was, because nothing else on the server can separate them.
+    // current one was used (its holder is not the one who received the rotation - a fork, or a
+    // client whose credential reverted on disk AFTER it used the new one) and a token spent two or more
+    // rotations ago. Say which, how long ago the last rotation was and how long ago the current token
+    // was first used, because nothing else on the server can separate them.
     const kind = row.previousTokenId === presentedTokenId ? 'previous' : 'older';
-    const ago = row.rotatedAt
-      ? `${Math.round((now.getTime() - row.rotatedAt.getTime()) / 1000)}s`
-      : 'never';
     this.logger.warn(
-      `Refresh token replay detected sid=${sessionId} user=${row.userId} presented=${kind} rotatedAgo=${ago} - session revoked`
+      `Refresh token replay detected sid=${sessionId} user=${row.userId} presented=${kind} protocol=${protocol} rotatedAgo=${secondsSince(row.rotatedAt, now)} currentReceivedAgo=${secondsSince(row.tokenReceivedAt, now)} - session revoked`
     );
     return { status: 'replayed' };
   }
@@ -281,9 +368,59 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
    * compared too because an idle-expired row may not have been swept yet. A restore-key registration
    * asks a stricter question of the same row (also the presented refresh `jti`) -
    * `RestoreCredentialsService.isLiveSessionOf`.
+   *
+   * With `receivedTokenId` - the refresh `jti` the access token was minted beside (its `rti` claim) -
+   * a live answer is also the PROOF that the session's current refresh token reached its holder,
+   * since the two travelled in one response and the client publishes the access token only once the
+   * refresh token is durable: the first such use is recorded ({@link recordReceipt}), and the
+   * previous token stops being answerable ({@link isPreviousTokenAnswerable}). Same read, one more
+   * write per rotation.
    */
-  async isLive(sessionId: string, userId: string, now: Date = new Date()): Promise<boolean> {
-    return this.liveRow({ id: sessionId, userId }, now);
+  async isLive(
+    sessionId: string,
+    userId: string,
+    now: Date = new Date(),
+    receivedTokenId?: string
+  ): Promise<boolean> {
+    if (receivedTokenId === undefined) return this.liveRow({ id: sessionId, userId }, now);
+    const row = await this.sessions.findOne({
+      where: { id: sessionId, userId },
+      select: { id: true, expiresAt: true, tokenId: true, tokenReceivedAt: true, rotatedAt: true },
+    });
+    if (row === null || row.expiresAt.getTime() <= now.getTime()) return false;
+    if (row.tokenId === receivedTokenId && !isCurrentTokenReceived(row)) {
+      await this.recordReceipt(sessionId, receivedTokenId, now);
+    }
+    return true;
+  }
+
+  /**
+   * Records that the session's CURRENT refresh token has reached its holder - the fact that ends the
+   * previous token's acceptance ({@link isPreviousTokenAnswerable}). Once per rotation: conditional on
+   * the token still being current and on no receipt being recorded since its rotation, so a receipt for a token a
+   * concurrent rotation has replaced writes nothing, and a second request carrying the same access
+   * token writes nothing either.
+   *
+   * A failure is LOGGED AND SWALLOWED, because its only consequence is the safe one: the previous
+   * token stays answerable until the next use records it. Failing the request instead would turn a
+   * bookkeeping write into a refused API call.
+   */
+  private async recordReceipt(sessionId: string, tokenId: string, now: Date): Promise<void> {
+    try {
+      const res = await this.sessions
+        .createQueryBuilder()
+        .update(AuthSession)
+        .set({ tokenReceivedAt: now })
+        .where(RECEIPT_WHERE, { id: sessionId, tokenId })
+        .execute();
+      this.logger.debug(
+        `Refresh token received sid=${sessionId} recorded=${(res.affected ?? 0) > 0 ? 'yes' : 'no (rotated or recorded since)'} - its previous token is a replay from now on`
+      );
+    } catch (e) {
+      this.logger.warn(
+        `Refresh token receipt NOT recorded sid=${sessionId} - the previous token stays answerable until the next use: ${e instanceof Error ? e.message : String(e)}`
+      );
+    }
   }
 
   /**

@@ -2093,7 +2093,7 @@ Settled 2026-08-04 (WP-SESS-1, WP-SESS-2), SHIPPED in all four apps. Read [sessi
 before touching any login, cookie or rotation.
 
 - **A cookie whose content IS the identity it claims is not a credential, it is a form field.**
-- **A replayed rotating token is TWO holders of one cookie** - revoke the session, with a grace window, and settle the race in ONE conditional `UPDATE`.
+- **A replayed rotating token is TWO holders of one cookie** - revoke the session, with a grace, and settle the race in ONE conditional `UPDATE`. **The grace ends on a FACT, never a clock:** the previous token is answered until the current one is proven RECEIVED - the first use of the access token minted beside it, which the client publishes only once the refresh token is durable. A 60 s clock signed out every phone suspended with its rotation in flight (nine sessions in 48 h, 2026-12-02); "until the current refresh token is presented" would collapse into "one generation behind is always fine" and let two holders run in lockstep ([sessions](sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)).
 - **An empty key can fail OPEN or CLOSED and you cannot guess which.** Decide explicitly.
 - **Rotation makes DURABILITY part of the protocol** - force the write where the rotation happens and AWAIT it; on Android the cookie jar reaches disk only on `CookieManager.flush()`.
 - **A dead session is an ANSWER** - never retry the request anonymously, or "you are logged out" renders as "there is nothing here". Reach the verdict in ONE place.

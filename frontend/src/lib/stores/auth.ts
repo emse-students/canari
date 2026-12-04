@@ -76,6 +76,15 @@ import {
   writeNativeRefreshToken,
 } from '$lib/stores/nativeRefreshToken';
 
+/**
+ * The query parameter by which this refresh declares the receipt protocol; its twin is
+ * `REFRESH_RECEIPT_PARAM` in `apps/core-service/src/auth/refresh-transport.ts`, which reads anything
+ * but this exact value as the 60 s clock.
+ */
+export const REFRESH_RECEIPT_PARAM = 'receipt';
+/** The declaring value - see {@link REFRESH_RECEIPT_PARAM}. */
+export const REFRESH_RECEIPT_VALUE = '1';
+
 const OIDC_STATE_KEY = 'canari_oidc_state';
 const OIDC_RETURN_KEY = 'canari_oidc_return';
 /**
@@ -185,30 +194,29 @@ let _noNetworkSpellFailure: TransportFailureError | RequestDeadlineError | null 
  * How long a refresh waits for its response head before it is a transport failure
  * ({@link RequestDeadlineError}), never an answer - so it can never log anyone out.
  *
- * THE ROTATION IS WHAT PICKS THE NUMBER. The server rotates the refresh token on RECEIPT, so a
+ * THE ROTATION IS WHY A DEADLINE IS SAFE HERE. The server rotates the refresh token on RECEIPT, so a
  * deadline can abandon a refresh the server already executed and lose the new token. That loses the
- * RESPONSE, not the session: the replaced token stays valid for `ROTATION_GRACE_SECONDS` (60 s,
- * `apps/core-service/src/auth/auth-sessions.service.ts`), and presenting it again inside that window
- * is answered with the CURRENT token, rotating nothing - PROVIDED it is presented again inside
- * that window.
+ * RESPONSE, not the session: the replaced token is answered with the CURRENT one, rotating nothing,
+ * for as long as no access token minted beside the current one has been used
+ * (`isPreviousTokenAnswerable`, `apps/core-service/src/auth/auth-sessions.service.ts`) - and this
+ * client publishes that access token only once the refresh token is durable (`_doRefresh`), so a
+ * lost answer is never proven received. No clock: the grace ends on that fact, not after 60 s
+ * (docs/wiki/sessions.md).
  *
- * NOTHING ELSE GUARANTEES A NEXT REFRESH, so the refresh re-sends itself, ONCE, at once, with the
- * SAME credential ({@link REFRESH_DEADLINE_RESENDS}) - the stored copy where the client carries it
- * (`X-Canari-Refresh`), the jar's current cookie otherwise. A cold start's `hasStoredSession` swallows the
- * failure and leaves the user on the login screen, the no-network gate holds refreshes until a
- * reconnect, and a backgrounded app makes no call at all - so "the next caller is the retry" could
- * leave a rotation lost until the grace ran out and the next refresh revoked the session as a replay.
- * The re-send is safe by the server's construction: a first request that never arrived means the
- * re-send rotates normally; one that did arrive means the re-send gets the grace answer. Never a
- * double rotation. The bound that must fit in the 60 s grace is the RE-SEND'S ARRIVAL, which the
- * server sees about one deadline (20 s) after the rotation the first request caused - not the 40 s
- * the two deadlines take in total.
+ * The refresh still re-sends itself, ONCE, at once, with the SAME credential
+ * ({@link REFRESH_DEADLINE_RESENDS}) - the stored copy where the client carries it
+ * (`X-Canari-Refresh`), the jar's current cookie otherwise - because a cold start's
+ * `hasStoredSession` swallows the failure and would leave the user on the login screen for a link
+ * that is merely slow. The re-send is safe by the server's construction: a first request that never
+ * arrived means the re-send rotates normally; one that did arrive means the re-send is answered with
+ * the token it issued. Never a double rotation. **One case is accepted:** an abandoned original
+ * delivered to the server AFTER the re-send rotated AND this client used that answer reads as a
+ * second holder and revokes the session - any retry of a rotating request has that case.
  *
  * It is the read class's number and the call is labelled `read`, on purpose: what the deadline policy
  * needs is a call that may be re-sent once without a second effect, which is what a GET is and what
- * this POST is inside the grace. With NO deadline the same lost response is worse, not safer: an
- * engine that gives up after minutes has also spent the grace, and the next refresh is read as a
- * replay and revokes the session.
+ * this POST is while its answer is unreceived. With NO deadline a stalled link holds every request of
+ * a cold open behind this one for as long as the engine tolerates, minutes.
  */
 export const REFRESH_DEADLINE_MS = DEADLINE_MS.read;
 
@@ -1208,10 +1216,147 @@ export async function refresh(fetchImpl: typeof fetch = fetch, why?: string): Pr
     throw _noNetworkSpellFailure;
   }
   if (_pendingRefresh) return _pendingRefresh;
-  _pendingRefresh = _doRefresh(fetchImpl, why).finally(() => {
+  _pendingRefresh = withRefreshLock(() => _doRefresh(fetchImpl, why)).finally(() => {
     _pendingRefresh = null;
   });
   return _pendingRefresh;
+}
+
+/**
+ * The Web Lock every realm of this origin takes around a refresh - see {@link withRefreshLock}. ONE
+ * name for the origin, not one per account: what it guards is the refresh COOKIE, and a browser
+ * profile holds exactly one whatever account each tab believes it shows.
+ */
+export const REFRESH_LOCK_NAME = 'canari-refresh';
+
+/**
+ * How long reading the refresh answer's BODY may take once its head is in. The head deadline stops
+ * at the head ({@link fetchUnderDeadline}), which is right for a transfer of any size - but this body
+ * is a few hundred bytes read INSIDE {@link REFRESH_LOCK_NAME}, so an unbounded read would hold every
+ * other tab. The read class's number, like the head's.
+ */
+export const REFRESH_BODY_DEADLINE_MS = DEADLINE_MS.read;
+
+/**
+ * How long a refresh HOLDING {@link REFRESH_LOCK_NAME} can last at most, by its own bounds: every
+ * head it may send ({@link REFRESH_DEADLINE_RESENDS} re-sends, each under
+ * {@link REFRESH_DEADLINE_MS}) plus the read of the answer's body ({@link REFRESH_BODY_DEADLINE_MS}).
+ * A realm WAITING for the lock waits exactly that long, so it gives up only on a holder that has
+ * outlived every bound it has - one stuck in something unbounded (the native credential write, which
+ * no second realm shares, or a tab the engine froze mid-refresh).
+ */
+export const REFRESH_LOCK_WAIT_MS =
+  (REFRESH_DEADLINE_RESENDS + 1) * REFRESH_DEADLINE_MS + REFRESH_BODY_DEADLINE_MS;
+
+/**
+ * Runs `run` holding {@link REFRESH_LOCK_NAME}, so two tabs never refresh at once.
+ *
+ * WHY: the server answers the PREVIOUS refresh token only until the current one is proven received
+ * (docs/wiki/sessions.md). Two tabs that refreshed side by side used to present the same cookie: one
+ * won the rotation, and the other - if the winner had already USED its answer - was read as a second
+ * holder and the session was revoked. Under the lock the second tab waits for the first to finish;
+ * its request leaves after the winner's `Set-Cookie` reached the shared jar, so it presents the
+ * CURRENT token and rotates normally. The race is removed, not healed. `_pendingRefresh` stays the
+ * single flight inside one realm; this is the one across realms.
+ *
+ * BOTH SIDES ARE BOUNDED. The hold: every head under its deadline, and the body read under
+ * {@link REFRESH_BODY_DEADLINE_MS} (`readRefreshBody`) - the head deadline alone stops at the head.
+ * The wait: {@link REFRESH_LOCK_WAIT_MS}, the holder's own worst case, after which the waiting realm
+ * fails with a {@link RequestDeadlineError} - a transport failure, never a sign-out - and its next
+ * caller asks again. Refreshes are SERIAL across tabs, so N tabs opening at once complete in at most
+ * N x {@link REFRESH_LOCK_WAIT_MS} for the last of them, and in N round trips on a live link. The
+ * browser releases a lock whose realm is closed or discarded.
+ *
+ * WITHOUT `navigator.locks` the refresh runs unlocked, correct in ONE realm. Said once per realm, and
+ * said for what it is: in a native shell (WebKitGTK on Linux lacks the API) it is EXPECTED - Tauri
+ * runs one webview and no other JS context refreshes (`sessions.md`, "A replay line says WHICH replay
+ * it was"); on a web origin it is a real gap - two tabs keep the race, answered by the server only
+ * while the winner has not used its token.
+ */
+async function withRefreshLock<T>(run: () => Promise<T>): Promise<T> {
+  const locks =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { locks?: LockManager }).locks
+      : undefined;
+  if (!locks) {
+    if (!_refreshLockAbsenceSaid) {
+      _refreshLockAbsenceSaid = true;
+      if (isTauri()) {
+        alog(
+          'refresh lock: navigator.locks unavailable in this native shell - one realm, expected'
+        );
+      } else {
+        awarn(
+          'refresh lock: navigator.locks unavailable on a web origin - two tabs may refresh at once and present one cookie'
+        );
+      }
+    }
+    return run();
+  }
+  // Asked first WITHOUT waiting, so the log says when another realm held it - a fact the lock
+  // manager states, not a duration guessed from a clock.
+  const NOT_TAKEN = Symbol('not-taken');
+  const immediate = (await locks.request(REFRESH_LOCK_NAME, { ifAvailable: true }, (lock) =>
+    lock ? run() : NOT_TAKEN
+  )) as T | typeof NOT_TAKEN;
+  if (immediate !== NOT_TAKEN) return immediate;
+  const asked = Date.now();
+  alog(
+    'refresh lock: another realm is refreshing - waiting for it, then presenting the cookie it left'
+  );
+  const wait = new AbortController();
+  let expired = false;
+  const timer = setTimeout(() => {
+    expired = true;
+    wait.abort();
+  }, REFRESH_LOCK_WAIT_MS);
+  try {
+    return (await locks.request(REFRESH_LOCK_NAME, { signal: wait.signal }, async () => {
+      clearTimeout(timer);
+      alog(`refresh lock: taken after ${Date.now() - asked}ms`);
+      return run();
+    })) as T;
+  } catch (e) {
+    if (!expired) throw e;
+    awarn(
+      `refresh✗lock not granted after ${REFRESH_LOCK_WAIT_MS}ms - another realm holds it past every bound of a refresh`
+    );
+    throw new RequestDeadlineError(
+      'read',
+      REFRESH_LOCK_WAIT_MS,
+      'POST',
+      '/api/auth/refresh (waiting for another tab)',
+      0
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Whether the absence of `navigator.locks` was already said in this realm. */
+let _refreshLockAbsenceSaid = false;
+
+/**
+ * Reads the refresh answer's body under {@link REFRESH_BODY_DEADLINE_MS}: on expiry the exchange is
+ * aborted (releasing the stream where the engine honours the signal) and the read rejects with a
+ * {@link RequestDeadlineError} - a transport failure, never an answer, so no caller logs anyone out.
+ * The race against the timer is what makes it hold on an engine whose body ignores the signal.
+ */
+async function readRefreshBody<T>(exchange: AbortController, read: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expiry = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      exchange.abort();
+      reject(
+        new RequestDeadlineError('read', REFRESH_BODY_DEADLINE_MS, 'POST', '/api/auth/refresh', 0)
+      );
+    }, REFRESH_BODY_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([read(), expiry]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string> {
@@ -1222,8 +1367,17 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // client that should have carried one and did not, which is a defect in the store write. A query
   // parameter rather than a second custom header: the header would need its own CORS allowance on
   // four services, and this needs none.
+  //
+  // `receipt=1` DECLARES that this code takes part in the receipt protocol - it publishes the access
+  // token only after the rotated refresh token is durable, and a web tab refreshes under the
+  // cross-tab lock (`withRefreshLock`) - so the server may answer the previous token until the current
+  // one is used. A tab still running a bundle older than this one sends nothing and is judged by the
+  // 60 s clock it was built against (docs/wiki/sessions.md). The declaration and the behaviour ship in
+  // one bundle, which is why it is this code that says it and not a version the server compares.
   const endpoint =
-    `${coreUrl()}/api/auth/refresh` + `?clientVersion=${encodeURIComponent(getClientAppVersion())}`;
+    `${coreUrl()}/api/auth/refresh` +
+    `?clientVersion=${encodeURIComponent(getClientAppVersion())}` +
+    `&${REFRESH_RECEIPT_PARAM}=${REFRESH_RECEIPT_VALUE}`;
   alog(`refresh→ ${endpoint}${why ? ` (${why})` : ''}`);
   const t0 = Date.now();
   // WHO WAS SIGNED IN WHEN THIS ASKED: a sign-in completing while the request is in flight changes
@@ -1266,6 +1420,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // copy where we carry it (`carried` is read once above), the jar's current cookie otherwise (an
   // aborted request delivered no `Set-Cookie`) - inside this shared promise so
   // the single flight holds - see `REFRESH_DEADLINE_MS` for why that can never rotate twice.
+  const exchange = new AbortController();
   const send = (): Promise<Response> =>
     trackedFetch(
       fetchImpl,
@@ -1276,6 +1431,8 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
         // credential, and where it does not the header carries it and the flag costs nothing.
         credentials: 'include',
         headers: carried ? { [REFRESH_HEADER]: carried } : undefined,
+        // Alive past the head: `readRefreshBody` aborts it when the body overruns its deadline.
+        signal: exchange.signal,
       },
       { requestClass: 'read', deadlineMs: REFRESH_DEADLINE_MS }
     );
@@ -1329,12 +1486,14 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     // ...and only when core-service SAID it: an edge's HTML 403 (a WAF ban page, a portal) is a
     // verdict on the network path, never on the credential, so it is transient like a 5xx. Read
     // from Nest's error envelope, not the header alone: an edge can answer in JSON too.
-    const origin = await refusalOrigin(res);
+    const origin = await readRefreshBody(exchange, () => refusalOrigin(res));
     if ((res.status === 401 || res.status === 403) && origin === 'gateway') {
       // The proof, latched: only a new credential can change this answer. WHY it is dead is latched
       // with it, from the refusal's CODE and the device it NAMES - the one cause a device answers
       // with a full reset, and only when the device named is itself.
-      const revoked = revokedDeviceOfRefusal(await readRefusalBody(res));
+      const revoked = revokedDeviceOfRefusal(
+        await readRefreshBody(exchange, () => readRefusalBody(res))
+      );
       _refreshCredentialProvenDead = true;
       _sessionEndedByDeviceRevocation = revoked;
       // The session is PROVEN gone, so the server refuses its avatar token too - drop it. A transport
@@ -1355,7 +1514,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
       // `refusalOrigin` - built for destructive readings - calls it the edge's.
       const coded =
         responseOrigin(res) === 'gateway'
-          ? codedRefusalOf(await readRefusalBody(res))
+          ? codedRefusalOf(await readRefreshBody(exchange, () => readRefusalBody(res)))
           : { code: null, maintenanceMessage: null };
       throw new TransientAnswerError(res.status, coded.code, coded.maintenanceMessage);
     }
@@ -1370,11 +1529,17 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // sending the user to login on a `SyntaxError`.
   let data: { access_token: string; refresh_token?: string; avatar_token?: string };
   try {
-    data = (await readApiJson(res, 'POST /api/auth/refresh')) as typeof data;
+    data = (await readRefreshBody(exchange, () =>
+      readApiJson(res, 'POST /api/auth/refresh')
+    )) as typeof data;
   } catch (e) {
     _accessToken = null;
     clearWsSessionCookie();
-    awarn(`refresh✗not the API ${Date.now() - t0}ms: ${String(e)}`);
+    awarn(
+      e instanceof RequestDeadlineError
+        ? `refresh✗body deadline ${Date.now() - t0}ms - the head came, the body did not: no answer`
+        : `refresh✗not the API ${Date.now() - t0}ms: ${String(e)}`
+    );
     throw e;
   }
   // The body is read across an await too.
@@ -1392,20 +1557,13 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // token for another account must never reach the socket cookie, or the gateway registers this
   // device's id under it (measured 2026-10-10, see `tokenIdentity.svelte.ts`).
   const identityOk = checkTokenIdentity(data.access_token, currentUserId());
-  if (identityOk) {
-    _accessToken = data.access_token;
-    setWsSessionCookie(data.access_token);
-    // The avatar token rides with the access token, minted for the same session (`avatarUrl.ts`).
-    setAvatarToken(data.avatar_token);
-  } else {
-    _accessToken = null;
-    clearWsSessionCookie();
-    setAvatarToken(null);
-  }
-  // The credential ROTATED. Where we carry it ourselves, the new value must be on disk before this
-  // function returns: the server will refuse the old one from now on, and 60 s later will read it as
-  // a REPLAY and delete the session row. A server that answered 200 without one would leave this
-  // device holding a token it has just invalidated, so say so rather than storing nothing.
+  // The credential ROTATED. Where we carry it ourselves, the new value must be on disk BEFORE the
+  // access token minted beside it is published below: the server reads the first use of that access
+  // token as the proof this client RECEIVED the new refresh token, and from then on reads the old one
+  // as a REPLAY that deletes the session row (docs/wiki/sessions.md). Published first, a request
+  // could prove a receipt that a process death during the write then undoes. A server that answered
+  // 200 without one would leave this device holding a token it has just invalidated, so say so
+  // rather than storing nothing.
   if (bodyTransport) {
     if (data.refresh_token) {
       await writeNativeRefreshToken(data.refresh_token);
@@ -1420,15 +1578,27 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
       );
     }
   }
-  // The refresh token ROTATED: the cookie the server just set is the only one it will accept from
-  // now on, and the previous one becomes a replay 60 s later. On Android that cookie is in WebView
-  // memory only, so a process death before Chromium's own commit timer would hand the next cold
-  // start the superseded value and get the session revoked (WP-ANDROID-SESS-1).
+  // The refresh token ROTATED: the cookie the server just set is the only one it will accept once the
+  // access token below is used. On Android that cookie is in WebView memory only, so a process death
+  // before Chromium's own commit timer would hand the next cold start the superseded value and get
+  // the session revoked (WP-ANDROID-SESS-1).
   await flushAndroidCookies('refresh');
-  // AND ACROSS THE TWO WRITES ABOVE: a sign-out begun during them has already dropped the token set
-  // above, and what follows (the credential declared alive, the identity restored) must not undo it.
+  // AND ACROSS THE TWO WRITES ABOVE: a sign-out begun during them must not see the token published,
+  // and what follows (the credential declared alive, the identity restored) must not undo it.
   const droppedAfterWrites = supersededBySignOut('answer');
   if (droppedAfterWrites) throw droppedAfterWrites;
+  // ONLY NOW, with the refresh token durable, is the access token handed to any caller: its first
+  // use is the receipt on which the server stops answering the previous refresh token.
+  if (identityOk) {
+    _accessToken = data.access_token;
+    setWsSessionCookie(data.access_token);
+    // The avatar token rides with the access token, minted for the same session (`avatarUrl.ts`).
+    setAvatarToken(data.avatar_token);
+  } else {
+    _accessToken = null;
+    clearWsSessionCookie();
+    setAvatarToken(null);
+  }
   // The session answered AND rotated, so both the verdict and the latch are void.
   noteRefreshCredentialAlive();
 
