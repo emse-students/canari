@@ -1470,6 +1470,17 @@ and `authentik/flows/stage.py` at the `version/2026.8.0` tag, not assumed):
   unset, `/flows/-/default/invalidation/` takes the first invalidation flow by slug the request may
   run (`ToDefaultFlow` -> `Flow.with_policy`, ordered by slug) - which `canari-passing-leave` would
   have become, signing every user out of the CAS. `test-end-session.py` asserts the resolution.
+  **Naming it is also a fallback for providers, and that changes one case**: in the pinned
+  `2026.8.6` image, the OIDC end-session view takes `provider.invalidation_flow or
+  brand.flow_invalidation` (`end_session.py`, and the same expression in SAML SLO `sp_slo.py` and
+  WS-Federation; the LDAP unbind slug and the session-end page's "sign out of authentik" link read
+  the brand flow too). A provider with NO invalidation flow, which answered `404` while the brand's
+  was unset, now runs `default-invalidation-flow` - a full MiConnect sign-out. Every
+  blueprint-managed provider names its own (`50-providers.yaml`: the three Canari providers
+  `miconnect-invalidation-signout`, the wiki `miconnect-invalidation-mino`, the five others
+  `default-provider-invalidation-flow`; the archives entry is `state: absent`), so none is
+  affected. Providers made by hand outside the blueprints were not listed: production was not read
+  for this.
 - **A `post_logout_redirect_uri` is refused without an `id_token_hint`** once the provider lists any
   `logout` redirect URI, and refused unless it matches one exactly (strict). The hint's expiry is
   NOT checked. Hence core-service returns MiConnect's id_token from `/api/auth/oidc/callback`, and

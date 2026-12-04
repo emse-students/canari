@@ -20,7 +20,7 @@ import {
   startNewPageForTests,
   takeCarriedPassingNotice,
 } from './passingLeave';
-import { resetPageLeavingForTests } from '$lib/utils/pageUnload';
+import { promptBeforeUnload, resetUnloadPromptsForTests } from '$lib/navigation/unloadPrompt';
 
 /**
  * THE SIGN-OUT A PASSING COMPUTER OWES ITS IDENTITY PROVIDERS IS DURABLE STATE (review of #4438).
@@ -62,7 +62,7 @@ function leave(arrivedAt: string | null) {
 
 beforeEach(() => {
   startNewPageForTests();
-  resetPageLeavingForTests();
+  resetUnloadPromptsForTests();
   localStorage.clear();
   sessionStorage.clear();
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -344,100 +344,76 @@ describe('two tabs share the marker, never the proof of a sent leg (review of #4
   });
 });
 
-describe('only a FACT says a hop was not taken (review of #4438)', () => {
-  const deps = (went: string[], arrivedAt: URL | null = null) => ({
+describe('nothing can keep a page whose hop is under way (review of #4438)', () => {
+  const deps = (went: string[], prompted: boolean[]) => ({
     authentikBase: 'https://auth.example',
     loginUrl: LOGIN,
-    arrivedAt,
-    navigate: (url: string) => went.push(url),
+    arrivedAt: null,
+    // The browser's departure: its `beforeunload` first, whose prompt any handler may ask for.
+    navigate: (url: string) => {
+      const ev = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(ev);
+      prompted.push(ev.defaultPrevented);
+      went.push(url);
+    },
   });
 
-  /** The browser's `beforeunload`, its prompt raised (an editor's unsaved changes) or not. */
-  async function beforeUnload(prompted: boolean): Promise<void> {
-    const ev = new Event('beforeunload', { cancelable: true });
-    if (prompted) ev.preventDefault();
-    window.dispatchEvent(ev);
-    // The page still runs a task after it: with a prompt raised, the member answered "Stay".
-    await new Promise((r) => setTimeout(r, 0));
-  }
-
-  it('"Stay" on the MiConnect hop: the next seam sends THE SAME hop - no flow, no false accusation', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('an editor with unsaved work raises NO prompt on a passing hop: the document goes', () => {
     localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
     owePassingLeave();
-    const went: string[] = [];
-    expect(continueOwedPassingLeave(deps(went))).toBe(true);
+    // An editor with unsaved work, registered as the map editor does.
+    const stopAsking = promptBeforeUnload();
+    try {
+      const before = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(before);
+      expect(before.defaultPrevented).toBe(true); // it does ask, ordinarily
 
-    await beforeUnload(true);
+      const went: string[] = [];
+      const prompted: boolean[] = [];
+      expect(continueOwedPassingLeave(deps(went, prompted))).toBe(true);
 
-    expect(continueOwedPassingLeave(deps(went))).toBe(true);
-    expect(went).toHaveLength(2);
-    expect(went[1]).toBe(went[0]);
-    expect(error).not.toHaveBeenCalled();
+      expect(prompted).toEqual([false]);
+      expect(new URL(went[0]!).pathname).toBe('/application/o/canari/end-session/');
+    } finally {
+      stopAsking();
+    }
   });
 
-  it('"Stay" on the FLOW hop: what it removed is put back, and the next seam sends it again', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    owePassingLeave(); // no id_token: the flow
-    const went: string[] = [];
-    expect(continueOwedPassingLeave(deps(went))).toBe(true);
-    expect(went).toEqual([FLOW]);
-    expect(passingLeaveOwed()).toBe(false);
+  it('a page the back/forward cache brings back after a hop is reloaded (its root load never settled)', () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    try {
+      localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+      owePassingLeave();
+      expect(continueOwedPassingLeave(deps([], []))).toBe(true);
 
-    await beforeUnload(true);
+      const shown = new Event('pageshow');
+      Object.defineProperty(shown, 'persisted', { value: true });
+      window.dispatchEvent(shown);
 
-    // Still owed: closing the tab now leaves the next load to finish it.
-    expect(passingLeaveOwed()).toBe(true);
-    expect(continueOwedPassingLeave(deps(went))).toBe(true);
-    expect(went).toEqual([FLOW, FLOW]);
-    expect(passingLeaveOwed()).toBe(false);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
-  it('"Stay" on the CAS hop: the marker is put back too', async () => {
-    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
-    owePassingLeave();
-    const went: string[] = [];
-    const back = new URL(`${LOGIN}?state=${owedState()}`);
-    expect(continueOwedPassingLeave(deps(went, back))).toBe(true);
-    expect(passingLeaveOwed()).toBe(false);
+  it('a pageshow that is not a return from the cache changes nothing', () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    try {
+      localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+      owePassingLeave();
+      const went: string[] = [];
+      expect(continueOwedPassingLeave(deps(went, []))).toBe(true);
 
-    await beforeUnload(true);
+      window.dispatchEvent(new Event('pageshow'));
 
-    expect(passingLeaveOwed()).toBe(true);
-    expect(continueOwedPassingLeave(deps(went))).toBe(true);
-    expect(went).toEqual([SCHOOL_CAS_LOGOUT_URL, SCHOOL_CAS_LOGOUT_URL]);
-  });
-
-  it('a pointer, a key or a visible page during a slow navigation with NO prompt says nothing', async () => {
-    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
-    owePassingLeave();
-    const went: string[] = [];
-    expect(continueOwedPassingLeave(deps(went))).toBe(true);
-
-    await beforeUnload(false);
-    window.dispatchEvent(new Event('pointerdown'));
-    window.dispatchEvent(new Event('keydown'));
-    document.dispatchEvent(new Event('visibilitychange'));
-
-    expect(continueOwedPassingLeave(deps(went))).toBe(true);
-    expect(went).toHaveLength(1);
-  });
-
-  it('a page shown again from the back/forward cache after the CAS hop is an ordinary page', () => {
-    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
-    owePassingLeave();
-    const went: string[] = [];
-    const back = new URL(`${LOGIN}?state=${owedState()}`);
-    expect(continueOwedPassingLeave(deps(went, back))).toBe(true);
-    expect(went).toEqual([SCHOOL_CAS_LOGOUT_URL]);
-
-    const shown = new Event('pageshow');
-    Object.defineProperty(shown, 'persisted', { value: true });
-    window.dispatchEvent(shown);
-
-    // The hop was taken: nothing owed any more, nothing put back, and nothing holds its navigations.
-    expect(passingLeaveOwed()).toBe(false);
-    expect(continueOwedPassingLeave(deps(went))).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+      expect(continueOwedPassingLeave(deps(went, []))).toBe(true);
+      expect(went).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

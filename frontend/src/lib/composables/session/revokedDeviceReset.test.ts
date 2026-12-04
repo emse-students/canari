@@ -880,30 +880,6 @@ describe('a passing ending owes its identity providers a sign-out, DURABLY, from
     endSession();
   });
 
-  it("a PIN unlock meeting the dead session (sessionAuth's login catch forgets the user BEFORE onSessionExpired): the refresh's own verdict owed the leave first", async () => {
-    await passingSignIn();
-    refreshAnswer = expiredRefusal;
-    const s = session('alice');
-
-    // `loginImpl` -> `getToken` -> `refresh`: the 401 announces the verdict while the user is still
-    // known (`notifySessionExpired`), and the reset it starts owes the leave.
-    await refresh().catch(() => {});
-    // Then the login's catch (sessionAuth.ts, `SessionExpiredError`): the user forgotten, then
-    // `onSessionExpired` - which finds the logout already run.
-    currentUserId.mockReturnValue(null);
-    localStorage.removeItem(SAVED_USER_KEY);
-    try {
-      (s.cb.onSessionExpired as () => void)();
-      await expect(s.settled()).resolves.toBe(true);
-    } finally {
-      currentUserId.mockReturnValue('alice');
-    }
-
-    expect(atWipe).toEqual([{ owed: true, token: ID_TOKEN }]);
-    expect(leaveAfterPassingEnding()).toBe(true);
-    endSession();
-  });
-
   it('a device_revoked frame on the passing tab (reset as `revoked`): the same leave', async () => {
     await passingSignIn();
     refreshAnswer = revokedRefusal;

@@ -249,16 +249,17 @@ silently, as the account that left. The dev readings used a password test accoun
      its own invalidation flow (`50-providers.yaml`); none is changed.
    - **A build naming no MiConnect** removes the marker and the token and says so at error.
    - **One hop per page**: once a page sent the document somewhere, every later seam of the same page
-     sends nothing (a second `assign` would replace the first). **Changed by two FACTS only**, never
-     by a pointer or a visible page during a slow navigation (which re-planned, lost the proof and
-     logged a false `never-returned`):
-     - a `beforeunload` whose prompt was raised (`defaultPrevented`: an editor's unsaved changes) and
-       a page still running a task after it: the member answered "Stay", the hop was NOT taken. What
-       the hop removed (a CAS or flow hop ends the leave before it) is PUT BACK, so the leave stays
-       owed, and the next seam sends the SAME hop again;
-     - a `pageshow` from the back/forward cache: the hop WAS taken, and the page is an ordinary one
-       again.
-     Either way no later navigation hangs on a root load waiting for a departure that is not coming.
+     sends nothing (a second `assign` would replace the first). **Nothing can keep the page**: no
+     "leave this page?" prompt is raised while a hop is under way (`navigation/unloadPrompt.ts`, the
+     ONE way the app raises one: `promptBeforeUnload` for a listener, `unloadPromptAllowed` in
+     `guardUnsavedChanges`; `unloadPrompt.callSites.test.ts` fails on any other site). The session is
+     dead, unsaved work could not be saved anyway, and a prompt would let "Stay" keep a page whose hop
+     already removed what it owed (review of #4438: the old put-back read a prompt answered "Leave" -
+     the old document runs until the new response commits - as "Stay", and wrote the previous
+     person's id_token back). So a hop is never cancelled, nothing is re-sent and nothing is put back.
+     A page the back/forward cache brings back after a hop is RELOADED (`pageshow` with `persisted`):
+     its root load waited for the departure and never settled, so it could draw no route; the reload
+     reads the store afresh.
 4. **Who sends it** (`leaveAfterPassingEnding` in `stores/auth.ts`, which answers whether it sent the
    document, so no caller ALSO goes to `/login` and races the navigation):
 
@@ -410,6 +411,12 @@ chat-delivery already carrying the route.
   reload, is adopted - token kept, mark set, its own device kept), `authSessions.nativeTransport.test.ts`
   (a 409 is a typed refusal only for a code the client knows; a 404 is not one),
   `promoteOfflineSession.test.ts` (a refused binding keeps the promotion offline and names the reason),
+  `unloadPrompt.callSites.test.ts` (a `beforeunload` listener lives only in `unloadPrompt.ts` and the
+  listening-only `pageUnload.ts`; a `beforeNavigate` that cancels is `guardUnsavedChanges`, which asks
+  the gate, or steps aside for `willUnload`), `unsavedChanges.test.ts` (no prompt once suppressed),
+  `signOutDuringLogin.test.ts` (the REAL `loginImpl` on a PIN unlock meeting a dead passing refresh:
+  its catch forgets the user before `onSessionExpired`, and a handler doing what
+  `handleSessionExpired` does still owes the leave and sends MiConnect's end-session with the hint),
   `revokedDeviceReset.test.ts` (a passing session's refusal runs the ONE reset; two
   accounts on one browser - the owner's keeps everything, including when a `device_revoked` frame or the
   owner's removal of the passing device starts the reset; a second passing sign-out still ends the
@@ -433,9 +440,9 @@ chat-delivery already carrying the route.
   gone; two tabs sharing the store, both orders: the second tab sends its own leg and never ends the
   first's, whichever comes back first reaches the CAS and the other finds nothing owed; a tab without
   a leg never concludes `never-returned`; the sending tab closed: the next tab ends it within two
-  loads; a duplicated tab ends it through the flow; "Stay" on the MiConnect, the flow and the CAS hop
-  sends the same hop again, the removed marker put back; a pointer, a key or a visible page with no
-  prompt changes nothing; a bfcache restore after the CAS hop is an ordinary page; a refused
+  loads; a duplicated tab ends it through the flow; an editor with unsaved work raises NO prompt on a
+  hop and the document goes; a bfcache restore after a hop reloads, a plain `pageshow` changes
+  nothing; a refused
   `sessionStorage` or `localStorage` write takes the flow; the flow's slug and CAS target are the
   blueprint's; a
   planted marker with a forged token ends within two loads; one hop per page; a build naming no
