@@ -475,10 +475,13 @@ decide: drawn, or unreadable with the repair asked and the badge decided (sectio
 `onSalonArrivalUncounted`), so the badge follows the read instead of preceding it. A missing seed
 with the key group drained is decided at once, as before. Safe to wait: the socket dispatcher runs
 beside the MLS queue (`void handleChannelEvent`), never inside a key-group frame. **What the wait
-must not undo**: the frame holds a `watchSalonRemovals` watch from before its open until it is
-decided, so a `channel.message.deleted` during the wait (which can only mark rows already drawn,
-the server hard-deletes) is never drawn back; and a salon left during the wait drops the frame
-undecided - not drawn, not reported, no seed asked, no badge. A waited frame lands at its place,
+must not undo**: a `channel.message.deleted` during the wait can only mark rows already drawn (the
+server hard-deletes), and the frame may then be parked in the catch-up buffer, an orphan buffer or a
+kept batch and drawn by a flush seconds later. So every live removal is recorded in a session ledger
+(`wasSalonRowRemoved`, `salonRemovals.ts`, forgotten at sign-out) that the handler AND both writers
+read - `addMessageToChat` and `batchAddMessages`, where every buffered path ends - and a removed row
+is never drawn back, whichever path it took. A salon left during the wait drops the frame undecided -
+not drawn, not reported, no seed asked, no badge. A waited frame lands at its place,
 because the chat orders by the server's `createdAt` (`insertMessageOrdered`), not by arrival. The
 first read of the key group is silent (`groupDrainedNow`): it runs for every live message, and only
 a wait that happens is logged (`[CHANNEL] live message x of y waits ...`, then `opened again after
