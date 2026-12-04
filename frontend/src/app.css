@@ -1196,6 +1196,11 @@ img[src^='/emoji/'] {
 .page-scroll-wrap {
   touch-action: pan-y pinch-zoom;
   will-change: transform;
+  /* The classic desktop scrollbar (6px, see the pointer query below) appears when a page grows past
+     the viewport and vanishes when it shrinks - a filter that shortens a list shifted every line of
+     text by that width. Reserved up front; an overlay scrollbar reserves nothing, so touch is
+     unchanged. */
+  scrollbar-gutter: stable;
 }
 
 .page-scroll-wrap.swipe-nav-dragging {
