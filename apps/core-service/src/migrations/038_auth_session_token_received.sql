@@ -16,7 +16,10 @@
 -- clearing it - the old core-service still serving between the deploy's migrations and its `up -d`,
 -- or after a rollback - which would leave a receipt that speaks for a replaced token. The new code
 -- therefore counts a receipt only when it is not older than the last rotation
--- (`isCurrentTokenReceived`), so a rollback and the deploy's own overlap stay safe.
+-- (`isCurrentTokenReceived`), so a rollback and the deploy's own overlap sign nobody out. They do
+-- LOOSEN FORK DETECTION: a row rotated by the old code counts as not received, so its spent previous
+-- token is answerable again until the client uses an access token carrying `rti` (its next request
+-- when active, up to the 7-day expiry when idle) - see 039.
 --
 -- LOCK TIMEOUT: ADD COLUMN (nullable, no default: a catalog change, no rewrite) takes ACCESS EXCLUSIVE
 -- on `auth_sessions`, which every request's verify and every session route (`requireAccessToken`)

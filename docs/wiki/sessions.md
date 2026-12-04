@@ -188,6 +188,19 @@ is refused as an `IdentitySplitError`, as it already was without the lock.
 per realm, for what it is: in a native shell (WebKitGTK on Linux lacks the API) it is EXPECTED, said
 at `log`; on a web origin it is a real gap, said at `warn` - two tabs then keep the race, answered only
 while the winner has not used its token.
+
+**THE ROLLOUT RISK: a tab still on the OLD bundle refreshes without the lock.** The lock is in the
+new bundle only, so an old tab and a new tab of one browser can still present one cookie at once. If
+the new tab wins, rotates and USES its access token (a receipt) before the old tab's request is read,
+the old tab's presentation is the previous token after its receipt - a replay, and the session is
+revoked for every tab of that browser. Under the 60 s clock this race was answered. **An old tab is
+not reloaded on a version change** (read 2026-12-04): `pollInterval: 0` (`frontend/kit.config.js`)
+leaves only SvelteKit's check of `/_app/version.json` on a resume (`visibilitychange`, `focus`), and
+a `true` there makes a full page load only of a navigation that FAILS to load; `staleBuild.ts` OFFERS
+a reload only after a lazy `import()` fails; no code reads `updated`. So the old bundle lives until
+the reader reloads, closes the tab or accepts that offer, and the window is the life of the tabs
+open at the deploy. Accepted: it needs two tabs refreshing within one round trip, with the new one
+using its answer in between, and it is the same race every web user ran before the clock existed.
 **Native shells are a single realm**: Tauri runs one webview, and no worker, Rust or Swift/Kotlin
 path calls `/api/auth/refresh` (the paths cleared by reading on 2026-10-06, below) - the lock costs
 them nothing and decides nothing. `auth.crossTab.test.ts` runs two module instances of the store over
@@ -211,10 +224,12 @@ of the reissue carries that same `rti`, so its use proves the receipt like the o
 **The migrations: 038 is plain, 039 is HELD.** 038 adds one nullable `TIMESTAMPTZ` with no default -
 a catalog change, no table rewrite - under `SET lock_timeout = '5s'` (every verify and every session
 route reads `auth_sessions`), idempotent (`ADD COLUMN IF NOT EXISTS`). 039 is its BACKFILL, kept apart
-so 038 stays schema-only for the local replay: `SET "tokenReceivedAt" = now()` where the last rotation
-is more than 60 s old and nothing is recorded yet - one statement under the same `lock_timeout`,
-idempotent (NULL rows only), measured read-only on production on 2026-12-02 at 552 rows, 494 of them
-matching, so no batching. The judge does not match an `UPDATE`, so 039 carries
+so 038 stays schema-only for the local replay: `SET "tokenReceivedAt" = now()` on a row naming a
+previous token whose last rotation is more than 60 s old OR has no `rotatedAt` at all (the clock
+required one, so such a token was never answered), and nothing is recorded yet - one statement under
+the same `lock_timeout`, idempotent (NULL rows only), measured read-only on production on 2026-12-02
+at 552 rows, 494 with a rotation older than 60 s (the NULL arm uncounted, bounded by 552), so no
+batching. The judge does not match an `UPDATE`, so 039 carries
 `-- canari:hold-for-owner` by the author's call ([cicd](cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)):
 it is approved after a pass on dev. `now()` is the database's clock and `rotatedAt` core-service's,
 on the same host: a skew moves only a rotation at the 60 s edge.
@@ -228,7 +243,12 @@ when it is not older than `rotatedAt`, and the receipt write's `WHERE` re-record
 (`"tokenReceivedAt" IS NULL OR "tokenReceivedAt" < "rotatedAt"`). This release clears the column in its
 rotating statement anyway; the order is what makes the overlap and a rollback safe
 (`refresh-receipt.integration.spec.ts`: a backfilled row rotated by a plain `UPDATE` that leaves the
-column, whose previous token is still answered).
+column, whose previous token is still answered). **What the order costs: a rollback, or the deploy's
+own overlap, is safe against sign-outs but LOOSENS FORK DETECTION.** A row the old code rotated
+counts as not received, so its spent previous token is answerable again (with the current token,
+rotating nothing) until the client uses an access token carrying `rti` - its next request for an
+active session, up to the 7-day expiry for an idle one. Accepted: the other order fails toward the
+sign-out this fixes.
 
 **Both sides of the backfill.** WITHOUT it, NULL reads as "not yet proven", so every session's spent
 previous token would become answerable again at the deploy - for an idle session up to its 7-day
@@ -244,8 +264,11 @@ release, and an idle one at its next rotation.
 from the previous token sid=... rotatedAgo=<s>` - each line is a sign-out the clock would have
 caused. A replay line now carries `currentReceivedAgo=<s>|never`, which separates a fork after receipt
 from an `older` token. The reading after the stable: two days of `grep -c 'presented=previous'`
-against the nine above, and the count of `answered from the previous token` lines with `rotatedAgo`
-over 60 s.
+against the nine above, the count of `answered from the previous token` lines with `rotatedAgo`
+over 60 s, and the `presented=previous` replay lines with a SMALL `currentReceivedAgo` (seconds): a
+client that used the new token and then presented the previous one moments later - a request it had
+abandoned at its deadline arriving after the re-send rotated and was used (the accepted case of [the re-send](#every-first-party-request-has-a-deadline-the-refresh-and-the-sign-out-included-2026-10-16)), or the old-bundle tab race above - which the rule now
+revokes where the clock answered it.
 
 ## Every first-party request has a deadline, the refresh and the sign-out included (2026-10-16)
 

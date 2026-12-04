@@ -62,13 +62,15 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     await ds.initialize();
     // The column is the MIGRATION's, not `synchronize`'s: dropped, then 038 and 039 applied over a
     // table with live rows - each TWICE, as the deploy ledger replays a file whose successor failed.
-    // Three pre-deploy rows: rotated a day ago, rotated 10 s ago, never rotated.
+    // Four pre-deploy rows: rotated a day ago, rotated 10 s ago, never rotated, and one naming a
+    // previous token with no `rotatedAt` - which the 60 s clock never answered.
     await ds.query(`ALTER TABLE auth_sessions DROP COLUMN "tokenReceivedAt"`);
     await ds.query(
       `INSERT INTO auth_sessions (id, "userId", "tokenId", "previousTokenId", "rotatedAt", "expiresAt") VALUES
        (gen_random_uuid(), 'pre-deploy-old', gen_random_uuid(), gen_random_uuid(), now() - interval '1 day', now() + interval '1 day'),
        (gen_random_uuid(), 'pre-deploy-fresh', gen_random_uuid(), gen_random_uuid(), now() - interval '10 seconds', now() + interval '1 day'),
-       (gen_random_uuid(), 'pre-deploy-unrotated', gen_random_uuid(), NULL, NULL, now() + interval '1 day')`
+       (gen_random_uuid(), 'pre-deploy-unrotated', gen_random_uuid(), NULL, NULL, now() + interval '1 day'),
+       (gen_random_uuid(), 'pre-deploy-no-clock', gen_random_uuid(), gen_random_uuid(), NULL, now() + interval '1 day')`
     );
     await ds.query(MIGRATION);
     await ds.query(MIGRATION);
@@ -116,12 +118,23 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
        WHERE "userId" LIKE 'pre-deploy-%' ORDER BY "userId"`
     );
     // A day-old rotation keeps today's verdict (its previous token is a replay); a 10 s old one is
-    // answered until the receipt, as the clock would have; an unrotated row has no previous token.
+    // answered until the receipt, as the clock would have; an unrotated row has no previous token; a
+    // previous token with no `rotatedAt` was never answered by the clock, so it is marked received.
     expect(rows).toEqual([
       { userId: 'pre-deploy-fresh', received: false },
+      { userId: 'pre-deploy-no-clock', received: true },
       { userId: 'pre-deploy-old', received: true },
       { userId: 'pre-deploy-unrotated', received: false },
     ]);
+  });
+
+  it('keeps a previous token with no rotatedAt a replay across the deploy, as the clock read it', async () => {
+    const [pre] = await ds.query(
+      `SELECT id, "previousTokenId" FROM auth_sessions WHERE "userId" = 'pre-deploy-no-clock'`
+    );
+
+    expect((await sessions.rotate(pre.id, pre.previousTokenId)).status).toBe('replayed');
+    expect(await row(pre.id)).toBeNull();
   });
 
   // THE OLD RELEASE STILL SERVES between the migrations and `up -d`, and after a rollback: its rotation

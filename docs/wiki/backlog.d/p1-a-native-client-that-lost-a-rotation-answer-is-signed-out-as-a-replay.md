@@ -6,7 +6,7 @@ Built 2026-12-02 ([sessions](../sessions.md#the-previous-token-is-answered-until
 the previous `jti` is answered with the CURRENT token, rotating nothing, until the current one is
 proven RECEIVED - the first use of the access token minted beside it, which now carries `rti` (the
 refresh `jti`); `sessionOfToken` records it in `auth_sessions."tokenReceivedAt"` (migration 038,
-additive, `lock_timeout`, idempotent; migration 039 backfills rotations older than 60 s so the deploy
+additive, `lock_timeout`, idempotent; migration 039 backfills rotations older than 60 s, and previous tokens with no `rotatedAt`, so the deploy
 keeps today's verdict for them; 038 is plain, 039 is HELD for the owner's line after a dev pass), and the rotation clears it in
 the statement that changes `tokenId`. On the web, one refresh runs across tabs under a Web Lock, so a
 second tab presents the cookie the first one left, never the previous token. The client publishes the access token only after the awaited
@@ -63,4 +63,9 @@ current used once, then the `previous`, milliseconds later: revoked; `refresh-re
 on PostgreSQL 18: the migration over a live table, twice, and a receipt racing a rotation never marking
 the token it issued) and one production reading after the stable: `grep -c 'presented=previous'` over
 two days against the nine above, and the count of `Refresh answered from the previous token` lines with
-`rotatedAgo` over 60 s - each a sign-out the clock would have caused.
+`rotatedAgo` over 60 s - each a sign-out the clock would have caused - and the `presented=previous`
+replay lines whose `currentReceivedAgo` is small (seconds): a refresh abandoned at its deadline that
+reached the server after its re-send rotated and was used, or an old-bundle tab racing a new one
+([sessions](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)) -
+the two cases the rule now revokes where the clock answered them. A count well above zero reopens
+the design.
