@@ -38,15 +38,15 @@
    * mount; the arrow's own decision (`backLinkTaken`) uses the same `backDecision`, so the label and
    * the destination cannot disagree.
    */
-  let originSection = $state<string | null>(null);
-  afterNavigate(() => {
+  function readOriginSection(): string | null {
     const { from, fromRouteId } = currentEntryOrigin();
-    originSection = backOriginSection(
-      page.url.pathname + page.url.search,
-      from,
-      '/posts',
-      fromRouteId
-    );
+    return backOriginSection(page.url.pathname + page.url.search, from, '/posts', fromRouteId);
+  }
+  // Read at once so the first paint carries the right label, and again after every arrival: the
+  // layout records the entry's origin in its own `afterNavigate`, which can land after this read.
+  let originSection = $state<string | null>(readOriginSection());
+  afterNavigate(() => {
+    originSection = readOriginSection();
     Log.d('postPage', `back label from origin ${originSection ?? 'none (feed)'}`);
   });
   const backLabel = $derived(postBackLabel(originSection));

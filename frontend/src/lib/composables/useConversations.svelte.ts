@@ -176,6 +176,7 @@ import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConvers
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
 import { currentEntryKey, memoryFor } from '$lib/navigation/historyEntry';
+import { sectionOf } from '$lib/navigation/backToOrigin';
 import { captureSelectionTurn, type SelectionTurn } from '$lib/utils/chat/selectionTurn';
 import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
@@ -493,7 +494,10 @@ export function useConversations() {
       Log.d('conversations', 'no history entry key: the open conversation is not carried');
       return;
     }
-    memoryFor(key).conversation = name;
+    const memory = memoryFor(key);
+    memory.conversation = name;
+    memory.conversationSection =
+      typeof window === 'undefined' ? undefined : sectionOf(window.location.pathname);
     Log.d('conversations', `entry ${key} left on conversation ${name.slice(0, 8)}...`);
   }
 

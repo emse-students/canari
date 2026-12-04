@@ -32,6 +32,8 @@ export interface EntryMemory {
    * it, once (`MainChatPage`); a fresh visit to the same address is another entry and has none.
    */
   conversation?: string;
+  /** The top-level section (`chat`, `communities`) whose page held that conversation. */
+  conversationSection?: string;
   /** The offset of the page scroller when the entry was last left. */
   top?: number;
   /** The content on screen then (a `data-scroll-anchor` id) and its distance from the box's top. */

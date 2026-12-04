@@ -16,6 +16,7 @@
   import { foldForSearch } from '$lib/utils/textFold';
   import { afterNavigate, goto } from '$app/navigation';
   import { currentEntryKey, memoryOf } from '$lib/navigation/historyEntry';
+  import { takeConversationToReopen } from '$lib/navigation/reopenConversation';
   import { fade } from 'svelte/transition';
   import { m } from '$lib/paraglide/messages';
   import { showToast } from '$lib/stores/toast.svelte';
@@ -1194,15 +1195,14 @@
   // entry reads it: a tap on the Chat tab is a push to another entry and opens the list, as before.
   // It runs after the layout's own `afterNavigate`, which sets the current entry. Consumed once.
   afterNavigate((nav) => {
-    if (nav.type !== 'popstate') return;
-    const memory = memoryOf(currentEntryKey());
-    const name = memory?.conversation;
-    if (!memory || !name) return;
-    delete memory.conversation;
-    if (isChannelConversationId(name) || !convs.conversations.has(name)) {
-      Log.d('chatPage', `the conversation left open (${name.slice(0, 8)}...) is not reopened here`);
-      return;
-    }
+    const name = takeConversationToReopen(
+      memoryOf(currentEntryKey()),
+      nav.type,
+      routeMode,
+      (n) => convs.conversations.has(n),
+      isChannelConversationId
+    );
+    if (!name) return;
     Log.d('chatPage', `back to the conversation left open: ${name.slice(0, 8)}...`);
     handleSelectConversation(name, 'history-back');
   });

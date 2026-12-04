@@ -17,5 +17,7 @@ describe('postBackLabel - named after where the arrow goes', () => {
     expect(postBackLabel('communities')).toBe(m.post_back_to_community());
     expect(postBackLabel('notifications')).toBe(m.post_back_to_notifications());
     expect(postBackLabel('associations')).toBe(m.common_back());
+    // The home page (`/`) is the empty section: the arrow goes there, so not the feed's label.
+    expect(postBackLabel('')).toBe(m.common_back());
   });
 });
