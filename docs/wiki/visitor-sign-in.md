@@ -117,7 +117,8 @@ is sealed:
   Keeping the conversation list in memory only for a passing account would need a second, in-memory
   implementation of the whole storage interface the session uses; the login hint therefore promises no
   more than is true: the session ends at the sign-out, at the browser's close or twelve hours after the
-  sign-in, and the messages are erased at the sign-out or at the next opening of the site.
+  sign-in, and the messages are erased at the sign-out or at the next opening of the site. Closing the
+  gap is planned: [a passing computer keeps no readable metadata after a close](backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md).
 
 The next open of the site in that browser erases the account's stores. A browser set to restore its
 previous session keeps session cookies alive across a restart: the session then continues as the

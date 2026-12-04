@@ -31,7 +31,8 @@ when it is closed. Nothing is lost, and the orphan is no longer created.
   the next visit, erases the account's local stores with the ONE device reset, scoped to that account.
   Between a closed browser and the next visit the message bodies are sealed under a key that is not on
   the disk, but the conversation list (names, read state) is stored in clear and stays readable there
-  until that visit - said as such on the login page and in [visitor-sign-in](../visitor-sign-in.md). E2EE is not weakened:
+  until that visit - said as such on the login page and in [visitor-sign-in](../visitor-sign-in.md),
+  and planned to close in [a passing computer keeps no readable metadata after a close](../backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md). E2EE is not weakened:
   the passing device is an ordinary MLS member while it lives (no server-side read path, no shared
   key), and it is removed from every tree by the members' existing revocation sweep once it ends.
 - **Principle 2, the essential is never lost**: the account's OTHER devices are untouched and keep
@@ -53,7 +54,11 @@ when it is closed. Nothing is lost, and the orphan is no longer created.
      adopted, nothing is taken over or wiped, and the person is told that this computer already keeps
      their account (`auth_visitor_refused_durable`). An ordinary sign-in will not clear that state - a
      sign-out keeps the stores by the owner's decision - so the message names the one control that
-     does: removing the device from "Sécurité & appareils" on another device.
+     does: removing the device from "Sécurité & appareils" on another device. **What the refusal does
+     cost**: the passing sign-in's cookie has already replaced the browser's durable refresh cookie for
+     that account (one cookie per browser), and the refusal ends that passing session - so the durable
+     session is no longer reachable from this browser. The person signs in again, ordinarily, and the
+     account's stores are kept.
   4. Offered in a browser only, never in the installed app, which is the person's own device - and
      core-service refuses `visitor: true` from the app's own origins.
   5. The passing account's local erasure is ALWAYS scoped to that account (review of #4427), never the
