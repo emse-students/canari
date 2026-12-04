@@ -17,8 +17,6 @@
  *
  *   CORE_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- user-write-gone.integration
  */
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { ConflictException, Logger } from '@nestjs/common';
 import * as jwt from 'jsonwebtoken';
 import type { Request, Response } from 'express';
@@ -39,23 +37,12 @@ import type { ReaderFeedPagesClient } from './reader-feed-pages.client';
 import type { UserBlocksService } from './user-blocks.service';
 import { UserRowGoneError } from './user-write';
 import { NotepadChangedException, NotepadMovedException, notepadDigest } from './notepad';
+import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
 
 jest.mock('axios');
 
 const URL = process.env.CORE_IT_DATABASE_URL;
 const JWT_SECRET = 'user-write-it-secret';
-/**
- * `session_push_endings`, as production gets it: every session end records into it. EVERY migration
- * that shapes the table, in order, read from the migrations directory - not one file named here, which
- * left this schema without 037's `"retireDevice"` and failed every session end the day it shipped.
- * (`auth_sessions` comes from its entity, so 037's other column is already there; its ALTER is a no-op.)
- */
-const MIGRATIONS_DIR = join(__dirname, '..', 'migrations');
-const PUSH_ENDINGS_MIGRATIONS = readdirSync(MIGRATIONS_DIR)
-  .filter((file) => file.endsWith('.sql'))
-  .sort()
-  .map((file) => readFileSync(join(MIGRATIONS_DIR, file), 'utf8'))
-  .filter((sql) => sql.includes('session_push_endings'));
 const maybe = URL ? describe : describe.skip;
 
 const PROFILE = {
@@ -188,10 +175,9 @@ maybe('a user write against PostgreSQL', () => {
       dropFor: async () => undefined,
     } as unknown as ReaderFeedPagesClient);
 
-    if (PUSH_ENDINGS_MIGRATIONS.length < 2) {
-      throw new Error('fewer than two migrations shape session_push_endings - the read found none');
-    }
-    for (const sql of PUSH_ENDINGS_MIGRATIONS) await ds.query(sql);
+    // `session_push_endings`, as production gets it (every session end records into it): from EVERY
+    // migration that shapes it. `auth_sessions` comes from its entity.
+    await applyMigrationsShaping(ds, 'session_push_endings', 2);
     const axios = jest.requireMock('axios') as { delete: jest.Mock };
     axios.delete = jest.fn().mockResolvedValue({ data: { removed: 0 } });
     sessions = new AuthSessionsService(

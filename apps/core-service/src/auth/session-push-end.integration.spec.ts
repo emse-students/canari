@@ -15,8 +15,6 @@
  *
  *   CORE_IT_DATABASE_URL=postgres://user:pass@localhost:5432/auth_db bun run test -- session-push-end.integration
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthSession } from './entities/auth-session.entity';
@@ -25,31 +23,12 @@ import { AuthSessionsService } from './auth-sessions.service';
 import { SessionPushEndService } from './session-push-end.service';
 import { RestoreCredentialsService } from './restore/restore-credentials.service';
 import { ACCESS_TOKEN_TTL_SECONDS, CREDENTIAL_SKEW_SECONDS } from './token-lifetimes';
+import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
 
 jest.mock('axios');
 
 const URL = process.env.CORE_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
-
-const MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '016_session_push_endings.sql'),
-  'utf8'
-);
-/** The passing-computer columns: `auth_sessions.visitor`, `session_push_endings."retireDevice"`. */
-const VISITOR_MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '037_visitor_sessions.sql'),
-  'utf8'
-);
-/** The sessions an owner's device revocation ended, read back by a refused refresh. */
-const REVOKED_MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '017_device_revoked_sessions.sql'),
-  'utf8'
-);
-/** The restore keys (WP-RESTORE-1): a restore is the one session end outside AuthSessionsService. */
-const RESTORE_MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '013_restore_credentials.sql'),
-  'utf8'
-);
 
 maybe('the push-ending outbox against PostgreSQL', () => {
   const schema = `push_end_it_${Date.now()}`;
@@ -72,18 +51,16 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     });
     await ds.initialize();
     // Applied TWICE: the deploy ledger replays a file whose successor failed.
-    await ds.query(MIGRATION);
-    await ds.query(MIGRATION);
-    await ds.query(VISITOR_MIGRATION);
-    await ds.query(VISITOR_MIGRATION);
-    // The revocation record's table is the MIGRATION's, not `synchronize`'s: dropped, then 017 run.
+    // Applied TWICE: the deploy ledger replays a file whose successor failed. From EVERY migration
+    // that shapes the table, never a file named here.
+    await applyMigrationsShaping(ds, 'session_push_endings', 2, 2);
+    // The revocation record's table is the MIGRATIONS', not `synchronize`'s: dropped, then rebuilt.
     await ds.query(`DROP TABLE device_revoked_sessions`);
-    await ds.query(REVOKED_MIGRATION);
-    await ds.query(REVOKED_MIGRATION);
-    // 013 references `users`, which only its id matters to; applied twice, like 016.
+    await applyMigrationsShaping(ds, 'device_revoked_sessions', 1, 2);
+    // The restore keys (WP-RESTORE-1), the one session end outside AuthSessionsService. Their
+    // migration references `users`, which only its id matters to; applied twice too.
     await ds.query(`CREATE TABLE users (id VARCHAR(255) PRIMARY KEY)`);
-    await ds.query(RESTORE_MIGRATION);
-    await ds.query(RESTORE_MIGRATION);
+    await applyMigrationsShaping(ds, 'restore_credentials', 1, 2);
     for (const level of ['log', 'warn', 'error', 'debug'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
     }
@@ -134,7 +111,7 @@ maybe('the push-ending outbox against PostgreSQL', () => {
       `INSERT INTO session_push_endings ("sessionId", "userId", "deviceId", cause)
        VALUES (gen_random_uuid(), 'user-1', 'phone-1', 'logout')`
     );
-    await ds.query(MIGRATION);
+    await applyMigrationsShaping(ds, 'session_push_endings', 2);
     expect(await outboxRows()).toHaveLength(1);
   });
 
