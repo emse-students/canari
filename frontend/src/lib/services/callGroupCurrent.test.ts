@@ -445,6 +445,52 @@ describe('waitForCallGroupCurrent - a pull asked, and the answers', () => {
     expect(outcome.proof).toBe('epoch-reached');
   });
 
+  it('no proof at equal epochs while a commit of ours is in flight: it moves the group; its settling proves', async () => {
+    const w = world({ local: 5, status: { groupId: 'group-1', activeEpoch: 5 } });
+    w.state.ready = true;
+    w.state.drained = true;
+    w.state.ownCommit = 'in-flight';
+    const { outcome } = start(w);
+    await flush();
+    expect(outcome.proof).toBeNull();
+    expect(w.pullsAsked).toBe(0);
+
+    // Accepted and merged: both sides at 6, and the settling wakes the wait.
+    w.state.ownCommit = 'none';
+    w.state.status = { groupId: 'group-1', activeEpoch: 6 };
+    w.applyFrame(6);
+    await flush();
+    expect(outcome.proof).toBe('epoch-reached');
+  });
+
+  it('a join of ours reaching the number the server reached by ANOTHER commit is no proof', async () => {
+    // Built on base 5, held at 6 unanswered; another member's commit moved the server to 6.
+    const w = world({ local: 6, status: { groupId: 'group-1', activeEpoch: 6 } });
+    w.state.ready = true;
+    w.state.drained = true;
+    w.state.ownCommit = 'in-flight';
+    const { outcome } = start(w);
+    await flush();
+    expect(outcome.proof).toBeNull();
+
+    // The gate refused it: the state dropped, the next attempt still coming - nothing held, no
+    // pull, no "not held" verdict.
+    w.state.held = false;
+    w.frame.fire();
+    await flush();
+    expect(outcome.proof).toBeNull();
+    expect(outcome.error).toBeNull();
+    expect(w.pullsAsked).toBe(0);
+
+    // The next attempt, on base 6, accepted: held at 7, the server at 7.
+    w.state.held = true;
+    w.state.ownCommit = 'none';
+    w.state.status = { groupId: 'group-1', activeEpoch: 7 };
+    w.applyFrame(7);
+    await flush();
+    expect(outcome.proof).toBe('epoch-reached');
+  });
+
   it('ahead and drained asks a pull; the server caught up after it proves', async () => {
     const w = world({ local: 6, status: { groupId: 'group-1', activeEpoch: 5 } });
     w.state.ready = true;

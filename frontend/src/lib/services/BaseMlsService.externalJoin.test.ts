@@ -106,17 +106,17 @@ const ownCommitState = (ctx: unknown, groupId: string): Promise<string> =>
 
 /**
  * AN EXTERNAL JOIN IS A COMMIT OF OURS, held at `base + 1` before the gate answers (openmls merges it
- * as it builds it): ABOVE the server's epoch. The call wait (`callGroupCurrent.ts`) reads that state
- * through `ownCommitState`, and judged it a fork while the join ran outside the commit lock.
+ * as it builds it): ABOVE the server's epoch. The call wait (`callGroupCurrent.ts`) reads it through
+ * `ownCommitState`: `in-flight` while its verdict window is open, and while its flight runs for a
+ * group NOT held (between two attempts). A flag left set is a call that waits for ever, so every way
+ * out clears it and wakes the group's waiters.
  */
-describe('BaseMlsService.externalJoin - a join in flight is a commit of ours in flight', () => {
+describe('BaseMlsService.externalJoin - a join of ours is a commit of ours in flight', () => {
+  const BASE = { groupInfo: 'AA==', baseEpoch: 5, activeEpoch: 5 };
+
   it('reads in-flight until the gate answered, then none, and its end wakes the group waiters', async () => {
     const ctx = makeCtx();
-    ctx.delivery.fetchGroupInfo.mockResolvedValue({
-      groupInfo: 'AA==',
-      baseEpoch: 5,
-      activeEpoch: 5,
-    });
+    ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
     let answer!: (v: unknown) => void;
     ctx.delivery.submitCommit.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 
@@ -130,6 +130,79 @@ describe('BaseMlsService.externalJoin - a join in flight is a commit of ours in 
     expect(await join).toEqual({ joined: true });
     expect(await ownCommitState(ctx, 'g')).toBe('none');
     expect(ctx.messageScheduler.noteGroupCommitSettled).toHaveBeenCalledWith('g');
+  });
+
+  it.each([
+    [
+      'a refusal',
+      (ctx: ReturnType<typeof makeCtx>) =>
+        ctx.delivery.submitCommit.mockResolvedValue({ accepted: false, reason: 'not_a_member' }),
+    ],
+    [
+      'a transport throw',
+      (ctx: ReturnType<typeof makeCtx>) =>
+        ctx.delivery.submitCommit.mockRejectedValue(new Error('Commit submission HTTP error: 502')),
+    ],
+    [
+      'a membership refusal of the base',
+      (ctx: ReturnType<typeof makeCtx>) =>
+        ctx.delivery.fetchGroupInfo.mockRejectedValue(new NotAGroupMemberError('g')),
+    ],
+  ])('%s clears it and wakes the group waiters', async (_label, arrange) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = makeCtx();
+    ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
+    arrange(ctx);
+
+    await externalJoin(ctx, 'g').catch(() => {});
+
+    expect(await ownCommitState(ctx, 'g')).toBe('none');
+    expect(ctx.messageScheduler.noteGroupCommitSettled).toHaveBeenCalledWith('g');
+    vi.restoreAllMocks();
+  });
+
+  it('between two attempts - the first refused, nothing held - the join is still coming', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = makeCtx();
+    let secondBase!: (v: unknown) => void;
+    ctx.delivery.fetchGroupInfo
+      .mockResolvedValueOnce(BASE)
+      .mockReturnValueOnce(new Promise((resolve) => (secondBase = resolve)));
+    ctx.delivery.submitCommit
+      .mockResolvedValueOnce({ accepted: false, reason: 'epoch_mismatch', currentEpoch: 6 })
+      .mockResolvedValueOnce({ accepted: true, newEpoch: 7 });
+    // One epoch per attempt, moved by the build (see the retry case below).
+    let epoch = 5;
+    ctx.getEpoch.mockImplementation(() => epoch);
+    ctx.joinByExternalCommit.mockImplementation(async () => {
+      epoch += 1;
+      return { groupId: 'g', commit: new Uint8Array([9]) };
+    });
+
+    const join = externalJoin(ctx, 'g');
+    await vi.waitFor(() => expect(ctx.delivery.fetchGroupInfo).toHaveBeenCalledTimes(2));
+    // The first attempt's window is closed and nothing is held: the flight is the fact.
+    expect(await ownCommitState(ctx, 'g')).toBe('in-flight');
+
+    secondBase({ groupInfo: 'AA==', baseEpoch: 6, activeEpoch: 6 });
+    expect(await join).toEqual({ joined: true });
+    expect(await ownCommitState(ctx, 'g')).toBe('none');
+    vi.restoreAllMocks();
+  });
+
+  it('a HELD group whose flight builds nothing holds no verdict back', async () => {
+    const ctx = makeCtx();
+    ctx.getLocalGroups.mockReturnValue(['g']);
+    let base!: (v: unknown) => void;
+    ctx.delivery.fetchGroupInfo.mockReturnValue(new Promise((resolve) => (base = resolve)));
+
+    const join = externalJoin(ctx, 'g');
+    await vi.waitFor(() => expect(ctx.delivery.fetchGroupInfo).toHaveBeenCalled());
+    expect(await ownCommitState(ctx, 'g')).toBe('none');
+
+    base(BASE);
+    expect(await join).toMatchObject({ joined: true, alreadyHeld: true });
+    expect(ctx.delivery.submitCommit).not.toHaveBeenCalled();
   });
 });
 

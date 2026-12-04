@@ -1016,12 +1016,27 @@ it, for both readers.
   - **An external join of ours in flight** is held at `base + 1` before the gate answers (openmls
     merges it while building it), ABOVE the server, and it ran outside the commit lock, so
     `ownCommitState` read `none` and a complete pull would have ended the wait `CallGroupAheadError`.
-    It is now `in-flight` while its flight runs, and the flight's end wakes the group's
-    `whenGroupFrameApplied` waiters (`MlsPerGroupScheduler.noteGroupCommitSettled`).
+    It is now `in-flight` while its verdict window is open (`externalCommitVerdict.ts`, the fact the
+    Welcome handler already reads) and, for a group NOT held, while its flight runs (between two
+    attempts the refused state is dropped and the next build is coming; a held group's flight builds
+    nothing). The window's close and the flight's end wake the group's `whenGroupFrameApplied`
+    waiters (`MlsPerGroupScheduler.noteGroupCommitSettled`). The wait reads it whether or not the
+    group is held, so a join between attempts is not judged `not-held`.
+  - **No proof while a commit of ours stands** (review of #4436). `epoch-reached` was returned before
+    the commit state was consulted: a commit staged at the server's epoch moves the group a moment
+    later, and a join built on base N, held at N+1 unanswered, matches a server another member's
+    commit moved to N+1 - the gate then refuses the join and the keys came from a fork. The proof
+    (and `drained-no-server-epoch`) now needs `ownCommitState === 'none'`.
   - **A server epoch read before the frames moved the group** (two commits applied in one wake carry
     it past the epoch read) read as AHEAD: a WARN and a needless pull before the next read healed
     it. A state above the server with nothing of ours coming is now read again at once, once per
     state; only one that holds across that fresh read is said and judged.
+  - **No group the strict gate cannot replay** (production, read only, 2026-12-04): of the 500 live
+    `dm_groups` rows, every one with an epoch above 0 has its commit log's top row at
+    `activeEpoch - 1` (424 conversations, 28 key groups, 26 "Mes notes"; the other 22 are at epoch 0
+    with no log). No live group carries a counter the pre-strict-gate bypass fast-forwarded
+    (`messaging.service.ts`, `validateCommit`), so a device one commit behind always finds the row
+    rung 1 replays. The 34 tombstones are at epoch 0 or have no log rows; no call reaches them.
   - The wait's own pull and the commit-log rung 1 run as designed: a pull only when the mailbox is
     quiet (no race with the drain), rung 1 only for a group drained BELOW the server after a listed
     pull, and only a log that answered and could not heal keeps the gap's mark for the watchdog.

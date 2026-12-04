@@ -76,7 +76,13 @@ function makeCtx(overrides: Record<string, unknown> = {}): any {
     groupDrainedWaiters: new Map(),
     groupDrainedArmed: new Set<string>(),
     // ...and the scheduler's group-idle waiters.
-    messageScheduler: { abandonGroupIdleWaiters: vi.fn(), noteGroupCommitSettled: vi.fn() },
+    messageScheduler: {
+      abandonGroupIdleWaiters: vi.fn(),
+      noteGroupCommitSettled: vi.fn(),
+      isCommittingIn: vi.fn(() => false),
+    },
+    // `ownCommitState`'s index of unresolved commits, read from the state once: none here.
+    unresolvedGroups: new Set<string>(),
     // And it cancels the add-lock expiry wakes.
     addLockExpiryWakes: new Map(),
     // And it releases the socket through the platform half, which a prototype has no body for.
@@ -283,10 +289,14 @@ describe('a join waits on the PUBLISHED FACT, not on a round', () => {
     const joined = externalJoin(ctx, 'g');
     await settle();
     expect(ctx.keyPackageRoundWaiters).toHaveLength(1);
+    // A join parked on its key package, for a group not held, is a commit of ours still coming.
+    expect(await ctx.ownCommitState('g')).toBe('in-flight');
 
     ctx.destroy();
     expect(await joined).toEqual({ joined: false, reason: 'own_key_package_unverified' });
     expect(ctx.keyPackageRoundWaiters).toHaveLength(0);
+    // Torn down, nothing of it stands: a flag left set would hold a call's wait for ever.
+    expect(await ctx.ownCommitState('g')).toBe('none');
     round.release();
   });
 

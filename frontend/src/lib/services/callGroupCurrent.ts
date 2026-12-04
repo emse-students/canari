@@ -16,8 +16,8 @@
  * - "Drained" is NOT a proof - applied is not current. The one exception is a server that answers
  *   WITHOUT an epoch (a build predating the field): then a held group drained on this link is the
  *   only fact there is, and it is accepted, said.
- * - AN OWN COMMIT OF THE GROUP (`ownCommitState`) means "something is coming", and no pull and no
- *   verdict while it stands. One IN FLIGHT (holding the MLS mutex) settles by itself and wakes the
+ * - AN OWN COMMIT OF THE GROUP (`ownCommitState`, an external join of ours included, held or not)
+ *   means "something is coming", and no pull and no verdict while it stands - the proof included. One IN FLIGHT (holding the MLS mutex) settles by itself and wakes the
  *   wait. One UNRESOLVED (kept, its outcome unknown) is settled by nothing until the next send or
  *   reconnect, so the wait asks its settlement (`settleUnresolvedCommits([group])`) once per state of
  *   the facts; still unresolved after it, the wait ends ({@link CallGroupCommitUnresolvedError}).
@@ -401,8 +401,9 @@ export function waitForCallGroupCurrent(
             target = status.activeEpoch;
           }
         }
-        const heldBefore = mls.getLocalGroups().includes(groupId);
-        const own = heldBefore ? await mls.ownCommitState(groupId) : 'none';
+        // READ WHETHER OR NOT THE GROUP IS HELD: an external join of ours between two attempts (the
+        // first refused, its state dropped) holds nothing and is still coming.
+        const own = await mls.ownCommitState(groupId);
         throwIfStopped();
         // An unresolved commit gone, the next one is a new question: its settlement may be asked.
         if (own !== 'unresolved') settleAskedFor = null;
@@ -418,7 +419,11 @@ export function waitForCallGroupCurrent(
         const state = `${local}/${target}`;
         const server = typeof target === 'number' ? target : null;
         if (server !== null) {
-          if (local === server) return 'epoch-reached';
+          // NO PROOF WHILE A COMMIT OF OURS STANDS: one staged at the server's epoch moves the group
+          // a moment later, and an external join built on an older base is held at a number the
+          // server may reach by ANOTHER member's commit - the gate then refuses the join, and keys
+          // taken there came from a fork.
+          if (local === server && own === 'none') return 'epoch-reached';
           const ahead = local !== null && local > server;
           if (ahead && own === 'none' && aheadRereadFor !== state) {
             // ABOVE A SERVER EPOCH READ BEFORE THE LOCAL ONE MOVED IS A STALE READ, not a fork: the
@@ -440,7 +445,7 @@ export function waitForCallGroupCurrent(
               );
             }
           }
-        } else if (target === 'none' && held && drained) {
+        } else if (target === 'none' && held && drained && own === 'none') {
           return 'drained-no-server-epoch';
         }
 
