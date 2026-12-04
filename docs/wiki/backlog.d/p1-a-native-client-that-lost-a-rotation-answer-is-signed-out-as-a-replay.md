@@ -75,3 +75,30 @@ its deadline that reached the server after its re-send rotated and was used
 the case the rule now revokes where the clock answered it. A count well above zero reopens the
 design. `protocol=clock` lines are old web bundles and old native builds, still judged by the 60 s
 clock.
+
+**Read on dev, `1.8.7-alpha.1`, desktop Chrome, 2026-12-04 (web half; the production reading above is
+still owed after the stable).**
+
+- Every web refresh is `POST /api/auth/refresh?clientVersion=1.8.7-alpha.1&receipt=1`.
+- The receipt follows the rotation: the row's `rotatedAt` then `tokenReceivedAt` 115 ms later, written
+  by the first use of the new access token (core: `Refresh token received sid=... recorded=yes`); a
+  second use logs `recorded=no (rotated or recorded since)`.
+- The previous token, presented 12 s after a rotation whose token was already used: answered 200 on
+  BOTH protocols (`protocol=clock`, and `receipt=1` through the never-shorter-than-the-clock floor),
+  each time with the SAME current `jti` and the row's `exp`, nothing rotated.
+- The previous token presented with `receipt=1` 70 s after the rotation, its token used: `Refresh token
+  replay detected ... presented=previous protocol=receipt rotatedAgo=70s currentReceivedAgo=70s -
+  session revoked`, 401.
+- **A false line, P3:** the `receipt=1` presentation answered by the floor logged `Refresh answered
+  from the previous token ... rotatedAgo=12s - the current one was never used, so its answer was lost
+  or is still in flight` ELEVEN seconds after core had logged the current token's receipt
+  (`recorded=yes`). The branch in `auth-sessions.service.ts` (the `log` after the `protocol ===
+  'clock'` return) names one cause for two: the receipt rule (never received) and the 60 s floor
+  (received, still inside the clock). The production reading counts only `rotatedAgo` over 60 s, so
+  its number is unaffected, but the line asserts a fact the row contradicts; it must say which arm
+  answered (`isCurrentTokenReceived` is already computed for it).
+- **Migration 039 on dev** (applied 2026-12-04 14:26:08 UTC, read-only at 14:48): of 38 session rows,
+  14 carry `tokenReceivedAt` = 039's own instant (one transaction), every one with a previous token and
+  a rotation older than the deploy minus 60 s; none with `rotatedAt IS NULL` (that arm touched
+  nothing); 20 rows never rotated (no previous token) stay NULL; 4 receipts were written later by use.
+  One `GROUP BY` over the receipt's origin settles it, and it matches the statement exactly.
