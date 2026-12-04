@@ -27,31 +27,43 @@ function fnBody(src: string, name: string): string {
   return src.slice(start, next === -1 ? undefined : start + 1 + next);
 }
 
-/** Every `clearAuth('<label>')` call in a source, in order. */
+/**
+ * Every `clearAuth('<label>')` call in a source, in order - and every `endSessionByChoice('<label>')`,
+ * the sign-out a person chose, which hands its label to `clearAuth` unless the session is a passing
+ * one (docs/wiki/visitor-sign-in.md).
+ */
 function labelsIn(src: string): string[] {
-  return [...src.matchAll(/clearAuth\('([a-z-]+)'\)/g)].map((m) => m[1]);
+  return [...src.matchAll(/(?:clearAuth|endSessionByChoice)\('([a-z-]+)'\)/g)].map((m) => m[1]);
 }
 
-/** Each exit: the file, the function that signs out, and the label it must pass. */
+/** Each exit: the file, the function that signs out, and the labels it must pass, in order. */
 const EXITS = [
-  ['lib/components/layout/ChatBackgroundService.svelte', 'handlePinSignOut', 'pin-gate'],
-  ['lib/components/shared/PlatformGateOverlay.svelte', 'handleMaintenanceLogout', 'platform-gate'],
-  ['lib/components/shared/IdentitySplitOverlay.svelte', 'handleSignOut', 'identity-split'],
-  ['lib/components/settings/SettingsDangerZone.svelte', 'handleDeleteAccount', 'account-deleted'],
-  ['lib/composables/session/sessionAuth.ts', 'runRevokedDeviceWipe', 'device-revoked'],
-  ['lib/stores/auth.ts', 'signOutByChoice', 'chosen'],
+  ['lib/components/layout/ChatBackgroundService.svelte', 'handlePinSignOut', ['pin-gate']],
+  [
+    'lib/components/shared/PlatformGateOverlay.svelte',
+    'handleMaintenanceLogout',
+    ['platform-gate'],
+  ],
+  ['lib/components/shared/IdentitySplitOverlay.svelte', 'handleSignOut', ['identity-split']],
+  ['lib/components/settings/SettingsDangerZone.svelte', 'handleDeleteAccount', ['account-deleted']],
+  [
+    'lib/composables/session/sessionAuth.ts',
+    'runRevokedDeviceWipe',
+    ['visitor-ended', 'device-revoked'],
+  ],
+  ['lib/stores/auth.ts', 'signOutByChoice', ['chosen']],
 ] as const;
 
 describe('every sign-out exit names itself', () => {
-  for (const [file, fn, label] of EXITS) {
-    it(`${fn} passes '${label}'`, () => {
-      expect(labelsIn(fnBody(read(file), fn))).toEqual([label]);
+  for (const [file, fn, labels] of EXITS) {
+    it(`${fn} passes '${labels.join("', '")}'`, () => {
+      expect(labelsIn(fnBody(read(file), fn))).toEqual([...labels]);
     });
   }
 
   it('no file signs out with a label this table does not pin', () => {
     for (const file of new Set(EXITS.map(([f]) => f))) {
-      const pinned = EXITS.filter(([f]) => f === file).map(([, , l]) => l);
+      const pinned = EXITS.filter(([f]) => f === file).flatMap(([, , l]) => [...l]);
       expect(labelsIn(read(file)).sort(), file).toEqual([...pinned].sort());
     }
   });

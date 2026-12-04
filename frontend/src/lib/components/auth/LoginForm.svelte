@@ -28,6 +28,13 @@
      * hides it.
      */
     paymentReturnHref?: string | null;
+    /**
+     * Whether "Ordinateur de passage" is offered: a browser only, never the installed app, which IS
+     * the person's own device (docs/wiki/visitor-sign-in.md).
+     */
+    offerVisitor?: boolean;
+    /** The box's state, owned by the page that starts the sign-in. */
+    visitor?: boolean;
     /** Called when the user clicks the main OIDC login button. */
     onLogin: () => void;
     /** Called when the user clicks the password test login button (store review). */
@@ -44,6 +51,8 @@
     showStoreBadges = false,
     openInAppHref = null,
     paymentReturnHref = null,
+    offerVisitor = false,
+    visitor = $bindable(false),
     onLogin,
     onPasswordLogin,
   }: Props = $props();
@@ -112,6 +121,24 @@
       </button>
 
       <p class="text-text-muted text-xs">{m.auth_secure_login()}</p>
+
+      {#if offerVisitor}
+        <!-- A passing computer: the session's device is not a durable member and ends with it
+             (owner decision of 2026-12-03, docs/wiki/visitor-sign-in.md). -->
+        <label class="flex cursor-pointer items-start gap-3 text-left select-none">
+          <input
+            type="checkbox"
+            data-visitor-sign-in
+            bind:checked={visitor}
+            disabled={isLoggingIn || loginDisabled}
+            class="border-cn-border/60 accent-accent mt-0.5 size-5 shrink-0 rounded"
+          />
+          <span>
+            <span class="text-text-main block text-sm font-medium">{m.auth_visitor_label()}</span>
+            <span class="text-text-muted block text-xs">{m.auth_visitor_hint()}</span>
+          </span>
+        </label>
+      {/if}
 
       {#if loginError}
         <div

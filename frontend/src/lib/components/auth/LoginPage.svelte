@@ -25,9 +25,13 @@
   import { m } from '$lib/paraglide/messages';
   import { pathWithoutFragment } from '$lib/utils/logSanitize';
   import { attemptRestore } from '$lib/services/restoreCredential';
+  import { rememberVisitorChoice } from '$lib/stores/visitorSession';
 
   // ─── Auth state ─────────────────────────────────────────────────────────────
   let isLoggingIn = $state(false);
+  /** "Ordinateur de passage", offered in a browser only (docs/wiki/visitor-sign-in.md). */
+  const offerVisitor = !isTauriRuntime();
+  let visitor = $state(false);
   /** Set while a restore key is being tried (WP-RESTORE-1): the busy button says so. */
   let busyLabel = $state<string | null>(null);
   let loginError = $state('');
@@ -231,6 +235,8 @@
       isLoggingIn = false;
       return false;
     }
+    // Carried across the MiConnect redirect; the server's answer decides what the session IS.
+    rememberVisitorChoice(offerVisitor && visitor);
     return true;
   }
 
@@ -315,6 +321,8 @@
   {showStoreBadges}
   {openInAppHref}
   {paymentReturnHref}
+  {offerVisitor}
+  bind:visitor
   onLogin={handleLogin}
   onPasswordLogin={handlePasswordLogin}
 />

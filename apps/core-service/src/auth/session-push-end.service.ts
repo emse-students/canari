@@ -26,24 +26,30 @@ export interface EndedSession {
   id: string;
   userId: string;
   deviceId?: string | null;
+  /** A passing-computer session: its device is retired with it (docs/wiki/visitor-sign-in.md). */
+  visitor?: boolean;
 }
 
 /**
  * Why a session ended - for the log line only. `restored`: a restore key consumed on a new phone
- * ended the session it was bound to (`RestoreCredentialsService.consume`).
+ * ended the session it was bound to (`RestoreCredentialsService.consume`). `expired`: a
+ * passing-computer session the sweep found past its idle deadline - the one expiry that is ended
+ * rather than only dropped (`AuthSessionsService.deleteExpired`).
  */
 export type SessionEndCause =
   | 'logout'
   | 'revoked-by-owner'
   | 'revoked-others'
   | 'replay'
-  | 'restored';
+  | 'restored'
+  | 'expired';
 
 interface ClaimedEnding {
   sessionId: string;
   userId: string;
   deviceId: string | null;
   cause: string;
+  retireDevice: boolean;
   attempts: number;
   endedAt: Date;
   /** When this pass was claimed: what {@link afterSuccess} compares with the tokens' expiry. */
@@ -75,6 +81,13 @@ interface ClaimedEnding {
  *
  * Every failed pass is logged at ERROR with its attempts and its age; a 400 - an address no retry
  * can fix - is accused once and the row dropped.
+ *
+ * A PASSING-COMPUTER SESSION OWES ONE MORE THING, IN THE SAME ROW (`retireDevice`, migration 037): the
+ * device it was bound to is retired on chat-delivery-service (`DELETE /api/internal/mls/devices/
+ * users/:userId/:deviceId/visitor-end`: ban `retired`, purge of its memberships, key packages and
+ * queued rows, the members' clients then remove its leaf) BEFORE the push pass, every pass, so the
+ * final pass also refuses a key package an access token minted before the end could still publish.
+ * Idempotent on chat-delivery's side; docs/wiki/visitor-sign-in.md.
  */
 @Injectable()
 export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
@@ -111,16 +124,26 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
     cause: SessionEndCause
   ): Promise<number> {
     for (const row of ended) {
+      const retireDevice = row.visitor === true && !!row.deviceId;
       await manager.query(
-        `INSERT INTO session_push_endings ("sessionId", "userId", "deviceId", cause)
-         VALUES ($1, $2, $3, $4)
+        `INSERT INTO session_push_endings ("sessionId", "userId", "deviceId", cause, "retireDevice")
+         VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT ("sessionId") DO NOTHING`,
-        [row.id, row.userId, row.deviceId ?? null, cause]
+        [row.id, row.userId, row.deviceId ?? null, cause, retireDevice]
       );
       this.logger.log(
         `[PUSH_SESSION_END] queued user=${row.userId.slice(0, 8)} ` +
-          `device=${row.deviceId ?? 'unnamed'} session=${row.id.slice(0, 8)} cause=${cause}`
+          `device=${row.deviceId ?? 'unnamed'} session=${row.id.slice(0, 8)} cause=${cause}` +
+          (retireDevice ? ' retireDevice=visitor' : '')
       );
+      if (row.visitor === true && !row.deviceId) {
+        // A passing-computer session that never named a device never published one: the client
+        // names it before its first key package (docs/wiki/visitor-sign-in.md), so there is nothing
+        // on chat-delivery to retire.
+        this.logger.log(
+          `[VISITOR] session=${row.id.slice(0, 8)} user=${row.userId.slice(0, 8)} ended before naming a device - nothing to retire`
+        );
+      }
     }
     return ended.length;
   }
@@ -161,7 +184,7 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
            ORDER BY "nextAttemptAt"
            LIMIT $2
            FOR UPDATE SKIP LOCKED)
-        RETURNING "sessionId", "userId", "deviceId", cause, attempts, "endedAt",
+        RETURNING "sessionId", "userId", "deviceId", cause, "retireDevice", attempts, "endedAt",
                   now() AS "claimedAt"`,
       [CLAIM_LEASE_SECONDS, CLAIM_BATCH]
     )) as [ClaimedEnding[], number];
@@ -200,12 +223,28 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
     return bound ?? 'none';
   }
 
+  /**
+   * Retires the device a passing-computer session was bound to: one idempotent call, answered 2xx only
+   * once the ban and the purge are written. Throws on anything else, so the pass is retried.
+   */
+  private async retireVisitorDevice(row: ClaimedEnding, who: string): Promise<void> {
+    if (!row.retireDevice || !row.deviceId) return;
+    const res = await axios.delete<{ status?: string }>(
+      chatDeliveryUrl(
+        `internal/mls/devices/users/${encodeURIComponent(row.userId)}/${encodeURIComponent(row.deviceId)}/visitor-end`
+      ),
+      { headers: this.headers(), timeout: CALL_TIMEOUT_MS }
+    );
+    this.logger.log(`[VISITOR] device retired ${who} status=${res.data?.status ?? 'unstated'}`);
+  }
+
   /** One pass for one ending, and the row's next state. Never throws: the outcome is the row. */
   private async attempt(row: ClaimedEnding): Promise<void> {
     const who =
       `user=${row.userId.slice(0, 8)} device=${row.deviceId ?? 'unnamed'} ` +
       `session=${row.sessionId.slice(0, 8)} cause=${row.cause}`;
     try {
+      await this.retireVisitorDevice(row, who);
       const ifBoundTo = await this.staleBinding(row);
       const res = await axios.delete<{ removed?: number }>(
         chatDeliveryUrl(

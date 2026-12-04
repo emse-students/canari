@@ -67,6 +67,8 @@ const { ACCOUNT_KEY } = await import('$lib/utils/accountLocalKeys');
 const { MlsDeliveryApi } = await import('$lib/mls-client/mlsDeliveryApi');
 const { answerDeviceRevokedFrame, settleSessionEndByRevocationImpl } =
   await import('./sessionAuth');
+const { adoptVisitorAnswer, isVisitorAccount, VISITOR_ACCOUNT_KEY } =
+  await import('$lib/stores/visitorSession');
 
 function deferred() {
   let resolve!: () => void;
@@ -511,5 +513,49 @@ describe('the sign-out count of a session that died', () => {
     expect(a.logs()).not.toContain('not this device');
     expect(wipeDeviceToFactory).toHaveBeenCalledTimes(1);
     expect(logouts()).toHaveLength(1);
+  });
+});
+
+describe('a passing-computer session that ends (owner decision of 2026-12-03)', () => {
+  afterEach(() => {
+    localStorage.removeItem(VISITOR_ACCOUNT_KEY);
+  });
+
+  it('an ordinary refusal of a PASSING session runs the ONE reset, then forgets the mark', async () => {
+    // The browser was closed: its session cookie is gone, the refresh is refused as any dead session.
+    refreshAnswer = expiredRefusal;
+    adoptVisitorAnswer('alice', true);
+    const s = session('');
+
+    await refresh().catch(() => {});
+    await expect(s.settled()).resolves.toBe(true);
+
+    expect(wipeDeviceToFactory).toHaveBeenCalledTimes(1);
+    expect(isVisitorAccount('alice')).toBe(false);
+    expect(s.logs()).toContain('[VISITOR] The passing-computer session of alice has ended');
+    expect(s.logs()).toContain('[VISITOR] Passing-computer reset starting');
+    expect(s.logs()).not.toContain('Revoked-device reset starting');
+  });
+
+  it('the same refusal of an ORDINARY session resets nothing - its stores are kept', async () => {
+    refreshAnswer = expiredRefusal;
+    const s = session('');
+
+    await refresh().catch(() => {});
+    await expect(s.settled()).resolves.toBe(false);
+
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+  });
+
+  it("a passing mark of ANOTHER account never erases this one's stores", async () => {
+    refreshAnswer = expiredRefusal;
+    adoptVisitorAnswer('bob', true);
+    const s = session('');
+
+    await refresh().catch(() => {});
+    await expect(s.settled()).resolves.toBe(false);
+
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+    expect(isVisitorAccount('bob')).toBe(true);
   });
 });

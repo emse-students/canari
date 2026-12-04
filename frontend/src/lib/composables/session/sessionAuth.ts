@@ -98,6 +98,7 @@ import {
 } from '$lib/stores/auth';
 import { IdentitySplitError, isIdentitySplit } from '$lib/stores/tokenIdentity.svelte';
 import { bindCurrentSessionDevice } from '$lib/services/authSessions';
+import { forgetVisitorAccount, isVisitorAccount } from '$lib/stores/visitorSession';
 import { ensureRestoreKey } from '$lib/services/restoreCredential';
 import {
   clearRestoreKey,
@@ -966,7 +967,11 @@ function storedDeviceIdOf(userId: string): string | null {
  * had just been returned to a fresh install. `tearDownLiveSession` is that step done properly, and
  * it runs BEFORE the first delete rather than alongside it.
  */
-export async function wipeRevokedDevice(ctx: SessionContext, cb: ChatSessionCallbacks) {
+export async function wipeRevokedDevice(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  why: DeviceWipeCause = 'revoked'
+) {
   if (revokedDeviceWipe) {
     cb.log('[SECURITY] Revoked-device reset already running - joined, not run twice.');
     return revokedDeviceWipe;
@@ -977,8 +982,12 @@ export async function wipeRevokedDevice(ctx: SessionContext, cb: ChatSessionCall
     cb.log('[SECURITY] Revoked-device reset already done for this device - nothing erased again.');
     return;
   }
-  cb.log('[SECURITY] Revoked-device reset starting.');
-  revokedDeviceWipe = runRevokedDeviceWipe(ctx, cb);
+  cb.log(
+    why === 'visitor'
+      ? '[VISITOR] Passing-computer reset starting - this browser keeps nothing of the account.'
+      : '[SECURITY] Revoked-device reset starting.'
+  );
+  revokedDeviceWipe = runRevokedDeviceWipe(ctx, cb, why);
   try {
     await revokedDeviceWipe;
     revokedDevicesReset.add(device);
@@ -987,8 +996,19 @@ export async function wipeRevokedDevice(ctx: SessionContext, cb: ChatSessionCall
   }
 }
 
+/**
+ * Why a device's local state is being erased whole: its owner revoked it (`revoked`), or it was a
+ * passing-computer sign-in whose session ended (`visitor`, docs/wiki/visitor-sign-in.md). ONE reset
+ * for both - only the log and the sign-out's stated cause differ.
+ */
+export type DeviceWipeCause = 'revoked' | 'visitor';
+
 /** The ordered steps of {@link wipeRevokedDevice}; the order is the mechanism. */
-async function runRevokedDeviceWipe(ctx: SessionContext, cb: ChatSessionCallbacks) {
+async function runRevokedDeviceWipe(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  why: DeviceWipeCause
+) {
   // BEFORE THE FIRST STEP, BECAUSE THE FIRST STEP IS WHAT OPENS THE DOOR. `tearDownLiveSession`
   // sets `isLoggedIn` false, and that is one of the three flags `loginImpl` reads to decide nobody
   // owns the flow - so the wipe was itself the event that let a login start and undo it. Measured on
@@ -1017,7 +1037,8 @@ async function runRevokedDeviceWipe(ctx: SessionContext, cb: ChatSessionCallback
     // marker to name the account's keystore entry, so the session end leaves them to it.
     const scope = await revokedWipeScope(userId);
     await endAccountSessionLocally(ctx, userId, cb, { eraseAccountRecords: scope === 'install' });
-    await clearAuth('device-revoked');
+    if (why === 'visitor') await clearAuth('visitor-ended');
+    else await clearAuth('device-revoked');
     if (scope === 'install') {
       await wipeDeviceToFactory();
     } else {
@@ -1111,7 +1132,20 @@ export async function settleSessionEndByRevocationImpl(
   account: string
 ): Promise<boolean> {
   const revoked = revokedDeviceOfEndedSession();
-  if (!revoked) return false;
+  if (!revoked) {
+    // A PASSING-COMPUTER SESSION THAT ENDED, WHATEVER ENDED IT - its sign-out elsewhere, a revocation,
+    // its idle deadline, or a browser closed since (its session cookie is gone): the server has ended
+    // its device, and this browser keeps nothing of the account (docs/wiki/visitor-sign-in.md). The
+    // mark was written from the server's sign-in answer, so it is a fact about THIS account here.
+    if (account && isVisitorAccount(account)) {
+      cb.log(
+        `[VISITOR] The passing-computer session of ${account.slice(0, 8)} has ended - erasing this browser's copy.`
+      );
+      await endVisitorSessionImpl(ctx, cb, account);
+      return true;
+    }
+    return false;
+  }
   if (!account) {
     cb.log(
       '[SECURITY] Session ended by a device revocation, but no account is known on this device - nothing to reset.'
@@ -1148,6 +1182,28 @@ export async function settleSessionEndByRevocationImpl(
   );
   await wipeRevokedDevice(ctx, cb);
   return true;
+}
+
+/**
+ * Ends a PASSING-COMPUTER session on this browser (docs/wiki/visitor-sign-in.md): the ONE device reset
+ * ({@link wipeRevokedDevice}, cause `visitor`) - whose own `clearAuth` ends the session on the server,
+ * and the server's outbox then retires the device - followed by the removal of the account's passing
+ * mark, once nothing of the account is left for it to name.
+ *
+ * @throws Whatever the reset throws - the caller accuses it; a passing computer whose stores remain is
+ *   never a silent outcome.
+ */
+export async function endVisitorSessionImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  account: string
+): Promise<void> {
+  if (ctx.getUserId() !== account) ctx.setUserId(account);
+  await wipeRevokedDevice(ctx, cb, 'visitor');
+  forgetVisitorAccount(account);
+  cb.log(
+    `[VISITOR] Passing-computer session of ${account.slice(0, 8)} ended - nothing of it remains here.`
+  );
 }
 
 /**
@@ -2062,6 +2118,16 @@ export async function loginImpl(
     ctx.setStorage(storageSettled.value);
     ctx.setMyDeviceId(mlsService.getDeviceId());
     cb.log(`MLS identity initialised (device: ${ctx.getMyDeviceId()})`);
+    // A PASSING COMPUTER NAMES ITS DEVICE TO ITS SESSION BEFORE IT PUBLISHES ANYTHING: the session's
+    // ending retires the device it is bound to (docs/wiki/visitor-sign-in.md), so a key package
+    // published by an unnamed device would be a device nothing ends - the orphan this exists to stop.
+    // Awaited, and a refusal fails the login: nothing is published past this line without the binding.
+    // An offline session binds on promotion, before its connection publishes (`promoteOfflineSession`).
+    if (!offlineSession && isVisitorAccount(ctx.getUserId())) {
+      cb.log('[VISITOR] Naming this device to its passing session before anything is published.');
+      await bindCurrentSessionDevice(ctx.getMyDeviceId());
+      stopIfSignedOut('visitor-device-binding');
+    }
     console.log(
       `[INIT] MLS initialized for userId=${ctx.getUserId()} device=${ctx.getMyDeviceId()}`
     );
@@ -2222,7 +2288,7 @@ export async function loginImpl(
     // fully functional, it simply shows as a row of its own - so a failure is
     // reported and dropped rather than delaying a screen the user is waiting on.
     // Skipped offline: there is no token yet, and promoteOfflineSession re-runs it.
-    if (!offlineSession) {
+    if (!offlineSession && !isVisitorAccount(ctx.getUserId())) {
       void bindCurrentSessionDevice(ctx.getMyDeviceId()).catch((e) =>
         cb.log(`[WARN] Session/device binding failed: ${String(e)}`)
       );

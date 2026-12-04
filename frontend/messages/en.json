@@ -12,6 +12,8 @@
   "auth_sign_in": "Sign in",
   "auth_test_login_password": "Sign in with a password",
   "auth_secure_login": "Secure login with your Mines account",
+  "auth_visitor_label": "Shared or borrowed computer",
+  "auth_visitor_hint": "The session ends when you sign out or close the browser, and nothing of your messages stays readable on this computer. Your other devices keep everything.",
   "auth_account_erasure_pending": "This account is being deleted. Try again later to create a new one.",
   "auth_user_id_invalid": "Your sign-in identifier is not accepted by Canari. Contact the bureau.",
   "auth_account_deleted_here": "This account was deleted. Tap \"Sign out\", then sign in again to create a new one.",

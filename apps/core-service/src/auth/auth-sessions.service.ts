@@ -11,6 +11,21 @@ import { EndedSession, SessionEndCause, SessionPushEndService } from './session-
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 /**
+ * Idle lifetime of a PASSING-COMPUTER session ({@link AuthSession.visitor}, owner decision of
+ * 2026-12-03). An open tab renews its access token every hour, so a session in use never reaches it;
+ * a computer left behind with no tab open is ended this long after its last refresh - and with the
+ * session, its device (docs/wiki/visitor-sign-in.md). The ending is the credential's own deadline: past
+ * it no refresh can succeed, so nothing this device holds can act again - a proof, not a guess.
+ * Twelve hours covers a day of classes with the laptop asleep between two of them.
+ */
+export const VISITOR_SESSION_TTL_SECONDS = 12 * 60 * 60;
+
+/** The idle lifetime of a session, by its one distinguishing fact. */
+export function sessionTtlSeconds(visitor: boolean): number {
+  return visitor ? VISITOR_SESSION_TTL_SECONDS : SESSION_TTL_SECONDS;
+}
+
+/**
  * How long the previous `jti` stays acceptable after a rotation.
  *
  * Two tabs (or a retried request whose response was lost) can present the same
@@ -82,6 +97,14 @@ export interface SessionSummary {
   lastIp: string | null;
   /** The MLS device this login belongs to, or null when the client never said. */
   deviceId: string | null;
+  /** A passing-computer sign-in: its device ends with it (docs/wiki/visitor-sign-in.md). */
+  visitor: boolean;
+}
+
+/** What a fresh login says about itself beyond the client facts. */
+export interface SessionOptions {
+  /** The person ticked "ordinateur de passage" at sign-in ({@link AuthSession.visitor}). */
+  visitor?: boolean;
 }
 
 /**
@@ -154,9 +177,11 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
   /** Opens a session for a fresh login and returns the `sid`/`jti` pair the refresh JWT must carry. */
   async create(
     userId: string,
-    client: SessionClientInfo = {}
+    client: SessionClientInfo = {},
+    options: SessionOptions = {}
   ): Promise<{ sessionId: string; tokenId: string; expiresAt: Date }> {
     const now = new Date();
+    const visitor = options.visitor === true;
     const row = this.sessions.create({
       id: randomUUID(),
       userId,
@@ -165,12 +190,20 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       rotatedAt: null,
       createdAt: now,
       lastUsedAt: now,
-      expiresAt: expiryFrom(now),
+      expiresAt: expiryFrom(now, visitor),
       userAgent: truncateUserAgent(client.userAgent),
       lastIp: client.ip ?? null,
+      visitor,
     });
     const saved = await this.sessions.save(row);
-    this.logger.debug(`Session opened sid=${saved.id} user=${userId}`);
+    if (visitor) {
+      this.logger.log(
+        `[VISITOR] session opened sid=${saved.id} user=${userId.slice(0, 8)} - a passing computer: ` +
+          `idle window ${VISITOR_SESSION_TTL_SECONDS}s, its device ends with it`
+      );
+    } else {
+      this.logger.debug(`Session opened sid=${saved.id} user=${userId}`);
+    }
     return {
       sessionId: saved.id,
       tokenId: saved.tokenId,
@@ -185,14 +218,19 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
    * cannot both win: the second finds `tokenId` already changed, falls through
    * to the classification below, and lands in the grace window rather than in
    * the replay branch.
+   *
+   * `visitor` is the presented refresh token's own claim (`vis`), signed from the row at the sign-in
+   * and carried unchanged by every rotation: it picks the idle window without a read on the
+   * cold-start critical section.
    */
   async rotate(
     sessionId: string,
     presentedTokenId: string,
-    client: SessionClientInfo = {}
+    client: SessionClientInfo = {},
+    visitor = false
   ): Promise<RotateResult> {
     const now = new Date();
-    const expiresAt = expiryFrom(now);
+    const expiresAt = expiryFrom(now, visitor);
     const nextTokenId = randomUUID();
 
     const updated = await this.sessions
@@ -415,7 +453,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         .where('"userId" = :userId', {
           userId,
         })
-        .returning(['id', 'userId', 'deviceId']);
+        .returning(['id', 'userId', 'deviceId', 'visitor']);
       if (keepSessionId) qb.andWhere('id != :keep', { keep: keepSessionId });
       const res = await qb.execute();
       // Each ending is by session, so the kept session's registration is never reached.
@@ -451,7 +489,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         .delete()
         .from(AuthSession)
         .where('"userId" = :userId AND "deviceId" = :deviceId', { userId, deviceId })
-        .returning(['id', 'userId', 'deviceId']);
+        .returning(['id', 'userId', 'deviceId', 'visitor']);
       if (exceptSessionId) qb.andWhere('id != :except', { except: exceptSessionId });
       const res = await qb.execute();
       const ended = (res.raw ?? []) as EndedSession[];
@@ -494,12 +532,20 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         userAgent: row.userAgent ?? null,
         lastIp: row.lastIp ?? null,
         deviceId: row.deviceId ?? null,
+        visitor: row.visitor === true,
       }));
   }
 
   /**
    * Drops rows past their idle deadline, and the device-revocation records no refresh token can ask
    * about any more. Idempotent, so concurrent replicas may both run it.
+   *
+   * A PASSING-COMPUTER SESSION PAST ITS DEADLINE IS ENDED, NOT ONLY DROPPED: it goes through
+   * {@link endSessions} with cause `expired`, so the device it was bound to is retired in the same
+   * transaction's outbox row (docs/wiki/visitor-sign-in.md). The deadline is the credential's own:
+   * past it no refresh succeeds, so the device can never act again - the proof the retirement rests
+   * on. An ordinary session's expiry still ends nothing on chat-delivery (sessions.md: a member who
+   * only reads previews for a week keeps their push).
    *
    * A record is read only by a refresh whose token VERIFIED, and a token naming the session expires
    * at most `SESSION_TTL_SECONDS` after its last rotation, which preceded `endedAt`. Past that (plus
@@ -509,6 +555,23 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
   async deleteExpired(): Promise<number> {
     try {
       const now = Date.now();
+      const visitorsEnded = await this.endSessions('expired', async (repo) => {
+        const qb = repo
+          .createQueryBuilder()
+          .delete()
+          .from(AuthSession)
+          .where('"expiresAt" < :now AND visitor = true', { now: new Date(now) })
+          .returning(['id', 'userId', 'deviceId', 'visitor']);
+        const res = await qb.execute();
+        const ended = (res.raw ?? []) as EndedSession[];
+        return { ended, result: ended.length };
+      });
+      if (visitorsEnded > 0) {
+        this.logger.log(
+          `[VISITOR] ${visitorsEnded} passing-computer session(s) reached their idle deadline - ended, ` +
+            `their devices queued for retirement`
+        );
+      }
       const res = await this.sessions.delete({
         expiresAt: LessThan(new Date(now)),
       });
@@ -533,8 +596,8 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
 }
 
 /** Idle deadline for a session touched at `from`. */
-function expiryFrom(from: Date): Date {
-  return new Date(from.getTime() + SESSION_TTL_SECONDS * 1000);
+function expiryFrom(from: Date, visitor: boolean): Date {
+  return new Date(from.getTime() + sessionTtlSeconds(visitor) * 1000);
 }
 
 /** Keeps the stored User-Agent inside the column, and normalises "absent" to null. */

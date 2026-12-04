@@ -90,9 +90,68 @@ describe('SessionPushEndService', () => {
     // A session ends once: a second writer of the same ending adds nothing.
     expect(sql).toContain('ON CONFLICT ("sessionId") DO NOTHING');
     expect(manager.query.mock.calls.map(([, p]) => p)).toEqual([
-      [SID, 'user-1', 'phone-1', 'logout'],
-      [OLD, 'user-1', null, 'logout'],
+      [SID, 'user-1', 'phone-1', 'logout', false],
+      [OLD, 'user-1', null, 'logout', false],
     ]);
+  });
+
+  describe('a passing-computer session retires its device (owner decision of 2026-12-03)', () => {
+    const RETIRE = 'http://chat-delivery-service:3010/api/internal/mls/devices/users/user-1';
+
+    it('records the retirement only for a visitor session that named a device', async () => {
+      const { service } = make();
+      const manager = { query: jest.fn().mockResolvedValue([]) };
+
+      await service.enqueue(
+        manager as unknown as EntityManager,
+        [
+          { id: SID, userId: 'user-1', deviceId: 'web-visitor-1', visitor: true },
+          { id: OLD, userId: 'user-1', deviceId: null, visitor: true },
+        ],
+        'expired'
+      );
+
+      expect(manager.query.mock.calls.map(([, p]) => p)).toEqual([
+        [SID, 'user-1', 'web-visitor-1', 'expired', true],
+        [OLD, 'user-1', null, 'expired', false],
+      ]);
+    });
+
+    it('retires the device BEFORE the push pass, with the internal secret', async () => {
+      const { service, deleted } = make([
+        [claimed({ deviceId: 'web-visitor-1', retireDevice: true })],
+      ]);
+
+      await service.drain();
+
+      expect(axiosMock.delete.mock.calls[0][0]).toBe(`${RETIRE}/web-visitor-1/visitor-end`);
+      expect(axiosMock.delete.mock.calls[0][1]).toEqual(
+        expect.objectContaining({ headers: { 'x-internal-secret': 'internal-secret-for-tests' } })
+      );
+      expect(axiosMock.delete.mock.calls[1][0]).toBe(`${BASE}/sessions/${SID}`);
+      expect(deleted()).toEqual([[expect.any(String), [SID]]]);
+    });
+
+    it('a retirement chat-delivery did not confirm keeps the row for a retry, push pass not run', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      axiosMock.delete.mockRejectedValueOnce(
+        Object.assign(new Error('Service Unavailable'), { response: { status: 503 } })
+      );
+      const { service, deleted } = make([
+        [claimed({ deviceId: 'web-visitor-1', retireDevice: true })],
+      ]);
+
+      await service.drain();
+
+      expect(axiosMock.delete).toHaveBeenCalledTimes(1);
+      expect(deleted()).toEqual([]);
+    });
+
+    it('an ordinary ending never calls the retirement route', async () => {
+      const { service } = make([[claimed({ retireDevice: false })]]);
+      await service.drain();
+      expect(axiosMock.delete.mock.calls.map(([url]) => url)).toEqual([`${BASE}/sessions/${SID}`]);
+    });
   });
 
   it('a failing insert fails the caller transaction - it is never swallowed', async () => {

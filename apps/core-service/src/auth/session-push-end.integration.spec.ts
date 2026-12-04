@@ -35,6 +35,11 @@ const MIGRATION = readFileSync(
   join(__dirname, '..', 'migrations', '016_session_push_endings.sql'),
   'utf8'
 );
+/** The passing-computer columns: `auth_sessions.visitor`, `session_push_endings."retireDevice"`. */
+const VISITOR_MIGRATION = readFileSync(
+  join(__dirname, '..', 'migrations', '037_visitor_sessions.sql'),
+  'utf8'
+);
 /** The sessions an owner's device revocation ended, read back by a refused refresh. */
 const REVOKED_MIGRATION = readFileSync(
   join(__dirname, '..', 'migrations', '017_device_revoked_sessions.sql'),
@@ -69,6 +74,8 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     // Applied TWICE: the deploy ledger replays a file whose successor failed.
     await ds.query(MIGRATION);
     await ds.query(MIGRATION);
+    await ds.query(VISITOR_MIGRATION);
+    await ds.query(VISITOR_MIGRATION);
     // The revocation record's table is the MIGRATION's, not `synchronize`'s: dropped, then 017 run.
     await ds.query(`DROP TABLE device_revoked_sessions`);
     await ds.query(REVOKED_MIGRATION);
@@ -129,6 +136,36 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     );
     await ds.query(MIGRATION);
     expect(await outboxRows()).toHaveLength(1);
+  });
+
+  it('the sweep ends an expired passing-computer session and its outbox row retires the device', async () => {
+    const visitor = await sessions.create('user-1', {}, { visitor: true });
+    await sessions.bindDevice('user-1', visitor.sessionId, 'web-visitor-1');
+    const ordinary = await boundSession('user-1', 'phone-1');
+    await ds.query(`UPDATE auth_sessions SET "expiresAt" = now() - interval '1 second'`);
+
+    await sessions.deleteExpired();
+
+    expect(await ds.query(`SELECT id FROM auth_sessions`)).toEqual([]);
+    expect(
+      await ds.query(
+        `SELECT "sessionId", "deviceId", cause, "retireDevice" FROM session_push_endings`
+      )
+    ).toEqual([
+      {
+        sessionId: visitor.sessionId,
+        deviceId: 'web-visitor-1',
+        cause: 'expired',
+        retireDevice: true,
+      },
+    ]);
+    expect(ordinary).not.toBe(visitor.sessionId);
+
+    await dueNow();
+    await outbox.drain();
+    expect(axios.delete.mock.calls[0][0]).toContain(
+      'internal/mls/devices/users/user-1/web-visitor-1/visitor-end'
+    );
   });
 
   it('a logout commits the session delete and its ending together; a 5xx keeps the ending', async () => {

@@ -41,6 +41,11 @@ import { eraseIncomingShare } from '$lib/mobile/incomingShareSignOut';
 import { endPushRegistration } from '$lib/services/PushNotificationService';
 import { pathWithoutFragment } from '$lib/utils/logSanitize';
 import type { SignOutCause } from '$lib/stores/signOutCause';
+import {
+  adoptVisitorAnswer,
+  isVisitorAccount,
+  takeVisitorChoice,
+} from '$lib/stores/visitorSession';
 import { getClientAppVersion, isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { openCustomTab, type CustomTabOutcome } from '$lib/services/customTabsCommands';
 import {
@@ -450,6 +455,45 @@ export function setSignOutHandler(fn: (() => void) | null): void {
   _signOutHandler = fn;
 }
 
+/**
+ * The ending of a PASSING-COMPUTER session (docs/wiki/visitor-sign-in.md): erases everything the
+ * account left on this browser, its own `clearAuth` included (which ends the session on the server,
+ * and with it the device). Registered by the app shell, which owns the live session the erasure tears
+ * down first; `account` is the leaving account.
+ */
+type VisitorSignOutHandler = (account: string) => Promise<void>;
+let _visitorSignOutHandler: VisitorSignOutHandler | null = null;
+
+/** Registers (or, with null, removes) the passing-computer ending - see {@link signOutByChoice}. */
+export function setVisitorSignOutHandler(fn: VisitorSignOutHandler | null): void {
+  _visitorSignOutHandler = fn;
+}
+
+/**
+ * Ends the signed-in account's session the way its KIND requires, and answers whether it did it the
+ * passing-computer way. A passing computer keeps nothing: the erasure runs (and signs out); any
+ * other session signs out keeping its stores, by the user's decision. ONE decision for every control
+ * a person signs out with (the navbar, the dashboard, the PIN gate).
+ *
+ * An account marked as a passing one with no ending registered is a defect of the shell, accused at
+ * error: the plain sign-out still ends the session on the server (and so the device), but the local
+ * copy stays until the next visit's session check erases it.
+ */
+export async function endSessionByChoice(cause: SignOutCause): Promise<void> {
+  const account = currentUserId();
+  if (account && isVisitorAccount(account)) {
+    if (_visitorSignOutHandler) {
+      alog(`signout of a passing-computer session (${cause}) - erasing this browser's copy`);
+      await _visitorSignOutHandler(account);
+      return;
+    }
+    console.error(
+      '[VISITOR] passing-computer sign-out with no erasure registered - the local copy stays until the next visit'
+    );
+  }
+  await clearAuth(cause);
+}
+
 /** Records that a live refresh credential exists again, voiding both verdicts above. */
 function noteRefreshCredentialAlive(): void {
   _refreshCredentialProvenDead = false;
@@ -779,6 +823,7 @@ async function handleOidcCallbackUnderway(
       code,
       redirect_uri: redirectUri,
       ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
+      ...(takeVisitorChoice() ? { visitor: true } : {}),
     }),
   });
   console.debug('[auth] core-service response status:', res.status);
@@ -827,6 +872,9 @@ async function handleOidcCallbackUnderway(
   }
 
   const data = (await res.json()) as SignedInSession;
+  // THE SESSION'S KIND IS THE SERVER'S ANSWER, never the box the page remembers: recorded before the
+  // session is adopted, so nothing this account writes on this browser predates the mark.
+  adoptVisitorAnswer(data.user.id, data.visitor === true);
   await adoptSignedInSession(data, 'miconnect');
   console.debug('[auth] handleOidcCallback complete');
   return data.user;
@@ -845,6 +893,11 @@ export interface SignedInSession {
    * stored nowhere on the server, which keeps only its class - see {@link schoolMailAddress}.
    */
   school_mail?: string;
+  /**
+   * Present only on a passing-computer sign-in (owner decision of 2026-12-03): nothing of this
+   * account stays on this browser once the session ends (docs/wiki/visitor-sign-in.md).
+   */
+  visitor?: true;
   user: {
     id: string;
     email: string;
@@ -1137,7 +1190,7 @@ export async function leaveSignedOut(): Promise<void> {
 export async function signOutByChoice(): Promise<void> {
   alog('signout requested by the user');
   try {
-    await clearAuth('chosen');
+    await endSessionByChoice('chosen');
     await leaveSignedOut();
   } catch (e) {
     console.error('[auth] sign-out the user chose failed:', e);

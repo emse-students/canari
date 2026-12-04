@@ -13,7 +13,12 @@ import * as jwt from 'jsonwebtoken';
 import { mintAvatarToken } from './avatar-token';
 import { AuthController } from './auth.controller';
 import { UserRowGoneError } from '../users/user-write';
-import type { AuthSessionsService, RotateResult } from './auth-sessions.service';
+import {
+  SESSION_TTL_SECONDS,
+  VISITOR_SESSION_TTL_SECONDS,
+  type AuthSessionsService,
+  type RotateResult,
+} from './auth-sessions.service';
 
 const JWT_SECRET = 'test-secret-not-the-production-one';
 
@@ -262,7 +267,7 @@ describe('AuthController sessions', () => {
 
       await controller.refreshToken(req, out.res);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything());
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), false);
       const cookie = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
         sid: string;
         jti: string;
@@ -490,6 +495,40 @@ describe('AuthController sessions', () => {
    * `am force-stop` with a single `refresh 200`. These pin the seam that closes that gap, because a
    * device round trip is otherwise the only witness to it.
    */
+  describe('refresh of a passing-computer session', () => {
+    it('rotates with the visitor window and keeps the claim and the session cookie', async () => {
+      sessions.rotate.mockResolvedValue({
+        status: 'rotated',
+        tokenId: 'jti-2',
+        expiresAt: new Date(Date.now() + 1000),
+      } as RotateResult);
+      const req = makeReq({
+        cookies: {
+          canari_refresh: signRefresh({
+            sub: 'user-1',
+            type: 'refresh',
+            sid: 'sid-1',
+            jti: 'jti-1',
+            vis: true,
+          }),
+        },
+      });
+      const out = makeRes();
+
+      await controller.refreshToken(req, out.res);
+
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), true);
+      const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
+        vis?: boolean;
+        exp: number;
+        iat: number;
+      };
+      expect(claims.vis).toBe(true);
+      expect(claims.exp - claims.iat).toBe(VISITOR_SESSION_TTL_SECONDS);
+      expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBeUndefined();
+    });
+  });
+
   describe('refresh transport', () => {
     const rotated: RotateResult = {
       status: 'rotated',
@@ -506,7 +545,7 @@ describe('AuthController sessions', () => {
 
       const body = await controller.refreshToken(req, out.res);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything());
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), false);
       // Without this the client has nothing to persist, and the next cold start is a fresh login.
       expect(body.refresh_token).toBeDefined();
       const next = jwt.verify(body.refresh_token as string, JWT_SECRET) as { jti: string };
@@ -562,7 +601,7 @@ describe('AuthController sessions', () => {
 
       const body = await controller.refreshToken(req, out.res);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything());
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything(), false);
       // It is still TOLD to carry it from now on: that is how an updated client stops needing the shim.
       expect(body.refresh_token).toBeDefined();
     });
@@ -749,6 +788,68 @@ describe('AuthController sessions', () => {
         makeRes().res
       );
       expect(body.id_token).toBe('h.idtoken.s');
+    });
+
+    describe('a passing-computer sign-in (owner decision of 2026-12-03)', () => {
+      async function signIn(visitor: unknown) {
+        authentikAnswers('h.idtoken.s');
+        const out = makeRes();
+        const body = await callbackController().oidcCallback(
+          {
+            code: 'c',
+            redirect_uri: 'https://canari.example/auth/callback',
+            code_verifier: 'v'.repeat(43),
+            ...(visitor === undefined ? {} : { visitor }),
+          } as never,
+          makeReq({ origin: 'https://canari.example' }),
+          out.res
+        );
+        return { body, out };
+      }
+
+      it('opens a visitor session, says so, and sets a browser-session cookie', async () => {
+        const { body, out } = await signIn(true);
+        expect(sessions.create).toHaveBeenCalledWith('user-1', expect.anything(), {
+          visitor: true,
+        });
+        expect(body.visitor).toBe(true);
+        // No Max-Age: closing the browser drops the credential.
+        expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBeUndefined();
+        const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
+          vis?: boolean;
+          exp: number;
+          iat: number;
+        };
+        expect(claims.vis).toBe(true);
+        expect(claims.exp - claims.iat).toBe(VISITOR_SESSION_TTL_SECONDS);
+      });
+
+      it('leaves an ordinary sign-in exactly as it was', async () => {
+        const { body, out } = await signIn(undefined);
+        expect(sessions.create).toHaveBeenCalledWith('user-1', expect.anything(), {
+          visitor: false,
+        });
+        expect(body.visitor).toBeUndefined();
+        expect(out.cookieOptions['canari_refresh']?.['maxAge']).toBe(SESSION_TTL_SECONDS * 1000);
+        const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as { vis?: boolean };
+        expect(claims.vis).toBeUndefined();
+      });
+
+      it('refuses a visitor field that is not a boolean', async () => {
+        authentikAnswers('h.idtoken.s');
+        const err = await callbackController()
+          .oidcCallback(
+            {
+              code: 'c',
+              redirect_uri: 'https://canari.example/auth/callback',
+              visitor: 'yes',
+            } as never,
+            makeReq({ origin: 'https://canari.example' }),
+            makeRes().res
+          )
+          .catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(BadRequestException);
+      });
     });
 
     /** A users service whose upsert answers the row as stored, with `mailClass`. */
@@ -1144,6 +1245,7 @@ describe('AuthController sessions', () => {
           userAgent: 'Firefox',
           lastIp: '10.0.0.1',
           deviceId: 'web-a-b',
+          visitor: false,
         },
         {
           id: 'sid-2',
@@ -1153,6 +1255,7 @@ describe('AuthController sessions', () => {
           userAgent: null,
           lastIp: null,
           deviceId: null,
+          visitor: true,
         },
       ]);
 
@@ -1171,6 +1274,7 @@ describe('AuthController sessions', () => {
       const { sessions: listed } = await controller.listSessions(req);
 
       expect(listed.map((s) => s.current)).toEqual([false, true]);
+      expect(listed.map((s) => s.visitor)).toEqual([false, true]);
     });
 
     it('binds the calling session to the device the client names', async () => {
