@@ -12,6 +12,8 @@ read "Retour à la conversation", tap it (and, separately, the Android Back): th
 screen, not the list. Then open a post from the feed (label "Retour aux publications") and cold-open
 a post link (same label).
 
+**2026-12-04, `1.8.7-alpha.1` (Mi 9T), the conversation half PASSES** ([evidence](../device-verification.md#the-mi-9t-readings-of-2026-12-04-187-alpha1-the-share-round-trip-the-back-link-the-notifications-filter-an-unnamed-group-and-a-call-answered-from-the-ring)): a post link shared into the notes conversation opened from its card shows "Retour a la conversation"; the back link and the Android Back key both returned INTO the conversation (card and composer on screen). **Still owed:** the feed-origin label ("Retour aux publications": the feed card gave no target to a DOM click, so it needs a real touch on the card's body or date), the cold-opened link, and the whole reading on the iPhone 12 (TestFlight had no `1.8.7-alpha.1` build).
+
 **Read on the web (dev, `1.8.7-alpha.1`, desktop Chrome, 2026-12-04) - FAILED on one path.** A post shared
 into a conversation, its card (`a[data-shared-post]`) opened from the conversation:
 
@@ -31,4 +33,4 @@ into a conversation, its card (`a[data-shared-post]`) opened from the conversati
   be opened without a tap on its tile (a notification, a deep link) is a candidate for the same gap.
 - Not taken on the web: a post opened from the feed (the feed's comment link expands in place).
 
-The phone reading (Mi 9T, iPhone 12) is still owed.
+The share-sheet path was not read on the phones; the iPhone reading is still owed.
