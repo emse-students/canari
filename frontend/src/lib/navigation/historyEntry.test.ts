@@ -17,7 +17,10 @@ import {
   memoryFor,
   memoryOf,
   resetEntryMemory,
+  OVERLAY_ENTRY_KEY,
 } from './historyEntry';
+import { clearHistoryOverlayStack, pushHistoryOverlay } from '$lib/utils/historyOverlayStack';
+import type { SelectionCause } from '$lib/utils/chat/selectionCause';
 
 const kit = resolve(__dirname, '../../../node_modules/@sveltejs/kit/src/runtime/client');
 
@@ -60,5 +63,59 @@ describe('arriveAtEntry', () => {
   it('answers with no key for a state SvelteKit did not write', () => {
     expect(arriveAtEntry(null)).toEqual({ key: undefined, replaced: false });
     expect(currentEntryKey()).toBeUndefined();
+  });
+});
+
+describe('an overlay opened before the arrival is read (owner report, 2026-12-04)', () => {
+  const at = (n: number) => ({ [HISTORY_METADATA_KEY]: { navigationIndex: n } });
+
+  it('reads the router entry an overlay state carries', () => {
+    expect(entryKeyOf({ canariOverlay: 3, [OVERLAY_ENTRY_KEY]: 9 })).toBe(9);
+    expect(entryKeyOf({ canariOverlay: 3 })).toBeUndefined();
+    expect(entryKeyOf({ [OVERLAY_ENTRY_KEY]: '9' })).toBeUndefined();
+  });
+
+  it('metadata wins when both fields are present', () => {
+    expect(entryKeyOf({ ...at(4), [OVERLAY_ENTRY_KEY]: 9 })).toBe(4);
+  });
+
+  it('a carried key on a ghost state taken by a reused overlay is copied unchanged', () => {
+    clearHistoryOverlayStack();
+    history.replaceState(at(21), '');
+    clearHistoryOverlayStack();
+    history.replaceState({ canariOverlay: 99, canariLoad: 'other', [OVERLAY_ENTRY_KEY]: 21 }, '');
+    pushHistoryOverlay(() => {});
+    expect(entryKeyOf(history.state)).toBe(21);
+    clearHistoryOverlayStack();
+  });
+
+  /**
+   * The ways a conversation is selected (`SelectionCause`) all reach the same overlay push; the
+   * behaviour is exercised end to end in `useConversations.backOutOfLanding.svelte.test.ts`. This
+   * record is only the compile-time reminder: a new way to open one must be added here, and so be
+   * thought about against that path.
+   */
+  const causes = {
+    tap: true,
+    'notif-click': true,
+    'deep-link': true,
+    share: true,
+    'pending-open': true,
+    'reload-restore': true,
+    'history-back': true,
+    'group-create': true,
+    'channel-autoselect': true,
+  } satisfies Record<SelectionCause, true>;
+
+  it('an arrival read over an overlay keeps the router entry key, whatever selected', () => {
+    expect(Object.keys(causes)).toHaveLength(9);
+    clearHistoryOverlayStack();
+    history.replaceState(at(12), '');
+    pushHistoryOverlay(() => {});
+    expect(arriveAtEntry()).toEqual({ key: 12, replaced: false });
+    // A second overlay over the first one (a sheet over the thread) still names the same entry.
+    pushHistoryOverlay(() => {});
+    expect(entryKeyOf(history.state)).toBe(12);
+    clearHistoryOverlayStack();
   });
 });
