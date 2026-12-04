@@ -15,4 +15,4 @@ _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 - `[CallAccept] timing: joined the room` and the `E2E proven` line's suffix against the 10.7 s + 2.3 s of 1.8.2;
 - a hang-up on the connecting screen before the join: the screen closes at once, `hangup notice of ... held until its group is proven current` then the notice sent, the caller's call ended.
 
-_2026-12-03: the one chain left in code - the wait's own pull (`pullForGroup`) resolved at the whole drain, never at its listing - is cut in 1.8.6 ([reading](reading-owed-call-answer-pull-ends-at-listing.md))._
+_2026-12-03: the one chain left in code - the wait's own pull (`pullForGroup`) resolved at the whole drain, never at its listing - is cut in 1.8.6 and read PASS on a device on `1.8.7-alpha.2` ([reading](../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share))._
