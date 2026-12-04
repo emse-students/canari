@@ -1924,7 +1924,9 @@ export interface IMlsService {
    */
   leadGroup(groupId: string): () => void;
   /**
-   * Pulls the mailbox for `groupId` ({@link fetchPendingMessages}) and says whether that pull LISTED
+   * Pulls the mailbox for `groupId` and resolves when that pull's LISTING has landed - NOT when the
+   * drain of every other conversation's frames has ended ({@link fetchPendingMessages} does that);
+   * the group's own idleness is {@link whenGroupDrained}'s. Says whether the pull LISTED
    * it whole on this link: `incomplete` when it could not (the socket down, a page refused, a pull
    * still owed). For a caller that must tell "nothing more is coming" from "nothing was asked".
    */
@@ -2408,6 +2410,14 @@ export interface IMlsService {
    * a PIN-derived key re-seals its history under the new PIN while it holds the old key in memory.
    */
   onPinResetElsewhere(callback: () => void): void;
+
+  /**
+   * Register a callback invoked when the server tells this device, while it is connected, that a
+   * claim left its one-time KeyPackage pool low (`key_packages_low`, with the usable count or `null`
+   * when the frame carried none): the session runs the key package round now rather than at the next
+   * connection (`topUpKeyPackagesOnLowSignal`).
+   */
+  onKeyPackagesLow(callback: (usable: number | null) => void): void;
 
   /**
    * Asks the server whether the named device is denylisted. `false` when the question cannot be
