@@ -1,6 +1,8 @@
 ## P2 - re-registering the PIN verifier strands every other client SILENTLY, and only its next unlock finds out (2026-09-04)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Open: nothing tells an unlocked client its vault material was replaced; every HEAL-NEW row strands W1/W2.
 The wipe repair is measured (`newdevice.mjs --device W1`). Owed: do the same digits give an acceptable

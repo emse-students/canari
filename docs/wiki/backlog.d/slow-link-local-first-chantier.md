@@ -1,6 +1,8 @@
 ## P2 - the slow-link chantier: no screen waits for the network to draw (owner, 2026-11-10; starts right after 1.6.10)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-12-02: gap 3 is built (the media cache keeps the encrypted bytes of what was seen, LRU, 500 MB by default, never a sole copy: #4123), and so is the feed's form-card read (one batch, #3958). What stays open in the list below is gap 6's lower-bitrate rendition, the chat attachment's resume, the community-open steps and the readings._
 

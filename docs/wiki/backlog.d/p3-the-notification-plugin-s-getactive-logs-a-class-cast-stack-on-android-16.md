@@ -1,6 +1,8 @@
 ## P3 - the notification plugin's `getActive` logs a ClassCastException stack on Android 16, eight times in 90 s (2026-12-04)
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 Seen in logcat on the Mi 9T (Android 16) with `1.8.7-alpha.1`, during ordinary use with two Canari notifications posted ([the sitting](../device-verification.md#the-mi-9t-readings-of-2026-12-04-187-alpha1-the-share-round-trip-the-back-link-the-notifications-filter-an-unnamed-group-and-a-call-answered-from-the-ring)):
 

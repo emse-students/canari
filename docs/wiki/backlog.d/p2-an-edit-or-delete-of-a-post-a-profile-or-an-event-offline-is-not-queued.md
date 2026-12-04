@@ -1,6 +1,8 @@
 ## P2 - a post edit or delete, a profile edit, an event create or edit, and an association create or edit offline are told and kept as text only; they must be queued (2026-11-30)
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 16, 17, 28, 36, 40). **Built in
 1.8.5**: the typed fields of a post edit, the bio and the association create and edit forms are kept

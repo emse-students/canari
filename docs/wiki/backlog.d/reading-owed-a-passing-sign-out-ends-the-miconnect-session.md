@@ -1,6 +1,8 @@
 ## Reading owed - a passing-computer ending signs out of MiConnect and the school CAS, on a browser holding one account
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Built for `1.8.7` ([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)):
 the reset records the owed leave durably before it erases the browser, and every passing ending leaves

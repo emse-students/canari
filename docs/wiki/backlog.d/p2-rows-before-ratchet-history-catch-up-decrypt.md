@@ -1,6 +1,8 @@
 ## P2 - rows before ratchet: the history catch-up decrypt sessions take no mark (review of #3851, 2026-11-19)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Outside the ledger the decrypt half built
 ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-decrypt-half-and-the-ack-2026-11-19)): the

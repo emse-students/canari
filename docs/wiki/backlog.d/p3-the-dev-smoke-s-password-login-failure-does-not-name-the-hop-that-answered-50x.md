@@ -1,6 +1,8 @@
 ## P3 - A dev smoke failure on the password-login flow cannot say which hop answered HTTP 50x
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 The dev smoke (`.github/scripts/smoke-login.mjs`, `runFlow`, the `SmokeError` of kind `flow`) failed once on `v1.8.7-alpha.2` (run 47392614539, 2026-12-04 18:13Z) with `the password-login flow executor answered HTTP 50x`, 25 s after the step started; a rerun passed. The identity provider it reaches is the production one (dev client sits on the shared instance), and the failure line carries only the status, so it cannot tell the provider answering an error from a gateway or proxy (502, 504) in front of it. A 25 s answer suggests a timeout at a hop, not the application, but nothing recorded says so.
 

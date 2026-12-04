@@ -1,6 +1,8 @@
 ## P2 - the KeyPackage pile in the MLS state only grows: 467 bundles, 1.1 MB, rewritten by every checkpoint (owner web log `1.8.3`)
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 Owner's web log `1.8.3`, `load_or_create: state composition`: the web device's state holds
 `KeyPackage 463x1095883B` on 2026-11-27, then 465, then 467 (`1105348B`) on 2026-11-28, beside 174

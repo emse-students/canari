@@ -1,6 +1,8 @@
 ## P2 - a group call holds one device per user: prove the second device replaces the first
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 

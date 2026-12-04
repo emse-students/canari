@@ -1,6 +1,8 @@
 ## P2 - Raise `minClientVersion` to 1.8.6 once both stores serve it (owner, 2026-12-03)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Owner's decision of 2026-12-03 ([decisions](../decisions/owner-decisions-of-2026-12-03.md)): when BOTH
 Google Play and the App Store publish `1.8.6`, the floor rises from `1.8.3` to `1.8.6` on both

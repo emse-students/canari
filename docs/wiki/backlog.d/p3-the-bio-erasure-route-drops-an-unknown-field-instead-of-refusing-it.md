@@ -1,6 +1,8 @@
 ## P3 - the bio erasure route silently drops a `bio` field, so `BIO_ERASURE_TAKES_NO_TEXT` can never answer (read on dev 1.8.5-alpha.3, 2026-12-02)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Found by the web reading of [a moderator erases a bio](a-moderator-erases-a-bio-reading.md), item 4. `POST /api/users/:id/bio/erase` is
 specified to refuse any body field but `reason` with a typed 400 `BIO_ERASURE_TAKES_NO_TEXT`, so that the route "can never become a

@@ -1,6 +1,8 @@
 ## P3 - the first lesson's "Comment preferes-tu jouer ?" card takes the board's room on a short desktop window (read 2026-12-02)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Found reading the tutorial at a 130 % browser zoom (`1.8.5-alpha.5`, [sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha5-migrations-192-and-193-the-dashboard-dot-the-mail-relay-tag-the-minesweeper-lesson-at-a-130-percent-zoom)).
 Until a player has chosen their two gestures, `MinesweeperControlsChoice` stands above the first lesson

@@ -1,6 +1,8 @@
 ## P3 - The Mi 9T logs `AppOps: attributionTag not declared in manifest` 208 times in 11 minutes of calls, and the relay refuses permissions on a direct-path call
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 Noise is never acceptable: a line is expected AND necessary, or it is the visible end of something upstream. Seen on the Mi 9T (Android 16, `1.8.7-alpha.2`) over about 11 minutes of calls and rings ([evidence](../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)); not explained there.
 

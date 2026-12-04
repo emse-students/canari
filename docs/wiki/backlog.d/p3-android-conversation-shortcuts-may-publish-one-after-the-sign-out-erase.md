@@ -1,6 +1,8 @@
 ## P3 - Android: a conversation shortcut published by a message in flight at sign-out outlives the erase
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 Found 2026-11-29 while re-checking #4185 (the share sheet after a sign-out,
 [its entry](p2-the-share-sheet-still-offers-the-previous-account-s-sender-after-a-sign-out.md)).
