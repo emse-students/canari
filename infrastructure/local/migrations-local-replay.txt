@@ -100,6 +100,8 @@ skip apps/core-service/src/migrations/033_platform_config_mail_mode.sql ALTER TA
 replay apps/core-service/src/migrations/034_account_erasure_successor.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/035_bio_erasures.sql CREATE TABLE, CREATE INDEX
 replay apps/core-service/src/migrations/037_visitor_sessions.sql SET timeout, ADD COLUMN IF NOT EXISTS
+replay apps/core-service/src/migrations/038_auth_session_token_received.sql SET timeout, ADD COLUMN IF NOT EXISTS
+skip apps/core-service/src/migrations/039_auth_session_token_received_backfill.sql UPDATE auth_sessions SET is not schema-only
 skip apps/social-service/src/migrations/001_permissions_bitmask.sql DO $$ is not schema-only
 replay apps/social-service/src/migrations/002_form_closed_at.sql ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/003_channels_missing_columns.sql transaction wrapper, ADD COLUMN IF NOT EXISTS

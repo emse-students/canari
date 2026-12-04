@@ -75,6 +75,29 @@ export function backDecision(
 }
 
 /**
+ * THE SECTION THE ARROW WILL RETURN TO, for a page that names its Back after where the reader came
+ * from (the post page: "Retour a la conversation", not always "Retour aux publications"). It is
+ * `sectionOf(from)` exactly when {@link backDecision} says `history` and null when the arrow follows
+ * the structural link, so the label can never promise a place the arrow does not go to.
+ */
+export function backOriginSection(
+  current: string,
+  from: string | undefined,
+  up: string,
+  fromRouteId?: string | null
+): string | null {
+  if (!from || backDecision(current, from, up, fromRouteId) !== 'history') return null;
+  // The empty section is the home page (`/`): the arrow does go there, so it is an origin too.
+  return sectionOf(from);
+}
+
+/** The origin of the entry the reader is on, as recorded at its arrival (undefined: cold open). */
+export function currentEntryOrigin(): { from?: string; fromRouteId?: string } {
+  const memory = memoryOf(currentEntryKey());
+  return { from: memory?.from, fromRouteId: memory?.fromRouteId };
+}
+
+/**
  * Called from `afterNavigate` for every non-shallow navigation: registers the arrival and, for a
  * link or goto that ADDED an entry, records the page it left against it. A replace inherits (and
  * drops the offset of the page it overwrote); a popstate or the first load has nothing to record.
@@ -93,7 +116,13 @@ export function recordArrival(nav: {
   if (replaced) {
     // The page it replaced is not in history: its offset must not be applied to this one.
     const memory = memoryOf(key);
-    if (memory) delete memory.top;
+    if (memory) {
+      delete memory.top;
+      // A conversation carried by the replaced page is not on screen on the new one: Back to this
+      // entry must not reopen a thread the reader no longer has.
+      delete memory.conversation;
+      delete memory.conversationSection;
+    }
     Log.d('backToOrigin', `entry ${key} replaced: origin kept (${memory?.from ?? 'none'})`);
     return;
   }

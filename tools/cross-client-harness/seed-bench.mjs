@@ -27,7 +27,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { client, evaluate, openChannel, send } from './chat.mjs';
+import { client, evaluate, openChannel, PAGE_REFRESH_SOURCE, send } from './chat.mjs';
 import { createChannel, enterCommunities, openCommunity } from './comm.mjs';
 import { LOCAL, psql } from './estate.mjs';
 import { channelIdOf, channelMessageCount, userIdOf, workspaceIdOf } from './grainedb.mjs';
@@ -86,9 +86,10 @@ async function inPage(cx, body, args = {}) {
     cx,
     `(async function () {
        var ARGS = ${JSON.stringify(args)};
-       var r = await fetch(location.origin + '/api/auth/refresh', { method: 'POST', credentials: 'include' });
-       if (!r.ok) return JSON.stringify({ error: 'refresh answered ' + r.status });
-       var token = (await r.json()).access_token;
+       ${PAGE_REFRESH_SOURCE}
+       var minted = await pageRefresh(location.origin + '/api/auth/refresh');
+       if (!minted.ok) return JSON.stringify({ error: 'refresh answered ' + minted.status });
+       var token = minted.token;
        async function api(method, path, json) {
          var init = { method: method, headers: { Authorization: 'Bearer ' + token } };
          if (json !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(json); }

@@ -26,6 +26,14 @@ export interface EntryMemory {
   from?: string;
   /** SvelteKit's route id of that page, which decides whether it may be a destination. */
   fromRouteId?: string;
+  /**
+   * The conversation that was OPEN on this entry when a navigation left it (the mobile thread is an
+   * overlay the navigation drains, so it was deselected). A Back that returns to this entry reopens
+   * it, once (`MainChatPage`); a fresh visit to the same address is another entry and has none.
+   */
+  conversation?: string;
+  /** The top-level section (`chat`, `communities`) whose page held that conversation. */
+  conversationSection?: string;
   /** The offset of the page scroller when the entry was last left. */
   top?: number;
   /** The content on screen then (a `data-scroll-anchor` id) and its distance from the box's top. */

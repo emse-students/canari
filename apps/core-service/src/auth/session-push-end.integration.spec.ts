@@ -482,12 +482,12 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     await sessions.endDeviceSessions('user-1', 'phone-1', null);
     await sessions.revoke(tab.sessionId);
 
-    await expect(sessions.rotate(phone.sessionId, phone.tokenId)).resolves.toEqual({
+    await expect(sessions.rotate(phone.sessionId, phone.tokenId, 'receipt')).resolves.toEqual({
       status: 'device-revoked',
       userId: 'user-1',
       deviceId: 'phone-1',
     });
-    await expect(sessions.rotate(tab.sessionId, tab.tokenId)).resolves.toEqual({
+    await expect(sessions.rotate(tab.sessionId, tab.tokenId, 'receipt')).resolves.toEqual({
       status: 'unknown',
     });
     // Swept once no refresh token naming the session can verify any more, and not before.

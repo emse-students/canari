@@ -170,10 +170,13 @@ import {
   closeHistoryOverlayFromUi,
   abandonHistoryOverlay,
   isMobileOverlayLayout,
+  type OverlayClose,
 } from '$lib/utils/historyOverlayStack';
 import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+import { currentEntryKey, memoryFor } from '$lib/navigation/historyEntry';
+import { sectionOf } from '$lib/navigation/backToOrigin';
 import { captureSelectionTurn, type SelectionTurn } from '$lib/utils/chat/selectionTurn';
 import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
@@ -460,7 +463,7 @@ export function useConversations() {
     await loadChannelHistory(open, ctx);
   }
 
-  let mobileConvoHistoryClose: (() => void) | null = null;
+  let mobileConvoHistoryClose: OverlayClose | null = null;
   let drawerHistoryClose: (() => void) | null = null;
   /** What the app owns OUTSIDE this composable that leaving a thread ends (the salon selection). */
   let threadLeftListener: (() => void) | null = null;
@@ -484,10 +487,29 @@ export function useConversations() {
   }
   let sidePanelHistoryClose: (() => void) | null = null;
 
+  /** Records the open conversation against the history entry a navigation is leaving. */
+  function rememberConversationOnEntry(name: string) {
+    const key = currentEntryKey();
+    if (key === undefined) {
+      Log.d('conversations', 'no history entry key: the open conversation is not carried');
+      return;
+    }
+    const memory = memoryFor(key);
+    memory.conversation = name;
+    memory.conversationSection =
+      typeof window === 'undefined' ? undefined : sectionOf(window.location.pathname);
+    Log.d('conversations', `entry ${key} left on conversation ${name.slice(0, 8)}...`);
+  }
+
   function ensureMobileConvoHistory() {
     if (!isMobileOverlayLayout() || !selectedContact || mobileConvoHistoryClose) return;
-    mobileConvoHistoryClose = () => {
+    mobileConvoHistoryClose = (reason) => {
       mobileConvoHistoryClose = null;
+      // A NAVIGATION OUT OF THE THREAD (a shared post opened from it) drains this overlay, and the
+      // thread closes with it. The conversation is carried on the entry being left, explicitly, so
+      // the Back that returns to this entry reopens it instead of the list (owner report,
+      // 2026-12-03). Only a navigation: the reader's own Back is meant to land on the list.
+      if (reason === 'navigation' && selectedContact) rememberConversationOnEntry(selectedContact);
       // IT ENDS THE LANDING, FOR THE REASON `goBackToMenu` ALREADY SPELLS OUT: "or the target would
       // be re-selected instantly". There are two ways out of a thread - the in-app back control,
       // which goes through `goBackToMenu`, and the HARDWARE Back press, which arrives here - and

@@ -1,3 +1,5 @@
+import type { RefreshProtocol } from './auth-sessions.service';
+
 /**
  * How a client carries its refresh credential, decided from the ONE fact that settles it.
  *
@@ -83,4 +85,24 @@ export function usesBodyRefreshTransport(
   if ((BODY_TRANSPORT_ORIGINS as readonly string[]).includes(origin)) return true;
   if (thirdPartyCookieIsIssuable) return false;
   return (THIRD_PARTY_SHELL_ORIGINS as readonly string[]).includes(origin);
+}
+
+/**
+ * The query parameter by which a client's refresh DECLARES that it takes part in the receipt protocol
+ * (`RefreshProtocol` in `auth-sessions.service.ts`). A query parameter, like `clientVersion`, so no
+ * service needs a CORS allowance for a new header. Its twin is `REFRESH_RECEIPT_PARAM` in
+ * `frontend/src/lib/stores/auth.ts`, sent by the code that publishes the access token only after the
+ * rotated refresh token is durable - so the declaration and the behaviour ship in ONE bundle.
+ */
+export const REFRESH_RECEIPT_PARAM = 'receipt';
+
+/** The value a declaring client sends; anything else, absence included, is the `clock` rule. */
+export const REFRESH_RECEIPT_VALUE = '1';
+
+/**
+ * The rule a refresh's previous token is judged by, from the declaration alone. Absent or any other
+ * value is `clock`: the narrower rule is what an undeclared client gets, never the wider one.
+ */
+export function refreshProtocolOf(declared: string | undefined): RefreshProtocol {
+  return declared === REFRESH_RECEIPT_VALUE ? 'receipt' : 'clock';
 }
