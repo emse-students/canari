@@ -1,6 +1,6 @@
 {
   "productName": "Canari",
-  "version": "1.8.6",
+  "version": "1.8.7",
   "identifier": "fr.emse.canari",
   "build": {
     "beforeDevCommand": "bun run dev",
@@ -260,7 +260,7 @@
       "minimumSystemVersion": "16.0"
     },
     "android": {
-      "versionCode": 100800602
+      "versionCode": 100800701
     }
   }
 }
