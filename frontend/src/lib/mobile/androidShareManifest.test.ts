@@ -193,7 +193,9 @@ describe('a file Canari shared out is the one own URI the capture takes back', (
     }
     expect(body('onResume')).toMatch(/IncomingShare\.sweepSharedOutOnce\(this\)/);
     // The capture tells the gate on the caller's thread, before its copy thread starts.
-    const captureFn = capture.slice(capture.indexOf('fun capture('), capture.indexOf('Thread {'));
+    const captureStart = capture.indexOf('fun capture(');
+    expect(captureStart).toBeGreaterThan(-1);
+    const captureFn = capture.slice(captureStart, capture.indexOf('Thread {', captureStart));
     expect(captureFn).toMatch(/sharedOutGate\.captureBegan\(\)/);
     // The gate's EMPTY alone reaches the deletion.
     expect(capture).toMatch(

@@ -133,8 +133,9 @@ object ShareRules {
      *
      * Android's LAUNCH sweep of `share_out/` lives here, not in the gallery plugin's `sweep_staged`:
      * that one runs on tao's `main` thread, unordered against the capture a cold start BY a share
-     * intent begins, and could revoke the very share being taken back. `IncomingShare` calls this
-     * on the UI thread before any capture, and not at all when the launch carries a share.
+     * intent begins, and could revoke the very share being taken back. `IncomingShare.sweepSharedOutOnce`
+     * calls this at the process's FIRST `onResume` (after both share doors, `onCreate` and
+     * `onNewIntent`), and skips it when a capture began in that process ([SharedOutGate]).
      */
     fun emptySharedOut(cacheDir: java.io.File): Int {
         var kept = 0
