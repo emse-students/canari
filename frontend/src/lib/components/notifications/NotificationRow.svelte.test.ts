@@ -1014,3 +1014,21 @@ describe('NotificationRow for the right to broadcast given back (1.7.0)', () => 
     expect(target.querySelector('button')!.disabled).toBe(true);
   });
 });
+
+describe('NotificationRow unread dot slot', () => {
+  it('lays the dot slot out for a read row too, so the text column never changes width', () => {
+    const target = renderRow({
+      id: 'n-slot',
+      type: 'comment',
+      actorId: 'u1',
+      actorName: 'Alice',
+      text: 'hi',
+      postId: 'p1',
+      createdAt: new Date().toISOString(),
+      read: true,
+    } as unknown as PostNotification);
+    const slot = target.querySelector('[data-unread-dot-slot]');
+    expect(slot).not.toBeNull();
+    expect(slot?.classList.contains('invisible')).toBe(true);
+  });
+});

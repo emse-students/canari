@@ -1198,6 +1198,15 @@ img[src^='/emoji/'] {
   will-change: transform;
 }
 
+/* A page whose list changes length under a filter (Notifications) reserves the classic desktop
+   scrollbar's width up front: the bar appearing on a longer list and vanishing on a shorter one moved
+   every line of text by half its width (measured 3px on a 1280px window, 2026-12-04). Opt-in through
+   `data-scrollbar-gutter-stable`, never every page: a page that does not scroll (the chat shell
+   scrolls inside itself) would carry a blank 6px strip. An overlay scrollbar reserves nothing. */
+.page-scroll-wrap:has([data-scrollbar-gutter-stable]) {
+  scrollbar-gutter: stable;
+}
+
 .page-scroll-wrap.swipe-nav-dragging {
   touch-action: none;
   transition: none;
