@@ -297,16 +297,22 @@ function makeService(): {
   drain: jest.Mock;
   queued: () => string[];
   retirementPending: jest.Mock;
+  lockDevice: jest.Mock;
 } {
   const repo = new FakeRepo();
   const enqueue = jest.fn((_manager: unknown, ended: unknown[], _cause: string) =>
     Promise.resolve(ended.length)
   );
   const drain = jest.fn(() => Promise.resolve());
-  const retirementPending = jest.fn((_userId: string, _deviceId: string) => Promise.resolve(false));
+  const retirementPending = jest.fn((_manager: unknown, _userId: string, _deviceId: string) =>
+    Promise.resolve(false)
+  );
+  const lockDevice = jest.fn((_manager: unknown, _userId: string, _deviceId: string) =>
+    Promise.resolve()
+  );
   const service = new AuthSessionsService(
     repo as never,
-    { enqueue, drain, retirementPending } as never,
+    { enqueue, drain, retirementPending, lockDevice } as never,
     repo.revoked as never
   );
   const queued = () =>
@@ -315,7 +321,7 @@ function makeService(): {
         (row) => `${row.userId}/${row.deviceId ?? 'unnamed'}/${row.id}/${cause}`
       )
     );
-  return { service, repo, enqueue, drain, queued, retirementPending };
+  return { service, repo, enqueue, drain, queued, retirementPending, lockDevice };
 }
 
 describe('AuthSessionsService', () => {
@@ -818,7 +824,9 @@ describe('AuthSessionsService', () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
 
-      await expect(service.bindDevice('user-1', opened.sessionId, 'web-a-b')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-a-b')).resolves.toBe(
+        'bound'
+      );
       expect(repo.rows[0].deviceId).toBe('web-a-b');
       await expect(service.listForUser('user-1')).resolves.toEqual([
         expect.objectContaining({ deviceId: 'web-a-b' }),
@@ -831,7 +839,9 @@ describe('AuthSessionsService', () => {
       const { service, repo } = makeService();
       const victim = await service.create('user-2');
 
-      await expect(service.bindDevice('user-1', victim.sessionId, 'web-a-b')).resolves.toBe(false);
+      await expect(service.bindDevice('user-1', victim.sessionId, 'web-a-b')).resolves.toBe(
+        'no-session'
+      );
       expect(repo.rows[0].deviceId).toBeUndefined();
     });
 
@@ -843,7 +853,9 @@ describe('AuthSessionsService', () => {
       await service.bindDevice('user-1', opened.sessionId, 'web-a-b');
       const writes = jest.spyOn(repo, 'update');
 
-      await expect(service.bindDevice('user-1', opened.sessionId, 'web-a-b')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-a-b')).resolves.toBe(
+        'bound'
+      );
       expect(writes).not.toHaveBeenCalled();
     });
 
@@ -852,7 +864,9 @@ describe('AuthSessionsService', () => {
       const opened = await service.create('user-1');
       await service.bindDevice('user-1', opened.sessionId, 'web-a-b');
 
-      await expect(service.bindDevice('user-1', opened.sessionId, 'web-c-d')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-c-d')).resolves.toBe(
+        'bound'
+      );
       expect(repo.rows[0].deviceId).toBe('web-c-d');
     });
 
@@ -862,10 +876,12 @@ describe('AuthSessionsService', () => {
       const opened = await service.create('user-1');
 
       for (const bad of ['dev 1', 'dev/1', 'dev+1', 'dev;1']) {
-        await expect(service.bindDevice('user-1', opened.sessionId, bad)).resolves.toBe(false);
+        await expect(service.bindDevice('user-1', opened.sessionId, bad)).resolves.toBe(
+          'unusable-device-id'
+        );
       }
       await expect(service.bindDevice('user-1', opened.sessionId, 'web-a:b@c.d_1')).resolves.toBe(
-        true
+        'bound'
       );
       expect(repo.rows[0].deviceId).toBe('web-a:b@c.d_1');
     });
@@ -886,9 +902,11 @@ describe('AuthSessionsService', () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
 
-      await expect(service.bindDevice('user-1', opened.sessionId, '   ')).resolves.toBe(false);
+      await expect(service.bindDevice('user-1', opened.sessionId, '   ')).resolves.toBe(
+        'unusable-device-id'
+      );
       await expect(service.bindDevice('user-1', opened.sessionId, 'x'.repeat(129))).resolves.toBe(
-        false
+        'unusable-device-id'
       );
       expect(repo.rows[0].deviceId).toBeUndefined();
     });
@@ -902,7 +920,9 @@ describe('AuthSessionsService', () => {
       await service.bindDevice('user-1', first.sessionId, 'web-a-b');
       const second = await service.create('user-1');
 
-      await expect(service.bindDevice('user-1', second.sessionId, 'web-a-b')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', second.sessionId, 'web-a-b')).resolves.toBe(
+        'bound'
+      );
       expect(repo.rows.map((r) => r.id)).toEqual([second.sessionId]);
       expect(repo.rows[0].deviceId).toBe('web-a-b');
     });
@@ -917,7 +937,7 @@ describe('AuthSessionsService', () => {
       repo.rows[1].deviceId = 'web-a-b';
       const writes = jest.spyOn(repo, 'update');
 
-      await expect(service.bindDevice('user-1', mine.sessionId, 'web-a-b')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', mine.sessionId, 'web-a-b')).resolves.toBe('bound');
       expect(repo.rows.map((r) => r.id)).toEqual([mine.sessionId]);
       expect(repo.rows.map((r) => r.id)).not.toContain(stray.sessionId);
       expect(writes).not.toHaveBeenCalled();
@@ -931,7 +951,7 @@ describe('AuthSessionsService', () => {
       const theirs = await service.create('user-2');
       repo.rows[1].deviceId = 'web-a-b';
 
-      await expect(service.bindDevice('user-1', mine.sessionId, 'web-a-b')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', mine.sessionId, 'web-a-b')).resolves.toBe('bound');
       expect(repo.rows.map((r) => r.id)).toEqual([mine.sessionId, theirs.sessionId]);
     });
   });
@@ -1006,12 +1026,18 @@ describe('AuthSessionsService', () => {
     it('a passing session never re-binds to another device (review of #4427)', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1', {}, { visitor: true });
-      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-1')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-1')).resolves.toBe(
+        'bound'
+      );
 
-      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-2')).resolves.toBe(false);
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-2')).resolves.toBe(
+        'passing-device-fixed'
+      );
       expect(repo.rows[0].deviceId).toBe('web-v-1');
       // Re-stating its own device is still fine.
-      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-1')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-v-1')).resolves.toBe(
+        'bound'
+      );
     });
 
     it('a passing session never takes a device an ordinary live session holds (review of #4427)', async () => {
@@ -1021,7 +1047,9 @@ describe('AuthSessionsService', () => {
       await service.bindDevice('user-1', durable.sessionId, 'web-d');
       const passing = await service.create('user-1', {}, { visitor: true });
 
-      await expect(service.bindDevice('user-1', passing.sessionId, 'web-d')).resolves.toBe(false);
+      await expect(service.bindDevice('user-1', passing.sessionId, 'web-d')).resolves.toBe(
+        'device-held-durably'
+      );
 
       expect(repo.rows.find((r) => r.id === durable.sessionId)?.deviceId).toBe('web-d');
       expect(repo.rows.find((r) => r.id === passing.sessionId)?.deviceId).toBeUndefined();
@@ -1029,14 +1057,35 @@ describe('AuthSessionsService', () => {
     });
 
     it('a device whose retirement is queued is never bound again (review of #4427)', async () => {
-      const { service, repo, retirementPending } = makeService();
+      const { service, repo, retirementPending, lockDevice } = makeService();
       const opened = await service.create('user-1');
       retirementPending.mockResolvedValueOnce(true);
 
-      await expect(service.bindDevice('user-1', opened.sessionId, 'web-x')).resolves.toBe(false);
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-x')).resolves.toBe(
+        'device-retiring'
+      );
 
-      expect(retirementPending).toHaveBeenCalledWith('user-1', 'web-x');
+      expect(retirementPending).toHaveBeenCalledWith(expect.anything(), 'user-1', 'web-x');
       expect(repo.rows[0].deviceId).toBeUndefined();
+      // Read under the device's lock, in the same transaction (the manager the lock was taken on).
+      expect(lockDevice).toHaveBeenCalledWith(expect.anything(), 'user-1', 'web-x');
+      expect(lockDevice.mock.invocationCallOrder[0]).toBeLessThan(
+        retirementPending.mock.invocationCallOrder[0]
+      );
+      expect(retirementPending.mock.calls[0][0]).toBe(lockDevice.mock.calls[0][0]);
+    });
+
+    it('the ordinary restart takes no lock and reads no outbox (review of #4427)', async () => {
+      const { service, retirementPending, lockDevice } = makeService();
+      const opened = await service.create('user-1');
+      await service.bindDevice('user-1', opened.sessionId, 'web-x');
+      lockDevice.mockClear();
+      retirementPending.mockClear();
+
+      await expect(service.bindDevice('user-1', opened.sessionId, 'web-x')).resolves.toBe('bound');
+
+      expect(lockDevice).not.toHaveBeenCalled();
+      expect(retirementPending).not.toHaveBeenCalled();
     });
 
     it('a passing stray on the device a new session binds is ENDED (device-rebound), an ordinary one only dropped', async () => {
@@ -1047,7 +1096,7 @@ describe('AuthSessionsService', () => {
       repo.rows[1].deviceId = 'web-x';
       const durable = await service.create('user-1');
 
-      await expect(service.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe(true);
+      await expect(service.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe('bound');
 
       expect(repo.rows.map((r) => r.id)).toEqual([durable.sessionId]);
       expect(repo.rows[0].deviceId).toBe('web-x');

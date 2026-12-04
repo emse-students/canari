@@ -73,8 +73,15 @@ const { refresh, getToken, setToken, setSessionExpiredHandler, clearAuth } =
 const { endExpiredSession } = await import('./endExpiredSession');
 const { ACCOUNT_KEY } = await import('$lib/utils/accountLocalKeys');
 const { MlsDeliveryApi } = await import('$lib/mls-client/mlsDeliveryApi');
-const { answerDeviceRevokedFrame, settleSessionEndByRevocationImpl, endVisitorSessionImpl } =
-  await import('./sessionAuth');
+const {
+  answerDeviceRevokedFrame,
+  settleSessionEndByRevocationImpl,
+  endVisitorSessionImpl,
+  resetRefusedDeviceImpl,
+  refuseDurablyHeldBindingImpl,
+} = await import('./sessionAuth');
+const { loginErrorCode } = await import('./loginErrors');
+const { m } = await import('$lib/paraglide/messages');
 const { adoptVisitorAnswer, forgetVisitorAccount, isVisitorAccount } =
   await import('$lib/stores/visitorSession');
 
@@ -642,5 +649,57 @@ describe('a passing-computer session that ends (owner decision of 2026-12-03)', 
     expect(wipeDeviceToFactory).not.toHaveBeenCalled();
     expect(wipeAccountOfRevokedDevice).not.toHaveBeenCalled();
     expect(isVisitorAccount('bob')).toBe(true);
+  });
+});
+
+describe('a device binding core-service refuses, answered by its typed reason (review of #4427)', () => {
+  const logouts = () =>
+    fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/auth/logout'));
+
+  afterEach(() => {
+    forgetVisitorAccount('alice');
+  });
+
+  it('device-retiring: the device is reset and the login fails with the reason, never unexplained', async () => {
+    // An ordinary sign-in that took over a passing device whose retirement is already queued.
+    const s = session('alice');
+
+    const failure = await resetRefusedDeviceImpl(s.ctx, s.cb, 'device-retiring');
+
+    expect(wipeDeviceToFactory).toHaveBeenCalledTimes(1);
+    expect(logouts()).toHaveLength(1);
+    expect(loginErrorCode(failure)).toBe('device_revoked');
+    expect(failure.message).toBe(m.auth_device_retiring_reset());
+    expect(s.logs()).toContain('Device binding refused (device-retiring)');
+  });
+
+  it('passing-device-fixed: the passing session ends, the browser is reset as a passing one, the mark goes', async () => {
+    adoptVisitorAnswer('alice', true);
+    const s = session('alice');
+
+    const failure = await resetRefusedDeviceImpl(s.ctx, s.cb, 'passing-device-fixed');
+
+    expect(wipeDeviceToFactory).toHaveBeenCalledTimes(1);
+    expect(logouts()).toHaveLength(1);
+    expect(isVisitorAccount('alice')).toBe(false);
+    expect(loginErrorCode(failure)).toBe('device_revoked');
+    expect(failure.message).toBe(m.auth_visitor_device_changed_reset());
+    expect(s.logs()).toContain('[VISITOR] Passing-computer reset starting');
+  });
+
+  it('device-held-durably: the passing session is ended and NOTHING local is erased', async () => {
+    adoptVisitorAnswer('alice', true);
+    const s = session('alice');
+
+    const failure = await refuseDurablyHeldBindingImpl(s.ctx, s.cb);
+
+    expect(wipeDeviceToFactory).not.toHaveBeenCalled();
+    expect(wipeAccountOfRevokedDevice).not.toHaveBeenCalled();
+    expect(removeMlsState).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ACCOUNT_KEY.deviceId('alice'))).toBe(localDevice);
+    expect(logouts()).toHaveLength(1);
+    expect(isVisitorAccount('alice')).toBe(false);
+    expect(loginErrorCode(failure)).toBe('visitor_refused');
+    expect(failure.message).toBe(m.auth_visitor_refused_durable());
   });
 });

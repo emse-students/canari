@@ -113,6 +113,23 @@ export interface SessionOptions {
 }
 
 /**
+ * What a device binding answers ({@link AuthSessionsService.bindDevice}), classified where it is
+ * decided so the client acts on the reason, never on a status alone (review of #4427):
+ * - `bound`: the session names the device.
+ * - `no-session` / `unusable-device-id`: nothing to bind (the 404 the client reads as "session gone").
+ * - `device-retiring`: a retirement of this device is queued - the client resets it, enrols a new one.
+ * - `device-held-durably`: a passing session asked for a device an ordinary live session holds.
+ * - `passing-device-fixed`: a passing session already names another device, for its whole life.
+ */
+export type BindOutcome =
+  | 'bound'
+  | 'no-session'
+  | 'unusable-device-id'
+  | 'device-retiring'
+  | 'device-held-durably'
+  | 'passing-device-fixed';
+
+/**
  * The device ids a session may name: what chat-delivery-service accepts on every route that names a
  * device (`libs/contracts/device-id.json`, asserted by both sides' specs), within the column's 128
  * characters. A session naming anything else would record push endings no retry could deliver.
@@ -397,101 +414,118 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
    * an app restarting against a session that already names its device, with no
    * stray beside it - performs no write at all.
    *
-   * Returns false when no live session of that user has that id, which the
-   * caller reports rather than retries: the session is gone and the next
-   * request will be answered with a 401 anyway.
+   * Answers a {@link BindOutcome}: `no-session` when no live session of that user has that id, which
+   * the caller reports rather than retries (the session is gone and the next request will be answered
+   * with a 401 anyway), and a typed refusal for each binding a passing computer forbids.
    */
-  async bindDevice(userId: string, sessionId: string, deviceId: string): Promise<boolean> {
+  async bindDevice(userId: string, sessionId: string, deviceId: string): Promise<BindOutcome> {
     const trimmed = deviceId.trim();
     if (!DEVICE_ID_PATTERN.test(trimmed)) {
       this.logger.warn(
         `Device binding refused sid=${sessionId} user=${userId}: unusable device id ` +
           `(${trimmed.length} chars, outside libs/contracts/device-id.json)`
       );
-      return false;
+      return 'unusable-device-id';
     }
-    // Our own row and every session already claiming this device, in one query.
-    const rows = await this.sessions.find({
+    // THE ORDINARY RESTART WRITES NOTHING AND LOCKS NOTHING: a session that already names this device
+    // with no other session claiming it. One read; the drain's re-read sees this session as the
+    // device's holder, so no lock is owed for a binding that does not change.
+    const settled = await this.sessions.find({
       where: [
         { id: sessionId, userId },
         { userId, deviceId: trimmed },
       ],
-      select: { id: true, userId: true, deviceId: true, visitor: true, expiresAt: true },
+      select: { id: true, deviceId: true },
     });
-    const own = rows.find((row) => row.id === sessionId);
-    if (!own) {
-      this.logger.warn(`Device binding refused sid=${sessionId} user=${userId}: no such session`);
-      return false;
-    }
-    // A PASSING SESSION NAMES ONE DEVICE FOR ITS WHOLE LIFE (review of #4427): its ending retires the
-    // device it names, so a re-bind would leave the first device - already published - to nobody.
-    // A browser that re-enrols mid-session signs in again; the session it leaves ends its device.
-    if (own.visitor === true && own.deviceId && own.deviceId !== trimmed) {
-      this.logger.warn(
-        `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: the passing ` +
-          `session already names device ${own.deviceId}, never another (${trimmed})`
-      );
-      return false;
+    if (settled.length === 1 && settled[0].id === sessionId && settled[0].deviceId === trimmed) {
+      return 'bound';
     }
 
-    const strays = rows.filter((row) => row.id !== sessionId);
-    if (strays.length === 0 && own.deviceId === trimmed) return true;
-
-    // A PASSING SESSION NEVER TAKES A DURABLE DEVICE (review of #4427): an ordinary live session of the
-    // account holding it means this browser keeps the account durably - the passing session is the one
-    // a refused sign-in could not end (its logout lost), adopted on a later load. Binding it would end
-    // the durable session as a stray, and the passing deadline would then retire the durable device.
-    if (own.visitor === true) {
-      const now = Date.now();
-      const durable = strays.find((row) => row.visitor !== true && row.expiresAt.getTime() > now);
-      if (durable) {
+    // EVERYTHING ELSE IN ONE TRANSACTION, UNDER THE DEVICE'S LOCK (review of #4427). The outbox's
+    // retirement takes the same lock for its re-read and its call (`SessionPushEndService.lockDevice`),
+    // so a binding and a retirement of one device are serialised: the binding either commits before the
+    // re-read (which then sees its holder and skips) or reads the queued retirement after it (and is
+    // refused). A race that would heal is not left to heal.
+    let ended = 0;
+    let passingEnded = 0;
+    const outcome = await this.endSessions<BindOutcome>('device-rebound', async (repo, manager) => {
+      await this.pushEnd.lockDevice(manager, userId, trimmed);
+      // Our own row and every session already claiming this device, in one query.
+      const rows = await repo.find({
+        where: [
+          { id: sessionId, userId },
+          { userId, deviceId: trimmed },
+        ],
+        select: { id: true, userId: true, deviceId: true, visitor: true, expiresAt: true },
+      });
+      const own = rows.find((row) => row.id === sessionId);
+      if (!own) {
+        this.logger.warn(`Device binding refused sid=${sessionId} user=${userId}: no such session`);
+        return { ended: [], result: 'no-session' };
+      }
+      // A PASSING SESSION NAMES ONE DEVICE FOR ITS WHOLE LIFE: its ending retires the device it names,
+      // so a re-bind would leave the first device - already published - to nobody.
+      if (own.visitor === true && own.deviceId && own.deviceId !== trimmed) {
+        this.logger.warn(
+          `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: the passing ` +
+            `session already names device ${own.deviceId}, never another (${trimmed})`
+        );
+        return { ended: [], result: 'passing-device-fixed' };
+      }
+      const strays = rows.filter((row) => row.id !== sessionId);
+      // A PASSING SESSION NEVER TAKES A DURABLE DEVICE: an ordinary live session of the account holding
+      // it means this browser keeps the account durably. Binding it would end the durable session as
+      // a stray, and the passing deadline would then retire the durable device.
+      if (own.visitor === true) {
+        const now = Date.now();
+        const durable = strays.find((row) => row.visitor !== true && row.expiresAt.getTime() > now);
+        if (durable) {
+          this.logger.warn(
+            `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: device ` +
+              `${trimmed} is held by ordinary session ${durable.id.slice(0, 8)} - a passing session ` +
+              `never takes a durable device`
+          );
+          return { ended: [], result: 'device-held-durably' };
+        }
+      }
+      // A DEVICE WHOSE RETIREMENT IS QUEUED IS NOT BOUND AGAIN: the ban is coming. Read under the lock.
+      if (
+        own.deviceId !== trimmed &&
+        (await this.pushEnd.retirementPending(manager, userId, trimmed))
+      ) {
         this.logger.warn(
           `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: device ` +
-            `${trimmed} is held by ordinary session ${durable.id.slice(0, 8)} - a passing session ` +
-            `never takes a durable device`
+            `${trimmed} has a retirement queued - the client resets it and enrols a fresh device`
         );
-        return false;
+        return { ended: [], result: 'device-retiring' };
       }
-    }
-    // A DEVICE WHOSE RETIREMENT IS QUEUED IS NOT BOUND AGAIN (review of #4427): the ban is coming, and
-    // a session bound to it now is the race the outbox's drain-time re-read closes from the other side.
-    if (own.deviceId !== trimmed && (await this.pushEnd.retirementPending(userId, trimmed))) {
-      this.logger.warn(
-        `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: device ` +
-          `${trimmed} has a retirement queued - the client enrols a fresh device once it is banned`
-      );
-      return false;
-    }
-
-    // Deleted by explicit id rather than by `deviceId`, so the statement cannot reach the session we
-    // are about to stamp with that very value. ONE transaction with the stamp, so the ending of a
-    // passing stray reads this session as the device's live owner (`SessionPushEndService`
-    // `deviceStillBound`) and never retires the device it now belongs to.
-    //
-    // An ORDINARY stray is the one revocation that does not end a push registration: it names the
-    // device this very session is being bound to, so the device's registration is the live session's.
-    // A PASSING stray is ENDED (review of #4427): its ending is the one the account's other devices
-    // and the outbox must hear of, and the bound-device check keeps the device itself alive.
-    const passing = strays.filter((row) => row.visitor === true);
-    await this.endSessions('device-rebound', async (repo) => {
+      // Deleted by explicit id rather than by `deviceId`, so the statement cannot reach the session we
+      // are about to stamp with that very value.
+      //
+      // An ORDINARY stray is the one revocation that does not end a push registration: it names the
+      // device this very session is being bound to, so the device's registration is the live session's.
+      // A PASSING stray is ENDED: its ending is the one the outbox must hear of, and the bound-device
+      // check keeps the device itself alive (`SessionPushEndService.deviceStillBound`).
+      const passing = strays.filter((row) => row.visitor === true);
       if (strays.length > 0) {
         await repo.delete({ id: In(strays.map((row) => row.id)) });
       }
       if (own.deviceId !== trimmed) {
         await repo.update({ id: sessionId, userId }, { deviceId: trimmed });
       }
-      return { ended: passing, result: undefined };
+      ended = strays.length;
+      passingEnded = passing.length;
+      return { ended: passing, result: 'bound' };
     });
-    if (strays.length > 0) {
+    if (ended > 0) {
       this.logger.warn(
-        `Revoked ${strays.length} unreachable session(s) claiming device ${trimmed} for user=${userId} ` +
-          `(${passing.length} passing, ended) - kept sid=${sessionId}`
+        `Revoked ${ended} unreachable session(s) claiming device ${trimmed} for user=${userId} ` +
+          `(${passingEnded} passing, ended) - kept sid=${sessionId}`
       );
     }
-    if (own.deviceId !== trimmed) {
+    if (outcome === 'bound')
       this.logger.debug(`Session sid=${sessionId} bound to device ${trimmed}`);
-    }
-    return true;
+    return outcome;
   }
 
   /**

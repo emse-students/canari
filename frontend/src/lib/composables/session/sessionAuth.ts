@@ -69,6 +69,7 @@ import {
   isVaultRefusal,
   loginErrorCode,
   refineSealedStateFailure,
+  signsOutOnPurpose,
 } from './loginErrors';
 import {
   SavedStateUnopenedError,
@@ -97,7 +98,11 @@ import {
   signOutGeneration,
 } from '$lib/stores/auth';
 import { IdentitySplitError, isIdentitySplit } from '$lib/stores/tokenIdentity.svelte';
-import { bindCurrentSessionDevice } from '$lib/services/authSessions';
+import {
+  bindCurrentSessionDevice,
+  DeviceBindingRefusedError,
+  type DeviceBindingRefusal,
+} from '$lib/services/authSessions';
 import {
   bindMustPrecedePublishing,
   forgetVisitorAccount,
@@ -1248,6 +1253,58 @@ export async function endVisitorSessionImpl(
 }
 
 /**
+ * Answers a binding core-service refused because the DEVICE cannot be this session's
+ * (`device-retiring`, `passing-device-fixed`; review of #4427), and returns the failure the login
+ * throws. Both say the same thing about this browser's device: it is, or is about to be, retired -
+ * its retirement is queued, or the passing session's ending will retire the device it already names
+ * and this one would be left to nobody. So it is reset exactly as a revoked device is
+ * ({@link wipeRevokedDevice}: the session is ended on the server, then everything local goes), and
+ * the next sign-in enrols a fresh device id. The server's typed answer IS the revocation check: it
+ * knows the queued retirement, the client's own gate could not.
+ */
+export async function resetRefusedDeviceImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  refusal: Exclude<DeviceBindingRefusal, 'device-held-durably'>
+): Promise<LoginFailure> {
+  const account = ctx.getUserId();
+  const passing = isVisitorAccount(account);
+  cb.log(
+    `[VISITOR] Device binding refused (${refusal}) - this device is reset and the next sign-in ` +
+      `enrols a fresh one.`
+  );
+  await wipeRevokedDevice(ctx, cb, passing ? 'visitor' : 'revoked');
+  if (passing) forgetVisitorAccount(account);
+  return new LoginFailure(
+    'device_revoked',
+    refusal === 'device-retiring'
+      ? m.auth_device_retiring_reset()
+      : m.auth_visitor_device_changed_reset()
+  );
+}
+
+/**
+ * Answers `device-held-durably` (review of #4427): a PASSING session asked for the device an ordinary
+ * session of the account holds, so this browser keeps the account durably - the refusal the callback
+ * and every refresh make (`refuseVisitorOnDurableBrowser`), met here because the client's own marks
+ * could not see it. The passing session is ended on the server and its mark forgotten; nothing local
+ * is wiped, since the device is the durable session's. Returns the failure the login throws.
+ */
+export async function refuseDurablyHeldBindingImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks
+): Promise<LoginFailure> {
+  const account = ctx.getUserId();
+  cb.log(
+    `[VISITOR] Device binding refused (device-held-durably) - the passing session of ` +
+      `${account.slice(0, 8)} is ended, nothing local is touched.`
+  );
+  forgetVisitorAccount(account);
+  await clearAuth('visitor-ended');
+  return new LoginFailure('visitor_refused', m.auth_visitor_refused_durable());
+}
+
+/**
  * Releases what a login stopped by a sign-out took: its gateway socket and its MLS client.
  *
  * THE SAME TWO STEPS AS `endSessionImpl`, and for the same reason - the socket goes first (a socket
@@ -2172,7 +2229,17 @@ export async function loginImpl(
           ? '[VISITOR] Naming this device to its passing session before anything is published.'
           : '[VISITOR] Naming the passing device this sign-in took over before anything is published.'
       );
-      await bindCurrentSessionDevice(ctx.getMyDeviceId());
+      try {
+        await bindCurrentSessionDevice(ctx.getMyDeviceId());
+      } catch (e) {
+        // A TYPED REFUSAL IS ANSWERED, NEVER LEFT AS A FAILED LOGIN WITH NO WHY (review of #4427).
+        if (!(e instanceof DeviceBindingRefusedError)) throw e;
+        if (e.refusal === 'device-held-durably') throw await refuseDurablyHeldBindingImpl(ctx, cb);
+        withdrawLandingPreview(`device binding refused (${e.refusal})`);
+        if (landingPreview) await landingPreview;
+        startOwnWipe();
+        throw await resetRefusedDeviceImpl(ctx, cb, e.refusal);
+      }
       noteDeviceBound(ctx.getUserId());
       stopIfSignedOut('visitor-device-binding');
     }
@@ -3156,7 +3223,7 @@ export async function loginImpl(
     if (
       _e instanceof SignOutInProgressError ||
       _e instanceof LoginStoppedBySignOutError ||
-      (signedOutSinceStart() && loginErrorCode(_e) !== 'device_revoked')
+      (signedOutSinceStart() && !signsOutOnPurpose(loginErrorCode(_e)))
     ) {
       const lost = _e instanceof LoginStoppedBySignOutError && _e.by === 'lost session';
       withdrawLandingPreview(

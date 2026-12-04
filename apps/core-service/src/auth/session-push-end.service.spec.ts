@@ -62,8 +62,13 @@ describe('SessionPushEndService', () => {
         queries.push([sql, params]);
         if (sql.includes('RETURNING "sessionId"')) return [claims[claim++] ?? [], 0];
         if (sql.includes('FROM auth_sessions')) return live ? [{ id: 'live-session-1' }] : [];
+        if (sql.includes('pg_advisory_xact_lock')) return [];
         return [[], 1];
       }),
+      // The retirement's locked step: its statements land in the same log, in order.
+      transaction: jest.fn(async <T>(cb: (m: unknown) => Promise<T>): Promise<T> =>
+        cb({ query: dataSource.query })
+      ),
     };
     const service = new SessionPushEndService(dataSource as unknown as DataSource);
     const deleted = () =>
@@ -191,14 +196,47 @@ describe('SessionPushEndService', () => {
       expect(deleted()).toEqual([[expect.any(String), [SID]]]);
     });
 
-    it('answers whether a retirement of a device is queued', async () => {
-      const dataSource = {
+    it('re-reads and retires UNDER THE DEVICE LOCK a binding takes (review of #4427)', async () => {
+      const { service, queries } = make([[claimed({ deviceId: 'web-x', retireDevice: true })]]);
+      const order: string[] = [];
+      axiosMock.delete.mockImplementationOnce(async () => {
+        order.push(`call after ${queries.length} statements`);
+        return { status: 200, data: { status: 'retired' } };
+      });
+
+      await service.drain();
+
+      const lock = queries.findIndex(([sql]) => sql.includes('pg_advisory_xact_lock'));
+      const reread = queries.findIndex(([sql]) => sql.includes('FROM auth_sessions'));
+      expect(lock).toBeGreaterThanOrEqual(0);
+      expect(queries[lock][1]).toEqual(['user-1', 'web-x']);
+      expect(reread).toBeGreaterThan(lock);
+      // The call is made inside the same locked step: after the re-read, before anything else.
+      expect(order).toEqual([`call after ${reread + 1} statements`]);
+    });
+
+    it('takes the device lock with the transaction it is given', async () => {
+      const manager = { query: jest.fn().mockResolvedValue([]) };
+      const { service } = make();
+
+      await service.lockDevice(manager as never, 'user-1', 'web-x');
+
+      expect(manager.query).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+        ['user-1', 'web-x']
+      );
+    });
+
+    it('answers whether a retirement of a device is queued, in the transaction it is given', async () => {
+      const manager = {
         query: jest.fn(async (_sql: string, _params?: unknown[]) => [{ '?column?': 1 }]),
       };
-      const service = new SessionPushEndService(dataSource as unknown as DataSource);
+      const { service } = make();
 
-      await expect(service.retirementPending('user-1', 'web-x')).resolves.toBe(true);
-      const [sql, params] = dataSource.query.mock.calls[0];
+      await expect(service.retirementPending(manager as never, 'user-1', 'web-x')).resolves.toBe(
+        true
+      );
+      const [sql, params] = manager.query.mock.calls[0];
       expect(sql).toContain('"retireDevice" = true');
       expect(params).toEqual(['user-1', 'web-x']);
     });

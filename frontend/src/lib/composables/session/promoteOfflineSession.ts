@@ -15,7 +15,7 @@
  */
 import { getToken, SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
-import { bindCurrentSessionDevice } from '$lib/services/authSessions';
+import { bindCurrentSessionDevice, DeviceBindingRefusedError } from '$lib/services/authSessions';
 import { bindMustPrecedePublishing, noteDeviceBound } from '$lib/stores/visitorSession';
 import { ensureRestoreKey } from '$lib/services/restoreCredential';
 import { connectivity } from '$lib/stores/connectivity.svelte';
@@ -138,8 +138,12 @@ async function runPromotion(
         '[PROMOTE] [VISITOR] Device named to its passing session before anything is published.'
       );
     } catch (e) {
+      // A TYPED REFUSAL NAMES ITS REASON (review of #4427). The promotion only stays offline: the
+      // device's reset is the login's to run, with its own wipe sequencing, at the next start.
       cb.log(
-        `[PROMOTE] [VISITOR] Session/device binding refused - staying offline, nothing published: ${String(e)}`
+        e instanceof DeviceBindingRefusedError
+          ? `[PROMOTE] [VISITOR] Session/device binding refused (${e.refusal}) - staying offline, nothing published; the next start answers it.`
+          : `[PROMOTE] [VISITOR] Session/device binding failed - staying offline, nothing published: ${String(e)}`
       );
       return;
     }

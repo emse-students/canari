@@ -66,11 +66,24 @@ every message (principle 2), and what the passing device sent stays in every con
    AWAITED, before any key package is published - a refusal fails the login. Without the binding the
    session's end could not name a device to retire, and an unnamed published device is the orphan this
    exists to stop. An offline session does the same on promotion (`promoteOfflineSession`). `bindDevice`
-   refuses three bindings: a passing session re-bound to another id (it names ONE device for its life),
-   a passing session bound to a device an ordinary live session of the account holds (a passing
-   session never takes a durable device), and any session bound to a device whose retirement is queued
-   (`SessionPushEndService.retirementPending`: the ban is coming, the client enrols a fresh device once
-   it lands).
+   refuses three bindings, each answered **409 with its reason in `code`** (a `BindOutcome`, classified
+   where it is decided; a 404 stays "the session is gone"), and the client acts on the reason
+   (`DeviceBindingRefusedError`, review of #4427):
+   - `passing-device-fixed`: a passing session re-bound to another id (it names ONE device for its
+     life). The client ends the session and resets the browser (`resetRefusedDeviceImpl`): the session's
+     ending retires the first device, and the new one is left to nobody.
+   - `device-held-durably`: a passing session bound to a device an ordinary live session of the account
+     holds (a passing session never takes a durable device). The client ends the passing session and
+     erases NOTHING (`refuseDurablyHeldBindingImpl`, login code `visitor_refused`) - the callback's own
+     refusal, met late.
+   - `device-retiring`: any session bound to a device whose retirement is queued
+     (`SessionPushEndService.retirementPending`: the ban is coming). The client resets the device as a
+     revoked one (`resetRefusedDeviceImpl`, login code `device_revoked`, a sentence saying why) and the
+     next sign-in enrols a fresh id. The server's answer IS the revocation check here: it knows the
+     queued retirement, the client's own gate could not.
+
+   A promotion that meets a refusal stays offline, publishing nothing, and logs the reason; the next
+   start answers it.
 6. **An ordinary sign-in on a browser where the account was a passing one** takes the device over: the
    mark is cleared and a take-over mark (`canari.visitor.takeover.<userId>`) makes the binding AWAITED
    too (`bindMustPrecedePublishing`), until it is written (`noteDeviceBound`). The binding ends the
@@ -92,10 +105,21 @@ every message (principle 2), and what the passing device sent stays in every con
    `DELETE /api/internal/mls/devices/users/:userId/:deviceId/visitor-end` - the same sequence as an
    owner's device delete (`banAndPurgeDevice`, `utils/device-ban.ts`): purge the memberships, key
    packages, one-time packages and queued rows (recording the key groups held), ban the id as
-   `retired`, signal a live socket. **Re-read at every pass**: a device a live session holds at drain
-   time is not retired - a binding committed concurrently with the ending could not be seen by the
-   ending's own check, and a binding after this read is refused while the row is pending (step 5), so
-   no order retires a durable device. The retirement and the push ending are two steps of one pass, each
+   `retired`, signal a live socket. **Re-read at every pass, UNDER THE DEVICE'S LOCK**: a device a live
+   session holds at drain time is not retired - a binding committed concurrently with the ending could
+   not be seen by the ending's own check. The re-read alone was not enough (review of #4427): a binding
+   could read "no retirement queued" before the ending committed, and commit AFTER the drain's re-read
+   found no holder and retired the device. So a binding (its read-and-stamp) and a retirement (its
+   re-read and its call) both take one transaction-scoped advisory lock on (account, device)
+   (`SessionPushEndService.lockDevice`, `pg_advisory_xact_lock`), and the pending read is made inside
+   the binding's transaction: whichever takes the lock first, the other sees it - a binding committed
+   first is the holder the re-read finds (no retirement), a retirement first leaves its row queued for
+   the binding to read (`device-retiring`). The lock is held across the call, bounded by its timeout.
+   The ending itself (`enqueue`) does not take it: its transaction has already deleted its session row,
+   which a binding deletes as a stray while holding the lock, so the two orders would deadlock - and the
+   ending retires nothing; the retirement, the one act that can harm a durable device, is the one
+   serialised. The ordinary restart (a session already naming its device, no stray) reads once and
+   takes no lock. The retirement and the push ending are two steps of one pass, each
    named in the error line when it fails; a failed retirement does not stop the push ending, and the row
    stays until both succeeded. Retried with backoff until 2xx; the final pass (one access-token lifetime
    after the end) repeats it, which also covers a key package a still-valid access token could publish
@@ -143,6 +167,19 @@ The next open of the site in that browser erases the account's stores. A browser
 previous session keeps session cookies alive across a restart: the session then continues as the
 person left it, and the server's deadline, twelve hours after the sign-in, still ends it.
 
+## Rollout
+
+**chat-delivery is replaced before core-service**, and that is a declared fact, not an accident of
+names: core-service's `depends_on` names chat-delivery-service in both deployed compose files, and
+`replace-modes.py` orders every replacement after what it depends on. `deploy-replace.test.sh` asserts
+the order on both estates. Without it a new core could drain a `retireDevice` row against an old
+chat-delivery, whose missing `visitor-end` route answers 404: the row is retried, never dropped (a
+retirement is a privacy promise, and the 404 heals the moment chat-delivery is new), but while it waits
+every binding of that device is refused `device-retiring`. A refused binding no longer fails a login
+unexplained: the device is reset and the next sign-in enrols a fresh id (step 5). The release replaces
+both services together, since both change in it; a partial deploy that only rebuilds core finds
+chat-delivery already carrying the route.
+
 ## What it does not cover, stated
 
 - **The identity-split notice's sign-out** keeps the local state on purpose (the state belongs to
@@ -162,14 +199,18 @@ person left it, and the server's deadline, twelve hours after the sign-in, still
 - core-service: `auth-sessions.service.spec.ts` (the absolute lifetime across rotations, every ending
   carries the flag, the sweep ENDS an expired passing session, a passing session never re-binds, a
   passing stray is ended as `device-rebound`, a passing session never takes a device an ordinary live
-  session holds, a device with a queued retirement is never bound), `session-push-end.service.spec.ts`
-  (the drain-time re-read skips a device a live session holds, the retirement
+  session holds, a device with a queued retirement is never bound - each a typed `BindOutcome`, read
+  under the device's lock taken first and on the same transaction; the ordinary restart takes no lock),
+  `session-push-end.service.spec.ts` (the drain-time re-read and the call run under the device's lock,
+  the drain-time re-read skips a device a live session holds, the retirement
   before the push pass, no retirement when another live session holds the device, a refused retirement
   is retried while the push ending still runs, each step named), `session-push-end.integration.spec.ts`
   (migration 037 twice, the sweep's outbox row and call, an ordinary binding that ends a passing stray
-  without retiring the device, on PostgreSQL), `auth.controller.spec.ts`
-  (callback, cookie without `Max-Age`, the token's `exp` is the row's deadline and survives every
-  refresh, the app's origins refused).
+  without retiring the device, and a binding racing a retirement WAITS on the device's lock - read in
+  `pg_locks`, never on a clock - then is refused; without the lock it fails, on PostgreSQL),
+  `auth.controller.spec.ts` (callback, cookie without `Max-Age`, the token's `exp` is the row's
+  deadline and survives every refresh, the app's origins refused, the three refusals answered 409 with
+  their code). `deploy-replace.test.sh`: chat-delivery is replaced before core on both estates.
 - frontend, the wipe scope: `deviceReset.revokedScope.test.ts` (the web erases the account alone when
   the browser recorded another account).
 - chat-delivery: `internal.controller.visitor-end.spec.ts` (purge, ban `retired`, signal, in order;
@@ -177,9 +218,15 @@ person left it, and the server's deadline, twelve hours after the sign-in, still
 - frontend: `visitorSession.test.ts` (choice read once, a mark per account from the answer, the answer
   held in memory, the take-over, the durable-state test), `auth.pkce.test.ts` (a passing sign-in of a
   durably kept account is refused and ends its session, nothing local touched; with the logout LOST,
-  the next load's refresh refuses the passing cookie too),
+  the next load's refresh refuses the passing cookie too; a LEGITIMATE passing refresh, first load or
+  reload, is adopted - token kept, mark set, its own device kept), `authSessions.nativeTransport.test.ts`
+  (a 409 is a typed refusal only for a code the client knows; a 404 is not one),
+  `promoteOfflineSession.test.ts` (a refused binding keeps the promotion offline and names the reason),
   `revokedDeviceReset.test.ts` (a passing session's refusal runs the ONE reset; two
   accounts on one browser - the owner's keeps everything, including when a `device_revoked` frame or the
   owner's removal of the passing device starts the reset; a second passing sign-out still ends the
-  session; an ordinary one keeps its stores; another account's mark erases nothing),
-  `signOutCause.callSites.test.ts` (the `visitor-ended` label, native mapping included).
+  session; an ordinary one keeps its stores; another account's mark erases nothing; the three binding
+  refusals - `device-retiring` and `passing-device-fixed` reset the device with a sentence saying why,
+  `device-held-durably` ends the passing session and erases nothing),
+  `signOutCause.callSites.test.ts` (the `visitor-ended` label, `refuseDurablyHeldBindingImpl`'s
+  included, native mapping included).

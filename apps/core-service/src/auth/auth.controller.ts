@@ -1323,6 +1323,10 @@ export class AuthController {
    *
    * A 404 means the session behind the cookie is gone, which the client
    * reports and does not retry: its next request is answered with a 401 anyway.
+   * A 409 is a binding a passing computer forbids, its reason typed in `code`
+   * (a `BindOutcome`) so the client acts on the reason, never on prose:
+   * `device-retiring` (reset the device and enrol a new one),
+   * `device-held-durably` and `passing-device-fixed` (review of #4427).
    */
   @Put('sessions/current/device')
   @HttpCode(200)
@@ -1334,9 +1338,19 @@ export class AuthController {
     const sessionId = this.currentSessionId(req);
     if (!sessionId) throw new UnauthorizedException('No session behind this request');
     if (typeof body?.deviceId !== 'string') throw new BadRequestException('deviceId is required');
-    const bound = await this.authSessions.bindDevice(userId, sessionId, body.deviceId);
-    if (!bound) throw new NotFoundException('No live session to bind');
-    return { bound: true };
+    const outcome = await this.authSessions.bindDevice(userId, sessionId, body.deviceId);
+    switch (outcome) {
+      case 'bound':
+        return { bound: true };
+      case 'no-session':
+      case 'unusable-device-id':
+        throw new NotFoundException('No live session to bind');
+      case 'device-retiring':
+      case 'device-held-durably':
+      case 'passing-device-fixed':
+        this.logger.warn(`[VISITOR] device binding refused: ${outcome}`);
+        throw new ConflictException({ code: outcome, message: 'Device binding refused' });
+    }
   }
 
   /**

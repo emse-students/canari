@@ -2,6 +2,7 @@
 
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Logger,
   NotFoundException,
@@ -136,7 +137,7 @@ describe('AuthController sessions', () => {
       revokeOwned: jest.fn().mockResolvedValue(true),
       revokeOthers: jest.fn().mockResolvedValue(2),
       listForUser: jest.fn().mockResolvedValue([]),
-      bindDevice: jest.fn().mockResolvedValue(true),
+      bindDevice: jest.fn().mockResolvedValue('bound'),
       isLive: jest.fn().mockResolvedValue(true),
     } as never;
 
@@ -1316,7 +1317,7 @@ describe('AuthController sessions', () => {
     });
 
     it('binds the calling session to the device the client names', async () => {
-      sessions.bindDevice.mockResolvedValue(true);
+      sessions.bindDevice.mockResolvedValue('bound');
       const req = makeReq({
         bearer: signAccess('user-1'),
         cookies: {
@@ -1340,7 +1341,7 @@ describe('AuthController sessions', () => {
     it('binds only the session the request came from, never one named in the body', async () => {
       // The session id is read from the caller's own cookie and is not an input, so there is no
       // shape of request that stamps a device onto somebody else's login.
-      sessions.bindDevice.mockResolvedValue(true);
+      sessions.bindDevice.mockResolvedValue('bound');
       const req = makeReq({
         bearer: signAccess('user-1'),
         cookies: {
@@ -1384,7 +1385,7 @@ describe('AuthController sessions', () => {
     });
 
     it('reports a session that is already gone rather than recreating one', async () => {
-      sessions.bindDevice.mockResolvedValue(false);
+      sessions.bindDevice.mockResolvedValue('no-session');
       const req = makeReq({
         bearer: signAccess('user-1'),
         cookies: {
@@ -1401,6 +1402,30 @@ describe('AuthController sessions', () => {
         controller.bindCurrentSessionDevice(req, { deviceId: 'web-a-b' })
       ).rejects.toThrow(NotFoundException);
     });
+
+    it.each(['device-retiring', 'device-held-durably', 'passing-device-fixed'] as const)(
+      'answers a passing-computer refusal as a 409 typed %s, never the 404 of a gone session (review of #4427)',
+      async (code) => {
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        sessions.bindDevice.mockResolvedValue(code);
+        const req = makeReq({
+          bearer: signAccess('user-1'),
+          cookies: {
+            canari_refresh: signRefresh({ sub: 'user-1', type: 'refresh', sid: 'sid-2', jti: 'j' }),
+          },
+        });
+
+        const refused = await controller
+          .bindCurrentSessionDevice(req, { deviceId: 'web-a-b' })
+          .then(() => null)
+          .catch((err: unknown) => err);
+
+        expect(refused).toBeInstanceOf(ConflictException);
+        expect((refused as ConflictException).getResponse()).toEqual(
+          expect.objectContaining({ code })
+        );
+      }
+    );
 
     it('refuses a refresh token presented as a bearer access token', async () => {
       const req = makeReq({

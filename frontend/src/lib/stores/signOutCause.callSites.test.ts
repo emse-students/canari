@@ -52,6 +52,7 @@ const EXITS = [
     ['visitor-ended', 'device-revoked'],
   ],
   ['lib/composables/session/sessionAuth.ts', 'endVisitorSessionImpl', ['visitor-ended']],
+  ['lib/composables/session/sessionAuth.ts', 'refuseDurablyHeldBindingImpl', ['visitor-ended']],
   ['lib/stores/auth.ts', 'signOutByChoice', ['chosen']],
 ] as const;
 

@@ -1394,6 +1394,16 @@ fenced-then-late, replay, the reset/fence race, legacy) and `pinReset.test.ts`.
   beside its owner's account never costs the owner theirs, whatever starts the reset
   ([visitor-sign-in](../../visitor-sign-in.md)).
 
+  **What the account-only wipe leaves in the browser, stated** (review of #4427): it removes the
+  account's message database, its vault slot and its per-account `localStorage` keys, and keeps what
+  the browser shares between accounts, which the owner's account also uses: the media cache
+  (`canari-media-ciphertext-v1`, CIPHERTEXT only - each blob's key lived in the wiped database, so
+  what stays is unreadable, though its sizes and count remain), the association logo cache
+  (`canari-association-logos-v1`, public images), the in-app log (it may name the account's ids and
+  conversation ids) and the preferences shared by the install. The whole-browser
+  reset, when no other account is recorded, takes all of them. Tracked by
+  [the passing-computer metadata entry](../../backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md).
+
   **The scope is read FIRST, and decides what the session end erases** (round 7):
   `endAccountSessionLocally(..., { eraseAccountRecords: scope === 'install' })`. For one account it
   ends the session in memory only and leaves B's device id, database and at-rest marker to the wipe,

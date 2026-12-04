@@ -173,7 +173,7 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     await sessions.bindDevice('user-1', passing.sessionId, 'web-x');
     const durable = await sessions.create('user-1');
 
-    await expect(sessions.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe(true);
+    await expect(sessions.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe('bound');
 
     expect(await ds.query(`SELECT id, "deviceId" FROM auth_sessions`)).toEqual([
       { id: durable.sessionId, deviceId: 'web-x' },
@@ -207,7 +207,9 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     const durable = await sessions.create('user-1');
 
     // A binding after the row: refused while the retirement is queued.
-    await expect(sessions.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe(false);
+    await expect(sessions.bindDevice('user-1', durable.sessionId, 'web-x')).resolves.toBe(
+      'device-retiring'
+    );
 
     // A binding that won the race (written beside the queued row): the drain re-reads and skips.
     await ds.query(`UPDATE auth_sessions SET "deviceId" = 'web-x' WHERE id = $1`, [
@@ -220,6 +222,47 @@ maybe('the push-ending outbox against PostgreSQL', () => {
         .map(([url]: [string]) => url)
         .filter((u: string) => u.includes('visitor-end'))
     ).toEqual([]);
+  });
+
+  it('a binding racing the retirement WAITS for it under the device lock, then is refused (review of #4427)', async () => {
+    // The interleaving the lock removes: the drain re-read "no holder" and is calling chat-delivery
+    // while a binding of the same device runs. Without the lock the binding could commit between the
+    // re-read and the call, and a durable session would end on a retired device.
+    let reachedCall!: () => void;
+    const callReached = new Promise<void>((resolve) => (reachedCall = resolve));
+    let releaseCall!: () => void;
+    const callReleased = new Promise<void>((resolve) => (releaseCall = resolve));
+    axios.delete.mockImplementation(async (url: string) => {
+      if (url.includes('visitor-end')) {
+        reachedCall();
+        await callReleased;
+      }
+      return { data: { removed: 0, status: 'retired' } };
+    });
+    const passing = await sessions.create('user-1', {}, { visitor: true });
+    await sessions.bindDevice('user-1', passing.sessionId, 'web-x');
+    const durable = await sessions.create('user-1');
+    await sessions.revoke(passing.sessionId);
+    const draining = outbox.drain();
+    await callReached;
+
+    const binding = sessions.bindDevice('user-1', durable.sessionId, 'web-x');
+    // The binding is parked on the device's lock, not racing: proven by the lock table, not a clock.
+    let waiting = 0;
+    for (let i = 0; i < 500 && waiting === 0; i++) {
+      const [row] = (await ds.query(
+        `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+      )) as Array<{ n: number }>;
+      waiting = row.n;
+    }
+    releaseCall();
+    await draining;
+    expect(waiting).toBe(1);
+
+    await expect(binding).resolves.toBe('device-retiring');
+    expect(
+      await ds.query(`SELECT "deviceId" FROM auth_sessions WHERE id = $1`, [durable.sessionId])
+    ).toEqual([{ deviceId: null }]);
   });
 
   it('a logout commits the session delete and its ending together; a 5xx keeps the ending', async () => {

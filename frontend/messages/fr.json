@@ -15,6 +15,8 @@
   "auth_visitor_label": "Ordinateur de passage",
   "auth_visitor_hint": "La session se termine quand vous vous déconnectez, et au plus tard 12 heures après la connexion. Fermer le navigateur la termine aussi, sauf s'il rouvre vos onglets au redémarrage. Vos messages sont effacés de cet ordinateur tout de suite si vous vous déconnectez, sinon à la prochaine ouverture du site. Vos autres appareils gardent tout.",
   "auth_visitor_refused_durable": "Cet ordinateur garde déjà votre compte Canari : connectez-vous sans cocher « Ordinateur de passage ». Pour qu'il ne garde plus rien, retirez-le depuis « Sécurité & appareils » sur un autre de vos appareils. Rien n'a été effacé.",
+  "auth_device_retiring_reset": "Cet appareil était celui d'une session « Ordinateur de passage » qui a pris fin : il a été remis à zéro. Reconnectez-vous pour l'utiliser comme un nouvel appareil.",
+  "auth_visitor_device_changed_reset": "Cette session « Ordinateur de passage » utilisait déjà un autre appareil : elle a été terminée et ce navigateur remis à zéro. Reconnectez-vous pour en ouvrir une nouvelle.",
   "auth_account_erasure_pending": "Ce compte est en cours de suppression. Réessayez plus tard pour en créer un nouveau.",
   "auth_user_id_invalid": "Votre identifiant de connexion n'est pas accepté par Canari. Contactez le bureau.",
   "auth_account_deleted_here": "Ce compte a été supprimé. Touchez \"Se déconnecter\", puis reconnectez-vous pour en créer un nouveau.",

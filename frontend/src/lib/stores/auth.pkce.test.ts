@@ -53,6 +53,7 @@ const {
   OidcSignInError,
   refresh,
   getToken,
+  setToken,
   SessionExpiredError,
 } = await import('$lib/stores/auth');
 type OidcSignInError = InstanceType<typeof OidcSignInError>;
@@ -333,6 +334,42 @@ describe('a passing sign-in on a browser that keeps the account', () => {
     // Nothing local changed, and the account was never marked as a passing one.
     expect(localStorage.getItem('mls_device_id_user-1')).toBe('web-durable-1');
     expect(localStorage.getItem('canari.visitor.account.user-1')).toBeNull();
+  });
+
+  it.each([
+    ['a reload of a passing session: its own device and its mark are here', true],
+    ['a first load of a passing session: nothing of the account is here yet', false],
+  ])('a LEGITIMATE passing refresh is ADOPTED - %s (review of #4427)', async (_case, reload) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    if (reload) {
+      localStorage.setItem('mls_device_id_user-1', 'web-passing-1');
+      localStorage.setItem('canari.visitor.account.user-1', '1');
+    }
+    const claims = btoa(
+      JSON.stringify({ sub: 'user-1', exp: Math.floor(Date.now() / 1000) + 3600 })
+    );
+    const token = `h.${claims}.s`;
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      String(url).includes('/api/auth/refresh')
+        ? new Response(JSON.stringify({ access_token: token, visitor: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        : new Response('', { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    // A fresh page load: the module state a previous case latched (a credential proven dead) is
+    // not this browser's - a live session is what this case starts from.
+    setToken('h.e30.s');
+
+    await expect(refresh()).resolves.toBe(token);
+
+    // Adopted: the token is the session's, nothing was ended, the account is marked as passing.
+    await expect(getToken()).resolves.toBe(token);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/api/auth/logout'))).toBe(false);
+    expect(localStorage.getItem('canari.visitor.account.user-1')).toBe('1');
+    // The passing device this browser recorded is kept: it is the session's own.
+    expect(localStorage.getItem('mls_device_id_user-1')).toBe(reload ? 'web-passing-1' : null);
   });
 
   it('a passing sign-in of an account this browser does NOT keep goes through', async () => {

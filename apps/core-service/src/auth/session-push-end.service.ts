@@ -175,12 +175,33 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Takes the transaction-scoped lock of one device of one account (`pg_advisory_xact_lock`, released
+   * at the commit or the rollback). Held by a device binding for its read-and-stamp
+   * (`AuthSessionsService.bindDevice`) and by a retirement for its re-read-and-call
+   * ({@link retireVisitorDevice}), so the two are serialised (review of #4427). Not taken by
+   * {@link enqueue}: the ending's transaction has already deleted its session row, which a binding
+   * deletes as a stray while holding this lock - the two orders would deadlock - and the ending
+   * retires nothing itself; the retirement, the one act that can harm a durable device, is the one
+   * serialised.
+   */
+  async lockDevice(manager: EntityManager, userId: string, deviceId: string): Promise<void> {
+    await manager.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, [
+      userId,
+      deviceId,
+    ]);
+  }
+
+  /**
    * Whether a retirement of `deviceId` is queued and not finished - what `bindDevice` reads to refuse
    * binding a session to a device about to be banned (review of #4427). The client then meets the
    * refusal and, once the ban lands, the revocation reset that enrols a fresh device.
    */
-  async retirementPending(userId: string, deviceId: string): Promise<boolean> {
-    const rows = (await this.dataSource.query(
+  async retirementPending(
+    manager: EntityManager,
+    userId: string,
+    deviceId: string
+  ): Promise<boolean> {
+    const rows = (await manager.query(
       `SELECT 1 FROM session_push_endings
         WHERE "userId" = $1 AND "deviceId" = $2 AND "retireDevice" = true
         LIMIT 1`,
@@ -270,31 +291,36 @@ export class SessionPushEndService implements OnModuleInit, OnModuleDestroy {
    */
   private async retireVisitorDevice(row: ClaimedEnding, who: string): Promise<void> {
     if (!row.retireDevice || !row.deviceId) return;
-    // RE-READ AT EVERY PASS (review of #4427): the ending's own check ran in its transaction, and a
-    // binding committed concurrently could not be seen there. A device a live session holds NOW is
-    // that session's and is never retired; a binding that would come after this read is refused by
-    // `AuthSessionsService.bindDevice` while this row is pending (`retirementPending`). The two
-    // together leave no order in which a durable device is retired.
-    const holder = (await this.dataSource.query(
-      `SELECT id FROM auth_sessions
-        WHERE "userId" = $1 AND "deviceId" = $2 AND "expiresAt" > now()
-        LIMIT 1`,
-      [row.userId, row.deviceId]
-    )) as Array<{ id: string }>;
-    if (holder.length > 0) {
-      this.logger.log(
-        `[VISITOR] retirement skipped ${who}: live session ${holder[0].id.slice(0, 8)} holds the ` +
-          `device now - it is that session's`
+    const deviceId = row.deviceId;
+    // UNDER THE DEVICE'S LOCK, RE-READ AT EVERY PASS (review of #4427): the ending's own check ran in
+    // its transaction, and could not see a binding committed concurrently. Holding the lock that
+    // `bindDevice` takes for its read-and-stamp, the re-read and the call are one step against any
+    // binding: a binding committed before sees its holder here, and one after reads this row still
+    // queued and is refused. The lock is held across the call (bounded by CALL_TIMEOUT_MS), which is
+    // what makes the order total.
+    await this.dataSource.transaction(async (manager: EntityManager) => {
+      await this.lockDevice(manager, row.userId, deviceId);
+      const holder = (await manager.query(
+        `SELECT id FROM auth_sessions
+          WHERE "userId" = $1 AND "deviceId" = $2 AND "expiresAt" > now()
+          LIMIT 1`,
+        [row.userId, deviceId]
+      )) as Array<{ id: string }>;
+      if (holder.length > 0) {
+        this.logger.log(
+          `[VISITOR] retirement skipped ${who}: live session ${holder[0].id.slice(0, 8)} holds the ` +
+            `device now - it is that session's`
+        );
+        return;
+      }
+      const res = await axios.delete<{ status?: string }>(
+        chatDeliveryUrl(
+          `internal/mls/devices/users/${encodeURIComponent(row.userId)}/${encodeURIComponent(deviceId)}/visitor-end`
+        ),
+        { headers: this.headers(), timeout: CALL_TIMEOUT_MS }
       );
-      return;
-    }
-    const res = await axios.delete<{ status?: string }>(
-      chatDeliveryUrl(
-        `internal/mls/devices/users/${encodeURIComponent(row.userId)}/${encodeURIComponent(row.deviceId)}/visitor-end`
-      ),
-      { headers: this.headers(), timeout: CALL_TIMEOUT_MS }
-    );
-    this.logger.log(`[VISITOR] device retired ${who} status=${res.data?.status ?? 'unstated'}`);
+      this.logger.log(`[VISITOR] device retired ${who} status=${res.data?.status ?? 'unstated'}`);
+    });
   }
 
   /** One pass for one ending, and the row's next state. Never throws: the outcome is the row. */
