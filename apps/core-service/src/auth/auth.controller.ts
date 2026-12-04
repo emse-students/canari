@@ -43,7 +43,12 @@ import {
   AdminerAccessService,
 } from './adminer-access.service';
 import { TAURI_WEBVIEW_ORIGINS } from '../cors-origins';
-import { REFRESH_HEADER, usesBodyRefreshTransport } from './refresh-transport';
+import {
+  REFRESH_HEADER,
+  REFRESH_RECEIPT_PARAM,
+  refreshProtocolOf,
+  usesBodyRefreshTransport,
+} from './refresh-transport';
 import { ACCESS_TOKEN_TTL_SECONDS } from './token-lifetimes';
 import { mintAvatarToken } from './avatar-token';
 import { assertMintableUserId } from '../users/user-id';
@@ -847,7 +852,8 @@ export class AuthController {
   async refreshToken(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Query('clientVersion') clientVersion?: string
+    @Query('clientVersion') clientVersion?: string,
+    @Query(REFRESH_RECEIPT_PARAM) receipt?: string
   ): Promise<RefreshedSession> {
     const refresh_token = this.presentedRefreshToken(req);
     if (!refresh_token) {
@@ -945,7 +951,11 @@ export class AuthController {
       throw new UnauthorizedException('Session revoked or expired - please log in again');
     }
 
-    const result = await this.authSessions.rotate(sessionId, payload.jti, client);
+    // WHICH RULE ANSWERS THE PREVIOUS TOKEN is what the client's own code declares, never a version
+    // guessed from `clientVersion`: an old web tab (never reloaded on a deploy) and an old native
+    // build keep the 60 s clock they were built against (`RefreshProtocol`).
+    const protocol = refreshProtocolOf(receipt);
+    const result = await this.authSessions.rotate(sessionId, payload.jti, protocol, client);
     if (result.status === 'device-revoked') {
       // A CODE, NOT A SENTENCE: the device answers this refusal with a full local reset instead of
       // a sign-out that keeps its stores, and it may only branch on a typed field. `statusCode`

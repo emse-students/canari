@@ -76,6 +76,15 @@ import {
   writeNativeRefreshToken,
 } from '$lib/stores/nativeRefreshToken';
 
+/**
+ * The query parameter by which this refresh declares the receipt protocol; its twin is
+ * `REFRESH_RECEIPT_PARAM` in `apps/core-service/src/auth/refresh-transport.ts`, which reads anything
+ * but this exact value as the 60 s clock.
+ */
+export const REFRESH_RECEIPT_PARAM = 'receipt';
+/** The declaring value - see {@link REFRESH_RECEIPT_PARAM}. */
+export const REFRESH_RECEIPT_VALUE = '1';
+
 const OIDC_STATE_KEY = 'canari_oidc_state';
 const OIDC_RETURN_KEY = 'canari_oidc_return';
 /**
@@ -1358,8 +1367,17 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // client that should have carried one and did not, which is a defect in the store write. A query
   // parameter rather than a second custom header: the header would need its own CORS allowance on
   // four services, and this needs none.
+  //
+  // `receipt=1` DECLARES that this code takes part in the receipt protocol - it publishes the access
+  // token only after the rotated refresh token is durable, and a web tab refreshes under the
+  // cross-tab lock (`withRefreshLock`) - so the server may answer the previous token until the current
+  // one is used. A tab still running a bundle older than this one sends nothing and is judged by the
+  // 60 s clock it was built against (docs/wiki/sessions.md). The declaration and the behaviour ship in
+  // one bundle, which is why it is this code that says it and not a version the server compares.
   const endpoint =
-    `${coreUrl()}/api/auth/refresh` + `?clientVersion=${encodeURIComponent(getClientAppVersion())}`;
+    `${coreUrl()}/api/auth/refresh` +
+    `?clientVersion=${encodeURIComponent(getClientAppVersion())}` +
+    `&${REFRESH_RECEIPT_PARAM}=${REFRESH_RECEIPT_VALUE}`;
   alog(`refresh→ ${endpoint}${why ? ` (${why})` : ''}`);
   const t0 = Date.now();
   // WHO WAS SIGNED IN WHEN THIS ASKED: a sign-in completing while the request is in flight changes

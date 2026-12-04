@@ -10,8 +10,12 @@ additive, `lock_timeout`, idempotent; migration 039 backfills rotations older th
 keeps today's verdict for them; 038 is plain, 039 is HELD for the owner's line after a dev pass), and the rotation clears it in
 the statement that changes `tokenId`. On the web, one refresh runs across tabs under a Web Lock, so a
 second tab presents the cookie the first one left, never the previous token. The client publishes the access token only after the awaited
-store write and the Android flush, so "received" means durable. `ROTATION_GRACE_SECONDS` is deleted.
+store write and the Android flush, so "received" means durable. `ROTATION_GRACE_SECONDS` is now `LEGACY_ROTATION_GRACE_SECONDS`, read only for a client that does not declare the receipt.
 A repeated presentation of the previous token gets the SAME current `jti`, never a newly minted one.
+The rule applies to a client that DECLARES it (`receipt=1` on the refresh, from this bundle on); a
+web tab still on the bundle loaded before the deploy (never reloaded on its own) and an old native
+build keep exactly the 60 s clock, so the old-tab race with a new tab that proved receipt is not a
+sign-out (review of #4394).
 Server specs (unit and PostgreSQL 18 integration), a client spec. What remains is the reading below,
 after the stable.
 
@@ -63,9 +67,10 @@ current used once, then the `previous`, milliseconds later: revoked; `refresh-re
 on PostgreSQL 18: the migration over a live table, twice, and a receipt racing a rotation never marking
 the token it issued) and one production reading after the stable: `grep -c 'presented=previous'` over
 two days against the nine above, and the count of `Refresh answered from the previous token` lines with
-`rotatedAgo` over 60 s - each a sign-out the clock would have caused - and the `presented=previous`
-replay lines whose `currentReceivedAgo` is small (seconds): a refresh abandoned at its deadline that
-reached the server after its re-send rotated and was used, or an old-bundle tab racing a new one
+`rotatedAgo` over 60 s - each a sign-out the clock would have caused - and the `presented=previous
+protocol=receipt` replay lines whose `currentReceivedAgo` is small (seconds): a refresh abandoned at
+its deadline that reached the server after its re-send rotated and was used
 ([sessions](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)) -
-the two cases the rule now revokes where the clock answered them. A count well above zero reopens
-the design.
+the case the rule now revokes where the clock answered it. A count well above zero reopens the
+design. `protocol=clock` lines are old web bundles and old native builds, still judged by the 60 s
+clock.

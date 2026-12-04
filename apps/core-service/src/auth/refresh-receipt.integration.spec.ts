@@ -133,7 +133,7 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
       `SELECT id, "previousTokenId" FROM auth_sessions WHERE "userId" = 'pre-deploy-no-clock'`
     );
 
-    expect((await sessions.rotate(pre.id, pre.previousTokenId)).status).toBe('replayed');
+    expect((await sessions.rotate(pre.id, pre.previousTokenId, 'receipt')).status).toBe('replayed');
     expect(await row(pre.id)).toBeNull();
   });
 
@@ -153,32 +153,55 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     expect((await row(pre.id))?.tokenReceivedAt).toBeInstanceOf(Date);
 
     // A client that lost that rotation's answer comes back with the token it sent: answered.
-    const back = await sessions.rotate(pre.id, pre.tokenId);
+    const back = await sessions.rotate(pre.id, pre.tokenId, 'receipt');
     expect(back.status === 'reissued' && back.tokenId).toBe(next);
 
     // The new token's first use records a fresh receipt over the stale one; the previous is then a replay.
     await sessions.isLive(pre.id, 'pre-deploy-old', new Date(Date.now() + 2_000), next);
-    expect((await sessions.rotate(pre.id, pre.tokenId)).status).toBe('replayed');
+    expect((await sessions.rotate(pre.id, pre.tokenId, 'receipt')).status).toBe('replayed');
   });
 
   it('answers the previous token a day after the rotation while the current one was never used', async () => {
     const opened = await sessions.create('user-1');
-    const lost = await sessions.rotate(opened.sessionId, opened.tokenId);
+    const lost = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
     if (lost.status !== 'rotated') throw new Error('setup');
     await ds.query(
       `UPDATE auth_sessions SET "rotatedAt" = now() - interval '1 day' WHERE id = $1`,
       [opened.sessionId]
     );
 
-    const back = await sessions.rotate(opened.sessionId, opened.tokenId);
+    const back = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
     expect(back.status === 'reissued' && back.tokenId).toBe(lost.tokenId);
     expect((await row(opened.sessionId))?.tokenId).toBe(lost.tokenId);
   });
 
+  // THE ROLLOUT RACE on the real row: a tab on the bundle loaded before the deploy (no declaration)
+  // presents the previous token after a new tab rotated and used its answer.
+  it('answers an undeclared previous token inside 60 s despite a receipt, and reads it as a replay after', async () => {
+    const opened = await sessions.create('user-1');
+    const fresh = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
+    if (fresh.status !== 'rotated') throw new Error('setup');
+    await sessions.isLive(opened.sessionId, 'user-1', new Date(), fresh.tokenId);
+    expect((await row(opened.sessionId))?.tokenReceivedAt).toBeInstanceOf(Date);
+
+    const old = await sessions.rotate(opened.sessionId, opened.tokenId, 'clock');
+    expect(old.status === 'reissued' && old.tokenId).toBe(fresh.tokenId);
+
+    await ds.query(
+      `UPDATE auth_sessions SET "rotatedAt" = now() - interval '61 seconds', "tokenReceivedAt" = NULL WHERE id = $1`,
+      [opened.sessionId]
+    );
+    // Past the window, and even with the current token never used: the clock, never wider.
+    expect((await sessions.rotate(opened.sessionId, opened.tokenId, 'clock')).status).toBe(
+      'replayed'
+    );
+    expect(await row(opened.sessionId)).toBeNull();
+  });
+
   it('records the receipt once, and reads the previous token as a replay from then on', async () => {
     const opened = await sessions.create('user-1');
-    const first = await sessions.rotate(opened.sessionId, opened.tokenId);
+    const first = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
     if (first.status !== 'rotated') throw new Error('setup');
 
     expect(await sessions.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId)).toBe(true);
@@ -187,16 +210,18 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     await sessions.isLive(opened.sessionId, 'user-1', new Date(Date.now() + 5_000), first.tokenId);
     expect((await row(opened.sessionId))?.tokenReceivedAt?.getTime()).toBe(recorded?.getTime());
 
-    expect((await sessions.rotate(opened.sessionId, opened.tokenId)).status).toBe('replayed');
+    expect((await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
+      'replayed'
+    );
     expect(await row(opened.sessionId)).toBeNull();
   });
 
   it('clears the receipt in the rotating statement, and a receipt for the replaced token writes nothing', async () => {
     const opened = await sessions.create('user-1');
-    const first = await sessions.rotate(opened.sessionId, opened.tokenId);
+    const first = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
     if (first.status !== 'rotated') throw new Error('setup');
     await sessions.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
-    const second = await sessions.rotate(opened.sessionId, first.tokenId);
+    const second = await sessions.rotate(opened.sessionId, first.tokenId, 'receipt');
     if (second.status !== 'rotated') throw new Error('setup');
 
     expect((await row(opened.sessionId))?.tokenReceivedAt).toBeNull();
@@ -211,12 +236,12 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
   it('never marks the token a racing rotation just issued as received', async () => {
     for (let i = 0; i < 25; i++) {
       const opened = await sessions.create(`racer-${i}`);
-      const first = await sessions.rotate(opened.sessionId, opened.tokenId);
+      const first = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
 
       const [, second] = await Promise.all([
         sessions.isLive(opened.sessionId, `racer-${i}`, new Date(), first.tokenId),
-        sessions.rotate(opened.sessionId, first.tokenId),
+        sessions.rotate(opened.sessionId, first.tokenId, 'receipt'),
       ]);
       if (second.status !== 'rotated') throw new Error('setup');
 
@@ -224,7 +249,9 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
       expect(after?.tokenId).toBe(second.tokenId);
       expect(after?.tokenReceivedAt).toBeNull();
       // So the token the racing rotation replaced is still answered: nobody has used the new one.
-      expect((await sessions.rotate(opened.sessionId, first.tokenId)).status).toBe('reissued');
+      expect((await sessions.rotate(opened.sessionId, first.tokenId, 'receipt')).status).toBe(
+        'reissued'
+      );
     }
   });
 });

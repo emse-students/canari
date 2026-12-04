@@ -76,7 +76,8 @@ through no fault of anyone, and a phone whose rotation answer was lost comes bac
 the token it sent. `previousTokenId` keeps the replaced token answerable - the server hands back the
 **current** token without rotating again - until `tokenReceivedAt` records that the current one was
 RECEIVED: the first use of an access token whose `rti` claim names it (migration 038, since
-2026-12-02; a 60 s clock until then). Only a token two rotations old, or the previous one after that
+2026-12-02; a 60 s clock until then, and still for a refresh that does not declare `receipt=1` - an
+old web bundle or native build). Only a token two rotations old, or the previous one after that
 receipt, counts as theft ([sessions](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)).
 
 The rotation itself is a single conditional `UPDATE ... WHERE "tokenId" = :presented`, so the race

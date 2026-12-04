@@ -11,9 +11,37 @@ import { EndedSession, SessionEndCause, SessionPushEndService } from './session-
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 /**
- * Whether `presented` is the `jti` the session's last rotation replaced, AND the token that rotation
- * issued has not yet been proven received. ONE predicate for every caller that accepts that token: the
- * refresh itself, and a restore-key registration racing it (docs/wiki/account-restore.md).
+ * Which rule answers the previous token, decided by what the CLIENT declares on its refresh - never by
+ * a version it is guessed to run (docs/wiki/sessions.md, "A client that does not declare the receipt
+ * keeps the 60 s clock").
+ *
+ * - `receipt`: the client publishes its access token only once the rotated refresh token is durable,
+ *   and its web tabs refresh one at a time under a Web Lock, so the use of that access token PROVES
+ *   the receipt, and the previous token is answered until then ({@link isPreviousTokenAnswerable}).
+ * - `clock`: a client that does not declare it - a web tab still running the bundle loaded before the
+ *   deploy, which is never reloaded on its own, or a native build older than the protocol. It neither
+ *   holds the lock nor waits for its write, so a receipt proven by a sibling tab says nothing about
+ *   it: it keeps the rule it was built against, EXACTLY - the previous token answered for
+ *   {@link LEGACY_ROTATION_GRACE_SECONDS} after the rotation, whatever the receipt, and never longer.
+ */
+export type RefreshProtocol = 'receipt' | 'clock';
+
+/**
+ * The window a `clock` client's previous token is answered for after the rotation: the rule every
+ * release before the receipt protocol applied to every client, kept for those that do not declare it.
+ * Not a timer on the receipt path - the receipt rule never reads it.
+ */
+export const LEGACY_ROTATION_GRACE_SECONDS = 60;
+
+/**
+ * Whether `presented` is the `jti` the session's last rotation replaced AND is still answered under
+ * the rule the client declared ({@link RefreshProtocol}). ONE predicate for every caller that accepts
+ * that token: the refresh itself, and a restore-key registration racing it (docs/wiki/account-restore.md).
+ *
+ * NEVER WIDER THAN EITHER RULE, so dropping or adding the declaration buys a holder of a stolen
+ * previous token nothing beyond what that rule gives the legitimate client: without it, at most the
+ * 60 s every release gave; with it, only until the current token is used, which the owner's next
+ * request does.
  *
  * THE GRACE ENDS ON A FACT, NEVER ON A CLOCK (docs/wiki/sessions.md, "The previous token is answered
  * until the current one is proven received"). A rotation's answer can be lost - a phone suspended with
@@ -25,13 +53,17 @@ export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
  */
 export function isPreviousTokenAnswerable(
   row: Pick<AuthSession, 'previousTokenId' | 'tokenReceivedAt' | 'rotatedAt'>,
-  presented: string
+  presented: string,
+  protocol: RefreshProtocol,
+  now: Date
 ): boolean {
+  if (row.previousTokenId === null || row.previousTokenId === undefined) return false;
+  if (row.previousTokenId !== presented) return false;
+  if (protocol === 'receipt') return !isCurrentTokenReceived(row);
   return (
-    row.previousTokenId !== null &&
-    row.previousTokenId !== undefined &&
-    row.previousTokenId === presented &&
-    !isCurrentTokenReceived(row)
+    row.rotatedAt !== null &&
+    row.rotatedAt !== undefined &&
+    now.getTime() - row.rotatedAt.getTime() <= LEGACY_ROTATION_GRACE_SECONDS * 1000
   );
 }
 
@@ -224,6 +256,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
   async rotate(
     sessionId: string,
     presentedTokenId: string,
+    protocol: RefreshProtocol,
     client: SessionClientInfo = {}
   ): Promise<RotateResult> {
     const now = new Date();
@@ -280,7 +313,14 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
 
     // AN ANSWER, NOT A WRITE: the row is not touched, so the classification above and a receipt
     // recorded at the same instant serialize either way - this answer is then the one that came first.
-    if (isPreviousTokenAnswerable(row, presentedTokenId)) {
+    if (isPreviousTokenAnswerable(row, presentedTokenId, protocol, now)) {
+      if (protocol === 'clock') {
+        // The rule every release applied before the receipt: a concurrent refresh inside the window.
+        this.logger.debug(
+          `Concurrent refresh accepted sid=${sessionId} protocol=clock (60 s window) rotatedAgo=${secondsSince(row.rotatedAt, now)}`
+        );
+        return { status: 'reissued', tokenId: row.tokenId, expiresAt: row.expiresAt };
+      }
       // Said at `log`, not `debug`: past a race of two tabs (milliseconds) this is a client that lost
       // the answer of its last rotation and would have been signed out by the 60 s clock this replaced -
       // the count of these lines is what the fix is measured by.
@@ -309,7 +349,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
     // was first used, because nothing else on the server can separate them.
     const kind = row.previousTokenId === presentedTokenId ? 'previous' : 'older';
     this.logger.warn(
-      `Refresh token replay detected sid=${sessionId} user=${row.userId} presented=${kind} rotatedAgo=${secondsSince(row.rotatedAt, now)} currentReceivedAgo=${secondsSince(row.tokenReceivedAt, now)} - session revoked`
+      `Refresh token replay detected sid=${sessionId} user=${row.userId} presented=${kind} protocol=${protocol} rotatedAgo=${secondsSince(row.rotatedAt, now)} currentReceivedAgo=${secondsSince(row.tokenReceivedAt, now)} - session revoked`
     );
     return { status: 'replayed' };
   }

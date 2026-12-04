@@ -8,6 +8,7 @@ import {
   AuthSessionsService,
   DEVICE_ID_PATTERN,
   isPreviousTokenAnswerable,
+  LEGACY_ROTATION_GRACE_SECONDS,
   RECEIPT_WHERE,
   SESSION_TTL_SECONDS,
   SWEEP_INTERVAL_MS,
@@ -349,7 +350,7 @@ describe('AuthSessionsService', () => {
       const { service } = makeService();
       const opened = await service.create('user-1');
 
-      const result = await service.rotate(opened.sessionId, opened.tokenId);
+      const result = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
       expect(result.status).toBe('rotated');
       if (result.status !== 'rotated') return;
@@ -359,7 +360,7 @@ describe('AuthSessionsService', () => {
     it('refuses the token it just replaced once the current one has been used', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
-      const first = await service.rotate(opened.sessionId, opened.tokenId);
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
 
       // The client used the access token minted beside the new refresh token: it received it.
@@ -369,7 +370,7 @@ describe('AuthSessionsService', () => {
       expect(repo.rows[0].tokenReceivedAt).toBeInstanceOf(Date);
 
       // Milliseconds later, not 60 s: the decision is the fact, never the clock.
-      const replay = await service.rotate(opened.sessionId, opened.tokenId);
+      const replay = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
       expect(replay.status).toBe('replayed');
       // Revoked, not merely refused: two holders share the cookie, so the
@@ -384,11 +385,11 @@ describe('AuthSessionsService', () => {
       const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
-      const lost = await service.rotate(opened.sessionId, opened.tokenId);
+      const lost = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (lost.status !== 'rotated') throw new Error('setup');
       repo.rows[0].rotatedAt = new Date(Date.now() - 237_006 * 1000);
 
-      const back = await service.rotate(opened.sessionId, opened.tokenId);
+      const back = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
       expect(back).toEqual({
         status: 'reissued',
@@ -406,12 +407,12 @@ describe('AuthSessionsService', () => {
     it('answers a repeated presentation of the previous token with the SAME current token, never a new one', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
-      const first = await service.rotate(opened.sessionId, opened.tokenId);
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
 
       // The reissue's own answer lost too, twice: every retry converges on one token.
-      const a = await service.rotate(opened.sessionId, opened.tokenId);
-      const b = await service.rotate(opened.sessionId, opened.tokenId);
+      const a = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+      const b = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
       expect(a.status === 'reissued' && a.tokenId).toBe(first.tokenId);
       expect(b.status === 'reissued' && b.tokenId).toBe(first.tokenId);
@@ -424,14 +425,14 @@ describe('AuthSessionsService', () => {
     it('detects the second holder of the previous token as soon as either one uses the current token', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
-      const legit = await service.rotate(opened.sessionId, opened.tokenId);
+      const legit = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (legit.status !== 'rotated') throw new Error('setup');
 
-      const thief = await service.rotate(opened.sessionId, opened.tokenId);
+      const thief = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       expect(thief.status).toBe('reissued');
       await service.isLive(opened.sessionId, 'user-1', new Date(), legit.tokenId);
 
-      const again = await service.rotate(opened.sessionId, opened.tokenId);
+      const again = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       expect(again.status).toBe('replayed');
       expect(repo.rows).toHaveLength(0);
     });
@@ -439,28 +440,32 @@ describe('AuthSessionsService', () => {
     it('refuses a token two rotations old even when the current one was never used', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
-      const first = await service.rotate(opened.sessionId, opened.tokenId);
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
-      await service.rotate(opened.sessionId, first.tokenId);
+      await service.rotate(opened.sessionId, first.tokenId, 'receipt');
       expect(repo.rows[0].tokenReceivedAt).toBeNull();
 
-      expect((await service.rotate(opened.sessionId, opened.tokenId)).status).toBe('replayed');
+      expect((await service.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
+        'replayed'
+      );
     });
 
     it('clears the receipt on every rotation, so it only ever speaks for the token it was recorded for', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
-      const first = await service.rotate(opened.sessionId, opened.tokenId);
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
       await service.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
-      const second = await service.rotate(opened.sessionId, first.tokenId);
+      const second = await service.rotate(opened.sessionId, first.tokenId, 'receipt');
       if (second.status !== 'rotated') throw new Error('setup');
 
       expect(repo.rows[0].tokenReceivedAt).toBeNull();
       // An access token minted beside the REPLACED token proves nothing about the current one.
       await service.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
       expect(repo.rows[0].tokenReceivedAt).toBeNull();
-      expect((await service.rotate(opened.sessionId, first.tokenId)).status).toBe('reissued');
+      expect((await service.rotate(opened.sessionId, first.tokenId, 'receipt')).status).toBe(
+        'reissued'
+      );
     });
 
     // Two causes end in the same revocation and only this line tells them apart: the previous token
@@ -469,21 +474,21 @@ describe('AuthSessionsService', () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
       const { service, repo } = makeService();
       const first = await service.create('user-1');
-      const second = await service.rotate(first.sessionId, first.tokenId);
+      const second = await service.rotate(first.sessionId, first.tokenId, 'receipt');
       if (second.status !== 'rotated') throw new Error('setup');
       await service.isLive(first.sessionId, 'user-1', new Date(), second.tokenId);
       repo.rows[0].rotatedAt = new Date(Date.now() - 600 * 1000);
       repo.rows[0].tokenReceivedAt = new Date(Date.now() - 590 * 1000);
-      await service.rotate(first.sessionId, first.tokenId);
+      await service.rotate(first.sessionId, first.tokenId, 'receipt');
       const previousLine = String(warn.mock.calls.at(-1)?.[0]);
       expect(previousLine).toContain('presented=previous');
       expect(previousLine).toMatch(/rotatedAgo=6\d\ds currentReceivedAgo=59\ds/);
 
       const again = await service.create('user-1');
-      const r1 = await service.rotate(again.sessionId, again.tokenId);
+      const r1 = await service.rotate(again.sessionId, again.tokenId, 'receipt');
       if (r1.status !== 'rotated') throw new Error('setup');
-      await service.rotate(again.sessionId, r1.tokenId);
-      await service.rotate(again.sessionId, again.tokenId);
+      await service.rotate(again.sessionId, r1.tokenId, 'receipt');
+      await service.rotate(again.sessionId, again.tokenId, 'receipt');
       const olderLine = String(warn.mock.calls.at(-1)?.[0]);
       expect(olderLine).toContain('presented=older');
       expect(olderLine).toContain('currentReceivedAgo=never');
@@ -493,11 +498,11 @@ describe('AuthSessionsService', () => {
     it('accepts the replaced token while the current one is unused and hands back the current one', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
-      const first = await service.rotate(opened.sessionId, opened.tokenId);
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       expect(first.status).toBe('rotated');
 
       // A second tab that read the cookie before the rotation landed.
-      const concurrent = await service.rotate(opened.sessionId, opened.tokenId);
+      const concurrent = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
       expect(concurrent.status).toBe('reissued');
       if (concurrent.status !== 'reissued') return;
@@ -509,27 +514,117 @@ describe('AuthSessionsService', () => {
     it('does not rotate again when it answers the replaced token', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
-      await service.rotate(opened.sessionId, opened.tokenId);
+      await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       const afterFirst = repo.rows[0].tokenId;
 
-      await service.rotate(opened.sessionId, opened.tokenId);
+      await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
       expect(repo.rows[0].tokenId).toBe(afterFirst);
     });
 
     it('answers the previous token only while no receipt names the current one', () => {
-      expect(isPreviousTokenAnswerable({ previousTokenId: 'a', tokenReceivedAt: null }, 'a')).toBe(
-        true
-      );
       expect(
-        isPreviousTokenAnswerable({ previousTokenId: 'a', tokenReceivedAt: new Date() }, 'a')
+        isPreviousTokenAnswerable(
+          { previousTokenId: 'a', tokenReceivedAt: null },
+          'a',
+          'receipt',
+          new Date()
+        )
+      ).toBe(true);
+      expect(
+        isPreviousTokenAnswerable(
+          { previousTokenId: 'a', tokenReceivedAt: new Date() },
+          'a',
+          'receipt',
+          new Date()
+        )
       ).toBe(false);
-      expect(isPreviousTokenAnswerable({ previousTokenId: 'a', tokenReceivedAt: null }, 'b')).toBe(
-        false
+      expect(
+        isPreviousTokenAnswerable(
+          { previousTokenId: 'a', tokenReceivedAt: null },
+          'b',
+          'receipt',
+          new Date()
+        )
+      ).toBe(false);
+      expect(
+        isPreviousTokenAnswerable(
+          { previousTokenId: null, tokenReceivedAt: null },
+          'a',
+          'receipt',
+          new Date()
+        )
+      ).toBe(false);
+    });
+
+    // A CLIENT THAT DOES NOT DECLARE THE RECEIPT keeps the rule it was built against, EXACTLY: the
+    // previous token for 60 s after the rotation, whatever the receipt says, and never longer - so a
+    // holder of a stolen previous token gains nothing by dropping the declaration.
+    it('without the declaration, answers the previous token for exactly 60 s, whatever the receipt', () => {
+      const now = new Date();
+      const ago = (s: number) => new Date(now.getTime() - s * 1000);
+      expect(LEGACY_ROTATION_GRACE_SECONDS).toBe(60);
+      const inside = { previousTokenId: 'a', rotatedAt: ago(59) };
+      const outside = { previousTokenId: 'a', rotatedAt: ago(61) };
+      // A sibling tab's receipt does not close the window...
+      expect(
+        isPreviousTokenAnswerable({ ...inside, tokenReceivedAt: ago(1) }, 'a', 'clock', now)
+      ).toBe(true);
+      // ...and an unproven receipt does not open it past 60 s, as it does for a declaring client.
+      expect(
+        isPreviousTokenAnswerable({ ...outside, tokenReceivedAt: null }, 'a', 'clock', now)
+      ).toBe(false);
+      expect(
+        isPreviousTokenAnswerable({ ...outside, tokenReceivedAt: null }, 'a', 'receipt', now)
+      ).toBe(true);
+      // No rotation time is no window, as before.
+      expect(
+        isPreviousTokenAnswerable(
+          { previousTokenId: 'a', rotatedAt: null, tokenReceivedAt: null },
+          'a',
+          'clock',
+          now
+        )
+      ).toBe(false);
+      expect(
+        isPreviousTokenAnswerable({ ...inside, tokenReceivedAt: null }, 'b', 'clock', now)
+      ).toBe(false);
+    });
+
+    // THE ROLLOUT RACE (review of #4394): a tab still on the bundle loaded before the deploy refreshes
+    // without the lock, beside a new tab that already rotated and USED its token. Under the receipt
+    // rule alone that is a replay revoking every tab of the browser; the old tab does not declare the
+    // receipt, so it is judged by the clock it was built against.
+    it('an old tab without the declaration racing a new tab that proved receipt: answered inside 60 s, a replay after', async () => {
+      const { service, repo } = makeService();
+      const opened = await service.create('user-1');
+      const fresh = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+      if (fresh.status !== 'rotated') throw new Error('setup');
+      await service.isLive(opened.sessionId, 'user-1', new Date(), fresh.tokenId);
+      expect(repo.rows[0].tokenReceivedAt).toBeInstanceOf(Date);
+
+      const old = await service.rotate(opened.sessionId, opened.tokenId, 'clock');
+      expect(old.status === 'reissued' && old.tokenId).toBe(fresh.tokenId);
+      expect(repo.rows).toHaveLength(1);
+
+      repo.rows[0].rotatedAt = new Date(Date.now() - 61_000);
+      expect((await service.rotate(opened.sessionId, opened.tokenId, 'clock')).status).toBe(
+        'replayed'
       );
-      expect(isPreviousTokenAnswerable({ previousTokenId: null, tokenReceivedAt: null }, 'a')).toBe(
-        false
+      expect(repo.rows).toHaveLength(0);
+    });
+
+    it('a client that drops the declaration gets no more than the 60 s every release gave', async () => {
+      const { service, repo } = makeService();
+      const opened = await service.create('user-1');
+      const lost = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+      if (lost.status !== 'rotated') throw new Error('setup');
+      repo.rows[0].rotatedAt = new Date(Date.now() - 61_000);
+      // Never received, so a declaring client would be answered; the undeclared one is a replay.
+      expect((await service.rotate(opened.sessionId, opened.tokenId, 'clock')).status).toBe(
+        'replayed'
       );
+      expect(repo.rows).toHaveLength(0);
     });
 
     // AN ORDER OF EVENTS, NOT A DURATION: a release that predates the column rotates without clearing
@@ -540,26 +635,34 @@ describe('AuthSessionsService', () => {
       expect(
         isPreviousTokenAnswerable(
           { previousTokenId: 'a', tokenReceivedAt: new Date(t - 1000), rotatedAt: new Date(t) },
-          'a'
+          'a',
+          'receipt',
+          new Date()
         )
       ).toBe(true);
       expect(
         isPreviousTokenAnswerable(
           { previousTokenId: 'a', tokenReceivedAt: new Date(t), rotatedAt: new Date(t - 1000) },
-          'a'
+          'a',
+          'receipt',
+          new Date()
         )
       ).toBe(false);
 
       // And the next use of the current token records a fresh receipt over the stale one.
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
-      const first = await service.rotate(opened.sessionId, opened.tokenId);
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
       repo.rows[0].tokenReceivedAt = new Date(t - 60_000);
-      expect((await service.rotate(opened.sessionId, opened.tokenId)).status).toBe('reissued');
+      expect((await service.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
+        'reissued'
+      );
       await service.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
       expect(repo.rows[0].tokenReceivedAt!.getTime()).toBeGreaterThan(t - 60_000);
-      expect((await service.rotate(opened.sessionId, opened.tokenId)).status).toBe('replayed');
+      expect((await service.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
+        'replayed'
+      );
     });
 
     it('refuses a token whose session was revoked', async () => {
@@ -567,7 +670,7 @@ describe('AuthSessionsService', () => {
       const opened = await service.create('user-1');
       await service.revoke(opened.sessionId);
 
-      const result = await service.rotate(opened.sessionId, opened.tokenId);
+      const result = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
       expect(result.status).toBe('unknown');
     });
@@ -582,7 +685,7 @@ describe('AuthSessionsService', () => {
       await service.bindDevice('user-1', opened.sessionId, 'phone-1');
       await service.endDeviceSessions('user-1', 'phone-1', null);
 
-      await expect(service.rotate(opened.sessionId, opened.tokenId)).resolves.toEqual({
+      await expect(service.rotate(opened.sessionId, opened.tokenId, 'receipt')).resolves.toEqual({
         status: 'device-revoked',
         userId: 'user-1',
         deviceId: 'phone-1',
@@ -602,10 +705,12 @@ describe('AuthSessionsService', () => {
       // The panel's own session revocation names a SESSION, not a device: not a device revocation.
       await service.revokeOwned('user-1', ownerEnded.sessionId);
 
-      expect((await service.rotate(loggedOut.sessionId, loggedOut.tokenId)).status).toBe('unknown');
-      expect((await service.rotate(ownerEnded.sessionId, ownerEnded.tokenId)).status).toBe(
+      expect((await service.rotate(loggedOut.sessionId, loggedOut.tokenId, 'receipt')).status).toBe(
         'unknown'
       );
+      expect(
+        (await service.rotate(ownerEnded.sessionId, ownerEnded.tokenId, 'receipt')).status
+      ).toBe('unknown');
     });
 
     it('refuses an expired session without destroying anything else', async () => {
@@ -613,14 +718,18 @@ describe('AuthSessionsService', () => {
       const opened = await service.create('user-1');
       repo.rows[0].expiresAt = new Date(Date.now() - 1000);
 
-      const result = await service.rotate(opened.sessionId, opened.tokenId);
+      const result = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
       expect(result.status).toBe('unknown');
     });
 
     it('refuses a token that names a session belonging to nobody', async () => {
       const { service } = makeService();
-      const result = await service.rotate('00000000-0000-4000-8000-000000000000', 'whatever');
+      const result = await service.rotate(
+        '00000000-0000-4000-8000-000000000000',
+        'whatever',
+        'receipt'
+      );
       expect(result.status).toBe('unknown');
     });
 
@@ -629,10 +738,10 @@ describe('AuthSessionsService', () => {
     it('says whether a refused session was missing or expired', async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
       const { service, repo } = makeService();
-      await service.rotate('00000000-0000-4000-8000-000000000000', 'whatever');
+      await service.rotate('00000000-0000-4000-8000-000000000000', 'whatever', 'receipt');
       const opened = await service.create('user-1');
       repo.rows[0].expiresAt = new Date(Date.now() - 1000);
-      await service.rotate(opened.sessionId, opened.tokenId);
+      await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
       const lines = warn.mock.calls.map(([line]) => String(line));
       expect(lines.some((l) => l.includes('no such session'))).toBe(true);
@@ -647,7 +756,7 @@ describe('AuthSessionsService', () => {
         ip: '10.0.0.1',
       });
 
-      await service.rotate(opened.sessionId, opened.tokenId, {
+      await service.rotate(opened.sessionId, opened.tokenId, 'receipt', {
         userAgent: 'Chrome',
         ip: '10.0.0.2',
       });
@@ -882,11 +991,11 @@ describe('AuthSessionsService', () => {
       const opened = await service.create('user-1');
       await service.bindDevice('user-1', opened.sessionId, 'phone-1');
       // Two rotations: the original token is now neither current nor the one the last rotation replaced.
-      const first = await service.rotate(opened.sessionId, opened.tokenId);
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('expected a rotation');
-      await service.rotate(opened.sessionId, first.tokenId);
+      await service.rotate(opened.sessionId, first.tokenId, 'receipt');
 
-      await expect(service.rotate(opened.sessionId, opened.tokenId)).resolves.toEqual({
+      await expect(service.rotate(opened.sessionId, opened.tokenId, 'receipt')).resolves.toEqual({
         status: 'replayed',
       });
 
@@ -1128,7 +1237,7 @@ describe('AuthSessionsService', () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1', { ip: '10.0.0.1' });
 
-      await service.rotate(opened.sessionId, opened.tokenId, { ip: '10.0.0.2' });
+      await service.rotate(opened.sessionId, opened.tokenId, 'receipt', { ip: '10.0.0.2' });
 
       const row = repo.rows[0];
       expect(row.lastIp).toBe('10.0.0.2');

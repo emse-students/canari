@@ -240,6 +240,35 @@ describe('AuthController sessions', () => {
   });
 
   describe('refresh', () => {
+    // THE DECLARATION IS THE CLIENT'S OWN, read as sent: only the exact value the receipt-capable
+    // bundle sends selects the receipt rule; any other value, absence included, is the narrower clock.
+    it.each([
+      ['1', 'receipt'],
+      [undefined, 'clock'],
+      ['0', 'clock'],
+      ['true', 'clock'],
+    ] as const)('reads receipt=%s as the %s rule', async (declared, protocol) => {
+      sessions.rotate.mockResolvedValue({
+        status: 'rotated',
+        tokenId: 'jti-2',
+        expiresAt: new Date(Date.now() + 1000),
+      });
+      const req = makeReq({
+        cookies: {
+          canari_refresh: signRefresh({
+            sub: 'user-1',
+            type: 'refresh',
+            sid: 'sid-1',
+            jti: 'jti-1',
+          }),
+        },
+      });
+
+      await controller.refreshToken(req, makeRes().res, undefined, declared);
+
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', protocol, expect.anything());
+    });
+
     it('rotates the session and hands back a cookie carrying the new jti', async () => {
       const rotated: RotateResult = {
         status: 'rotated',
@@ -262,7 +291,8 @@ describe('AuthController sessions', () => {
 
       await controller.refreshToken(req, out.res);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything());
+      // No declaration: the 60 s clock every release before the receipt protocol applied.
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', 'clock', expect.anything());
       const cookie = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
         sid: string;
         jti: string;
@@ -532,7 +562,12 @@ describe('AuthController sessions', () => {
 
       const body = await controller.refreshToken(req, out.res);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything());
+      expect(sessions.rotate).toHaveBeenCalledWith(
+        'sid-1',
+        'jti-1',
+        expect.anything(),
+        expect.anything()
+      );
       // Without this the client has nothing to persist, and the next cold start is a fresh login.
       expect(body.refresh_token).toBeDefined();
       const next = jwt.verify(body.refresh_token as string, JWT_SECRET) as { jti: string };
@@ -588,7 +623,12 @@ describe('AuthController sessions', () => {
 
       const body = await controller.refreshToken(req, out.res);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', expect.anything());
+      expect(sessions.rotate).toHaveBeenCalledWith(
+        'sid-1',
+        'jti-1',
+        expect.anything(),
+        expect.anything()
+      );
       // It is still TOLD to carry it from now on: that is how an updated client stops needing the shim.
       expect(body.refresh_token).toBeDefined();
     });

@@ -242,7 +242,10 @@ export class RestoreCredentialsService implements OnModuleInit, OnModuleDestroy 
     if (
       tokenId !== undefined &&
       row.tokenId !== tokenId &&
-      !isPreviousTokenAnswerable(row, tokenId)
+      // The RECEIPT rule, whatever the registering client runs: a refresh that declares the receipt
+      // already hands this token's holder the current one until it is used, and anyone may declare
+      // it, so accepting the registration as long grants nothing a refresh does not.
+      !isPreviousTokenAnswerable(row, tokenId, 'receipt', now)
     ) {
       this.logger.warn(
         `[RESTORE] sid=${sessionId} presented a refresh credential that is not its current one`

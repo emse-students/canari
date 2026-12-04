@@ -170,6 +170,18 @@ describe('the refresh credential a native runtime carries itself', () => {
     expect(url).toMatch(/[?&]clientVersion=[^&\s]+/);
   });
 
+  it('declares the receipt protocol on every refresh, so the server answers by the receipt and not the clock', async () => {
+    // Without it the server judges the previous token by the 60 s clock kept for bundles older than
+    // this one - a lost rotation answer older than that would sign this client out again.
+    usesBodyRefreshTransport.mockReturnValue(false);
+    fetchMock.mockResolvedValue(rotation(true));
+
+    await refresh();
+
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toMatch(/[?&]receipt=1(&|$)/);
+  });
+
   it('survives a server that sends no credential back, and does not pretend it stored one', async () => {
     // A server older than this transport. The rotation still happened, so this run is fine; the next
     // cold start would have only the cookie, which is worth a warning rather than a crash.
