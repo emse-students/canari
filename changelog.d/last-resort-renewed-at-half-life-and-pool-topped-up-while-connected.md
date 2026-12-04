@@ -1,0 +1,3 @@
+### Fixed - a device's last-resort KeyPackage no longer elapses on the server while the device is away, and its pool is topped up while connected
+
+A round republished the held last-resort package until it elapsed, so every published row died before its device replaced it (32 elapsed rows on production, 2026-12-03, each a failed add); it is now reminted at half its lifetime. A claim that leaves a pool below half also tells the device (`key_packages_low`, builds from 1.8.7), which refills without waiting for its next connection. No migration ([key-package-pool](docs/wiki/protocols/key-package-pool.md#an-expired-last-resort-row-is-a-rotation-that-waited-for-the-expiry-2026-12-03)).
