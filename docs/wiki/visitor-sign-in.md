@@ -260,6 +260,11 @@ silently, as the account that left. The dev readings used a password test accoun
      A page the back/forward cache brings back after a hop is RELOADED (`pageshow` with `persisted`):
      its root load waited for the departure and never settled, so it could draw no route; the reload
      reads the store afresh.
+   - **A hop the person STOPS (Stop, Esc) freezes that document**, stated: the page is marked
+     leaving, its root load never settles, and « Se connecter » stays held, until a manual reload.
+     That reload is an ordinary load, and durable state ends the leave from there (the no-return path
+     for a MiConnect leg; nothing owed after a CAS or flow hop, which removed the marker before they
+     went). No timer unfreezes it: nothing but a clock would tell a stopped hop from a slow one.
 4. **Who sends it** (`leaveAfterPassingEnding` in `stores/auth.ts`, which answers whether it sent the
    document, so no caller ALSO goes to `/login` and races the navigation):
 
@@ -273,11 +278,15 @@ silently, as the account that left. The dev readings used a password test accoun
    | the identity-split notice, the account deletion (Settings, or another tab), a sign-out with no passing ending registered | **owed at the root, `clearAuth`**, for any account carrying the passing mark - so no caller can forget it - then sent by `leaveSignedOut` or the next load. **Only while the browser's saved user still names that account**: a lingering tab still holding it in memory, told of a deletion after the next person signed in elsewhere, would otherwise sign the NEW person out at their next load (the first sign-out already owed it) |
 
    The last row is what makes it hold across a closed tab: a tab killed between the reset and the
-   leave, or one that met a browser error page, leaves at the next opening. And it is the MiConnect
+   leave leaves at the next opening, and so does one whose MiConnect leg met a browser error page or
+   a Stop (the marker and the leg are still there: the no-return path). The CAS hop and the flow hop
+   are NOT retried: the marker is removed before each, since neither can ever return a proof, so an
+   error page or a Stop on one of them loses the leave ("Not covered" below). And it is the MiConnect
    return's landing (`/login?state=...`) that sends the CAS hop.
 5. **Never decided by Canari's own backend.** `planMiconnectSignOut`'s `offline` answer (which includes
    core-service being slow) does not apply to a passing leave: it navigates anyway - a browser error
-   page beats a live account - and the marker retries at the next load.
+   page beats a live account. Only a MiConnect leg is picked up again at the next load (through the
+   no-return path, since it did not come back); an error page on the CAS or the flow hop is not.
 6. **« Se connecter » waits** while a leave is owed (`LoginPage`: `passingLeaveOwed`, and a listener
    for a reset that runs while the page is up).
 7. **The durable-browser refusals leave too** (the callback, a refresh, `device-held-durably`): the
@@ -318,10 +327,11 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
 - **An ending whose page never reaches the providers and is never opened again** (the browser closed
   on the error page): the CAS and MiConnect cookies are browser-session cookies, so closing the
   browser drops them; a browser that restores them restores the site's tab too, whose load leaves.
-- **The CAS hop is unproven by construction**, from `/login` as from the passing-leave flow. The
-  marker is removed right before it (nothing comes back from the CAS to prove it), so a failed
-  navigation to the CAS, or a CAS that one day asks for a confirmation page the person closes, leaves
-  the CAS ticket alive. The reading checks the CAS
+- **The CAS hop and the flow hop are unproven by construction.** The marker is removed right before
+  each (nothing comes back from either to prove it), so a Stop, a network or DNS error page, or a CAS
+  that one day asks for a confirmation page the person closes LOSES the leave: on the CAS hop the CAS
+  ticket stays alive; on the flow hop MiConnect stays signed in too. Keeping the marker instead would
+  send the same hop at every load forever, with nothing able to tell it was taken. The reading checks the CAS
   session is really gone ([reading](backlog.d/reading-owed-a-passing-sign-out-ends-the-miconnect-session.md)).
 - **A tab closed without signing out, the browser still open**, ends nothing until Canari is opened
   again in that browser; meanwhile the MiConnect and CAS sessions are usable from other applications
@@ -411,12 +421,17 @@ chat-delivery already carrying the route.
   reload, is adopted - token kept, mark set, its own device kept), `authSessions.nativeTransport.test.ts`
   (a 409 is a typed refusal only for a code the client knows; a 404 is not one),
   `promoteOfflineSession.test.ts` (a refused binding keeps the promotion offline and names the reason),
-  `unloadPrompt.callSites.test.ts` (a `beforeunload` listener lives only in `unloadPrompt.ts` and the
-  listening-only `pageUnload.ts`; a `beforeNavigate` that cancels is `guardUnsavedChanges`, which asks
-  the gate, or steps aside for `willUnload`), `unsavedChanges.test.ts` (no prompt once suppressed),
+  `unloadPrompt.callSites.test.ts` (over `src`, `src/app.html` and `static/**/*.js`, comments
+  stripped: a `beforeunload` listener in any spelling - `addEventListener`, `onbeforeunload`, the
+  legacy `<svelte:window on:beforeunload>` - lives only in `unloadPrompt.ts` and the listening-only
+  `pageUnload.ts`; a listener named by a template literal or a variable in a file about unloading is
+  refused; every `beforeNavigate` `cancel()`, destructured or not, comes after a guard -
+  `if (!unloadPromptAllowed()) return` or an `if (... willUnload ...) return`; self-tests feed it each
+  bypass shape), `unsavedChanges.test.ts` (no prompt once suppressed),
   `signOutDuringLogin.test.ts` (the REAL `loginImpl` on a PIN unlock meeting a dead passing refresh:
-  its catch forgets the user before `onSessionExpired`, and a handler doing what
-  `handleSessionExpired` does still owes the leave and sends MiConnect's end-session with the hint),
+  its OUTER `SessionExpiredError` catch forgets the user before `onSessionExpired` - the revocation
+  wipe has not run - and `endExpiredSessionAndLeave`, the one reaction `handleSessionExpired` runs,
+  still owes the leave and sends MiConnect's end-session with the hint),
   `revokedDeviceReset.test.ts` (a passing session's refusal runs the ONE reset; two
   accounts on one browser - the owner's keeps everything, including when a `device_revoked` frame or the
   owner's removal of the passing device starts the reset; a second passing sign-out still ends the
@@ -450,7 +465,7 @@ chat-delivery already carrying the route.
   hint, the `/login` return and the state, then the CAS with the marker and the token removed before
   it; a return without the state proves nothing; no id_token signs MiConnect out without a return and
   says the CAS is not ended; a foreign issuer gets no hint; a second ending keeps the first state; the
-  allowlist; a navigation that throws keeps the marker; the carried notice; the CAS logout's origin is
+  allowlist; a navigation that throws keeps the marker and allows prompts again; the carried notice; the CAS logout's origin is
   the blueprint's CAS source), `auth.miconnectSignOut.test.ts` (Canari's backend unreachable: a
   passing leave still navigates and stays owed; the expiry seam and the PIN gate ask the leave first;
   the installed app neither owes nor sends one), `infrastructure/authentik/test-end-session.py` (on a

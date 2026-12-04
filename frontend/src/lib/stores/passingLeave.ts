@@ -464,13 +464,21 @@ function endLeave(): void {
 
 /**
  * Sends the document on `url` and marks this page leaving. No unload prompt may hold it from here
- * (`suppressUnloadPrompts`, BEFORE the navigation, whose `beforeunload` may fire within it). A
- * navigation that throws marks nothing.
+ * (`suppressUnloadPrompts`, BEFORE the navigation, whose `beforeunload` fires within it). A
+ * navigation that THROWS never left: the page is not marked leaving and its prompts are allowed
+ * again, and the error goes on to the caller.
  */
 function sendHop(deps: { navigate: (url: string) => void }, url: string): void {
-  suppressUnloadPrompts('a passing computer is signing out of its identity providers');
+  const allowPromptsAgain = suppressUnloadPrompts(
+    'a passing computer is signing out of its identity providers'
+  );
+  try {
+    deps.navigate(url);
+  } catch (e) {
+    allowPromptsAgain();
+    throw e;
+  }
   watchReturn();
-  deps.navigate(url);
   leavingThisPage = true;
 }
 

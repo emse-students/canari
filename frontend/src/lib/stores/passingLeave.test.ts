@@ -520,6 +520,15 @@ describe('what keeps the leave alive', () => {
     ).toThrow('blocked');
     expect(passingLeaveOwed()).toBe(true);
     expect(localStorage.getItem(OIDC_ID_TOKEN_KEY)).toBe(ID_TOKEN);
+    // The page never left: an editor's unsaved work may ask again.
+    const stopAsking = promptBeforeUnload();
+    try {
+      const ev = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(true);
+    } finally {
+      stopAsking();
+    }
   });
 
   it('tells the page each time a leave is recorded (the sign-in button waits on it)', () => {

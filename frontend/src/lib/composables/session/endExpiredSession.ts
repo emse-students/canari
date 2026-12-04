@@ -71,3 +71,17 @@ export function leaveEndedSession(deps: LeaveEndedSessionDeps): 'passing-leave' 
   deps.goToLogin();
   return 'login';
 }
+
+/**
+ * THE WHOLE REACTION TO A DEAD SESSION, in its one order: {@link endExpiredSession} (the revoked-device
+ * reset, then the sign-out unless the reset did it), then {@link leaveEndedSession} (a passing
+ * computer's owed leave, or `/login`). `ChatBackgroundService`'s `handleSessionExpired` runs it after
+ * releasing its gate, and the tests drive the same function - so the order a test proves is the
+ * order the app runs.
+ */
+export async function endExpiredSessionAndLeave(
+  deps: EndExpiredSessionDeps & LeaveEndedSessionDeps
+): Promise<'passing-leave' | 'login'> {
+  await endExpiredSession(deps);
+  return leaveEndedSession(deps);
+}

@@ -415,8 +415,9 @@ describe('which sign-outs end MiConnect', () => {
     const expired = body('handleSessionExpired');
     expect(expired).not.toContain('leaveSignedOut()');
     // ...EXCEPT a passing computer's ending, which leaves through its identity providers INSTEAD of
-    // /login (P1, 2026-12-04): the exit is `leaveEndedSession`, driven in revokedDeviceReset.test.ts.
-    expect(expired).toContain('leaveEndedSession({');
+    // /login (P1, 2026-12-04): the exit is `leaveEndedSession`, inside `endExpiredSessionAndLeave`, driven
+    // in revokedDeviceReset.test.ts and signOutDuringLogin.test.ts.
+    expect(expired).toContain('endExpiredSessionAndLeave({');
     expect(expired).toContain('leavePassing: () => leaveAfterPassingEnding()');
     expect(expired).toMatch(/goToLogin: \(\) => void goto\(resolve\(internalPath\(loginPath\)\)/);
   });

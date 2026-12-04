@@ -10,19 +10,28 @@
  * (`stores/passingLeave.ts`), and a prompt there would let "Stay" keep a page whose hop already
  * removed what it owed - the leave lost, or put back against the next person's session. While such a
  * hop is under way the session is dead and nothing unsaved can be saved any more, so no prompt is
- * raised: {@link suppressUnloadPrompts}. Nothing lifts it - the document is leaving; a page shown
- * again from the back/forward cache is reloaded by the leave itself.
+ * raised: {@link suppressUnloadPrompts}. Only a navigation that THREW lifts it (the document never
+ * left); a page shown again from the back/forward cache is reloaded by the leave itself.
  */
 import { Log } from '$lib/utils/Log';
 
 /** Why prompts are suppressed for the rest of this document, or `null` while they are allowed. */
 let suppressedBecause: string | null = null;
 
-/** From now on, in this document, no unload prompt is raised; `why` is logged once. */
-export function suppressUnloadPrompts(why: string): void {
-  if (suppressedBecause !== null) return;
+/**
+ * From now on, in this document, no unload prompt is raised; `why` is logged once. Returns the
+ * undo, for a departure that did not happen (its navigation threw); it lifts only a suppression this
+ * call set, never one already in place.
+ */
+export function suppressUnloadPrompts(why: string): () => void {
+  if (suppressedBecause !== null) return () => {};
   suppressedBecause = why;
   Log.d('NAV', `unload prompts suppressed: ${why}`);
+  return () => {
+    if (suppressedBecause !== why) return;
+    suppressedBecause = null;
+    Log.d('NAV', `unload prompts allowed again: the departure did not happen (${why})`);
+  };
 }
 
 /** Whether an unload prompt may be raised now; a refusal is logged with its reason. */
