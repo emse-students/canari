@@ -14,6 +14,143 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.8.7] - 2026-12-04
+
+### Fixed - a group the list showed as a 1:1 is a group again
+
+A row an older build typed as a 1:1 from a push (an unnamed group, titled with its first sender) is re-typed from the server's `isGroup` at the next sync, and the boot merge no longer takes it for a duplicate 1:1 to delete ([chat](docs/wiki/frontend/modules/chat.md#a-group-held-as-a-11-is-re-typed-from-the-servers-isgroup-2026-12-03)).
+
+### Fixed - a salon message that arrives while its seed is still being applied is drawn at once, not refused until a refetch
+
+The live path now waits for the community key group's drain before calling a seed missing, like a page
+already did, so no false "unreadable" verdict, repair or badge is taken
+([channel-encryption](docs/wiki/protocols/channel-encryption.md#45-a-missing-seed-is-requested-and-said-out-loud)).
+
+### Added - « Ordinateur de passage » at a web sign-in: the device ends with its session
+
+A web sign-in can now be marked as a passing computer: the device reads and writes as usual, but its
+session's end (sign-out, revocation, or twelve hours after the sign-in) retires it from every group,
+and the browser erases that account, and only that one. One-off browser visits no longer leave orphan devices
+([visitor-sign-in](docs/wiki/visitor-sign-in.md)).
+
+### Security - a passing-computer ending signs out of MiConnect and the school CAS, alone in the browser too
+
+On a browser holding only the passing account, the wipe erased MiConnect's id_token before the sign-out
+could use it, and the school CAS session was never ended: the next « Se connecter » opened the account
+that had left. Every passing ending now records a durable sign-out that the wipe keeps and the next load
+finishes - MiConnect's end-session, then the CAS logout; the Alumni session is not ended yet
+([visitor-sign-in](docs/wiki/visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
+
+### Fixed - a phone that lost the answer of its last token rotation is no longer signed out as a thief
+
+A phone suspended with its refresh in flight came back hours later with the token it had sent, and the 60 s grace read it as a replay: nine sessions signed out in 48 h on production. The previous token is now answered until the current one is proven received (the first use of the access token minted beside it), a fact instead of a clock; a client that does not declare it (a tab left open on the previous version, an older app) keeps the 60 s clock ([sessions](docs/wiki/sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)).
+
+### Fixed - a post opened from a conversation says "Retour à la conversation" and Back reopens it
+
+The back link of a post page named the feed whatever the origin, and on a phone the thread a shared post was opened from was closed by the navigation, so Back landed on the conversation list. The label now follows where the arrow really goes, and the conversation is carried on the history entry the navigation leaves ([section navigation](docs/wiki/frontend/section-navigation.md#a-back-names-and-reopens-the-place-it-returns-to-2026-12-03)).
+
+### Fixed - a conversation opened from a share now comes back after a post opened from it
+
+A conversation opened by a share (or any landing that selects it the moment the route is reached) pushed its thread overlay BEFORE the router's arrival was read, so the arrival had no entry key and the open conversation was not carried: Back landed on an empty chat. An overlay's history state now carries the router entry it sits above (Back still crosses the ghost and walks one more by design; the defect was only the missing key) ([section navigation](docs/wiki/frontend/section-navigation.md#a-back-names-and-reopens-the-place-it-returns-to-2026-12-03)).
+
+### Docs - the empty transcript of a group joined by Welcome is fixed since 1.5.0, its dev replay is now a reading
+
+The cause (a DM header teardown re-evaluating the pane's derived) was fixed in #2618; no sibling teardown reads a prop, and the OFF-2 rig row needs its group creation mended before it can replay
+([architecture](docs/wiki/frontend/architecture.md#a-teardown-sees-the-values-its-effect-saw-and-a-derived-read-there-keeps-them-2026-10-27)).
+
+### Fixed - an Alumni merge with no sibling-site job is now reported, as the admin page said
+
+The page warned that a closed merge with no job toward the other sites was "signalée dans les
+journaux du serveur", but nothing logged it; the daily report now names each one at error. The two
+merges completed before `1.8.3` are its first population
+([profiles-and-access](docs/wiki/profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
+
+### Changed - an association's repost also tells the readers who saw the post but were not told
+
+A repost of an association's post now tells the republisher's readers whom nothing has told about it, not only the readers it newly reaches, and never anyone twice: a durable ledger (migration 196) records who the announcement and each repost told, the push addresses exactly the rows written, the author and the reposting member are never told ([repost audience](docs/wiki/profiles-and-access.md#the-repost-audience-owner-2026-12-03-amending-d38)).
+
+### Fixed - the backup report reads Le Cercle's archive too
+
+Le Cercle's nightly offsite copy, on the same crontab, failed silently for 36 nights (a crontab-wide offsite host with no offsite path on its line); the line is fixed on the host and `backup-report.sh` now judges its archive and offsite copy ([backup](docs/wiki/infrastructure/backup.md)).
+
+### Fixed - the pull an answered call asks for ends at its listing, not at every conversation's drain
+
+Answering on the call ring already showed the screen at once and joined on the call's own group; the one pull that wait may still ask (`pullForGroup`) resolved only when the WHOLE mailbox had drained, so a group behind the server still waited for every other conversation's catch-up. It now resolves when the listing lands, and the group's own drain wakes the wait ([calls](docs/wiki/frontend/modules/calls.md#the-pull-the-wait-asks-ends-at-its-listing-186-2026-12-03)).
+
+### Fixed - CI installs no longer die after a 5-minute stall with "Fail extracting tarball" (bun 1.4.0 -> 1.4.5)
+
+Nine jobs on 2026-12-02 and 2026-12-03 hung inside `bun install` for 5 to 9 minutes, then failed with `Fail extracting tarball` or `Integrity check failed`; a rerun passed each time. Bun 1.4.0 mislabels a cut-short download and does not retry it; 1.4.5 does. Evidence and the refuted candidates: [cicd](docs/wiki/cicd.md#bun-install-stalls-then-fails-with-fail-extracting-tarball-2026-12-03).
+
+### Fixed - a deploy no longer prunes the images and containers of the other tenants of its host
+
+The deploy's housekeeping ran `image prune -af`, `container prune -f` and `builder prune -af` on a shared daemon and took a co-tenant's rollback images; every prune is now scoped to Canari's compose project, image label or release names, keeping 3 stables and 3 pre-releases per repository, and a test refuses any unscoped prune or unlisted removal by name ([cicd](docs/wiki/cicd.md#housekeeping-only-what-canari-owns-2026-12-03)).
+
+### Added - one tap from Canari signs the user into Sky and Le Cercle
+
+Their `handoff` flags are on, as MiGallery's has been since 2026-11-14: both sites' redemption, its marked sessions and the step-up are live in production ([design note](docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md#0-where-it-stands-2026-11-08)).
+
+### Fixed - a device's last-resort KeyPackage no longer elapses on the server while the device is away, and its pool is topped up while connected
+
+A round republished the held last-resort package until it elapsed, so every published row died before its device replaced it (32 elapsed rows on production, 2026-12-03, each a failed add); it is now reminted at half its lifetime. A claim that leaves a pool below half also tells the device (`key_packages_low`, builds from 1.8.7), which refills without waiting for its next connection. No migration ([key-package-pool](docs/wiki/protocols/key-package-pool.md#an-expired-last-resort-row-is-a-rotation-that-waited-for-the-expiry-2026-12-03)).
+
+### Security - a ranked Minesweeper game judged a cheat is lost, and the server refuses it
+
+A loop from the console could open every safe cell of a ranked game. A pace no hand holds (more than 12 moves a
+second), hops between distant regions, a rhythm a hand does not make (as even as a metronome, or periodic in the series of its gaps, such as alternating slow and fast), or a run of reveals the numbers could not
+have told safe (past one chance in a million) now puts a mine under the next cell on the client and is refused by
+the server
+([cheat evidence](docs/wiki/frontend/modules/minesweeper.md#cheat-evidence-pace-odds-and-a-trap-owner-2026-12-02)).
+
+### Security - the top of the Minesweeper ranking says which places are worth a moderator's read
+
+A global admin's ranking now marks the top ten places whose start the server did not see, whose moves an honest
+player would survive less than one time in a thousand, or whose account is refused again and again; a ranked dig
+with no real press, click or key behind it is trapped like an inhuman pace
+([review list](docs/wiki/frontend/modules/minesweeper.md#the-review-list-repeated-refusals-and-trusted-input-owner-2026-12-03)).
+
+A ranked game whose mouse presses never travel to their cell, or all land on the exact middle of it, is trapped
+too ([shape of a press](docs/wiki/frontend/modules/minesweeper.md#the-review-list-repeated-refusals-and-trusted-input-owner-2026-12-03)).
+
+### Security - a ranked Minesweeper win records whether the server saw the game begin
+
+A forged ranked score used to cost only the wait since the challenge was issued, which a spare held for hours made
+free. The server now dates the report of the first dig, and a win whose claimed length does not fit in the time since
+is marked (never refused, since ranked is playable offline) and shown to moderators beside the replay
+([a game the server saw begin](docs/wiki/frontend/modules/minesweeper.md#a-game-the-server-saw-begin-owner-2026-12-03)).
+
+### Changed - the orphan-device line now says how many are browsers and how many have a live owner
+
+`[ORPHAN_DEVICES]` gains `web=` and `ownerLiveElsewhere=`. Read on production (2026-12-03), 216 of 233 orphans are browser installs and 198 of those belong to an account active on another device: one-off browser visits, not storage loss. Nothing is revoked ([chat-delivery](docs/wiki/services/chat-delivery.md#orphan-devices-the-gcs-blind-spot-counted-daily-cleaned-by-hand)).
+
+### Fixed - the pre-034 ordering integration test no longer depends on the millisecond it runs in
+
+`serves a pre-034 inline row on a key group unchanged` seeded its legacy row with the database's microsecond `now()` while the shared record carries a JS instant cut to the millisecond, so two writes in one millisecond sorted the shared record first and failed the test once in a full run. The legacy row now carries an older explicit `createdAt`, as a real pre-034 row does. Test-only; no service code changed.
+
+### Fixed - redis moves to 8.12 in CI and both compose files together, postgres majors are held, a carousel test adopts the animation shim
+
+`redis` 8.10 -> 8.12 moves the CI services and production's pin in one change (a lone compose bump fails the "bump them together" self-test), `postgres` majors are ignored by Dependabot until the owned upgrade ([backlog](docs/wiki/backlog.d/postgresql-19-moves-by-hand-with-a-dump-and-restore.md)), and `SuggestionCarousel`'s test adopts `adoptTransitionAnimations` like its siblings ([cicd](docs/wiki/cicd.md)).
+
+### Added - the scheduled monitor now watches Le Cercle (health, schema and latency)
+
+Le Cercle stayed down 16 h on 2026-11-30 with nobody alerted. The 15-minute `upstream` job now asks `cercle.emse.fr/api/health` (`status: ok` plus a schema number, within 3 s) and the public `/menu` page (within 5 s), and reports through the same one-issue-per-incident path as production ([upstream-reachability](docs/wiki/infrastructure/upstream-reachability.md#le-cercle-is-watched-too-2026-12-03)).
+
+### Fixed - an attachment shared out of Canari and back into a Canari conversation is no longer lost (Android)
+
+"Partager" on an attachment, then Canari in the system sheet, ended in "1 élément partagé n'a pas pu être repris": the capture refused Canari's own FileProvider; it now takes back exactly the one file Canari just shared out, under that share's one-use token, and deletes it at once ([sharing](docs/wiki/frontend/sharing.md#a-message-shared-out-and-back-into-canari-2026-12-03)).
+
+### Fixed - a call answered on the ring proves its group current by the server's epoch again
+
+The group status read dropped the server's `activeEpoch`, so every answer fell back to "the server sends no epoch"; both group readers now share one mapping, and the two states that would have been misjudged once it went live (an external join of ours in flight, a server epoch read before the frames moved) are read as such ([calls](docs/wiki/frontend/modules/calls.md#the-status-read-carries-the-servers-epoch-187-2026-12-04)).
+
+### Fixed - the dependency audit, red on every pull request on 2026-12-04
+
+DOMPurify moves to 3.5.1 (`GHSA-hrxw-jjj6-2g2j`, `GHSA-qm7q-q8h9-jg8q`; frontend, reached through jsPDF). OpenSSL `CVE-2026-107494` and `CVE-2026-124709` in `goauthentik/server:2026.8.6` are allowlisted by purl: no authentik release, `2026.8.7` and `2026.11.0` included, carries Debian's fix yet
+([cicd](docs/wiki/cicd.md#container-images-are-scanned-2026-10-23)).
+
+### Fixed - switching Notifications from "Tout" to "Non lu" no longer moves the text
+
+Every notification row now keeps the unread dot's slot (invisible when read), and the Notifications page reserves its desktop scrollbar gutter (3px measured on a 1280px window), so neither the row text nor the page width changes when the filter shortens the list ([device verification](docs/wiki/device-verification.md#the-mi-9t-readings-of-2026-12-04-187-alpha1-the-share-round-trip-the-back-link-the-notifications-filter-an-unnamed-group-and-a-call-answered-from-the-ring)).
+
 ## [1.8.6] - 2026-12-03
 
 ### Fixed - a frame whose handling failed, and a catch-up cut short, no longer count as read
