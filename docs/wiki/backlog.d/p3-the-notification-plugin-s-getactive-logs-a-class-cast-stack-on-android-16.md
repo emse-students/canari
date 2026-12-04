@@ -2,7 +2,7 @@
 
 target: 1.8.7
 
-Seen in logcat on the Mi 9T (Android 16) with `1.8.7-alpha.1`, during ordinary use with two Canari notifications posted ([the sitting](../device-verification.md#the-mi-9t-readings-of-2026-12-04-187-alpha1-the-share-round-trip-the-back-link-the-notifications-filter-an-unnamed-group-and-a-call-that-never-rang)):
+Seen in logcat on the Mi 9T (Android 16) with `1.8.7-alpha.1`, during ordinary use with two Canari notifications posted ([the sitting](../device-verification.md#the-mi-9t-readings-of-2026-12-04-187-alpha1-the-share-round-trip-the-back-link-the-notifications-filter-an-unnamed-group-and-a-call-answered-from-the-ring)):
 
 ```
 W Bundle  : Key android.reduced.images expected String but value was a java.lang.Boolean.  The default value <null> was returned.
