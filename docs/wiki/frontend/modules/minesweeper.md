@@ -912,6 +912,13 @@ is read by a person. Three additions make that read cheap and the lazy script co
   for a pace. Three, not one, because the first dig of a game waits for its challenge to come back. Tests say their
   synthetic events are trusted through `isTrustedEvent`, the one seam. It stops the script copied from a chat; a
   cheater who patches the client passes it, which is why the server judges the log (`cheat.ts`) as well.
+- **The shape of a trusted mouse press** (`noteShape`, same module, owner, 2026-12-03). Trusted is not human: an
+  automation driving the browser makes trusted events. Two tells of it, read on mouse presses only (touch has no
+  hover and is never judged): a press more than 4 px from where the pointer last was with no move event between
+  (a real mouse arrives through moves), three of them in a game; and eight presses in a row within 1 px of the
+  middle of their target (a hand scatters over a 20 px cell), a target over 80 px having no meaningful middle.
+  Either makes the game a script's, like the count above. Both are still client-side, so patched away by a cheater
+  who edits the client.
 
 **Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
 `minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`

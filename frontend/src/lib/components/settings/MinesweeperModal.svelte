@@ -86,6 +86,8 @@
     createInputWitness,
     INPUT_EVENTS,
     isTrustedEvent,
+    noteShape,
+    pointerShape,
     noteInput,
     scriptedInput,
     witnessDig,
@@ -561,7 +563,12 @@
     void afterBoardChange();
     const userId = currentUserId();
     // The browser's own input events, seen at the window before any handler: what a dig is judged against.
-    const seeInput = (e: Event) => noteInput(inputWitness, isTrustedEvent(e), performance.now());
+    const seeInput = (e: Event) => {
+      const trusted = isTrustedEvent(e);
+      noteInput(inputWitness, trusted, performance.now());
+      const shape = pointerShape(e);
+      if (shape) noteShape(inputWitness, trusted, shape);
+    };
     for (const type of INPUT_EVENTS)
       window.addEventListener(type, seeInput, { capture: true, passive: true });
     // A resend that settles THIS game's win while the page is open is shown inline (the app-wide
