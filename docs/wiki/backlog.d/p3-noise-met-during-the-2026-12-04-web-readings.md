@@ -37,6 +37,10 @@ ACCEPTABLE"); the ones already filed elsewhere are not repeated.
    an access token that died with the session, so its answer was already known.
 6. **`[RESET] CanariDBLog is still open elsewhere - delete deferred`** (2): the wipe races its own log
    database.
+7. **`[callback] error: OidcSignInError: Cet ordinateur garde déjà votre compte Canari ...`** (1, at
+   `error`, `1.8.7-alpha.3`, [reading](reading-owed-a-passing-sign-out-ends-the-miconnect-session.md)):
+   a passing sign-in refused because the browser keeps the account durably is a designed outcome, already
+   said at `warn` by `[VISITOR] passing sign-in refused`; the callback page reports it again as an error.
 
 Also seen, already filed: `[HISTORY_ADDRESSED] REFUSED an addressed history_bundle ... - no-open-ask`
 24 times at `error` on the fresh devices
