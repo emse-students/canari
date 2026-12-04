@@ -205,3 +205,10 @@ describe('a refused own device', () => {
     expect(target.querySelectorAll('[data-device-notice]')).toHaveLength(0);
   });
 });
+
+describe('/notifications, scrollbar gutter', () => {
+  it('opts its scroller into a stable gutter, so a filter that shortens the list moves nothing', async () => {
+    const target = await render();
+    expect(target.querySelector('[data-scrollbar-gutter-stable]')).not.toBeNull();
+  });
+});
