@@ -357,7 +357,7 @@ describe('AuthSessionsService', () => {
       expect(result.tokenId).not.toBe(opened.tokenId);
     });
 
-    it('refuses the token it just replaced once the current one has been used', async () => {
+    it('refuses the token it just replaced once the current one has been used and the clock has run out', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
       const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
@@ -369,7 +369,14 @@ describe('AuthSessionsService', () => {
       ).resolves.toBe(true);
       expect(repo.rows[0].tokenReceivedAt).toBeInstanceOf(Date);
 
-      // Milliseconds later, not 60 s: the decision is the fact, never the clock.
+      // Inside the 60 s every release answered, still answered: the receipt rule is never shorter
+      // than the clock (an undeclared sibling tab may be the one that used it).
+      const inside = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+      expect(inside.status === 'reissued' && inside.tokenId).toBe(first.tokenId);
+
+      // Past it, the receipt decides: a second holder.
+      repo.rows[0].rotatedAt = new Date(Date.now() - 61_000);
+      repo.rows[0].tokenReceivedAt = new Date(Date.now() - 30_000);
       const replay = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
 
       expect(replay.status).toBe('replayed');
@@ -430,6 +437,7 @@ describe('AuthSessionsService', () => {
 
       const thief = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       expect(thief.status).toBe('reissued');
+      repo.rows[0].rotatedAt = new Date(Date.now() - 61_000);
       await service.isLive(opened.sessionId, 'user-1', new Date(), legit.tokenId);
 
       const again = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
@@ -570,6 +578,13 @@ describe('AuthSessionsService', () => {
       expect(
         isPreviousTokenAnswerable({ ...inside, tokenReceivedAt: ago(1) }, 'a', 'clock', now)
       ).toBe(true);
+      // The receipt rule is never shorter than the clock: received, but inside 60 s, still answered.
+      expect(
+        isPreviousTokenAnswerable({ ...inside, tokenReceivedAt: ago(1) }, 'a', 'receipt', now)
+      ).toBe(true);
+      expect(
+        isPreviousTokenAnswerable({ ...outside, tokenReceivedAt: ago(1) }, 'a', 'receipt', now)
+      ).toBe(false);
       // ...and an unproven receipt does not open it past 60 s, as it does for a declaring client.
       expect(
         isPreviousTokenAnswerable({ ...outside, tokenReceivedAt: null }, 'a', 'clock', now)
@@ -614,6 +629,29 @@ describe('AuthSessionsService', () => {
       expect(repo.rows).toHaveLength(0);
     });
 
+    // THE MIRROR (review of e3affe0e2b): the UNDECLARED old tab rotates and uses its answer, and a
+    // declaring tab, inside its own lock (which the old tab never took), presents the same previous
+    // token. Every release answered that inside 60 s; the receipt rule is never shorter.
+    it('a declaring tab racing an old tab that rotated and used its answer: answered inside 60 s, a replay after', async () => {
+      const { service, repo } = makeService();
+      const opened = await service.create('user-1');
+      const byOld = await service.rotate(opened.sessionId, opened.tokenId, 'clock');
+      if (byOld.status !== 'rotated') throw new Error('setup');
+      await service.isLive(opened.sessionId, 'user-1', new Date(), byOld.tokenId);
+      expect(repo.rows[0].tokenReceivedAt).toBeInstanceOf(Date);
+
+      const byNew = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+      expect(byNew.status === 'reissued' && byNew.tokenId).toBe(byOld.tokenId);
+      expect(repo.rows).toHaveLength(1);
+
+      repo.rows[0].rotatedAt = new Date(Date.now() - 61_000);
+      repo.rows[0].tokenReceivedAt = new Date(Date.now() - 30_000);
+      expect((await service.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
+        'replayed'
+      );
+      expect(repo.rows).toHaveLength(0);
+    });
+
     it('a client that drops the declaration gets no more than the 60 s every release gave', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
@@ -631,7 +669,8 @@ describe('AuthSessionsService', () => {
     // it (the old core-service serving between the migrations and `up -d`, or after a rollback), so a
     // receipt older than the last rotation speaks for a token that is no longer current.
     it('reads a receipt older than the last rotation as no receipt at all', async () => {
-      const t = Date.now();
+      // Rotations past the 60 s clock, so only the receipt decides.
+      const t = Date.now() - 120_000;
       expect(
         isPreviousTokenAnswerable(
           { previousTokenId: 'a', tokenReceivedAt: new Date(t - 1000), rotatedAt: new Date(t) },
@@ -654,12 +693,13 @@ describe('AuthSessionsService', () => {
       const opened = await service.create('user-1');
       const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
+      repo.rows[0].rotatedAt = new Date(t);
       repo.rows[0].tokenReceivedAt = new Date(t - 60_000);
       expect((await service.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
         'reissued'
       );
       await service.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
-      expect(repo.rows[0].tokenReceivedAt!.getTime()).toBeGreaterThan(t - 60_000);
+      expect(repo.rows[0].tokenReceivedAt!.getTime()).toBeGreaterThan(t);
       expect((await service.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
         'replayed'
       );

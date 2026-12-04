@@ -83,8 +83,8 @@ iOS freezes the process with the request in flight; nothing on the client can gu
 refresh inside any fixed window.
 
 **The rule.** For a client that declares the receipt protocol (`receipt=1`, "A client that does not declare the receipt" below - every client from this release on), the replaced `jti` (`previousTokenId`) is answered with the current token, rotating
-nothing, **until the current token has been proven RECEIVED**; from then on it is a replay, as before.
-A client that does not declare it keeps the 60 s clock, exactly.
+nothing, **until the current token has been proven RECEIVED, and never for less than the 60 s clock**;
+past both it is a replay, as before. A client that does not declare it keeps the 60 s clock, exactly.
 A token two or more rotations old (`older`) stays a replay unconditionally. One predicate,
 `isPreviousTokenAnswerable` (`apps/core-service/src/auth/auth-sessions.service.ts`), shared by the
 refresh and a restore-key registration racing it ([account-restore](account-restore.md)).
@@ -206,23 +206,33 @@ allowance; `REFRESH_RECEIPT_PARAM` in `frontend/src/lib/stores/auth.ts` and its 
 `apps/core-service/src/auth/refresh-transport.ts`), sent by the same code that does the durable write
 and takes the lock. `refreshProtocolOf` reads that exact value as `receipt` and ANYTHING else,
 absence included, as `clock`; `isPreviousTokenAnswerable(row, presented, protocol, now)` then applies
-the receipt rule to the first and, to the second, EXACTLY the rule every release applied before:
+to the first the receipt rule - until received, AND NEVER SHORTER THAN THE CLOCK - and to the
+second EXACTLY the rule every release applied before:
 the previous token for `LEGACY_ROTATION_GRACE_SECONDS` (60) after `rotatedAt`, whatever the receipt,
 never with no `rotatedAt`, never longer. The same holds for a native build older than the protocol,
-which keeps today's behaviour until it updates. **Never wider, so dropping or adding the declaration
-buys a thief nothing:** without it a stolen previous token gets the 60 s every release gave; with it,
-only until the current token is used, which the owner's next request does - the receipt rule's own
-bound. The order rule (`isCurrentTokenReceived`) is read on the receipt path only; the clock path
+which keeps today's behaviour until it updates. **Never shorter than the clock, the mirror race
+(review of `e3affe0e2b`):** an undeclared old tab, without the lock, may rotate and USE its answer
+while a declaring tab, inside its own lock, presents the same previous token - the receipt alone
+would revoke every tab where every release answered inside 60 s. **Never wider than the union of the
+two, so dropping or adding the declaration buys a thief nothing:** without it a stolen previous token
+gets the 60 s every release gave; with it, until the current token is used (the owner's next request)
+or those same 60 s, whichever is longer - two rules anyone could already pick. The order rule (`isCurrentTokenReceived`) is read on the receipt path only; the clock path
 reads no receipt. A restore-key registration, which carries no declaration, is judged by the receipt
 rule: anyone may declare it on a refresh and be handed the current token, so the registration grants
 nothing more. A clock reissue is said at `debug` as `Concurrent refresh accepted ... protocol=clock`,
 as before, and every replay line names `protocol=`. Proven by `auth-sessions.service.spec.ts` (the
-predicate on both sides of 60 s with and without a receipt; an undeclared old tab racing a new tab
-that proved receipt: answered inside 60 s, a replay after; a client dropping the declaration: no more
-than 60 s), `refresh-receipt.integration.spec.ts` (the same race on PostgreSQL 18),
+predicate on both sides of 60 s with and without a receipt, for both rules; an undeclared old tab
+racing a new tab that proved receipt, and its mirror - a declaring tab racing an old tab that rotated
+and used its answer: answered inside 60 s, a replay after; a client dropping the declaration: no
+more than 60 s), `refresh-receipt.integration.spec.ts` (both races on PostgreSQL 18),
 `auth.controller.spec.ts` (`receipt=1` is `receipt`; absent, `0` or `true` is `clock`) and
 `auth.nativeTransport.test.ts` (every refresh declares it); a mutation giving the clock path the
-receipt rule fails four of them.
+receipt rule fails four of them, and one dropping the clock from the receipt rule fails five. **The
+rig and the bench are declaring clients too:** `tools/cross-client-harness/chat.mjs`
+(`PAGE_REFRESH_SOURCE`, which `seed-bench.mjs` shares) and `tools/live-bench/bench.js` refresh inside
+the same `canari-refresh` lock as the app's tabs, read the token before releasing it, and only then
+send `receipt=1`; a page without `navigator.locks` sends no declaration and is a clock client, so a
+rig replay line is read by its `protocol=` like any other.
 
 **Native shells are a single realm**: Tauri runs one webview, and no worker, Rust or Swift/Kotlin
 path calls `/api/auth/refresh` (the paths cleared by reading on 2026-10-06, below) - the lock costs
@@ -232,9 +242,8 @@ one jar and one lock manager, and its control shows both presenting one cookie w
 **The cookie and the `X-Canari-Refresh` header** are two transports of one `jti`; the rule reads the
 `jti`, so both behave alike. **The desktop browser that loses its cookie COMMIT after using the new
 token** ([KILL-2](backlog.d/p2-an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out.md))
-is NOT covered: it proved receipt, then reverted on disk - a replay. For a relaunch inside 60 s of
-such a rotation this is slightly WORSE than the clock, which answered it: every web browser on a
-bundle that declares the receipt (an older bundle or native build keeps the clock).
+is NOT covered past 60 s: it proved receipt, then reverted on disk - a replay, exactly as under the
+clock. Inside 60 s it is answered, as the clock answered it: the receipt rule is never shorter.
 
 **The answer to a repeated presentation is the SAME current token, never a newly minted one.** Minting
 on each presentation of the previous token would orphan the current one - held by the winning tab, or

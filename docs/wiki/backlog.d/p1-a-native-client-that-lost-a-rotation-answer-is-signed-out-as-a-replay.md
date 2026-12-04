@@ -15,7 +15,8 @@ A repeated presentation of the previous token gets the SAME current `jti`, never
 The rule applies to a client that DECLARES it (`receipt=1` on the refresh, from this bundle on); a
 web tab still on the bundle loaded before the deploy (never reloaded on its own) and an old native
 build keep exactly the 60 s clock, so the old-tab race with a new tab that proved receipt is not a
-sign-out (review of #4394).
+sign-out (review of #4394); and the receipt rule is never shorter than that clock, so neither is its
+mirror, a declaring tab racing an old tab that rotated and used its answer.
 Server specs (unit and PostgreSQL 18 integration), a client spec. What remains is the reading below,
 after the stable.
 
@@ -63,7 +64,7 @@ above belong there.
 
 **Proven by** server specs (`auth-sessions.service.spec.ts`: a `previous` presented 237006 s after
 the rotation with the current never used is answered with the current token and the session kept; the
-current used once, then the `previous`, milliseconds later: revoked; `refresh-receipt.integration.spec.ts`
+current used once, then the `previous`: answered inside 60 s, revoked past them; `refresh-receipt.integration.spec.ts`
 on PostgreSQL 18: the migration over a live table, twice, and a receipt racing a rotation never marking
 the token it issued) and one production reading after the stable: `grep -c 'presented=previous'` over
 two days against the nine above, and the count of `Refresh answered from the previous token` lines with

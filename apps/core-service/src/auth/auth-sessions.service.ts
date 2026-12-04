@@ -17,7 +17,8 @@ export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
  *
  * - `receipt`: the client publishes its access token only once the rotated refresh token is durable,
  *   and its web tabs refresh one at a time under a Web Lock, so the use of that access token PROVES
- *   the receipt, and the previous token is answered until then ({@link isPreviousTokenAnswerable}).
+ *   the receipt, and the previous token is answered until then, and never for less than the clock
+ *   ({@link isPreviousTokenAnswerable}).
  * - `clock`: a client that does not declare it - a web tab still running the bundle loaded before the
  *   deploy, which is never reloaded on its own, or a native build older than the protocol. It neither
  *   holds the lock nor waits for its write, so a receipt proven by a sibling tab says nothing about
@@ -40,8 +41,8 @@ export const LEGACY_ROTATION_GRACE_SECONDS = 60;
  *
  * NEVER WIDER THAN EITHER RULE, so dropping or adding the declaration buys a holder of a stolen
  * previous token nothing beyond what that rule gives the legitimate client: without it, at most the
- * 60 s every release gave; with it, only until the current token is used, which the owner's next
- * request does.
+ * 60 s every release gave; with it, until the current token is used (which the owner's next request
+ * does) and never less than those same 60 s - the union of two rules anyone may already pick.
  *
  * THE GRACE ENDS ON A FACT, NEVER ON A CLOCK (docs/wiki/sessions.md, "The previous token is answered
  * until the current one is proven received"). A rotation's answer can be lost - a phone suspended with
@@ -49,7 +50,8 @@ export const LEGACY_ROTATION_GRACE_SECONDS = 60;
  * later, with the token it sent. Until the token that rotation issued has been USED
  * ({@link AuthSession.tokenReceivedAt}, written by {@link AuthSessionsService.isLive} from the access
  * token minted beside it), nobody is known to hold it, and the previous token's holder is answered with
- * it. From that use on, a second holder of the previous token is a fork, and a replay as before.
+ * it. From that use on - and once the 60 s every release answered have passed - a second holder of
+ * the previous token is a fork, and a replay as before.
  */
 export function isPreviousTokenAnswerable(
   row: Pick<AuthSession, 'previousTokenId' | 'tokenReceivedAt' | 'rotatedAt'>,
@@ -59,12 +61,16 @@ export function isPreviousTokenAnswerable(
 ): boolean {
   if (row.previousTokenId === null || row.previousTokenId === undefined) return false;
   if (row.previousTokenId !== presented) return false;
-  if (protocol === 'receipt') return !isCurrentTokenReceived(row);
-  return (
+  const insideClock =
     row.rotatedAt !== null &&
     row.rotatedAt !== undefined &&
-    now.getTime() - row.rotatedAt.getTime() <= LEGACY_ROTATION_GRACE_SECONDS * 1000
-  );
+    now.getTime() - row.rotatedAt.getTime() <= LEGACY_ROTATION_GRACE_SECONDS * 1000;
+  // NEVER SHORTER THAN THE CLOCK, the mirror of the old-bundle race: an undeclared tab (no lock) may
+  // rotate and USE its answer while a declaring tab, inside its own lock, presents the same previous
+  // token. The receipt alone would call that a replay where every release answered it; a thief gains
+  // nothing, since anyone may choose either rule.
+  if (protocol === 'receipt') return !isCurrentTokenReceived(row) || insideClock;
+  return insideClock;
 }
 
 /**

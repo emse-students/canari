@@ -145,9 +145,12 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
       `SELECT id, "tokenId" FROM auth_sessions WHERE "userId" = 'pre-deploy-old'`
     );
     const next = '7f000000-0000-4000-8000-000000000001';
-    // The old release's rotation, as its UPDATE wrote it: the receipt column left as the backfill set it.
+    // The old release's rotation, as its UPDATE wrote it: the receipt column left as the backfill set
+    // it, BEFORE the rotation. Both placed past the 60 s clock, so only the order of events decides.
     await ds.query(
-      `UPDATE auth_sessions SET "previousTokenId" = "tokenId", "tokenId" = $2, "rotatedAt" = now() + interval '1 second' WHERE id = $1`,
+      `UPDATE auth_sessions SET "previousTokenId" = "tokenId", "tokenId" = $2,
+       "rotatedAt" = now() - interval '120 seconds', "tokenReceivedAt" = now() - interval '180 seconds'
+       WHERE id = $1`,
       [pre.id, next]
     );
     expect((await row(pre.id))?.tokenReceivedAt).toBeInstanceOf(Date);
@@ -157,7 +160,7 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     expect(back.status === 'reissued' && back.tokenId).toBe(next);
 
     // The new token's first use records a fresh receipt over the stale one; the previous is then a replay.
-    await sessions.isLive(pre.id, 'pre-deploy-old', new Date(Date.now() + 2_000), next);
+    await sessions.isLive(pre.id, 'pre-deploy-old', new Date(), next);
     expect((await sessions.rotate(pre.id, pre.tokenId, 'receipt')).status).toBe('replayed');
   });
 
@@ -199,6 +202,28 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     expect(await row(opened.sessionId)).toBeNull();
   });
 
+  // THE MIRROR: the undeclared old tab rotates and uses its answer; a declaring tab presents the same
+  // previous token. Answered inside 60 s, as every release did; a replay after.
+  it('answers a declared previous token inside 60 s after an undeclared rotation was used, and a replay after', async () => {
+    const opened = await sessions.create('user-1');
+    const byOld = await sessions.rotate(opened.sessionId, opened.tokenId, 'clock');
+    if (byOld.status !== 'rotated') throw new Error('setup');
+    await sessions.isLive(opened.sessionId, 'user-1', new Date(), byOld.tokenId);
+    expect((await row(opened.sessionId))?.tokenReceivedAt).toBeInstanceOf(Date);
+
+    const byNew = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
+    expect(byNew.status === 'reissued' && byNew.tokenId).toBe(byOld.tokenId);
+
+    await ds.query(
+      `UPDATE auth_sessions SET "rotatedAt" = now() - interval '61 seconds' WHERE id = $1`,
+      [opened.sessionId]
+    );
+    expect((await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
+      'replayed'
+    );
+    expect(await row(opened.sessionId)).toBeNull();
+  });
+
   it('records the receipt once, and reads the previous token as a replay from then on', async () => {
     const opened = await sessions.create('user-1');
     const first = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
@@ -210,6 +235,14 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     await sessions.isLive(opened.sessionId, 'user-1', new Date(Date.now() + 5_000), first.tokenId);
     expect((await row(opened.sessionId))?.tokenReceivedAt?.getTime()).toBe(recorded?.getTime());
 
+    // Inside 60 s the receipt rule still answers it (never shorter than the clock); past it, a replay.
+    expect((await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
+      'reissued'
+    );
+    await ds.query(
+      `UPDATE auth_sessions SET "rotatedAt" = now() - interval '61 seconds' WHERE id = $1`,
+      [opened.sessionId]
+    );
     expect((await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
       'replayed'
     );
