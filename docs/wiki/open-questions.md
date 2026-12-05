@@ -787,3 +787,21 @@ Answered by the owner the day it was parked: yes, always, the messages staying b
 the phone's own unlock still required (option B, not B')
 ([decision 11](decisions/owner-decisions-of-2026-12-05.md); how it is built:
 [calls](frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).
+
+## What does the school's mail server accept from one address, and one account? (parked 2026-12-05)
+
+**The facts** ([lot 4c](mail-client-transport.md#spread-over-the-round-what-one-address-costs-the-schools-mail-server)):
+the iPhone's periodic mail check dials the school's mail server (Partage) itself, over the app's
+native socket, with no Canari relay in between. Most subscribers share ONE address, the campus NAT.
+In the worst case (every wake a cold launch), a ten-second slot sends it N/30 TLS handshakes and N/60
+password sign-ins from that address, and one iPhone signs in up to six times an hour. Its limits per
+address and per account are not documented, and Canari never configures it or probes it by testing
+(lot 5 refused, "On ne modifie pas Partage, jamais").
+
+**What is decided meanwhile** (the lead, 2026-12-05, reversible): sixty ten-second slots per round,
+the gentlest spread the ten-minute round allows; a refusal is logged by the check and never retried
+by it. **What would settle it**: the server's own answers in the first days after the release
+(refused sign-ins, closed connections, `account.MAINTENANCE`-like faults on the checks, read from the
+devices' logs and the bench iPhone), or the school's IT department naming its limits. Until then:
+how many subscribers behind one address, and how many sign-ins per account per day, does the school's
+server tolerate before it throttles or locks?
