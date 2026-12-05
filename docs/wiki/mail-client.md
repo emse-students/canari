@@ -38,8 +38,9 @@ D1 says how it is known.
   staff live in this mailbox. Having them in the same place as the rest is the point of the feature.
 - **3 - your attention is not for sale.** Remote images are blocked by default (tracking pixels).
   Mail notifications are their own type and are switched off in one gesture.
-- **4 - independent.** No third party is added: Partage is the school's provider, and the relay is
-  ours. Cloudflare Email Routing was weighed for notifications and REFUSED (D11, owner 2026-11-29).
+- **4 - independent.** No third party is added to the MAIL PATH: Partage is the school's provider, and
+  the relay is ours. The one third party beside it is Gravatar, for the face of a non-member sender,
+  asked by our server and never by the device, and switched off in one gesture (D14). Cloudflare Email Routing was weighed for notifications and REFUSED (D11, owner 2026-11-29).
 - **7 - simple.** One account, the school's, with no IMAP-generic multi-account client.
 
 ## The decisions
@@ -58,6 +59,8 @@ D1 says how it is known.
 | D10 | A tab "Mail" in the navigation, with the inbox unread count as its badge; its sign-in is an address and a password, the address prefilled when the device knows it (owner, 2026-11-29, [the screen](mail-client-transport.md#the-sign-in-screen)). **During the rollout, an account that can NEVER have a school address (non-CAS, Alumni-created) does not see it** (lead, 2026-11-29, reversible). "Never" is its own stored state since 2026-12-05: a MiConnect sign-in GRANTED `school_mail` that carries no address writes `users."mailClass"` = `none` (NULL stays "not known yet"), the sign-in answer says `no_school_mail`, and the device keeps that fact beside the address; the tab is hidden on it alone ([eligibility](mail-client-transport.md#eligibility)) | owner; the hiding rule is the lead's |
 | D11 | **Notifications, first version**: Android keeps one persistent connection from the phone (the Thunderbird / K-9 model), behind a settings switch and after a battery measurement on the bench Mi 9T; iOS refreshes when the system allows; desktop is live while the tray app runs. **Refused** (owner, 2026-11-29, *"On ne modifie pas Partage, jamais."*, [decision 7](decisions/owner-decisions-of-2026-11-29.md)): any server-side signal - a filter rule, an alert address or any other setting written to the member's mailbox, Cloudflare Email Routing (lot 5, #4219, closed unmerged) or a service mailbox. Canari never writes to the member's Partage mailbox, and no third party sits in the mail path; the device-only path above is the only one | Canari never writes to the member's mailbox and no third party sits in the mail path (decision 7, charter principles 1 and 4); no password on a server |
 | D12 | **Two switches, both off by default.** The RELAY's is an environment variable of chat-gateway, `MAIL_RELAY_ENABLED` (read at boot; an unreadable value stops the gateway): off, `/api/mail/relay` answers 404. The TAB's is a server mode published to clients like the others, lot 3's `mail_mode`. Dev first, then production (**the lead switches both on in production by itself, for everyone, once the mail readings pass and the mail P2 fixes are merged, then watches Partage refusals for 48 h and switches off if needed**, owner, 2026-12-05, [decisions](decisions/owner-decisions-of-2026-12-05.md)): **ON on dev since 2026-11-29** (the Android new-mail watch is recorded there for Google Play's `FOREGROUND_SERVICE_SPECIAL_USE` declaration), OFF on production; the value is COMPUTED per estate by `render-env.sh` (`compute_mail_relay_enabled`, a row of `env-manifest.tsv`), so a stable release cannot carry dev's `true` to production. **Deviation from the first design ("a server switch published to clients"), decided 2026-11-27**: the relay is a route of a gateway that has no platform-config reader, and a switch read at boot cannot be flipped half-way through a connection; the tab's switch is the published one | the usual path for a feature |
+| D13 | **A sender who is a Canari member shows their Canari face** (inbox rows, the conversation, the web banner from answers already held), matched on a KEYED DIGEST of the verified school address (`users."schoolMailDigest"`, never the address), through `POST /api/users/mail-senders`; a block hides it. **The trade:** the server learns, unstored, the school-domain senders drawn on screen (lead, 2026-11-30, [below](#d13---a-senders-canari-face-lead-2026-11-30)) | owner, 2026-11-30; charter 1 (no address kept) and 6 (a block is honoured) |
+| D14 | **A sender who is NOT a Canari member shows their Gravatar**, after the Canari face and before the initials, ON by default with one switch per account and device; the device sends a SHA-256 of the address to chat-delivery (`GET /api/mls/mail/gravatar`), which asks Gravatar and caches its answer, the "none" included, for 24 h. **The trade:** Gravatar sees the hashes of the senders asked, never a reader ([below](#d14---a-non-members-gravatar-through-canaris-server-owner-2026-11-30)) | owner, 2026-11-30; charter 1 and 4 |
 
 ## D6 - the remembered password (owner, 2026-11-28)
 
@@ -123,6 +126,237 @@ reversible, written here). The review's finding is in brackets.
   register by the pull request that turns `MAIL_RELAY_ENABLED` on on dev (precondition entry); the
   school address leaves the device at sign-out, as the privacy policy says ("jusqu'à votre
   déconnexion") and [the transport page](mail-client-transport.md#eligibility) details.
+
+## D13 - a sender's Canari face (lead, 2026-11-30)
+
+**The request** (owner, 2026-11-30): *"Si le mail vient d'une personne enregistrée sur Canari (on peut
+le savoir via son mail), on peut afficher son image de profil, comme pour un message."* Built in the
+inbox rows and the conversation (`MailSenderAvatar`), and on the WEB new-mail banner; taken under the
+absence rule (the recommended option, reversible: a column, a route and a component), planned for
+`1.8.5` ([reading](backlog.d/reading-owed-mail-sender-avatar.md)).
+
+**Which address is a member's.** Only a VERIFIED one: the school address MiConnect's `school_mail`
+claim carries (CAS-created accounts, `etu.emse.fr` / `emse.fr`, D1). Never an address a member typed,
+never the Alumni one, never a name matched against a name (homonyms; and a sender can write any
+display name).
+
+**Charter 1 - Canari keeps no address.** D1 and the register say the server keeps the CLASS and never
+the address. That holds: core-service keeps a KEYED DIGEST, `users."schoolMailDigest"` (migration
+040) = HMAC-SHA-256 under `SCHOOL_MAIL_DIGEST_KEY` (one per estate) of the normalised address, written
+by exactly the sign-ins that write the class (`parseProfileClaims`; a sign-in that cannot compute it
+leaves it, a granted sign-in with no school address clears it, unless it keeps a known class - `[MAIL_CLASS_KEPT]` - when the digest is kept with it). **Why keyed:** every school member
+holds the school directory, so an UNKEYED hash would be the address to each of them; keyed, a copy of
+the database alone tests nothing. **What it does not hide, said plainly:** whoever holds the database
+AND the key can test a guessed address - pseudonymous personal data, declared in the register (C1)
+and the privacy policy. **Refused:** resolving the address through MiConnect at each lookup (no
+storage at all) - it needs a read-all-users MiConnect key on DEV, which the lead refused on
+2026-11-11 (`MICONNECT_READER_TOKEN`, [MIGRATION](../../infrastructure/MIGRATION.md)), and dev is
+the only estate the Mail tab runs on (D12); and it would put the IdP on a shared host in the path of
+every inbox page.
+
+**The lookup, minimal.** `POST /api/users/mail-senders` `{ addresses }` -> `{ senders: { address:
+userId } }` (`UsersService.mailSendersOf`):
+
+- a POST, so addresses travel in the body and never in a URL an access log keeps; no log line names
+  an address (they are counted);
+- open only while `platform_config.mail_mode` is `on` (the window register C33 declares; review of
+  #4289): otherwise the answer is `{ senders: {}, unknown: true }`, "cannot tell", and no address is
+  read - the same answer as an estate with no `SCHOOL_MAIL_DIGEST_KEY`;
+- authenticated, and only for a caller WITH a mail class (403 otherwise, said at warn once per
+  account per process): the school mailbox's own users, who already hold the school directory;
+- only school addresses are looked at, normalised lowercase (`readSchoolMail`, the claim's rule); the
+  client sends no other (`mailClassOf`);
+- at most 50 per request (a refusal, never a truncation), 20 requests per minute per account
+  (`AccountThrottlerGuard`); an address over 320 characters is answered "no member" and never fails
+  the request; both bounds are DATA, `libs/contracts/mail-senders.json`, asserted by a test on each
+  side;
+- the pickers' visibility: an Alumni duplicate waiting for its merge is hidden as in the search and
+  the directory (`applyMergingDuplicateVisibility`, D56), so its target, the same person, is the one
+  match; a digest two VISIBLE rows still hold matches NOBODY (said at warn once per digest per
+  process, naming no piece of the digest: an ambiguity is never resolved by picking one).
+
+**What the server learns, said plainly - the charter-1 trade.** Principle 1 (*your messages are
+yours*) is why the relay cannot read a mail, and this lookup is the ONE place where something of a
+mailbox reaches Canari's server: **the school-domain addresses of the senders the device is drawing**
+(the inbox list, a conversation), of the mailbox OPEN - the member's own, or ANY shared or association
+mailbox they hold the password of. At the moment of each request the server therefore learns that
+these school addresses wrote to the mailbox on that member's screen. It keeps none of it (no column,
+no log line with an address, no cache), and it learns nothing of an outside sender (never sent: an
+outside sender cannot be a verified member, so asking would buy no face and only tell the server who
+writes). What a school sender costs is accepted for the face, by the lead under the absence rule,
+and is written in the register (C33) and the privacy policy ("Messagerie de l'Ecole"). A member
+cannot turn the faces off today; a switch would be a reversible addition, not built unasked. Hashing on the wire was weighed and refused: a digest of an address from a public
+directory is the address to anyone with the directory, so it would only look private.
+
+**Not a new oracle for the CALLER, and how much it can be walked.** "This school address has a Canari
+account" is what the Canari directory, open to every member (C1), already says by name, joined with
+the school directory every caller holds. The bounds are 50 addresses x 20 requests a minute = **1,000
+addresses a minute per account**: the whole school directory (719 CAS-created accounts measured on
+2026-11-27, [identity-sources](infrastructure/identity-sources.md)) can be tested by one account in
+a few minutes. The throttle bounds the pace,
+not the walk; so an account past **500 distinct school senders in a UTC day** is said at warn, once a
+day, and a request that would take it past **2,000** is REFUSED, 429 coded `MAIL_SENDERS_DAILY_CAP`
+(review of #4289; the senders already answered that day stay answerable, so a screen keeps its
+faces, and the client holds the refusal for the page) (`mail-sender-volume.ts`: a per-process ledger of 16-hex digest prefixes, keyed by the request's
+day, never a timer; a restart can repeat the line, never miss the next day's - a durable row would be
+a write on every lookup for a report). A reader's inbox shows tens of distinct school senders a day, a
+busy association mailbox a few hundred.
+
+**Charter 6 - a block hides the face.** A block either way (`invisibleUserIdsFor`) or the review
+cohort's boundary answers "no member", the same answer as a stranger's, so no single reply tells a
+blocked person they were blocked (a reader comparing replies over time - a face there yesterday,
+gone today - can infer a change, as a chat would show it; both directions are proven against the
+real `user_blocks` query in `mail-senders-blocks.integration.spec.ts`). A member with no photo, or who removed it in MiGallery, gets the
+initials through the ordinary avatar path (seeded by their user id, as everywhere in the app; a
+sender not known to be a member is seeded by the address).
+
+**The client, no clock** (`mailSenderFaces.svelte.ts`). Only a face drawn on screen asks. Every row of
+a burst asks in ONE request; an answer (a member, or none) is held for the life of the page, keyed by
+the normalised address, and forgotten when the reader changes or blocks/unblocks someone on this
+device (every face on screen then asks again; an answer to a request sent before the forget is
+dropped). A failed request is no answer: the initials stay and the next row drawn asks again. A
+refusal about the READER - 403 (no mail class) or the daily cap - is held for the page: nothing more
+is asked until the reader changes. `unknown` is held as "no member". The
+face is the shared `Avatar`, so its cache and absence ledger serve it (`userAvatarCache.ts`; the
+URL's token: [sessions](sessions.md#the-avatar-token)).
+
+**Notifications.** The WEB banner carries the face as its `icon` ONLY from an answer the page already
+holds (a sender the inbox or a conversation has drawn): **a new mail asks the server nothing**. The
+watcher runs whether or not the Mail tab is on screen, and a lookup per arrival would hand the server
+the senders as the mail lands - a second, continuous flow the face does not need. A sender the page
+has not drawn yet gets the plain banner. The Tauri plugin (iOS, desktop) takes a bundled resource,
+not a URL, and Android's are posted natively, the page-less watcher included: neither shows a face
+yet, and no network call is added to the native watcher. The native half - reading the mirrored
+`avatar_<id>` files the chat notifications already use, from an address -> member map the page hands
+the watcher - is [a follow-up](backlog.d/the-mail-notification-shows-the-senders-canari-face-on-the-phones.md).
+
+**The key, and what a rotation costs.** The digest is written ONLY by a full MiConnect sign-in (the
+OIDC callback, `parseProfileClaims`), never by a session refresh, and a member stays signed in for
+months. So a rotated or lost `SCHOOL_MAIL_DIGEST_KEY` is a near-permanent loss of every face: each
+stored digest stops matching and is rewritten only when its account next signs in from scratch. Do
+not rotate it without a reason that outweighs that ([MIGRATION](../../infrastructure/MIGRATION.md)).
+How many accounts hold a digest against how many hold a class is the reading's measurement
+([reading](backlog.d/reading-owed-mail-sender-avatar.md)).
+
+## D14 - a non-member's Gravatar, through Canari's server (owner, 2026-11-30)
+
+**The decision** (owner, 2026-11-30, verbatim): *"J'aimerais que ce soit pratique comme GMail. On peut
+imaginer faire ton compromis comme on fait Klipy non ?"* The compromise it answers: a sender who has
+no Canari account gets their Gravatar, fetched BY THE CANARI SERVER and never by the phone, cached
+with its negative answers, ON by default. Planned for `1.8.5`, stacked on D13
+([reading](backlog.d/reading-owed-mail-sender-gravatar.md)).
+
+**2026-12-05 - no school address's hash goes to Gravatar** (lead, review of #4323, reversible;
+charter principle 1, *your messages are yours*): an `etu.emse.fr` / `emse.fr` sender never gets a
+Gravatar, whatever Canari answered (`mailClassOf(address) !== null` is "no Gravatar", on the device,
+before anything is hashed). A school sender is a person of the school whose face, if any, is their
+Canari photo (D13); asking Gravatar about them would only tell a third party who writes to a school
+mailbox. So the Gravatar is for OUTSIDE senders only, and the D13 cases that answer a member as a
+stranger (a block, the review cohort's boundary, a shared digest) can no longer send a member's hash
+out.
+
+**The order of a face** (`MailSenderAvatar`): the Canari photo (D13) first; then, for an address
+OUTSIDE the school domains, once Canari has ANSWERED "no member" and while the reader's switch is on,
+the Gravatar; then the coloured initials.
+
+**"Unknown" is not "no member"** (review of #4323). Canari has three answers, and only one opens the
+way to Gravatar: a member's id (the Canari face), `null` - NOT RECOGNISED as a member - and `false`,
+CANNOT TELL. `false` is what an estate without `SCHOOL_MAIL_DIGEST_KEY` answers (`{ senders: {},
+unknown: true }`, never an empty match) and what a 403 means (an account without a mail class): such
+a sender gets the initials and nothing is asked of Gravatar. `null` covers more than strangers, by
+design: an outside address (never asked, it cannot be a verified member), a school address that
+matches nobody, and three cases D13 answers exactly like a stranger so the reply reveals nothing - a
+block either way, the review cohort's boundary, and a digest two accounts hold. Those three are
+school addresses, so since 2026-12-05 they ask Gravatar nothing either (above).
+A school sender whose Canari answer is still out asks Gravatar nothing, so a member's hash never
+reaches Gravatar for a face Canari would draw. A member with no Canari photo keeps the initials of
+`Avatar` (seeded by their id): the Canari answer decides, never a mix. The initials are drawn at
+once and stay underneath; the Gravatar is laid over them in the same box when its bytes are in (no
+layout shift), and it is asked only when the face comes near the viewport (`nearViewport`).
+
+**Why chat-delivery, not core-service.** D13's lookup is core-service's because it reads `users`.
+The Gravatar relay reads nothing of ours: it is an outbound image fetch, and chat-delivery already
+holds every piece of one - the KLIPY relay's SSRF-pinned fetch (`ssrfSafeFetch`), the bounded
+`TtlCache`, the relayed-image headers (`writeRelayedImageHeaders`, `nosniff`) and the per-account
+throttler (`UserThrottlerGuard`). Putting it in core-service would copy all four.
+
+**Charter 1 - the client hashes.** The device computes the SHA-256 of the trimmed, lowercased
+address (the key Gravatar takes) and sends only that: `GET /api/mls/mail/gravatar?h=<64 hex>`. The
+server never needs the address - Gravatar is asked with the hash - so it never receives one. D13
+refused hashing on the wire because a digest of an address from a public directory IS the address
+to whoever holds the directory; that remains true here and is said below. What the hash buys is
+narrower: no plaintext address in a request, a log or a cache of ours.
+
+**Charter 4 - Gravatar sees our server, never a reader.** As with KLIPY: Gravatar receives this
+server's address, a constant User-Agent and the hash, never the reader's address, account, device
+or reading time. The route is authenticated, so the device fetches it with its Bearer into an object
+URL, never as an `<img src>`.
+
+**The server** (`mail-gravatar.controller.ts`, `utils/gravatar.ts`):
+
+- answers only while `platform_config.mail_mode` is `on` and only to an account whose stored mail
+  class admits it (`student`/`staff`; not NULL, not `none`), read from `auth_db` per request
+  (`mail-access.ts`, review of #4323): anyone else gets a bodyless 403 before the hash is read, and
+  the client holds that refusal for the page;
+- asks `https://gravatar.com/avatar/<sha256>?d=404&s=128`; ONE size, so one cache entry per address
+  (the largest face drawn is 44 CSS px, 132 device px at 3x); redirects refused, 5 s for the whole
+  request. `gravatar.com` answers that URL itself, with no redirect (measured 2026-12-05: 404 for
+  an address with none, 200 `image/png` for one with a face), so the host asked IS the final host;
+- caches Gravatar's ANSWER per hash for 24 h - a face, or "none" (a 404, a type outside the
+  allowlist, a face over the cap) - so an address is asked about once a day whoever reads it (a restart or an LRU eviction asks again);
+  identical misses share one request; a failure to answer (5xx, redirect, timeout, unreachable) is
+  NOT cached and answers 502/504;
+- serves only PNG, JPEG, GIF or WebP whose BYTES are the type declared (magic number), 256 KiB at
+  most (declared or streamed); never SVG; `nosniff`, and `Cache-Control: no-store` on every answer
+  (review of #4323: the client holds each answer for the page, so a browser cache would only be a
+  second, on-disk copy of which senders the reader saw);
+- 120 lookups a minute per account (`UserThrottlerGuard`, after `HeaderAuthGuard`);
+- NO HASH IN ANY LOG, NOT EVEN A PREFIX (review of #4323: 8 hex characters are 32 bits, enough to
+  pick one address out of the school directory): the lines count outcomes instead - hits, misses,
+  shared requests - once per kind and then at each power of ten (`RepeatCounter`). nginx drops the
+  route's query from its access line, whatever its case or a trailing slash, and the route has its
+  own `location` with `error_log ... crit`, so an upstream failure cannot print the request line;
+  so does the auth subrequest every authenticated route passes through (`/internal/auth/verify`,
+  review of #4323), whose errors are logged with the CLIENT's request line - the hash here, the
+  socket and call tokens of `/api/ws` and `/api/call` (`Dockerfile.frontend`,
+  `access-log-redaction.test.mjs`). On the device, a request line logged by
+  the connectivity tracker (`trackedFetch.ts`) keeps its path and drops its query, since that log is
+  uploaded;
+- a failure is a signal: `[GRAVATAR] FALLBACK to initials` at warn, once per reason and then at each
+  power of ten, never per request; so is an ANOMALOUS answer (not an image, over the cap, bytes that
+  are not the declared type), which is cached like a "none" but said.
+
+The cache is in process memory, like the GIF caches: chat-delivery runs as one instance, and a
+restart only costs a lower hit rate. No Redis or table was added.
+
+**The client** (`mailGravatarFaces.svelte.ts`, `mailGravatarSwitch.svelte.ts`). An answer - a face
+or none - is held for the life of the page, keyed by the normalised address, and forgotten when the
+reader changes (object URLs revoked). A failure is held as "none" for the page, said once per status:
+the initials until the next load, never a retry loop - except a 429 from our own limiter, which is
+no answer about the sender: nothing is held, and the face is offered again at the next EVENT that
+shows the quota may have room - another face asking, or another answer coming back - never by a
+timer. A 403 is an answer about the READER (the Mail switch off on the server, or no mail class):
+held for the page, nothing more asked until the reader changes. At most 4 requests are out at once. Every ask carries the reader's switch, read again just before the
+request leaves; turning the switch OFF drops the queue and aborts the requests in flight
+(`stopMailGravatarAsks`), so no hash leaves the device after the gesture.
+
+**The switch** "Photos Gravatar des expéditeurs" (Preferences, shown with the Mail tab): ON by
+default (the owner's choice: Gmail-like convenience), per account and per device; the storage holds
+only its OFF (`canari_mail_gravatar:v1:<id>`). Off, no hash leaves the device. **The OFF survives**
+a closed mailbox (it is NOT one of the D8 keys) and a sign-out (review of #4323): the key names one
+account and reveals nothing to another reader, and wiping an opt-out would turn the sending back on
+behind the member's back (charter 1 and 3). Only the account's deletion sweeps it, with everything
+else of an account that no longer exists (`accountLocalStorageKeysIn`).
+
+**The accepted residual, said plainly.** Gravatar (Automattic, USA) sees the SHA-256 of each
+sender's address it is asked about. A SHA-256 of an e-mail address is not anonymous: anyone who
+guesses the address can test it, and a directory of addresses turns the hashes back into addresses.
+So Gravatar learns which OUTSIDE addresses some Canari reader received mail from, about once a day
+per address, without knowing which reader. Canari's server learns, at the moment of each request
+and tied to the authenticated reader, the SHA-256 of each outside sender drawn on that reader's
+screen - which D13 never sent - and keeps per hash only Gravatar's answer, unlinked to the reader,
+for 24 h; no log line holds a hash or a prefix of one. Declared in the register
+(C33, section 8: legal basis 6.1.f) and the privacy policy (sections 2, 4 and 5).
 
 ## The order: newest on top, fixed (owner, 2026-12-05)
 
