@@ -933,6 +933,14 @@ export abstract class BaseMlsService implements IMlsService {
 
   // ── Init dedup ────────────────────────────────────────────────────────────
   protected initPromise: Promise<void> | null = null;
+
+  /**
+   * Set once a state is opened and ready ({@link readyOpenedState}, run by {@link init} and by
+   * {@link openLocalStateWithKey}): the session is live. A checkpoint refused as `stale` before it
+   * fails the init, which releases the client; after it, the refusal reloads the document
+   * ({@link persistCheckpoint}).
+   */
+  protected initSettled = false;
   /** True when MLS is initialized without an existing state blob (fresh device). */
   protected freshStart = false;
 
@@ -1141,14 +1149,7 @@ export abstract class BaseMlsService implements IMlsService {
     // A state is about to be loaded: whatever this document knew of the ledgers describes another
     // copy of it, until `openStateLedgers` reads what the loaded one carries.
     closeStateLedgers(userId);
-    const p = this._initImpl(userId, deviceKeyB64, state, opts)
-      // The ledgers the opened state carries, before anything reads one or sends.
-      .then(() => this.openStateLedgers())
-      .then(() =>
-        // BEFORE ANYTHING CAN SEND, and inside the promise every caller already awaits: a send
-        // racing the repair would be encrypted at the very generation the repair exists to move past.
-        this.reconcileSendRatchets()
-      );
+    const p = this._initImpl(userId, deviceKeyB64, state, opts).then(() => this.readyOpenedState());
     this.initPromise = p;
     try {
       await p;
@@ -1268,10 +1269,13 @@ export abstract class BaseMlsService implements IMlsService {
    * The fresh start of {@link rotateDeviceIdentity}: a new state that REPLACES the saved one that did
    * not open. The native side refuses every other fresh start over a saved state (round 4 of the
    * review of #2919: the caller decided "no state" on an answer that did not see it), so this one
-   * says what it means; Tauri overrides it. The web's store is per account and keyed by version, so
-   * there it is the plain fresh load.
+   * says what it means; Tauri overrides it, and so does the web, whose version guard must be told
+   * which stored state the fresh client replaces (`replacing`, the bytes that did not open).
    */
-  protected async loadFreshStateReplacingUnopened(deviceKeyB64: string): Promise<void> {
+  protected async loadFreshStateReplacingUnopened(
+    deviceKeyB64: string,
+    _replacing?: Uint8Array
+  ): Promise<void> {
     await this.loadStateWithKey(deviceKeyB64, undefined);
   }
 
@@ -1317,9 +1321,7 @@ export abstract class BaseMlsService implements IMlsService {
     // ratchet burn happens before anything can send - a recovery opens a snapshot that may sit
     // behind sends the app made but never checkpointed (killed after them, PIN changed elsewhere),
     // and without the burn the next send re-used a spent generation.
-    const ready = this.afterStateOpened()
-      .then(() => this.openStateLedgers())
-      .then(() => this.reconcileSendRatchets());
+    const ready = this.afterStateOpened().then(() => this.readyOpenedState());
     this.initPromise = ready;
     try {
       await ready;
@@ -1329,6 +1331,19 @@ export abstract class BaseMlsService implements IMlsService {
       throw e instanceof LocalStateNotReadyError ? e : new LocalStateNotReadyError(e);
     }
     return { opened: true };
+  }
+
+  /**
+   * THE ONE STEP BOTH OPEN PATHS RUN once a state is opened - {@link init} and the recovery's
+   * {@link openLocalStateWithKey}: the ledgers the opened state carries, before anything reads one or
+   * sends; the send ratchets reconciled, BEFORE ANYTHING CAN SEND (a send racing the repair would be
+   * encrypted at the very generation the repair exists to move past); then the session is live
+   * ({@link initSettled}), so a checkpoint refused as stale from here on reloads the document.
+   */
+  private async readyOpenedState(): Promise<void> {
+    await this.openStateLedgers();
+    await this.reconcileSendRatchets();
+    this.initSettled = true;
   }
 
   /**
@@ -1381,6 +1396,10 @@ export abstract class BaseMlsService implements IMlsService {
     // what a TestFlight iPhone showed on 2026-10-25 (two sockets at the PIN gate, both alive after the
     // sign-out) is owed the app's own log. The pause sends `disconnect`: the presence goes at once.
     this.socketRetired = true;
+    // AND NO STATE WRITE LANDS AFTER IT: a checkpoint of this client still sealing finds the latch at
+    // its put and resolves `ended` - never a write of a client the next session replaced, nor a
+    // refusal that would reload the page under that session ({@link persistCheckpoint}).
+    this.stateWritesEnded = true;
     console.log('[WS] MLS client destroyed - its socket is released and no open may follow');
     // Nothing parked behind a hand-off waits on a client that will never reload.
     this.releaseHandOff('the client is destroyed');
@@ -4866,14 +4885,17 @@ export abstract class BaseMlsService implements IMlsService {
   protected stateWasExpected = false;
 
   /**
-   * Set when a rotation's checkpoint was REFUSED ({@link rotateDeviceIdentity}): from then on this
-   * document writes no MLS state, ever, and {@link persistCheckpoint} and {@link changeDeviceKey}
+   * Set when a write was REFUSED as stale - a rotation's checkpoint ({@link rotateDeviceIdentity})
+   * or any other (the refusal is permanent) - and when the client is destroyed ({@link destroy}):
+   * from then on this client writes no MLS state, ever, and {@link persistCheckpoint} and {@link changeDeviceKey}
    * refuse typed (`MlsStateWriteRefusedError('ended')`).
    *
-   * THE VERSION GUARD IS NOT A SUBSTITUTE. It orders by counter alone and does not know whose blob
-   * it holds: a rotation refused as a `collision` (same version) has its very next capture tagged
-   * one above the stored one, and that capture is WRITTEN - the fresh, groupless client over the
-   * other document's good state, next to the old stored id. A reload does not stop the page either:
+   * THE VERSION GUARD IS NOT A SUBSTITUTE. Until 2026-12-05 it ordered by counter alone, so a
+   * rotation refused as a collision (same version) had its very next capture WRITTEN - the fresh,
+   * groupless client over the other document's good state, next to the old stored id. It is now a
+   * compare-and-swap on the writer record and keeps refusing while that state is stored, but it
+   * answers "does this write descend from the disk", not "is this document ended": an untagged
+   * write or a removal changes the stored record, and the latch must not depend on either. A reload does not stop the page either:
    * it runs until the next response commits, and a persister flight, the session watchdog or a burn
    * checkpoint can land in between. A latch on the one write path is what makes that window inert.
    * Never cleared: a document that set it is ended, and the next one is a new instance.
@@ -5381,9 +5403,16 @@ export abstract class BaseMlsService implements IMlsService {
    * releases its client (`savedStateFailure`), and the revocation path reloads the document
    * ({@link endDocumentAfterRefusedRotation}) so it starts again from what the disk now holds.
    *
+   * @param replacing the saved state that did not open, when the rotation replaces one (a login's
+   *   mismatch or alteration): the fresh client is installed in its place, so the version guard lets
+   *   it replace exactly that stored state, and still refuses it if another document wrote since.
    * @returns the id that was abandoned, for the caller to log.
    */
-  protected async rotateDeviceIdentity(deviceKeyB64: string, reason: string): Promise<string> {
+  protected async rotateDeviceIdentity(
+    deviceKeyB64: string,
+    reason: string,
+    replacing?: Uint8Array
+  ): Promise<string> {
     const oldDeviceId = this.deviceId;
     console.warn(`[MLS] Rotating device identity (${reason}), abandoning ${oldDeviceId}`);
     this.deviceId = this.generateDeviceId(this.userId);
@@ -5391,7 +5420,7 @@ export abstract class BaseMlsService implements IMlsService {
     // A brand new identity has never held a state, and the load below deliberately passes none.
     // Left true, the abandonment of a device would report itself as a loss.
     this.stateWasExpected = false;
-    await this.loadFreshStateReplacingUnopened(deviceKeyB64);
+    await this.loadFreshStateReplacingUnopened(deviceKeyB64, replacing);
     // THE FRESH STATE HOLDS NONE OF THE LEDGERS THIS DOCUMENT KNOWS, and the seen marks still
     // describe frames this account has read: carried into it, as `localStorage` carried them across
     // a rotation before they moved into the state. Not the send counts - they describe the ratchets
@@ -5487,8 +5516,8 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /**
-   * Ends this document after a rotation whose checkpoint another document refused
-   * ({@link rotateDeviceIdentity}): a reload is the one thing that provably replaces the live client
+   * Ends this document after a state write the version guard refused as `stale`: a rotation's
+   * checkpoint ({@link rotateDeviceIdentity}) or a live session's ({@link persistCheckpoint}). A reload is the one thing that provably replaces the live client
    * with the state as the disk now holds it - the same answer the tab-leader promotion gives
    * (`useChatSession`). Only web refuses a checkpoint, so only web reaches it. The write latch
    * ({@link stateWritesEnded}) is already set, so nothing this page does before it unloads is
@@ -5533,7 +5562,7 @@ export abstract class BaseMlsService implements IMlsService {
       return;
     }
     console.warn(
-      `[MLS] refused rotation: reloading (${done + 1}/${MAX_REFUSED_ROTATION_RELOADS}) to start again from the state on disk`
+      `[MLS] refused state write: reloading (${done + 1}/${MAX_REFUSED_ROTATION_RELOADS}) to start again from the state on disk`
     );
     this.reloadDocument();
   }
@@ -6341,8 +6370,9 @@ export abstract class BaseMlsService implements IMlsService {
    * costs one burnt generation too many on the next load, never one too few.
    *
    * THE LATCH IS READ TWICE ({@link stateWritesEnded}): here, so an ended document captures
-   * nothing, and at the put, where it decides. `endsDocumentOnRefusal` is the rotation's: its write
-   * sets the latch in the very transaction that refuses it.
+   * nothing, and at the put, where it decides. Every write sets it in the very transaction that
+   * refuses it as `stale`. `endsDocumentOnRefusal` is the rotation's: its caller ends the document,
+   * so this does not reload it.
    */
   async persistCheckpoint(options?: { endsDocumentOnRefusal?: boolean }): Promise<void> {
     // A TURN BEFORE ANYTHING IS READ: a re-seal asked earlier runs first, and the key read below is
@@ -6352,9 +6382,38 @@ export abstract class BaseMlsService implements IMlsService {
       await this.checkpointBody(
         'checkpoint',
         // Read INSIDE the turn, at the write: a re-seal cannot move it until this checkpoint settled.
-        (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers),
-        options
+        (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers)
       );
+    } catch (e) {
+      // A STALE REFUSAL IS PERMANENT: the stored state is not one this client descends from (another
+      // document wrote after this one loaded, a restore, a late put of a former leader), and no later
+      // capture of this client can descend from it either. The refusal has already latched every
+      // write of this document (`endOnRefusal`, in its transaction); a live session then reloads, as a
+      // refused rotation does - a reload is what provably re-reads the state that won. The rotation's
+      // own refusal is its caller's to end, and one during the init fails the init.
+      if (
+        e instanceof MlsStateWriteRefusedError &&
+        e.outcome === 'stale' &&
+        !options?.endsDocumentOnRefusal &&
+        this.initSettled === true &&
+        // ONLY A LIVE CLIENT RELOADS THE PAGE: a destroyed one's late refusal belongs to a session
+        // already replaced, and reloading would end the next one.
+        this.socketRetired !== true
+      ) {
+        // A RESTORE IS MEANT TO DO THIS (warn); another writer is what the single writer exists to
+        // prevent (error). Classified at the throw (`staleCause`), never from the message.
+        if (e.staleCause === 'restore') {
+          console.warn(
+            "[MLS] checkpoint refused as stale: the account's MLS state was restored from a backup - this document's state is not it, every later write of this document is refused, and it reloads onto the restored state"
+          );
+        } else {
+          console.error(
+            "[MLS] checkpoint refused as stale: this document's MLS state is not the account's stored one - every later write of this document is refused, and it reloads from the stored state"
+          );
+        }
+        this.endDocumentAfterRefusedRotation();
+      }
+      throw e;
     } finally {
       endTurn();
     }
@@ -6406,8 +6465,7 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private async checkpointBody<T>(
     what: 'checkpoint' | 're-seal' | 'key-package mint' | 'key-package forget',
-    write: (latch: MlsStateWriteLatch, ledgers?: StateLedgerChanges) => Promise<T>,
-    options?: { endsDocumentOnRefusal?: boolean }
+    write: (latch: MlsStateWriteLatch, ledgers?: StateLedgerChanges) => Promise<T>
   ): Promise<T> {
     // A CHECKPOINT HOLDS THE LEAD FROM ITS EXPORT UNTIL ITS PUT SETTLED (`leadHolds.ts`): the
     // session it belongs to may end while it seals, and given up then, the latch refuses the put as a
@@ -6422,7 +6480,8 @@ export abstract class BaseMlsService implements IMlsService {
       // (`refusesCommitsHere`, the same fact): its copy was loaded once and the leader keeps moving
       // the real one. Its checkpoints used to land - every history window a follower closed wrote its
       // copy tagged one above the version it loaded, so the leader's next write of that number was
-      // refused as a collision (owner, web `1.6.10`, 2026-11-11), and while the follower's counter ran
+      // refused as a collision (owner, web `1.6.10`, 2026-11-11; the guard has compared versions only
+      // within one document since 2026-12-05), and while the follower's counter ran
       // ahead every leader write was refused as stale and the disk held the follower's copy, behind
       // every frame and commit the leader had applied. Refused here, before anything is captured, so
       // nothing marks the send ledger or the replay marks durable either: the leader's checkpoints do.
@@ -6472,11 +6531,12 @@ export abstract class BaseMlsService implements IMlsService {
             {
               isEnded: () => this.stateWritesEnded === true,
               holdsNoLead: refusesCommitsHere,
-              endOnRefusal: options?.endsDocumentOnRefusal
-                ? () => {
-                    this.stateWritesEnded = true;
-                  }
-                : undefined,
+              // EVERY REFUSAL AS STALE ENDS THE DOCUMENT, set in the transaction that refuses it:
+              // the refusal is permanent, so no later write of this client may land - a rotation's
+              // or not (`endsDocumentOnRefusal` now only says whose caller ends it).
+              endOnRefusal: () => {
+                this.stateWritesEnded = true;
+              },
             },
             ledgers
           );

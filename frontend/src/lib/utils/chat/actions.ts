@@ -10,6 +10,7 @@ import {
   type RecoveryCodeOrigin,
 } from '$lib/crypto/deviceRecoveryCode';
 import { fromHex, saveMlsState, hasMlsState, exportMlsStateAsHex } from '$lib/utils/hex';
+import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
 import type { IStorage } from '$lib/db';
 import type { IMlsService } from '$lib/mlsService';
 import type { OneDeviceAddResult } from '$lib/mls-client/IMlsService';
@@ -1762,8 +1763,18 @@ export async function importUserBackup(params: {
     if (backup.mlsState && !existingMlsState && !mlsStateUsable) {
       log('MLS state in the backup is sealed under another key - not restored.');
     } else if (backup.mlsState && !existingMlsState) {
-      await saveMlsState(userId, fromHex(backup.mlsState));
-      log('MLS state restored (same device).');
+      // THROUGH THE LATCH: only the tab that owns the account's state writes it, read at the put
+      // (`refusesCommitsHere`). The restore is a new lineage (an untagged write): every live client
+      // is refused at its next write and reloads onto it.
+      const outcome = await saveMlsState(userId, fromHex(backup.mlsState), {
+        isEnded: () => false,
+        holdsNoLead: refusesCommitsHere,
+      });
+      log(
+        outcome === 'written'
+          ? 'MLS state restored (same device).'
+          : `MLS state NOT restored (${outcome}) - restore it from the tab that owns the session.`
+      );
     } else if (existingMlsState) {
       log('Local MLS state preserved (device already active).');
     }
