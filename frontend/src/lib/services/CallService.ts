@@ -1456,9 +1456,42 @@ export class CallService {
         return;
       }
       appendLog(`[Call] ring window (${ringTimeoutMs} ms) closed unanswered - call=${callId}`);
-      if (side === 'calling') this.endCall(true, 'not-answered');
+      if (side === 'calling') void this.closeUnansweredRing(callId);
       else this.ringOutIncoming(callId);
     }, ringTimeoutMs);
+  }
+
+  /**
+   * The caller's window closed with nobody in the room. Before filing the call as missed it asks the
+   * server whether a callee answered ON THE NATIVE RING in time and is still on the way (unlocking
+   * the phone, opening the app - the late-answer fix of 2026-12-05): if so, the ring is re-armed for
+   * exactly the time the server still holds that answer, and asked again when it runs out - the
+   * server's bound (`CALL_ANSWER_JOIN_SEC` per answer) is what ends it, never a timer of this side.
+   * A read that fails is no answer: the call ends missed, as it did before, said as a warning.
+   */
+  private async closeUnansweredRing(callId: string): Promise<void> {
+    const groupId = this.currentGroupId;
+    let waitMs: number | null = null;
+    if (groupId) {
+      try {
+        waitMs = await this.fetchAnsweredOnRing(groupId, callId);
+      } catch (e) {
+        appendLog(
+          `[Call] WARN answered-on-ring read failed for call=${callId} - ended as missed: ${String(e)}`
+        );
+      }
+    }
+    if (this.currentCallId !== callId || get(this.callState) !== 'calling' || this.peerArrived) {
+      return;
+    }
+    if (waitMs !== null && waitMs > 0) {
+      appendLog(
+        `[Call] a callee answered call=${callId} on the ring and is on the way - the ring holds ${waitMs} ms more`
+      );
+      this.armRingTimer(callId, waitMs, 'calling');
+      return;
+    }
+    this.endCall(true, 'not-answered');
   }
 
   /**
@@ -2305,6 +2338,21 @@ export class CallService {
       );
     }
     appendLog('[Call] server ring sent - answer window open');
+  }
+
+  /**
+   * `GET /api/calls/answered-on-ring`: how long a callee who answered on the native ring may still
+   * join this room, or `null` (nobody is on the way). Throws on a transport failure or a refusal.
+   */
+  private async fetchAnsweredOnRing(groupId: string, roomId: string): Promise<number | null> {
+    const { historyUrl } = resolveMlsPublicUrls();
+    const url = new URL('/api/calls/answered-on-ring', historyUrl);
+    url.searchParams.set('groupId', groupId);
+    url.searchParams.set('roomId', roomId);
+    const res = await apiFetch(url.toString(), { credentials: 'include' });
+    if (!res.ok) throw new Error(`calls/answered-on-ring answered ${res.status}`);
+    const body = (await res.json()) as { waitMs?: unknown };
+    return typeof body.waitMs === 'number' && Number.isFinite(body.waitMs) ? body.waitMs : null;
   }
 
   /**

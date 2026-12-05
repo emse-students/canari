@@ -28,6 +28,7 @@ import { appendLog } from '$lib/utils/sessionLog';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import {
   getTabLeadership,
+  isSingleWebviewRuntime,
   onLeaderTabChanged,
   whenTabLeadershipDecided,
 } from '$lib/mls-client/tabLeader';
@@ -51,6 +52,10 @@ const MAX_PENDING_AGE_MS = 2 * 60_000;
 
 let pending: PendingCallAccept | null = null;
 let handler: ((why: string) => void) | null = null;
+/** Told when an answer is recorded: the shell, which may open the call before the app lock. */
+let recordedListener: (() => void) | null = null;
+/** The drain in flight, joined by every caller that arrives while it runs. */
+let drainInFlight: Promise<void> | null = null;
 let caughtUp = false;
 /** Waiters of {@link whenNextCatchUp}, released the next time the session reads caught up. */
 let caughtUpWaiters: Array<{ resolve: () => void; reject: (e: unknown) => void }> = [];
@@ -172,6 +177,26 @@ export function setPendingCallAccept(intent: PendingCallAccept): void {
     `[CallAccept] pending accept recorded call=${intent.callId} caller=${intent.callerId ? 'named' : 'unknown'} ${Date.now() - intent.acceptedAt} ms after the native tap`
   );
   actIfReady('the answer was recorded');
+  recordedListener?.();
+}
+
+/**
+ * Registers THE one listener told each time an answer is recorded (`ChatBackgroundService`: an answer
+ * given while the app lock is on screen may open the session for the call -
+ * `stores/callAnswerUnlock.svelte.ts`). A later registration replaces the earlier; `null` removes it.
+ */
+export function setPendingCallAcceptRecordedListener(fn: (() => void) | null): void {
+  recordedListener = fn;
+}
+
+/**
+ * Whether an answer from the NATIVE ring is held and still fresh - read, not taken. Every intent this
+ * module holds came from the native answer file (`drainNativePendingCallAccept`, the only writer of
+ * {@link setPendingCallAccept} in the app); a link never records one. So this is the fact the
+ * call-answer unlock asks: "did the person answer on the ring" - never "did a URL say so".
+ */
+export function hasFreshNativeCallAnswer(): boolean {
+  return pending !== null && Date.now() - pending.acceptedAt <= MAX_PENDING_AGE_MS;
 }
 
 /** Drops a pending intent: the account that answered signed out, and the next one never joins it. */
@@ -246,11 +271,30 @@ export function parsePendingCallAccept(raw: string): PendingCallAccept | null {
  * leaves it where it is; the leader reads it on its next drain, or when it takes the lead. An
  * election still undecided is waited for, never guessed (`whenTabLeadershipDecided` always ends).
  */
-export async function drainNativePendingCallAccept(): Promise<void> {
+export function drainNativePendingCallAccept(): Promise<void> {
+  // ONE DRAIN AT A TIME, JOINED: the cold start drains at mount AND before it decides how to unlock
+  // (`startLoginFlow`, which must know whether the launch is an answer); two concurrent drains would
+  // hand the file to one and an empty read to the other, which would decide on "no answer".
+  if (drainInFlight) return drainInFlight;
+  drainInFlight = drainOnce().finally(() => {
+    drainInFlight = null;
+  });
+  return drainInFlight;
+}
+
+async function drainOnce(): Promise<void> {
   // Not a Tauri runtime: no native ring, nothing to drain.
   if (!isTauriRuntime()) return;
   const known = getTabLeadership();
-  const side = known === 'undecided' ? await whenTabLeadershipDecided() : known;
+  // A single-instance webview IS the leader, by the election's own rule (`isSingleWebviewRuntime`):
+  // waiting for an election the login has not started would hold a cold start's answer until after
+  // the unlock it is meant to decide.
+  const side =
+    known === 'undecided'
+      ? isSingleWebviewRuntime()
+        ? 'leader'
+        : await whenTabLeadershipDecided()
+      : known;
   if (side === 'follower') {
     console.debug('[CallAccept] a follower tab leaves the native answer file for the leader');
     return;

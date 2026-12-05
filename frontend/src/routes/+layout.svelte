@@ -60,6 +60,7 @@
   } from '$lib/stores/appVersionCheck.svelte';
   import BootGate from '$lib/components/layout/BootGate.svelte';
   import { bootSessionBlocks } from '$lib/stores/bootSession.svelte';
+  import { appLockHeldForCall } from '$lib/stores/callAnswerUnlock.svelte';
   import PlatformGateOverlay from '$lib/components/shared/PlatformGateOverlay.svelte';
   import IdentitySplitOverlay from '$lib/components/shared/IdentitySplitOverlay.svelte';
   import MaintenanceAdminBanner from '$lib/components/shared/MaintenanceAdminBanner.svelte';
@@ -149,6 +150,15 @@
   /** The session question is open: no page is mounted (it would fetch with no token), `BootGate` speaks. */
   const bootBlocked = $derived(bootSessionBlocks(pathname));
 
+  /**
+   * A SESSION OPENED FOR A CALL ANSWERED ON THE RING, WITH THE APP LOCK STILL OWED (owner decision of
+   * 2026-12-05, `stores/callAnswerUnlock.svelte.ts`). THIS IS THE BOUNDARY: no page, no navigation,
+   * no feed and no community list is MOUNTED while it holds - not hidden under the keypad, absent -
+   * so Back, a deep link, a notification tap or the call's end can only ever land on the keypad. The
+   * banner column stays: the call's own bar is the one thing of the session that may be on screen.
+   */
+  const heldForCall = $derived(appLockHeldForCall());
+
   const showMaintenanceAdminBanner = $derived.by(() => {
     const info = getAppVersionCheck();
     return !isBelowMinClientVersion() && info?.maintenance.enabled === true && isGlobalAdmin();
@@ -184,7 +194,7 @@
 
   /** The web tab bar is mounted (everywhere but the iOS app, whose bar is native). */
   const showBottomNav = $derived(
-    !isKeyboardOpen && !isLoginPage && !isMobileConvoOpen && !isFullScreen
+    !isKeyboardOpen && !isLoginPage && !isMobileConvoOpen && !isFullScreen && !heldForCall
   );
 
   // THE GROUND UNDER THE WEBVIEW FOLLOWS THE BOTTOM SURFACE (`nativeGround.ts`): a ground posted for
@@ -946,7 +956,7 @@
       </svelte:boundary>
 
       <!-- Sidebar (navigation principale) -->
-      {#if !isLoginPage && !isFullScreen}
+      {#if !isLoginPage && !isFullScreen && !heldForCall}
         <AppSidebar />
       {/if}
 
@@ -969,7 +979,7 @@
           ? ''
           : 'md:pl-24'}"
       >
-        {#if !isLoginPage && !isKeyboardOpen && !isFullScreen}
+        {#if !isLoginPage && !isKeyboardOpen && !isFullScreen && !heldForCall}
           <Navbar />
           {#if !isMobileConvoOpen}
             <MobileHeader />
@@ -986,7 +996,7 @@
             <!-- NO BOUNDARY HERE: SvelteKit 3 wraps every route node in its own, closer to the page,
                  armed with `+error.svelte` and reported through `handleClientError` - one held here
                  could never catch anything (docs/wiki/frontend/architecture.md#a-page-that-crashes). -->
-            {#if !bootBlocked}
+            {#if !bootBlocked && !heldForCall}
               {@render children?.()}
             {/if}
           </div>
@@ -1007,7 +1017,8 @@
                 !isMobileConvoOpen &&
                 !isFullScreen &&
                 !screenCover.covered &&
-                !bootBlocked}
+                !bootBlocked &&
+                !heldForCall}
             />
           {/if}
         {:else if showBottomNav}
@@ -1019,8 +1030,10 @@
     <BootGate />
     <ToastContainer />
     <ConfirmDialog />
-    <AnnouncementModal />
-    <!-- The guided tours and first-time hints: it decides itself when the app is quiet enough. -->
-    <GuideOverlay chromeless={isLoginPage} />
+    {#if !heldForCall}
+      <AnnouncementModal />
+      <!-- The guided tours and first-time hints: it decides itself when the app is quiet enough. -->
+      <GuideOverlay chromeless={isLoginPage} />
+    {/if}
   </div>
 {/if}

@@ -1905,6 +1905,44 @@ static void CanariMarkMembershipActive(CanariPushContext *ctx, NSString *secret,
   NSLog(@"[CanariPush] markMembershipActive: HTTP %d group=%@", status, groupId);
 }
 
+/**
+ * Tells the server this user ANSWERED the ring of `callId` at the CallKit tap (`POST
+ * /api/mls/push/call-answered`, PushSecret: the app may be killed, and is behind the phone's lock and
+ * the app's). The server then holds the call for this user while they unlock and the app opens, past
+ * the ring window, for a bound (`CALL_ANSWER_JOIN_SEC`) - the late-answer fix of 2026-12-05 (calls.md,
+ * "Answering without the app lock"). Android twin: postCallAnswered in CanariFirebaseMessagingService.kt.
+ *
+ * SENT ONCE, NEVER QUEUED: the page still joins on the pending accept as before, and a lost POST costs
+ * only the hold past the window. Blocking (a POST): call it off the main queue.
+ */
+static void CanariPostCallAnswered(NSString *groupId, NSString *callId) {
+  CanariPushContext *ctx = CanariLoadPushContext();
+  NSString *secret = CanariRetrievePushSecret();
+  if (ctx == nil || secret == nil) {
+    NSLog(@"[CanariCallKit] WARN answer call=%@: push context or secret absent - the answer reaches "
+          @"the server only when the app joins",
+          callId);
+    return;
+  }
+  NSURL *url = [NSURL
+      URLWithString:[NSString stringWithFormat:@"%@/api/mls/push/call-answered", ctx.baseUrl]];
+  NSDictionary *payload = @{
+    @"userId" : ctx.userId,
+    @"deviceId" : ctx.deviceId,
+    @"groupId" : groupId,
+    @"callId" : callId
+  };
+  NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+  int status = 0;
+  CanariHttpRequest(@"POST", url, secret, body, &status);
+  if (status == 200 || status == 201) {
+    NSLog(@"[CanariCallKit] answer call=%@: HTTP %d - the server holds the answer", callId, status);
+  } else {
+    NSLog(@"[CanariCallKit] WARN answer call=%@: HTTP %d - the server holds no answer", callId,
+          status);
+  }
+}
+
 static void CanariFetchWelcomeBundle(NSString *queuedMessageId, CanariPushContext *ctx,
                                      NSString *secret, NSString **_Nullable outWelcome,
                                      NSString **_Nullable outRatchetTree) {
@@ -4391,6 +4429,14 @@ static void CanariHandOverCallsToPage(NSString *why) {
            atomically:YES];
   }
   [action fulfill];
+
+  // The answer reaches the server AT THE TAP, not when the page joins after the unlock (the
+  // late-answer fix of 2026-12-05): off the main queue, as a blocking POST must be.
+  if (groupId.length > 0 && callId.length > 0) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      CanariPostCallAnswered(groupId, callId);
+    });
+  }
 
   // ANSWERED WITH THE APP ALREADY ACTIVE (the PIN gate in front, rung by CallKit because the page
   // held no socket): no `didBecomeActive` will follow, so the handover runs now - after the file is

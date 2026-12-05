@@ -254,6 +254,24 @@ function callAnswerByKey(roomId: string): string {
 }
 
 /**
+ * How long after an answer ON THE NATIVE RING the answering user may still join, past the ring
+ * window if need be (the late-answer fix of 2026-12-05). The person answered in time; what follows
+ * is theirs to do - the phone's own unlock, opening the app - and the server holds the answer for
+ * this bound, never longer: a tap never followed by a join leaves the call missed at the caller's
+ * next read of it.
+ */
+export const CALL_ANSWER_JOIN_SEC = 90;
+
+/**
+ * The answers given on the native ring of a room: a hash `userId -> joinBy` (epoch ms), written by
+ * `POST mls/push/call-answered` with `HSETNX` (the first tap of a user stands: a repeat never
+ * extends it), and dying with the room's binding.
+ */
+function callAnsweredOnRingKey(roomId: string): string {
+  return `call:room:${roomId}:answered_on_ring`;
+}
+
+/**
  * Written by `ring-end` for a room it names: the ring is over (answered, cancelled, ended). Read
  * before every APNs VoIP push, because Apple requires each one to raise a CallKit call - a push for
  * a call already over would flash a ring for nothing. Its TTL is the ring window: past it, the
@@ -570,10 +588,19 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       throw new GoneException('This call is over');
     }
     if (Date.now() > answerBy) {
+      // An answer this user gave ON THE RING, in time, holds the call for them past the window
+      // (`noteAnswerOnRing`): the tap was the answer, and the unlock that followed is not lateness.
+      const joinBy = await this.answeredOnRingUntil(roomId, userId);
+      if (joinBy === null || Date.now() > joinBy) {
+        const lapsed = joinBy === null ? '' : ', and the answer given on the ring lapsed';
+        this.logger.log(
+          `[call] join-token REFUSED room=${roomId} user=${userId}: the ring window closed${lapsed}`
+        );
+        throw new GoneException('This call is over');
+      }
       this.logger.log(
-        `[call] join-token REFUSED room=${roomId} user=${userId}: the ring window closed`
+        `[call] join-token past the ring window room=${roomId} user=${userId}: answered on the ring, joinable ${joinBy - Date.now()} ms more`
       );
-      throw new GoneException('This call is over');
     }
     // The ring ENDED inside its window: the caller cancelled, a device answered, or the call ended
     // (a decline included). Nobody is left to answer, so the window no longer counts. The device
@@ -598,6 +625,126 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       `[call] join-token room=${roomId} user=${userId} group=${groupId}${binding.mode ? ` path=${binding.mode}` : ''}`
     );
     return binding.mode === undefined ? { roomToken } : { roomToken, mode: binding.mode };
+  }
+
+  /**
+   * Records an answer given ON THE NATIVE RING of a phone (`POST mls/push/call-answered`, PushSecret:
+   * the app may still be killed or locked). The answer reaches the server at the TAP, so a person who
+   * answered in time keeps the call while they unlock the phone and the app opens: the room token is
+   * then honoured past the ring window ({@link requestRoomToken}) and the caller's ring waits for the
+   * join ({@link answeredOnRing}), both bounded by {@link CALL_ANSWER_JOIN_SEC}.
+   *
+   * Refused like `room-token`: not a member (403), a room of another conversation (403), the caller
+   * itself (403), no such room, a closed window or an ended ring (410) - a tap after the window is
+   * not an answer.
+   *
+   * @returns The instant (epoch ms) until which this user may join.
+   */
+  async noteAnswerOnRing(
+    userId: string,
+    groupId: string,
+    roomId: string
+  ): Promise<{ joinBy: number }> {
+    await this.assertMembership(userId, groupId, 'calls');
+    const binding = await this.readRoomBinding(roomId);
+    if (!binding) {
+      this.logger.warn(`[call] ring answer REFUSED room=${roomId} user=${userId}: no such room`);
+      throw new GoneException('This call is over');
+    }
+    if (binding.groupId !== groupId) {
+      this.logger.warn(
+        `[call] ring answer REFUSED room=${roomId} user=${userId}: asked for group=${groupId}, the room is bound to another`
+      );
+      throw new ForbiddenException('This call does not belong to this conversation');
+    }
+    if (binding.callerId === userId) {
+      // The caller's own devices are rung too (a sibling); an answer there is not a callee's.
+      this.logger.warn(
+        `[call] ring answer REFUSED room=${roomId} user=${userId}: the caller cannot answer its own call`
+      );
+      throw new ForbiddenException('The caller cannot answer its own call');
+    }
+    const answerByRaw = await this.redis.get(callAnswerByKey(roomId));
+    const answerBy = answerByRaw === null ? null : Number(answerByRaw);
+    if (answerBy === null || !Number.isFinite(answerBy) || Date.now() > answerBy) {
+      this.logger.log(
+        `[call] ring answer REFUSED room=${roomId} user=${userId}: the ring window is not open (${answerByRaw ?? 'absent'})`
+      );
+      throw new GoneException('This call is over');
+    }
+    const ringEnded = await this.redis.get(callRingEndedKey(roomId));
+    if (ringEnded !== null) {
+      this.logger.log(
+        `[call] ring answer REFUSED room=${roomId} user=${userId}: the ring ended (${ringEnded})`
+      );
+      throw new GoneException('This call is over');
+    }
+    const remainingMs = await this.redis.pttl(callRoomKey(roomId));
+    if (remainingMs <= 0) {
+      this.logger.warn(
+        `[call] ring answer REFUSED room=${roomId} user=${userId}: the room expired (pttl=${remainingMs})`
+      );
+      throw new GoneException('This call is over');
+    }
+    const key = callAnsweredOnRingKey(roomId);
+    const joinBy = Date.now() + CALL_ANSWER_JOIN_SEC * 1000;
+    const written = await this.redis.hsetnx(key, userId, String(joinBy));
+    // The hash dies with the binding, never later: its first write sets the expiry.
+    if (written === 1) await this.redis.pexpire(key, remainingMs);
+    const standing = written === 1 ? joinBy : await this.answeredOnRingUntil(roomId, userId);
+    const again = written === 1 ? '' : ' (again - the first tap stands)';
+    this.logger.log(`[call] answered on the ring room=${roomId} user=${userId}${again}`);
+    return { joinBy: standing ?? joinBy };
+  }
+
+  /** Until when `userId` may join `roomId` on an answer given on the ring, or `null` (none, or unreadable). */
+  private async answeredOnRingUntil(roomId: string, userId: string): Promise<number | null> {
+    const raw = await this.redis.hget(callAnsweredOnRingKey(roomId), userId);
+    if (raw === null) return null;
+    const joinBy = Number(raw);
+    if (!Number.isFinite(joinBy)) {
+      this.logger.error(
+        `[call] answered-on-ring entry of room=${roomId} user=${userId} is not a number (${raw}) - read as none`
+      );
+      return null;
+    }
+    return joinBy;
+  }
+
+  /**
+   * What the CALLER asks when its ring window closes with nobody in the room: is a callee still on
+   * the way, having answered on the ring? Answers how long the latest such answer may still join
+   * (`waitMs`), or `null` - then the call is missed, as before. Only the room's caller may ask.
+   */
+  async answeredOnRing(
+    userId: string,
+    groupId: string,
+    roomId: string
+  ): Promise<{ waitMs: number | null }> {
+    await this.assertMembership(userId, groupId, 'calls');
+    const binding = await this.readRoomBinding(roomId);
+    if (!binding || binding.groupId !== groupId || binding.callerId !== userId) {
+      this.logger.warn(
+        `[call] answered-on-ring read REFUSED room=${roomId} user=${userId}: not this caller's room`
+      );
+      throw new ForbiddenException('This call does not belong to this caller');
+    }
+    const entries = await this.redis.hgetall(callAnsweredOnRingKey(roomId));
+    const now = Date.now();
+    let latest: number | null = null;
+    for (const raw of Object.values(entries ?? {})) {
+      const joinBy = Number(raw);
+      if (Number.isFinite(joinBy) && joinBy > now && (latest === null || joinBy > latest)) {
+        latest = joinBy;
+      }
+    }
+    const waitMs = latest === null ? null : latest - now;
+    const said =
+      waitMs === null
+        ? 'nobody is on the way'
+        : `a callee answered on the ring, ${waitMs} ms left to join`;
+    this.logger.log(`[call] answered-on-ring read room=${roomId}: ${said}`);
+    return { waitMs };
   }
 
   /**

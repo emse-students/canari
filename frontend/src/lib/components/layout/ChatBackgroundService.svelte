@@ -39,7 +39,10 @@
   import { internalPath, loginAfterSessionExpiry } from '$lib/utils/internalPath';
   import { m } from '$lib/paraglide/messages';
   import { BiometricService } from '$lib/services/biometric';
-  import { isBiometricPromptDue } from '$lib/services/biometricCadence';
+  import {
+    isBiometricPromptDue,
+    recordPromptedBiometricUnlock,
+  } from '$lib/services/biometricCadence';
   import {
     loadDeviceKey,
     pinGateStaySignedInDefault,
@@ -163,6 +166,7 @@
   import { forgetSalonReadMark } from '$lib/utils/chat/salonReadMarkQueue';
   import {
     refreshAppVersionCheck,
+    callAnswerUnlockModeNow,
     shouldBlockSessionUnlock,
   } from '$lib/stores/appVersionCheck.svelte';
   import { isGlobalAdmin } from '$lib/stores/user';
@@ -214,8 +218,15 @@
   } from '$lib/services/ChannelService';
   import {
     drainNativePendingCallAccept,
+    hasFreshNativeCallAnswer,
     listenForNativeCallAccept,
+    setPendingCallAcceptRecordedListener,
   } from '$lib/stores/pendingCallAccept';
+  import { appLockHeldForCall } from '$lib/stores/callAnswerUnlock.svelte';
+  import {
+    openSessionForAnsweredCall,
+    passHeldLock,
+  } from '$lib/composables/session/callAnswerUnlockFlow';
   import IncomingShareHost from './IncomingShareHost.svelte';
   import { warnIfSiblingDeviceInCall } from '$lib/utils/callPresence';
   import { callsAvailableAnswered } from '$lib/utils/callsAvailability';
@@ -1366,6 +1377,15 @@
 
   /** Closes PIN/biometric modals as soon as MLS unlocks; catch-up continues in the background. */
   function dismissAuthPrompts() {
+    if (appLockHeldForCall()) {
+      // A SESSION OPENED FOR A CALL KEEPS ITS KEYPAD: the login's own "MLS is up" must not take down
+      // the one gate between the person holding the phone and the messages. Only passing the lock
+      // (`passHeldLock`) releases the hold, and the dismissal that follows it closes the keypad.
+      showBiometricSheet = false;
+      pinLoading = false;
+      pinStep = '';
+      return;
+    }
     forgetPinSaltAhead('keypad closed', appendLog);
     pinGateNotice = '';
     pinGateRetry = null;
@@ -2187,6 +2207,12 @@
           return;
         }
 
+        // A LAUNCH THAT IS AN ANSWER ON THE RING (owner decision of 2026-12-05): the drain is joined
+        // first - the answer may be what launched the app - and, when the facts allow it, the session
+        // opens for the call with the keypad held over everything else (`callAnswerUnlockFlow.ts`).
+        await drainNativePendingCallAccept();
+        if (await openSessionForAnsweredCallHere(savedUser, 'cold start')) return;
+
         // Step 1: check whether biometrics are CONFIGURED (user flag) - P1-A
         // NEVER query the keystore if the user disabled biometrics, even if a leftover key exists.
         let biometricAttempted = false;
@@ -2620,6 +2646,14 @@
     // visibilitychange - iOS launched it in the background `visible` (1.5.2-alpha.2, K7/K8), or a
     // warm Android activity at the PIN gate - drains it here (`listenForNativeCallAccept`).
     const stopNativeCallAccept = listenForNativeCallAccept();
+    // AN ANSWER GIVEN WHILE THE KEYPAD IS UP (a warm app at its gate, an iPhone the ring launched):
+    // the session may open for the call with the keypad held (`callAnswerUnlockFlow.ts`). Never
+    // over a submit in flight or a session already up.
+    setPendingCallAcceptRecordedListener(() => {
+      const uid = globalSession.userId || currentUserId();
+      if (!uid || globalSession.isLoggedIn || !showPinModal || pinLoading) return;
+      void openSessionForAnsweredCallHere(uid, 'an answer recorded at the keypad');
+    });
     // The native side says a notification reply waits (`canari:quick-reply`, both phones).
     const stopNativeQuickReply = isMobileTauriRuntime() ? listenForNativeQuickReplies() : () => {};
 
@@ -2682,6 +2716,7 @@
       window.removeEventListener('online', handleOnlineResume);
       document.removeEventListener('pointerdown', retryReturnOnTouch, { capture: true });
       stopNativeCallAccept();
+      setPendingCallAcceptRecordedListener(null);
       stopNativeQuickReply();
       unsubscribeTabMessages();
       stopServingConversationCommits();
@@ -2714,7 +2749,79 @@
     await globalSession.dismissBiometricPrompt();
   }
 
+  /**
+   * Opens the session for a call answered on the native ring with the app lock held, when the facts
+   * allow it (`callAnswerUnlockFlow.ts`); the keypad is then drawn over it. Returns true when the
+   * session is up: the caller's ordinary unlock is then not run.
+   */
+  async function openSessionForAnsweredCallHere(uid: string, why: string): Promise<boolean> {
+    const outcome = await openSessionForAnsweredCall({
+      userId: uid,
+      why,
+      nativeAnswerHeld: hasFreshNativeCallAnswer,
+      phone: isMobileTauriRuntime(),
+      // A LIVE answer, asked now: a cached `on` must never outlive an emergency `off`.
+      readMode: callAnswerUnlockModeNow,
+      keyHardwareHeld: (u) => globalSession.atRestKeyIsHardwareHeld(u),
+      login: async () => {
+        // loginImpl refuses to run while the flag is set; this flow raised it for the layout guard.
+        globalSession.isLoginInProgress = false;
+        return globalSession.callAnswerLogin(
+          sessionCb({
+            onLoginFailed: (msg: string) =>
+              appendLog(`[CALL_UNLOCK] the call-only login refused: ${msg}`),
+          })
+        );
+      },
+      log: appendLog,
+    });
+    if (outcome !== 'opened') return false;
+    biometricConfigured = await BiometricService.isConfigured().catch(() => false);
+    isFirstPinSetup = false;
+    canRecoverPin = false;
+    showPinGate('a call answered on the ring - the messages stay locked');
+    return true;
+  }
+
+  /**
+   * Passes the keypad held over a session opened for a call: the PIN through the server's check, or
+   * the fingerprint. A refusal keeps the hold and says why on the keypad.
+   */
+  async function passHeldLockWith(proof: 'pin' | 'biometric', pin = ''): Promise<void> {
+    pinError = '';
+    pinLoading = true;
+    pinStep = proof === 'pin' ? m.auth_pin_step_verifying() : '';
+    try {
+      await passHeldLock(
+        proof,
+        async () => {
+          if (proof === 'pin') {
+            await globalSession.verifyPinForHeldLock(sessionCb(), pin);
+          } else {
+            await BiometricService.provePresence();
+            // A PROMPTED proof: the one kind that may renew the biometric window.
+            recordPromptedBiometricUnlock();
+          }
+        },
+        appendLog
+      );
+      dismissAuthPrompts();
+      pinEntry = '';
+    } catch (e) {
+      appendLog(`[CALL_UNLOCK] the held lock was not passed (${proof}): ${String(e)}`);
+      refusePinAttempt(
+        proof === 'pin'
+          ? localizedMessage(e, m.auth_pin_check_unreachable())
+          : m.auth_biometric_failed_fallback()
+      );
+    }
+  }
+
   async function handleBiometricFromModal() {
+    if (appLockHeldForCall()) {
+      void passHeldLockWith('biometric');
+      return;
+    }
     pinError = '';
     pinLoading = true;
     await globalSession.biometricLogin(
@@ -2748,6 +2855,10 @@
   }
 
   function handlePinSubmit(submittedPin: string) {
+    if (appLockHeldForCall()) {
+      void passHeldLockWith('pin', submittedPin);
+      return;
+    }
     pinError = '';
     pinLoading = true;
     pinStep = m.auth_pin_step_verifying();
@@ -3193,14 +3304,15 @@
   onSignOut={handlePinSignOut}
   onBiometricRequest={handleBiometricFromModal}
   showBiometricButton={biometricConfigured}
-  {showStaySignedIn}
+  showStaySignedIn={showStaySignedIn && !appLockHeldForCall()}
   bind:staySignedIn={pinStaySignedIn}
   externalError={pinError}
   bind:pin={pinEntry}
   isLoading={pinLoading}
   loadingStep={pinStep}
   isFirstSetup={isFirstPinSetup}
-  onForgotPinReset={offersForgotPinReset({
+  onForgotPinReset={!appLockHeldForCall() &&
+  offersForgotPinReset({
     otherAccountState: deviceHoldsOtherAccount,
     keyReadRefused,
     restartOffered,

@@ -781,12 +781,9 @@ Journaling them would need a fourth peer set (the community's moderators) and a 
 does not have. Not reversible cheaply once rows exist, so it waits for the owner: should a community's
 own moderation leave a trace its co-moderators read?
 
-## May a call be answered without the app lock? (parked 2026-12-05, principle 1)
+## May a call be answered without the app lock? (RESOLVED 2026-12-05, principle 1)
 
-**The question** (owner, 2026-12-05): may answering an incoming call skip the fingerprint or the PIN,
-even when the app was closed long ago? Every secret the answer needs is already readable on a phone
-without the user (the hardware key's unattended copy, by the decision of 2026-10-22), so the app lock
-is a screen in front of the messages, not a key. The recommended option joins the call with the keypad
-held up over everything else, the phone's own unlock still required; it changes what the app lock
-means, so it waits for the owner's yes. The two questions, the options and the trade-offs:
-[calls](frontend/modules/calls.md#answering-without-the-app-lock-owner-question-2026-12-05).
+Answered by the owner the day it was parked: yes, always, the messages staying behind the keypad, and
+the phone's own unlock still required (option B, not B')
+([decision 11](decisions/owner-decisions-of-2026-12-05.md); how it is built:
+[calls](frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).

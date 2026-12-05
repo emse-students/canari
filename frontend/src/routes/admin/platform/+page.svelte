@@ -19,12 +19,14 @@
   import type { PickerOption } from '$lib/components/ui/picker';
   import {
     CALLS_MODES,
+    CALL_ANSWER_UNLOCK_MODES,
     CALL_RELAYS,
     CHECKPOINT_SKIP_MODES,
     GROUP_CALLS_MODES,
     LIVES_MODES,
     LIVE_REPLAYS_MODES,
     MAIL_MODES,
+    type CallAnswerUnlockMode,
     type CallRelay,
     type CallsMode,
     type CheckpointSkipMode,
@@ -47,6 +49,7 @@
     livesMode: LivesMode;
     pushMode: PushMode;
     checkpointSkipMode: CheckpointSkipMode;
+    callAnswerUnlockMode: CallAnswerUnlockMode;
     liveReplaysMode: LiveReplaysMode;
     mailMode: MailMode;
     groupCallsMode: GroupCallsMode;
@@ -78,6 +81,7 @@
   let livesMode = $state<LivesMode>('off');
   let pushMode = $state<PushMode>('full');
   let checkpointSkipMode = $state<CheckpointSkipMode>('off');
+  let callAnswerUnlockMode = $state<CallAnswerUnlockMode>('off');
   let liveReplaysMode = $state<LiveReplaysMode>('off');
   let mailMode = $state<MailMode>('off');
   let groupCallsMode = $state<GroupCallsMode>('off');
@@ -133,6 +137,17 @@
     CHECKPOINT_SKIP_MODES.map((mode) => ({
       value: mode,
       label: CHECKPOINT_SKIP_MODE_LABELS[mode](),
+    }))
+  );
+  /** One label per call-answer mode, typed so a new mode cannot reach the picker unlabelled. */
+  const CALL_ANSWER_UNLOCK_MODE_LABELS: Record<CallAnswerUnlockMode, () => string> = {
+    off: m.admin_platform_call_answer_unlock_mode_off,
+    on: m.admin_platform_call_answer_unlock_mode_on,
+  };
+  const CALL_ANSWER_UNLOCK_MODE_OPTIONS: PickerOption[] = $derived(
+    CALL_ANSWER_UNLOCK_MODES.map((mode) => ({
+      value: mode,
+      label: CALL_ANSWER_UNLOCK_MODE_LABELS[mode](),
     }))
   );
   /** One label per live replays mode, typed so a new mode cannot reach the picker unlabelled. */
@@ -304,6 +319,7 @@
     livesMode = data.livesMode;
     pushMode = data.pushMode;
     checkpointSkipMode = data.checkpointSkipMode;
+    callAnswerUnlockMode = data.callAnswerUnlockMode;
     liveReplaysMode = data.liveReplaysMode;
     mailMode = data.mailMode;
     groupCallsMode = data.groupCallsMode;
@@ -329,6 +345,7 @@
       livesMode,
       pushMode,
       checkpointSkipMode,
+      callAnswerUnlockMode,
       liveReplaysMode,
       mailMode,
       groupCallsMode,
@@ -623,6 +640,26 @@
         />
         <p class="text-text-muted text-xs">
           {m.admin_platform_checkpoint_skip_mode_hint()}
+        </p>
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="call-answer-unlock-mode" class="text-text-main text-sm font-bold">
+          {m.admin_platform_call_answer_unlock_mode_label()}
+        </label>
+        <Picker
+          id="call-answer-unlock-mode"
+          value={callAnswerUnlockMode}
+          options={CALL_ANSWER_UNLOCK_MODE_OPTIONS}
+          label={m.admin_platform_call_answer_unlock_mode_label()}
+          triggerClass="border-cn-border text-text-main focus-visible:ring-accent/40 flex w-full max-w-xs items-center justify-between gap-2 rounded-xl border bg-transparent px-3 py-2 text-left text-sm focus-visible:ring-2 focus:outline-none"
+          onValueChange={(v) => {
+            const mode = CALL_ANSWER_UNLOCK_MODES.find((known) => known === v);
+            if (mode) callAnswerUnlockMode = mode;
+          }}
+        />
+        <p class="text-text-muted text-xs">
+          {m.admin_platform_call_answer_unlock_mode_hint()}
         </p>
       </div>
 

@@ -53,6 +53,7 @@ describe('PlatformService', () => {
       livesMode: 'off' as const,
       pushMode: 'full' as const,
       checkpointSkipMode: 'off' as const,
+      callAnswerUnlockMode: 'off' as const,
       liveReplaysMode: 'off' as const,
       mailMode: 'off' as const,
       groupCallsMode: 'off' as const,
@@ -76,6 +77,7 @@ describe('PlatformService', () => {
       livesMode: 'off' as const,
       pushMode: 'full' as const,
       checkpointSkipMode: 'off' as const,
+      callAnswerUnlockMode: 'off' as const,
       liveReplaysMode: 'off' as const,
       mailMode: 'off' as const,
       groupCallsMode: 'off' as const,
@@ -101,6 +103,7 @@ describe('PlatformService', () => {
       livesMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
+      callAnswerUnlockMode: 'off',
       liveReplaysMode: 'off',
       mailMode: 'off',
       groupCallsMode: 'off',
@@ -186,6 +189,7 @@ describe('PlatformService', () => {
       livesMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
+      callAnswerUnlockMode: 'off',
       liveReplaysMode: 'off',
       mailMode: 'off',
       groupCallsMode: 'off',
@@ -261,6 +265,7 @@ describe('PlatformService', () => {
         livesMode: 'off',
         pushMode: 'full',
         checkpointSkipMode: 'off',
+        callAnswerUnlockMode: 'off',
         liveReplaysMode: 'off',
         mailMode: 'off',
         groupCallsMode: 'off',
@@ -344,6 +349,7 @@ describe('PlatformService', () => {
         livesMode: 'off',
         pushMode: 'full',
         checkpointSkipMode: 'off',
+        callAnswerUnlockMode: 'off',
         liveReplaysMode: 'off',
         mailMode: 'off',
         groupCallsMode: 'off',
@@ -412,6 +418,7 @@ describe('PlatformService', () => {
       livesMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
+      callAnswerUnlockMode: 'off',
       liveReplaysMode: 'off',
       mailMode: 'off',
       groupCallsMode: 'off',
@@ -444,6 +451,7 @@ describe('PlatformService', () => {
       livesMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
+      callAnswerUnlockMode: 'off',
       liveReplaysMode: 'off',
       mailMode: 'off',
       groupCallsMode: 'off',
@@ -528,6 +536,22 @@ describe('PlatformService', () => {
     expect(repo.update).toHaveBeenCalledWith({ id: 1 }, { checkpointSkipMode: 'on' });
     expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
       'checkpointSkipMode off -> on by=aaaaaaaa'
+    );
+    warn.mockRestore();
+  });
+
+  it('updateConfig moves the call-answer switch, logs it at warn with the actor, and touches nothing else', async () => {
+    const existing = rowWithMin('0.13.0');
+    existing.pushMode = 'wake';
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    const result = await service.updateConfig({ callAnswerUnlockMode: 'on' }, ADMIN);
+
+    expect(result.callAnswerUnlockMode).toBe('on');
+    expect(result.pushMode).toBe('wake');
+    expect(repo.update).toHaveBeenCalledWith({ id: 1 }, { callAnswerUnlockMode: 'on' });
+    expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
+      'callAnswerUnlockMode off -> on by=aaaaaaaa'
     );
     warn.mockRestore();
   });

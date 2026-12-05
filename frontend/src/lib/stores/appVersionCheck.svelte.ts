@@ -6,6 +6,7 @@ import {
   serverVersionInfoToWire,
   type AppVersionCheckResult,
   type CallsMode,
+  type CallAnswerUnlockMode,
   type CheckpointSkipMode,
   type GroupCallsMode,
   type LivesMode,
@@ -46,6 +47,8 @@ let lastCheck = $state<AppVersionCheckResult | null>(null);
 let inflight: Promise<AppVersionCheckResult> | null = null;
 /** The checkpoint-skip mode of the last LIVE answer this process obtained; see {@link serverCheckpointSkipMode}. */
 let liveCheckpointSkipMode: CheckpointSkipMode = 'off';
+/** The call-answer mode of the last LIVE answer this process obtained; see {@link serverCallAnswerUnlockMode}. */
+let liveCallAnswerUnlockMode: CallAnswerUnlockMode = 'off';
 /** The push mode of the last LIVE answer this process obtained; see {@link serverPushMode}. */
 let livePushMode = $state<PushMode>('full');
 
@@ -211,6 +214,32 @@ export function serverCheckpointSkipMode(): CheckpointSkipMode {
 }
 
 /**
+ * The server's call-answer switch (owner decision of 2026-12-05) as the last LIVE `/api/version`
+ * answer of THIS PROCESS gave it, `off` before one - `off` is the lock every client has always had.
+ * Read through {@link callAnswerUnlockModeNow}, which makes a fresh check first, so a switch moved at
+ * `/admin/platform` applies to the very next answer.
+ *
+ * NEVER THE CACHED ANSWER, like {@link serverCheckpointSkipMode}: a cached `on` would outlive an
+ * emergency `off` for as long as the session cache does, and what it weakens is the app lock.
+ */
+export function serverCallAnswerUnlockMode(): CallAnswerUnlockMode {
+  return liveCallAnswerUnlockMode;
+}
+
+/**
+ * {@link serverCallAnswerUnlockMode} from a check made NOW: the one read of the call-answer unlock.
+ * It waits for the probe, which the unlock path otherwise never does (`versionProbeOnUnlockPath.test.ts`
+ * allows this file for this function alone): it runs only once a fresh answer from the native ring
+ * is held, on a phone - never on an ordinary launch - and the call it opens needs the very network
+ * the probe uses, so the wait is in front of the join the person asked for. A probe that fails its
+ * ladder leaves the mode `off`: the keypad, as before.
+ */
+export async function callAnswerUnlockModeNow(): Promise<CallAnswerUnlockMode> {
+  await refreshAppVersionCheck();
+  return liveCallAnswerUnlockMode;
+}
+
+/**
  * Whether this estate's gateway takes presence ids in a POST body, as the last `/api/version` answer
  * said - or `null` when no server has ever answered this session, which is "not known", never "no".
  * Read by `presenceStore.ts`, which asks nothing until it is known rather than guessing a route.
@@ -354,6 +383,7 @@ export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
       if (live) {
         saveCachedServerInfo(live);
         liveCheckpointSkipMode = live.checkpointSkipMode;
+        liveCallAnswerUnlockMode = live.callAnswerUnlockMode;
         livePushMode = live.pushMode;
         if (live.retention) {
           liveRetention = { days: live.retention, readAt: Date.now() };

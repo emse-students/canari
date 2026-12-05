@@ -255,16 +255,16 @@ describe('wiring - every PIN request of the login AND of the recovery classifies
   const source = withoutAnyComments(readSource('src/lib/composables/session/sessionAuth.ts'));
   const count = (needle: string) => source.split(needle).length - 1;
 
-  it('pin-salt once, pin-check at the login and at the recovery', () => {
+  it('pin-salt once, pin-check at the login, at the recovery and over a call-held lock', () => {
     expect(count("throwIfPinSessionRefused(res, 'pin-salt'")).toBe(1);
-    expect(count("throwIfPinSessionRefused(res, 'pin-check'")).toBe(2);
+    expect(count("throwIfPinSessionRefused(res, 'pin-check'")).toBe(3);
     expect(source).toMatch(
       /throwIfPinSessionRefused\(\s*res,\s*'pin-check',\s*m\.auth_pin_verify_new_unreachable/
     );
   });
 
   it('both flows settle through the one answerPinSessionRefusal, and ask by the held refresh', () => {
-    expect(count('answerPinSessionRefusal(')).toBeGreaterThanOrEqual(2);
+    expect(count('answerPinSessionRefusal(')).toBeGreaterThanOrEqual(3);
     expect(count("refreshAnswerHeldByCaller('pin-route-refused')")).toBe(1);
   });
 });
