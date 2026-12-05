@@ -584,7 +584,7 @@ export function buildSeed(repoRoot: string = REPO_ROOT): SeedRows {
         // puts it back.
         checkpoint_skip_mode: 'off',
         // Dev starts with the call answered under the app lock OFF like every estate (core migration
-        // 040); it is moved to `on` by hand at `/admin/platform` for its readings on both phones, and
+        // 041); it is moved to `on` by hand at `/admin/platform` for its readings on both phones, and
         // a reset puts it back.
         call_answer_unlock_mode: 'off',
         // Dev starts with live replays OFF like every estate (core migration 021); it is moved to

@@ -116,17 +116,30 @@ describe('CallsService', () => {
         )
       )
     ),
-    pexpire: jest.fn(() => Promise.resolve(1)),
+    pexpire: jest.fn((_key: string, _ms: number) => Promise.resolve(1)),
     /** The usage dashboard's daily count (`utils/usage-activity.ts`): the metrics it was told of. */
+    /** And the ring answer's ONE transaction (`hsetnx` + `pexpire`), queued then run in order. */
     multi: jest.fn(() => {
+      const queued: (() => Promise<unknown>)[] = [];
       const chain = {
         hincrby: (_key: string, metric: string) => (usageCounted(metric), chain),
         expire: () => chain,
-        exec: () =>
-          Promise.resolve([
-            [null, 1],
-            [null, 1],
-          ]),
+        hsetnx: (key: string, field: string, value: string) => (
+          queued.push(() => redis.hsetnx(key, field, value)),
+          chain
+        ),
+        pexpire: (key: string, ms: number) => (queued.push(() => redis.pexpire(key, ms)), chain),
+        exec: async () => {
+          if (queued.length === 0) {
+            return [
+              [null, 1],
+              [null, 1],
+            ];
+          }
+          const out: [null, unknown][] = [];
+          for (const run of queued) out.push([null, await run()]);
+          return out;
+        },
       };
       return chain;
     }),
@@ -1405,6 +1418,31 @@ describe('CallsService', () => {
         await expect(service.answeredOnRing('caller', 'group-1', roomId)).resolves.toEqual({
           waitMs: null,
         });
+      });
+
+      it('an answer from a user in a block with the caller is refused, as its token would be', async () => {
+        const { roomId } = await service.initiateCall('caller', 'group-1');
+        await ring(roomId);
+        const refuse = jest
+          .spyOn(service as unknown as { refuseIfBlocked: () => Promise<void> }, 'refuseIfBlocked')
+          .mockRejectedValue(new ForbiddenException('blocked'));
+        await expect(service.noteAnswerOnRing('callee', 'group-1', roomId)).rejects.toThrow(
+          ForbiddenException
+        );
+        refuse.mockRestore();
+        await expect(service.answeredOnRing('caller', 'group-1', roomId)).resolves.toEqual({
+          waitMs: null,
+        });
+      });
+
+      it('the field and its expiry are written in ONE transaction', async () => {
+        const { roomId } = await service.initiateCall('caller', 'group-1');
+        await ring(roomId);
+        redis.multi.mockClear();
+        await service.noteAnswerOnRing('callee', 'group-1', roomId);
+        expect(redis.multi).toHaveBeenCalledTimes(1);
+        expect(redis.hsetnx).toHaveBeenCalledTimes(1);
+        expect(redis.pexpire).toHaveBeenCalledTimes(1);
       });
 
       it("only the room's caller may read it", async () => {

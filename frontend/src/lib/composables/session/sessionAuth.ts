@@ -5,6 +5,7 @@
  * Each function receives `ctx: SessionContext` instead of the closure,
  * and `cb: ChatSessionCallbacks` to interact with conversations / UI.
  */
+import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
@@ -4625,6 +4626,8 @@ export function tearDownLiveSession(
 export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): void {
   // No key outlives the session in memory, the re-seal's held one included.
   forgetHeldResealKey('the session ended');
+  // A keypad held over a session opened for a call ends with the session, whichever path ended it.
+  releaseAppLockHold('the session ended', cb.log);
   if (!ctx.isLoggedIn()) {
     // A LOGIN IN FLIGHT HOLDS A CLIENT THAT IS NOW THE SIGNED-OUT ACCOUNT'S. The holder lets go of it
     // now, so the next sign-in cannot be handed it (it waits for this retirement, then builds its

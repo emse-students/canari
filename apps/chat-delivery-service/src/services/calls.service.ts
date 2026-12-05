@@ -664,6 +664,18 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       );
       throw new ForbiddenException('The caller cannot answer its own call');
     }
+    // The blocks are answered as `room-token` answers them: an answer cannot hold a call the token
+    // would be refused for.
+    if (binding.maxSeats !== undefined) {
+      await this.refuseDroppedMember(
+        userId,
+        groupId,
+        binding.callerId,
+        `ring answer room=${roomId}`
+      );
+    } else {
+      await this.refuseIfBlocked(userId, [binding.callerId], `ring answer room=${roomId}`);
+    }
     const answerByRaw = await this.redis.get(callAnswerByKey(roomId));
     const answerBy = answerByRaw === null ? null : Number(answerByRaw);
     if (answerBy === null || !Number.isFinite(answerBy) || Date.now() > answerBy) {
@@ -688,9 +700,21 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     }
     const key = callAnsweredOnRingKey(roomId);
     const joinBy = Date.now() + CALL_ANSWER_JOIN_SEC * 1000;
-    const written = await this.redis.hsetnx(key, userId, String(joinBy));
-    // The hash dies with the binding, never later: its first write sets the expiry.
-    if (written === 1) await this.redis.pexpire(key, remainingMs);
+    // ONE transaction: the field and the expiry land together, so no hash can outlive the binding
+    // (a crash between two commands would have left one with no expiry). The expiry is set on every
+    // tap to the binding's remaining time, which only shortens: it never outlives the room.
+    const replies = await this.redis
+      .multi()
+      .hsetnx(key, userId, String(joinBy))
+      .pexpire(key, remainingMs)
+      .exec();
+    const written = replies?.[0]?.[1];
+    if (replies === null || replies.some(([err]) => err !== null)) {
+      this.logger.error(
+        `[call] ring answer room=${roomId} user=${userId}: the answer could not be recorded (${replies === null ? 'transaction aborted' : 'a command failed'})`
+      );
+      throw new ServiceUnavailableException('The answer could not be recorded');
+    }
     const standing = written === 1 ? joinBy : await this.answeredOnRingUntil(roomId, userId);
     const again = written === 1 ? '' : ' (again - the first tap stands)';
     this.logger.log(`[call] answered on the ring room=${roomId} user=${userId}${again}`);

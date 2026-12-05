@@ -66,7 +66,7 @@ describe('UpdatePlatformConfigDto.checkpointSkipMode', () => {
   });
 });
 
-/** The call-answer switch takes exactly the two values migration 040's CHECK allows. */
+/** The call-answer switch takes exactly the two values migration 041's CHECK allows. */
 describe('UpdatePlatformConfigDto.callAnswerUnlockMode', () => {
   const errorsFor = (callAnswerUnlockMode: unknown) =>
     validate(plainToInstance(UpdatePlatformConfigDto, { callAnswerUnlockMode }));

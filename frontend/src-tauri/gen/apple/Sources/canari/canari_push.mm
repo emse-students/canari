@@ -412,7 +412,24 @@ static bool CanariPushSecretStore(NSString *secret) {
 // backgrounded app. Measured on Android, where the code and the server behaviour are the same
 // (WP-NOTIF-1); this is the same defect in the mirrored implementation and is UNPROVEN on iOS
 // hardware - see check S in docs/wiki/device-verification.md.
+static NSString *CanariRetrievePushSecretLocked(void);
+
+// ONE READER AT A TIME. The adoption below reads the file, stores it, zeroes it and removes it: two
+// threads inside it at once (the CallKit answer's POST runs on a global queue since 2026-12-05,
+// beside the push paths) could see the zeroed bytes as a secret and store them. Serialised, the
+// second reader finds the file gone and reads the Keychain the first one just wrote.
 NSString *CanariRetrievePushSecret(void) {
+  static NSObject *lock = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    lock = [NSObject new];
+  });
+  @synchronized(lock) {
+    return CanariRetrievePushSecretLocked();
+  }
+}
+
+static NSString *CanariRetrievePushSecretLocked(void) {
   NSString *dir = CanariTauriDataDir();
   NSString *path =
       dir == nil ? nil : [dir stringByAppendingPathComponent:kPendingPushSecretFileName];

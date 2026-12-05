@@ -24,9 +24,9 @@ function quotedValues(text: string, pattern: RegExp): string[] {
 describe('the four copies of the call-answer modes', () => {
   const expected = [...CALL_ANSWER_UNLOCK_MODES];
 
-  it("the SQL CHECK of migration 040, whose default is today's lock", () => {
+  it("the SQL CHECK of migration 041, whose default is today's lock", () => {
     const sql = read(
-      'apps/core-service/src/migrations/040_platform_config_call_answer_unlock_mode.sql'
+      'apps/core-service/src/migrations/041_platform_config_call_answer_unlock_mode.sql'
     );
     expect(quotedValues(sql, /CHECK \(call_answer_unlock_mode IN \(([^)]*)\)\)/)).toEqual(expected);
     expect(sql).toMatch(/call_answer_unlock_mode VARCHAR\(16\) NOT NULL DEFAULT 'off'/);

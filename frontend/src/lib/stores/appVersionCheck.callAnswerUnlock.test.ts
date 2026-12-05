@@ -70,14 +70,48 @@ describe('serverCallAnswerUnlockMode', () => {
     expect(mod.serverCallAnswerUnlockMode()).toBe('off');
   });
 
-  it('callAnswerUnlockModeNow asks the server first, so a switch just moved is the one read', async () => {
+  it('the hint is off until a live answer said on, and follows every live answer', async () => {
+    localStorage.clear();
+    vi.stubGlobal('fetch', answering(serverInfo('on')));
+    const mod = await import('./appVersionCheck.svelte');
+    expect(mod.callAnswerUnlockHint()).toBe('off');
+    await mod.refreshAppVersionCheck();
+    expect(mod.callAnswerUnlockHint()).toBe('on');
     vi.stubGlobal('fetch', answering(serverInfo('off')));
+    await mod.refreshAppVersionCheck();
+    expect(mod.callAnswerUnlockHint()).toBe('off');
+  });
+
+  it('the live confirmation is ONE request, and its answer is the one read', async () => {
+    const fetchOn = answering(serverInfo('on'));
+    vi.stubGlobal('fetch', fetchOn);
+    const mod = await import('./appVersionCheck.svelte');
+    await expect(mod.confirmCallAnswerUnlockLive()).resolves.toBe('on');
+    expect(fetchOn).toHaveBeenCalledTimes(1);
+    vi.stubGlobal('fetch', answering(serverInfo('off')));
+    await expect(mod.confirmCallAnswerUnlockLive()).resolves.toBe('off');
+    expect(mod.callAnswerUnlockHint()).toBe('off');
+  });
+
+  it('a live confirmation that gets no answer is off, after ONE request (no ladder)', async () => {
+    const down = vi.fn().mockRejectedValue(new TypeError('network down'));
+    vi.stubGlobal('fetch', down);
+    const mod = await import('./appVersionCheck.svelte');
+    await expect(mod.confirmCallAnswerUnlockLive()).resolves.toBe('off');
+    expect(down).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refresh that fails after a live on does not leave the on readable', async () => {
+    vi.stubGlobal('fetch', answering(serverInfo('on')));
     const mod = await import('./appVersionCheck.svelte');
     await mod.refreshAppVersionCheck();
-    vi.stubGlobal('fetch', answering(serverInfo('on')));
-    await expect(mod.callAnswerUnlockModeNow()).resolves.toBe('on');
-    vi.stubGlobal('fetch', answering(serverInfo('off')));
-    await expect(mod.callAnswerUnlockModeNow()).resolves.toBe('off');
+    expect(mod.serverCallAnswerUnlockMode()).toBe('on');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network down')));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const refreshed = mod.refreshAppVersionCheck();
+    await vi.runAllTimersAsync();
+    await refreshed;
+    expect(mod.serverCallAnswerUnlockMode()).toBe('off');
   });
 
   it('reads an older server, which publishes no switch, as off', async () => {

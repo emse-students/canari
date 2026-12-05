@@ -926,7 +926,7 @@
       class="app-banner-column z-(--z-banner) flex shrink-0 flex-col"
       inert={bootBlocked}
     >
-      {#if showMaintenanceAdminBanner}
+      {#if showMaintenanceAdminBanner && !heldForCall}
         <MaintenanceAdminBanner />
       {/if}
       <MlsFatalErrorBanner />
@@ -934,8 +934,12 @@
            call in progress is what the reader is doing, and its hang-up must stay at the top of the
            screen, the one edge no native chrome is drawn over (CallBanner). -->
       <CallBanner />
-      <!-- A post being sent in the background (owner, 2026-11-06): one discreet row per queued post. -->
-      <PublishQueueBanner />
+      <!-- A post being sent in the background (owner, 2026-11-06): one discreet row per queued post.
+           NOT over a session opened for a call: this column sits above the keypad during a call
+           (`--z-call`), and the rows act on the account's posts (pause, retry, delete). -->
+      {#if !heldForCall}
+        <PublishQueueBanner />
+      {/if}
       <ConnectionAnnouncer />
     </div>
 

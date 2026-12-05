@@ -1,5 +1,6 @@
 import {
   buildAppVersionCheckResult,
+  fetchServerAppVersionOnce,
   fetchServerAppVersionReliable,
   isMaintenanceBlockingUser,
   parseServerVersionInfo,
@@ -216,8 +217,8 @@ export function serverCheckpointSkipMode(): CheckpointSkipMode {
 /**
  * The server's call-answer switch (owner decision of 2026-12-05) as the last LIVE `/api/version`
  * answer of THIS PROCESS gave it, `off` before one - `off` is the lock every client has always had.
- * Read through {@link callAnswerUnlockModeNow}, which makes a fresh check first, so a switch moved at
- * `/admin/platform` applies to the very next answer.
+ * The call-answer unlock reads {@link confirmCallAnswerUnlockLive} instead, which asks the server
+ * at the moment of the decision, so a switch moved at `/admin/platform` applies to the next answer.
  *
  * NEVER THE CACHED ANSWER, like {@link serverCheckpointSkipMode}: a cached `on` would outlive an
  * emergency `off` for as long as the session cache does, and what it weakens is the app lock.
@@ -227,16 +228,48 @@ export function serverCallAnswerUnlockMode(): CallAnswerUnlockMode {
 }
 
 /**
- * {@link serverCallAnswerUnlockMode} from a check made NOW: the one read of the call-answer unlock.
- * It waits for the probe, which the unlock path otherwise never does (`versionProbeOnUnlockPath.test.ts`
- * allows this file for this function alone): it runs only once a fresh answer from the native ring
- * is held, on a phone - never on an ordinary launch - and the call it opens needs the very network
- * the probe uses, so the wait is in front of the join the person asked for. A probe that fails its
- * ladder leaves the mode `off`: the keypad, as before.
+ * Where this device keeps the call-answer switch as it last HEARD it from a live answer - a HINT,
+ * never an authority: it decides only whether a held answer is worth one live confirmation. A
+ * device that never heard `on` asks nothing, so a switch that is off costs a cold start nothing.
  */
-export async function callAnswerUnlockModeNow(): Promise<CallAnswerUnlockMode> {
-  await refreshAppVersionCheck();
-  return liveCallAnswerUnlockMode;
+const CALL_ANSWER_UNLOCK_HINT_KEY = 'canari.callAnswerUnlock.hint';
+
+/** A live answer's call-answer mode: this process's value, and the device's hint for the next start. */
+function adoptLiveCallAnswerUnlockMode(mode: CallAnswerUnlockMode): void {
+  liveCallAnswerUnlockMode = mode;
+  try {
+    localStorage.setItem(CALL_ANSWER_UNLOCK_HINT_KEY, mode);
+  } catch (e) {
+    console.warn(`[VERSION] the call-answer hint could not be stored: ${String(e)}`);
+  }
+}
+
+/**
+ * The call-answer switch as this device last heard it from a live answer (`off` when it never
+ * heard one, or the storage is unreadable). Read with no network, by the call-answer unlock only.
+ */
+export function callAnswerUnlockHint(): CallAnswerUnlockMode {
+  try {
+    return localStorage.getItem(CALL_ANSWER_UNLOCK_HINT_KEY) === 'on' ? 'on' : 'off';
+  } catch {
+    return 'off';
+  }
+}
+
+/**
+ * The switch confirmed by ONE live `/api/version` answer made now (`fetchServerAppVersionOnce`,
+ * never the retry ladder): the call-answer unlock asks it only when {@link callAnswerUnlockHint}
+ * says `on`, so the wait is one bounded request in front of a call the person answered. No answer
+ * is `off` (the lock, as before), said; an answer is adopted like any live one.
+ */
+export async function confirmCallAnswerUnlockLive(): Promise<CallAnswerUnlockMode> {
+  const live = await fetchServerAppVersionOnce();
+  if (!live) {
+    console.warn('[VERSION] the call-answer switch could not be confirmed live - read as off');
+    return 'off';
+  }
+  adoptLiveCallAnswerUnlockMode(live.callAnswerUnlockMode);
+  return live.callAnswerUnlockMode;
 }
 
 /**
@@ -362,6 +395,8 @@ export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
   // Only THIS refresh's live answer may say `wake` (see serverPushMode): a failure or an offline
   // start below leaves `full`, never the value of an earlier answer.
   livePushMode = 'full';
+  // Same for the call-answer switch: a refresh that fails must not leave an earlier `on` readable.
+  liveCallAnswerUnlockMode = 'off';
 
   // With no network the probe cannot answer, and its retry ladder (3 x 8 s timeouts plus backoff)
   // would sit in front of the unlock for ~26 s before falling back to exactly the cached verdict
@@ -383,7 +418,7 @@ export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
       if (live) {
         saveCachedServerInfo(live);
         liveCheckpointSkipMode = live.checkpointSkipMode;
-        liveCallAnswerUnlockMode = live.callAnswerUnlockMode;
+        adoptLiveCallAnswerUnlockMode(live.callAnswerUnlockMode);
         livePushMode = live.pushMode;
         if (live.retention) {
           liveRetention = { days: live.retention, readAt: Date.now() };

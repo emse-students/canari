@@ -77,7 +77,7 @@ export class PlatformConfig {
 
   /**
    * Whether an answer on the native call ring may open the session with no app lock, the messages
-   * and the feed staying behind the keypad until it is passed (migration 040, owner decision of
+   * and the feed staying behind the keypad until it is passed (migration 041, owner decision of
    * 2026-12-05). Read by no service: published by `GET /api/version` as `callAnswerUnlock.mode`.
    */
   @Column({

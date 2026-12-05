@@ -166,7 +166,8 @@
   import { forgetSalonReadMark } from '$lib/utils/chat/salonReadMarkQueue';
   import {
     refreshAppVersionCheck,
-    callAnswerUnlockModeNow,
+    callAnswerUnlockHint,
+    confirmCallAnswerUnlockLive,
     shouldBlockSessionUnlock,
   } from '$lib/stores/appVersionCheck.svelte';
   import { isGlobalAdmin } from '$lib/stores/user';
@@ -223,6 +224,7 @@
     setPendingCallAcceptRecordedListener,
   } from '$lib/stores/pendingCallAccept';
   import { appLockHeldForCall } from '$lib/stores/callAnswerUnlock.svelte';
+  import { deviceUnlockedAndActive } from '$lib/mobile/deviceLock';
   import {
     openSessionForAnsweredCall,
     passHeldLock,
@@ -2038,6 +2040,10 @@
     if (!loggedIn || !isTauri) return;
     if (biometricCheckedForEnrollment) return;
     if (showPinModal || showBiometricSheet) return;
+    // NEVER ON A SESSION OPENED FOR A CALL: enrolling a fingerprint would let whoever holds the phone
+    // choose the proof that then lifts the hold. Read before the flag, so the offer still comes
+    // once the lock is passed.
+    if (appLockHeldForCall()) return;
 
     biometricCheckedForEnrollment = true;
     untrack(async () => {
@@ -2211,7 +2217,11 @@
         // first - the answer may be what launched the app - and, when the facts allow it, the session
         // opens for the call with the keypad held over everything else (`callAnswerUnlockFlow.ts`).
         await drainNativePendingCallAccept();
-        if (await openSessionForAnsweredCallHere(savedUser, 'cold start')) return;
+        if (
+          await openSessionForAnsweredCallHere(savedUser, 'cold start', { ownsLoginFlag: true })
+        ) {
+          return;
+        }
 
         // Step 1: check whether biometrics are CONFIGURED (user flag) - P1-A
         // NEVER query the keystore if the user disabled biometrics, even if a leftover key exists.
@@ -2652,7 +2662,9 @@
     setPendingCallAcceptRecordedListener(() => {
       const uid = globalSession.userId || currentUserId();
       if (!uid || globalSession.isLoggedIn || !showPinModal || pinLoading) return;
-      void openSessionForAnsweredCallHere(uid, 'an answer recorded at the keypad');
+      void openSessionForAnsweredCallHere(uid, 'an answer recorded at the keypad', {
+        ownsLoginFlag: false,
+      });
     });
     // The native side says a notification reply waits (`canari:quick-reply`, both phones).
     const stopNativeQuickReply = isMobileTauriRuntime() ? listenForNativeQuickReplies() : () => {};
@@ -2737,6 +2749,12 @@
 
   async function handleBiometricEnroll() {
     showBiometricEnrollSheet = false;
+    if (appLockHeldForCall()) {
+      appendLog(
+        '[CALL_UNLOCK] WARN biometric enrolment asked while the lock is held for a call - refused'
+      );
+      return;
+    }
     await globalSession.enrollBiometric();
     // After a successful enrollment, refresh biometricConfigured for the next flow
     if (globalSession.isLoggedIn) {
@@ -2754,32 +2772,59 @@
    * allow it (`callAnswerUnlockFlow.ts`); the keypad is then drawn over it. Returns true when the
    * session is up: the caller's ordinary unlock is then not run.
    */
-  async function openSessionForAnsweredCallHere(uid: string, why: string): Promise<boolean> {
+  async function openSessionForAnsweredCallHere(
+    uid: string,
+    why: string,
+    { ownsLoginFlag }: { ownsLoginFlag: boolean }
+  ): Promise<boolean> {
+    // `ownsLoginFlag`: the cold start raised `isLoginInProgress` itself (`startLoginFlow`) and owns
+    // it; at the keypad nothing of this flow raised it, so a raised flag is ANOTHER login - a PIN
+    // being submitted - and the call waits for it.
     const outcome = await openSessionForAnsweredCall({
       userId: uid,
       why,
       nativeAnswerHeld: hasFreshNativeCallAnswer,
       phone: isMobileTauriRuntime(),
-      // A LIVE answer, asked now: a cached `on` must never outlive an emergency `off`.
-      readMode: callAnswerUnlockModeNow,
+      modeHint: callAnswerUnlockHint,
+      confirmModeLive: confirmCallAnswerUnlockLive,
+      deviceUnlockedAndActive: () => deviceUnlockedAndActive(appendLog),
       keyHardwareHeld: (u) => globalSession.atRestKeyIsHardwareHeld(u),
+      sessionIdle: () =>
+        !globalSession.isLoggedIn &&
+        !pinLoading &&
+        (ownsLoginFlag || !globalSession.isLoginInProgress),
       login: async () => {
-        // loginImpl refuses to run while the flag is set; this flow raised it for the layout guard.
-        globalSession.isLoginInProgress = false;
-        return globalSession.callAnswerLogin(
-          sessionCb({
-            onLoginFailed: (msg: string) =>
-              appendLog(`[CALL_UNLOCK] the call-only login refused: ${msg}`),
-          })
-        );
+        // The keypad stays busy while the call-only login runs: a PIN typed now is not submitted
+        // into a session that is coming up.
+        pinLoading = true;
+        try {
+          // loginImpl refuses to run while the flag is set; only the cold start, which raised it,
+          // lowers it here.
+          if (ownsLoginFlag) globalSession.isLoginInProgress = false;
+          return await globalSession.callAnswerLogin(
+            sessionCb({
+              onLoginFailed: (msg: string) =>
+                appendLog(`[CALL_UNLOCK] the call-only login refused: ${msg}`),
+            })
+          );
+        } finally {
+          pinLoading = false;
+        }
       },
       log: appendLog,
     });
+    // A FAILED call-only login hands the cold start back to its ordinary unlock, which runs under the
+    // flag it raised: raised again, so the invariant `startLoginFlow` keeps holds on that path too.
+    if (outcome === 'failed' && ownsLoginFlag && !globalSession.isLoggedIn) {
+      globalSession.isLoginInProgress = true;
+    }
     if (outcome !== 'opened') return false;
-    biometricConfigured = await BiometricService.isConfigured().catch(() => false);
+    // The keypad is raised BEFORE any await: nothing of the session may run its post-login steps in
+    // a gap where no gate is drawn (the hold already keeps every page away).
     isFirstPinSetup = false;
     canRecoverPin = false;
     showPinGate('a call answered on the ring - the messages stay locked');
+    biometricConfigured = await BiometricService.isConfigured().catch(() => false);
     return true;
   }
 
@@ -2798,6 +2843,11 @@
           if (proof === 'pin') {
             await globalSession.verifyPinForHeldLock(sessionCb(), pin);
           } else {
+            // Only an account whose lock IS the fingerprint may pass it so; a PIN-only account
+            // passes with its PIN.
+            if (!(await BiometricService.isConfigured().catch(() => false))) {
+              throw new Error('biometrics are not configured for this account');
+            }
             await BiometricService.provePresence();
             // A PROMPTED proof: the one kind that may renew the biometric window.
             recordPromptedBiometricUnlock();
@@ -3295,12 +3345,14 @@
 <PinModal
   open={showPinModal}
   onSubmit={handlePinSubmit}
-  onClose={() => {
-    forgetPinSaltAhead('keypad closed', appendLog);
-    showPinModal = false;
-    _loginInProgress = false;
-    globalSession.isLoginInProgress = false;
-  }}
+  onClose={appLockHeldForCall()
+    ? undefined
+    : () => {
+        forgetPinSaltAhead('keypad closed', appendLog);
+        showPinModal = false;
+        _loginInProgress = false;
+        globalSession.isLoginInProgress = false;
+      }}
   onSignOut={handlePinSignOut}
   onBiometricRequest={handleBiometricFromModal}
   showBiometricButton={biometricConfigured}
@@ -3325,8 +3377,11 @@
     : keyReadRefused
       ? m.auth_pin_reset_withheld_key_unreadable()
       : ''}
-  onRecoverPin={canRecoverPin ? handleOpenRecover : undefined}
-  onRestartDevice={restartOffered && !deviceHoldsOtherAccount && !keyReadRefused
+  onRecoverPin={canRecoverPin && !appLockHeldForCall() ? handleOpenRecover : undefined}
+  onRestartDevice={!appLockHeldForCall() &&
+  restartOffered &&
+  !deviceHoldsOtherAccount &&
+  !keyReadRefused
     ? () =>
         void restartThisDevice(
           globalSession.userId || currentUserId() || '',

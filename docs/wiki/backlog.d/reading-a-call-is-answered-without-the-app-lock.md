@@ -21,3 +21,9 @@ fingerprint configured and the app killed past its 12 h window:
    (the caller's log reads `the ring holds N ms more`), and a tap never followed by a join is missed
    90 s after the tap.
 5. With the switch `off`, the same Answer waits for the lock, as before.
+6. The phone LOCKED: an Answer that launches the app in the background (iPhone PushKit, CallKit on
+   the lock screen before "Ouvrir") opens nothing - the log reads `phone-locked` - and the keypad is
+   asked once the app is opened.
+7. While held: a share from another app waits (no picker), no queued-post row and no fingerprint
+   enrolment offer is shown, and the keypad has no way out but the PIN, the fingerprint or the
+   sign-out.

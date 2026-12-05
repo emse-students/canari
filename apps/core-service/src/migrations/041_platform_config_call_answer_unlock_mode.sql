@@ -1,4 +1,4 @@
--- Migration 040: whether a phone may join a call answered on its native ring before the app lock is
+-- Migration 041: whether a phone may join a call answered on its native ring before the app lock is
 -- passed - the switch of the owner's decision of 2026-12-05 (docs/wiki/decisions/owner-decisions-of-2026-12-05.md;
 -- docs/wiki/frontend/modules/calls.md, "Answering without the app lock").
 --

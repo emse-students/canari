@@ -13,8 +13,11 @@
  * proven ({@link releaseAppLockHold}), or when the account signs out.
  *
  * WHAT MAY OPEN IT IS DECIDED ONCE, FROM FACTS ({@link decideCallAnswerUnlock}), never from a URL:
- * - the estate's switch is `on` in a LIVE `/api/version` answer of this process
- *   (`serverCallAnswerUnlockMode`, never the cached one: an emergency `off` must hold);
+ * - the estate's switch is `on` in a LIVE `/api/version` answer made for this decision
+ *   (`confirmCallAnswerUnlockLive`, asked only when the device's hint says `on`: an emergency `off`
+ *   must hold, and a switch that is off costs nothing);
+ * - the PHONE is unlocked and the app active, read natively (`deviceUnlockedAndActive`);
+ * - no other unlock is under way (`sessionIdle`, read last, synchronously before the hold);
  * - a phone app (`isMobileTauriRuntime`): the web and the desktop derive the key from the PIN;
  * - a FRESH answer from the native ring is held (`hasFreshNativeCallAnswer`): the only writer of that
  *   intent is the native answer file, so a deep link or a notification tap can never be one;
@@ -28,21 +31,33 @@ import type { CallAnswerUnlockMode } from '$lib/utils/appVersion';
 
 /** Why a held answer did NOT open the session without the lock - each one a fact, logged. */
 type CallAnswerUnlockRefusal =
-  | 'switch-off'
-  | 'not-a-phone'
   | 'no-native-answer'
-  | 'key-not-hardware-held';
+  | 'not-a-phone'
+  | 'switch-off'
+  | 'phone-locked'
+  | 'key-not-hardware-held'
+  | 'session-busy';
 
 /** The facts {@link decideCallAnswerUnlock} reads, gathered by the shell. */
 export interface CallAnswerUnlockFacts {
-  /** The estate's switch, from this process's LIVE `/api/version` answer. */
-  mode: CallAnswerUnlockMode;
-  /** A phone app (Android or iOS). */
-  phone: boolean;
   /** A fresh answer from the native ring is held (`hasFreshNativeCallAnswer`). */
   nativeAnswerHeld: boolean;
+  /** A phone app (Android or iOS). */
+  phone: boolean;
+  /** The estate's switch, confirmed by a LIVE `/api/version` answer made for this decision. */
+  mode: CallAnswerUnlockMode;
+  /**
+   * The PHONE is unlocked and the app active, read natively now (`deviceUnlockedAndActive`): the
+   * owner's condition, "téléphone déverrouillé". A background launch or a lock screen is not.
+   */
+  deviceUnlockedAndActive: boolean;
   /** This account's at-rest scheme is `hardware` (settled, `settledAtRestScheme`). */
   keyHardwareHeld: boolean;
+  /**
+   * No other unlock is under way and no session is up: no PIN submit in flight, no login the
+   * flow does not own, not logged in. Read LAST, synchronously before the hold.
+   */
+  sessionIdle: boolean;
 }
 
 /** The verdict: open the session for the call with the lock held, or wait for the lock. */
@@ -58,7 +73,9 @@ export function decideCallAnswerUnlock(facts: CallAnswerUnlockFacts): CallAnswer
   if (!facts.nativeAnswerHeld) return { open: false, refusal: 'no-native-answer' };
   if (!facts.phone) return { open: false, refusal: 'not-a-phone' };
   if (facts.mode !== 'on') return { open: false, refusal: 'switch-off' };
+  if (!facts.deviceUnlockedAndActive) return { open: false, refusal: 'phone-locked' };
   if (!facts.keyHardwareHeld) return { open: false, refusal: 'key-not-hardware-held' };
+  if (!facts.sessionIdle) return { open: false, refusal: 'session-busy' };
   return { open: true };
 }
 

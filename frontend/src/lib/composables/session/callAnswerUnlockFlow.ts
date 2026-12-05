@@ -27,10 +27,22 @@ export interface CallAnswerUnlockFlowDeps {
   nativeAnswerHeld: () => boolean;
   /** A phone app. */
   phone: boolean;
-  /** The estate's switch from a LIVE `/api/version` answer (the caller awaits a fresh check). */
-  readMode: () => Promise<CallAnswerUnlockMode>;
+  /**
+   * The switch as this device last heard it (`callAnswerUnlockHint`), read with no network: only an
+   * `on` is worth confirming, so a switch that is off costs a cold start nothing.
+   */
+  modeHint: () => CallAnswerUnlockMode;
+  /** The switch confirmed by ONE live `/api/version` answer (`confirmCallAnswerUnlockLive`). */
+  confirmModeLive: () => Promise<CallAnswerUnlockMode>;
+  /** The phone is unlocked and the app active, read natively now (`deviceUnlockedAndActive`). */
+  deviceUnlockedAndActive: () => Promise<boolean>;
   /** This account's key is hardware-held. */
   keyHardwareHeld: (userId: string) => Promise<boolean>;
+  /**
+   * No other unlock is under way and no session is up. Read SYNCHRONOUSLY right before the hold:
+   * a PIN typed during the awaits above wins, and the call waits for it.
+   */
+  sessionIdle: () => boolean;
   /** The call-only login; resolves whether the session is up. */
   login: () => Promise<boolean>;
   log: (msg: string) => void;
@@ -46,23 +58,32 @@ export type CallAnswerUnlockOutcome = 'opened' | 'refused' | 'failed';
 export async function openSessionForAnsweredCall(
   deps: CallAnswerUnlockFlowDeps
 ): Promise<CallAnswerUnlockOutcome> {
-  // The cheap fact first: no answer held, nothing to ask the server about and no line to write -
-  // this is every ordinary launch.
+  // The cheap facts first: no answer held, nothing to ask and no line to write - this is every
+  // ordinary launch. Then the hint: a switch this device heard as off costs no round trip.
   if (!deps.nativeAnswerHeld()) return 'refused';
-  const mode = deps.phone ? await deps.readMode() : 'off';
-  const verdict = decideCallAnswerUnlock({
-    mode,
-    phone: deps.phone,
-    // Read AGAIN after the await: an answer can expire or be taken while the check ran.
-    nativeAnswerHeld: deps.nativeAnswerHeld(),
-    keyHardwareHeld: deps.phone && mode === 'on' ? await deps.keyHardwareHeld(deps.userId) : false,
-  });
-  if (!verdict.open) {
+  const refuse = (refusal: string): CallAnswerUnlockOutcome => {
     deps.log(
-      `[CALL_UNLOCK] an answer from the ring is held (${deps.why}) - the app lock is asked first: ${verdict.refusal}`
+      `[CALL_UNLOCK] an answer from the ring is held (${deps.why}) - the app lock is asked first: ${refusal}`
     );
     return 'refused';
-  }
+  };
+  if (!deps.phone) return refuse('not-a-phone');
+  if (deps.modeHint() !== 'on') return refuse('switch-off (hint)');
+  const deviceUnlockedAndActive = await deps.deviceUnlockedAndActive();
+  if (!deviceUnlockedAndActive) return refuse('phone-locked');
+  const mode = await deps.confirmModeLive();
+  const keyHardwareHeld = mode === 'on' ? await deps.keyHardwareHeld(deps.userId) : false;
+  const verdict = decideCallAnswerUnlock({
+    // Read AGAIN after the awaits: an answer can expire or be taken while they ran.
+    nativeAnswerHeld: deps.nativeAnswerHeld(),
+    phone: deps.phone,
+    mode,
+    deviceUnlockedAndActive,
+    keyHardwareHeld,
+    // LAST, and synchronous up to the hold below: nothing can start between the read and the hold.
+    sessionIdle: deps.sessionIdle(),
+  });
+  if (!verdict.open) return refuse(verdict.refusal);
   holdAppLockForCall(deps.userId, deps.log);
   let up = false;
   try {

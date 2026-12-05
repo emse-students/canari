@@ -1431,24 +1431,39 @@ déverrouillé"* - the phone's own unlock is still required. **B is built, B' is
 ### How B is built (2026-12-05)
 
 **The switch.** `platform_config.call_answer_unlock_mode` (`off` | `on`, `off` by default, migration
-`040`), published by `/api/version` as `callAnswerUnlock: { mode }` and set from the admin platform
+`041`), published by `/api/version` as `callAnswerUnlock: { mode }` and set from the admin platform
 page; the four copies of the mode list are asserted equal (`callAnswerUnlockModesAgree.test.ts`). The
-page reads it from a check made at that moment (`callAnswerUnlockModeNow`, the one await of the probe allowed on an unlock path, and only once a native answer is held): a cached or
-absent answer is `off`. The lead flips it once the readings below pass.
+device keeps the mode it last heard from a live answer as a HINT (`callAnswerUnlockHint`, local
+storage): a hint of `off`, or none, refuses at once - no request, so a cold start with the switch off
+costs nothing. Only a hint of `on` is confirmed, by ONE `/api/version` request made at that moment
+(`confirmCallAnswerUnlockLive`, one rung, never the retry ladder): opening needs that live `on`, so an
+emergency `off` holds at the next answer. Every refresh resets the process's live mode to `off`
+first, so a failed probe never leaves an earlier `on` readable. The lead flips it once the readings
+below pass.
 
 **Who may open the call-only session** - `decideCallAnswerUnlock` (`stores/callAnswerUnlock.svelte.ts`),
 each refusal named in the log (`[CALL_UNLOCK]`): a FRESH answer from the native ring is held
 (`hasFreshNativeCallAnswer`: `pending_call_accept.json`, written only by the ring's private intent -
 Android's nonce-checked extras, iOS's CallKit action - never by a link); the app runs on a phone; the
-switch is `on`; the account's at-rest key is hardware-held (its unattended copy exists). Anything else
-is the ordinary gate, exactly as before.
+switch is `on`; **the PHONE is unlocked and the app active, read natively at that moment** (the
+owner's "téléphone déverrouillé", `mobile/deviceLock.ts`: Android `!KeyguardManager.isDeviceLocked`
+with the activity resumed, `MainActivity.DeviceLockBridge`; iOS `applicationState == Active` and
+`isProtectedDataAvailable`, the `canariDeviceLock` reply handler - a PushKit background launch or a
+CallKit answer still on the lock screen is neither, and a missing or failing read is "locked"); the
+account's at-rest key is hardware-held (its unattended copy exists); and no other unlock is under way
+(`sessionIdle`: no PIN submit in flight, no login the flow does not own, not logged in - read last,
+synchronously before the hold, so a PIN typed during the probe wins). Anything else is the ordinary
+gate, exactly as before.
 
 **The order** (`composables/session/callAnswerUnlockFlow.ts`, the security of it): the facts are read,
 the answer re-read after the switch's await, then the lock is HELD (`holdAppLockForCall`) BEFORE the
 login starts, so no frame of a page can paint between the session coming up and the hold; the login
 is `callAnswerLoginImpl` - `loginImpl({ unattendedKeyRead: true })`, which writes NO biometric proof
 and marks nothing unattended, so a call never renews the 12 h window; a failed or throwing login
-releases the hold and the ordinary gate takes over. `startLoginFlow` drains the native answer first
+releases the hold and the ordinary gate takes over (on the cold path the `isLoginInProgress` flag the
+cold start raised is raised again for it; at the keypad the flow never lowers a flag it did not
+raise, and the keypad stays busy while the call-only login runs). The keypad is raised BEFORE any
+await once the session is up. `startLoginFlow` drains the native answer first
 (single-flight; an undecided tab election in the one webview of a phone counts as leader), and an
 answer recorded while the keypad is already up runs the same flow.
 
@@ -1459,20 +1474,37 @@ navigates, so it lands on nothing but the keypad. `PinModal` is not dismissible,
 it down; `callView.setLocked(showPinModal)` keeps the call a bar under the keypad, so a tap on the bar
 never brings the full screen over it; nothing of the call reads or moves the hold, so the call's end
 leaves the keypad. The login's own `dismissAuthPrompts` keeps the keypad while held, and the keypad
-offers no "forgot PIN" reset and no "stay signed in" over a live session.
+offers no "forgot PIN" reset, no "stay signed in", no PIN recovery, no device restart and no way out
+(no `onClose`, so no "delete my account" link) over a live session.
+
+The surfaces mounted OUTSIDE the page render are each classified by a test (S5 of the security
+review): the publish-queue rows and the admin maintenance banner are not mounted while held (the
+banner column sits above the keypad during a call); the share host opens no picker and publishes no
+conversation name to the OS share sheet while held, the share staying pending; the fingerprint
+enrolment offer never runs on a held session (whoever holds the phone could enrol a finger and lift
+the hold with it), and the fingerprint passes the held lock only for an account whose lock is the
+fingerprint. Every other surface there shows nothing of the account (the call, the gates, the
+connection state) and is named with its reason.
+
+**Route `load` functions still run on a navigation while held, and that is harmless**: the ones this
+app has only redirect (`/` to `/posts`, the old post URLs, the feed audience check) or read a route
+parameter; none writes anything or marks anything read, and their result reaches only a page the
+layout does not mount while held.
 
 **The release** - only a passed lock (`passHeldLock`): a PIN the SERVER accepted
 (`verifyPinForHeldLockImpl`: the `pin-check` request, a revoked device wiped as at any PIN entry), or
 a fingerprint proven (`BiometricService.provePresence`, which then records the prompted unlock as any
-biometric unlock does); a refusal keeps the hold and reaches the keypad. A sign-out releases it too.
+biometric unlock does); a refusal keeps the hold and reaches the keypad. A sign-out releases it, and
+so does the session's end (`endSessionImpl`), whichever path ended it.
 
 **The late answer** (seen on the iPhone 12 on 2026-11-15: an answer on the locked CallKit screen, the app opened 42 s later, the caller had filed it missed; [its reading](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md)):
 the answer now reaches the server AT THE TAP. Android's `CallRingAnswer.takeAnswer` and iOS's
 `performAnswerCallAction` post `POST /api/mls/push/call-answered` (PushSecret, off the main thread)
-once the pending accept is written. The server (`CallsService.noteAnswerOnRing`) records it in
-`call:room:<id>:answered_on_ring` (`userId -> joinBy`, `HSETNX`: the first tap stands; dying with the
-room's binding), refused like `room-token` plus the caller itself and a tap after the window or an
-ended ring (410). `room-token` then honours that user past the ring window until `joinBy`
+once the pending accept is written, for the user the PushSecret PROVED (the guard's user, never the
+body's). The server (`CallsService.noteAnswerOnRing`) records it in
+`call:room:<id>:answered_on_ring` (`userId -> joinBy`, `HSETNX` and `PEXPIRE` in ONE transaction: the
+first tap stands, and the hash dies with the room's binding), refused like `room-token` - the blocks
+included - plus the caller itself and a tap after the window or an ended ring (410). `room-token` then honours that user past the ring window until `joinBy`
 (`CALL_ANSWER_JOIN_SEC` = 90 s after the tap, never longer); and the CALLER, when its window closes
 with nobody in the room, asks `GET /api/calls/answered-on-ring` and re-arms its ring for exactly the
 `waitMs` the server answers, asking again when it runs out - the server's bound ends it. A failed

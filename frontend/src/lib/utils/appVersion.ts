@@ -557,21 +557,30 @@ export async function fetchServerAppVersion(
   }
 }
 
+/**
+ * ONE rung of the `/api/version` ladder: a single request bounded by the per-attempt deadline the
+ * ladder uses, `null` when it gave no parsable answer. The call-answer unlock confirms its switch
+ * with exactly this, never the whole ladder (`confirmCallAnswerUnlockLive`).
+ */
+export async function fetchServerAppVersionOnce(
+  fetchFn: typeof fetch = fetch
+): Promise<ServerVersionInfo | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), VERSION_FETCH_TIMEOUT_MS);
+  try {
+    return await fetchServerAppVersion(fetchFn, controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Retries `/api/version` with per-attempt timeout (mobile cold start / slow networks). */
 export async function fetchServerAppVersionReliable(
   fetchFn: typeof fetch = fetch
 ): Promise<ServerVersionInfo | null> {
   for (let attempt = 0; attempt < VERSION_FETCH_RETRIES; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), VERSION_FETCH_TIMEOUT_MS);
-    try {
-      const info = await fetchServerAppVersion(fetchFn, controller.signal);
-      if (info) return info;
-    } catch {
-      /* timeout or network - retry */
-    } finally {
-      clearTimeout(timer);
-    }
+    const info = await fetchServerAppVersionOnce(fetchFn);
+    if (info) return info;
     if (attempt < VERSION_FETCH_RETRIES - 1) {
       await new Promise((resolve) => setTimeout(resolve, VERSION_RETRY_DELAY_MS));
     }
