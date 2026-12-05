@@ -34,7 +34,7 @@ and the link landed IN the conversation, composer and the last message on screen
 feed. Read twice. **The swipe-back does not exist on iOS** (the arrow IS the Back, as the page above says):
 a rightward drag from the screen edge on the post page is the SHELL's section swipe and opens the CanaReels
 camera; closing it leaves the same post page reading "Back to posts" (the conversation origin is gone,
-and that link then lands on the feed), see [the camera detour](p3-a-section-swipe-over-a-post-opened-from-a-conversation-loses-its-origin.md).
+and that link then lands on the feed), see [the swipe over a post page](reading-owed-a-post-page-is-not-claimed-by-the-section-swipe.md).
 **Still owed:** the cold-opened post link on the iPhone (an https URL of the dev host opens Safari, never the
 app, so it needs a production link or a notification tap) and on the Mi 9T, and the Android system share
 sheet.
