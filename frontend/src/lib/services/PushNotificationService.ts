@@ -602,14 +602,17 @@ export async function startPushService(
 
   /** Whether THIS attempt sent a registration the server answered (it may have written a new row). */
   let wroteRow = false;
+  /** What that answer said the row holds for the iPhone's mail check; `null` when it did not say. */
+  let heldMailCheck: boolean | null = null;
   const registerOnce = async (): Promise<PushRegistrationOutcome> => {
     wroteRow = false;
+    heldMailCheck = null;
     const outcome = await registerAttempt();
     recordPushOutcome(outcomeRecord(outcome), generation);
     // The iPhone's mail-check want lives on the registration row: a row this attempt wrote may be
     // new (unsubscribed), and a want still unacknowledged is stated again (`mailCheckSubscription.ts`).
     if (outcome.ok && platform === 'ios' && !superseded()) {
-      void mailCheck.registered({ apiBaseUrl, deviceId, auth }, wroteRow);
+      void mailCheck.registered({ apiBaseUrl, deviceId, auth }, wroteRow, heldMailCheck);
     }
     return outcome;
   };
@@ -698,6 +701,7 @@ export async function startPushService(
       // token was taken for registered and never sent again until it rotated.
       const data = (await readApiJson(response, 'POST /api/mls/push/register')) as {
         pushSecret?: string;
+        mailCheck?: unknown;
       } | null;
       const pushSecret: string | undefined = data?.pushSecret;
       // AWAITED, so the secret is stored before this registration counts as finished and the next
@@ -709,6 +713,7 @@ export async function startPushService(
       // be the one the server holds for that account's row - the two stores in either order above.
       if (superseded()) throw new PushRegistrationSupersededError('its answer is dropped');
       wroteRow = true;
+      heldMailCheck = typeof data?.mailCheck === 'boolean' ? data.mailCheck : null;
       if (pushSecret) {
         try {
           await invoke('store_push_secret', { secret: pushSecret });

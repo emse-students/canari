@@ -5,10 +5,13 @@ import type { TokenMessage } from 'firebase-admin/messaging';
 import { MailCheckPushService } from './mail-check-push.service';
 import {
   MAIL_CHECK_COLLAPSE_ID,
-  MAIL_CHECK_PERIOD_SECONDS,
   MAIL_CHECK_SEND_CHUNK,
+  MAIL_CHECK_SLOTS_PER_ROUND,
+  MAIL_CHECK_SLOT_SECONDS,
   buildMailCheckMessage,
-  claimMailCheckRound,
+  claimMailCheckSlot,
+  mailCheckSlotOf,
+  mailCheckSlotParts,
 } from '../utils/mail-check';
 import { PUSH_DELIVERY_RECORDER, PushDeliveryTally } from '../utils/push-delivery-records';
 
@@ -32,6 +35,17 @@ jest.mock('firebase-admin/app', () => ({ getApps: jest.fn(() => firebaseApps) })
 jest.mock('firebase-admin/messaging', () => ({
   getMessaging: jest.fn(() => ({ sendEach: fcmSendEach })),
 }));
+
+/** The slot index the specs claim, and the round it is in. */
+const INDEX = 3;
+const ROUND = 2950000;
+/** The absolute slot number of slot `index` of round {@link ROUND}, as the claim returns it. */
+const slotRow = (index: number) => [{ slot: String(ROUND * MAIL_CHECK_SLOTS_PER_ROUND + index) }];
+/** Device ids that hash to {@link INDEX}, enough for the batch spec: the n-th phone is the n-th of them. */
+const IN_SLOT: string[] = [];
+for (let k = 0; IN_SLOT.length < MAIL_CHECK_SEND_CHUNK + 3; k++) {
+  if (mailCheckSlotOf(`device-${k}`) === INDEX) IN_SLOT.push(`device-${k}`);
+}
 
 /** An FCM refusal as the Admin SDK throws it: the structured code is what decides. */
 const fcmError = (code: string) => Object.assign(new Error('refused'), { code });
@@ -63,7 +77,7 @@ describe('MailCheckPushService - the periodic silent mail-check push', () => {
   const phone = (n: number) => ({
     id: `row-${n}`,
     userId: `user-${n}`,
-    deviceId: `device-${n}`,
+    deviceId: IN_SLOT[n],
     token: `token-${n}`,
     platform: 'ios',
   });
@@ -71,7 +85,7 @@ describe('MailCheckPushService - the periodic silent mail-check push', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     firebaseApps = [{}];
-    claimRows = [{ round: '2950000' }];
+    claimRows = slotRow(INDEX);
     modeRows = [{ mail_mode: 'on' }];
     destinations = [phone(1), phone(2)];
     fcmSend.mockResolvedValue('ok');
@@ -88,7 +102,14 @@ describe('MailCheckPushService - the periodic silent mail-check push', () => {
   it('a claimed round sends ONE silent push per subscribed iPhone, carrying only its type', async () => {
     const report = await service.tick();
 
-    expect(report).toEqual({ round: 2950000, subscribed: 2, sent: 2, failed: 0, pruned: 0 });
+    expect(report).toEqual({
+      round: ROUND,
+      slot: INDEX,
+      subscribed: 2,
+      sent: 2,
+      failed: 0,
+      pruned: 0,
+    });
     expect(fcmSend).toHaveBeenCalledTimes(2);
     const message = fcmSendEach.mock.calls[0][0][0] as TokenMessage;
     expect(message.token).toBe('token-1');
@@ -132,6 +153,60 @@ describe('MailCheckPushService - the periodic silent mail-check push', () => {
     await service.tick();
     expect(manager.query).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('a slot wakes only the iPhones whose device id hashes to it', async () => {
+    const elsewhere = { ...phone(9), deviceId: 'device-elsewhere', token: 'token-elsewhere' };
+    expect(mailCheckSlotOf(elsewhere.deviceId)).not.toBe(INDEX);
+    destinations = [phone(1), elsewhere, phone(2)];
+    const report = await service.tick();
+    expect(report).toMatchObject({ slot: INDEX, subscribed: 2, sent: 2 });
+    const tokens = fcmSendEach.mock.calls.flatMap(([m]) =>
+      m.map((x: { token: string }) => x.token)
+    );
+    expect(tokens).toEqual(['token-1', 'token-2']);
+  });
+
+  it('the slots of one round wake every subscribed iPhone EXACTLY once, never all at once', async () => {
+    destinations = Array.from({ length: 200 }, (_, n) => ({
+      id: `row-${n}`,
+      userId: `user-${n}`,
+      deviceId: `any-device-${n}`,
+      token: `token-${n}`,
+      platform: 'ios',
+    }));
+    const woken: string[] = [];
+    let largest = 0;
+    for (let index = 0; index < MAIL_CHECK_SLOTS_PER_ROUND; index++) {
+      claimRows = slotRow(index);
+      fcmSendEach.mockClear();
+      const report = await service.tick();
+      expect(report).toMatchObject({ round: ROUND, slot: index });
+      const sent = fcmSendEach.mock.calls.flatMap(([m]) =>
+        m.map((x: { token: string }) => x.token)
+      );
+      woken.push(...sent);
+      largest = Math.max(largest, sent.length);
+    }
+    expect([...woken].sort()).toEqual(
+      destinations.map((d) => (d as { token: string }).token).sort()
+    );
+    // Spread, not one burst: no slot carries more than a third of the round.
+    expect(largest).toBeLessThan(200 / 3);
+  });
+
+  it('our own misconfiguration is ONE error line per slot with its count, never one per device', async () => {
+    fcmSend.mockRejectedValue(fcmError('messaging/authentication-error'));
+    const report = await service.tick();
+    expect(report).toMatchObject({ sent: 0, failed: 2, pruned: 0 });
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0][0])).toMatch(
+      /slot=3 FCM refused OUR credentials for 2 device\(s\) code=messaging\/authentication-error/
+    );
+    expect(warn.mock.calls.map((c) => String(c[0])).some((l) => /FCM failed user=/.test(l))).toBe(
+      false
+    );
+    expect(pushTokenRepo.delete).not.toHaveBeenCalled();
   });
 
   it('a refused device is logged PER DEVICE and costs the others nothing', async () => {
@@ -204,18 +279,46 @@ describe('MailCheckPushService - the periodic silent mail-check push', () => {
   });
 });
 
-describe('the mail-check round and message', () => {
+describe('the mail-check slot and message', () => {
   it('the claim is a compare-and-set on the database clock, never a replica clock', async () => {
-    const query = jest.fn().mockResolvedValue([{ round: '7' }]);
-    expect(await claimMailCheckRound({ query } as never)).toBe(7);
+    const query = jest.fn().mockResolvedValue([{ slot: '73' }]);
+    expect(await claimMailCheckSlot({ query } as never)).toEqual({ slot: 73, round: 7, index: 3 });
     const [sql, params] = query.mock.calls[0];
     expect(sql).toMatch(/floor\(extract\(epoch FROM now\(\)\) \/ \$1\)/);
-    expect(sql).toMatch(/WHERE mail_check_round\.round < EXCLUDED\.round/);
-    expect(sql).toMatch(/RETURNING round/);
-    expect(params).toEqual([MAIL_CHECK_PERIOD_SECONDS]);
+    expect(sql).toMatch(/WHERE mail_check_round\.slot < EXCLUDED\.slot/);
+    expect(sql).toMatch(/RETURNING slot/);
+    expect(params).toEqual([MAIL_CHECK_SLOT_SECONDS]);
 
     query.mockResolvedValueOnce([]);
-    expect(await claimMailCheckRound({ query } as never)).toBeNull();
+    expect(await claimMailCheckSlot({ query } as never)).toBeNull();
+  });
+
+  it('every device id falls in exactly ONE slot of a round, the same at every call', () => {
+    expect(MAIL_CHECK_SLOTS_PER_ROUND * MAIL_CHECK_SLOT_SECONDS).toBe(600);
+    const counts = Array.from({ length: MAIL_CHECK_SLOTS_PER_ROUND }, () => 0);
+    for (let k = 0; k < 1000; k++) {
+      const id = `00000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+      const slot = mailCheckSlotOf(id);
+      expect(Number.isInteger(slot) && slot >= 0 && slot < MAIL_CHECK_SLOTS_PER_ROUND).toBe(true);
+      expect(mailCheckSlotOf(id)).toBe(slot);
+      counts[slot]++;
+    }
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(1000);
+    // Spread: every slot holds some, none holds a fifth (the uniform share is a tenth).
+    for (const c of counts) expect(c > 0 && c < 200).toBe(true);
+  });
+
+  it('a slot number splits into its round and its index', () => {
+    expect(mailCheckSlotParts(29_500_009)).toEqual({
+      slot: 29_500_009,
+      round: 2_950_000,
+      index: 9,
+    });
+    expect(mailCheckSlotParts(29_500_010)).toEqual({
+      slot: 29_500_010,
+      round: 2_950_001,
+      index: 0,
+    });
   });
 
   it('a pending check expires when the next one is due', () => {

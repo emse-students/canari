@@ -150,8 +150,33 @@ describe('iOS silent frames', () => {
     // The expiry of a check the page was asked for ends it there too (`abortBackgroundRefresh`),
     // so a read frozen across the suspension never holds the next wake's check.
     const run = body('CanariMailCheckExpire CanariRunMailCheck(', iosMm);
-    expect(run).toContain('evaluateJavaScript:kCanariMailRefreshAbortScript');
-    expect(iosMm).toContain('@"window.__canariMailRefreshAbort?.();"');
+    expect(run).toContain('callAsyncJavaScript:kCanariMailRefreshAbortScript');
+  });
+
+  it('each ask carries its token, and its expiry names it - ordered, even before the hook exists', () => {
+    const run = body('CanariMailCheckExpire CanariRunMailCheck(', iosMm);
+    expect(run).toContain('NSNumber *token = @(++g_mailCheckAsks);');
+    // The ask and its expiry carry the SAME token.
+    expect(run.match(/arguments:@\{@"token" : token\}/g)).toHaveLength(2);
+    expect(iosMm).toContain('"return await window.__canariMailRefresh(token);"');
+    // Before the page's hook exists, the native script records the token where the hook reads it.
+    expect(iosMm).toContain('"  window.__canariMailRefreshAbort(token);"');
+    expect(iosMm).toContain('"  (window.__canariMailExpired ??= new Set()).add(token);"');
+  });
+
+  it('a wake answered by the page loop (watching) is a success with no new data, never page-done', () => {
+    const run = body('CanariMailCheckExpire CanariRunMailCheck(', iosMm);
+    expect(run).toContain('[answer isEqualToString:@"watching"]) complete(YES, @"page-watching")');
+    expect(run).toContain('[answer isEqualToString:@"expired"]) complete(NO, @"page-expired")');
+    const check = body('static void CanariHandleMailCheckFrame(');
+    // Only `page-done` reports new data.
+    expect(check).toMatch(/\[why isEqualToString:@"page-done"\] \? UIBackgroundFetchResultNewData/);
+  });
+
+  it('the mail check releases its expiry once finished (no retain cycle through the completion)', () => {
+    const check = body('static void CanariHandleMailCheckFrame(');
+    expect(check).toMatch(/finished = YES;\s*done\(result\);[\s\S]*?expire = nil;/);
+    expect(check).toContain('if (finished) expire = nil;');
   });
 
   it('channel_read has ONE handler, the background one', () => {

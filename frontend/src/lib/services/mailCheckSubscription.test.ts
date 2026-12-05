@@ -67,6 +67,20 @@ describe('MailCheckSubscription', () => {
     expect(sent).toEqual([true, true, true]);
   });
 
+  it('a registration that answers what its row holds is believed: a kept subscription states nothing', async () => {
+    const { sub, sent } = subject();
+    await sub.want(true);
+    // A cold launch woken by the mail-check push: its registration kept the subscribed row.
+    await sub.registered(target, true, true);
+    expect(sent).toEqual([]);
+    // A NEW row (unsubscribed) is answered false: the want is stated.
+    await sub.registered(target, true, false);
+    expect(sent).toEqual([true]);
+    // An answer that does not say (an older server): unknown, so the want is stated again.
+    await sub.registered(target, true, null);
+    expect(sent).toEqual([true, true]);
+  });
+
   it('a change while a request runs is sent after it, one request at a time', async () => {
     const { sub, send, sent } = subject();
     await sub.registered(target, true);
@@ -135,9 +149,14 @@ describe('postMailCheck', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer bearer');
   });
 
-  it('a 404 is "no iOS registration yet"; any other refusal or a throw is "failed", never thrown', async () => {
-    answering(404);
+  it('the TYPED 404 is "no iOS registration yet"; any other refusal or a throw is "failed", never thrown', async () => {
+    answering(404, '{"code":"MAIL_CHECK_NOT_REGISTERED","message":"no row"}');
     expect(await postMailCheck(target, true)).toBe('not_registered');
+    // A 404 without that code (an edge, a route a deploy has not reached) is not that answer.
+    answering(404, '{"code":"SOMETHING_ELSE"}');
+    expect(await postMailCheck(target, true)).toBe('failed');
+    answering(404, '<html>not found</html>');
+    expect(await postMailCheck(target, true)).toBe('failed');
     answering(500);
     expect(await postMailCheck(target, true)).toBe('failed');
     vi.stubGlobal(

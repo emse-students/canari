@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Logger } from '@nestjs/common';
 import type { Message } from 'firebase-admin/messaging';
 import type { EntityManager } from 'typeorm';
@@ -18,7 +19,7 @@ import type { EntityManager } from 'typeorm';
  * device's durable cursor (`mailWatchCursor.ts`) and "has anything changed" is still the mailbox's
  * answer. The cadence IS the product - how often an iPhone may look, the latency the owner accepted
  * for path A until path B (the notification-filtering entitlement) replaces it. What IS state is
- * kept durable: the round a replica claimed ({@link claimMailCheckRound}) and the subscription
+ * kept durable: the slot a replica claimed ({@link claimMailCheckSlot}) and the subscription
  * (`push_token."mailCheck"`).
  */
 
@@ -26,15 +27,30 @@ import type { EntityManager } from 'typeorm';
 export const MAIL_CHECK_PERIOD_SECONDS = 600;
 
 /**
- * How often each replica asks whether a new round is due. A tick is ONE cheap statement; the round
- * itself is the database clock's ({@link claimMailCheckRound}), so this only bounds how late in its
- * period a round starts (at most one tick) - never how often one is sent.
+ * The rounds are cut into SLOTS, and each subscribed iPhone is woken in ONE slot of each round
+ * ({@link mailCheckSlotOf}), so a round never wakes every iPhone in the same second. Each woken phone
+ * opens the mail relay (one WebSocket upgrade, two on a cold launch that signs in first), and the
+ * relay is rate-limited per client ADDRESS - nginx `rate=10r/s burst=100` - with the campus behind ONE
+ * NAT, and capped at `MAX_MAIL_CONNECTIONS` (400, 300 of them for watchers). A tenth of the
+ * subscribers per slot keeps a round's burst to what those limits absorb (the arithmetic is in
+ * docs/wiki/mail-client-transport.md, "Spread over the round").
  */
-export const MAIL_CHECK_TICK_MS = 60_000;
+export const MAIL_CHECK_SLOT_SECONDS = 60;
+
+/** How many slots one round holds: every subscribed iPhone is woken in exactly one of them. */
+export const MAIL_CHECK_SLOTS_PER_ROUND = MAIL_CHECK_PERIOD_SECONDS / MAIL_CHECK_SLOT_SECONDS;
+
+/**
+ * How often each replica asks whether a new SLOT is due. A tick is ONE cheap statement; the slot itself
+ * is the database clock's ({@link claimMailCheckSlot}). Several ticks per slot, so a replica's timer
+ * drifting across a slot boundary never skips a slot: a slot's second tick finds it claimed and sends
+ * nothing. The tick bounds how late in its slot the slot's phones are woken - never how often.
+ */
+export const MAIL_CHECK_TICK_MS = 10_000;
 
 /**
  * How many iPhones one FCM call carries - `sendEach`'s own ceiling. One request per device would
- * make a round of a few hundred phones outlast its tick; a batch keeps a round to a few calls.
+ * make a slot of a few hundred phones outlast its tick; a batch keeps a slot to a few calls.
  */
 export const MAIL_CHECK_SEND_CHUNK = 500;
 
@@ -48,28 +64,62 @@ export const MAIL_CHECK_TYPE = 'mail_check';
 export const MAIL_CHECK_COLLAPSE_ID = 'canari-mail-check';
 
 /**
- * Claims the current round for this process, or answers `null` when it is already claimed.
- *
- * ONE statement, a compare-and-set on the single `mail_check_round` row: it writes the round only if
- * the stored one is LOWER. Two replicas ticking in the same round - a deploy's overlap - both run it;
- * the row lock serialises them and the second finds the round already written, so it sends nothing.
- * A process restarted inside a round finds it written too. The round is computed from the DATABASE's
- * clock, the one every replica shares, never from a replica's own. Upserts, so a schema built from the
- * entities (no seed row) claims too.
- *
- * @returns the round claimed, or `null` when another claim (or an earlier one of this process) has it.
+ * The slot of its round in which an iPhone is woken: the first four bytes of the SHA-256 of its
+ * stable device id, modulo {@link MAIL_CHECK_SLOTS_PER_ROUND}. A pure function of the device id, so it
+ * is the same on every replica, at every round, across a token rotation (the row keeps its device
+ * id) and a restart - no state to keep, no clock to heal. Every device falls in exactly ONE slot of
+ * `0 .. MAIL_CHECK_SLOTS_PER_ROUND - 1`, so a round whose slots are all claimed wakes each device
+ * exactly once.
  */
-export async function claimMailCheckRound(manager: EntityManager): Promise<number | null> {
-  const rows: { round?: string | number }[] = await manager.query(
-    `INSERT INTO mail_check_round (id, round)
-       VALUES (1, floor(extract(epoch FROM now()) / $1)::bigint)
-     ON CONFLICT (id) DO UPDATE SET round = EXCLUDED.round
-       WHERE mail_check_round.round < EXCLUDED.round
-     RETURNING round`,
-    [MAIL_CHECK_PERIOD_SECONDS]
+export function mailCheckSlotOf(deviceId: string): number {
+  return (
+    createHash('sha256').update(deviceId).digest().readUInt32BE(0) % MAIL_CHECK_SLOTS_PER_ROUND
   );
-  if (rows.length === 0 || rows[0]?.round === undefined) return null;
-  return Number(rows[0].round);
+}
+
+/** A claimed slot: the round it belongs to, and its index within that round. */
+export interface MailCheckSlot {
+  /** The absolute slot number: the database clock's epoch seconds over {@link MAIL_CHECK_SLOT_SECONDS}. */
+  slot: number;
+  round: number;
+  /** `0 .. MAIL_CHECK_SLOTS_PER_ROUND - 1`: the devices whose {@link mailCheckSlotOf} is this are woken. */
+  index: number;
+}
+
+/** Splits an absolute slot number into its round and its index in that round. */
+export function mailCheckSlotParts(slot: number): MailCheckSlot {
+  return {
+    slot,
+    round: Math.floor(slot / MAIL_CHECK_SLOTS_PER_ROUND),
+    index: slot % MAIL_CHECK_SLOTS_PER_ROUND,
+  };
+}
+
+/**
+ * Claims the current slot for this process, or answers `null` when it is already claimed.
+ *
+ * ONE statement, a compare-and-set on the single `mail_check_round` row: it writes the slot only if
+ * the stored one is LOWER. Two replicas ticking in the same slot - a deploy's overlap - both run it;
+ * the row lock serialises them and the second finds the slot already written, so it sends nothing.
+ * A process restarted inside a slot finds it written too. The slot is computed from the DATABASE's
+ * clock, the one every replica shares, never from a replica's own. Upserts, so a schema built from the
+ * entities (no seed row) claims too. A slot no replica ticked in (every replica down for a minute) is
+ * not caught up: its devices are woken at the next round, ten minutes later - latency, never a lost
+ * notice (the cursor is the device's).
+ *
+ * @returns the slot claimed, or `null` when another claim (or an earlier one of this process) has it.
+ */
+export async function claimMailCheckSlot(manager: EntityManager): Promise<MailCheckSlot | null> {
+  const rows: { slot?: string | number }[] = await manager.query(
+    `INSERT INTO mail_check_round (id, slot)
+       VALUES (1, floor(extract(epoch FROM now()) / $1)::bigint)
+     ON CONFLICT (id) DO UPDATE SET slot = EXCLUDED.slot
+       WHERE mail_check_round.slot < EXCLUDED.slot
+     RETURNING slot`,
+    [MAIL_CHECK_SLOT_SECONDS]
+  );
+  if (rows.length === 0 || rows[0]?.slot === undefined) return null;
+  return mailCheckSlotParts(Number(rows[0].slot));
 }
 
 /** The mail tab's server switch, `platform_config.mail_mode` - core-service's `MailMode`. */
@@ -119,7 +169,10 @@ export interface MailCheckDestination {
   platform: 'ios';
 }
 
-/** Every iPhone that asked for the mail check (migration 061's partial index serves it). */
+/**
+ * Every iPhone that asked for the mail check (migration 061's partial index serves it); the caller
+ * keeps those of its slot ({@link mailCheckSlotOf}).
+ */
 export async function findMailCheckDestinations(
   manager: EntityManager
 ): Promise<MailCheckDestination[]> {

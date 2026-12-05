@@ -11,7 +11,7 @@ import {
 } from '../../test/mailFakes';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { Log } from '$lib/utils/Log';
-import { classifyMailFailure } from './mailErrors';
+import { classifyMailFailure, MailError } from './mailErrors';
 import { eraseMailLocalData } from './mailLocalData';
 import { MailSession } from './mailSession';
 import { readMailWatchCursor, webCursorStore, type MailCursorStore } from './mailWatchCursor';
@@ -501,6 +501,63 @@ describe('the new-mail watcher', () => {
     expect(await w.checkOnce()).toBe('done');
     expect(ids(notified)).toEqual([['11']]);
     expect(zimbra.soapNames).not.toContain('WaitSetRequest');
+  });
+
+  it('checkOnce reads over its OWN connection, which an abort CLOSES: a frozen read never holds the next check', async () => {
+    const { box, zimbra, session, notified, store } = await setup();
+    box.items = [{ id: 10, unread: true }];
+    let fail: (err: unknown) => void = () => undefined;
+    const frozen = {
+      // A read frozen across a suspension: it answers only when its connection is closed.
+      call: vi.fn(
+        () =>
+          new Promise<Record<string, unknown>>((_resolve, reject) => {
+            fail = reject;
+          })
+      ),
+      close: vi.fn(() => fail(new MailError('transport', 'closed by us'))),
+    };
+    const channels = [frozen, new ZimbraSoapClient(zimbra.openStream)];
+    const w = new MailWatcher({
+      userId: USER,
+      session,
+      openWaitChannel: vi.fn(() => channels.shift()!),
+      notify: async (fresh) => {
+        notified.push(fresh);
+      },
+      wanted: () => true,
+      pause: async () => undefined,
+      store,
+    });
+    const abort = new AbortController();
+    const first = w.checkOnce(abort.signal);
+    await vi.waitFor(() => expect(frozen.call).toHaveBeenCalled());
+    abort.abort();
+    expect(frozen.close).toHaveBeenCalled();
+    expect(await first).toBe('failed');
+    // The next check is not queued behind the abandoned read: it reads, over a connection of its own.
+    expect(await w.checkOnce()).toBe('done');
+    expect(notified).toEqual([]);
+  });
+
+  it('checkOnce aborted before it began opens nothing and reads nothing', async () => {
+    const { session, store, notified } = await setup();
+    const open = vi.fn();
+    const w = new MailWatcher({
+      userId: USER,
+      session,
+      openWaitChannel: open,
+      notify: async (fresh) => {
+        notified.push(fresh);
+      },
+      wanted: () => true,
+      pause: async () => undefined,
+      store,
+    });
+    const abort = new AbortController();
+    abort.abort();
+    expect(await w.checkOnce(abort.signal)).toBe('failed');
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('a cursor that cannot be written notifies nothing: the next read announces the mail, once', async () => {

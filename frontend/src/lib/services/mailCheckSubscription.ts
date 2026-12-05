@@ -10,7 +10,10 @@
  * - the want itself (`backgroundRefreshWanted`, the same READ fact that writes the background-refresh
  *   flag: the switch, the server's `mail_mode`, a mailbox that a check can read) - {@link want};
  * - the registration row it lives on: a registration that WROTE a row may have written a new one,
- *   which starts unsubscribed - {@link registered}.
+ *   which starts unsubscribed - {@link registered}. The registration's answer says what the row
+ *   holds (`mailCheck`), so a launch whose registration KEPT a subscribed row - every cold launch by
+ *   the mail-check push - states nothing more: the server's own answer, read from the row, never a
+ *   copy kept on the device that a server-side change could leave stale.
  *
  * What the server acknowledged is remembered per registration, so a repeated want sends nothing and a
  * failed send is sent again at the next of those events (every return to the foreground re-checks the
@@ -59,12 +62,14 @@ export class MailCheckSubscription {
 
   /**
    * A registration succeeded for `target`. `wrote`: it sent a registration, which may have written a
-   * NEW row (unsubscribed) - what was acknowledged before is forgotten. Not written (the token was
-   * unchanged), a want still unacknowledged is sent again.
+   * NEW row (unsubscribed) - what the server holds is then what its answer said (`held`, the row's
+   * `mailCheck`), or unknown when the answer did not say. Not written (the token was unchanged), a
+   * want still unacknowledged is sent again.
    */
-  registered(target: MailCheckTarget, wrote: boolean): Promise<void> {
-    if (
-      wrote ||
+  registered(target: MailCheckTarget, wrote: boolean, held: boolean | null = null): Promise<void> {
+    if (wrote) {
+      this.acknowledged = held;
+    } else if (
       this.target?.deviceId !== target.deviceId ||
       this.target?.apiBaseUrl !== target.apiBaseUrl
     ) {
@@ -157,7 +162,14 @@ export async function postMailCheck(
       where: 'POST /api/mls/push/mail-check',
       refusedRenewed: () => new Error('the renewed token was refused'),
     });
-    if (response.status === 404) return 'not_registered';
+    if (response.status === 404) {
+      // The TYPED code, never the status alone: a 404 from anything else (an edge, a route a deploy
+      // has not reached) is a failure, not "this device has no registration yet".
+      const code = await notFoundCode(response);
+      if (code === MAIL_CHECK_NOT_REGISTERED) return 'not_registered';
+      console.warn(`[Push] mail check refused: HTTP 404 (${code ?? 'no code'})`);
+      return 'failed';
+    }
     if (!response.ok) {
       console.warn(`[Push] mail check refused: HTTP ${response.status}`);
       return 'failed';
@@ -168,6 +180,20 @@ export async function postMailCheck(
   } catch (err) {
     console.warn('[Push] mail check not stated - sent again at the next registration', err);
     return 'failed';
+  }
+}
+
+/** The server's typed refusal when this device holds no iOS registration (`push.controller.ts`). */
+export const MAIL_CHECK_NOT_REGISTERED = 'MAIL_CHECK_NOT_REGISTERED';
+
+/** The `code` of a 404's JSON body, or `null` when it carries none (not the API's answer). */
+async function notFoundCode(response: Response): Promise<string | null> {
+  try {
+    const body = (await response.json()) as { code?: unknown } | null;
+    return typeof body?.code === 'string' ? body.code : null;
+  } catch (err) {
+    console.warn('[Push] mail check: the 404 carried no JSON body', err);
+    return null;
   }
 }
 

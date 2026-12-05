@@ -77,9 +77,20 @@ const IOS_REFRESH_READY = '__canariMailRefreshReady';
 const IOS_REFRESH_READY_EVENT = 'canari:mail-refresh-ready';
 /** The DOM hook the native side calls when a check's budget expired ({@link abortBackgroundRefresh}). */
 const IOS_REFRESH_ABORT_HOOK = '__canariMailRefreshAbort';
+/**
+ * The set of ask tokens whose budget ended BEFORE their check began, shared with `canari_ios.mm`: the
+ * native expiry writes a token here itself while this module is not loaded yet (a cold launch whose
+ * ask still awaits the hook's readiness), and {@link abortBackgroundRefresh} writes it otherwise.
+ */
+const IOS_REFRESH_EXPIRED = '__canariMailExpired';
 
-/** What the background refresh is answered: the check's outcome, or `off` when it should not run. */
-export type BackgroundRefreshAnswer = CheckOutcome | 'off';
+/**
+ * What the background refresh is answered: the check's outcome; `off` when it should not run;
+ * `watching` when the waiting loop runs (on screen, the loop is the watch - nothing was read for this
+ * wake, so the native side reports no new data); `expired` when the budget of the ask ended before
+ * its check began (nothing was read).
+ */
+export type BackgroundRefreshAnswer = CheckOutcome | 'off' | 'watching' | 'expired';
 
 /** The facts the run depends on, read reactively. */
 export interface WatchFacts {
@@ -218,6 +229,20 @@ export function nativeWatchWanted(
   const wanted = backgroundRefreshWanted(facts, previous);
   if (wanted === true && facts.state === 'ready' && !facts.remembered) return false;
   return wanted;
+}
+
+/**
+ * Whether this iPhone should ask the server for the periodic mail-check push (lot 4c): the same rule
+ * as the native watcher's sealed copy ({@link nativeWatchWanted}) - every fact READ, and the password
+ * REMEMBERED. A woken process usually starts signed out (iOS ended the app since), and only a
+ * remembered password lets it open the mailbox itself: without one every wake would read nothing and
+ * cost a push, a launch and a relay connection for no notice. `null` leaves the subscription as it is.
+ */
+export function mailCheckPushWanted(
+  facts: WatchFacts,
+  previous: MailSessionState['kind'] | null
+): boolean | null {
+  return nativeWatchWanted(facts, previous);
 }
 
 /**
@@ -554,12 +579,12 @@ export function watchMailNotifications(): void {
     }
     if (isIosTauriRuntime()) {
       const flag = backgroundRefreshWanted(facts, previous);
-      if (flag !== null) {
-        void writeMailRefreshFlag(flag, 'a fact changed');
-        // The SAME fact asks the server for its periodic mail-check push (iOS path A, lot 4c): the
-        // flag decides whether a woken process checks, the subscription whether the server wakes it.
-        setMailCheckWanted(flag);
-      }
+      if (flag !== null) void writeMailRefreshFlag(flag, 'a fact changed');
+      // The server's periodic mail-check push (iOS path A, lot 4c): the flag decides whether a woken
+      // process checks, the subscription whether the server wakes it - and a wake is only worth it
+      // when the woken process can open the mailbox itself ({@link mailCheckPushWanted}).
+      const subscribe = mailCheckPushWanted(facts, previous);
+      if (subscribe !== null) setMailCheckWanted(subscribe);
       announceIosRefreshReady(facts);
     }
   };
@@ -693,23 +718,58 @@ export function watchMailNotifications(): void {
   }
 
   if (isIosTauriRuntime() && typeof window !== 'undefined') {
-    (window as unknown as Record<string, unknown>)[IOS_REFRESH_HOOK] = () => {
-      // ON SCREEN THE LOOP IS THE WATCH: a wake that lands while it runs (a mail-check push to an
-      // app in the foreground) reads nothing, so the loop and a check never read the cursor at once.
-      if (running) {
-        Log.i('MAIL-WATCH', 'background refresh: the watcher is running - its loop reads');
-        return Promise.resolve<BackgroundRefreshAnswer>('done');
-      }
-      return joinBackgroundRefresh(lastFacts);
-    };
-    (window as unknown as Record<string, unknown>)[IOS_REFRESH_ABORT_HOOK] = () =>
-      abortBackgroundRefresh('the native budget expired');
+    (window as unknown as Record<string, unknown>)[IOS_REFRESH_HOOK] = (token?: number) =>
+      askBackgroundRefresh(token, lastFacts, running !== null);
+    (window as unknown as Record<string, unknown>)[IOS_REFRESH_ABORT_HOOK] = (token?: number) =>
+      abortBackgroundRefresh('the native budget expired', token);
   }
 }
 
-/** The background check in flight, which a second wake joins, and what ends it. */
-let backgroundCheck: { answer: Promise<BackgroundRefreshAnswer>; abort: AbortController } | null =
-  null;
+/** The tokens whose ask expired before its check began (see {@link IOS_REFRESH_EXPIRED}). */
+function expiredAsks(): Set<number> {
+  const g = globalThis as unknown as Record<string, unknown>;
+  if (!(g[IOS_REFRESH_EXPIRED] instanceof Set)) g[IOS_REFRESH_EXPIRED] = new Set<number>();
+  return g[IOS_REFRESH_EXPIRED] as Set<number>;
+}
+
+/**
+ * One native ask for a background check (`window.__canariMailRefresh`, `canari_ios.mm`), named by its
+ * `token`:
+ *
+ * - **its budget already ended** (the token is in {@link expiredAsks}: the native expiry came while
+ *   the ask still awaited the hook's readiness): `expired`, and NO check begins - an ask whose caller
+ *   has stopped waiting must not start a read nobody bounds. The token is consumed;
+ * - **on screen the loop is the watch**: a wake that lands while it runs (a mail-check push to an app
+ *   in the foreground) reads nothing, so the loop and a check never read the cursor at once -
+ *   `watching`, which the native side reports as no new data;
+ * - otherwise the check, joined when one runs ({@link joinBackgroundRefresh}).
+ */
+export function askBackgroundRefresh(
+  token: number | undefined,
+  facts: WatchFacts | null,
+  watching: boolean,
+  run: (
+    facts: WatchFacts | null,
+    signal: AbortSignal
+  ) => Promise<BackgroundRefreshAnswer> = backgroundRefresh
+): Promise<BackgroundRefreshAnswer> {
+  if (token !== undefined && expiredAsks().delete(token)) {
+    Log.i('MAIL-WATCH', `background refresh: ask ${token} expired before it began - nothing read`);
+    return Promise.resolve<BackgroundRefreshAnswer>('expired');
+  }
+  if (watching) {
+    Log.i('MAIL-WATCH', 'background refresh: the watcher is running - its loop reads');
+    return Promise.resolve<BackgroundRefreshAnswer>('watching');
+  }
+  return joinBackgroundRefresh(facts, run, token);
+}
+
+/** The background check in flight, which a second wake joins, what ends it, and the asks it serves. */
+let backgroundCheck: {
+  answer: Promise<BackgroundRefreshAnswer>;
+  abort: AbortController;
+  tokens: number[];
+} | null = null;
 
 /**
  * ONE background check at a time: a second wake while one runs (the system's refresh and a
@@ -728,10 +788,12 @@ export function joinBackgroundRefresh(
   run: (
     facts: WatchFacts | null,
     signal: AbortSignal
-  ) => Promise<BackgroundRefreshAnswer> = backgroundRefresh
+  ) => Promise<BackgroundRefreshAnswer> = backgroundRefresh,
+  token?: number
 ): Promise<BackgroundRefreshAnswer> {
   if (backgroundCheck) {
     Log.d('MAIL-WATCH', 'background refresh: a check is running - this wake joins it');
+    if (token !== undefined) backgroundCheck.tokens.push(token);
     return backgroundCheck.answer;
   }
   const abort = new AbortController();
@@ -744,22 +806,39 @@ export function joinBackgroundRefresh(
   ]).finally(() => {
     if (backgroundCheck?.answer === answer) backgroundCheck = null;
   });
-  backgroundCheck = { answer, abort };
+  backgroundCheck = { answer, abort, tokens: token === undefined ? [] : [token] };
   return answer;
 }
 
 /**
- * Ends the background check in flight: its joined answer settles `failed` at once and the next wake
- * runs a check of its own. Called by the native side when the budget of the wake that asked expired
- * (`CanariRunMailCheck`'s expiry, `canari_ios.mm`). Idempotent.
+ * The budget of ask `token` ended (`CanariRunMailCheck`'s expiry, `canari_ios.mm`), ORDERED against
+ * the ask itself:
+ *
+ * - the check that ask started or joined is in flight: it is ABANDONED - its joined answer settles
+ *   `failed` at once, its signal closes the read's connection (`MailWatcher.checkOnce`), and the next
+ *   wake runs a check of its own;
+ * - no check holds it: the ask has not begun (it still awaits the hook's readiness, or its script
+ *   has not run yet), so the token is recorded and {@link askBackgroundRefresh} refuses to begin it.
+ *
+ * Without a token (a native side older than the tokens), whatever check is in flight is abandoned.
+ * Idempotent. One residue is known and bounded: an expiry crossing the answer of a check that already
+ * settled records a token no ask will consume - one number until the page reloads.
  */
-export function abortBackgroundRefresh(why: string): void {
-  if (!backgroundCheck || backgroundCheck.abort.signal.aborted) {
-    Log.d('MAIL-WATCH', `background refresh: ${why} - no check in flight`);
+export function abortBackgroundRefresh(why: string, token?: number): void {
+  const check = backgroundCheck;
+  const holds = check !== null && (token === undefined || check.tokens.includes(token));
+  if (!holds) {
+    if (token !== undefined) {
+      expiredAsks().add(token);
+      Log.i('MAIL-WATCH', `background refresh: ${why} - ask ${token} will not begin`);
+    } else {
+      Log.d('MAIL-WATCH', `background refresh: ${why} - no check in flight`);
+    }
     return;
   }
+  if (check.abort.signal.aborted) return;
   Log.w('MAIL-WATCH', `background refresh: ${why} before the check settled - it is abandoned`);
-  backgroundCheck.abort.abort();
+  check.abort.abort();
 }
 
 /**
@@ -813,7 +892,7 @@ export async function backgroundRefresh(
   }
   // ONE check, never the waiting loop: off screen, `loopAllowed` keeps the controller from starting
   // it when the session below turns ready, so no wait set is created for a frozen app.
-  const outcome = await watcherOf(client).checkOnce();
+  const outcome = await watcherOf(client).checkOnce(signal);
   Log.i('MAIL-WATCH', `background refresh: ${outcome}`);
   return outcome;
 }

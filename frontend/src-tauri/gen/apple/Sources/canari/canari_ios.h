@@ -13,9 +13,9 @@ bool canari_ios_is_in_foreground(void);
 /// so the page does not read the conversation left on screen (`resumeOpening.svelte.ts`).
 void CanariNoteResumeOpening(NSString *_Nonnull deepLink);
 
-/// How one new-mail check ended: `success` for a check that ran or was not wanted, and a fixed
-/// reason literal (`page-done`, `page-off`, `not-wanted`, `no-page`, `page-error`, `page-not-done`,
-/// or the caller's own, `expired`).
+/// How one new-mail check ended: `success` for a check that ran, was not wanted or found the page's
+/// loop watching, and a fixed reason literal (`page-done`, `page-off`, `page-watching`, `not-wanted`,
+/// `no-page`, `page-error`, `page-expired`, `page-not-done`, or the caller's own, `expired`).
 typedef void (^CanariMailCheckDone)(BOOL success, NSString *_Nonnull why);
 /// Drops a check still waiting for the page and completes it as `why` - its caller's budget ended.
 /// Completes nothing more when the check already ended.

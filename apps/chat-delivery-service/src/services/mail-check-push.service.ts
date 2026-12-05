@@ -4,15 +4,18 @@ import { getApps } from 'firebase-admin/app';
 import { SendResponse, getMessaging } from 'firebase-admin/messaging';
 import { Repository } from 'typeorm';
 import { PushToken } from '../entities/push-token.entity';
-import { describeFcmFailure, isTerminalPushTokenError } from '../utils/fcm-errors';
+import { describeFcmFailure, fcmErrorCode, isTerminalPushTokenError } from '../utils/fcm-errors';
 import { cutDeviceId } from '../utils/log-repeat';
 import {
   MAIL_CHECK_SEND_CHUNK,
   MAIL_CHECK_TICK_MS,
+  MAIL_CHECK_SLOTS_PER_ROUND,
   MailCheckDestination,
+  MailCheckSlot,
   buildMailCheckMessage,
-  claimMailCheckRound,
+  claimMailCheckSlot,
   findMailCheckDestinations,
+  mailCheckSlotOf,
   readMailMode,
 } from '../utils/mail-check';
 import {
@@ -21,9 +24,12 @@ import {
   pushFailureCode,
 } from '../utils/push-delivery-records';
 
-/** What one round did - returned for the spec, and printed as the round's one line. */
+/** What one slot did - returned for the spec, and printed as the slot's one line. */
 export interface MailCheckRoundReport {
   round: number;
+  /** The slot's index in its round: the devices whose `mailCheckSlotOf` is this were woken. */
+  slot: number;
+  /** The subscribed iPhones of THIS slot (about a tenth of them, by device id). */
   subscribed: number;
   sent: number;
   failed: number;
@@ -34,17 +40,21 @@ export interface MailCheckRoundReport {
  * THE iPHONE'S PERIODIC MAIL-CHECK PUSH (owner, 2026-11-29; `utils/mail-check.ts` for the why,
  * docs/wiki/mail-client-transport.md "As built - lot 4c" for the whole path).
  *
- * Every replica ticks every {@link MAIL_CHECK_TICK_MS}; a tick CLAIMS the current round in the
- * database ({@link claimMailCheckRound}) and only the claimant sends it - so the replicas of a deploy's
- * overlap never send one round twice, and a restart inside a round does not send it again. With the
- * mail switched off server-side (`platform_config.mail_mode`), a claimed round sends nothing.
+ * Every replica ticks every {@link MAIL_CHECK_TICK_MS}; a tick CLAIMS the current one-minute SLOT in
+ * the database ({@link claimMailCheckSlot}) and only the claimant sends it - so the replicas of a
+ * deploy's overlap never send one slot twice, and a restart inside a slot does not send it again.
+ * A slot wakes only the iPhones whose device id hashes to it ({@link mailCheckSlotOf}): each one ONCE
+ * per round, and never all of them in the same second (the relay's per-address rate and connection
+ * caps, `utils/mail-check.ts`). With the mail switched off server-side (`platform_config.mail_mode`),
+ * a claimed slot sends nothing.
  *
- * Each subscribed iPhone gets ONE silent push carrying only `type: mail_check`. A refusal is logged
- * PER DEVICE; a refusal proving the token gone (`Unregistered` - FCM's
+ * Each of those iPhones gets ONE silent push carrying only `type: mail_check`. A refusal is logged
+ * PER DEVICE, except our own misconfiguration (credentials refused: every device fails alike), which
+ * is ONE error line per slot with its count; a refusal proving the token gone (`Unregistered` - FCM's
  * `registration-token-not-registered`, or an invalid token) deletes the registration row, exactly as
  * every other push path does, and the subscription goes with it. The round's counts go to
- * `push_delivery_daily` (kind `mail_check`) and to ONE line per round - never a line per device sent,
- * which every ten minutes would be noise.
+ * `push_delivery_daily` (kind `mail_check`) and to ONE line per slot - never a line per device sent,
+ * which every minute would be noise.
  */
 @Injectable()
 export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
@@ -68,7 +78,9 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
     }, MAIL_CHECK_TICK_MS);
     // Never the reason a process stays alive (a test runner, a draining shutdown).
     this.interval.unref();
-    this.logger.log(`[MAIL_CHECK] scheduler started - a round is claimed at most every tick`);
+    this.logger.log(
+      `[MAIL_CHECK] scheduler started - each slot claimed once, ${MAIL_CHECK_SLOTS_PER_ROUND} slots a round`
+    );
   }
 
   onModuleDestroy(): void {
@@ -110,8 +122,8 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
     const manager = this.pushTokenRepo.manager;
-    const round = await claimMailCheckRound(manager);
-    if (round === null) return null;
+    const slot = await claimMailCheckSlot(manager);
+    if (slot === null) return null;
     const mode = await readMailMode(manager, this.logger);
     if (mode !== this.lastMode) {
       this.logger.log(
@@ -120,24 +132,31 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
       this.lastMode = mode;
     }
     if (mode !== 'on') return null;
-    return this.sendRound(round);
+    return this.sendSlot(slot);
   }
 
   /**
-   * Sends round `round` to every subscribed iPhone, {@link MAIL_CHECK_SEND_CHUNK} per FCM call, and
-   * handles ONE answer per token: a device that fails never costs the others their check.
+   * Sends `claimed` to the subscribed iPhones it holds ({@link mailCheckSlotOf}),
+   * {@link MAIL_CHECK_SEND_CHUNK} per FCM call, and handles ONE answer per token: a device that fails
+   * never costs the others their check.
    */
-  private async sendRound(round: number): Promise<MailCheckRoundReport> {
-    const destinations = await findMailCheckDestinations(this.pushTokenRepo.manager);
+  private async sendSlot(claimed: MailCheckSlot): Promise<MailCheckRoundReport> {
+    const { round } = claimed;
+    const destinations = (await findMailCheckDestinations(this.pushTokenRepo.manager)).filter(
+      (pt) => mailCheckSlotOf(pt.deviceId) === claimed.index
+    );
     const report: MailCheckRoundReport = {
       round,
+      slot: claimed.index,
       subscribed: destinations.length,
       sent: 0,
       failed: 0,
       pruned: 0,
     };
     const tally = new PushDeliveryTally('mail_check');
-    const traceId = `mail-check-${round}`;
+    const traceId = `mail-check-${round}-${claimed.index}`;
+    /** Our own misconfiguration codes met in this slot, by code: said ONCE below, never per device. */
+    const ours = new Map<string, number>();
     const now = Date.now() / 1000;
     try {
       for (let start = 0; start < destinations.length; start += MAIL_CHECK_SEND_CHUNK) {
@@ -159,16 +178,22 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
           continue;
         }
         for (const [index, pt] of chunk.entries()) {
-          await this.settle(pt, answers[index], round, tally, report);
+          await this.settle(pt, answers[index], round, tally, report, ours);
         }
       }
     } finally {
       PUSH_DELIVERY_RECORDER.record(this.pushTokenRepo.manager, tally, traceId);
     }
+    for (const [code, count] of ours) {
+      this.logger.error(
+        `[MAIL_CHECK] round=${round} slot=${claimed.index} FCM refused OUR credentials for ${count} ` +
+          `device(s) code=${code} - Canari's Firebase/APNs configuration, not the devices' tokens`
+      );
+    }
     // Debug when nothing is subscribed: an estate with no iPhone asking is the ordinary state, and
-    // a line every ten minutes saying so would be noise.
+    // a line every minute saying so would be noise.
     const line =
-      `[MAIL_CHECK] round=${round} subscribed=${report.subscribed} sent=${report.sent} ` +
+      `[MAIL_CHECK] round=${round} slot=${claimed.index} subscribed=${report.subscribed} sent=${report.sent} ` +
       `failed=${report.failed} pruned=${report.pruned}`;
     if (report.failed > 0) this.logger.warn(line);
     else if (report.subscribed > 0) this.logger.log(line);
@@ -176,13 +201,17 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
     return report;
   }
 
-  /** One device's answer: counted, and a refusal logged PER DEVICE (pruned when it proves the token gone). */
+  /**
+   * One device's answer: counted, and a refusal logged PER DEVICE (pruned when it proves the token
+   * gone) - except our own misconfiguration, counted into `ours` for the slot's one line.
+   */
   private async settle(
     pt: MailCheckDestination,
     answer: SendResponse,
     round: number,
     tally: PushDeliveryTally,
-    report: MailCheckRoundReport
+    report: MailCheckRoundReport,
+    ours: Map<string, number>
   ): Promise<void> {
     if (answer.success) {
       tally.accepted(pt);
@@ -193,9 +222,16 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
     report.failed++;
     tally.failed(pt, pushFailureCode(e));
     const failure = describeFcmFailure(e);
-    this.logger[failure.level](
-      `[MAIL_CHECK] round=${round} FCM failed user=${pt.userId} device=${cutDeviceId(pt.deviceId)} ${failure.text}`
-    );
+    if (failure.level === 'error') {
+      // OUR credentials refused: every device of the slot fails alike, so ONE line says it with the
+      // count (sendSlot) - a line per device would repeat the same accusation.
+      const code = fcmErrorCode(e) ?? 'none';
+      ours.set(code, (ours.get(code) ?? 0) + 1);
+    } else {
+      this.logger.warn(
+        `[MAIL_CHECK] round=${round} FCM failed user=${pt.userId} device=${cutDeviceId(pt.deviceId)} ${failure.text}`
+      );
+    }
     if (isTerminalPushTokenError(e)) {
       await this.prune(pt, round);
       tally.pruned(pt);

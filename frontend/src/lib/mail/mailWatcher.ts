@@ -344,20 +344,45 @@ export class MailWatcher {
   /**
    * ONE read of the delta and its notifications, no wait - the iOS background refresh. `not_ready`
    * when the session is not signed in (nothing was asked of the server).
+   *
+   * OVER ITS OWN CONNECTION, which `signal` CLOSES: an abort (the native budget that asked for the
+   * check ended) ends the read in flight - its call fails `closed` - instead of only racing its answer.
+   * A read frozen across a suspension therefore never holds {@link readAndNotify}'s chain, which every
+   * later check and the waiting loop queue behind. A call not yet sent when the abort lands is never
+   * sent: a closed client would otherwise open a new connection for it.
    */
-  async checkOnce(): Promise<CheckOutcome> {
+  async checkOnce(signal?: AbortSignal): Promise<CheckOutcome> {
     const account = readyAccount(this.deps.session);
     if (!account) {
       Log.i('MAIL-WATCH', 'check: the mailbox is not open - nothing read');
       return 'not_ready';
     }
+    if (signal?.aborted) {
+      Log.i('MAIL-WATCH', 'check: abandoned before it began - nothing read');
+      return 'failed';
+    }
+    const channel = this.deps.openWaitChannel();
+    const close = () => {
+      Log.i('MAIL-WATCH', 'check: abandoned - its connection is closed');
+      channel.close();
+    };
+    signal?.addEventListener('abort', close, { once: true });
+    const call: MailCall = (body) => {
+      if (signal?.aborted) {
+        return Promise.reject(new MailError('not_sent', 'check-abandoned'));
+      }
+      return this.deps.session.callOver(channel, body);
+    };
     try {
-      await this.readAndNotify((body) => this.deps.session.call(body), account);
+      await this.readAndNotify(call, account);
       return 'done';
     } catch (err) {
       const failure = classifyMailFailure(err);
       Log.w('MAIL-WATCH', `check failed (${failure.kind}, ${failure.code})`);
       return 'failed';
+    } finally {
+      signal?.removeEventListener('abort', close);
+      channel.close();
     }
   }
 

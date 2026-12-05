@@ -627,8 +627,16 @@ export class PushController {
           `its envelopes wait for the next registration or the cap: ${String(e)}`
       );
     }
+    // WHAT THE ROW HOLDS FOR THE iPHONE'S MAIL CHECK (lot 4c): a NEW row starts unsubscribed, a kept
+    // one keeps its subscription, and only the row can say which. Answered here, so a launch - a cold
+    // one woken by the mail-check push included - learns it from the registration it makes anyway,
+    // and states its want only when the row does not hold it (`mailCheckSubscription.ts`).
+    const held = await this.pushTokenRepo.findOne({
+      where: { userId, deviceId },
+      select: { id: true, mailCheck: true },
+    });
     // rawSecret returned ONCE - the client must persist it.
-    return { status: 'registered', pushSecret: rawSecret };
+    return { status: 'registered', pushSecret: rawSecret, mailCheck: held?.mailCheck === true };
   }
 
   /**

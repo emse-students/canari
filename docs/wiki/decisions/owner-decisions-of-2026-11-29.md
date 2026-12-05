@@ -61,9 +61,12 @@ Recorded so no question answered here is asked again.
 9. **The ten-minute cadence of (A) is the product, not a heal** (lead, 2026-11-29, reversible): the rule
    "idempotence from durable state, never from a clock" governs a clock standing in for a fact; this one
    decides how often an iPhone may look, and decides nothing about mail - what is new stays the device's
-   durable cursor. What IS state is durable: the round a replica claimed (`mail_check_round`, a
-   compare-and-set on the database clock, so a deploy's overlapping replicas never send one round twice)
-   and the subscription.
+   durable cursor. What IS state is durable: the slot a replica claimed (`mail_check_round`, a
+   compare-and-set on the database clock, so a deploy's overlapping replicas never send one slot twice)
+   and the subscription. A round is cut into ten one-minute slots, each waking the iPhones whose device
+   id hashes to it, so the relay never takes every subscriber at once (review of #4265, 2026-12-05).
+   "Every ten minutes" is what is SENT; what wakes is iOS's to decide.
 
-Items 3 to 5 and 7 close a question, so no backlog entry follows. The parked media-cache question of #4223 is not on this branch's
-`open-questions.md`; whoever merges it second closes that entry and points it here.
+Items 3 to 5 and 7 close a question, so no backlog entry follows. They do not settle the media cache's other parked question,
+whether the sole copies count against the cap ([open questions](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap-parked-2026-11-28)):
+it stays parked there for the owner.

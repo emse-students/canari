@@ -2336,17 +2336,29 @@ static void CanariMailRefreshPageAppeared(void) {
   for (void (^run)(void) in runs) run();
 }
 
-/// The page's answer to one check. The script AWAITS the hook's readiness
-/// (`__canariMailRefreshReady`, or the `canari:mail-refresh-ready` event `mailWatch.svelte.ts`
-/// dispatches once its facts are read): a page still starting is waited for, never answered "absent".
+/// The page's answer to one check, ask `token` (an argument of `callAsyncJavaScript`). The script
+/// AWAITS the hook's readiness (`__canariMailRefreshReady`, or the `canari:mail-refresh-ready` event
+/// `mailWatch.svelte.ts` dispatches once its facts are read): a page still starting is waited for,
+/// never answered "absent". The hook refuses (`expired`) an ask whose token expired meanwhile.
 static NSString *const kCanariMailRefreshScript =
     @"if (window.__canariMailRefreshReady !== true) {"
      "  await new Promise((r) => window.addEventListener('canari:mail-refresh-ready', () => r(), { once: true }));"
      "}"
-     "return await window.__canariMailRefresh();";
+     "return await window.__canariMailRefresh(token);";
 
-/// Ends the page's check in flight when the budget that asked for it expires (`abortBackgroundRefresh`).
-static NSString *const kCanariMailRefreshAbortScript = @"window.__canariMailRefreshAbort?.();";
+/// The budget of ask `token` ended, ORDERED against the ask (`abortBackgroundRefresh`): with the hook
+/// loaded, the page abandons the check that serves the ask, or records the token so the ask is
+/// refused when it begins; before the hook exists (a cold launch whose ask still awaits readiness),
+/// the token is recorded HERE, in the set the hook reads, so that ask never begins a check.
+static NSString *const kCanariMailRefreshAbortScript =
+    @"if (typeof window.__canariMailRefreshAbort === 'function') {"
+     "  window.__canariMailRefreshAbort(token);"
+     "} else {"
+     "  (window.__canariMailExpired ??= new Set()).add(token);"
+     "}";
+
+/// The asks made in this process, so each carries its own token. Main queue only.
+static NSUInteger g_mailCheckAsks = 0;
 
 CanariMailCheckExpire CanariRunMailCheck(NSString *origin, CanariMailCheckDone done) {
   __block BOOL completed = NO;
@@ -2360,6 +2372,7 @@ CanariMailCheckExpire CanariRunMailCheck(NSString *origin, CanariMailCheckDone d
     complete(YES, @"not-wanted");
     return ^(__unused NSString *why) {};
   }
+  NSNumber *token = @(++g_mailCheckAsks);
   void (^ask)(void) = [^{
     WKWebView *webView = CanariFindWebView();
     if (webView == nil) {
@@ -2367,7 +2380,7 @@ CanariMailCheckExpire CanariRunMailCheck(NSString *origin, CanariMailCheckDone d
       return;
     }
     [webView callAsyncJavaScript:kCanariMailRefreshScript
-                       arguments:@{}
+                       arguments:@{@"token" : token}
                          inFrame:nil
                   inContentWorld:WKContentWorld.pageWorld
                completionHandler:^(id result, NSError *error) {
@@ -2375,9 +2388,14 @@ CanariMailCheckExpire CanariRunMailCheck(NSString *origin, CanariMailCheckDone d
                    complete(NO, @"page-error");
                    return;
                  }
-                 BOOL ran = [result isKindOfClass:[NSString class]] && [result isEqualToString:@"done"];
-                 BOOL off = [result isKindOfClass:[NSString class]] && [result isEqualToString:@"off"];
-                 complete(ran || off, ran ? @"page-done" : (off ? @"page-off" : @"page-not-done"));
+                 NSString *answer = [result isKindOfClass:[NSString class]] ? result : @"";
+                 // `watching`: the page's loop is the watch (the app on screen) - nothing was read for
+                 // this wake, so it is a success that reports no new data, never `page-done`.
+                 if ([answer isEqualToString:@"done"]) complete(YES, @"page-done");
+                 else if ([answer isEqualToString:@"off"]) complete(YES, @"page-off");
+                 else if ([answer isEqualToString:@"watching"]) complete(YES, @"page-watching");
+                 else if ([answer isEqualToString:@"expired"]) complete(NO, @"page-expired");
+                 else complete(NO, @"page-not-done");
                }];
   } copy];
   if (CanariFindWebView() == nil) {
@@ -2392,10 +2410,15 @@ CanariMailCheckExpire CanariRunMailCheck(NSString *origin, CanariMailCheckDone d
     BOOL waiting = [g_pendingMailChecks indexOfObjectIdenticalTo:ask] != NSNotFound;
     [g_pendingMailChecks removeObjectIdenticalTo:ask];
     if (!completed && !waiting) {
-      // The page was asked and has not answered: its check is abandoned there too
-      // (`abortBackgroundRefresh`, mailWatch.svelte.ts), so a read frozen across this suspension
-      // never holds the next wake's check.
-      [CanariFindWebView() evaluateJavaScript:kCanariMailRefreshAbortScript completionHandler:nil];
+      // The page was asked and has not answered: its check is abandoned there too - or, when it has
+      // not begun yet, refused when it does (`abortBackgroundRefresh`, mailWatch.svelte.ts) - so a
+      // read frozen across this suspension never holds the next wake's check. Sent AFTER the ask on
+      // the same page, so the page sees the ask's token expire before or as it would begin.
+      [CanariFindWebView() callAsyncJavaScript:kCanariMailRefreshAbortScript
+                                     arguments:@{@"token" : token}
+                                       inFrame:nil
+                                inContentWorld:WKContentWorld.pageWorld
+                             completionHandler:nil];
     }
     complete(NO, why);
   };

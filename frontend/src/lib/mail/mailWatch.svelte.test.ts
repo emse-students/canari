@@ -40,7 +40,9 @@ import {
   backgroundRefreshWanted,
   CursorEraseOrder,
   eraseCursorOnceStopped,
+  askBackgroundRefresh,
   joinBackgroundRefresh,
+  mailCheckPushWanted,
   mailTabOnScreen,
   nativeCopyLeftBecause,
   nativeOwnsWatch,
@@ -345,6 +347,70 @@ describe('joinBackgroundRefresh (one check at a time)', () => {
     abortBackgroundRefresh('the native budget expired');
     const run = vi.fn(async () => 'done' as const);
     expect(await joinBackgroundRefresh(null, run)).toBe('done');
+  });
+});
+
+describe('askBackgroundRefresh (the native ask, ordered against its expiry)', () => {
+  it('an ask whose budget ended BEFORE it began starts no check, and its token is consumed', async () => {
+    const run = vi.fn(async () => 'done' as const);
+    // The cold launch: the expiry lands while the ask still awaits the hook's readiness.
+    abortBackgroundRefresh('the native budget expired', 41);
+    expect(await askBackgroundRefresh(41, null, false, run)).toBe('expired');
+    expect(run).not.toHaveBeenCalled();
+    // Consumed: the same token never refuses twice, and another ask runs.
+    expect(await askBackgroundRefresh(42, null, false, run)).toBe('done');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('a token the native side recorded itself, before this module loaded, is refused the same way', async () => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    (g.__canariMailExpired as Set<number> | undefined)?.clear();
+    g.__canariMailExpired = new Set([51]);
+    const run = vi.fn(async () => 'done' as const);
+    expect(await askBackgroundRefresh(51, null, false, run)).toBe('expired');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('the expiry of an ask its check serves abandons that check; another ask expiring does not', async () => {
+    let signal: AbortSignal | null = null;
+    const frozen = vi.fn((_f: unknown, s: AbortSignal) => {
+      signal = s;
+      return new Promise<'done'>(() => undefined);
+    });
+    const first = askBackgroundRefresh(61, null, false, frozen);
+    const joined = askBackgroundRefresh(62, null, false, frozen);
+    expect(frozen).toHaveBeenCalledTimes(1);
+    // 63 has not begun: recorded, and the check in flight is left alone.
+    abortBackgroundRefresh('the native budget expired', 63);
+    expect(signal!.aborted).toBe(false);
+    // 62 joined it: its budget ending abandons the check (its signal closes the read).
+    abortBackgroundRefresh('the native budget expired', 62);
+    expect(signal!.aborted).toBe(true);
+    expect(await first).toBe('failed');
+    expect(await joined).toBe('failed');
+    expect(await askBackgroundRefresh(63, null, false, frozen)).toBe('expired');
+  });
+
+  it('while the waiting loop runs, a wake reads nothing and says so (never "done")', async () => {
+    const run = vi.fn(async () => 'done' as const);
+    expect(await askBackgroundRefresh(71, null, true, run)).toBe('watching');
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('mailCheckPushWanted (the iPhone asks to be woken only when a woken check can open the mailbox)', () => {
+  it('an open mailbox whose password is NOT remembered does not subscribe', () => {
+    expect(mailCheckPushWanted(facts({ remembered: false }), null)).toBe(false);
+  });
+
+  it('a remembered password, the switch on and every fact read: subscribed', () => {
+    expect(mailCheckPushWanted(facts({ remembered: true }), null)).toBe(true);
+  });
+
+  it('the switch off or the mail off server-side unsubscribes; an unread fact leaves it', () => {
+    expect(mailCheckPushWanted(facts({ wanted: false }), null)).toBe(false);
+    expect(mailCheckPushWanted(facts({ mailOn: false }), null)).toBe(false);
+    expect(mailCheckPushWanted(facts({ client: null }), null)).toBeNull();
   });
 });
 

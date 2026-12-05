@@ -7,9 +7,10 @@
 --    dies with it - a session end, a revocation, an account erasure, an `Unregistered` prune - with no
 --    second deletion path to forget. A re-registration's upsert does not name it, so it survives a
 --    token rotation of the same row; a NEW row starts false and the device states it again.
--- 2. `mail_check_round`: ONE row holding the last round of that push a replica claimed. The claim is
---    a compare-and-set on it (`claimMailCheckRound`), so two replicas - a deploy's overlap - never send
---    one round twice. Durable, so a restart inside a round does not send it again either.
+-- 2. `mail_check_round`: ONE row holding the last SLOT of that push a replica claimed (a round is cut
+--    into one-minute slots, each waking the tenth of the iPhones whose device id hashes to it). The
+--    claim is a compare-and-set on it (`claimMailCheckSlot`), so two replicas - a deploy's overlap -
+--    never send one slot twice. Durable, so a restart inside a slot does not send it again either.
 --
 -- Additive: a column with a constant default (no table rewrite since PostgreSQL 11), a partial index,
 -- a new table. Idempotent: IF NOT EXISTS, ON CONFLICT DO NOTHING. lock_timeout: the ALTER takes
@@ -29,9 +30,9 @@ CREATE INDEX IF NOT EXISTS "IDX_push_token_mail_check"
 
 CREATE TABLE IF NOT EXISTS mail_check_round (
   id smallint PRIMARY KEY,
-  round bigint NOT NULL
+  slot bigint NOT NULL
 );
 
-INSERT INTO mail_check_round (id, round) VALUES (1, 0) ON CONFLICT (id) DO NOTHING;
+INSERT INTO mail_check_round (id, slot) VALUES (1, 0) ON CONFLICT (id) DO NOTHING;
 
 COMMIT;

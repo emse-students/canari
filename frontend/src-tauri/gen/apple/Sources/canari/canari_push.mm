@@ -5553,6 +5553,9 @@ static void CanariHandleMailCheckFrame(void (^done)(UIBackgroundFetchResult)) {
       if (finished) return;
       finished = YES;
       done(result);
+      // The expiry block holds the check's completion, which holds this block: released here, so
+      // nothing outlives the check (the system also releases its expiration handler at the end).
+      expire = nil;
       if (task != UIBackgroundTaskInvalid) {
         [app endBackgroundTask:task];
         task = UIBackgroundTaskInvalid;
@@ -5578,6 +5581,8 @@ static void CanariHandleMailCheckFrame(void (^done)(UIBackgroundFetchResult)) {
                       : ([why isEqualToString:@"page-done"] ? UIBackgroundFetchResultNewData
                                                             : UIBackgroundFetchResultNoData));
     });
+    // A check that ended at once (not wanted) finished before its expiry was assigned: released too.
+    if (finished) expire = nil;
   });
 }
 

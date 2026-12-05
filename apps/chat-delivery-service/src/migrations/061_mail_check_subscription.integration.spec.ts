@@ -24,7 +24,7 @@ import { DataSource } from 'typeorm';
 import { PushController } from '../controllers/push.controller';
 import { InternalController } from '../controllers/internal.controller';
 import { PushToken } from '../entities/push-token.entity';
-import { claimMailCheckRound, findMailCheckDestinations } from '../utils/mail-check';
+import { claimMailCheckSlot, findMailCheckDestinations } from '../utils/mail-check';
 import { deleteAccountPushTokens } from '../utils/push-envelope';
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
@@ -134,7 +134,7 @@ maybe('migration 061 and the mail-check subscription against PostgreSQL', () => 
     await ds.query('TRUNCATE push_token');
   });
 
-  it('adds the column (false on every existing row), the partial index and the seeded round row', async () => {
+  it('adds the column (false on every existing row), the partial index and the seeded slot row', async () => {
     const idx = (await ds.query(
       `SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND indexname = 'IDX_push_token_mail_check'`,
       [schema]
@@ -142,17 +142,18 @@ maybe('migration 061 and the mail-check subscription against PostgreSQL', () => 
     expect(idx[0]?.indexdef).toMatch(/WHERE \("mailCheck" AND/);
     const declared = ds.getMetadata(PushToken).indices.map((i) => i.name);
     expect(declared).toContain('IDX_push_token_mail_check');
-    expect(await ds.query(`SELECT id, round FROM mail_check_round`)).toEqual([
-      { id: 1, round: expect.anything() },
+    expect(await ds.query(`SELECT id, slot FROM mail_check_round`)).toEqual([
+      { id: 1, slot: expect.anything() },
     ]);
   });
 
   it('a subscription survives a re-registration of the same row, and only iOS rows take one', async () => {
-    await register('user-A', 'phone', 'apns-1', SID_A);
+    // The registration answers what the row holds, so the device states its want only when needed.
+    expect(await register('user-A', 'phone', 'apns-1', SID_A)).toMatchObject({ mailCheck: false });
     await push.setMailCheck({ deviceId: 'phone', subscribed: true }, 'user-A');
     expect(await subscribed()).toEqual(['user-A/phone']);
 
-    await register('user-A', 'phone', 'apns-2', SID_A);
+    expect(await register('user-A', 'phone', 'apns-2', SID_A)).toMatchObject({ mailCheck: true });
     expect(await subscribed()).toEqual(['user-A/phone']);
 
     await push.registerPushToken(
@@ -186,13 +187,13 @@ maybe('migration 061 and the mail-check subscription against PostgreSQL', () => 
     expect(await subscribed()).toEqual([]);
   });
 
-  it('two replicas claiming the same round at once: exactly one wins, and the round is not claimed again', async () => {
-    await ds.query(`UPDATE mail_check_round SET round = 0`);
+  it('two replicas claiming the same slot at once: exactly one wins, and the slot is not claimed again', async () => {
+    await ds.query(`UPDATE mail_check_round SET slot = 0`);
     const [a, b] = await Promise.all([
-      claimMailCheckRound(ds.manager),
-      claimMailCheckRound(ds.manager),
+      claimMailCheckSlot(ds.manager),
+      claimMailCheckSlot(ds.manager),
     ]);
     expect([a, b].filter((r) => r !== null)).toHaveLength(1);
-    expect(await claimMailCheckRound(ds.manager)).toBeNull();
+    expect(await claimMailCheckSlot(ds.manager)).toBeNull();
   });
 });
