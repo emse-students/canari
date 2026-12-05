@@ -78,3 +78,30 @@ describe('trackedFetch counts as answered only a response proven to come from ou
     }
   });
 });
+
+describe('an unproven answer is logged by its path, never its query', () => {
+  beforeEach(() => connectivity.reset());
+
+  it("drops the query - a sender's address hash must not reach the uploaded log", async () => {
+    const lines: string[] = [];
+    const spies = (['debug', 'info', 'log', 'warn', 'error'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        lines.push(args.map(String).join(' '));
+      })
+    );
+    const hash = 'ab'.repeat(32);
+    const image = () =>
+      new Response(new Uint8Array([0x89]), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      });
+    await trackedFetch(
+      vi.fn(async () => image()) as unknown as typeof fetch,
+      `/api/mls/mail/gravatar?h=${hash}`,
+      {}
+    );
+    spies.forEach((s) => s.mockRestore());
+    expect(lines.some((l) => l.includes('/api/mls/mail/gravatar'))).toBe(true);
+    expect(lines.join('\n')).not.toContain(hash);
+  });
+});

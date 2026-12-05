@@ -43,7 +43,8 @@ describe('core-service refusal codes', () => {
         {} as AccountErasureService,
         sessions as unknown as AuthSessionsService,
         {} as AlumniMergeService,
-        {} as never // AlumniDuplicateQueue: the duplicates route is not under test
+        {} as never, // AlumniDuplicateQueue: the duplicates route is not under test
+        {} as never // PlatformService: the mail-senders route is not under test
       );
       return { controller, users, sessions };
     };

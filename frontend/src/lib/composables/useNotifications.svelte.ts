@@ -1052,6 +1052,8 @@ export function useNotifications() {
     tag: string;
     title: string;
     body: string;
+    /** The web banner's icon: the sender's Canari face (mail D13). Ignored by the Tauri plugin. */
+    icon?: string;
     open: () => void;
   }): Promise<boolean> {
     if (isTauriRuntime()) {
@@ -1071,8 +1073,9 @@ export function useNotifications() {
     const shown = new Notification(notice.title, {
       body: notice.body,
       tag: notice.tag,
-      // The school-mail banner (not a system notice): the app's own icon, as the page's favicon.
-      icon: CANARI_NOTIFICATION_ICON_SRC,
+      // The school-mail banner (not a system notice): the sender's Canari face when the page
+      // already holds it (D13), the app's own icon otherwise, as the page's favicon.
+      icon: notice.icon ?? CANARI_NOTIFICATION_ICON_SRC,
     });
     shown.onclick = () => {
       try {

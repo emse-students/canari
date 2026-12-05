@@ -9,10 +9,12 @@ import { postAndroidMailNotice, postAndroidMailSummary } from '$lib/mobile/andro
 import { mailAppLink } from '$lib/mobile/deepLinkRoutes';
 import { m } from '$lib/paraglide/messages';
 import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
+import { avatarUrl } from '$lib/utils/avatarUrl';
 import { internalPath } from '$lib/utils/internalPath';
 import { Log } from '$lib/utils/Log';
 import { stableNotifId } from '$lib/utils/stableNotifId';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
+import { canariSenderOf } from './mailSenderFaces.svelte';
 import type { MailNoticePlan } from './mailShownRules';
 import { itemNumber } from './mailWatchCursor';
 import type { NewMail } from './mailWatcher';
@@ -47,6 +49,11 @@ export interface MailNotice {
   route: string;
   /** The app link a tap opens on Android. */
   link: string;
+  /**
+   * The Canari member who sent it, when this page ALREADY knows the sender's school address is one
+   * (D13: never asked for a notice), for the web banner's icon; `null` otherwise.
+   */
+  senderMember: string | null;
 }
 
 /** The notice of `mail`, or `null` for an item id outside this mailbox's numbering (never shown). */
@@ -62,6 +69,7 @@ export function mailNotice(mail: NewMail): MailNotice | null {
     publicTitle: m.mail_notif_public_title(),
     route: mail.conversationId ? `/mail/${encodeURIComponent(mail.conversationId)}` : '/mail',
     link: mailAppLink(mail.conversationId),
+    senderMember: canariSenderOf(mail.from?.address) || null,
   };
 }
 
@@ -101,6 +109,7 @@ function mailSummaryNotice(count: number): MailNotice {
     publicTitle: m.mail_notif_public_title(),
     route: '/mail',
     link: mailAppLink(null),
+    senderMember: null,
   };
 }
 
@@ -142,6 +151,10 @@ export async function postMailNotices(
   fresh: readonly NewMail[],
   list?: (plan: MailNoticePlan) => Promise<void>
 ): Promise<void> {
+  // The WEB banner carries the sender's face (an icon URL) ONLY from an answer this page already
+  // holds - a sender the inbox or a conversation has drawn. A new mail asks the server NOTHING
+  // (D13, charter principle 1): the watcher runs whether or not the Mail tab is on screen, and a
+  // lookup per arrival would tell the server who writes to the mailbox as each mail lands.
   const notices = fresh.map(mailNotice).filter((n): n is MailNotice => n !== null);
   if (notices.length === 0) return;
   const plan = planOf(notices);
@@ -280,6 +293,7 @@ async function raise(
     tag,
     title,
     body: notice.body,
+    icon: notice.senderMember ? avatarUrl(notice.senderMember) : undefined,
     open: () => openMailRoute(notice),
   });
   if (!raised) Log.i('MAIL-WATCH', `${tag} not notified - notifications are not allowed`);
