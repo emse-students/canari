@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { HttpException, Logger } from '@nestjs/common';
 import type { DataSource, Repository } from 'typeorm';
 import { InvalidUserIdError } from './user-id';
 import { UsersService } from './users.service';
@@ -15,7 +15,11 @@ import {
 } from './notepad';
 import { REVIEW_COHORT_BOUNDARY, ReviewCohortBoundaryException } from '../review-cohort';
 import { schoolMailDigestOf } from './school-mail-digest';
-import { MAIL_SENDER_DAILY_WARN, MailSenderVolume } from './mail-sender-volume';
+import {
+  MAIL_SENDER_DAILY_CAP,
+  MAIL_SENDER_DAILY_WARN,
+  MailSenderVolume,
+} from './mail-sender-volume';
 
 /**
  * Blocking is exercised by `user-blocks.service.spec.ts`; here it only has to be present. An
@@ -952,18 +956,29 @@ describe('UsersService.mailSendersOf', () => {
 
   it('builds its answer as own data properties: an address named `__proto__` pollutes nothing', async () => {
     const { service } = makeService(student, [{ id: 'u1', address: '__proto__@etu.emse.fr' }]);
-    const senders = await service.mailSendersOf('me', ['__proto__@etu.emse.fr']);
+    const senders = (await service.mailSendersOf('me', ['__proto__@etu.emse.fr']))!;
     expect(Object.getPrototypeOf(senders)).toBe(Object.prototype);
     expect(Object.hasOwn(senders, '__proto__@etu.emse.fr')).toBe(true);
   });
 
-  it('refuses a caller with no mail class, and asks the database nothing more', async () => {
+  it('refuses a caller with no mail class, asks the database nothing more, and says it ONCE per account', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const { service, find } = makeService({ id: 'me', mailClass: null }, []);
-    await expect(service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).rejects.toThrow(
+    for (let i = 0; i < 3; i++) {
+      await expect(service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).rejects.toThrow(
+        'only a school mailbox user'
+      );
+    }
+    await expect(service.mailSendersOf('other', ['jane.doe@etu.emse.fr'])).rejects.toThrow(
       'only a school mailbox user'
     );
     expect(find).not.toHaveBeenCalled();
+    const said = warn.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.includes('no mail class'));
+    expect(said).toHaveLength(2);
+    expect(said[0]).toContain('[MAIL_SENDER] me ');
+    expect(said[1]).toContain('[MAIL_SENDER] other ');
     warn.mockRestore();
   });
 
@@ -994,6 +1009,10 @@ describe('UsersService.mailSendersOf', () => {
     const said = warn.mock.calls.filter(([line]) => String(line).includes('held by 2 accounts'));
     expect(said).toHaveLength(1);
     expect(String(said[0][0])).not.toContain('jane.doe');
+    // No piece of the digest either: a prefix is a handle on the address for whoever holds the key.
+    expect(String(said[0][0])).not.toContain(
+      schoolMailDigestOf('jane.doe@etu.emse.fr')!.slice(0, 8)
+    );
     warn.mockRestore();
   });
 
@@ -1040,31 +1059,76 @@ describe('UsersService.mailSendersOf', () => {
     warn.mockRestore();
   });
 
-  it('matches nothing on an estate with no digest key', async () => {
+  it('refuses (429, coded) a request past the daily cap of distinct senders, and still answers those already asked', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service } = makeService(student, [{ id: 'u1', address: 'p0@etu.emse.fr' }]);
+    for (let page = 0; page * 50 < MAIL_SENDER_DAILY_CAP; page++) {
+      const addresses = Array.from({ length: 50 }, (_, i) => `p${page * 50 + i}@etu.emse.fr`);
+      await service.mailSendersOf('me', addresses);
+    }
+    const refusal = await service
+      .mailSendersOf('me', ['p0@etu.emse.fr', 'new@etu.emse.fr'])
+      .catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(HttpException);
+    expect((refusal as HttpException).getStatus()).toBe(429);
+    expect((refusal as HttpException).getResponse()).toEqual(
+      expect.objectContaining({ code: 'MAIL_SENDERS_DAILY_CAP', max: MAIL_SENDER_DAILY_CAP })
+    );
+    expect(await service.mailSendersOf('me', ['p0@etu.emse.fr'])).toEqual({
+      'p0@etu.emse.fr': 'u1',
+    });
+    // Another account has its own day.
+    expect(await service.mailSendersOf('you', ['p0@etu.emse.fr'])).toEqual({
+      'p0@etu.emse.fr': 'u1',
+    });
+    warn.mockRestore();
+  });
+
+  it('answers "cannot tell" (null), never "no member", on an estate with no digest key', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     delete process.env.SCHOOL_MAIL_DIGEST_KEY;
     const { service, find } = makeService(student, []);
-    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toEqual({});
+    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toBeNull();
     expect(find).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 });
 
 describe('MailSenderVolume', () => {
+  const digestOf = (i: number) => i.toString(16).padStart(16, '0').padEnd(64, '0');
+  const day1 = new Date('2026-11-30T10:00:00Z');
+
   it('counts distinct digests per account per UTC day, says each account once, and a new day starts over', () => {
     const volume = new MailSenderVolume();
-    const day1 = new Date('2026-11-30T10:00:00Z');
-    const digests = Array.from({ length: MAIL_SENDER_DAILY_WARN }, (_, i) =>
-      i.toString(16).padStart(16, '0').padEnd(64, '0')
-    );
-    expect(volume.record('a', digests, day1)).toBeNull();
+    const digests = Array.from({ length: MAIL_SENDER_DAILY_WARN }, (_, i) => digestOf(i));
+    const quiet = { refused: false, warnAt: null };
+    expect(volume.record('a', digests, day1)).toEqual(quiet);
     // The same ones again are not new.
-    expect(volume.record('a', digests, day1)).toBeNull();
+    expect(volume.record('a', digests, day1)).toEqual(quiet);
     // Another account has its own count.
-    expect(volume.record('b', ['f'.repeat(64)], day1)).toBeNull();
-    expect(volume.record('a', ['e'.repeat(64)], day1)).toBe(MAIL_SENDER_DAILY_WARN + 1);
-    expect(volume.record('a', ['d'.repeat(64)], day1)).toBeNull();
+    expect(volume.record('b', ['f'.repeat(64)], day1)).toEqual(quiet);
+    expect(volume.record('a', ['e'.repeat(64)], day1)).toEqual({
+      refused: false,
+      warnAt: MAIL_SENDER_DAILY_WARN + 1,
+    });
+    expect(volume.record('a', ['d'.repeat(64)], day1)).toEqual(quiet);
     const day2 = new Date('2026-12-01T00:00:01Z');
-    expect(volume.record('a', ['e'.repeat(64)], day2)).toBeNull();
+    expect(volume.record('a', ['e'.repeat(64)], day2)).toEqual(quiet);
+  });
+
+  it('refuses, recording nothing, a request that would pass the cap; the senders already seen stay open', () => {
+    const volume = new MailSenderVolume();
+    const all = Array.from({ length: MAIL_SENDER_DAILY_CAP }, (_, i) => digestOf(i));
+    expect(volume.record('a', all, day1).refused).toBe(false);
+    expect(volume.record('a', [digestOf(0), digestOf(MAIL_SENDER_DAILY_CAP)], day1)).toEqual({
+      refused: true,
+      warnAt: null,
+    });
+    expect(volume.record('a', [digestOf(0)], day1).refused).toBe(false);
+    expect(volume.record('a', [digestOf(MAIL_SENDER_DAILY_CAP)], day1).refused).toBe(true);
+    expect(
+      volume.record('a', [digestOf(MAIL_SENDER_DAILY_CAP)], new Date('2026-12-01T00:00:00Z'))
+        .refused
+    ).toBe(false);
   });
 });

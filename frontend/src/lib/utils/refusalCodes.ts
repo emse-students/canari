@@ -88,6 +88,9 @@ export function revokedDeviceOfRefusal(body: unknown): RevokedDeviceIdentity | n
  * worded on purpose" from "forgotten".
  */
 export const TYPED_ELSEWHERE_CODES: readonly string[] = [
+  // The daily cap of mail sender lookups: held for the page by `mailSenderFaces.svelte.ts`, whose
+  // faces keep their initials - never shown to anyone.
+  'MAIL_SENDERS_DAILY_CAP',
   // The notepad's retirement into "Mes notes": read by its mover as answers (`notepadMigration.ts`),
   // never shown to anyone.
   'NOTEPAD_MOVED',

@@ -157,8 +157,11 @@ userId } }` (`UsersService.mailSendersOf`):
 
 - a POST, so addresses travel in the body and never in a URL an access log keeps; no log line names
   an address (they are counted);
-- authenticated, and only for a caller WITH a mail class (403 otherwise): the school mailbox's own
-  users, who already hold the school directory;
+- open only while `platform_config.mail_mode` is `on` (the window register C33 declares; review of
+  #4289): otherwise the answer is `{ senders: {}, unknown: true }`, "cannot tell", and no address is
+  read - the same answer as an estate with no `SCHOOL_MAIL_DIGEST_KEY`;
+- authenticated, and only for a caller WITH a mail class (403 otherwise, said at warn once per
+  account per process): the school mailbox's own users, who already hold the school directory;
 - only school addresses are looked at, normalised lowercase (`readSchoolMail`, the claim's rule); the
   client sends no other (`mailClassOf`);
 - at most 50 per request (a refusal, never a truncation), 20 requests per minute per account
@@ -168,7 +171,7 @@ userId } }` (`UsersService.mailSendersOf`):
 - the pickers' visibility: an Alumni duplicate waiting for its merge is hidden as in the search and
   the directory (`applyMergingDuplicateVisibility`, D56), so its target, the same person, is the one
   match; a digest two VISIBLE rows still hold matches NOBODY (said at warn once per digest per
-  process: an ambiguity is never resolved by picking one).
+  process, naming no piece of the digest: an ambiguity is never resolved by picking one).
 
 **What the server learns, said plainly - the charter-1 trade.** Principle 1 (*your messages are
 yours*) is why the relay cannot read a mail, and this lookup is the ONE place where something of a
@@ -190,14 +193,18 @@ addresses a minute per account**: the whole school directory (719 CAS-created ac
 2026-11-27, [identity-sources](infrastructure/identity-sources.md)) can be tested by one account in
 a few minutes. The throttle bounds the pace,
 not the walk; so an account past **500 distinct school senders in a UTC day** is said at warn, once a
-day (`mail-sender-volume.ts`: a per-process ledger of 16-hex digest prefixes, keyed by the request's
+day, and a request that would take it past **2,000** is REFUSED, 429 coded `MAIL_SENDERS_DAILY_CAP`
+(review of #4289; the senders already answered that day stay answerable, so a screen keeps its
+faces, and the client holds the refusal for the page) (`mail-sender-volume.ts`: a per-process ledger of 16-hex digest prefixes, keyed by the request's
 day, never a timer; a restart can repeat the line, never miss the next day's - a durable row would be
 a write on every lookup for a report). A reader's inbox shows tens of distinct school senders a day, a
 busy association mailbox a few hundred.
 
 **Charter 6 - a block hides the face.** A block either way (`invisibleUserIdsFor`) or the review
-cohort's boundary answers "no member", the same answer as a stranger's, so the reply never tells a
-blocked person they were blocked. A member with no photo, or who removed it in MiGallery, gets the
+cohort's boundary answers "no member", the same answer as a stranger's, so no single reply tells a
+blocked person they were blocked (a reader comparing replies over time - a face there yesterday,
+gone today - can infer a change, as a chat would show it; both directions are proven against the
+real `user_blocks` query in `mail-senders-blocks.integration.spec.ts`). A member with no photo, or who removed it in MiGallery, gets the
 initials through the ordinary avatar path (seeded by their user id, as everywhere in the app; a
 sender not known to be a member is seeded by the address).
 
@@ -205,7 +212,9 @@ sender not known to be a member is seeded by the address).
 a burst asks in ONE request; an answer (a member, or none) is held for the life of the page, keyed by
 the normalised address, and forgotten when the reader changes or blocks/unblocks someone on this
 device (every face on screen then asks again; an answer to a request sent before the forget is
-dropped). A failed request is no answer: the initials stay and the next row drawn asks again. The
+dropped). A failed request is no answer: the initials stay and the next row drawn asks again. A
+refusal about the READER - 403 (no mail class) or the daily cap - is held for the page: nothing more
+is asked until the reader changes. `unknown` is held as "no member". The
 face is the shared `Avatar`, so its cache and absence ledger serve it (`userAvatarCache.ts`; the
 URL's token: [sessions](sessions.md#the-avatar-token)).
 

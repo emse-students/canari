@@ -196,6 +196,7 @@ maybe('a user write against PostgreSQL', () => {
       erasure as never,
       sessions,
       unused,
+      unused,
       unused
     );
     process.env.JWT_SECRET = JWT_SECRET;

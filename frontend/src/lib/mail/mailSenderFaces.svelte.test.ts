@@ -46,7 +46,8 @@ const json = (senders: Record<string, string>) =>
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
-  forgetMailSenderFaces();
+  // A new reader: forgets the answers AND a refusal held for the page.
+  for (const f of hooks.reader) f();
   net.calls = [];
   net.answer = () => json({});
 });
@@ -91,11 +92,47 @@ describe('mailSenderFaces', () => {
     expect(net.calls.map((c) => c.length)).toEqual([MAX_ASKED_PER_REQUEST, 3]);
   });
 
-  it('holds a 403 as an answer (no class), and a failure as no answer at all', async () => {
+  it('holds a 403 (no class) for the whole page: nothing more is asked until the reader changes', async () => {
     net.answer = () => new Response('', { status: 403 });
     await askCanariSenders(['a@etu.emse.fr']);
     expect(canariSenderOf('a@etu.emse.fr')).toBeNull();
+    await askCanariSenders(['b@etu.emse.fr']);
+    wantCanariSender('c@etu.emse.fr');
+    await tick();
+    // A block changed here forgets the answers, never the refusal.
+    for (const l of hooks.blocks) l();
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(net.calls).toEqual([['a@etu.emse.fr']]);
+    for (const f of hooks.reader) f();
+    net.answer = () => json({ 'b@etu.emse.fr': 'u2' });
+    await askCanariSenders(['b@etu.emse.fr']);
+    expect(canariSenderOf('b@etu.emse.fr')).toBe('u2');
+  });
 
+  it('holds the daily cap (429 coded) for the page, but not the per-minute throttle (429 with no code)', async () => {
+    net.answer = () => new Response('', { status: 429 });
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBeUndefined();
+    net.answer = () =>
+      new Response(JSON.stringify({ code: 'MAIL_SENDERS_DAILY_CAP', max: 2000 }), {
+        status: 429,
+      });
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBeNull();
+    await askCanariSenders(['b@etu.emse.fr']);
+    expect(net.calls).toEqual([['a@etu.emse.fr'], ['a@etu.emse.fr']]);
+  });
+
+  it('holds `unknown` (the server cannot tell) as no member, never as a match', async () => {
+    net.answer = () =>
+      new Response(JSON.stringify({ senders: { 'a@etu.emse.fr': 'u1' }, unknown: true }), {
+        status: 200,
+      });
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBeNull();
+  });
+
+  it('holds a failure as no answer at all', async () => {
     net.answer = () => new Response('', { status: 503 });
     await askCanariSenders(['b@etu.emse.fr']);
     expect(canariSenderOf('b@etu.emse.fr')).toBeUndefined();

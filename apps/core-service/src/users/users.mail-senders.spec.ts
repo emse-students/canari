@@ -9,6 +9,7 @@ import {
   MAX_MAIL_SENDERS,
 } from './users.controller';
 import type { UsersService } from './users.service';
+import type { PlatformService } from '../platform/platform.service';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard';
 
@@ -18,8 +19,9 @@ import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard'
  * The decision is `UsersService.mailSendersOf`, covered in `users.service.spec.ts`.
  */
 describe('POST /users/mail-senders', () => {
-  function makeController() {
+  function makeController(mailMode: 'on' | 'off' = 'on') {
     const mailSendersOf = jest.fn().mockResolvedValue({ 'jane.doe@etu.emse.fr': 'u1' });
+    const getConfig = jest.fn().mockResolvedValue({ mailMode });
     const controller = new UsersController(
       { mailSendersOf } as unknown as UsersService,
       ...(Array.from({ length: 8 }, () => ({})) as [
@@ -31,7 +33,8 @@ describe('POST /users/mail-senders', () => {
         never,
         never,
         never,
-      ])
+      ]),
+      { getConfig } as unknown as PlatformService
     );
     return { controller, mailSendersOf };
   }
@@ -64,6 +67,22 @@ describe('POST /users/mail-senders', () => {
       controller.mailSenders({ addresses: ['jane.doe@etu.emse.fr'] }, 'me')
     ).resolves.toEqual({ senders: { 'jane.doe@etu.emse.fr': 'u1' } });
     expect(mailSendersOf).toHaveBeenCalledWith('me', ['jane.doe@etu.emse.fr']);
+  });
+
+  it('answers `unknown` while mail_mode is not on, and reads no address (register C33)', async () => {
+    const { controller, mailSendersOf } = makeController('off');
+    await expect(
+      controller.mailSenders({ addresses: ['jane.doe@etu.emse.fr'] }, 'me')
+    ).resolves.toEqual({ senders: {}, unknown: true });
+    expect(mailSendersOf).not.toHaveBeenCalled();
+  });
+
+  it('answers `unknown` when the service cannot tell (no digest key), never an empty match', async () => {
+    const { controller, mailSendersOf } = makeController();
+    mailSendersOf.mockResolvedValueOnce(null);
+    await expect(
+      controller.mailSenders({ addresses: ['jane.doe@etu.emse.fr'] }, 'me')
+    ).resolves.toEqual({ senders: {}, unknown: true });
   });
 
   it('refuses a body that is not a list of strings', async () => {
