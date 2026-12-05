@@ -14,3 +14,11 @@ about two hours, the subscription surviving a cold launch by a push, and `subscr
 is off. Also read: whether the page answers within the background task's budget on a COLD launch by a
 push (the unverified part). A force-quit app gets no silent push - that is path B's
 ([entry](ios-new-mail-notifications-through-the-notification-filter.md)), not a failure of this one.
+
+**Also read, in the first days after the release** (the lead, 2026-12-05): whether the school's mail
+server refuses the checks. A woken iPhone dials it ITSELF (no Canari relay), from the campus NAT in
+most cases, with a password sign-in on every cold wake, and its limits per address and per account are
+unknown ([open question](../open-questions.md#what-does-the-schools-mail-server-accept-from-one-address-and-one-account-parked-2026-12-05)).
+Read the bench iPhone's syslog and the device logs for `[MAIL-WATCH] check failed` and refused
+sign-ins (`background refresh: the mailbox did not open`) against the number of wakes; a rate that
+grows with the subscribers is the server throttling, and the answer is fewer wakes, never a retry.

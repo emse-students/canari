@@ -2081,7 +2081,8 @@ notification already uses, on mechanisms Apple documents.
 switch, the server's `mail_mode`, a mailbox a check can read) **plus a REMEMBERED password** - the
 rule of Android's sealed copy (`nativeWatchWanted`). A woken process usually starts signed out (iOS
 ended the app since), and only a remembered password lets it open the mailbox itself; without one,
-every wake would cost a push, a launch and a relay connection for no notice (review of #4265).
+every wake would cost a push, a launch and a connection to the school's mail server for no notice
+(review of #4265).
 `mailWatch.svelte.ts` hands it to `setMailCheckWanted` beside `writeMailRefreshFlag`: the flag decides
 whether a woken process checks, the subscription whether the server wakes it. iPhone only.
 
@@ -2145,64 +2146,91 @@ runs (the app on screen), a wake reads nothing: the loop is the watch (`watching
 an `AbortController` that the native expiry fires (from the push's background task and from the
 `BGAppRefreshTask`'s expiration handler alike): the joined answer settles when the check does OR when
 its budget ended. The signal reaches the read itself: `MailWatcher.checkOnce(signal)` reads over its
-**own connection** (`openWaitChannel`, declared a watcher on the relay), and the abort closes it, so the
+**own connection** (`openWaitChannel`), and the abort closes it, so the
 call in flight fails `closed` instead of only losing the race; a call not yet sent when the abort lands
 is never sent (a closed client would reopen for it). A read frozen across a suspension therefore never
 holds `readAndNotify`'s delta chain, behind which every later check and the waiting loop queue.
 
+**The abort frees the sign-in too.** A cold launch signs in before it checks (`session.resume()`), on
+the screens' connection and through the ONE renewal every later wake joins (`renewOnce`). An abort
+landing during it CUTS that connection (`MailSession.abandonConnection`, a `close`: the next call
+opens a new one), so a sign-in request frozen across the suspension fails, the renewal settles, and
+the next wake signs in afresh instead of joining it. The token and the remembered password are
+untouched.
+
+**One expiry ends every ask the check serves.** The asks a check joined share its answer, so the
+expiry of ANY of them - the push's background task, or the system refresh's task - abandons the check,
+and every joined ask settles `failed` at once, not only the one whose budget ended. Deliberate: the
+budget that ended is the process's, which iOS suspends next, so a read kept for the other asks would
+be frozen with it; their next wake runs its own check.
+
 ### The server: slots of a round, not timers
 
-`MailCheckPushService` (chat-delivery). A round (`MAIL_CHECK_PERIOD_SECONDS`, 600) is cut into ten
-one-minute **slots** (`MAIL_CHECK_SLOT_SECONDS`, `MAIL_CHECK_SLOTS_PER_ROUND`). Every replica ticks
-every `MAIL_CHECK_TICK_MS` (10 s); a tick **claims the current slot** in the database
-(`claimMailCheckSlot`): one statement, a compare-and-set on the single `mail_check_round` row that
-writes the slot only when the stored one is LOWER. The slot is the DATABASE clock's epoch seconds over
-60, floored - one clock for every replica; its round and its index in it follow
-(`mailCheckSlotParts`). Several ticks per slot, so a timer drifting across a slot boundary never skips
-one (the slot's later ticks find it claimed). So:
+`MailCheckPushService` (chat-delivery). A round (`MAIL_CHECK_PERIOD_SECONDS`, 600) is cut into sixty
+ten-second **slots** (`MAIL_CHECK_SLOT_SECONDS`, `MAIL_CHECK_SLOTS_PER_ROUND`; the lead's decision of
+2026-12-05, reversible). Every replica ticks every `MAIL_CHECK_TICK_MS` (5 s, two ticks per slot); a
+tick **claims the current slot** in the database (`claimMailCheckSlot`): one statement, a
+compare-and-set on the single `mail_check_round` row that writes the slot only when the stored one is
+LOWER. The slot is the DATABASE clock's epoch seconds over 10, floored - one clock for every replica;
+its round and its index in it follow (`mailCheckSlotParts`). Two ticks per slot, so a timer drifting
+across a slot boundary never skips one (the slot's second tick finds it claimed). So:
 
 - **two replicas never double-send**: a deploy's overlap (`canari.deploy.replace: overlap`) runs two
   ticks in one slot, the row lock serialises them, and the second finds the slot written;
 - a process restarted inside a slot does not send it again;
 - a tick never overlaps the previous one in its process (a skipped tick says so at WARN);
 - **a replica crashing between the claim and the sends loses that one slot**, and a slot no replica
-  ticked in (every replica down for a minute) is not caught up: its phones are woken at the next round,
-  ten minutes later. No clock heals it; the cost is one round of latency, never a lost or a doubled
-  notice (the cursor is the device's).
+  ticked in is not caught up: its phones are woken at the next round, ten minutes later. No clock
+  heals it; the cost is one round of latency, never a lost or a doubled notice (the cursor is the
+  device's);
+- the same statement reads the stored slot as it was BEFORE the claim, so a refusal says why:
+  `taken` (already claimed - the ordinary answer of every second tick) or `ahead` (the stored slot is
+  later than the clock's: no ordinary path writes it, it blocks every claim until the clock passes it,
+  and it is said at ERROR once per stored value).
 
 **Each iPhone is woken in ONE slot of each round**: `mailCheckSlotOf(deviceId)` is the first four bytes
-of the SHA-256 of its device id, modulo 10 - a pure function, the same on every replica, at every
+of the SHA-256 of its device id, modulo 60 - a pure function, the same on every replica, at every
 round, across a token rotation (the row keeps its device id) and a restart. Every device falls in
-exactly one slot, so a round whose ten slots are claimed wakes each subscriber exactly once
-(`mail-check-push.service.spec.ts` sends a round's ten slots to 200 phones and finds each once).
+exactly one slot, so a round whose sixty slots are claimed wakes each subscriber exactly once
+(`mail-check-push.service.spec.ts` sends a round's sixty slots to 600 phones and finds each once).
 
-### Spread over the round: the burst arithmetic
+### Spread over the round: what one address costs the school's mail server
 
-What a woken phone costs the relay (review of #4265, 2026-12-05): ONE WebSocket upgrade for the check's
-own connection (`?use=watch`), and a second on a cold launch that signs in first over the screens'
-connection - **at most 2 requests and 2 connections per phone**, held for the few seconds of a check.
-The limits it meets ([the relay](#the-relay)):
+**There is no Canari relay on this path.** In the app, `platformTransport` (`connect.ts`) is the
+NATIVE socket (`tauriSocketTransport`): a woken iPhone dials the school's mail server (Partage) itself,
+from its own network. The relay and its limits (nginx's per-address rate, the gateway's connection
+caps) serve the WEB client only and never see these checks. What the slots protect is therefore the
+school's mail server, which Canari never configures and must stay gentle with (lot 5 refused), seen
+from ONE address: the campus NAT, behind which most subscribers sit.
 
-| Limit | Value | Keyed on |
-| --- | --- | --- |
-| nginx `limit_req` | `rate=10r/s burst=100 nodelay` | the client ADDRESS - the campus is ONE NAT |
-| `MAX_MAIL_CONNECTIONS` | 400 concurrent | the gateway process |
-| `MAX_MAIL_WATCHERS` | 300 of them for watchers | the gateway process |
+What one woken iPhone costs it (review of #4265, 2026-12-05):
 
-With **N** subscribed iPhones, all behind the campus NAT (the worst case):
+| The process when the push lands | TLS handshakes | Password sign-ins (`AuthRequest`) | SOAP requests of the check |
+| --- | --- | --- | --- |
+| still in memory, mailbox open (suspended, not ended) | 1 (the check's own connection) | 0 | 1 `SearchRequest` page, more only when more than a page is new |
+| ended by iOS since (a COLD launch by the push) | 2 (the sign-in's, on the screens' connection, then the check's own) | **1** (the session token lives in memory only, so a cold launch always signs in with the remembered password) | the same, plus the sign-in's `GetInfoRequest` |
 
-- **Without slots** (the first draft), one round woke N phones in the same second: 2N requests against
-  a burst of 100, so **from N = 50** a round's later phones were refused `429` - and every Canari user
-  behind that NAT with them, screens included, for the seconds the bucket took to refill.
-- **With slots**, a slot wakes about N/10 phones: 2N/10 requests in the same second fit the burst while
-  **N <= 500**, and the bucket refills 600 requests in the minute before the next slot. The 300
-  watcher places hold N/10 checks at once while N <= 3,000 (one watcher place each; the sign-in's
-  connection is a screen's, among the 100 kept for screens).
-- APNs and iOS also deliver over seconds, not at one instant, so the real burst is lower; these are
-  the bounds when every phone of a slot wakes at once.
+With **N** subscribed iPhones behind the campus NAT, and the WORST case of every wake a cold launch:
 
-Past about 500 subscribers on one NAT the burst, not the round, is the limit: the answer is more
-slots (the period is the owner's, the slot length is ours), never a retry.
+- **per slot** (the burst, from one address, within a few seconds): about N/60 phones, so **N/30 TLS
+  handshakes and N/60 password sign-ins**. For N = 300: 10 handshakes and 5 sign-ins; for N = 1,000:
+  about 33 and 17.
+- **per round** (ten minutes): 2N handshakes and N sign-ins, at an even N/300 handshakes per second -
+  1 a second for N = 300.
+- **per account**: one sign-in per cold wake, so up to six an hour and 144 a day from one iPhone that
+  iOS keeps ending - each one a real sign-in on the school's server.
+- Without slots (the first draft) the same 2N handshakes and N sign-ins left in ONE burst: 600
+  handshakes and 300 sign-ins in a few seconds for N = 300. With ten one-minute slots (the second
+  draft), 60 and 30.
+
+APNs and iOS also deliver over seconds, not at one instant, so the real burst is lower; these are the
+bounds when every phone of a slot wakes at once. **What the school's server accepts per address and
+per account is not known** (no documented limit, and we never ask it by testing): parked in
+[open-questions](open-questions.md#what-does-the-schools-mail-server-accept-from-one-address-and-one-account-parked-2026-12-05),
+and read on the server's answers in the first days after the release (the
+[reading entry](backlog.d/reading-owed-iphone-periodic-mail-check.md)). A refusal it answers is
+classified like any mail failure (`classifyMailFailure`) and logged by the check, never retried by it:
+the next wake is the next round.
 
 ### What the server sends
 
@@ -2231,7 +2259,9 @@ FCM call, and **one answer handled per token**:
   `lastPushSentAt`**: that column answers "when was this device last sent something it shows or acts
   on", and a push every ten minutes would overwrite that answer with a cadence;
 - ONE line per slot (`round`, `slot`, `subscribed`, `sent`, `failed`, `pruned`): at WARN when any
-  failed, at LOG when someone is subscribed, at DEBUG for an empty slot. Never a line per device sent.
+  failed (a prune follows a failure), at DEBUG otherwise - a slot is ten seconds, and six INFO lines a
+  minute saying "all sent" would be noise; the day's counts are in `push_delivery_daily`. Never a line
+  per device sent.
 
 ### Why a clock is allowed here
 
@@ -2259,9 +2289,10 @@ the answer is "more or less latency", which is exactly what it was chosen for.
 ### Tests
 
 - `mail-check-push.service.spec.ts`: one silent push per subscribed iPhone carrying only its type; a
-  slot wakes only its own phones, and a round's ten slots wake every phone exactly once, no slot near
-  the whole; a device id falls in one slot, always the same; our misconfiguration is one line per
-  slot; a slot another replica claimed sends nothing; `mail_mode` off wakes nobody; an unknown mode is never
+  slot wakes only its own phones, and a round's sixty slots wake every phone exactly once, no slot
+  near three times its share; a device id falls in one slot, always the same; a stored slot ahead of
+  the clock is accused once and an ordinary refusal not at all; an all-sent slot logs at DEBUG; our
+  misconfiguration is one line per slot; a slot another replica claimed sends nothing; `mail_mode` off wakes nobody; an unknown mode is never
   guessed; no Firebase claims nothing, said once; a refusal logged per device and costing the others
   nothing; `Unregistered` deletes the row by id AND token, and never a token registered since;
   batches of the FCM ceiling; a batch refused whole prunes nothing; an overlapping tick claims nothing; the claim's SQL on the

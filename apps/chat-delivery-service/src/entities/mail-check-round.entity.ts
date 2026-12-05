@@ -14,7 +14,7 @@ export class MailCheckRound {
 
   /**
    * The slot last claimed: the database clock's epoch seconds divided by the slot's length
-   * (`MAIL_CHECK_SLOT_SECONDS`), floored. Its round and its index in it follow (`mailCheckSlotParts`).
+   * (`MAIL_CHECK_SLOT_SECONDS`, ten), floored. Its round and its index in it follow (`mailCheckSlotParts`).
    * A bigint, read as a string by the driver.
    */
   @Column({ type: 'bigint' })

@@ -299,6 +299,44 @@ describe('backgroundRefresh', () => {
     expect(await backgroundRefresh(f as never)).toBe('not_ready');
   });
 
+  it('an abandon during the sign-in CUTS its connection: the frozen renewal fails, the next wake signs in afresh', async () => {
+    let fail: (err: unknown) => void = () => undefined;
+    const session = {
+      state: { kind: 'signed_out' },
+      // A sign-in frozen across the suspension: it ends only when its connection is cut.
+      resume: vi.fn(
+        () =>
+          new Promise<boolean>((_resolve, reject) => {
+            fail = reject;
+          })
+      ),
+      abandonConnection: vi.fn(() => fail(new Error('mail transport closed'))),
+    };
+    const f = { ...facts(), client: { userId: 'u1', session } };
+    const abort = new AbortController();
+    const answer = backgroundRefresh(f as never, abort.signal);
+    await vi.waitFor(() => expect(session.resume).toHaveBeenCalled());
+    abort.abort();
+    expect(session.abandonConnection).toHaveBeenCalledTimes(1);
+    expect(await answer).toBe('failed');
+    // Once settled, the listener is gone: a later abort of the same signal cuts nothing more.
+    abort.signal.dispatchEvent(new Event('abort'));
+    expect(session.abandonConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it('a sign-in that ends before any abandon leaves the connection alone', async () => {
+    const session = {
+      state: { kind: 'signed_out' },
+      resume: vi.fn(async () => false),
+      abandonConnection: vi.fn(),
+    };
+    const f = { ...facts(), client: { userId: 'u1', session } };
+    const abort = new AbortController();
+    expect(await backgroundRefresh(f as never, abort.signal)).toBe('not_ready');
+    abort.abort();
+    expect(session.abandonConnection).not.toHaveBeenCalled();
+  });
+
   it('a mailbox that needs its password is "not_ready", and nothing is read', async () => {
     const session = { state: { kind: 'signed_out' }, resume: vi.fn(async () => false) };
     const f = { ...facts(), client: { userId: 'u1', session } };

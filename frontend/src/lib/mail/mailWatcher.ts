@@ -378,7 +378,10 @@ export class MailWatcher {
       return 'done';
     } catch (err) {
       const failure = classifyMailFailure(err);
-      Log.w('MAIL-WATCH', `check failed (${failure.kind}, ${failure.code})`);
+      // Closed by its own abandon: the expected end of an abort, said once above when it closed.
+      if (signal?.aborted)
+        Log.i('MAIL-WATCH', `check abandoned (${failure.kind}, ${failure.code})`);
+      else Log.w('MAIL-WATCH', `check failed (${failure.kind}, ${failure.code})`);
       return 'failed';
     } finally {
       signal?.removeEventListener('abort', close);

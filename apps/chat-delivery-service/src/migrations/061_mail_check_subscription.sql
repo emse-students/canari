@@ -8,7 +8,7 @@
 --    second deletion path to forget. A re-registration's upsert does not name it, so it survives a
 --    token rotation of the same row; a NEW row starts false and the device states it again.
 -- 2. `mail_check_round`: ONE row holding the last SLOT of that push a replica claimed (a round is cut
---    into one-minute slots, each waking the tenth of the iPhones whose device id hashes to it). The
+--    into sixty ten-second slots, each waking the iPhones whose device id hashes to it). The
 --    claim is a compare-and-set on it (`claimMailCheckSlot`), so two replicas - a deploy's overlap -
 --    never send one slot twice. Durable, so a restart inside a slot does not send it again either.
 --

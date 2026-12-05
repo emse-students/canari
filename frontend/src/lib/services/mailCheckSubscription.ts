@@ -7,8 +7,9 @@
  * THE WANT IS THE DEVICE'S, AND THE SERVER'S COLUMN FOLLOWS IT. Two facts decide what the server must
  * hold, and each event that changes one re-sends the want:
  *
- * - the want itself (`backgroundRefreshWanted`, the same READ fact that writes the background-refresh
- *   flag: the switch, the server's `mail_mode`, a mailbox that a check can read) - {@link want};
+ * - the want itself (`mailCheckPushWanted`, `mailWatch.svelte.ts`: the READ facts that write the
+ *   background-refresh flag - the switch, the server's `mail_mode`, a mailbox that a check can read -
+ *   and a REMEMBERED password) - {@link want};
  * - the registration row it lives on: a registration that WROTE a row may have written a new one,
  *   which starts unsubscribed - {@link registered}. The registration's answer says what the row
  *   holds (`mailCheck`), so a launch whose registration KEPT a subscribed row - every cold launch by

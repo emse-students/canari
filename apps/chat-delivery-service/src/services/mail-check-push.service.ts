@@ -40,21 +40,21 @@ export interface MailCheckRoundReport {
  * THE iPHONE'S PERIODIC MAIL-CHECK PUSH (owner, 2026-11-29; `utils/mail-check.ts` for the why,
  * docs/wiki/mail-client-transport.md "As built - lot 4c" for the whole path).
  *
- * Every replica ticks every {@link MAIL_CHECK_TICK_MS}; a tick CLAIMS the current one-minute SLOT in
+ * Every replica ticks every {@link MAIL_CHECK_TICK_MS}; a tick CLAIMS the current ten-second SLOT in
  * the database ({@link claimMailCheckSlot}) and only the claimant sends it - so the replicas of a
  * deploy's overlap never send one slot twice, and a restart inside a slot does not send it again.
  * A slot wakes only the iPhones whose device id hashes to it ({@link mailCheckSlotOf}): each one ONCE
- * per round, and never all of them in the same second (the relay's per-address rate and connection
- * caps, `utils/mail-check.ts`). With the mail switched off server-side (`platform_config.mail_mode`),
+ * per round, and never all of them in the same second (they dial the school's mail server from one
+ * shared address, `utils/mail-check.ts`). With the mail switched off server-side (`platform_config.mail_mode`),
  * a claimed slot sends nothing.
  *
  * Each of those iPhones gets ONE silent push carrying only `type: mail_check`. A refusal is logged
  * PER DEVICE, except our own misconfiguration (credentials refused: every device fails alike), which
  * is ONE error line per slot with its count; a refusal proving the token gone (`Unregistered` - FCM's
  * `registration-token-not-registered`, or an invalid token) deletes the registration row, exactly as
- * every other push path does, and the subscription goes with it. The round's counts go to
- * `push_delivery_daily` (kind `mail_check`) and to ONE line per slot - never a line per device sent,
- * which every minute would be noise.
+ * every other push path does, and the subscription goes with it. The slot's counts go to
+ * `push_delivery_daily` (kind `mail_check`) and to ONE line per slot, at DEBUG unless something failed
+ * - never a line per device sent.
  */
 @Injectable()
 export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
@@ -62,10 +62,12 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
   private interval: ReturnType<typeof setInterval> | null = null;
   /** The tick in flight: a tick never overlaps the previous one in this process. */
   private ticking: Promise<MailCheckRoundReport | null> | null = null;
-  /** The mail mode last acted on, so a change is said once rather than every round. */
+  /** The mail mode last acted on, so a change is said once rather than every slot. */
   private lastMode: string | null = null;
   /** Whether the missing Firebase was said by this process. */
   private noFirebaseSaid = false;
+  /** The ahead stored slot last accused, so one value is said once, not at every tick. */
+  private aheadSaid: number | null = null;
 
   constructor(
     @InjectRepository(PushToken)
@@ -89,20 +91,20 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * One tick: claims the round if it is due and sends it. Never throws - a failure is logged at ERROR
-   * and the next tick tries the next round. A tick that finds the previous one still running skips,
-   * and says so: a round that outlives a tick is a fact to read, not to hide.
+   * One tick: claims the current slot if no replica has, and sends it. Never throws - a failure is
+   * logged at ERROR and a later tick tries the next slot. A tick that finds the previous one still
+   * running skips, and says so: a slot that outlives a tick is a fact to read, not to hide.
    */
   async tick(): Promise<MailCheckRoundReport | null> {
     if (this.ticking) {
       this.logger.warn(
-        '[MAIL_CHECK] the previous round is still sending - this tick claims nothing'
+        '[MAIL_CHECK] the previous slot is still sending - this tick claims nothing'
       );
       return null;
     }
     this.ticking = this.runTick()
       .catch((e: unknown) => {
-        this.logger.error(`[MAIL_CHECK] round FAILED - nothing more sent this round: ${String(e)}`);
+        this.logger.error(`[MAIL_CHECK] slot FAILED - nothing more sent this slot: ${String(e)}`);
         return null;
       })
       .finally(() => {
@@ -113,17 +115,30 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
 
   private async runTick(): Promise<MailCheckRoundReport | null> {
     // Before the claim: an estate with no Firebase (a local stack) sends no push of any kind, said
-    // at boot by `AppController` - and here once, never every round.
+    // at boot by `AppController` - and here once, never every slot.
     if (getApps().length === 0) {
       if (!this.noFirebaseSaid) {
         this.noFirebaseSaid = true;
-        this.logger.warn('[MAIL_CHECK] Firebase is not initialised - no round is claimed or sent');
+        this.logger.warn('[MAIL_CHECK] Firebase is not initialised - no slot is claimed or sent');
       }
       return null;
     }
     const manager = this.pushTokenRepo.manager;
-    const slot = await claimMailCheckSlot(manager);
-    if (slot === null) return null;
+    const claim = await claimMailCheckSlot(manager);
+    if (claim.kind === 'ahead') {
+      // No ordinary path writes a slot ahead of the clock, and it blocks every claim until the clock
+      // passes it: an ERROR, said once per stored value.
+      if (this.aheadSaid !== claim.stored) {
+        this.aheadSaid = claim.stored;
+        this.logger.error(
+          `[MAIL_CHECK] the stored slot ${claim.stored} is AHEAD of the current ${claim.current} - ` +
+            `no slot is claimed until the database clock passes it (a clock moved back, or the slot length changed)`
+        );
+      }
+      return null;
+    }
+    if (claim.kind === 'taken') return null;
+    const slot = claim.slot;
     const mode = await readMailMode(manager, this.logger);
     if (mode !== this.lastMode) {
       this.logger.log(
@@ -190,13 +205,13 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
           `device(s) code=${code} - Canari's Firebase/APNs configuration, not the devices' tokens`
       );
     }
-    // Debug when nothing is subscribed: an estate with no iPhone asking is the ordinary state, and
-    // a line every minute saying so would be noise.
+    // A slot is ten seconds: its line is DEBUG unless something failed or was pruned - six lines a
+    // minute saying "all sent" would be noise. The day's counts are in `push_delivery_daily`.
     const line =
       `[MAIL_CHECK] round=${round} slot=${claimed.index} subscribed=${report.subscribed} sent=${report.sent} ` +
       `failed=${report.failed} pruned=${report.pruned}`;
+    // A prune follows a failure, so a slot that pruned is already at WARN.
     if (report.failed > 0) this.logger.warn(line);
-    else if (report.subscribed > 0) this.logger.log(line);
     else this.logger.debug(line);
     return report;
   }

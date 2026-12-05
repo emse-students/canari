@@ -236,7 +236,8 @@ export function nativeWatchWanted(
  * as the native watcher's sealed copy ({@link nativeWatchWanted}) - every fact READ, and the password
  * REMEMBERED. A woken process usually starts signed out (iOS ended the app since), and only a
  * remembered password lets it open the mailbox itself: without one every wake would read nothing and
- * cost a push, a launch and a relay connection for no notice. `null` leaves the subscription as it is.
+ * cost a push, a launch and a connection to the school's mail server for no notice. `null` leaves the
+ * subscription as it is.
  */
 export function mailCheckPushWanted(
   facts: WatchFacts,
@@ -876,14 +877,29 @@ export async function backgroundRefresh(
   }
   const { client } = facts;
   if (client.session.state.kind !== 'ready') {
+    // THE ABORT FREES THE SIGN-IN TOO: the sign-in runs on the screens' connection, through the one
+    // renewal every later wake joins (`renewOnce`). Its budget ending while it runs CUTS that
+    // connection, so a request frozen across the suspension fails instead of holding the renewal.
+    const cut = () =>
+      client.session.abandonConnection('the background check was abandoned during the sign-in');
+    signal?.addEventListener('abort', cut, { once: true });
     try {
       if (!(await client.session.resume())) {
         Log.i('MAIL-WATCH', 'background refresh: the mailbox needs its password - nothing read');
         return 'not_ready';
       }
     } catch (err) {
+      if (signal?.aborted) {
+        Log.i(
+          'MAIL-WATCH',
+          'background refresh: the sign-in was cut by the abandon - nothing read'
+        );
+        return 'failed';
+      }
       Log.w('MAIL-WATCH', `background refresh: the mailbox did not open (${String(err)})`);
       return 'not_ready';
+    } finally {
+      signal?.removeEventListener('abort', cut);
     }
   }
   if (signal?.aborted) {

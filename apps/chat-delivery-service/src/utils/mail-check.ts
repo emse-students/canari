@@ -27,26 +27,27 @@ import type { EntityManager } from 'typeorm';
 export const MAIL_CHECK_PERIOD_SECONDS = 600;
 
 /**
- * The rounds are cut into SLOTS, and each subscribed iPhone is woken in ONE slot of each round
- * ({@link mailCheckSlotOf}), so a round never wakes every iPhone in the same second. Each woken phone
- * opens the mail relay (one WebSocket upgrade, two on a cold launch that signs in first), and the
- * relay is rate-limited per client ADDRESS - nginx `rate=10r/s burst=100` - with the campus behind ONE
- * NAT, and capped at `MAX_MAIL_CONNECTIONS` (400, 300 of them for watchers). A tenth of the
- * subscribers per slot keeps a round's burst to what those limits absorb (the arithmetic is in
+ * The rounds are cut into ten-second SLOTS, and each subscribed iPhone is woken in ONE slot of each
+ * round ({@link mailCheckSlotOf}), so a round never wakes every iPhone in the same second. A woken
+ * iPhone dials the school's mail server ITSELF, over the app's native socket - no Canari relay in
+ * between - with one or two TLS connections, and a full password sign-in when iOS had ended the app.
+ * Many of them share ONE address (the campus NAT), and the mail server's limits per address and per
+ * account are not known to us (docs/wiki/open-questions.md): a sixtieth of the subscribers per slot
+ * keeps what one address sends it in one burst as small as the round allows (the arithmetic is in
  * docs/wiki/mail-client-transport.md, "Spread over the round").
  */
-export const MAIL_CHECK_SLOT_SECONDS = 60;
+export const MAIL_CHECK_SLOT_SECONDS = 10;
 
 /** How many slots one round holds: every subscribed iPhone is woken in exactly one of them. */
 export const MAIL_CHECK_SLOTS_PER_ROUND = MAIL_CHECK_PERIOD_SECONDS / MAIL_CHECK_SLOT_SECONDS;
 
 /**
  * How often each replica asks whether a new SLOT is due. A tick is ONE cheap statement; the slot itself
- * is the database clock's ({@link claimMailCheckSlot}). Several ticks per slot, so a replica's timer
+ * is the database clock's ({@link claimMailCheckSlot}). TWO ticks per slot, so a replica's timer
  * drifting across a slot boundary never skips a slot: a slot's second tick finds it claimed and sends
  * nothing. The tick bounds how late in its slot the slot's phones are woken - never how often.
  */
-export const MAIL_CHECK_TICK_MS = 10_000;
+export const MAIL_CHECK_TICK_MS = (MAIL_CHECK_SLOT_SECONDS * 1000) / 2;
 
 /**
  * How many iPhones one FCM call carries - `sendEach`'s own ceiling. One request per device would
@@ -96,30 +97,67 @@ export function mailCheckSlotParts(slot: number): MailCheckSlot {
 }
 
 /**
- * Claims the current slot for this process, or answers `null` when it is already claimed.
+ * What a claim found: the slot is this process's to send; it was already claimed (by another replica,
+ * or by this one at an earlier tick of the slot - the ordinary answer); or the stored slot is AHEAD of
+ * the current one, which no ordinary path writes (the database clock moved back, or a slot length
+ * changed under a stored value) and which blocks every claim until the clock passes it.
+ */
+export type MailCheckClaim =
+  | { kind: 'claimed'; slot: MailCheckSlot }
+  | { kind: 'taken'; current: number }
+  | { kind: 'ahead'; stored: number; current: number };
+
+/**
+ * Claims the current slot for this process.
  *
  * ONE statement, a compare-and-set on the single `mail_check_round` row: it writes the slot only if
  * the stored one is LOWER. Two replicas ticking in the same slot - a deploy's overlap - both run it;
  * the row lock serialises them and the second finds the slot already written, so it sends nothing.
  * A process restarted inside a slot finds it written too. The slot is computed from the DATABASE's
  * clock, the one every replica shares, never from a replica's own. Upserts, so a schema built from the
- * entities (no seed row) claims too. A slot no replica ticked in (every replica down for a minute) is
- * not caught up: its devices are woken at the next round, ten minutes later - latency, never a lost
- * notice (the cursor is the device's).
+ * entities (no seed row) claims too. A slot no replica ticked in is not caught up: its devices are
+ * woken at the next round, ten minutes later - latency, never a lost notice (the cursor is the
+ * device's). The same statement reads the stored slot as it was before the claim, so a refusal says
+ * WHY ({@link MailCheckClaim}).
  *
- * @returns the slot claimed, or `null` when another claim (or an earlier one of this process) has it.
+ * @param current - The slot to claim instead of the database clock's: for a test that must not
+ *   depend on the wall clock staying inside one slot. Production passes nothing.
  */
-export async function claimMailCheckSlot(manager: EntityManager): Promise<MailCheckSlot | null> {
-  const rows: { slot?: string | number }[] = await manager.query(
-    `INSERT INTO mail_check_round (id, slot)
-       VALUES (1, floor(extract(epoch FROM now()) / $1)::bigint)
-     ON CONFLICT (id) DO UPDATE SET slot = EXCLUDED.slot
-       WHERE mail_check_round.slot < EXCLUDED.slot
-     RETURNING slot`,
-    [MAIL_CHECK_SLOT_SECONDS]
+export async function claimMailCheckSlot(
+  manager: EntityManager,
+  current?: number
+): Promise<MailCheckClaim> {
+  const rows: {
+    claimed?: string | number | null;
+    stored?: string | number | null;
+    current?: string | number;
+  }[] = await manager.query(
+    `WITH cur AS (
+         SELECT COALESCE($2::bigint, floor(extract(epoch FROM now()) / $1)::bigint) AS s
+       ), claim AS (
+         INSERT INTO mail_check_round (id, slot) SELECT 1, s FROM cur
+         ON CONFLICT (id) DO UPDATE SET slot = EXCLUDED.slot
+           WHERE mail_check_round.slot < EXCLUDED.slot
+         RETURNING slot
+       )
+       SELECT (SELECT slot FROM claim) AS claimed,
+              (SELECT slot FROM mail_check_round WHERE id = 1) AS stored,
+              (SELECT s FROM cur) AS current`,
+    [MAIL_CHECK_SLOT_SECONDS, current ?? null]
   );
-  if (rows.length === 0 || rows[0]?.slot === undefined) return null;
-  return mailCheckSlotParts(Number(rows[0].slot));
+  const row = rows[0];
+  if (!row || row.current === undefined || row.current === null) {
+    throw new Error('the mail-check claim answered no row');
+  }
+  const now = Number(row.current);
+  if (row.claimed !== null && row.claimed !== undefined) {
+    return { kind: 'claimed', slot: mailCheckSlotParts(Number(row.claimed)) };
+  }
+  const stored = row.stored === null || row.stored === undefined ? null : Number(row.stored);
+  // The stored slot read BEFORE the claim: equal to the current one (claimed at an earlier tick), or
+  // lower when a concurrent claim committed after this statement's snapshot - taken either way.
+  if (stored !== null && stored > now) return { kind: 'ahead', stored, current: now };
+  return { kind: 'taken', current: now };
 }
 
 /** The mail tab's server switch, `platform_config.mail_mode` - core-service's `MailMode`. */

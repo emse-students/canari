@@ -188,12 +188,24 @@ maybe('migration 061 and the mail-check subscription against PostgreSQL', () => 
   });
 
   it('two replicas claiming the same slot at once: exactly one wins, and the slot is not claimed again', async () => {
+    // The slot is passed in, never the wall clock's: no assertion depends on `now()` staying inside
+    // one ten-second slot while the test runs.
+    const SLOT = 1_000_000;
     await ds.query(`UPDATE mail_check_round SET slot = 0`);
     const [a, b] = await Promise.all([
-      claimMailCheckSlot(ds.manager),
-      claimMailCheckSlot(ds.manager),
+      claimMailCheckSlot(ds.manager, SLOT),
+      claimMailCheckSlot(ds.manager, SLOT),
     ]);
-    expect([a, b].filter((r) => r !== null)).toHaveLength(1);
-    expect(await claimMailCheckSlot(ds.manager)).toBeNull();
+    expect([a.kind, b.kind].sort()).toEqual(['claimed', 'taken']);
+    expect(await claimMailCheckSlot(ds.manager, SLOT)).toEqual({ kind: 'taken', current: SLOT });
+    // The next slot is claimable once; an earlier one finds the stored slot ahead of it.
+    expect((await claimMailCheckSlot(ds.manager, SLOT + 1)).kind).toBe('claimed');
+    expect(await claimMailCheckSlot(ds.manager, SLOT - 5)).toEqual({
+      kind: 'ahead',
+      stored: SLOT + 1,
+      current: SLOT - 5,
+    });
+    // The clock's own claim, the production path, answers a typed result too.
+    expect(['claimed', 'taken', 'ahead']).toContain((await claimMailCheckSlot(ds.manager)).kind);
   });
 });

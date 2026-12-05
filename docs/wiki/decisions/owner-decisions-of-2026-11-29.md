@@ -63,8 +63,8 @@ Recorded so no question answered here is asked again.
    decides how often an iPhone may look, and decides nothing about mail - what is new stays the device's
    durable cursor. What IS state is durable: the slot a replica claimed (`mail_check_round`, a
    compare-and-set on the database clock, so a deploy's overlapping replicas never send one slot twice)
-   and the subscription. A round is cut into ten one-minute slots, each waking the iPhones whose device
-   id hashes to it, so the relay never takes every subscriber at once (review of #4265, 2026-12-05).
+   and the subscription. A round is cut into sixty ten-second slots, each waking the iPhones whose device
+   id hashes to it, so the school's mail server never takes every subscriber's sign-in from one address at once (review of #4265, 2026-12-05).
    "Every ten minutes" is what is SENT; what wakes is iOS's to decide.
 
 Items 3 to 5 and 7 close a question, so no backlog entry follows. They do not settle the media cache's other parked question,
