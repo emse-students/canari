@@ -767,8 +767,8 @@ under the last message: 2 before the reload, 2 after; 0 before the fix).
 
 **Clearing a community without reading it (2026-10-13).** `POST /api/channels/workspaces/:workspaceId/unread/clear` `{ upTo }` (`clearWorkspaceUnread`) raises `channel_members."clearedMarks"` (migration 082) for every salon the caller may read, in one statement, to `LEAST(upTo, the salon's newest createdAt)` and never lower; `listUnreadCounts` counts from the later of `readMarks` and `clearedMarks`. It never touches `readMarks` and never publishes `channel.read`: only `channel.unread.cleared` to the caller, and one silent `channel_read` push per salon that moved. The column is on the TypeORM entity with `select`/`insert`/`update: false` (raw SQL only): off the entity, `synchronize` DROPPED it at every local boot; as a plain column it would be in every membership `SELECT` during the deploy's window before migrations run. A salon with no message gets no mark (`LEAST` ignores a NULL, so it is filtered first; measured on Postgres). Why: [chat](../frontend/modules/chat.md#mark-a-whole-community-as-read-2026-10-13).
 
-**Unread counts (2026-10-08).** `GET /api/channels/unread-counts` answers `{ asOf, counts: { [channelId]: n } }`
-(zero absent): per salon the caller may read (`canAccessChannel`, so a private salon the caller is not in is
+**Unread counts (2026-10-08).** `GET /api/channels/unread-counts` answers `{ asOf, counts: { [channelId]: n }, muted, lastAt }`
+(zero absent; `lastAt` since 2026-12-05 is the newest non-silent row's time per countable salon, for the home card: [chat](../frontend/modules/chat.md#the-home-discussions-card-lists-recent-salons-beside-the-conversations-2026-12-05)): per salon the caller may read (`canAccessChannel`, so a private salon the caller is not in is
 never counted), the rows that are not `silent` (reactions, edits and control frames are), not the caller's,
 and with `createdAt` after `GREATEST(the caller's mark, the caller's membership, UNREAD_TRACKED_SINCE_MS)`.
 `UNREAD_TRACKED_SINCE_MS` is a date, not a migration: seeding marks from the newest message was refused

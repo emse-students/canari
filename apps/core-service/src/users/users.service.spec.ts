@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { HttpException, Logger } from '@nestjs/common';
 import type { DataSource, Repository } from 'typeorm';
 import { InvalidUserIdError } from './user-id';
 import { UsersService } from './users.service';
@@ -15,7 +15,11 @@ import {
 } from './notepad';
 import { REVIEW_COHORT_BOUNDARY, ReviewCohortBoundaryException } from '../review-cohort';
 import { schoolMailDigestOf } from './school-mail-digest';
-import { MAIL_SENDER_DAILY_WARN, MailSenderVolume } from './mail-sender-volume';
+import {
+  MAIL_SENDER_DAILY_CAP,
+  MAIL_SENDER_DAILY_WARN,
+  MailSenderVolume,
+} from './mail-sender-volume';
 
 /**
  * Blocking is exercised by `user-blocks.service.spec.ts`; here it only has to be present. An
@@ -428,7 +432,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
     cursus: [{ formation: 'ISMIN', promo: 2025 }],
     posts: ['ALUMNI' as const],
     alumniLinked: null,
-    mailClass: null,
+    mailClass: 'none' as const,
   };
 
   function makeService(existing: Partial<User> | null, affected = 1) {
@@ -455,7 +459,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
         cursus: [],
         posts: [],
         alumniLinked: null,
-        mailClass: null,
+        mailClass: 'none',
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('[OIDC_PROFILE_SHRANK]'));
       warn.mockClear();
@@ -496,7 +500,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       cursus: [],
       posts: ['EMSE'],
       alumniLinked: false,
-      mailClass: null,
+      mailClass: 'student',
     });
     // The changed claims as one column update; the row read is never saved back.
     expect(save).not.toHaveBeenCalled();
@@ -530,13 +534,73 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       { id: 's1' },
       expect.objectContaining({ mailClass: 'student' })
     );
-    // And a claim that vanished takes the class away: not offered, never a stale "student".
+    // And a claim for the OTHER class moves it: the mapping's answer, when there is one, is applied.
     const back = makeService({ ...stored, mailClass: 'student' });
-    await back.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
+    await back.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+      ...profile,
+      mailClass: 'staff',
+    });
     expect(back.update).toHaveBeenCalledWith(
       { id: 's1' },
-      expect.objectContaining({ mailClass: null })
+      expect.objectContaining({ mailClass: 'staff' })
     );
+  });
+
+  it('never downgrades a known class to none on one sign-in without the claim, and accuses it', async () => {
+    // A CAS student whose claim vanished once (an edited e-mail, a mapping that threw) keeps the tab.
+    const stored = {
+      id: 's1',
+      displayName: 'A B',
+      firstName: 'A',
+      lastName: 'B',
+      ...profile,
+      mailClass: 'student' as const,
+      promo: 2025,
+      formation: 'ISMIN',
+    };
+    const { service, update } = makeService(stored);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const user = await service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
+      expect(update).not.toHaveBeenCalled();
+      expect(user.mailClass).toBe('student');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[MAIL_CLASS_KEPT]'));
+    } finally {
+      warn.mockRestore();
+    }
+    // An account that never had a class (NULL) does get `none`: the one sign-in that can know it.
+    const fresh = makeService({ ...stored, mailClass: null });
+    await fresh.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
+    expect(fresh.update).toHaveBeenCalledWith(
+      { id: 's1' },
+      expect.objectContaining({ mailClass: 'none' })
+    );
+  });
+
+  it('keeps the school-mail digest with a kept class: the claim vanished, the address did not', async () => {
+    const stored = {
+      id: 's1',
+      displayName: 'A B',
+      firstName: 'A',
+      lastName: 'B',
+      ...profile,
+      mailClass: 'student' as const,
+      schoolMailDigest: 'd'.repeat(64),
+      promo: 2025,
+      formation: 'ISMIN',
+    };
+    const { service, update } = makeService(stored);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const user = await service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+        ...profile,
+        schoolMailDigest: null,
+      });
+      expect(update).not.toHaveBeenCalled();
+      expect(user.schoolMailDigest).toBe('d'.repeat(64));
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('writes the school-mail digest with the class, and leaves it when the sign-in has none', async () => {
@@ -604,7 +668,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       mailClass: 'student',
     });
     // The class is the one thing the answer must not claim unwritten (the relay reads the column).
-    expect(user.mailClass).toBeNull();
+    expect(user.mailClass).toBe('none');
     // Every other claim joins the answer whatever the write did, exactly as before the mail class.
     expect(user).toMatchObject({ campus: 'saint-etienne', displayName: 'A B 2' });
     warn.mockRestore();
@@ -957,9 +1021,30 @@ describe('UsersService.mailSendersOf', () => {
     expect(Object.hasOwn(senders, '__proto__@etu.emse.fr')).toBe(true);
   });
 
-  it('refuses a caller with no mail class, and asks the database nothing more', async () => {
+  it('refuses a caller with no mail class, asks the database nothing more, and says it ONCE per account', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const { service, find } = makeService({ id: 'me', mailClass: null }, []);
+    for (let i = 0; i < 3; i++) {
+      await expect(service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).rejects.toThrow(
+        'only a school mailbox user'
+      );
+    }
+    await expect(service.mailSendersOf('other', ['jane.doe@etu.emse.fr'])).rejects.toThrow(
+      'only a school mailbox user'
+    );
+    expect(find).not.toHaveBeenCalled();
+    const said = warn.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.includes('no mail class'));
+    expect(said).toHaveLength(2);
+    expect(said[0]).toContain('[MAIL_SENDER] me ');
+    expect(said[1]).toContain('[MAIL_SENDER] other ');
+    warn.mockRestore();
+  });
+
+  it('refuses a caller whose stored fact is "no school address" (none), like one with no class', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service, find } = makeService({ id: 'me', mailClass: 'none' }, []);
     await expect(service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).rejects.toThrow(
       'only a school mailbox user'
     );
@@ -994,6 +1079,10 @@ describe('UsersService.mailSendersOf', () => {
     const said = warn.mock.calls.filter(([line]) => String(line).includes('held by 2 accounts'));
     expect(said).toHaveLength(1);
     expect(String(said[0][0])).not.toContain('jane.doe');
+    // No piece of the digest either: a prefix is a handle on the address for whoever holds the key.
+    expect(String(said[0][0])).not.toContain(
+      schoolMailDigestOf('jane.doe@etu.emse.fr')!.slice(0, 8)
+    );
     warn.mockRestore();
   });
 
@@ -1040,6 +1129,31 @@ describe('UsersService.mailSendersOf', () => {
     warn.mockRestore();
   });
 
+  it('refuses (429, coded) a request past the daily cap of distinct senders, and still answers those already asked', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service } = makeService(student, [{ id: 'u1', address: 'p0@etu.emse.fr' }]);
+    for (let page = 0; page * 50 < MAIL_SENDER_DAILY_CAP; page++) {
+      const addresses = Array.from({ length: 50 }, (_, i) => `p${page * 50 + i}@etu.emse.fr`);
+      await service.mailSendersOf('me', addresses);
+    }
+    const refusal = await service
+      .mailSendersOf('me', ['p0@etu.emse.fr', 'new@etu.emse.fr'])
+      .catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(HttpException);
+    expect((refusal as HttpException).getStatus()).toBe(429);
+    expect((refusal as HttpException).getResponse()).toEqual(
+      expect.objectContaining({ code: 'MAIL_SENDERS_DAILY_CAP', max: MAIL_SENDER_DAILY_CAP })
+    );
+    expect(await service.mailSendersOf('me', ['p0@etu.emse.fr'])).toEqual({
+      'p0@etu.emse.fr': 'u1',
+    });
+    // Another account has its own day.
+    expect(await service.mailSendersOf('you', ['p0@etu.emse.fr'])).toEqual({
+      'p0@etu.emse.fr': 'u1',
+    });
+    warn.mockRestore();
+  });
+
   it('answers "cannot tell" (null), never "no member", on an estate with no digest key', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     delete process.env.SCHOOL_MAIL_DIGEST_KEY;
@@ -1051,20 +1165,40 @@ describe('UsersService.mailSendersOf', () => {
 });
 
 describe('MailSenderVolume', () => {
+  const digestOf = (i: number) => i.toString(16).padStart(16, '0').padEnd(64, '0');
+  const day1 = new Date('2026-11-30T10:00:00Z');
+
   it('counts distinct digests per account per UTC day, says each account once, and a new day starts over', () => {
     const volume = new MailSenderVolume();
-    const day1 = new Date('2026-11-30T10:00:00Z');
-    const digests = Array.from({ length: MAIL_SENDER_DAILY_WARN }, (_, i) =>
-      i.toString(16).padStart(16, '0').padEnd(64, '0')
-    );
-    expect(volume.record('a', digests, day1)).toBeNull();
+    const digests = Array.from({ length: MAIL_SENDER_DAILY_WARN }, (_, i) => digestOf(i));
+    const quiet = { refused: false, warnAt: null };
+    expect(volume.record('a', digests, day1)).toEqual(quiet);
     // The same ones again are not new.
-    expect(volume.record('a', digests, day1)).toBeNull();
+    expect(volume.record('a', digests, day1)).toEqual(quiet);
     // Another account has its own count.
-    expect(volume.record('b', ['f'.repeat(64)], day1)).toBeNull();
-    expect(volume.record('a', ['e'.repeat(64)], day1)).toBe(MAIL_SENDER_DAILY_WARN + 1);
-    expect(volume.record('a', ['d'.repeat(64)], day1)).toBeNull();
+    expect(volume.record('b', ['f'.repeat(64)], day1)).toEqual(quiet);
+    expect(volume.record('a', ['e'.repeat(64)], day1)).toEqual({
+      refused: false,
+      warnAt: MAIL_SENDER_DAILY_WARN + 1,
+    });
+    expect(volume.record('a', ['d'.repeat(64)], day1)).toEqual(quiet);
     const day2 = new Date('2026-12-01T00:00:01Z');
-    expect(volume.record('a', ['e'.repeat(64)], day2)).toBeNull();
+    expect(volume.record('a', ['e'.repeat(64)], day2)).toEqual(quiet);
+  });
+
+  it('refuses, recording nothing, a request that would pass the cap; the senders already seen stay open', () => {
+    const volume = new MailSenderVolume();
+    const all = Array.from({ length: MAIL_SENDER_DAILY_CAP }, (_, i) => digestOf(i));
+    expect(volume.record('a', all, day1).refused).toBe(false);
+    expect(volume.record('a', [digestOf(0), digestOf(MAIL_SENDER_DAILY_CAP)], day1)).toEqual({
+      refused: true,
+      warnAt: null,
+    });
+    expect(volume.record('a', [digestOf(0)], day1).refused).toBe(false);
+    expect(volume.record('a', [digestOf(MAIL_SENDER_DAILY_CAP)], day1).refused).toBe(true);
+    expect(
+      volume.record('a', [digestOf(MAIL_SENDER_DAILY_CAP)], new Date('2026-12-01T00:00:00Z'))
+        .refused
+    ).toBe(false);
   });
 });

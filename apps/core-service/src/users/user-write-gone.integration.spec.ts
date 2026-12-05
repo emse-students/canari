@@ -51,7 +51,7 @@ const PROFILE = {
   cursus: [{ formation: 'ISMIN' as const, promo: 2024 }],
   posts: ['ME' as const],
   alumniLinked: null,
-  mailClass: null,
+  mailClass: 'none' as const,
 };
 const EDIT = { ...PROFILE, firstName: 'Camille', lastName: 'Durand' };
 /** The notepad every seeded account holds, in its pre-encryption plaintext form. */
@@ -195,6 +195,7 @@ maybe('a user write against PostgreSQL', () => {
       unused,
       erasure as never,
       sessions,
+      unused,
       unused,
       unused
     );

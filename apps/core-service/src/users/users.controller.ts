@@ -25,6 +25,7 @@ import { AvatarService, AVATAR_SUBJECT_ID } from './avatar.service';
 import { ProfileEditService } from './profile-edit.service';
 import { ProfileCorrectionService } from './profile-correction.service';
 import { AlumniMergeService } from './alumni-merge.service';
+import { PlatformService } from '../platform/platform.service';
 import { AlumniDuplicateQueue } from './alumni-duplicate-queue.service';
 import {
   CreateUserDto,
@@ -187,7 +188,8 @@ export class UsersController {
     private readonly accountErasure: AccountErasureService,
     private readonly sessions: AuthSessionsService,
     private readonly alumniMerge: AlumniMergeService,
-    private readonly alumniQueue: AlumniDuplicateQueue
+    private readonly alumniQueue: AlumniDuplicateQueue,
+    private readonly platform: PlatformService
   ) {}
 
   // -- Blocking -------------------------------------------------------------
@@ -342,6 +344,10 @@ export class UsersController {
    * A POST, so that the addresses travel in the BODY and never in a URL an access log keeps
    * (charter principle 1). Bounded like `batch` (a refusal, never a truncation) and throttled per
    * account. The decision itself is `UsersService.mailSendersOf`.
+   *
+   * OPEN ONLY WHILE `platform_config.mail_mode` IS `on` (review of #4289; register C33 declares the
+   * processing for that window only): otherwise, and on an estate with no digest key, the answer is
+   * `{ senders: {}, unknown: true }` - "cannot tell", never "no member" - and no address is read.
    */
   @UseGuards(NginxAuthGuard, AccountThrottlerGuard)
   @Throttle({ default: { limit: MAIL_SENDERS_LIMIT_PER_MINUTE, ttl: 60_000 } })
@@ -368,9 +374,14 @@ export class UsersController {
         `[MAIL_SENDER] ${requesterId.slice(0, 8)}: ${addresses.length - lookedUp.length} over-long sender(s) answered as no member`
       );
     }
+    const { mailMode } = await this.platform.getConfig();
+    if (mailMode !== 'on') {
+      this.logger.debug(
+        `[MAIL_SENDER] ${requesterId.slice(0, 8)}: mail_mode is ${mailMode} - answered unknown, nothing read`
+      );
+      return { senders: {}, unknown: true };
+    }
     const senders = await this.usersService.mailSendersOf(requesterId, lookedUp);
-    // `unknown`: this estate cannot match anybody (no digest key) - an answer distinct from "none
-    // of them is a member", so the client asks no third party about these senders.
     return senders === null ? { senders: {}, unknown: true } : { senders };
   }
 

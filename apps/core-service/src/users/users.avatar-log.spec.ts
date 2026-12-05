@@ -58,7 +58,8 @@ describe('GET /users/:id/avatar logging', () => {
         isLiveSession: jest.fn(async () => asker === 'internal' || asker.live !== false),
       } as never,
       {} as AlumniMergeService,
-      {} as never // AlumniDuplicateQueue: the duplicates route is not under test
+      {} as never, // AlumniDuplicateQueue: the duplicates route is not under test
+      {} as never // PlatformService: the mail-senders route is not under test
     );
     const res = { set: jest.fn(), status: jest.fn(), end: jest.fn(), send: jest.fn() };
     res.status.mockReturnValue(res);
@@ -147,7 +148,8 @@ describe('GET /users/:id/avatar logging', () => {
           }),
         } as never,
         {} as AlumniMergeService,
-        {} as never // AlumniDuplicateQueue: the duplicates route is not under test
+        {} as never, // AlumniDuplicateQueue: the duplicates route is not under test
+        {} as never // PlatformService: the mail-senders route is not under test
       );
       const res = { set: jest.fn(), status: jest.fn(), end: jest.fn(), send: jest.fn() };
       res.status.mockReturnValue(res);

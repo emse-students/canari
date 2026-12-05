@@ -29,7 +29,16 @@ import { mailClassOf, normalizeMailAddress } from './eligibility';
  *   sender who joins Canari, or a block made on another device, shows at the next load of the app.
  * - A FAILED ASK IS NOT AN ANSWER: the addresses stay unknown (initials drawn) and are asked again
  *   the next time a row needing them is drawn - never by a timer.
+ * - A REFUSAL ABOUT THE READER IS HELD FOR THE PAGE (review of #4289): a 403 (this account has no
+ *   mail class) or a 429 coded `MAIL_SENDERS_DAILY_CAP` says no sender of this reader gets a face
+ *   from here on, so nothing more is asked until the reader changes - a block changed here does not
+ *   lift it. A 429 with no code is the per-minute throttle: no answer, asked again at the next draw.
+ * - `unknown: true` (the Mail switch is off on the server, or the estate has no digest key) is
+ *   "cannot tell" (`false`): those senders keep the initials, and no Gravatar is asked for them.
  */
+
+/** The code of core-service's refusal past the daily cap of distinct senders (`refusal-codes.ts`). */
+export const MAIL_SENDERS_DAILY_CAP = 'MAIL_SENDERS_DAILY_CAP';
 
 /**
  * The most addresses one request names: `maxAddressesPerRequest` of
@@ -63,13 +72,21 @@ const queued = new Set<string>();
 const asking = new Set<string>();
 let flushQueued = false;
 /**
+ * Why the server refused this READER, once it has (`'no-class'` or `'daily-cap'`): no sender is asked
+ * about again until the reader changes. Not reactive: the faces already drawn hold their initials.
+ */
+let readerRefused: 'no-class' | 'daily-cap' | null = null;
+/**
  * Bumped by every forget. An answer to a request sent before it is about a reader or a set of blocks
  * that no longer holds, so it is dropped; and every face reads it ({@link canariSenderOf}), so each
  * one on screen asks again at once, for the reader and the blocks that hold now.
  */
 let generation = $state(0);
 
-registerPerReaderCache(forgetMailSenderFaces);
+registerPerReaderCache(() => {
+  readerRefused = null;
+  forgetMailSenderFaces();
+});
 onBlocksChanged(() => {
   Log.d('MAIL-FACE', 'blocks changed here - every sender is asked again');
   forgetMailSenderFaces();
@@ -85,7 +102,9 @@ export function canariSenderOf(
 ): string | null | false | undefined {
   if (!isAskable(address)) return null;
   void generation;
-  return answers.get(normalizeMailAddress(address));
+  const answer = answers.get(normalizeMailAddress(address));
+  // A reader the server refused gets "cannot tell" for every sender, the ones never asked included.
+  return answer === undefined && readerRefused ? false : answer;
 }
 
 /**
@@ -93,7 +112,7 @@ export function canariSenderOf(
  * already answered, already asked, or not a school address.
  */
 export function wantCanariSender(address: string | null | undefined): void {
-  if (!isAskable(address)) return;
+  if (!isAskable(address) || readerRefused) return;
   const key = normalizeMailAddress(address);
   if (answers.has(key) || asking.has(key)) return;
   queued.add(key);
@@ -114,6 +133,7 @@ export function wantCanariSender(address: string | null | undefined): void {
  * never asks (`mailNotify.ts`).
  */
 export async function askCanariSenders(addresses: readonly string[]): Promise<void> {
+  if (readerRefused) return;
   const fresh = addresses
     .filter(isAskable)
     .map(normalizeMailAddress)
@@ -139,10 +159,13 @@ async function askOnce(chunk: string[]): Promise<void> {
       return;
     }
     if (res.status === 403) {
-      // An ANSWER, but "cannot tell", not "no member": this account has no mail class, so Canari
-      // says nothing of these senders. Held, so it is not asked again; a new reader forgets it.
-      Log.w('MAIL-FACE', `${chunk.length} sender(s) refused: this account has no mail class`);
-      for (const a of chunk) answers.set(a, false);
+      // An ANSWER about the reader, and "cannot tell", not "no member": this account has no mail
+      // class, so Canari says nothing of any sender. Held for the page; a new reader forgets it.
+      refuseReader('no-class', chunk);
+      return;
+    }
+    if (res.status === 429 && (await refusalCodeOf(res)) === MAIL_SENDERS_DAILY_CAP) {
+      refuseReader('daily-cap', chunk);
       return;
     }
     if (!res.ok) {
@@ -151,8 +174,9 @@ async function askOnce(chunk: string[]): Promise<void> {
     }
     const body = (await res.json()) as { senders?: Record<string, unknown>; unknown?: unknown };
     if (body.unknown === true) {
-      // The estate cannot match anybody (no digest key): "cannot tell" for every sender asked.
-      Log.w('MAIL-FACE', `${chunk.length} sender(s) unknown: this estate cannot match members`);
+      // The Mail switch is off on the server, or the estate cannot match anybody (no digest key):
+      // "cannot tell" for every sender asked - never "no member", so no Gravatar is asked either.
+      Log.d('MAIL-FACE', `${chunk.length} sender(s): the server cannot tell - initials`);
       for (const a of chunk) answers.set(a, false);
       return;
     }
@@ -172,6 +196,30 @@ async function askOnce(chunk: string[]): Promise<void> {
   } finally {
     // A forget already emptied `asking`; the faces have asked again under the new generation.
     if (sentIn === generation) for (const a of chunk) asking.delete(a);
+  }
+}
+
+/** Holds the server's refusal of this reader for the page, and answers `chunk` as cannot-tell. */
+function refuseReader(why: 'no-class' | 'daily-cap', chunk: string[]): void {
+  if (!readerRefused) {
+    Log.w(
+      'MAIL-FACE',
+      `sender faces refused for this reader (${why}) - no sender is asked again until the reader changes`
+    );
+  }
+  readerRefused = why;
+  // "Cannot tell", never "no member": a refused reader asks no Gravatar either.
+  for (const a of chunk) answers.set(a, false);
+}
+
+/** The `code` of a refusal's JSON body, or `null` when it carries none. */
+async function refusalCodeOf(res: Response): Promise<string | null> {
+  try {
+    const body = (await res.json()) as { code?: unknown };
+    return typeof body.code === 'string' ? body.code : null;
+  } catch (err) {
+    Log.d('MAIL-FACE', `a refusal carried no JSON body (${String(err)})`);
+    return null;
   }
 }
 

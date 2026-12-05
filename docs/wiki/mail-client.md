@@ -56,7 +56,7 @@ D1 says how it is known.
 | D7  | Errors are TYPED where they are thrown, from the Zimbra fault code: bad password, account closed or inactive, transport, server fault; the relay's refusals from its close code (D5) | never branch on a message |
 | D8  | An account closed (D7) erases the mail store and the sealed password on the device, and says why, using an allowlist of what it may delete | staff and students leave the school; nothing is kept on our side anyway. Since 2026-11-30 the allowlist also covers the mail being written, kept SEALED on the device (`lib/mail/mailLocalDraft.ts`, [decision 14](decisions/owner-decisions-of-2026-11-30.md)) |
 | D9  | HTML mail is shown in a sandboxed frame (no scripts, no remote loads). Remote images are blocked until the reader allows them for that message | principle 3; Zimbra's defanging is a first layer only |
-| D10 | A tab "Mail" in the navigation, with the inbox unread count as its badge; its sign-in is an address and a password, the address prefilled when the device knows it (owner, 2026-11-29, [the screen](mail-client-transport.md#the-sign-in-screen)). **During the rollout, an account that can NEVER have a school address (non-CAS, Alumni-created) does not see it** (lead, 2026-11-29, reversible). The client cannot yet tell "never" from "not yet known", so until [that entry](backlog.d/p2-the-mail-tab-hidden-for-an-account-that-can-never-have-a-school-address.md) ships (1.8.5), such an account is shown the sign-in, which the relay then refuses (4005) | owner; the hiding rule is the lead's |
+| D10 | A tab "Mail" in the navigation, with the inbox unread count as its badge; its sign-in is an address and a password, the address prefilled when the device knows it (owner, 2026-11-29, [the screen](mail-client-transport.md#the-sign-in-screen)). **During the rollout, an account that can NEVER have a school address (non-CAS, Alumni-created) does not see it** (lead, 2026-11-29, reversible). "Never" is its own stored state since 2026-12-05: a MiConnect sign-in GRANTED `school_mail` that carries no address writes `users."mailClass"` = `none` (NULL stays "not known yet"), the sign-in answer says `no_school_mail`, and the device keeps that fact beside the address; the tab is hidden on it alone ([eligibility](mail-client-transport.md#eligibility)) | owner; the hiding rule is the lead's |
 | D11 | **Notifications, first version**: Android keeps one persistent connection from the phone (the Thunderbird / K-9 model), behind a settings switch and after a battery measurement on the bench Mi 9T; iOS refreshes when the system allows; desktop is live while the tray app runs. **Refused** (owner, 2026-11-29, *"On ne modifie pas Partage, jamais."*, [decision 7](decisions/owner-decisions-of-2026-11-29.md)): any server-side signal - a filter rule, an alert address or any other setting written to the member's mailbox, Cloudflare Email Routing (lot 5, #4219, closed unmerged) or a service mailbox. Canari never writes to the member's Partage mailbox, and no third party sits in the mail path; the device-only path above is the only one | Canari never writes to the member's mailbox and no third party sits in the mail path (decision 7, charter principles 1 and 4); no password on a server |
 | D12 | **Two switches, both off by default.** The RELAY's is an environment variable of chat-gateway, `MAIL_RELAY_ENABLED` (read at boot; an unreadable value stops the gateway): off, `/api/mail/relay` answers 404. The TAB's is a server mode published to clients like the others, lot 3's `mail_mode`. Dev first, then production (**the lead switches both on in production by itself, for everyone, once the mail readings pass and the mail P2 fixes are merged, then watches Partage refusals for 48 h and switches off if needed**, owner, 2026-12-05, [decisions](decisions/owner-decisions-of-2026-12-05.md)): **ON on dev since 2026-11-29** (the Android new-mail watch is recorded there for Google Play's `FOREGROUND_SERVICE_SPECIAL_USE` declaration), OFF on production; the value is COMPUTED per estate by `render-env.sh` (`compute_mail_relay_enabled`, a row of `env-manifest.tsv`), so a stable release cannot carry dev's `true` to production. **Deviation from the first design ("a server switch published to clients"), decided 2026-11-27**: the relay is a route of a gateway that has no platform-config reader, and a switch read at boot cannot be flipped half-way through a connection; the tab's switch is the published one | the usual path for a feature |
 | D13 | **A sender who is a Canari member shows their Canari face** (inbox rows, the conversation, the web banner from answers already held), matched on a KEYED DIGEST of the verified school address (`users."schoolMailDigest"`, never the address), through `POST /api/users/mail-senders`; a block hides it. **The trade:** the server learns, unstored, the school-domain senders drawn on screen (lead, 2026-11-30, [below](#d13---a-senders-canari-face-lead-2026-11-30)) | owner, 2026-11-30; charter 1 (no address kept) and 6 (a block is honoured) |
@@ -144,7 +144,7 @@ display name).
 the address. That holds: core-service keeps a KEYED DIGEST, `users."schoolMailDigest"` (migration
 040) = HMAC-SHA-256 under `SCHOOL_MAIL_DIGEST_KEY` (one per estate) of the normalised address, written
 by exactly the sign-ins that write the class (`parseProfileClaims`; a sign-in that cannot compute it
-leaves it, a granted sign-in with no school address clears it). **Why keyed:** every school member
+leaves it, a granted sign-in with no school address clears it, unless it keeps a known class - `[MAIL_CLASS_KEPT]` - when the digest is kept with it). **Why keyed:** every school member
 holds the school directory, so an UNKEYED hash would be the address to each of them; keyed, a copy of
 the database alone tests nothing. **What it does not hide, said plainly:** whoever holds the database
 AND the key can test a guessed address - pseudonymous personal data, declared in the register (C1)
@@ -159,8 +159,11 @@ userId } }` (`UsersService.mailSendersOf`):
 
 - a POST, so addresses travel in the body and never in a URL an access log keeps; no log line names
   an address (they are counted);
-- authenticated, and only for a caller WITH a mail class (403 otherwise): the school mailbox's own
-  users, who already hold the school directory;
+- open only while `platform_config.mail_mode` is `on` (the window register C33 declares; review of
+  #4289): otherwise the answer is `{ senders: {}, unknown: true }`, "cannot tell", and no address is
+  read - the same answer as an estate with no `SCHOOL_MAIL_DIGEST_KEY`;
+- authenticated, and only for a caller WITH a mail class (403 otherwise, said at warn once per
+  account per process): the school mailbox's own users, who already hold the school directory;
 - only school addresses are looked at, normalised lowercase (`readSchoolMail`, the claim's rule); the
   client sends no other (`mailClassOf`);
 - at most 50 per request (a refusal, never a truncation), 20 requests per minute per account
@@ -170,7 +173,7 @@ userId } }` (`UsersService.mailSendersOf`):
 - the pickers' visibility: an Alumni duplicate waiting for its merge is hidden as in the search and
   the directory (`applyMergingDuplicateVisibility`, D56), so its target, the same person, is the one
   match; a digest two VISIBLE rows still hold matches NOBODY (said at warn once per digest per
-  process: an ambiguity is never resolved by picking one).
+  process, naming no piece of the digest: an ambiguity is never resolved by picking one).
 
 **What the server learns, said plainly - the charter-1 trade.** Principle 1 (*your messages are
 yours*) is why the relay cannot read a mail, and this lookup is the ONE place where something of a
@@ -192,14 +195,18 @@ addresses a minute per account**: the whole school directory (719 CAS-created ac
 2026-11-27, [identity-sources](infrastructure/identity-sources.md)) can be tested by one account in
 a few minutes. The throttle bounds the pace,
 not the walk; so an account past **500 distinct school senders in a UTC day** is said at warn, once a
-day (`mail-sender-volume.ts`: a per-process ledger of 16-hex digest prefixes, keyed by the request's
+day, and a request that would take it past **2,000** is REFUSED, 429 coded `MAIL_SENDERS_DAILY_CAP`
+(review of #4289; the senders already answered that day stay answerable, so a screen keeps its
+faces, and the client holds the refusal for the page) (`mail-sender-volume.ts`: a per-process ledger of 16-hex digest prefixes, keyed by the request's
 day, never a timer; a restart can repeat the line, never miss the next day's - a durable row would be
 a write on every lookup for a report). A reader's inbox shows tens of distinct school senders a day, a
 busy association mailbox a few hundred.
 
 **Charter 6 - a block hides the face.** A block either way (`invisibleUserIdsFor`) or the review
-cohort's boundary answers "no member", the same answer as a stranger's, so the reply never tells a
-blocked person they were blocked. A member with no photo, or who removed it in MiGallery, gets the
+cohort's boundary answers "no member", the same answer as a stranger's, so no single reply tells a
+blocked person they were blocked (a reader comparing replies over time - a face there yesterday,
+gone today - can infer a change, as a chat would show it; both directions are proven against the
+real `user_blocks` query in `mail-senders-blocks.integration.spec.ts`). A member with no photo, or who removed it in MiGallery, gets the
 initials through the ordinary avatar path (seeded by their user id, as everywhere in the app; a
 sender not known to be a member is seeded by the address).
 
@@ -207,7 +214,9 @@ sender not known to be a member is seeded by the address).
 a burst asks in ONE request; an answer (a member, or none) is held for the life of the page, keyed by
 the normalised address, and forgotten when the reader changes or blocks/unblocks someone on this
 device (every face on screen then asks again; an answer to a request sent before the forget is
-dropped). A failed request is no answer: the initials stay and the next row drawn asks again. The
+dropped). A failed request is no answer: the initials stay and the next row drawn asks again. A
+refusal about the READER - 403 (no mail class) or the daily cap - is held for the page: nothing more
+is asked until the reader changes. `unknown` is held as "no member". The
 face is the shared `Avatar`, so its cache and absence ledger serve it (`userAvatarCache.ts`; the
 URL's token: [sessions](sessions.md#the-avatar-token)).
 

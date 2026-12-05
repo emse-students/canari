@@ -14,7 +14,12 @@ import axios from 'axios';
 import { User } from './entities/user.entity';
 import { readSchoolMail } from './mail-class';
 import { schoolMailDigestOf } from './school-mail-digest';
-import { MAIL_SENDER_DAILY_WARN, MailSenderVolume } from './mail-sender-volume';
+import {
+  MAIL_SENDER_DAILY_CAP,
+  MAIL_SENDER_DAILY_WARN,
+  MailSenderVolume,
+  MailSendersDailyCapException,
+} from './mail-sender-volume';
 import { BioErasure, type BioErasureActorRole } from './entities/bio-erasure.entity';
 import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
 import { erasureStateIn, lockSubject } from '../account-erasure/account-erasure.service';
@@ -30,6 +35,7 @@ import { AlumniMergeService } from './alumni-merge.service';
 import { cursusEntryFilter } from './cursus-filter';
 import { earliestCursus, type UserSearchRow } from './user-search-row';
 import { UserBlocksService } from './user-blocks.service';
+import { isMailClass, NO_SCHOOL_MAIL } from './mail-class';
 import {
   EMPTY_PROFILE,
   legacyColumns,
@@ -69,6 +75,12 @@ export class UsersService implements OnModuleInit {
    * same two rows would otherwise repeat the line at every inbox load of every reader.
    */
   private readonly ambiguousDigestsSaid = new Set<string>();
+
+  /**
+   * The accounts already said at warn for asking `mailSendersOf` with no mail class: a client that
+   * should not have asked would otherwise repeat the line at every inbox page (review of #4289).
+   */
+  private readonly classlessMailSendersSaid = new Set<string>();
 
   private readonly internalSecret = process.env.INTERNAL_SECRET ?? '';
 
@@ -422,6 +434,23 @@ export class UsersService implements OnModuleInit {
       (u.promo ?? null) === promo &&
       (u.formation ?? null) === formation;
     const user = await this.userRepository.findOne({ where: { id } });
+    if (
+      user &&
+      profile.mailClass === NO_SCHOOL_MAIL &&
+      user.mailClass &&
+      isMailClass(user.mailClass)
+    ) {
+      // A KNOWN CLASS IS NEVER TAKEN AWAY BY ONE SIGN-IN WITHOUT THE CLAIM (mail-client D10). `none`
+      // means "can NEVER have a school address", and the CAS creating the account is permanent: a
+      // claim that vanishes for a student (an edited e-mail in MiConnect, a mapping that throws) is
+      // the mapping's fault, never a fact - so the class stays, and the line accuses.
+      this.logger.warn(
+        `[MAIL_CLASS_KEPT] ${id.slice(0, 8)} signed in granted school_mail with no school address while its class is ${user.mailClass}: the class is kept, never downgraded to ${NO_SCHOOL_MAIL}`
+      );
+      // The digest of the same address is kept with it: the claim vanished, the address did not.
+      const { mailClass: _vanished, schoolMailDigest: _vanishedDigest, ...withoutClass } = profile;
+      profile = withoutClass;
+    }
     if (user) {
       const changes: QueryDeepPartialEntity<User> = {};
       if (displayName && user.displayName !== displayName) changes.displayName = displayName;
@@ -523,11 +552,13 @@ export class UsersService implements OnModuleInit {
    *   the one match; a digest two VISIBLE rows still hold matches NOBODY (migration 040 is not
    *   unique, by decision), said at warn once per digest per process.
    * - A BLOCK EITHER WAY, OR THE REVIEW COHORT'S BOUNDARY, ANSWERS "NO MEMBER": the same answer as a
-   *   stranger, so the reply never tells a blocked person they were blocked.
-   * - NO KEY ON THIS ESTATE ANSWERS `null`, "CANNOT TELL", never "no member" (review of #4323): the
-   *   client must not treat a sender it could not match as a stranger and ask Gravatar about them.
-   * - AN ACCOUNT PAST {@link MAIL_SENDER_DAILY_WARN} DISTINCT SENDERS IN A DAY IS SAID at warn, once
-   *   (`mail-sender-volume.ts`): the throttle bounds the pace, not a walk of the whole directory.
+   *   stranger, so no single reply tells a blocked person they were blocked. (A reader who compares
+   *   replies over time - a face there yesterday, gone today - can still infer a change; the block
+   *   itself is equally visible in a chat.)
+   * - AN ACCOUNT PAST {@link MAIL_SENDER_DAILY_WARN} DISTINCT SENDERS IN A DAY IS SAID at warn, once,
+   *   and a request that would take it past {@link MAIL_SENDER_DAILY_CAP} is REFUSED (429
+   *   `MAIL_SENDERS_DAILY_CAP`, `mail-sender-volume.ts`): the throttle bounds the pace, the cap the walk.
+   * - NO KEY ON THIS ESTATE ANSWERS `null`, "CANNOT TELL", never "no member".
    *
    * What this tells the caller that they did not know: that a school member they can already see in
    * the school directory has a Canari account - which the Canari directory, open to every member
@@ -542,12 +573,16 @@ export class UsersService implements OnModuleInit {
       where: { id: requesterId },
       select: { id: true, mailClass: true },
     });
-    if (!caller?.mailClass) {
-      // The Mail tab is shown only to an account with a class, so a request without one is a client
-      // that should not have asked (or a class cleared since the tab opened).
-      this.logger.warn(
-        `[MAIL_SENDER] ${requesterId.slice(0, 8)} asked with no mail class - refused`
-      );
+    if (!caller?.mailClass || !isMailClass(caller.mailClass)) {
+      // The Mail tab is shown only to an account with a class, so a request without one - NULL, or
+      // the stored "no school address" fact - is a client that should not have asked (or a class
+      // cleared since the tab opened).
+      if (!this.classlessMailSendersSaid.has(requesterId)) {
+        this.classlessMailSendersSaid.add(requesterId);
+        this.logger.warn(
+          `[MAIL_SENDER] ${requesterId.slice(0, 8)} asked with no mail class - refused; said once per account per process`
+        );
+      }
       throw new ForbiddenException('only a school mailbox user may ask who a sender is');
     }
     const addressOf = new Map<string, string>();
@@ -556,7 +591,7 @@ export class UsersService implements OnModuleInit {
       if (!school) continue;
       const digest = schoolMailDigestOf(school.address);
       // No key on this estate: said once by the digest. Nothing can match, and that is "cannot
-      // tell", not "no member" - the client then asks nobody else about these senders.
+      // tell", not "no member".
       if (digest === null) return null;
       addressOf.set(digest, school.address);
     }
@@ -566,10 +601,16 @@ export class UsersService implements OnModuleInit {
       );
       return {};
     }
-    const distinctToday = this.mailSenderVolume.record(requesterId, addressOf.keys());
-    if (distinctToday !== null) {
+    const volume = this.mailSenderVolume.record(requesterId, addressOf.keys());
+    if (volume.refused) {
       this.logger.warn(
-        `[MAIL_SENDER] ${requesterId.slice(0, 8)} asked about ${distinctToday} distinct school senders today (more than ${MAIL_SENDER_DAILY_WARN}) - a directory walk, or a mailbox far larger than any reader's; said once a day`
+        `[MAIL_SENDER] ${requesterId.slice(0, 8)} refused: ${addressOf.size} sender(s) would take it past ${MAIL_SENDER_DAILY_CAP} distinct school senders today`
+      );
+      throw new MailSendersDailyCapException();
+    }
+    if (volume.warnAt !== null) {
+      this.logger.warn(
+        `[MAIL_SENDER] ${requesterId.slice(0, 8)} asked about ${volume.warnAt} distinct school senders today (more than ${MAIL_SENDER_DAILY_WARN}) - a directory walk, or a mailbox far larger than any reader's; said once a day`
       );
     }
     const qb = this.userRepository
@@ -587,7 +628,7 @@ export class UsersService implements OnModuleInit {
       if (ids.length < 2 || this.ambiguousDigestsSaid.has(digest)) continue;
       this.ambiguousDigestsSaid.add(digest);
       this.logger.warn(
-        `[MAIL_SENDER] the school address of digest ${digest.slice(0, 8)} is held by ${ids.length} accounts (${ids.map((id) => id.slice(0, 8)).join(', ')}) - matched to nobody; said once per process`
+        `[MAIL_SENDER] one school address digest is held by ${ids.length} accounts (${ids.map((id) => id.slice(0, 8)).join(', ')}) - matched to nobody; said once per process`
       );
     }
     const hidden = new Set(await this.blocksService.invisibleUserIdsFor(requesterId));
