@@ -59,11 +59,11 @@ describe('parseProfileClaims', () => {
     expect(profile.mailClass).toBe('student');
     expect(JSON.stringify(profile)).not.toContain('jane.doe');
     expect(granted({ school_mail: 'john.roe@emse.fr' }).mailClass).toBe('staff');
-    // Granted and no claim (an Alumni-created account): not offered.
-    expect(granted({}).mailClass).toBeNull();
+    // Granted and no claim (an Alumni-created account): it can NEVER have one - distinct from NULL.
+    expect(granted({}).mailClass).toBe('none');
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     for (const refused of ['x@example.org', 'a@b@etu.emse.fr', 'jane doe@etu.emse.fr']) {
-      expect(granted({ school_mail: refused }).mailClass).toBeNull();
+      expect(granted({ school_mail: refused }).mailClass).toBe('none');
     }
     expect(warn.mock.calls.flat().join(' ')).not.toContain('example.org');
     warn.mockRestore();

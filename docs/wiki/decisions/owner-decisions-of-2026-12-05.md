@@ -10,7 +10,7 @@ durability, is what the media decision answers to.
    state), including the three agents were about to work on
    ([the media gap](../backlog.d/p2-media-service-and-call-service-have-a-gap-on-each-release.md),
    [the cold-start ratchet re-accusation](../backlog.d/p2-a-cold-start-re-accuses-frames-it-already-read-because-the-ratchet-advance.md),
-   [the snapshot version](../backlog.d/p2-the-mls-snapshot-version-is-a-per-document-counter-compared-across-documents.md)).
+   [the snapshot version](../backlog.d/reading-owed-the-mls-snapshot-guard-compares-versions-only-within-one-document.md)).
    The other P2 split between `1.9.1` and `1.9.2` (reliability and the oldest first, balanced counting
    what each already held); every P3 of `1.9.0` goes to `1.10.0`. Each moved entry carries a dated line
    under its `target:`. The log is in [the roadmap](../roadmap.md#log-of-replannings-and-milestones).
@@ -40,3 +40,11 @@ durability, is what the media decision answers to.
 9. **The lead takes the authentik `2026.8.6` -> `2026.11.0` bump** (Dependabot #4228): dev first, with
    sign-ins checked on Canari, Sky, MiGallery and Le Cercle, then production with the next stable,
    after the morning preflight. Another agent does the work.
+10. **A photo or video that is sent keeps its ORIGINAL file name, even a dated camera name
+    (`IMG_20261129_143012.jpg`). This SUPERSEDES the 2026-11-29 decision** that a re-encoded file leaves
+    as `photo.<ext>` / `video.<ext>` (#4365). Asked whether to keep only the names people chose and
+    still neutralise the dated camera names, the owner chose "toujours le nom d'origine". The
+    re-encoders keep the picked name's stem and set the extension of the new type (`reencodedMediaName`);
+    an empty name alone falls back to `photo` / `video`, logged. The GPS, device and date METADATA
+    inside the file is still stripped. No public text promised neutral names, so none changed
+    ([video-preparation](../frontend/video-preparation.md)).

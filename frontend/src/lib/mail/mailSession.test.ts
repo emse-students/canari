@@ -78,6 +78,8 @@ function mailbox() {
 interface Options {
   key?: string | null;
   address?: string | null;
+  /** The last MiConnect sign-in said the account can never have a school address (D10). */
+  never?: boolean;
   soap?: (real: MailSoap) => MailSoap;
   store?: Storage;
 }
@@ -89,6 +91,7 @@ function session(server: ReturnType<typeof mailbox>, options: Options = {}) {
     userId: USER,
     deviceKey: () => key,
     mailAddress: async () => address,
+    noSchoolAddress: async () => options.never === true,
   };
   const real = new ZimbraSoapClient(server.zimbra.openStream);
   const s = new MailSession(options.soap ? options.soap(real) : real, context, options.store);
@@ -157,6 +160,15 @@ describe('MailSession.signIn', () => {
     await expect(s.signIn(ADDRESS, GOOD, true)).resolves.toMatchObject({ address: ADDRESS });
     const auth = server.zimbra.requests[0].soap!.element as { account: { _content: string } };
     expect(auth.account._content).toBe(ADDRESS);
+  });
+
+  it('an account that can NEVER have a school address is not_eligible before any sign-in (D10)', async () => {
+    // The fact the sign-in stored, not the absence of an address: that alone stays `unknown` (above).
+    const { s } = session(mailbox(), { address: null, never: true });
+    expect(await s.eligibility()).toBe('not_eligible');
+    // An address the device holds decides first: the two facts are never both written.
+    const held = session(mailbox(), { never: true });
+    expect(await held.s.eligibility()).toBe('eligible');
   });
 
   it('types a wrong password as bad_credentials, and keeps nothing', async () => {

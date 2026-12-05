@@ -63,6 +63,7 @@ function clientOf(userId: string, zimbra: FakeZimbra) {
     userId,
     deviceKey: () => globalSession.deviceKeyB64 || null,
     mailAddress: async () => ADDRESS,
+    noSchoolAddress: async () => false,
   });
 }
 

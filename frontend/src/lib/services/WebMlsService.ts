@@ -70,10 +70,14 @@ import {
   toBase64,
   toHex,
   tagMlsSnapshot,
+  adoptLoadedMlsState,
+  carryLoadedMlsRecord,
+  mlsStaleRefusalCause,
   propagateMlsSnapshotVersion,
 } from '$lib/utils/hex';
 import MlsKeyPackageWorker from '../workers/mlsKeyPackage.worker?worker';
 import { BaseMlsService } from './BaseMlsService';
+import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
 import { isPageLeaving, onPageDeparture } from '$lib/utils/pageUnload';
 import { beginBootSpan, endBootSpan } from '$lib/mls-client/bootBenchmark';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
@@ -905,12 +909,12 @@ export class WebMlsService extends BaseMlsService {
         const migrated = await migrateLegacyMlsStateBlob(state, opts.legacyPin, deviceKeyB64);
         if (migrated) {
           console.log('[MLS] Pre-v0.11.0 snapshot re-sealed under the device key.');
+          let opened = false;
           try {
+            // The re-sealed bytes are the stored state's, read with its record: they carry it.
+            carryLoadedMlsRecord(state, migrated);
             await this.loadStateWithKey(deviceKeyB64, migrated);
-            // Persist immediately: leaving the legacy blob in place would replay this migration
-            // on every launch, and any later failure would resurface the false rotation error.
-            await saveMlsState(userId, migrated);
-            return;
+            opened = true;
           } catch (migrationError) {
             // Opening the envelope says nothing about WHOSE state it is. A snapshot from before
             // an interrupted fresh start names the previous device, so re-classify and let the
@@ -921,6 +925,13 @@ export class WebMlsService extends BaseMlsService {
               `[MLS] Migrated snapshot rejected (${cause}):`,
               String(migrationError).slice(0, 200)
             );
+          }
+          if (opened) {
+            // OUTSIDE THE LOAD'S CATCH: a refused write is not a load failure. Classified there, a
+            // follower's or a stale refusal read as `unknown` and the login threw
+            // `SavedStateUnopenedError` over a state that had opened.
+            await this.persistResealedLegacyState();
+            return;
           }
         }
       }
@@ -967,7 +978,9 @@ export class WebMlsService extends BaseMlsService {
           deviceKeyB64,
           cause === 'mismatch'
             ? 'credential mismatch - stale state'
-            : `loaded state unusable (${cause}): ${String(e).slice(0, 200)}`
+            : `loaded state unusable (${cause}): ${String(e).slice(0, 200)}`,
+          // The stored state the fresh client replaces: the guard lets it replace that one only.
+          state
         );
       } else {
         // ONE LINE PER FAILURE: an `unknown` cause was already accused - at its boundary
@@ -997,6 +1010,9 @@ export class WebMlsService extends BaseMlsService {
           deviceKeyB64,
           this.stateWasExpected
         );
+        // THE CLIENT NOW HOLDS THIS STATE, so its writes may replace the stored one it was read
+        // with - and only that one (`adoptLoadedMlsState`, the version guard's compare-and-swap).
+        if (state) adoptLoadedMlsState(this.userId, state);
         if (read > 1) {
           console.warn(
             `[MLS] state opened on read ${read} after WebCrypto refused it - an engine fault`
@@ -1066,13 +1082,50 @@ export class WebMlsService extends BaseMlsService {
   }
 
   /**
+   * Persists the pre-v0.11.0 state the login just re-sealed and loaded: leaving the legacy blob in
+   * place would replay the migration on every launch. THROUGH THE CHECKPOINT, the one write path with
+   * the latch and the version guard: the client holds the re-sealed state and adopted the stored
+   * record, so its capture replaces exactly that state - an untagged write would be a new lineage
+   * under its own feet.
+   *
+   * A FOLLOWER TAB WRITES NOTHING (`refusesCommitsHere`): its copy is read-only, and the leader
+   * re-seals the stored state at its own login. A refusal of the write (another document wrote
+   * since) propagates AS ITSELF, typed (`MlsStateWriteRefusedError`): the init fails over a state
+   * that did open, never as a load failure.
+   */
+  private async persistResealedLegacyState(): Promise<void> {
+    if (refusesCommitsHere()) {
+      console.info(
+        '[MLS] Pre-v0.11.0 snapshot re-sealed in memory only: this tab does not own the MLS state, and the leader re-seals the stored one'
+      );
+      return;
+    }
+    await this.persistCheckpoint();
+  }
+
+  /**
+   * The rotation's fresh start ({@link BaseMlsService.rotateDeviceIdentity}): the fresh client is
+   * installed IN PLACE OF the saved state that did not open, so it adopts the stored record those
+   * bytes were read with (`adoptLoadedMlsState`). Its checkpoint then replaces that state, and only
+   * that one: a state another document stored since still refuses it. With nothing replaced (a lost
+   * state, a revocation over a live client) nothing new is adopted.
+   */
+  protected override async loadFreshStateReplacingUnopened(
+    deviceKeyB64: string,
+    replacing?: Uint8Array
+  ): Promise<void> {
+    await this.loadStateWithKey(deviceKeyB64, undefined);
+    if (replacing) adoptLoadedMlsState(this.userId, replacing);
+  }
+
+  /**
    * Web keeps its snapshot in IndexedDB, so the encrypted bytes still have to be handed over.
    *
    * A CHECKPOINT THAT RESOLVES MEANS THIS STATE IS ON DISK (2026-10-21). It used to resolve on any
    * outcome of the version guard, so every waiter - the send ledger, the history marks,
    * `externalJoin` - declared durable a state the store did not hold. It resolves on `written`, and
    * on `superseded` (this document's own later capture is stored, a superset of this one), and
-   * rejects typed on `stale` and `collision`, where the stored blob is another document's. Silent:
+   * rejects typed on `stale`, where the stored state is not one this state descends from. Silent:
    * the guard has already said it in one line.
    *
    * And on `ended`: the latch is handed to the write and read IN ITS TRANSACTION, after this capture
@@ -1100,14 +1153,14 @@ export class WebMlsService extends BaseMlsService {
     try {
       outcome = await saveMlsState(this.userId, sealed, latch);
     } catch (e) {
+      // The transaction failed, so nothing was stored: an accusation, not a retry's footnote.
+      console.error('[MLS] the MLS checkpoint transaction failed - nothing was stored:', e);
       throw new MlsCheckpointNotWrittenError('store', e);
     }
-    if (
-      outcome === 'stale' ||
-      outcome === 'collision' ||
-      outcome === 'ended' ||
-      outcome === 'follower-tab'
-    )
+    // Classified at the throw: a stale refusal carries who stored the state that refused it.
+    if (outcome === 'stale')
+      throw new MlsStateWriteRefusedError('stale', mlsStaleRefusalCause(this.userId));
+    if (outcome === 'ended' || outcome === 'follower-tab')
       throw new MlsStateWriteRefusedError(outcome);
   }
 
