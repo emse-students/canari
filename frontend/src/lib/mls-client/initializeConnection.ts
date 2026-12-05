@@ -4,6 +4,7 @@ import { GatewayOpenAbandonedError } from './gatewaySocketOpen';
 import { republishBaseIfStale } from '$lib/utils/chat/staleBase';
 import { isStrandedSeat } from '$lib/utils/chat/welcomeOwed';
 import { DeviceLimitReachedError } from './mlsDeliveryApi';
+import { KeyPackageRoundNotWrittenError } from './keyPackages';
 import { SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isAppInForeground, onAppForegroundChange } from '$lib/utils/appForeground';
@@ -370,6 +371,15 @@ export async function syncConnectionAfterWsOpen(
       // messages arriving, which a device with no published KeyPackage never receives. So a
       // refusal no longer has rows claiming a repair is in progress behind it.
       showToast(m.chat_device_limit_reached({ max: e.max ?? '' }), 'error', 12_000);
+    } else if (e instanceof KeyPackageRoundNotWrittenError) {
+      // NOT A DEFERRAL EITHER (review of #4461): a state that cannot be written refuses the next
+      // connection's round identically, so "deferred to next connection" would be the lie the device
+      // cap branch above was written against. Said ONCE per connection, at ERROR with the cause; the
+      // round published nothing and took back what it minted, and each connection's round retries
+      // the write from durable state.
+      console.error(
+        `[KP] NOT published - ${e.message}. No welcome_request is sent until a round's write lands; every connection retries it, and nothing else heals it.`
+      );
     } else if (isSuspendedFailure(e)) {
       // The OS stopped the request (`suspensionEpoch.ts`); nothing failed on the server.
       log(

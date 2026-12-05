@@ -145,3 +145,25 @@ export function fingerprintKeyPackage(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i++) body += String.fromCharCode(bytes[i]);
   return `${bytes.length}:${body}`;
 }
+
+/**
+ * A key package round that could NOT make its new private halves durable, so it published nothing.
+ *
+ * TYPED AT THE THROW (both platforms' rounds), because the connection that started the round must
+ * not call it a deferral: "deferred to next connection" is true of a 502 and false of a state that
+ * cannot be written, which refuses every connection identically. `cause` is the write's own error.
+ * What the round minted was taken back from the live client (`takenBack` bundles on the web, the
+ * native mint undoes its own), so no later round can publish a package whose private half is not on
+ * disk; the next round mints again from the server's pool count.
+ */
+export class KeyPackageRoundNotWrittenError extends Error {
+  override readonly name = 'KeyPackageRoundNotWrittenError';
+  constructor(
+    override readonly cause: unknown,
+    readonly takenBack?: number
+  ) {
+    super(
+      `the state holding the new key packages could not be written (${String(cause).slice(0, 160)})${takenBack === undefined ? '' : ` - ${takenBack} minted bundle(s) taken back`}`
+    );
+  }
+}

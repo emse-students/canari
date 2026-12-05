@@ -121,6 +121,16 @@ async function sendToChat(): Promise<void> {
   await goto(resolve('/chat'), { replace: true }).catch(() => {});
 }
 
+/**
+ * Whether a screen may offer what is read behind `FeedAudienceGuard` (a profile's posts) to the
+ * reader `userId`: signed in, and not placed outside the audience by the remembered verdict. An
+ * UNKNOWN verdict offers it - the read's own 403 then corrects the verdict
+ * ({@link isOutsideFeedAudience}) - so a first visit is never refused on a guess.
+ */
+export function feedPostsOfferedTo(userId: string | null | undefined): boolean {
+  return !!userId && feedAudienceState() !== false;
+}
+
 /** The pure classification: a 403 from the feed read, by status. */
 export function isFeedAudienceRefusal(error: unknown): boolean {
   return refusalStatus(error) === 403;

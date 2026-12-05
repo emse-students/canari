@@ -1,0 +1,20 @@
+## Reading owed - the Publications section of a profile (association, institution, person)
+
+target: 1.9.0
+
+Asked by the owner on 2026-12-05 (*"sur le profil d'une asso / de quelqu'un : voir tous les posts de
+cette entite qu'on peut voir"*). **Built 2026-12-05** (`feat/profile-posts`): `GET /api/posts/published-by`
+lists one publisher's posts the reader may see, through the feed's own filters (`readableByReaderSql`),
+newest first, a keyset page; an association's page (institutions and lists share it) gains a
+"Publications" section first in its hub, a person's profile ends with the same list
+([posts](../frontend/modules/posts.md#a-profile-lists-its-publishers-posts-through-the-feeds-own-filters-owner-2026-12-05)).
+Each visibility rule is proven against PostgreSQL (`published-by.integration.spec.ts`).
+
+**The reading, on dev** on the first pre-release carrying it, with two test accounts of different
+rights (one in the association's spaces or a member of it, one on another campus or formation, and
+one of them blocking a person): open an association's Publications, an institution's, and a person's
+profile with each account. **Passes when** each account lists exactly the posts it sees of that
+publisher in its feeds, newest first; an association's republication shows "Republie par"; a person
+never lists a post written as an association nor an anonymous one; the blocked pair lists nothing of
+each other; "Voir plus" pages without a repeat; and the section says it needs a connection when the
+device is offline.

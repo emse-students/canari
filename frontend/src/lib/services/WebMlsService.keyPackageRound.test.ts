@@ -34,8 +34,19 @@ vi.mock('$lib/mls-client/mlsStatePersisterRegistry', async (importOriginal) => (
 }));
 
 import { BaseMlsService } from './BaseMlsService';
+import { MlsCheckpointNotWrittenError, MlsStateWriteRefusedError } from '$lib/utils/hex';
+import { KeyPackageRoundNotWrittenError } from '$lib/mls-client/keyPackages';
 import { WebMlsService } from './WebMlsService';
 import { PrekeyCountUnreadableError } from '$lib/mls-client/mlsDeliveryApi';
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
+import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
+import {
+  hydrateStateLedgers,
+  resetStateLedgersForTests,
+  STATE_LEDGER,
+  takeStagedStateLedgers,
+} from '$lib/mls-client/stateLedgers';
+import { markHistoryFrameConsumed, resetSeenCipherCacheForTests } from '$lib/utils/chat/history';
 
 const HELD = new Uint8Array([0xbe, 0xef]);
 const MINTED = new Uint8Array([0xfa]);
@@ -75,12 +86,29 @@ function makeCtx(opts: {
     ? vi.fn().mockRejectedValue(opts.poolPublish)
     : vi.fn().mockResolvedValue(undefined);
   const forgetKeyPackages = vi.fn((kps: Uint8Array[]) => Promise.resolve(kps.length));
+  const keystore: { lastResort: Uint8Array | undefined; mints: number } = {
+    lastResort: opts.held,
+    mints: 0,
+  };
   const client = {
     save_state: saveState,
+    // STATEFUL, like the keystore it stands for: a minted last-resort is held from then on, and a
+    // forget drops it - which is what makes "the next round" a question the fake can answer.
     existing_last_resort_key_package: vi.fn((_now: bigint) =>
-      opts.held ? dated(opts.held) : undefined
+      keystore.lastResort ? dated(keystore.lastResort) : undefined
     ),
-    generate_last_resort_key_package: vi.fn(() => dated(MINTED)),
+    generate_last_resort_key_package: vi.fn(() => {
+      keystore.mints += 1;
+      keystore.lastResort = keystore.mints === 1 ? MINTED : new Uint8Array([0xfa, keystore.mints]);
+      return dated(keystore.lastResort);
+    }),
+    forget_key_packages: vi.fn((publics: Uint8Array[]) => {
+      const dropped = publics.filter(
+        (p) => keystore.lastResort && p.join() === keystore.lastResort.join()
+      ).length;
+      if (dropped > 0) keystore.lastResort = undefined;
+      return publics.length;
+    }),
     generate_key_packages: vi.fn((n: number) =>
       Array.from({ length: n }, (_, i) => dated(new Uint8Array([i])))
     ),
@@ -107,10 +135,15 @@ function makeCtx(opts: {
       publishKeyPackage,
       publishKeyPackages,
       forgetKeyPackages,
+      mintWriteInFlight: null,
       publishMintedRound: basePublish.publishMintedRound,
       forgetUnsentPool: basePublish.forgetUnsentPool,
+      takeBackUnwrittenMint: (
+        WebMlsService.prototype as unknown as { takeBackUnwrittenMint: unknown }
+      ).takeBackUnwrittenMint,
     },
     client,
+    keystore,
     saveState,
     publishKeyPackage,
     publishKeyPackages,
@@ -331,5 +364,187 @@ describe('a round whose fallback is not published forgets the pool it never sent
     await expect(round(ctx)).rejects.toThrow('down');
 
     expect(forgetKeyPackages).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A FAILED CHECKPOINT PUBLISHES NOTHING (2026-12-05), as on native, where the mint and its write are
+ * one command. The round used to log the failure and publish anyway: peers were handed packages
+ * whose private half a kill would lose. The checkpoint run here is the REAL one
+ * (`BaseMlsService.persistCheckpoint`, as `persistMlsStructuralCheckpoint` calls it outside a
+ * session), so the marks it was handed are followed back into the staging.
+ */
+describe('a key package round whose checkpoint fails', () => {
+  const U = 'u-web-kp';
+  const base = BaseMlsService.prototype as unknown as Record<string, unknown>;
+  /** The web checkpoint's own failure at its store: a state that could not be written. */
+  const storeFailure = () => new MlsCheckpointNotWrittenError('store', new Error('quota exceeded'));
+
+  beforeEach(() => {
+    persistMlsStructuralCheckpoint.mockReset();
+    resetStateLedgersForTests();
+    resetSeenCipherCacheForTests();
+    hydrateStateLedgers(U, {});
+  });
+  afterEach(() => {
+    persistMlsStructuralCheckpoint.mockResolvedValue(undefined);
+    vi.restoreAllMocks();
+  });
+
+  /** The fields the REAL checkpoint body reads, over a write that fails. */
+  function withFailingCheckpoint(ctx: object, failure: unknown = storeFailure()) {
+    Object.assign(ctx, {
+      userId: U,
+      currentDeviceKeyB64: 'k',
+      writeCheckpoint: vi.fn().mockRejectedValue(failure),
+      owedSendBurns: new Map(),
+      unprovenSendRatchets: new Set(),
+      inboundApplied: 0,
+      durableApplied: 0,
+      bulkIngestObservers: [],
+      checkpointTurns: new CheckpointTurns(),
+      rowsOwed: new RowsOwedLedger(),
+      persistCheckpoint: base.persistCheckpoint,
+      checkpointBody: base.checkpointBody,
+      sendRatchetsNotDurable: base.sendRatchetsNotDurable,
+      stageCheckpointLedgers: base.stageCheckpointLedgers,
+      // No send counted here, and no IndexedDB in this runtime to read one from.
+      emittedForCheckpoint: vi.fn().mockResolvedValue({}),
+      holdRowsForExport: base.holdRowsForExport,
+    });
+    persistMlsStructuralCheckpoint.mockImplementationOnce(
+      (fallback: { mlsService: { persistCheckpoint(): Promise<void> } }) =>
+        fallback.mlsService.persistCheckpoint()
+    );
+  }
+
+  it('publishes nothing, throws it TYPED with its cause, logs nothing itself, and keeps the mark staged', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { ctx, publishKeyPackage, publishKeyPackages } = makeCtx({ poolOnServer: 0 });
+    withFailingCheckpoint(ctx);
+    // A frame read this session: its mark is owed to the write that holds its advance.
+    markHistoryFrameConsumed(U, 'g-web', 'fp-read');
+
+    const thrown = await round(ctx).catch((e: unknown) => e);
+
+    expect(thrown).toBeInstanceOf(KeyPackageRoundNotWrittenError);
+    expect(String((thrown as Error).message)).toContain('quota exceeded');
+    expect(publishKeyPackage).not.toHaveBeenCalled();
+    expect(publishKeyPackages).not.toHaveBeenCalled();
+    // Said ONCE, by the caller that reads the type - not here as well.
+    expect(error).not.toHaveBeenCalled();
+    expect(takeStagedStateLedgers(U)).toEqual(
+      expect.objectContaining({ [STATE_LEDGER.seen('g-web')]: expect.any(String) })
+    );
+  });
+  // MUST-FIX of the review of #4461: the round whose checkpoint failed minted a last-resort into the
+  // live client. Left there, the NEXT round (pool full) found it held and published it, with no
+  // private half on disk. Taken back, the next round mints again and publishes only what it wrote.
+  it('the NEXT round publishes nothing the failed one minted', async () => {
+    const { ctx, keystore, publishKeyPackage } = makeCtx({ poolOnServer: 50 });
+    withFailingCheckpoint(ctx);
+
+    await expect(round(ctx)).rejects.toBeInstanceOf(KeyPackageRoundNotWrittenError);
+    expect(keystore.lastResort).toBeUndefined();
+
+    persistMlsStructuralCheckpoint.mockResolvedValueOnce(undefined);
+    await round(ctx);
+
+    expect(publishKeyPackage).toHaveBeenCalledTimes(1);
+    const published = publishKeyPackage.mock.calls[0][0] as { bytes: Uint8Array };
+    // The second mint, which the second checkpoint wrote - never the first, which nothing wrote.
+    expect(Array.from(published.bytes)).toEqual([0xfa, 2]);
+  });
+
+  // SHOULD-FIX C of the re-review of #4461: only a failure AT THE STORE OR THE EXPORT is a state that
+  // could not be written. Rows not stored yet, and a refused write, keep their own type and line.
+  it.each([
+    ['rows not stored yet', () => new MlsCheckpointNotWrittenError('rows', new Error('idb busy'))],
+    ['a refused write', () => new MlsStateWriteRefusedError('follower-tab')],
+  ])('%s passes through with its own type, and still publishes nothing', async (_, failure) => {
+    const { ctx, publishKeyPackage } = makeCtx({ poolOnServer: 0 });
+    const thrown = failure();
+    withFailingCheckpoint(ctx, thrown);
+    persistMlsStructuralCheckpoint.mockReset();
+    persistMlsStructuralCheckpoint.mockRejectedValueOnce(thrown);
+
+    const got = await round(ctx).catch((e: unknown) => e);
+
+    expect(got).toBe(thrown);
+    expect(got).not.toBeInstanceOf(KeyPackageRoundNotWrittenError);
+    expect(publishKeyPackage).not.toHaveBeenCalled();
+  });
+
+  // SHOULD-FIX B: an abandoned round A still writing its mint, and a round B asked meanwhile with a
+  // full pool. B used to read A's last-resort from the live client and publish it before A's
+  // checkpoint landed. Now B waits for A's write; A's write fails and takes it back, so B mints its
+  // own and publishes only what its own checkpoint wrote.
+  it('a round asked while a mint is still writing waits for that write before republishing', async () => {
+    const { ctx, publishKeyPackage, keystore } = makeCtx({ poolOnServer: 50 });
+    let failA!: (e: unknown) => void;
+    persistMlsStructuralCheckpoint.mockReset();
+    persistMlsStructuralCheckpoint.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => (failA = reject))
+    );
+    persistMlsStructuralCheckpoint.mockResolvedValue(undefined);
+
+    const roundA = round(ctx).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(failA).toBeTypeOf('function'));
+    // A's last-resort is in the live client, and not on disk.
+    expect(keystore.lastResort).toBeDefined();
+    const roundB = round(ctx);
+    await Promise.resolve();
+    expect(publishKeyPackage).not.toHaveBeenCalled();
+
+    failA(storeFailure());
+    expect(await roundA).toBeInstanceOf(KeyPackageRoundNotWrittenError);
+    await roundB;
+
+    expect(publishKeyPackage).toHaveBeenCalledTimes(1);
+    expect(Array.from((publishKeyPackage.mock.calls[0][0] as { bytes: Uint8Array }).bytes)).toEqual(
+      [0xfa, 2]
+    );
+  });
+
+  // SHOULD-1 of the re-review of #4461: TWO rounds waiting on the same write both wake. The first
+  // mints and puts its OWN write in flight; the second must wait for that one too, or it republishes
+  // the first's last-resort before any checkpoint holds it.
+  it('two rounds waiting on one write: the second also waits for the mint of the first', async () => {
+    const { ctx, publishKeyPackage, keystore } = makeCtx({ poolOnServer: 50 });
+    let failA0!: (e: unknown) => void;
+    let landA1!: () => void;
+    persistMlsStructuralCheckpoint.mockReset();
+    persistMlsStructuralCheckpoint
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => (failA0 = reject)))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (landA1 = resolve)))
+      .mockResolvedValue(undefined);
+
+    const a0 = round(ctx).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(failA0).toBeTypeOf('function'));
+    // Both rounds are WAITING on A0's write before it settles - asserted on their own line, not on time.
+    const log = vi.spyOn(console, 'log');
+    const waiting = () =>
+      log.mock.calls.filter(([line]) => String(line).includes('waits for the write of a mint'))
+        .length;
+    const a1 = round(ctx);
+    const a2 = round(ctx);
+    await vi.waitFor(() => expect(waiting()).toBe(2));
+    log.mockRestore();
+
+    failA0(storeFailure());
+    expect(await a0).toBeInstanceOf(KeyPackageRoundNotWrittenError);
+    await vi.waitFor(() => expect(landA1).toBeTypeOf('function'));
+    // A1 minted and is writing; its last-resort is in the live client and NOT on disk.
+    expect(Array.from(keystore.lastResort ?? [])).toEqual([0xfa, 2]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(publishKeyPackage).not.toHaveBeenCalled();
+
+    landA1();
+    await Promise.all([a1, a2]);
+    expect(publishKeyPackage).toHaveBeenCalledTimes(2);
+    for (const [kp] of publishKeyPackage.mock.calls) {
+      expect(Array.from((kp as { bytes: Uint8Array }).bytes)).toEqual([0xfa, 2]);
+    }
   });
 });
