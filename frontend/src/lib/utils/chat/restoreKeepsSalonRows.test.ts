@@ -29,6 +29,7 @@ import { buildConversationRow, loadExistingConversations } from './conversations
 function mls() {
   return {
     getLocalGroups: vi.fn(() => []),
+    heldGroupsKnown: vi.fn(() => true),
     getUserGroups: vi.fn(async () => []),
     notifyConversationsRestored: vi.fn(),
     notifyConversationRowsSeeded: vi.fn(),

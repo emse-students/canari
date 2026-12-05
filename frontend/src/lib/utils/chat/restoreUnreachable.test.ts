@@ -43,6 +43,7 @@ const STORED = {
 function mls(overrides: Record<string, unknown> = {}) {
   return {
     getLocalGroups: vi.fn(() => []),
+    heldGroupsKnown: vi.fn(() => true),
     getUserGroups: vi.fn(async () => []),
     fetchHistoryBatch: vi.fn(async () => new Map()),
     notifyConversationsRestored: vi.fn(),
@@ -59,14 +60,16 @@ function mls(overrides: Record<string, unknown> = {}) {
 function restore(
   conversations: SvelteMap<string, Conversation>,
   service: ReturnType<typeof mls>,
-  onArchiveReplaysSkipped: (ids: string[]) => void = vi.fn()
+  onArchiveReplaysSkipped: (ids: string[]) => void = vi.fn(),
+  log: (line: string) => void = vi.fn(),
+  secondLifecycle = 'active'
 ) {
   return loadExistingConversations({
     onArchiveReplaysSkipped,
     storage: {
       getConversations: vi.fn(async () => [
         { id: 'g-1', name: 'Equipe', lifecycle: 'active' },
-        { id: 'g-2', name: 'Autre', lifecycle: 'active' },
+        { id: 'g-2', name: 'Autre', lifecycle: secondLifecycle },
       ]),
       saveConversation: vi.fn(async () => {}),
       getMessagesPage: vi.fn(async (id: string) => (id === 'g-1' ? [STORED] : [])),
@@ -82,7 +85,7 @@ function restore(
     archivedConversationIds: [],
     historyBaseUrl: '',
     onArchivedIdsChange: vi.fn(),
-    log: vi.fn(),
+    log,
   } as never);
 }
 
@@ -142,15 +145,51 @@ describe('the restore against a server that got no answer', () => {
     expect(replay).not.toHaveBeenCalled();
   });
 
-  it('primes the batch only for the groups this device holds - the replay walks no other', async () => {
+  it('primes the batch only for the groups this device holds, and counts the ones it left out', async () => {
     const conversations = new SvelteMap<string, Conversation>();
     const service = mls({ getLocalGroups: vi.fn(() => ['g-1']) });
+    const log = vi.fn();
 
-    await restore(conversations, service);
+    await restore(conversations, service, vi.fn(), log);
 
     expect(service.fetchHistoryBatch).toHaveBeenCalledExactlyOnceWith([
       { groupId: 'g-1', afterStreamId: undefined },
     ]);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining(
+        '0/1 group(s) primed in 1 request(s), 1 not asked (not held or removed)'
+      )
+    );
+  });
+
+  it('does not replay a removed row, nor prime a page for it', async () => {
+    const conversations = new SvelteMap<string, Conversation>();
+    const service = mls({ getLocalGroups: vi.fn(() => ['g-1', 'g-2']) });
+
+    await restore(conversations, service, vi.fn(), vi.fn(), 'removed');
+
+    expect(service.fetchHistoryBatch).toHaveBeenCalledExactlyOnceWith([
+      { groupId: 'g-1', afterStreamId: undefined },
+    ]);
+    expect(replay.mock.calls.map((call) => (call as unknown as [{ id: string }])[0].id)).toEqual([
+      'g-1',
+    ]);
+  });
+
+  it('walks nothing while the held set is unknown, and says so once at error', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const conversations = new SvelteMap<string, Conversation>();
+    const service = mls({ heldGroupsKnown: vi.fn(() => false) });
+
+    await restore(conversations, service);
+
+    expect(service.fetchHistoryBatch).not.toHaveBeenCalled();
+    expect(replay).not.toHaveBeenCalled();
+    const lines = error.mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(lines.filter((l: string) => l.includes('held: unknown'))).toHaveLength(1);
+    // The stored page is still drawn: only the archive walk is withheld.
+    expect(conversations.get('g-1')?.messages.map((m) => m.id)).toEqual(['stored-1']);
+    error.mockRestore();
   });
 
   it('keeps the per-group replay for groups a chunk left out on an ANSWER', async () => {

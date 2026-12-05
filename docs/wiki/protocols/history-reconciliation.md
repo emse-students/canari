@@ -2519,16 +2519,35 @@ still become readable - the join has not landed". Seen on the 2026-12-04 web rea
 included), no mailbox barrier, no session, no row consumed, no cursor moved, one line -
 `[HISTORY] <group>... archive replay not run (held: false)`. The line states the fact and not a cause:
 a join in flight, a state dropped on a removal and a group never joined look the same from here. The
-cold-start batch (`loadExistingConversations`) primes only the groups this device holds, since a page
-primed for another would be fetched to be dropped.
+cold-start batch (`loadExistingConversations`) primes only the groups this pass walks, since a page
+primed for another would be fetched to be dropped; its `[CATCHUP] batch history` line counts the ones
+not asked. A row at `lifecycle: 'removed'` is not replayed by that pass at all - what is on disk is all
+there will ever be, the predicate `loadDiscussionHistory` already applies on an open.
+
+**An UNKNOWN held set is not "not held".** `IMlsService.heldGroupsKnown()` is false while the listing
+that fills `getLocalGroups` has not succeeded (the native cache after a failed start-up listing, a
+client not created yet), and nothing may be decided from a group's absence then. The replay does not
+walk - walking would refuse and consume the frames of groups the device may well hold - and says
+`held: unknown - the group listing failed` at `error`, never `held: false`; the cold-start pass says it
+ONCE for all its conversations and calls no replay. No re-listing is attempted here: the manager's
+listing is private to the native service, which re-lists on its own paths (a recovery's
+`afterStateOpened`, a failed forget), and the next replay after that reads the known set.
+
+**Every consumed row moves the cursor in the walk that consumed it.** The cursor update sat after the
+row's `try`/`finally`, and every arm that consumes a row leaves the `try` by `continue` - so a decrypted
+row moved the cursor only on the next replay, through the already-seen check, and each walk refetched
+its predecessor's page. It is now in the `finally` (`advancePast`), with the seen mark it goes with.
 
 **The replay that reads M1 runs on the landing, not on a later open.** Every processed Welcome of a
 conversation group calls `answerWelcomeProcessed` (`sessionAuth.ts`), which reconciles a fresh join
 and then asks a FORCED history load of the group - forced so a load already in flight, started against
-a state that did not hold the group, is not taken for it. The walk starts at the untouched cursor and
+a state that did not hold the group, is not taken for it, and asked even when the row write or the
+reconciliation before it throws (the throw is logged). The walk starts at the untouched cursor and
 reads M1. Pinned by `history.unheldGroup.test.ts` (the first replay fetches and consumes nothing, the
-one after the landing decrypts M1 and records it spent) and `welcomeProcessedReplay.test.ts` (the
-landing asks the forced load). An external join needs nothing more: it lands at the epoch of its own
+one after the landing decrypts M1, records it spent and stores its row; an unknown held set walks
+nothing), `welcomeProcessedReplay.test.ts` (the landing asks the forced load, a throw before it
+included) and `welcomeLandingReplay.wiring.test.ts` (from the registered handler through both shells'
+`options` to `replayConversationHistory`, past the probe a non-forced load stops at). An external join needs nothing more: it lands at the epoch of its own
 commit, so no archived frame of the group becomes readable at its landing that was not readable
 already.
 
@@ -2542,12 +2561,8 @@ newcomer's membership interval ([A new member receives nothing from before their
 arrival](#a-new-member-receives-nothing-from-before-their-arrival-decided-by-the-user-2026-10-21)),
 so the member's answer carries it.
 
-**What stays open.** On the native client `getLocalGroups` is a cache listed from the manager at
-start-up; if that listing fails (said at `error`, `[MLS][Tauri] listing the held groups at start-up
-failed`), every replay of the session now returns at entry until a Welcome or a re-listing - it
-consumes nothing, so nothing is lost, but nothing is caught up either. And a group dropped DURING a
-walk (a removal landing mid-page) still reaches the catch-all; its frames are unreadable for good
-either way, since a re-admission lands at a later epoch.
+**What stays open.** A group dropped DURING a walk (a removal landing mid-page) still reaches the
+catch-all; its frames are unreadable for good either way, since a re-admission lands at a later epoch.
 
 ### And on the SERVER side, a `[HISTORY]` line names who asked
 

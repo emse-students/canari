@@ -56,6 +56,26 @@ describe('the history load a processed Welcome owes', () => {
     );
   });
 
+  it('still replays when the reconciliation throws, and says what failed', async () => {
+    const cb = callbacks([GROUP]);
+    reconcileGroup.mockRejectedValue(new Error('no member answered'));
+
+    await answerWelcomeProcessed(mls, ctx, cb, GROUP, true);
+
+    expect(cb.onLoadHistoryForConversation).toHaveBeenCalledWith(GROUP, GROUP, { force: true });
+    expect(cb.log).toHaveBeenCalledWith(expect.stringContaining('no member answered'));
+  });
+
+  it('still replays when the row of a group the map lacks cannot be saved', async () => {
+    const cb = callbacks([]);
+    cb.saveConversation.mockRejectedValue(new Error('store closed'));
+
+    await answerWelcomeProcessed(mls, ctx, cb, GROUP, true);
+
+    expect(cb.onLoadHistoryForConversation).toHaveBeenCalledWith(GROUP, GROUP, { force: true });
+    expect(cb.log).toHaveBeenCalledWith(expect.stringContaining('store closed'));
+  });
+
   it('a redelivered Welcome still replays, and asks no reconciliation', async () => {
     const cb = callbacks([GROUP]);
 

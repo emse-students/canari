@@ -821,6 +821,17 @@ export async function replayConversationHistory(params: {
   // Stale-behind detection: a group present in local WASM whose replay hits an epoch gap
   // (missing commit) is forked behind the server. We capture the epoch on entry to tell a real
   // gap from a transient one that a catch-up commit resolves during this same replay.
+  /**
+   * THE HELD SET UNKNOWN IS NOT "NOT HELD" (`IMlsService.heldGroupsKnown`): nothing may be decided
+   * from a group's absence while the listing has not filled it. Walking would refuse and consume
+   * every frame of a group the device may well hold, so the walk is not run and the line accuses.
+   */
+  if (!mlsService.heldGroupsKnown()) {
+    console.error(
+      `[HISTORY] ${id.slice(0, 8)}... archive replay not run (held: unknown - the group listing failed) - nothing fetched, nothing consumed, stream cursor unmoved`
+    );
+    return undefined;
+  }
   const groupWasLocal = holdsGroupState(mlsService, id);
   /**
    * A GROUP THIS DEVICE DOES NOT HOLD IS NOT WALKED: nothing fetched, nothing consumed, the cursor
@@ -1273,14 +1284,14 @@ export async function replayConversationHistory(params: {
 
         // False = epoch/ratchet gap - recoverable after resync, must not be permanently skipped.
         let skipSeenHash = false;
-        let advanceStreamCursor = false;
         try {
           if (!batchResult.ok) {
             throw new Error(batchResult.error);
           }
           // The bytes were marked as consumed the moment the page was decrypted, above. What the
-          // `finally` below adds is the stream id, which says "the replay is past this ROW" - a key
-          // no live frame can ever look itself up by, since the two namespaces never intersect.
+          // `finally` below adds is the ROW: its stream id marked seen (a key no live frame can ever
+          // look itself up by, since the two namespaces never intersect) and the cursor moved past
+          // it - for every way out of this `try`, the `continue`s included.
           const decryptedBytes = batchResult.plaintext;
           if (!decryptedBytes) continue;
           // The archive row names its sender like the live envelope does, and is checked the same
@@ -1539,15 +1550,15 @@ export async function replayConversationHistory(params: {
         } finally {
           if (!skipSeenHash) {
             markSeen(rowKey);
-            advanceStreamCursor = true;
+            // IN THE `finally`, NOT AFTER IT (2026-12-05): every arm that consumes a row leaves the
+            // `try` by `continue`, which skipped a statement placed after the block - so a decrypted
+            // row moved the cursor only on the NEXT replay, through the already-seen check, and every
+            // walk refetched its own previous page.
+            advancePast(msg.id);
             // Frame resolved (decrypted) or given up on: drop any retry counter so it can never
             // linger and re-trigger a give-up on a later, unrelated cursor position.
             if (retryCounts.delete(rowKey)) retryUpdated = true;
           }
-        }
-
-        if (advanceStreamCursor && msg.id && (!latestStreamId || msg.id > latestStreamId)) {
-          latestStreamId = msg.id;
         }
 
         if (workIdx > 0 && workIdx % 8 === 0) {

@@ -41,6 +41,7 @@ function cutBySuspension(): TransportFailureError {
 async function restore(mlsOverrides: Record<string, unknown>, log = vi.fn()) {
   const mlsService = {
     getLocalGroups: vi.fn(() => []),
+    heldGroupsKnown: vi.fn(() => true),
     getUserGroups: vi.fn(async () => []),
     notifyConversationsRestored: vi.fn(),
     notifyConversationRowsSeeded: vi.fn(),

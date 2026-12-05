@@ -92,6 +92,7 @@ function durableStore(initial: Partial<ConversationMeta> = {}) {
 function mls(overrides: Record<string, unknown> = {}) {
   return {
     getLocalGroups: vi.fn(() => []),
+    heldGroupsKnown: vi.fn(() => true),
     getUserGroups: vi.fn(async () => []),
     fetchHistoryBatch: vi.fn(async () => new Map()),
     notifyConversationsRestored: vi.fn(),
