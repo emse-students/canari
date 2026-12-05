@@ -429,7 +429,7 @@ ak_base_url_notes() {
   local rendered="$1" setting smd5 outpost omd5
   IFS=: read -r setting smd5 outpost omd5 <<<"$2"
   if [ "$setting" != empty ] && [ -n "$smd5" ] && [ "$smd5" != "$rendered" ]; then
-    echo "the instance's Base URL system setting is not the base URL rendered from the estate's secret: authentik 2026.11 keeps the setting and does not read AUTHENTIK_WEB__BASE_URL"
+    echo "the instance's Base URL system setting is not the base URL rendered from the estate's secret: authentik 2026.11 keeps the setting and does not read AUTHENTIK_WEB__BASE_URL again. Change the setting through a blueprint or the admin interface (the secret alone changes nothing), or correct the secret"
   fi
   if [ "$outpost" != empty ] && [ -n "$omd5" ] && [ "$omd5" != "$rendered" ]; then
     echo "the embedded outpost's authentik_host is not the base URL rendered from the estate's secret: 2026.11 fills its Base URL from the secret, and the outpost keeps the other value"

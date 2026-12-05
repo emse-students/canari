@@ -724,8 +724,47 @@ env_documents() {
     docker inspect -f '{{json .Config.Env}}' "$3"
 }
 
+# run_sql_file <file> - one SQL file run read-only in the stack's postgres, its output with the
+# whitespace removed. The SQL travels on stdin, so its literals never sit inside two levels of shell
+# quoting; psql's messages go to the run's private log (they can name the stack), never the public one.
+run_sql_file() {
+  [ -n "$pg_id" ] || return 0
+  docker exec -i "$pg_id" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1' <"$1" 2>>"$compose_log" | tr -d '[:space:]' || true
+}
+
+# base_url_probe - what authentik 2026.11 would find on this stack's 2026.8 database, read-only, as
+# `<setting>:<md5>:<outpost>:<md5>` (release-lib.sh, ak_base_url_verdict): the Base URL system setting,
+# which 2026.11's first migration copies from 2026.8's tenant row and keeps whenever it is set, and the
+# embedded outpost's authentik_host, its fallback. Each is `empty`, `valid` or `invalid` after
+# authentik's own normalization, with the md5 of the normalized value, so ak_base_url_notes can compare
+# it with the rendered one and no value leaves the database. Empty when it cannot be read. The SQL is
+# its own file (base-url-probe.sql), which test-blueprints.sh also runs on a real 2026.8 database.
+base_url_probe() { run_sql_file "$here/base-url-probe.sql"; }
+
+# base_url_setting_check <running-tag> - ON A STACK ALREADY ON 2026.11 OR LATER, the secret is no longer
+# what authentik reads: its Base URL system setting is (filled once, at the first start). A setting that
+# is not the secret's value is a WARNING naming the way to change it - a blueprint or the admin
+# interface, never the secret alone - read from base-url-setting.sql as `<state>:<md5>`. Never refuses:
+# the stack runs on the setting it has.
+base_url_setting_check() {
+  local answer note
+  if ! ak_is_version "$1" || ak_version_gt 2026.11 "$1"; then return 0; fi
+  answer="$(run_sql_file "$here/base-url-setting.sql")"
+  case "$answer" in
+    empty:* | valid:* | invalid:*) ;;
+    *)
+      echo "::warning title=MiConnect ($project)::the Base URL system setting of authentik $1 could not be read (psql's messages: $(shown "$compose_log")), so whether it is the estate's secret is unknown"
+      return 0
+      ;;
+  esac
+  while IFS= read -r note; do
+    if [ -n "$note" ]; then echo "::warning title=MiConnect ($project)::$note"; fi
+  done < <(ak_base_url_notes "$base_url_md5" "$answer:empty:")
+}
+
 if [ "$mode" = preflight ] && [ "$decision" != upgrade ]; then
   refuse_unseen_changes
+  base_url_setting_check "$old_tag"
   log "preflight: $decision - nothing restarts for the version, and compose would recreate nothing the release could not carry"
   exit 0
 fi
@@ -818,20 +857,6 @@ esac
 
 [ -n "$pg_id" ] || { err "no running postgresql container - nothing to dump, so nothing is changed"; exit 1; }
 
-# base_url_probe - what authentik 2026.11 would find on this stack's 2026.8 database, read-only, as
-# `<setting>:<md5>:<outpost>:<md5>` (release-lib.sh, ak_base_url_verdict): the Base URL system setting,
-# which 2026.11's first migration copies from 2026.8's tenant row and keeps whenever it is set, and the
-# embedded outpost's authentik_host, its fallback. Each is `empty`, `valid` or `invalid` after
-# authentik's own normalization (whitespace around, then trailing slashes, dropped), validated by the
-# same expression as ak_base_url_valid, with the md5 of the normalized value - so ak_base_url_notes can
-# compare it with the rendered one and no value leaves the database. Empty when it cannot be read.
-# The tenant row is the one of schema `public`: authentik's postgresql.default_schema, which this stack
-# never sets (it is not declared in .env.example, and the migration reads the same row). The SQL is
-# its own file (base-url-probe.sql), which test-blueprints.sh also runs on a real 2026.8 database.
-base_url_probe() {
-  docker exec -i "$pg_id" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1 -v probe=base-url' <"$here/base-url-probe.sql" 2>/dev/null | tr -d '[:space:]' || true
-}
-
 # AUTHENTIK 2026.11 DOES NOT START WITHOUT A BASE URL (release-lib.sh, ak_base_url_verdict): refused here,
 # read-only and before the pull and the dump, so `preflight` - the morning's and each release's first
 # step - says so. The database is read only by an upgrade that crosses 2026.11: after it, the tenant
@@ -839,10 +864,13 @@ base_url_probe() {
 base_url_answer=""
 if ak_base_url_crosses "$old_tag" "$pin_tag"; then
   base_url_answer="$(base_url_probe)"
+else
+  base_url_setting_check "$old_tag"
 fi
 base_url_verdict="$(ak_base_url_verdict "$old_tag" "$pin_tag" valid "$base_url_answer")"
 case "$base_url_verdict" in
   ok) ;;
+  *"could not be read"*) err "${base_url_verdict#refuse:} (psql's messages: $(shown "$compose_log")). Nothing was changed."; exit 1 ;;
   *) err "${base_url_verdict#refuse:}. Nothing was changed."; exit 1 ;;
 esac
 # WHAT 2026.11 WOULD KEEP THAT IS NOT THE RENDERED VALUE, said and never refused: production's outpost

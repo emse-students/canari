@@ -109,10 +109,23 @@ if [ -n "${PREVIOUS_REF:-}" ]; then
     fi
   fi
   if [ -n "$previous_image" ]; then
+    # PRODUCTION'S SHAPE (read 2026-12-05): its embedded outpost names a public name that only
+    # redirects. Planted here, so the assertion after the upgrade MEASURES that the rendered variable
+    # wins over a stale outpost host, rather than filling an empty setting from the only source.
+    planted="$(docker exec -i "${project}-postgresql-1" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+UPDATE authentik_outposts_outpost SET _config = jsonb_set(_config::jsonb, '{authentik_host}', '"https://stale.example.test"')
+WHERE managed = 'goauthentik.io/outposts/embedded';
+SQL
+)"
+    if [ "$planted" != "UPDATE 1" ]; then
+      echo "::error::the embedded outpost's authentik_host could not be planted on $previous_image's database: '$planted'"
+      exit 1
+    fi
     # What deploy-stack.sh reads before an upgrade crosses 2026.11 (base-url-probe.sql), read here on
-    # a database the previous version wrote: the probe must parse against its real schema.
+    # a database the previous version wrote: the probe must parse against its real schema, and see the
+    # planted host as a valid outpost value.
     url_probe="$(docker exec -i "${project}-postgresql-1" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1' <"$here/base-url-probe.sql" | tr -d '[:space:]')"
-    if ! [[ "$url_probe" =~ ^(empty|valid|invalid):[0-9a-f]*:(empty|valid|invalid):[0-9a-f]*$ ]]; then
+    if ! [[ "$url_probe" =~ ^empty::valid:[0-9a-f]{32}$ ]]; then
       echo "::error::base-url-probe.sql does not read a database written by $previous_image: '${url_probe}'"
       exit 1
     fi
@@ -130,13 +143,13 @@ if [ -n "${PREVIOUS_REF:-}" ]; then
     if ! run_ak_shell "$worker" 2>&1 <<PY | tee >(cat >&2) | grep -x 'BASE-URL-OK' >/dev/null; then
 from authentik.admin.utils import get_system_settings
 got = get_system_settings().base_url
-assert got == "$rendered", f"the Base URL setting after the upgrade is {got!r}"
+assert got == "$rendered", f"the Base URL setting after the upgrade is {got!r}, not the rendered variable (the outpost names https://stale.example.test)"
 print("BASE-URL-OK")
 PY
       echo "::error::the upgrade to $current_image did not fill the Base URL setting from AUTHENTIK_WEB__BASE_URL"
       exit 1
     fi
-    echo "the upgrade ran $current_image's migrations on $previous_image's database and filled the Base URL"
+    echo "the upgrade ran $current_image's migrations on $previous_image's database and filled the Base URL from the variable, not the stale outpost"
   fi
   echo "first apply: upgrades it to these blueprints"
 else

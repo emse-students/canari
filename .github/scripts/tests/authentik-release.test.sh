@@ -400,12 +400,25 @@ case "$*" in
     if [ -f "$S/unreadable-after-stop" ] && [ -f "$S/events" ]; then exit 1; fi
     cat "$S/migrations"
     ;;
-  # what authentik 2026.11 would find on the database (deploy-stack.sh, base_url_probe): `base-url`
-  # holds the answer (`<setting>:<md5>:<outpost>:<md5>`, or `unreadable` to fail the read); by default
-  # neither the setting nor the outpost holds one, the test stack's state read on 2026-12-05
-  *"exec -i pg-id"*"probe=base-url"*)
-    cat >/dev/null; echo probed >>"$S/base-url-probes"
-    case "$(cat "$S/base-url" 2>/dev/null)" in unreadable) exit 2 ;; "") echo "empty::empty:" ;; *) cat "$S/base-url" ;; esac
+  # A SQL FILE RUN BY deploy-stack.sh (run_sql_file), told apart by what it reads, not by an argument:
+  # base-url-probe.sql (2026.8's tenant row) answers `base-url` (`<setting>:<md5>:<outpost>:<md5>`, or
+  # `unreadable` to fail the read; by default neither holds one, the test stack's state read on
+  # 2026-12-05); base-url-setting.sql (2026.11's system settings) answers `base-url-setting`
+  # (`<state>:<md5>`, by default the default secret's), or fails with `setting-unreadable`.
+  *"exec -i pg-id sh -c psql"*"ON_ERROR_STOP=1"*)
+    sql="$(cat)"
+    case "$sql" in
+      *authentik_tenants_tenant*)
+        echo probed >>"$S/base-url-probes"
+        case "$(cat "$S/base-url" 2>/dev/null)" in unreadable) echo "ERROR: relation does not exist" >&2; exit 2 ;; "") echo "empty::empty:" ;; *) cat "$S/base-url" ;; esac
+        ;;
+      *authentik_admin_systemsettings*)
+        echo setting >>"$S/base-url-setting-reads"
+        if [ -f "$S/setting-unreadable" ]; then echo "ERROR: relation does not exist" >&2; exit 2; fi
+        if [ -f "$S/base-url-setting" ]; then cat "$S/base-url-setting"; else echo "valid:$(printf '%s' https://id.example.test | md5sum | cut -c1-32)"; fi
+        ;;
+      *) echo "unexpected SQL on stdin" >&2; exit 1 ;;
+    esac
     ;;
   *"exec pg-id"*pg_database_size*) if [ -f "$S/hugedb" ]; then echo 1000000000000000; else echo 1000; fi ;;
   *"exec pg-id"*pg_dump*) echo DUMPDATA ;;
@@ -593,6 +606,19 @@ eq "a Base URL setting already set, another one: passes, exit 0, with a warning 
 fake_reset "$pin" "$pin_tag"
 run_deploy; st=$?
 eq "a stack already on the pin: the database is not probed (the tenant table is gone after 2026.11)" "$st/$(sed -n p "$S/base-url-probes" 2>/dev/null | grep -c .)" 0/0
+fake_reset "$pin" "$pin_tag"
+run_deploy preflight; st=$?
+eq "its preflight reads the Base URL setting, which matches the secret: exit 0, no warning" "$st/$(sed -n p "$S/base-url-setting-reads" 2>/dev/null | grep -c .)/$(grep -c 'system setting' "$tmp/out")" 0/1/0
+fake_reset "$pin" "$pin_tag"; echo "valid:0123456789abcdef0123456789abcdef" >"$S/base-url-setting"
+run_deploy preflight; st=$?
+eq "a 2026.11 stack whose Base URL setting is not the secret: the preflight passes, never refused" "$st" 0
+eq "  with a warning naming the blueprint or the admin, never the secret alone" "$(grep -c '::warning.*system setting is not the base URL rendered.*blueprint or the admin interface' "$tmp/out")" 1
+fake_reset "$pin" "$pin_tag"; touch "$S/setting-unreadable"
+run_deploy preflight; st=$?
+eq "a 2026.11 stack whose setting cannot be read: the preflight passes with a warning" "$st/$(grep -c '::warning.*could not be read' "$tmp/out")" 0/1
+fake_reset "$O" 2026.8.0; touch "$S/migrate"; echo unreadable >"$S/base-url"
+run_deploy; st=$?
+eq "an unreadable probe names the private log of psql's messages, never their text" "$st/$(grep -c "psql's messages: <dumps>/" "$tmp/out")/$(grep -c 'relation does not exist' "$tmp/out")" 1/1/0
 
 fake_reset "$O" 2026.8.0; touch "$S/migrate"
 run_deploy; st=$?

@@ -5,7 +5,8 @@
 -- value so no value leaves the database. The expression is ak_base_url_valid's. The tenant row is the
 -- one of schema `public` (postgresql.default_schema, which MiConnect never sets).
 WITH s AS (
-  SELECT base_url AS raw, rtrim(regexp_replace(base_url, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '/') AS v
+  SELECT COALESCE(base_url, '') AS raw,
+         rtrim(regexp_replace(COALESCE(base_url, ''), '^[[:space:]]+|[[:space:]]+$', '', 'g'), '/') AS v
   FROM authentik_tenants_tenant WHERE schema_name = 'public'
 ), o AS (
   SELECT rtrim(regexp_replace(COALESCE(_config->>'authentik_host', ''), '^[[:space:]]+|[[:space:]]+$', '', 'g'), '/') AS v

@@ -371,11 +371,13 @@ vulnerabilities:
   #   - 2026.11.0 (2026-12-05) retired the Debian krb5 (14 advisories, deb13u1) and libzstd1 entries:
   #     the image carries neither package version any more (the CI rescan named them dead), deleted
   #     with the bump;
-  #   - still in 2026.11.0: no authentik release ships the fix yet. This one remains.
+  #   - still in 2026.11.0, read in the image on 2026-12-05: NOT authentik's own setuptools (84.2.1, in
+  #     /ak-root/.venv), but the copy the image's SYSTEM pip vendors - pip/_vendor/vendor.txt pins
+  #     `setuptools==70.3.0` and its bom.cdx.json declares it, which is what the scanner reads.
   - id: CVE-2025-47273
     purls:
       - "pkg:pypi/setuptools@70.3.0"
-    statement: "authentik server (): still present in authentik 2026.11.0; no authentik release ships the fix yet. Upstream image."
+    statement: "setuptools 70.3.0 as vendored by the system pip of authentik 2026.11.0 (/usr/local/lib/python3.14/site-packages/pip/_vendor; authentik's own environment carries setuptools 84.2.1): a path traversal in setuptools' PackageIndex download code. Not reachable: pip vendors only pkg_resources from setuptools, so no package_index.py exists anywhere in the image (searched 2026-12-05), and authentik runs from its own /ak-root/.venv and never invokes the system pip. Fixed in setuptools 78.1.1; remove when the image's pip vendors a fixed one - the rescan retires the entry itself."
 
   # --- OpenSSL 3.5.9-r0 in the upstream Alpine images (CVE-2026-124709, 2026-12-01) -------------------
   # Alpine fixed it in `openssl 3.5.9-r2` the same day it was published. Read on 2026-12-01: the newest
