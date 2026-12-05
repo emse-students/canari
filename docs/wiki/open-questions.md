@@ -781,13 +781,9 @@ Journaling them would need a fourth peer set (the community's moderators) and a 
 does not have. Not reversible cheaply once rows exist, so it waits for the owner: should a community's
 own moderation leave a trace its co-moderators read?
 
-## Where do a live's segments go when media-service runs two replicas? (parked 2026-12-05)
+## DECIDED 2026-12-05 (the owner: "Peu importe") - a live's segments go to the object store when media-service runs two replicas
 
-**The question** (the lead, slice 4 of [moving media-service's state to Postgres](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)):
-the owner's decision of 2026-12-05 ([decisions](decisions/owner-decisions-of-2026-12-05.md), 2) names the
-live segments among what moves to Postgres, and two replicas cannot share the `live_segments` volume
-as it is - but Postgres is not a neutral home for the bytes: everything in `auth_db` enters `pg_dump`, and D2 says replays are NEVER backed up
-([live-replays](live-replays.md)). The options: (a) the object store under a `live/` prefix the
-object backup excludes (the replay purge already deletes by prefix); (b) a volume both replicas mount,
-each writing only its own lives. (a) is recommended: one store, no shared filesystem. Not reversible
-cheaply once replays live there, so it waits for the owner. Slices 1-3 do not depend on it.
+Slice 4 of [moving media-service's state to Postgres](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05):
+the object store under a `live/` prefix the object backup excludes, the recommended option taken
+under the standing rule for a reversible design question, which keeps D2 (replays never backed up).
+Recorded in [the decisions of 2026-12-05](decisions/owner-decisions-of-2026-12-05.md), item 10.

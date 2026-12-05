@@ -33,6 +33,7 @@
  * else's rows by the next section.
  */
 import { Logger } from '@nestjs/common';
+import { createHash } from 'crypto';
 import * as fs from 'fs-extra';
 import { ERASED_OWNER_KEY_REGEX } from './erased-owners';
 
@@ -59,7 +60,9 @@ export class IndexKeyError extends Error {
 }
 
 /** The shape of an entry's key: the `media_id uuid` column. */
-const UUID_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Lowercase only: Postgres hands a uuid back lowercase, so an uppercase key would be a second name
+// for the same row.
+const UUID_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** One row of either table, as it travels between the store and a replica: `null` is a removal. */
 export type IndexRow<V> = readonly [key: string, value: V | null];
@@ -80,18 +83,73 @@ export interface IndexState<E> {
   seq: number;
 }
 
+/** A JSON file WITHOUT `postgresSeq` (a build without Postgres wrote it), as the boot hands it over. */
+export interface UnstampedFile<E> {
+  items: Record<string, E>;
+  erasedOwners: Record<string, number>;
+  /** sha256 of the file's bytes: what the `import` mark remembers. */
+  digest: string;
+}
+
+/** The durable facts an import is judged on, read under the index lock (`media_index_marks`). */
+export interface ImportFacts {
+  /** The highest `seq` committed. */
+  maxSeq: number;
+  /** The digest of the file imported last, or null when none ever was. */
+  importedDigest: string | null;
+  /** The seq of the last snapshot file written successfully, 0 when none was. */
+  snapshotSeq: number;
+}
+
+/** What the boot does with an unstamped file. */
+export type ImportVerdict = 'import' | 'already-imported' | 'refused';
+
+/**
+ * THE ONE JUDGEMENT OF AN UNSTAMPED FILE, shared by both stores so the specs judge the real thing.
+ *  - the same bytes were imported before (a crash before the next snapshot, a second replica booting
+ *    on it): never again - re-importing would revert every row written since;
+ *  - nothing was ever committed: the cutover, imported;
+ *  - Postgres holds nothing the last snapshot file did not (`maxSeq <= snapshotSeq`): a build without
+ *    Postgres ran after a rollback, started from that file - the whole index - and wrote this one, so
+ *    it is the truth (the roll-forward), imported;
+ *  - otherwise rows were committed after the last snapshot the rollback could have read: importing
+ *    would revert them, so it is REFUSED. Postgres stays the index.
+ */
+export function importVerdict(digest: string, facts: ImportFacts): ImportVerdict {
+  if (facts.importedDigest === digest) return 'already-imported';
+  if (facts.maxSeq === 0 || facts.maxSeq <= facts.snapshotSeq) return 'import';
+  return 'refused';
+}
+
+/** What a boot answers: the state, and what it did with the file. */
+export interface BootResult<E> extends IndexState<E> {
+  facts: ImportFacts;
+  verdict: ImportVerdict | null;
+  /** Rows written and removed by an import. */
+  imported: { written: number; removed: number } | null;
+  /** Rows committed after the last snapshot (what a refused import would have reverted). */
+  committedSinceSnapshot: number;
+}
+
 /**
  * Where the rows live. `PostgresIndexBackend` in every estate; `MemoryIndexBackend` in the specs
  * (one instance shared by two replicas is how a spec proves they see each other).
  */
 export interface IndexBackend<E> {
   /**
-   * Under the index lock: when `snapshot` is given, makes the store EQUAL to it first (the JSON index
-   * a build without Postgres wrote), then reads everything.
+   * Under the index lock: when `file` is given, judges it ({@link importVerdict}) and, on `import`,
+   * makes the store EQUAL to it and writes the `import` mark in the same transaction - so an import
+   * either happened once, durably, or not at all. Then reads everything.
    */
-  boot(
-    snapshot: { items: Record<string, E>; erasedOwners: Record<string, number> } | null
-  ): Promise<IndexState<E> & { imported: { written: number; removed: number } | null }>;
+  boot(file: UnstampedFile<E> | null): Promise<BootResult<E>>;
+  /** Records that the snapshot file holding every row up to `seq` was written (monotonic). */
+  markSnapshot(seq: number): Promise<void>;
+  /**
+   * Under the index lock: deletes the REMOVAL rows (NULL value) last written more than
+   * `olderThanMs` ago, never the row holding the highest seq (the next seq is computed from it).
+   * Returns how many went.
+   */
+  reapRemovals(olderThanMs: number): Promise<number>;
   /**
    * ONE SECTION: under the index lock, reads the rows committed after `since`, hands them to `body`
    * (synchronous), writes the rows it returns with fresh `seq` values, commits. Returns the new
@@ -304,23 +362,72 @@ export class MediaIndex<E extends object> {
   }
 
   /**
-   * Boots the replica: imports the snapshot file when a build without Postgres wrote it, then loads
-   * every row. Called once, before the service answers anything.
+   * Boots the replica: judges the JSON file (imported once, durably, when a build without Postgres
+   * wrote it and that is safe - {@link importVerdict}), loads every row, then writes the snapshot file
+   * at once, stamped, so the file on disk names Postgres from the first second. Called once, before
+   * the service answers anything.
    */
   async boot(): Promise<void> {
-    const snapshot = this.readSnapshotForImport();
-    const state = await this.backend.boot(snapshot);
+    const read = this.readSnapshotFile();
+    const state = await this.backend.boot(read.kind === 'unstamped' ? read.file : null);
     this.itemTable.replace(state.items);
     this.erasedTable.replace(state.erasedOwners);
     this.seq = state.seq;
-    if (state.imported) {
+    const file = this.snapshotFile as string;
+    if (read.kind === 'stamped' && read.postgresSeq > state.seq) {
+      // A restore paired a database OLDER than the file (or a file from another estate): the file
+      // names rows Postgres does not hold. Never imported - a stamped file is never the truth - and
+      // kept aside, as the evidence of what the database is missing.
+      const aside = `${file}.ahead-of-postgres-${state.seq}`;
       this.logger.warn(
-        `[INDEX] the JSON index was written by a build without Postgres - imported as the truth: ${state.imported.written} row(s) written, ${state.imported.removed} removed`
+        `[INDEX] the JSON index says postgresSeq ${read.postgresSeq} but Postgres holds rows up to ${state.seq} only: a restore paired a database older than the file - not imported, Postgres is the index; the file is kept as ${aside}`
       );
+      await this.keepAside(file, aside);
+    }
+    if (state.verdict === 'import') {
+      this.logger.warn(
+        `[INDEX] the JSON index was written by a build without Postgres - imported as the truth: ${state.imported?.written ?? 0} row(s) written, ${state.imported?.removed ?? 0} removed (marked imported, never again)`
+      );
+    } else if (state.verdict === 'already-imported') {
+      this.logger.log(
+        '[INDEX] the JSON index without postgresSeq is the one already imported (same digest): not imported again'
+      );
+    } else if (state.verdict === 'refused') {
+      const aside = `${file}.refused-${state.seq}`;
+      this.logger.error(
+        `[INDEX] the JSON index was written by a build without Postgres, but Postgres holds ${state.committedSinceSnapshot} row(s) committed after the last snapshot written (seq ${state.facts.snapshotSeq}, rows up to ${state.facts.maxSeq}): importing would revert them - NOT imported, Postgres stays the index; the file is kept as ${aside} for a repair by hand`
+      );
+      await this.keepAside(file, aside);
     }
     this.logger.log(
       `[INDEX] ${Object.keys(state.items).length} entries and ${Object.keys(state.erasedOwners).length} erased-owner record(s) loaded from Postgres, watermark ${state.seq}`
     );
+    if (this.snapshotFile) await this.writeSnapshot(this.capture());
+  }
+
+  /** Moves the file aside, logging a failure (the next snapshot then overwrites it). */
+  private async keepAside(file: string, aside: string): Promise<void> {
+    try {
+      await fs.rename(file, aside);
+    } catch (err) {
+      this.logger.error(
+        `[INDEX] ${file} could not be kept as ${aside} - the next snapshot overwrites it: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
+  }
+
+  /**
+   * Deletes the removal rows older than `olderThanMs` (the sweep's call): a trimmed tombstone or a
+   * forgotten erased-owner record stops being a row in every dump. Safe with two replicas as with
+   * one: every replica runs a section at least once an hour (the sweep), far inside the horizon.
+   */
+  async reapRemovals(olderThanMs: number): Promise<number> {
+    const reaped = await this.backend.reapRemovals(olderThanMs);
+    if (reaped > 0)
+      this.logger.log(`[INDEX] ${reaped} removal row(s) older than the horizon reaped`);
+    return reaped;
   }
 
   /**
@@ -388,20 +495,22 @@ export class MediaIndex<E extends object> {
   // --- The rollback snapshot (the JSON file a build without Postgres reads) ---
 
   /**
-   * The snapshot file to import, or null: absent, unreadable, or written by THIS kind of build
-   * (it carries `postgresSeq`, so Postgres already holds everything it says).
+   * What the JSON file is: absent, stamped (a Postgres build wrote it), or unstamped (a build without
+   * Postgres wrote it - a candidate import, with its digest). Unreadable refuses the boot.
    */
-  private readSnapshotForImport(): {
-    items: Record<string, E>;
-    erasedOwners: Record<string, number>;
-  } | null {
+  private readSnapshotFile():
+    | { kind: 'none' }
+    | { kind: 'stamped'; postgresSeq: number }
+    | { kind: 'unstamped'; file: UnstampedFile<E> } {
     if (!this.snapshotFile || !fs.existsSync(this.snapshotFile)) {
       this.logger.log('[INDEX] no JSON index file: nothing to import');
-      return null;
+      return { kind: 'none' };
     }
+    let bytes: Buffer;
     let raw: SnapshotFile<E>;
     try {
-      raw = fs.readJsonSync(this.snapshotFile) as SnapshotFile<E>;
+      bytes = fs.readFileSync(this.snapshotFile);
+      raw = JSON.parse(bytes.toString('utf8')) as SnapshotFile<E>;
     } catch (err) {
       // An unreadable file is NOT an empty index: importing it would remove every row. Refused.
       throw new Error(
@@ -414,12 +523,13 @@ export class MediaIndex<E extends object> {
       this.logger.log(
         `[INDEX] the JSON index carries postgresSeq ${raw.postgresSeq}: written by a Postgres build, not imported`
       );
-      return null;
+      return { kind: 'stamped', postgresSeq: raw.postgresSeq };
     }
     const dropped: string[] = [];
-    const snapshot = {
+    const file: UnstampedFile<E> = {
       items: readItems<E>(raw?.items, dropped),
       erasedOwners: readErasedOwnerRecords(raw?.erasedOwners, dropped),
+      digest: createHash('sha256').update(bytes).digest('hex'),
     };
     if (dropped.length > 0) {
       // The import is the truth, so what it skips is lost: named, never silent.
@@ -429,7 +539,16 @@ export class MediaIndex<E extends object> {
           .join(', ')}`
       );
     }
-    return snapshot;
+    return { kind: 'unstamped', file };
+  }
+
+  /** The committed state, as the snapshot file holds it. Called between sections only. */
+  private capture(): Required<SnapshotFile<E>> {
+    return {
+      items: { ...this.itemTable.target },
+      erasedOwners: { ...this.erasedTable.target },
+      postgresSeq: this.seq,
+    };
   }
 
   /**
@@ -443,11 +562,7 @@ export class MediaIndex<E extends object> {
     this.snapshotWrites = this.snapshotWrites.then(async () => {
       const capture = this.queue.then(() => {
         this.snapshotQueued = false;
-        return {
-          items: { ...this.itemTable.target },
-          erasedOwners: { ...this.erasedTable.target },
-          postgresSeq: this.seq,
-        };
+        return this.capture();
       });
       this.queue = capture.catch(() => undefined);
       await this.writeSnapshot(await capture);
@@ -456,21 +571,32 @@ export class MediaIndex<E extends object> {
 
   private snapshotQueued = false;
 
-  /** At shutdown: the queued snapshot write lands, then the store is released. */
+  /**
+   * At shutdown: the sections in flight settle, then the snapshot writes they queued land (repeated
+   * until nothing new was queued while waiting), then the store is released.
+   */
   async close(): Promise<void> {
-    await this.snapshotWrites;
+    let settled: Promise<void>;
+    do {
+      settled = this.snapshotWrites;
+      await this.queue;
+      await settled;
+    } while (settled !== this.snapshotWrites);
     await this.backend.close();
     this.logger.log('[INDEX] closed');
   }
 
-  /** The snapshot writes queued so far, settled (for the specs and an orderly stop). */
-  flushSnapshots(): Promise<void> {
-    return this.snapshotWrites;
+  /** The sections in flight and the snapshot writes they queued, settled (specs, orderly stop). */
+  async flushSnapshots(): Promise<void> {
+    await this.queue;
+    await this.snapshotWrites;
   }
 
   /**
-   * One temp-then-rename write of the snapshot. A failure is logged at ERROR and swallowed: Postgres
-   * holds the truth, and the file only matters to a rollback, which the line warns about.
+   * One temp-then-rename write of the snapshot, then the `snapshot` mark (after the rename, so the
+   * mark never names a seq the file on disk does not hold). A failure is logged at ERROR and
+   * swallowed: Postgres holds the truth, the file only matters to a rollback, which the line warns
+   * about, and an import's idempotence rests on the `import` mark, not on this file.
    */
   private async writeSnapshot(state: Required<SnapshotFile<E>>): Promise<void> {
     const file = this.snapshotFile as string;
@@ -478,6 +604,7 @@ export class MediaIndex<E extends object> {
     try {
       await fs.writeJson(tmp, state, { spaces: 2 });
       await fs.rename(tmp, file);
+      await this.backend.markSnapshot(state.postgresSeq);
     } catch (err) {
       this.logger.error(
         `[INDEX] the rollback snapshot ${file} could not be written (Postgres holds the index; a rollback to a build without Postgres would read an older file): ${

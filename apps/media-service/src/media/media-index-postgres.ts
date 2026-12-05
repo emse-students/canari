@@ -16,7 +16,16 @@ import { Logger } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Pool, type PoolClient, type PoolConfig } from 'pg';
-import type { IndexBackend, IndexChanges, IndexRow, IndexState, IndexWrites } from './media-index';
+import {
+  importVerdict,
+  type BootResult,
+  type ImportFacts,
+  type IndexBackend,
+  type IndexChanges,
+  type IndexRow,
+  type IndexWrites,
+  type UnstampedFile,
+} from './media-index';
 import { typeormSynchronize } from '../typeorm-synchronize';
 
 /**
@@ -26,7 +35,15 @@ import { typeormSynchronize } from '../typeorm-synchronize';
 export const MEDIA_INDEX_LOCK = '7882834937584575608';
 
 /** The tables migration 001 creates, checked at boot. */
-const TABLES = ['media_index_entries', 'media_erased_owners'] as const;
+const TABLES = ['media_index_entries', 'media_erased_owners', 'media_index_marks'] as const;
+
+/**
+ * How long a session may sit INSIDE a transaction doing nothing before the SERVER ends it. A section
+ * never waits on anything but Postgres while it holds the lock (its body is synchronous), so a
+ * transaction idle this long is a holder that stalled or died with its socket open: the server's
+ * proof, which releases the lock, rather than a client timer guessing.
+ */
+const IDLE_IN_TRANSACTION_MS = 30_000;
 
 /**
  * The directory of this service's migration files: `src/migrations` beside `src/media` in the
@@ -56,6 +73,7 @@ export function mediaIndexPool(env: NodeJS.ProcessEnv = process.env, extra: Pool
     database: env.DB_DATABASE,
     // Sections run one at a time per process; the second connection serves the boot's checks.
     max: 2,
+    idle_in_transaction_session_timeout: IDLE_IN_TRANSACTION_MS,
     ...extra,
   });
 }
@@ -86,12 +104,15 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         .readdirSync(dir)
         .filter((f) => f.endsWith('.sql'))
         .sort();
-      for (const file of files) {
-        this.logger.warn(
-          `[INDEX] applying ${file} here (TYPEORM_SYNCHRONIZE=1: a local or CI schema)`
-        );
-        await this.pool.query(fs.readFileSync(path.join(dir, file), 'utf8'));
-      }
+      // Under the index lock, so two replicas booting at once apply the files one after the other.
+      await this.inLock(async (client) => {
+        for (const file of files) {
+          this.logger.warn(
+            `[INDEX] applying ${file} here (TYPEORM_SYNCHRONIZE=1: a local or CI schema)`
+          );
+          await client.query(fs.readFileSync(path.join(dir, file), 'utf8'));
+        }
+      });
     }
     const { rows } = await this.pool.query<{ name: string; present: boolean }>(
       `SELECT t AS name, to_regclass(t) IS NOT NULL AS present FROM unnest($1::text[]) AS t`,
@@ -143,26 +164,41 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
     return seqOf(rows[0].seq);
   }
 
-  async boot(
-    snapshot: { items: Record<string, E>; erasedOwners: Record<string, number> } | null
-  ): Promise<IndexState<E> & { imported: { written: number; removed: number } | null }> {
+  /** The marks and the highest seq: the facts {@link importVerdict} judges, under the lock. */
+  private async importFacts(client: PoolClient): Promise<ImportFacts> {
+    const { rows } = await client.query<{ name: string; seq: string; digest: string | null }>(
+      'SELECT name, seq, digest FROM media_index_marks'
+    );
+    const imported = rows.find((r) => r.name === 'import');
+    const snapshot = rows.find((r) => r.name === 'snapshot');
+    return {
+      maxSeq: await this.maxSeq(client),
+      importedDigest: imported?.digest ?? null,
+      snapshotSeq: snapshot ? seqOf(snapshot.seq) : 0,
+    };
+  }
+
+  async boot(file: UnstampedFile<E> | null): Promise<BootResult<E>> {
     return this.inLock(async (client) => {
+      const facts = await this.importFacts(client);
+      const verdict = file ? importVerdict(file.digest, facts) : null;
       let imported: { written: number; removed: number } | null = null;
-      if (snapshot) {
-        const seq = (await this.maxSeq(client)) + 1;
-        const items = JSON.stringify(snapshot.items);
-        const erased = JSON.stringify(snapshot.erasedOwners);
+      if (file && verdict === 'import') {
+        const seq = facts.maxSeq + 1;
+        const items = JSON.stringify(file.items);
+        const erased = JSON.stringify(file.erasedOwners);
         // The file is the truth: every entry that differs is written, every row it does not name
         // is removed (a NULL value, so a replica that has not looked still learns of it).
         const wroteItems = await client.query(
           `INSERT INTO media_index_entries (media_id, entry, seq)
            SELECT key::uuid, value, $2::bigint FROM jsonb_each($1::jsonb)
-           ON CONFLICT (media_id) DO UPDATE SET entry = EXCLUDED.entry, seq = EXCLUDED.seq
+           ON CONFLICT (media_id) DO UPDATE
+             SET entry = EXCLUDED.entry, seq = EXCLUDED.seq, written_at = now()
            WHERE media_index_entries.entry IS DISTINCT FROM EXCLUDED.entry`,
           [items, seq]
         );
         const removedItems = await client.query(
-          `UPDATE media_index_entries SET entry = NULL, seq = $2::bigint
+          `UPDATE media_index_entries SET entry = NULL, seq = $2::bigint, written_at = now()
            WHERE entry IS NOT NULL
              AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys($1::jsonb) AS k WHERE k::uuid = media_id)`,
           [items, seq]
@@ -170,19 +206,35 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         const wroteErased = await client.query(
           `INSERT INTO media_erased_owners (owner_key, erased_at, seq)
            SELECT key, (value #>> '{}')::bigint, $2::bigint FROM jsonb_each($1::jsonb)
-           ON CONFLICT (owner_key) DO UPDATE SET erased_at = EXCLUDED.erased_at, seq = EXCLUDED.seq
+           ON CONFLICT (owner_key) DO UPDATE
+             SET erased_at = EXCLUDED.erased_at, seq = EXCLUDED.seq, written_at = now()
            WHERE media_erased_owners.erased_at IS DISTINCT FROM EXCLUDED.erased_at`,
           [erased, seq]
         );
         const removedErased = await client.query(
-          `UPDATE media_erased_owners SET erased_at = NULL, seq = $2::bigint
+          `UPDATE media_erased_owners SET erased_at = NULL, seq = $2::bigint, written_at = now()
            WHERE erased_at IS NOT NULL AND NOT ($1::jsonb ? owner_key)`,
           [erased, seq]
+        );
+        // In the same transaction as the rows: the import happened once, durably, or not at all.
+        await client.query(
+          `INSERT INTO media_index_marks (name, seq, digest) VALUES ('import', $1::bigint, $2)
+           ON CONFLICT (name) DO UPDATE SET seq = EXCLUDED.seq, digest = EXCLUDED.digest`,
+          [seq, file.digest]
         );
         imported = {
           written: (wroteItems.rowCount ?? 0) + (wroteErased.rowCount ?? 0),
           removed: (removedItems.rowCount ?? 0) + (removedErased.rowCount ?? 0),
         };
+      }
+      let committedSinceSnapshot = 0;
+      if (verdict === 'refused') {
+        const { rows } = await client.query<{ n: string }>(
+          `SELECT (SELECT count(*) FROM media_index_entries WHERE seq > $1::bigint)
+                + (SELECT count(*) FROM media_erased_owners WHERE seq > $1::bigint) AS n`,
+          [facts.snapshotSeq]
+        );
+        committedSinceSnapshot = Number(rows[0].n);
       }
       const items = Object.create(null) as Record<string, E>;
       const erasedOwners = Object.create(null) as Record<string, number>;
@@ -194,7 +246,43 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         'SELECT owner_key, erased_at FROM media_erased_owners WHERE erased_at IS NOT NULL'
       );
       for (const row of erasedRows.rows) erasedOwners[row.owner_key] = seqOf(row.erased_at);
-      return { items, erasedOwners, seq: await this.maxSeq(client), imported };
+      return {
+        items,
+        erasedOwners,
+        seq: await this.maxSeq(client),
+        facts,
+        verdict,
+        imported,
+        committedSinceSnapshot,
+      };
+    });
+  }
+
+  async markSnapshot(seq: number): Promise<void> {
+    // Monotonic, and outside the index lock: it only ever names a file already on disk.
+    await this.pool.query(
+      `INSERT INTO media_index_marks (name, seq) VALUES ('snapshot', $1::bigint)
+       ON CONFLICT (name) DO UPDATE SET seq = GREATEST(media_index_marks.seq, EXCLUDED.seq)`,
+      [seq]
+    );
+  }
+
+  async reapRemovals(olderThanMs: number): Promise<number> {
+    return this.inLock(async (client) => {
+      const top = await this.maxSeq(client);
+      const entries = await client.query(
+        `DELETE FROM media_index_entries
+         WHERE entry IS NULL AND seq < $1::bigint
+           AND written_at < now() - make_interval(secs => $2::double precision / 1000)`,
+        [top, olderThanMs]
+      );
+      const erased = await client.query(
+        `DELETE FROM media_erased_owners
+         WHERE erased_at IS NULL AND seq < $1::bigint
+           AND written_at < now() - make_interval(secs => $2::double precision / 1000)`,
+        [top, olderThanMs]
+      );
+      return (entries.rowCount ?? 0) + (erased.rowCount ?? 0);
     });
   }
 
@@ -234,7 +322,8 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
           `INSERT INTO media_index_entries (media_id, entry, seq)
            SELECT (r->>0)::uuid, NULLIF(r->1, 'null'::jsonb), $2::bigint
            FROM jsonb_array_elements($1::jsonb) AS r
-           ON CONFLICT (media_id) DO UPDATE SET entry = EXCLUDED.entry, seq = EXCLUDED.seq`,
+           ON CONFLICT (media_id) DO UPDATE
+             SET entry = EXCLUDED.entry, seq = EXCLUDED.seq, written_at = now()`,
           [JSON.stringify(writes.items), seq]
         );
       }
@@ -243,7 +332,8 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
           `INSERT INTO media_erased_owners (owner_key, erased_at, seq)
            SELECT r->>0, (r->>1)::bigint, $2::bigint
            FROM jsonb_array_elements($1::jsonb) AS r
-           ON CONFLICT (owner_key) DO UPDATE SET erased_at = EXCLUDED.erased_at, seq = EXCLUDED.seq`,
+           ON CONFLICT (owner_key) DO UPDATE
+             SET erased_at = EXCLUDED.erased_at, seq = EXCLUDED.seq, written_at = now()`,
           [JSON.stringify(writes.erasedOwners), seq]
         );
       }

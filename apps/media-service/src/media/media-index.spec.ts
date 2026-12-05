@@ -11,14 +11,18 @@
  *  - two replicas over one store see each other's writes AND removals at their next section;
  *  - the sections of one replica run one at a time, in call order;
  *  - the rollback snapshot holds committed state under the watermark that names it;
- *  - at boot, a JSON index written by a build without Postgres is imported as the truth, one written
- *    by this build is not, and an unreadable one refuses the boot.
+ *  - at boot, a JSON index written by a build without Postgres is imported as the truth ONCE (the
+ *    `import` mark, so a crash before the next snapshot, or a second replica, never re-imports it),
+ *    and only when Postgres holds nothing after the last snapshot; otherwise it is refused at ERROR
+ *    and kept aside. One written by this build is not, one AHEAD of Postgres (a restore) is kept
+ *    aside with a WARN, and an unreadable one refuses the boot;
+ *  - removal rows are reaped past the horizon, never the one holding the highest seq.
  */
 import * as fs from 'fs-extra';
 import * as os from 'os';
 import * as path from 'path';
 import { Logger } from '@nestjs/common';
-import { IndexKeyError, IndexOutsideSectionError, MediaIndex } from './media-index';
+import { IndexKeyError, IndexOutsideSectionError, MediaIndex, importVerdict } from './media-index';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 
 type Entry = { ownerId?: string; lastAccessAt?: number };
@@ -87,6 +91,8 @@ describe('a section is the only door', () => {
         index.items['constructor'] = {};
       },
       () => index.putErasedOwner('alice', 1),
+      // The column is a Postgres uuid: an uppercase spelling is another key for the same row.
+      () => index.putItem('AAAAAAAA-1111-4111-8111-111111111111', {}),
     ]) {
       await expect(index.section(write)).rejects.toThrow(IndexKeyError);
     }
@@ -241,6 +247,9 @@ describe('the rollback snapshot', () => {
   it('is not written for a section that changed nothing', async () => {
     const file = tmpFile();
     const index = await replica(new MemoryIndexBackend<Entry>(), file);
+    // The boot writes one (what a rollback reads from then on); a section that wrote nothing does not.
+    expect(await fs.readJson(file)).toEqual({ items: {}, erasedOwners: {}, postgresSeq: 0 });
+    await fs.remove(file);
     await index.section(() => Object.keys(index.items));
     await index.flushSnapshots();
     expect(await fs.pathExists(file)).toBe(false);
@@ -255,6 +264,8 @@ describe('the boot', () => {
       before.items[A] = { ownerId: 'stale' };
       before.items[C] = { ownerId: 'gone-since' };
     });
+    // A rollback: the build without Postgres started from the last snapshot, which held every row.
+    await backend.markSnapshot(before.watermark);
     const file = tmpFile();
     await fs.writeJson(file, {
       items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' }, 'not-a-uuid': {} },
@@ -276,6 +287,80 @@ describe('the boot', () => {
       logged.warn.some((w) => w.includes('imported as the truth: 3 row(s) written, 1 removed'))
     ).toBe(true);
     expect(logged.warn.some((w) => w.includes('2 unreadable row(s), not imported'))).toBe(true);
+    // The boot stamped the file: it is no longer a candidate import.
+    expect((await fs.readJson(file)).postgresSeq).toBe(booted.watermark);
+  });
+
+  it('imports a file once: a restart that finds it again (the snapshot never landed) reverts nothing', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const file = tmpFile();
+    const unstamped = { items: { [A]: { ownerId: 'alice' } }, erasedOwners: {} };
+    await fs.writeJson(file, unstamped);
+    const first = await replica(backend, file);
+    await first.section(() => {
+      first.items[B] = { ownerId: 'bob' };
+      delete first.items[A];
+    });
+    await first.flushSnapshots();
+    // A SIGKILL before the boot's snapshot landed, or a disk that refused it: the same bytes again.
+    await fs.writeJson(file, unstamped);
+
+    const second = await replica(backend, file);
+    expect(second.committedCopy().items).toEqual({ [B]: { ownerId: 'bob' } });
+    expect(backend.marks.import?.seq).toBe(1);
+    expect(logged.log.some((l) => l.includes('the one already imported (same digest)'))).toBe(true);
+    // A second replica booting on the same pre-Postgres file at once imports nothing either.
+    await fs.writeJson(file, unstamped);
+    const third = await replica(backend, file);
+    expect(third.committedCopy().items).toEqual({ [B]: { ownerId: 'bob' } });
+  });
+
+  it('refuses at ERROR a file that would revert rows committed after the last snapshot, and keeps it aside', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const file = tmpFile();
+    const running = await replica(backend, file);
+    await running.section(() => {
+      running.items[A] = { ownerId: 'alice' };
+    });
+    await running.flushSnapshots();
+    // Rows committed after the last snapshot (here, its write never reached the mark).
+    backend.marks.snapshot = 0;
+    await running.section(() => {
+      running.items[B] = { ownerId: 'bob' };
+    });
+    const markedBefore = backend.marks.snapshot;
+    // A rollback started from an older file and wrote its own, unstamped.
+    await fs.writeJson(file, { items: { [C]: { ownerId: 'carol' } }, erasedOwners: {} });
+
+    const booted = await replica(backend, file);
+    expect(booted.committedCopy().items).toEqual({
+      [A]: { ownerId: 'alice' },
+      [B]: { ownerId: 'bob' },
+    });
+    const refusal = logged.error.find((e) => e.includes('NOT imported, Postgres stays the index'));
+    expect(refusal).toContain(
+      `row(s) committed after the last snapshot written (seq ${markedBefore}`
+    );
+    const aside = `${file}.refused-${booted.watermark}`;
+    expect(await fs.readJson(aside)).toEqual({
+      items: { [C]: { ownerId: 'carol' } },
+      erasedOwners: {},
+    });
+    expect(backend.marks.import).toBeNull();
+    logged.error = [];
+  });
+
+  it('keeps aside with a WARN a stamped file AHEAD of Postgres (a restore paired an older database)', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const file = tmpFile();
+    await fs.writeJson(file, { items: { [A]: {} }, erasedOwners: {}, postgresSeq: 9 });
+    const booted = await replica(backend, file);
+    expect(booted.committedCopy().items).toEqual({});
+    expect(
+      logged.warn.some((w) => w.includes('a restore paired a database older than the file'))
+    ).toBe(true);
+    expect((await fs.readJson(`${file}.ahead-of-postgres-0`)).postgresSeq).toBe(9);
+    expect((await fs.readJson(file)).postgresSeq).toBe(0);
   });
 
   it('does not import a JSON index this build wrote (it carries postgresSeq)', async () => {
@@ -308,9 +393,72 @@ describe('the boot', () => {
     await expect(index.boot()).rejects.toThrow('unreadable - refusing to boot');
   });
 
+  it('judges an unstamped file by the marks, one rule for both stores', () => {
+    const fresh = { maxSeq: 0, importedDigest: null, snapshotSeq: 0 };
+    expect(importVerdict('d1', fresh)).toBe('import');
+    expect(importVerdict('d1', { ...fresh, maxSeq: 5, importedDigest: 'd1' })).toBe(
+      'already-imported'
+    );
+    expect(importVerdict('d2', { maxSeq: 5, importedDigest: 'd1', snapshotSeq: 5 })).toBe('import');
+    expect(importVerdict('d2', { maxSeq: 6, importedDigest: 'd1', snapshotSeq: 5 })).toBe(
+      'refused'
+    );
+  });
+
   it('boots empty with no file', async () => {
     const index = await replica(new MemoryIndexBackend<Entry>(), tmpFile());
     expect(index.committedCopy()).toEqual({ items: {}, erasedOwners: {} });
     expect(index.watermark).toBe(0);
+  });
+});
+
+describe('removal rows', () => {
+  it('are reaped past the horizon, never the one holding the highest seq', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    let clock = 1_000_000;
+    backend.now = () => clock;
+    const index = await replica(backend);
+    await index.section(() => {
+      index.items[A] = {};
+      index.items[B] = {};
+      index.erasedOwners[DIGEST] = 1;
+    });
+    await index.section(() => {
+      delete index.items[A];
+      delete index.erasedOwners[DIGEST];
+    });
+    clock += 10;
+    await index.section(() => {
+      delete index.items[B];
+    });
+    clock += 100;
+    // Within the horizon: nothing.
+    expect(await index.reapRemovals(1_000)).toBe(0);
+    // Past it: A and the erased-owner record, never B (the highest seq, which the next seq follows).
+    expect(await index.reapRemovals(50)).toBe(2);
+    expect([...backend.entries.keys()]).toEqual([B]);
+    expect(backend.erased.size).toBe(0);
+    expect(
+      logged.log.some((l) => l.includes('2 removal row(s) older than the horizon reaped'))
+    ).toBe(true);
+    // The seq stays monotonic after a reap.
+    const before = index.watermark;
+    await index.section(() => {
+      index.items[C] = {};
+    });
+    expect(index.watermark).toBe(before + 1);
+  });
+});
+
+describe('close', () => {
+  it('awaits the sections in flight, then writes their snapshot', async () => {
+    const file = tmpFile();
+    const index = await replica(new MemoryIndexBackend<Entry>(), file);
+    const pending = index.section(() => {
+      index.items[A] = { ownerId: 'alice' };
+    });
+    await index.close();
+    await pending;
+    expect((await fs.readJson(file)).items).toEqual({ [A]: { ownerId: 'alice' } });
   });
 });

@@ -23,7 +23,7 @@ import * as fs from 'fs-extra';
 import * as os from 'os';
 import * as path from 'path';
 import { Logger } from '@nestjs/common';
-import { MediaService } from './media.service';
+import { MediaService, REMOVAL_ROW_KEPT_MS } from './media.service';
 import { OWNER_ERASED, erasedOwnerKey, erasedOwnerKeptMs } from './erased-owners';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import { MediaIndex } from './media-index';
@@ -46,6 +46,12 @@ type Internals = {
   forgetLapsedErasedOwners: (now: number) => number;
   retryPendingDeletes: () => Promise<number>;
   runSweep: () => Promise<void>;
+  deleteOrRestore: (
+    mediaId: string,
+    entry: Entry,
+    tombstone: Entry,
+    label: string
+  ) => Promise<boolean>;
   chunkTempPath: (id: string) => string;
 };
 
@@ -65,13 +71,19 @@ function build() {
     stored.add(id);
   };
   const backend = new MemoryIndexBackend<Entry>();
-  /** While set, a section writing an owed delete fails, as an unreachable database would. */
-  const index = { refusingOwedDeletes: false };
+  /**
+   * While set, a section writing an owed delete (or, `refusingAll`, any row) fails, as an
+   * unreachable database would.
+   */
+  const index = { refusingOwedDeletes: false, refusingAll: false };
   const transact = backend.transact.bind(backend);
   backend.transact = (since, body) =>
     transact(since, (changes) => {
       const writes = body(changes);
       if (index.refusingOwedDeletes && writes.items.some(([, entry]) => entry?.deletePending)) {
+        throw new Error('database unreachable');
+      }
+      if (index.refusingAll && writes.items.length + writes.erasedOwners.length > 0) {
         throw new Error('database unreachable');
       }
       return writes;
@@ -429,5 +441,64 @@ describe('the record', () => {
     await expect(restarted.service.upload(Buffer.alloc(1), 'alice')).rejects.toMatchObject(refusal);
     await imported.close();
     fs.removeSync(dir);
+  });
+});
+
+describe('an object the index could not register', () => {
+  it('is deleted from the store and the upload fails, said at ERROR - never an untracked blob', async () => {
+    const { service, internals, stored, errored, index } = build();
+    index.refusingAll = true;
+    await expect(service.upload(Buffer.alloc(10), ALICE, 'archive')).rejects.toThrow(
+      'database unreachable'
+    );
+    expect(stored.size).toBe(0);
+    expect(internals.meta.committedCopy().items).toEqual({});
+    expect(
+      errored.some((e) => e.includes('could not be registered - deleting the stored object'))
+    ).toBe(true);
+  });
+
+  it('says the object is untracked when its delete fails too', async () => {
+    const { service, stored, errored, index, deletes } = build();
+    index.refusingAll = true;
+    deletes.failing = true;
+    await expect(service.upload(Buffer.alloc(10), ALICE, 'archive')).rejects.toThrow(
+      'database unreachable'
+    );
+    expect(stored.size).toBe(1);
+    expect(
+      errored.some((e) => e.includes('could not be deleted either - the object is untracked'))
+    ).toBe(true);
+  });
+});
+
+describe('a purge whose store delete failed', () => {
+  const ID = '55555555-5555-4555-8555-555555555555';
+  const live: Entry = { ownerId: ALICE };
+  const tombstone: Entry = { ownerId: ALICE, purgedAt: 42 };
+
+  it('restores the entry when the slot holds an EQUAL tombstone, even another object (a lost COMMIT read back)', async () => {
+    const { internals, deletes } = build();
+    await internals.meta.section(() => internals.meta.putItem(ID, { ...tombstone }));
+    deletes.failing = true;
+    expect(await internals.deleteOrRestore(ID, live, { ...tombstone }, 'spec purge')).toBe(false);
+    expect(internals.meta.committedCopy().items[ID]).toEqual(live);
+  });
+
+  it('leaves a tombstone another writer placed (its own time) as it is', async () => {
+    const { internals, deletes } = build();
+    await internals.meta.section(() => internals.meta.putItem(ID, { ...tombstone, purgedAt: 43 }));
+    deletes.failing = true;
+    expect(await internals.deleteOrRestore(ID, live, tombstone, 'spec purge')).toBe(false);
+    expect(internals.meta.committedCopy().items[ID]).toEqual({ ...tombstone, purgedAt: 43 });
+  });
+});
+
+describe('the sweep', () => {
+  it('reaps the removal rows past their horizon', async () => {
+    const { internals } = build();
+    const reap = jest.spyOn(internals.meta, 'reapRemovals');
+    await internals.runSweep();
+    expect(reap).toHaveBeenCalledWith(REMOVAL_ROW_KEPT_MS);
   });
 });

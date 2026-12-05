@@ -1129,10 +1129,11 @@ last one lands.
 
 ### Slice 1: the index (built 2026-12-05)
 
-**Two tables, migration `apps/media-service/src/migrations/001_media_index.sql`.**
-`media_index_entries (media_id uuid PRIMARY KEY, entry jsonb, seq bigint NOT NULL)` and
-`media_erased_owners (owner_key text PRIMARY KEY, erased_at bigint, seq bigint NOT NULL)`, each with
-an index on `seq`. The entry stays one jsonb document: the service already reads and writes whole
+**Three tables, migration `apps/media-service/src/migrations/001_media_index.sql`.**
+`media_index_entries (media_id uuid PRIMARY KEY, entry jsonb, seq bigint NOT NULL, written_at)` and
+`media_erased_owners (owner_key text PRIMARY KEY, erased_at bigint, seq bigint NOT NULL, written_at)`,
+each with an index on `seq`, and `media_index_marks (name 'import' | 'snapshot', seq, digest)`, the two
+durable facts the boot judges an old JSON file by (below). The entry stays one jsonb document: the service already reads and writes whole
 entries, and splitting the twenty fields into columns would turn every class added since 2026-09
 into a migration for no reader. A NULL `entry` (or `erased_at`) is a REMOVAL, never a deleted row
 (below).
@@ -1161,28 +1162,72 @@ body that throws, returns a promise, or whose transaction fails restores every k
 undo log, exact because the values are frozen) and commits nothing; the watermark moves only on a
 commit. An `await` between two sections is a point where another replica may write, and the code is
 written for it: every second section RE-JUDGES what it read in the first (the reel purges restore a
-tombstone only if it is still the one they placed, compared by reference; `promoteToPublicAssets`
+tombstone only if it is still the one they placed, compared by VALUE - its `purgedAt` and reason, since a
+section whose COMMIT answer was lost reads its own row back as a new object; `promoteToPublicAssets`
 re-judges the entry after the decode; `retryPendingDeletes` re-reads before settling).
 
 **A wait for the lock is bounded, and the bound is a refusal.** `SET LOCAL lock_timeout = '5s'`: a
 section stuck behind a frozen holder fails the request that waited with `lock_not_available`, logged,
-never retried. A replica that dies mid-section releases the lock with its connection.
+never retried. A replica that dies mid-section releases the lock with its connection, and one that
+stalls with its socket open is ended by the SERVER: the pool sets
+`idle_in_transaction_session_timeout = 30s`, far above any section (its body is synchronous, so a
+transaction idle that long has a holder that is not coming back). Locally and in CI the migration files
+are applied under the same lock, so two replicas booting at once apply them one after the other.
+
+**A read is ONE section, and its access clock cannot fail it.** `download` and `downloadRange` judge
+their own entry's expiry and read it in a single section (`judgeOwnEntry`), and move the access clock
+after the bytes are served in a second (`recordAccess`). That second section failing is an ERROR line,
+never a 500 over bytes the member already has; and an entry removed or tombstoned while the bytes were
+read is not re-created or revived by it.
+
+**A registration that fails deletes its object.** The bytes are stored before the section that
+registers them; when that section fails (the database unreachable, the lock refused), the object is
+deleted from the store at once and the upload fails, logged at ERROR - and a delete that fails too is
+a second ERROR naming the object untracked. Never a blob no entry names, which no sweep could reach.
 
 **Throughput.** Sections are serialised globally (one lock); each is a handful of round trips to a
 Postgres on the same host. Uploads are rare (853 in the 60 days read on 2026-11-13); the frequent
-writers are the access clock (one section per download or `touch` batch) and the hourly sweep, which
-runs its candidates' judgement as one section and each expiry as its own. Not yet measured under load:
-the first deploy's p95 on `GET /api/media/:id` against the release before it is the reading.
+writers are the access clock (one section per download or `touch` batch: a whole download is two
+sections, the judgement and the clock, a later part of a ranged one only the first) and the hourly
+sweep, which runs its candidates' judgement as one section and each expiry as its own. Not yet
+measured under load: the p95 of `GET /api/media/:id` on dev against the release before it is the
+reading OWED before the stable (the backlog entry's readings).
 
-**What stays the JSON file, and why: the rollback.** After every commit the replica writes
+**What stays the JSON file, and why: the rollback.** At boot and after every commit the replica writes
 `media_meta/media_metadata.json` (temp-then-rename, coalesced, captured BETWEEN sections so it only
-holds committed state) carrying `postgresSeq`, the watermark it was taken at. A rollback to a build
-before slice 1 reads it and finds the index as it is. At boot, a file WITHOUT `postgresSeq` was
-written by such a build and is IMPORTED AS THE TRUTH (every differing row upserted, every row it does
-not name marked removed, one WARN with the counts and one naming any row it could not read); a file
-WITH it is ignored, since Postgres already holds everything it says; an unreadable file REFUSES the
-boot rather than import nothing over the table. That makes the first deploy, a rollback, and the
-roll-forward after it all the same code path.
+holds committed state) carrying `postgresSeq`, the watermark it was taken at, then records that seq
+as the `snapshot` mark. A rollback to a build before slice 1 reads it and finds the index as it is.
+
+**At boot, a file WITHOUT `postgresSeq` was written by a build without Postgres, and ONE judgement
+decides it** (`importVerdict`, shared by both stores so the specs judge the real thing):
+
+- the same bytes (sha256) as the `import` mark: **already imported**, never again. This is what makes
+  the import survive a crash, a SIGKILL or a refused disk between the import and the next snapshot,
+  and what lets two replicas boot on the same pre-Postgres file (slice 5) with ONE import between them;
+- no row was ever committed, or none after the `snapshot` mark (`maxSeq <= snapshotSeq`): the
+  cutover, or a rollback that started from the last snapshot - which held the whole index - and wrote
+  this file: **imported as the truth** (every differing row upserted, every row it does not name
+  marked removed, one WARN with the counts and one naming any row it could not read), the `import`
+  mark written in the SAME transaction as the rows, so the import happened once or not at all;
+- otherwise rows were committed that the file never saw (a rollback that read an older file):
+  importing would revert them, so it is **REFUSED** - one ERROR with the counts (rows after the last
+  snapshot, its seq, the highest seq), the file kept as `media_metadata.json.refused-<seq>` for a
+  repair by hand, Postgres stays the index. No repair runs by itself: the state is not known broken.
+
+A file WITH `postgresSeq` is never imported. One whose `postgresSeq` is ABOVE every row Postgres holds
+came with a database older than itself (a restore pairing two nights): one WARN, the file kept as
+`.ahead-of-postgres-<seq>`, the evidence of what the database lacks. `backup.sh` archives `media_meta`
+BEFORE it dumps `auth_db`, so the file of one archive is never ahead of its dump
+([MIGRATION](../../../infrastructure/MIGRATION.md)). An unreadable file REFUSES the boot rather than
+import nothing over the table. The first deploy, a rollback and the roll-forward after it are the same
+code path.
+
+**Removal rows are reaped after 7 days** (`REMOVAL_ROW_KEPT_MS`, the hourly sweep, `written_at`). A
+NULL row exists so a replica that has not looked learns of the removal; every replica runs a section
+at least hourly, so seven days is far past the last reader. The row holding the highest `seq` is never
+reaped, so the next `seq` stays above every one ever handed out. That is also what keeps the register
+true: an erased owner's pseudonym, once its record lapses, stops being a row in every dump within the
+week ([register](../compliance/register-of-processing.md)).
 
 **The boot.** `bootMediaIndex` (the `MEDIA_INDEX` provider) builds a pool from the estate's `DB_*`
 (core-service's variables, `auth_db`; no new secret), checks that both tables exist and REFUSES TO
@@ -1191,12 +1236,17 @@ On a deployed estate the tables come from the deploy's migration step, which run
 service is replaced; locally and in CI's boot (`TYPEORM_SYNCHRONIZE=1`) the service applies its own
 `src/migrations` files, the same idempotent files.
 
-**Tests.** `media-index.spec.ts` (the section's guard, rollback, refusal of an async body, two
-replicas over one in-memory store seeing each other's writes and removals, the snapshot, the import);
-`media-index.integration.spec.ts` against a real PostgreSQL in a throwaway schema (the migration twice,
-two replicas over two pools, a section PARKED on the lock a raw client holds and then seeing the other
-replica's claim, the `lock_timeout` refusal, the NULL row, the import), run by `boot-nest-apps` with a
-skip refused; the boot spec round-trips a section; every `media.service.*.spec.ts` runs over the
+**Tests.** `media-index.spec.ts` (the section's guard, rollback, refusal of an async body and of an
+uppercase or misshapen key, two replicas over one in-memory store seeing each other's writes and
+removals, the snapshot, the import, the import found again after a crash reverting nothing, the refused
+import and the file ahead of Postgres kept aside, the verdict's four cases, the reap, `close` awaiting a
+section in flight); `media-index.integration.spec.ts` against a real PostgreSQL in a throwaway schema
+(the migration twice and under the lock, two replicas over two pools, a section PARKED on the lock a raw
+client holds and then seeing the other replica's claim, the `lock_timeout` refusal, the pool's
+`idle_in_transaction_session_timeout`, the NULL row, the import, its mark, its refusal, the reap), run by
+`boot-nest-apps` with a skip refused; `media.service.range.spec.ts` (one section per read, a failed
+access clock serving anyway, no revival) and `media.service.erased-owner.spec.ts` (a failed
+registration deleting its object, the tombstone restored by value, the sweep's reap); the boot spec round-trips a section; every `media.service.*.spec.ts` runs over the
 in-memory store (`memoryIndex`), which has the Postgres store's semantics.
 
 ### The slices after it, in order
@@ -1218,15 +1268,16 @@ service stays `exclusive` until slice 5.
    parts (Garage speaks S3 multipart), so any replica can take the next part and the
    `media_upload_sessions` volume goes. The legacy chunk route (`chunks_temp`, `chunkOwners`) is
    either moved the same way or retired if no client still uses it (measured first: its route logs).
-4. **The live segments** - **NEEDS AN OWNER DECISION, parked in [open-questions](../open-questions.md).**
-   The decision of 2026-12-05 ([decisions](../decisions/owner-decisions-of-2026-12-05.md)) names them
-   among what moves to Postgres, but segments in Postgres would enter `pg_dump`, and D2 says replays are NEVER backed up
-   ([live-replays](../live-replays.md)). The options are the object store under a prefix the backup
-   excludes (the replay purge already deletes by prefix), or a volume shared by both replicas. Nothing
-   in slices 1-3 depends on the answer.
+4. **The live segments** - to the object store, under a `live/` prefix the object backup excludes
+   (owner, 2026-12-05, [decisions](../decisions/owner-decisions-of-2026-12-05.md) item 10). Not Postgres:
+   bytes in `auth_db` would enter `pg_dump`, and D2 says replays are NEVER backed up
+   ([live-replays](../live-replays.md)); not a volume both replicas mount. The replay purge already
+   deletes by prefix, and the backup's exclusion is asserted the way `backup-sources.test.sh` asserts the
+   volume's today.
 5. **The flip** - drop the JSON snapshot (one release after slice 1, once a rollback past it is no
    longer on the table: two replicas would otherwise write the same `media_metadata.json.tmp` on a
-   shared volume), drop the `media_meta`, `media_upload_sessions` and (per slice 4) `live_segments`
+   shared volume; two replicas BOOTING on a pre-Postgres file import it once between them, the
+   `import` mark under the lock), drop the `media_meta`, `media_upload_sessions` and (per slice 4) `live_segments`
    mounts that two replicas cannot share, and turn the label to `overlap` with the drain the other
    services carry (`drainOnSigterm` is already wired). The deploy's resolver report stops naming the
    gap; that line's absence on the first release carrying it is the reading.

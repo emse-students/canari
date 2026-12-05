@@ -6,7 +6,9 @@
  *
  * What only a real database can judge: the advisory lock ordering two replicas' sections, the
  * `lock_timeout` bound turning a stuck wait into a refusal, the jsonb round trip, the NULL row that
- * carries a removal, and the import's set-based upsert. Each ordering is run deterministically: a raw
+ * carries a removal, the import's set-based upsert and its `import` mark (once, and refused over rows
+ * the last snapshot did not hold), the reaping of old removal rows, the migration applied under the
+ * lock, and the pool's `idle_in_transaction_session_timeout`. Each ordering is run deterministically: a raw
  * client holds the lock in an open transaction, the test reads `pg_locks` until the replica's section
  * is parked on it, then commits. No sleep anywhere.
  *
@@ -24,7 +26,7 @@ import { randomBytes } from 'crypto';
 import { Logger } from '@nestjs/common';
 import { Client, Pool } from 'pg';
 import { MediaIndex } from './media-index';
-import { MEDIA_INDEX_LOCK, PostgresIndexBackend } from './media-index-postgres';
+import { MEDIA_INDEX_LOCK, PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
 
 const URL = process.env.MEDIA_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -56,9 +58,18 @@ maybe('the media index on PostgreSQL', () => {
     return index;
   }
 
-  /** Empties both tables between cases: each case starts from an index nobody wrote. */
+  /** Empties the tables between cases: each case starts from an index nobody wrote. */
   async function truncate(): Promise<void> {
-    await admin.query(`TRUNCATE ${schema}.media_index_entries, ${schema}.media_erased_owners`);
+    await admin.query(
+      `TRUNCATE ${schema}.media_index_entries, ${schema}.media_erased_owners, ${schema}.media_index_marks`
+    );
+  }
+
+  /** A file in a throwaway directory. */
+  function tmpFile(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-index-it-'));
+    dirs.push(dir);
+    return path.join(dir, 'media_metadata.json');
   }
 
   /** Resolves once a session is parked waiting for the index lock (read, never slept on). */
@@ -123,7 +134,35 @@ maybe('the media index on PostgreSQL', () => {
       `SELECT table_name FROM information_schema.tables WHERE table_schema = $1 ORDER BY 1`,
       [schema]
     );
-    expect(rows.map((r) => r.table_name)).toEqual(['media_erased_owners', 'media_index_entries']);
+    expect(rows.map((r) => r.table_name)).toEqual([
+      'media_erased_owners',
+      'media_index_entries',
+      'media_index_marks',
+    ]);
+  });
+
+  it('applies the migration under the index lock: a boot waits for the replica holding it', async () => {
+    const backend = new PostgresIndexBackend<Entry>(pool());
+    const held = await holdTheLock();
+    let done = false;
+    const preparing = backend.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' }).then(() => {
+      done = true;
+    });
+    await untilParkedOnTheLock();
+    expect(done).toBe(false);
+    await held.release();
+    await preparing;
+    expect(done).toBe(true);
+  });
+
+  it('the pool ends a transaction left idle: idle_in_transaction_session_timeout is set', async () => {
+    const env = { DB_HOST: 'h', DB_USERNAME: 'u', DB_PASSWORD: 'p', DB_DATABASE: 'd' };
+    const p = mediaIndexPool(env, { connectionString: URL, options: `-c search_path=${schema}` });
+    pools.push(p);
+    const { rows } = await p.query<{ idle_in_transaction_session_timeout: string }>(
+      'SHOW idle_in_transaction_session_timeout'
+    );
+    expect(rows[0].idle_in_transaction_session_timeout).toBe('30s');
   });
 
   it("two replicas see each other's writes and removals, through the jsonb and bigint round trip", async () => {
@@ -240,9 +279,9 @@ maybe('the media index on PostgreSQL', () => {
       running.items[C] = { ownerId: 'gone-since' };
       running.erasedOwners['c'.repeat(64)] = 1;
     });
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-index-it-'));
-    dirs.push(dir);
-    const file = path.join(dir, 'media_metadata.json');
+    // A rollback: the build without Postgres started from the last snapshot, which held every row.
+    await new PostgresIndexBackend<Entry>(pool()).markSnapshot(running.watermark);
+    const file = tmpFile();
     await fs.writeJson(file, {
       items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' } },
       erasedOwners: { [DIGEST]: 9 },
@@ -271,5 +310,79 @@ maybe('the media index on PostgreSQL', () => {
     logged.warn = [];
     await replica(file);
     expect(logged.warn.filter((w) => w.includes('imported as the truth'))).toEqual([]);
+  });
+
+  it('imports a file ONCE: the same bytes found again after the import revert nothing', async () => {
+    await truncate();
+    const file = tmpFile();
+    const unstamped = { items: { [A]: { ownerId: 'alice' } }, erasedOwners: {} };
+    await fs.writeJson(file, unstamped);
+    const first = await replica(file);
+    await first.section(() => {
+      delete first.items[A];
+      first.items[B] = { ownerId: 'bob' };
+    });
+    await first.flushSnapshots();
+    // A SIGKILL before the snapshot landed, or a second replica booting on the pre-Postgres file.
+    await fs.writeJson(file, unstamped);
+    const second = await replica(file);
+    expect(second.committedCopy().items).toEqual({ [B]: { ownerId: 'bob' } });
+    const { rows } = await admin.query(
+      `SELECT name, seq::int AS seq FROM ${schema}.media_index_marks WHERE name = 'import'`
+    );
+    expect(rows).toEqual([{ name: 'import', seq: 1 }]);
+  });
+
+  it('refuses a file that would revert rows committed after the last snapshot, at ERROR', async () => {
+    await truncate();
+    const running = await replica();
+    await running.section(() => {
+      running.items[A] = { ownerId: 'alice' };
+    });
+    const file = tmpFile();
+    await fs.writeJson(file, { items: { [C]: { ownerId: 'carol' } }, erasedOwners: {} });
+    const booted = await replica(file);
+    expect(booted.committedCopy().items).toEqual({ [A]: { ownerId: 'alice' } });
+    expect(
+      logged.error.some((e) =>
+        e.includes('Postgres holds 1 row(s) committed after the last snapshot written (seq 0')
+      )
+    ).toBe(true);
+    expect(await fs.pathExists(`${file}.refused-${booted.watermark}`)).toBe(true);
+  });
+
+  it('reaps removal rows past the horizon, never the one holding the highest seq', async () => {
+    await truncate();
+    const one = await replica();
+    await one.section(() => {
+      one.items[A] = {};
+      one.items[B] = {};
+      one.erasedOwners[DIGEST] = 1;
+    });
+    await one.section(() => {
+      delete one.items[A];
+      delete one.erasedOwners[DIGEST];
+    });
+    await one.section(() => {
+      delete one.items[B];
+    });
+    expect(await one.reapRemovals(60_000)).toBe(0);
+    await admin.query(
+      `UPDATE ${schema}.media_index_entries SET written_at = written_at - interval '2 minutes'`
+    );
+    await admin.query(
+      `UPDATE ${schema}.media_erased_owners SET written_at = written_at - interval '2 minutes'`
+    );
+    expect(await one.reapRemovals(60_000)).toBe(2);
+    const { rows } = await admin.query(
+      `SELECT media_id FROM ${schema}.media_index_entries ORDER BY 1`
+    );
+    expect(rows).toEqual([{ media_id: B }]);
+    // The seq stays monotonic: the next write lands after the row kept.
+    const before = one.watermark;
+    await one.section(() => {
+      one.items[C] = {};
+    });
+    expect(one.watermark).toBe(before + 1);
   });
 });

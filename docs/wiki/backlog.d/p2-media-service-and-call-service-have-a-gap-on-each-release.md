@@ -35,12 +35,15 @@ state moves into Postgres so the old and the new container can serve at once, wi
 downtime window and no timer ([the design and the slices](../services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)).
 **Slice 1, the index**, is built: two tables (migration `001_media_index.sql`, additive), every read
 and write in a section that one advisory lock orders, so two replicas behave as one process; the JSON
-file stays as the rollback snapshot, imported at boot only when a build without Postgres wrote it.
+file stays as the rollback snapshot, imported at boot only when a build without Postgres wrote it,
+ONCE (an `import` mark in Postgres), and refused at ERROR over rows the last snapshot did not hold.
 The service stays `exclusive` until the last slice. **Left, in order:** (2) the process-local
 ledgers (the two daily budgets' reservations, `uploadsInFlight`); (3) the upload sessions and the
-legacy chunk route, staged parts to the object store; (4) the live segments - **waits for the owner**
-([open-questions](../open-questions.md#where-do-a-lives-segments-go-when-media-service-runs-two-replicas-parked-2026-12-05)),
-because Postgres would put replays in the backup D2 forbids; (5) the flip: drop the JSON snapshot and
+legacy chunk route, staged parts to the object store; (4) the live segments, to the object store under a prefix the backup
+excludes ([decided 2026-12-05](../decisions/owner-decisions-of-2026-12-05.md), item 10: Postgres would
+put replays in the backup D2 forbids); (5) the flip: drop the JSON snapshot and
 the per-replica mounts, turn the label to `overlap`. Reading owed on the first release carrying slice
-1: the boot's `[INDEX] ... imported as the truth` WARN once on each estate, then `loaded from
-Postgres` with no import at the next deploy, and `GET /api/media/:id` p95 against the release before.
+1, on dev before the stable: the boot's `[INDEX] ... imported as the truth` WARN once on each estate,
+then `loaded from Postgres` with `the one already imported` or a stamped file and no import at the next
+deploy, no `[INDEX]` ERROR, and the p95 of `GET /api/media/:id` on dev against the release before (the
+lock serialises every read's section: the one number this design has not measured).

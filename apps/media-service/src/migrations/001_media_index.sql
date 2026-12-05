@@ -7,9 +7,18 @@
 -- REMOVAL (a trimmed tombstone, a forgotten record), kept as a row so a replica that has not read it
 -- yet still learns of it. `seq` orders the rows: every write is given one more than the highest
 -- committed, under the advisory lock every writer takes (media-index-postgres.ts), so "every row
--- after my watermark" is exactly what a replica has not seen.
+-- after my watermark" is exactly what a replica has not seen. `written_at` dates a row's last write:
+-- a removal row is reaped a week after it was written (the sweep, never the row holding the highest
+-- seq), so "this account was erased" does not stay answerable from every dump for ever.
 --
--- ADDITIVE ONLY: two new tables and their `seq` indexes, nothing existing is touched. The previous
+-- `media_index_marks`: two durable facts about the JSON file, read at boot under the same lock.
+-- `import` holds the digest of the file imported as the truth (and the seq it was written at), so the
+-- same file is never imported twice - after a crash before the next snapshot, or by a second replica
+-- booting on it. `snapshot` holds the seq of the last snapshot file written successfully: a file
+-- WITHOUT `postgresSeq` (a build without Postgres wrote it after a rollback) is imported only when
+-- Postgres holds nothing that snapshot did not, the proof that the rollback started from all of it.
+--
+-- ADDITIVE ONLY: three new tables and their `seq` indexes, nothing existing is touched. The previous
 -- release never reads them; this release imports the JSON file at its first boot (the file carries no
 -- `postgresSeq`, so it was written by a build without Postgres) and keeps writing that file as a
 -- rollback snapshot, so a rollback to the previous release reads the index as it is.
@@ -25,7 +34,8 @@ SET lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS media_index_entries (
   media_id uuid PRIMARY KEY,
   entry jsonb,
-  seq bigint NOT NULL
+  seq bigint NOT NULL,
+  written_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS media_index_entries_seq ON media_index_entries (seq);
@@ -33,7 +43,14 @@ CREATE INDEX IF NOT EXISTS media_index_entries_seq ON media_index_entries (seq);
 CREATE TABLE IF NOT EXISTS media_erased_owners (
   owner_key text PRIMARY KEY,
   erased_at bigint,
-  seq bigint NOT NULL
+  seq bigint NOT NULL,
+  written_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS media_erased_owners_seq ON media_erased_owners (seq);
+
+CREATE TABLE IF NOT EXISTS media_index_marks (
+  name text PRIMARY KEY CHECK (name IN ('import', 'snapshot')),
+  seq bigint NOT NULL,
+  digest text
+);

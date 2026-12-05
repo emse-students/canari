@@ -1,24 +1,41 @@
 /**
  * The media index's rows in memory: the store the SPECS give {@link MediaIndex}, with the semantics
- * of `PostgresIndexBackend` (rows after a watermark, one `seq` per section, NULL as a removal). Each
- * call runs to completion in one synchronous run, which is what the advisory lock gives the real
- * store. One instance shared by two `MediaIndex` replicas is how a spec shows two processes seeing
- * each other's writes. Never wired into the module: no estate keeps its index in a process.
+ * of `PostgresIndexBackend` (rows after a watermark, one `seq` per section, NULL as a removal, the
+ * `import` and `snapshot` marks judged by the same {@link importVerdict}). Each call runs to
+ * completion in one synchronous run, which is what the advisory lock gives the real store. One
+ * instance shared by two `MediaIndex` replicas is how a spec shows two processes seeing each other's
+ * writes. Never wired into the module: no estate keeps its index in a process.
  */
 import {
   MediaIndex,
+  importVerdict,
+  type BootResult,
   type IndexBackend,
   type IndexChanges,
   type IndexRow,
-  type IndexState,
   type IndexWrites,
+  type UnstampedFile,
 } from './media-index';
 
+/** One stored row: its value (NULL a removal), its seq, and when it was last written (ms). */
+interface StoredRow<V> {
+  value: V | null;
+  seq: number;
+  at: number;
+}
+
 export class MemoryIndexBackend<E> implements IndexBackend<E> {
-  readonly entries = new Map<string, { value: E | null; seq: number }>();
-  readonly erased = new Map<string, { value: number | null; seq: number }>();
+  readonly entries = new Map<string, StoredRow<E>>();
+  readonly erased = new Map<string, StoredRow<number>>();
+  /** The `media_index_marks` rows. */
+  readonly marks: { import: { seq: number; digest: string } | null; snapshot: number } = {
+    import: null,
+    snapshot: 0,
+  };
   /** How many sections committed a write: what a spec counts instead of file writes. */
   commits = 0;
+  /** The store's clock, in ms: a spec moves it to age the rows. */
+  now: () => number = () => Date.now();
 
   private maxSeq(): number {
     let max = 0;
@@ -27,43 +44,82 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
     return max;
   }
 
-  async boot(
-    snapshot: { items: Record<string, E>; erasedOwners: Record<string, number> } | null
-  ): Promise<IndexState<E> & { imported: { written: number; removed: number } | null }> {
+  async boot(file: UnstampedFile<E> | null): Promise<BootResult<E>> {
+    const facts = {
+      maxSeq: this.maxSeq(),
+      importedDigest: this.marks.import?.digest ?? null,
+      snapshotSeq: this.marks.snapshot,
+    };
+    const verdict = file ? importVerdict(file.digest, facts) : null;
     let imported: { written: number; removed: number } | null = null;
-    if (snapshot) {
-      const seq = this.maxSeq() + 1;
+    if (file && verdict === 'import') {
+      const seq = facts.maxSeq + 1;
+      const at = this.now();
       let written = 0;
       let removed = 0;
-      for (const [key, value] of Object.entries(snapshot.items)) {
+      for (const [key, value] of Object.entries(file.items)) {
         if (JSON.stringify(this.entries.get(key)?.value) === JSON.stringify(value)) continue;
-        this.entries.set(key, { value, seq });
+        this.entries.set(key, { value, seq, at });
         written += 1;
       }
       for (const [key, row] of this.entries) {
-        if (row.value !== null && !(key in snapshot.items)) {
-          this.entries.set(key, { value: null, seq });
+        if (row.value !== null && !(key in file.items)) {
+          this.entries.set(key, { value: null, seq, at });
           removed += 1;
         }
       }
-      for (const [key, value] of Object.entries(snapshot.erasedOwners)) {
+      for (const [key, value] of Object.entries(file.erasedOwners)) {
         if (this.erased.get(key)?.value === value) continue;
-        this.erased.set(key, { value, seq });
+        this.erased.set(key, { value, seq, at });
         written += 1;
       }
       for (const [key, row] of this.erased) {
-        if (row.value !== null && !(key in snapshot.erasedOwners)) {
-          this.erased.set(key, { value: null, seq });
+        if (row.value !== null && !(key in file.erasedOwners)) {
+          this.erased.set(key, { value: null, seq, at });
           removed += 1;
         }
       }
+      this.marks.import = { seq, digest: file.digest };
       imported = { written, removed };
+    }
+    let committedSinceSnapshot = 0;
+    if (verdict === 'refused') {
+      for (const row of [...this.entries.values(), ...this.erased.values()]) {
+        if (row.seq > facts.snapshotSeq) committedSinceSnapshot += 1;
+      }
     }
     const items = Object.create(null) as Record<string, E>;
     for (const [key, row] of this.entries) if (row.value !== null) items[key] = row.value;
     const erasedOwners = Object.create(null) as Record<string, number>;
     for (const [key, row] of this.erased) if (row.value !== null) erasedOwners[key] = row.value;
-    return { items, erasedOwners, seq: this.maxSeq(), imported };
+    return {
+      items,
+      erasedOwners,
+      seq: this.maxSeq(),
+      facts,
+      verdict,
+      imported,
+      committedSinceSnapshot,
+    };
+  }
+
+  async markSnapshot(seq: number): Promise<void> {
+    this.marks.snapshot = Math.max(this.marks.snapshot, seq);
+  }
+
+  async reapRemovals(olderThanMs: number): Promise<number> {
+    const top = this.maxSeq();
+    const horizon = this.now() - olderThanMs;
+    let reaped = 0;
+    for (const table of [this.entries, this.erased] as Array<Map<string, StoredRow<unknown>>>) {
+      for (const [key, row] of table) {
+        if (row.value === null && row.seq < top && row.at < horizon) {
+          table.delete(key);
+          reaped += 1;
+        }
+      }
+    }
+    return reaped;
   }
 
   async close(): Promise<void> {
@@ -82,11 +138,12 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
     const writes = body({ items, erasedOwners });
     if (writes.items.length + writes.erasedOwners.length === 0) return watermark;
     const seq = watermark + 1;
+    const at = this.now();
     // A clone, as Postgres would hand back: the stored row shares nothing with the replica's object.
     for (const [key, value] of writes.items) {
-      this.entries.set(key, { value: value === null ? null : structuredClone(value), seq });
+      this.entries.set(key, { value: value === null ? null : structuredClone(value), seq, at });
     }
-    for (const [key, value] of writes.erasedOwners) this.erased.set(key, { value, seq });
+    for (const [key, value] of writes.erasedOwners) this.erased.set(key, { value, seq, at });
     this.commits += 1;
     return seq;
   }
@@ -103,9 +160,12 @@ export function memoryIndex<E extends object>(
   erasedOwners: Record<string, number> = {},
   backend: MemoryIndexBackend<E> = new MemoryIndexBackend<E>()
 ): MediaIndex<E> {
-  for (const [key, value] of Object.entries(items)) backend.entries.set(key, { value, seq: 1 });
+  const at = backend.now();
+  for (const [key, value] of Object.entries(items)) {
+    backend.entries.set(key, { value, seq: 1, at });
+  }
   for (const [key, value] of Object.entries(erasedOwners)) {
-    backend.erased.set(key, { value, seq: 1 });
+    backend.erased.set(key, { value, seq: 1, at });
   }
   return new MediaIndex<E>(backend, null, {
     items,

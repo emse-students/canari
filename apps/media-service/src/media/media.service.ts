@@ -219,6 +219,13 @@ export const PENDING_CLAIM_CLASSES: ReadonlySet<string> = new Set(
 );
 /** Purged metadata entries (tombstones) are removed from the index after this delay. */
 const META_TOMBSTONE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+/**
+ * How long a REMOVAL row (a trimmed tombstone, a forgotten erased-owner record) stays in Postgres
+ * before the sweep reaps it (media-index.ts). A week: far past the hour within which every replica
+ * reads it (each runs the sweep, a section, hourly), and short enough that "this account was erased"
+ * does not stay answerable from every dump.
+ */
+export const REMOVAL_ROW_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 /** How long the record of an erased owner outlives the latest erasure call - see {@link erasedOwnerKeptMs}. */
 const ERASED_OWNER_KEPT_MS = erasedOwnerKeptMs();
 const DEFAULT_SWEEP_MS = 60 * 60 * 1000;
@@ -1038,11 +1045,32 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     register: () => void,
     openedAt?: number
   ): Promise<void> {
-    const refusal = await this.meta.section(() => {
-      const refused = this.erasedOwnerRefusal(ownerId, issuedAt, where, openedAt);
-      if (!refused) register();
-      return refused;
-    });
+    let refusal: OwnerErasedException | null;
+    try {
+      refusal = await this.meta.section(() => {
+        const refused = this.erasedOwnerRefusal(ownerId, issuedAt, where, openedAt);
+        if (!refused) register();
+        return refused;
+      });
+    } catch (err) {
+      // The bytes are stored and no entry names them: an untracked object no sweep can ever reach.
+      // Deleted, and the upload fails with the store's error (a retry stores it again).
+      this.logger.error(
+        `[INDEX] ${where}: ${mediaId} could not be registered - deleting the stored object, the upload fails: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+      try {
+        await this.storage.delete(mediaId);
+      } catch (deleteErr) {
+        this.logger.error(
+          `[INDEX] ${where}: ${mediaId} could not be deleted either - the object is untracked: ${
+            deleteErr instanceof Error ? deleteErr.message : String(deleteErr)
+          }`
+        );
+      }
+      throw err;
+    }
     if (!refusal) return;
     await this.discardRefusedObject(mediaId, where);
     throw refusal;
@@ -1248,11 +1276,15 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     if (!UUID_REGEX.test(mediaId)) {
       throw new BadRequestException('Invalid mediaId');
     }
-    // Its OWN entry is judged, never the whole index: a read must not wait behind a sweep of every
-    // object (up to PURGE_MAX_PER_RUN deletes) to learn whether the one it asked for is due.
-    await this.expireIfDue(mediaId);
+    return this.serveWhole(mediaId, await this.judgeOwnEntry(mediaId), formFile);
+  }
 
-    const entry = await this.meta.section(() => this.meta.items[mediaId]);
+  /** The whole object, for an entry {@link judgeOwnEntry} already read. */
+  private async serveWhole(
+    mediaId: string,
+    entry: MediaMetaEntry | undefined,
+    formFile: boolean
+  ): Promise<DownloadResult> {
     if (!formFile && isServerReadOnly(entry)) {
       this.logger.warn(`media ${mediaId}: a form file asked for as ordinary media - refused`);
       return { status: 'not_found' };
@@ -1271,7 +1303,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     }
 
     const data = await this.readStreamToBuffer(stream);
-    await this.meta.section(() => this.setAccess(mediaId, Date.now()));
+    await this.recordAccess(mediaId, entry);
     return { status: 'ok', data };
   }
 
@@ -1294,26 +1326,22 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     if (!UUID_REGEX.test(mediaId)) {
       throw new BadRequestException('Invalid mediaId');
     }
+    // ONE section judges and reads the entry for the whole request: every read is serialised through
+    // the index lock, so a read pays for one, not three.
+    const entry = await this.judgeOwnEntry(mediaId);
     // A form file is plaintext for its form's managers only, and this is the route ANY member's JWT
     // reaches with nothing but the id - so it answers as if the object did not exist.
-    if (isServerReadOnly(await this.meta.section(() => this.meta.items[mediaId]))) {
+    if (isServerReadOnly(entry)) {
       this.logger.warn(`media ${mediaId}: a form file asked for on the member route - refused`);
       return { status: 'not_found' };
     }
-    if (!rangeHeader) {
-      const whole = await this.download(mediaId);
-      return whole.status === 'ok'
-        ? { status: 'ok', data: whole.data, size: whole.data.length, range: null }
-        : whole;
-    }
-    if (!UUID_REGEX.test(mediaId)) {
-      throw new BadRequestException('Invalid mediaId');
-    }
-    // Its OWN entry is judged, never the whole index: a read must not wait behind a sweep of every
-    // object (up to PURGE_MAX_PER_RUN deletes) to learn whether the one it asked for is due.
-    await this.expireIfDue(mediaId);
-
-    const entry = await this.meta.section(() => this.meta.items[mediaId]);
+    const whole = async (): Promise<RangedDownloadResult> => {
+      const read = await this.serveWhole(mediaId, entry, false);
+      return read.status === 'ok'
+        ? { status: 'ok', data: read.data, size: read.data.length, range: null }
+        : read;
+    };
+    if (!rangeHeader) return whole();
     if (isGoneTombstone(entry)) {
       return { status: 'purged' };
     }
@@ -1324,10 +1352,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     const requested = parseByteRange(rangeHeader, size);
     if (requested.kind === 'whole') {
       this.logger.debug(`media ${mediaId}: Range "${rangeHeader}" not served as a part - whole`);
-      const whole = await this.download(mediaId);
-      return whole.status === 'ok'
-        ? { status: 'ok', data: whole.data, size: whole.data.length, range: null }
-        : whole;
+      return whole();
     }
     if (requested.kind === 'unsatisfiable') {
       this.logger.debug(`media ${mediaId}: Range "${rangeHeader}" unsatisfiable on ${size} bytes`);
@@ -1346,9 +1371,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     this.logger.debug(
       `media ${mediaId}: bytes ${requested.start}-${requested.end}/${size} served as a part`
     );
-    if (requested.start === 0) {
-      await this.meta.section(() => this.setAccess(mediaId, Date.now()));
-    }
+    if (requested.start === 0) await this.recordAccess(mediaId, entry);
     return { status: 'ok', data, size, range: { start: requested.start, end: requested.end } };
   }
 
@@ -2336,7 +2359,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * saved on a file deleted under it. Now anything arriving during the await - on this replica or
    * another - meets the tombstone and refuses.
    *
-   * @returns the tombstone AS STORED: its identity is what {@link deleteOrRestore} compares
+   * @returns the tombstone AS STORED: {@link deleteOrRestore} compares its `purgedAt` and reason
    */
   private placeTombstone(
     mediaId: string,
@@ -2350,7 +2373,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * The second half: the store's delete. A FAILED DELETE PUTS THE ENTRY BACK if the slot still holds
-   * THIS tombstone (the very object: a row another replica wrote since arrives as a new one), unlike
+   * THIS tombstone - compared by VALUE (its `purgedAt` and `purgeReason`), never by object identity:
+   * a section whose COMMIT answer was lost reads its own row back as a new object, and must still
+   * recognise it, while a tombstone any other writer placed carries its own time or reason - unlike
    * the sweep: these purges answer `failed` so their caller RETRIES, and a retry that met the
    * tombstone would read `absent` and drop the only record of the file - stranding it.
    *
@@ -2371,7 +2396,14 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       return true;
     } catch (err) {
       const restored = await this.meta.section(() => {
-        if (this.meta.items[mediaId] !== tombstone) return false;
+        const current = this.meta.items[mediaId];
+        if (
+          !current ||
+          current.purgedAt !== tombstone.purgedAt ||
+          current.purgeReason !== tombstone.purgeReason
+        ) {
+          return false;
+        }
         this.meta.putItem(mediaId, entry);
         return true;
       });
@@ -3705,7 +3737,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    *
    * SINGLE-FLIGHT: a caller arriving while a run is in flight shares it ({@link sweeping}), so boot
    * and the interval overlapping still delete at most {@link PURGE_MAX_PER_RUN} objects together.
-   * Downloads do not call this at all - they judge their own entry ({@link expireIfDue}).
+   * Downloads do not call this at all - they judge their own entry ({@link judgeOwnEntry}).
    */
   private purgeExpiredMedia(): Promise<void> {
     if (this.sweeping) {
@@ -3727,17 +3759,44 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * A download's own retention verdict: when THIS entry is due, it is tombstoned and its blob
-   * deleted exactly as the sweep would ({@link expireInSection}), so the caller answers `410`
-   * without the whole index being swept first. A no-op for anything not due - which is every
-   * entry the sweep would keep, by the same {@link isDue}.
+   * A read's ONE section: its own retention verdict (when THIS entry is due it is tombstoned exactly
+   * as the sweep would, {@link expireInSection}, and its blob deleted after, so the caller answers
+   * `410` without the whole index being swept first) and the entry as the read must judge it. A no-op
+   * verdict for anything not due - every entry the sweep would keep, by the same {@link isDue}.
    */
-  private async expireIfDue(mediaId: string): Promise<void> {
+  private async judgeOwnEntry(mediaId: string): Promise<MediaMetaEntry | undefined> {
     const now = Date.now();
-    const expired = await this.meta.section(() => this.expireInSection(mediaId, now));
-    if (!expired) return;
-    this.logger.debug(`media ${mediaId}: due at read time - expired before the sweep reached it`);
-    await this.deleteExpired(mediaId);
+    const { expired, entry } = await this.meta.section(() => ({
+      expired: this.expireInSection(mediaId, now),
+      entry: this.meta.items[mediaId],
+    }));
+    if (expired) {
+      this.logger.debug(`media ${mediaId}: due at read time - expired before the sweep reached it`);
+      await this.deleteExpired(mediaId);
+    }
+    return entry;
+  }
+
+  /**
+   * Moves the access clock after a SERVED read. The bytes are already the member's, so a failure to
+   * write the clock is an ERROR line, never a 500 over a good read. An entry the read found and that
+   * is gone or tombstoned now (removed during the read, here or on another replica) is not re-created
+   * or revived by it.
+   */
+  private async recordAccess(mediaId: string, judged: MediaMetaEntry | undefined): Promise<void> {
+    try {
+      await this.meta.section(() => {
+        const current = this.meta.items[mediaId];
+        if (judged && (!current || current.purgedAt)) return;
+        this.setAccess(mediaId, Date.now());
+      });
+    } catch (err) {
+      this.logger.error(
+        `[INDEX] media ${mediaId}: served, but its access clock could not be written - its idle window runs from the previous read: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
   }
 
   /**
@@ -3837,6 +3896,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       return { trimmedCount: trimmed, forgottenOwners: this.forgetLapsedErasedOwners(now) };
     });
     const deletesConfirmed = await this.retryPendingDeletes();
+    await this.meta.reapRemovals(REMOVAL_ROW_KEPT_MS);
 
     if (purgedCount > 0 || trimmedCount > 0 || forgottenOwners > 0 || deletesConfirmed > 0) {
       // Both windows are interpolated, never spelled: these two lines said "30 days" and
