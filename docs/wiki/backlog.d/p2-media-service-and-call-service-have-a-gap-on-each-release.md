@@ -43,7 +43,9 @@ ledgers (the two daily budgets' reservations, `uploadsInFlight`); (3) the upload
 legacy chunk route, staged parts to the object store; (4) the live segments, to the object store under a prefix the backup
 excludes ([decided 2026-12-05](../decisions/owner-decisions-of-2026-12-05.md), item 11: Postgres would
 put replays in the backup D2 forbids); (5) the flip: drop the JSON snapshot and
-the per-replica mounts, turn the label to `overlap`. Reading owed on the first release carrying slice
+the per-replica mounts, turn the label to `overlap` - which also closes the one erasure window the
+roll-forward merge leaves (an upload a pre-Postgres rollback accepted on a pre-erasure token,
+[named](../services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)). Reading owed on the first release carrying slice
 1, on dev before the stable: the boot's `[INDEX] ... imported as the truth` WARN once on each estate,
 then `loaded from Postgres` with `the one already imported` or a stamped file and no import at the next
 deploy, no `[INDEX]` ERROR, and the p95 of `GET /api/media/:id` on dev against the release before (the

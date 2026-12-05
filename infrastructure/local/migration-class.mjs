@@ -10,8 +10,10 @@
 // ALLOWED statements (conservative: when unsure, OTHER - a skipped file is reported, a destroyed row is not):
 //   CREATE TABLE IF NOT EXISTS (not `AS SELECT`), CREATE [UNIQUE] INDEX IF NOT EXISTS,
 //   CREATE EXTENSION IF NOT EXISTS, COMMENT ON, SET lock_timeout /
-//   statement_timeout, BEGIN/COMMIT around them, and ALTER TABLE ... ADD COLUMN IF NOT EXISTS (nothing else in the statement).
-// Anything else - INSERT, UPDATE, DELETE, DROP, TRUNCATE, DO, BEGIN/COMMIT, ADD CONSTRAINT, TYPE changes,
+//   statement_timeout, BEGIN/COMMIT around them, ALTER TABLE ... ADD COLUMN IF NOT EXISTS (nothing else in the statement),
+//   and ALTER TABLE <t> DROP CONSTRAINT IF EXISTS <one identifier> ending the statement (a bare or a
+//   double-quoted name, so neither `,DROP "a"` nor a glued `CASCADE` can ride along).
+// Anything else - INSERT, UPDATE, DELETE, any other DROP, TRUNCATE, DO, BEGIN/COMMIT, ADD CONSTRAINT, TYPE changes,
 // RENAME, a backslash meta-command - makes the whole file OTHER.
 //
 // `bun infrastructure/local/migration-class.mjs --write` regenerates `migrations-local-replay.txt`; the
@@ -89,8 +91,13 @@ const ALLOWED = [
   // A transaction wrapper changes no data; what is inside it is judged statement by statement.
   [/^(BEGIN|COMMIT|START TRANSACTION)( TRANSACTION)?$/i, 'transaction wrapper'],
   [/^SET (LOCAL )?(lock_timeout|statement_timeout)\b/i, 'SET timeout'],
-  // Removing a constraint rewrites no row, and IF EXISTS makes it a no-op the second time.
-  [/^ALTER TABLE (IF EXISTS )?(ONLY )?\S+ DROP CONSTRAINT IF EXISTS \S+$/i, 'DROP CONSTRAINT IF EXISTS'],
+  // Removing a constraint rewrites no row, and IF EXISTS makes it a no-op the second time. ONE
+  // identifier, bare or double-quoted, then the end: `\S+` let `c,DROP"a"` (a column) and `"c"CASCADE`
+  // through (review of #4464).
+  [
+    /^ALTER TABLE (IF EXISTS )?(ONLY )?("[^"]+"|[A-Za-z_][A-Za-z0-9_$.]*) DROP CONSTRAINT IF EXISTS ("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)$/i,
+    'DROP CONSTRAINT IF EXISTS',
+  ],
   [
     /^ALTER TABLE (IF EXISTS )?(ONLY )?\S+ ADD COLUMN IF NOT EXISTS /i,
     'ADD COLUMN IF NOT EXISTS',

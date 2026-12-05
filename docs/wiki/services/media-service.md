@@ -1236,9 +1236,10 @@ decides it** (`importVerdict`, shared by both stores so the specs judge the real
   before an unclean stop is never undone by a rollback that only touched the entry's clock; and an
   erased-owner record Postgres wrote after the base is never cleared nor lowered (the larger time is
   kept). Then, at every boot, `MediaService.reapplyErasures` erases again any entry of an owner whose
-  erased-owner record is at or after the entry's creation - what catches an upload a rollback accepted
-  on a token minted before an erasure it never saw (without writing the record again, so the window
-  does not move). No human step, no refusal;
+  erased-owner record is at or after the entry's creation (without writing the record again, so the
+  window does not move): what that catches is an attribution the merge brought back (a rollback that
+  never saw the erasure rewrote an entry the erasure had re-attributed) and an erasure whose deletes
+  failed. No human step, no refusal;
 - with no base (a volume that lost `media_metadata.postgres.json`, the only way to get here) it is
   **REFUSED**: what that build changed cannot be told apart from what it never saw, so Postgres stays
   the index and one ERROR gives the counts.
@@ -1249,6 +1250,17 @@ the evidence of what the database lacks. `backup.sh` archives `media_meta` BEFOR
 so the file of one archive is never ahead of its dump ([MIGRATION](../../../infrastructure/MIGRATION.md)).
 An unreadable file, or an unreadable base, REFUSES the boot rather than import or merge a guess. The
 first deploy, a rollback and the roll-forward after it are the same code path.
+
+**The window the merge leaves open, named.** An upload the rollback ACCEPTED for an erased member is
+not caught: its `createdAt` is after the erasure, and the build that registered it - one without
+Postgres - kept no token time to compare. It takes ALL of: an erasure committed in the unsnapshotted
+tail (between a commit and the snapshot write that follows it, milliseconds, unless snapshot writes
+were failing - each failure an ERROR line); an unclean stop inside that tail; a rollback to a build
+before slice 1 that starts from the snapshot without the erasure; and, while it runs, an upload by
+the erased member on an access token minted before the erasure and still valid (the record's 24 h
+bound). Carrying the token's `iat` onto the entry would not close it, since the rollback build writes
+that entry and knows nothing of the field. What closes it is slice 5: once the JSON snapshot is
+dropped there is no rollback to a build without Postgres, so no roll-forward and no merge.
 
 **A kept-aside file never overwrites one, and does not stay.** It is named
 `media_metadata.json.<ahead-of-postgres|refused>-<seq>-<epoch ms>` through a hard link (which FAILS

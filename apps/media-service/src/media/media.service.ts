@@ -2888,27 +2888,35 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * AT BOOT, every erasure holds again: an entry naming an owner whose erased-owner record is at or
    * after the entry's creation is erased exactly as {@link removeAllOwnedBy} erases it (without
    * writing the record again, so its window is not moved). Nothing matches in the ordinary case. What
-   * it catches is a ROLL-FORWARD: a build without Postgres that ran after an unclean stop never saw an
-   * erasure Postgres committed, and may have accepted an upload on a token minted before it, which the
-   * merge then brings in (media-index.ts, mergeRows). Idempotent; a failed delete is logged and left
-   * live, so the next boot - or the erasure queue's retry - finds it again.
+   * it catches: an attribution a roll-forward merge brought back (a rollback that never saw the
+   * erasure rewrote an entry the erasure had re-attributed), and an erasure whose deletes failed and
+   * left entries live. What it does NOT catch: an upload a rollback ACCEPTED on a token minted before
+   * the erasure - that entry's `createdAt` is after `erasedAt`, and the build that wrote it kept no
+   * token time (the window and what closes it: docs/wiki/services/media-service.md). Idempotent; a
+   * failed delete is logged and left live, so the next boot - or the erasure queue's retry - finds it.
    */
   private async reapplyErasures(): Promise<void> {
     const toDelete = await this.meta.section(() => {
       const records = this.meta.erasedOwners;
       if (Object.keys(records).length === 0) return [];
+      // One HMAC per distinct owner, not per entry.
+      const erasedAtOf = new Map<string, number | undefined>();
       return this.eraseEntriesInSection((entry) => {
-        if (!entry.ownerId || entry.ownerId === DELETED_OWNER) return false;
-        const erasedAt = records[erasedOwnerKey(entry.ownerId)];
+        const owner = entry.ownerId;
+        if (!owner || owner === DELETED_OWNER) return false;
+        if (!erasedAtOf.has(owner)) erasedAtOf.set(owner, records[erasedOwnerKey(owner)]);
+        const erasedAt = erasedAtOf.get(owner);
         return erasedAt !== undefined && entry.createdAt <= erasedAt;
       });
     });
     if (toDelete.length === 0) return;
     this.logger.warn(
-      `[INDEX] ${toDelete.length} object(s) of erased owners found live at boot (a rollback that did not see the erasure) - erased again`
+      `[ERASURE] boot re-erasure (reapplyErasures): ${toDelete.length} object(s) of erased owners found live at boot (an attribution a roll-forward merge brought back, or an erasure whose deletes failed) - erased again`
     );
     const { deleted, failed } = await this.deleteErasedObjects(toDelete);
-    this.logger.log(`[INDEX] boot erasure: ${deleted} deleted, ${failed} failed`);
+    this.logger.log(
+      `[ERASURE] boot re-erasure (reapplyErasures): ${deleted} deleted, ${failed} failed`
+    );
   }
 
   /**

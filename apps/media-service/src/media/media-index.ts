@@ -222,9 +222,11 @@ export function changedKeys<E>(
  *    larger time is kept, so an erasure's window is never shortened by a build that did not see it.
  *
  * Everything else takes the rollback's value: it ran after every such row (the service is
- * `exclusive`), so its write is the later one. The service then purges, at boot, any entry of an
- * erased owner created before the erasure (`MediaService`, a rollback that accepted an upload on an
- * old token).
+ * `exclusive`), so its write is the later one. At boot the service then erases again any entry of an
+ * erased owner created at or before the erasure (`MediaService.reapplyErasures`): an attribution the
+ * merge brought back, or an erasure whose deletes failed. NOT an upload the rollback accepted on a
+ * token minted before the erasure - its `createdAt` is after the erasure, and the build that wrote it
+ * kept no token time (docs/wiki/services/media-service.md names that window and what closes it).
  */
 export function mergeRows<E>(
   base: IndexBase<E>,

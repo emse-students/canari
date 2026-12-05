@@ -524,9 +524,11 @@ describe('at boot, every erasure holds again', () => {
     expect(internals.meta.committedCopy().items[after]).toMatchObject({ ownerId: ALICE });
     // The record is not written again: its window is not moved.
     expect(internals.meta.committedCopy().erasedOwners[erasedOwnerKey(ALICE)]).toBe(20);
-    expect(warned.some((w) => w.includes('1 object(s) of erased owners found live at boot'))).toBe(
-      true
-    );
+    expect(
+      warned.some((w) =>
+        w.includes('boot re-erasure (reapplyErasures): 1 object(s) of erased owners found live')
+      )
+    ).toBe(true);
     // Idempotent: nothing left to do.
     warned.length = 0;
     await internals.reapplyErasures();
