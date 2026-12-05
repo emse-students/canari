@@ -83,14 +83,15 @@ function carriesHook(source) {
   );
 }
 
-/** Upstream wry 0.57.1's class tail, which is what a regeneration from an unpatched wry produces. */
+/** Upstream wry 0.58.2's class tail, which is what a regeneration from an unpatched wry produces. */
 const UPSTREAM = `import android.annotation.SuppressLint
 import android.webkit.*
 
 class RustWebView(context: Context, val initScripts: Array<String>, val id: String): WebView(context) {
     fun getCookies(url: String): String {
         val cookieManager = CookieManager.getInstance()
-        return cookieManager.getCookie(url)
+        // \`getCookie\` returns null when the URL has no cookies
+        return cookieManager.getCookie(url) ?: ""
     }
 
     {{class-extension}}
