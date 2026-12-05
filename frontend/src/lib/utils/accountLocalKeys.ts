@@ -94,6 +94,19 @@ export const ACCOUNT_KEY = {
    */
   mailLocalDraft: (userId: string, slot: string) => `canari_mail_local_draft:v1:${userId}:${slot}`,
   /**
+   * `mail/mailLocalCopy.ts`: the device copy of the school mailbox (its account, folder tree, the
+   * latest conversations of each folder opened and the threads opened), SEALED under the device key
+   * (decision 14 of 2026-11-30). Called with `''` it is the prefix the mailbox sign-out, a closed
+   * mailbox, every Canari sign-out and the account deletion erase.
+   */
+  mailLocalCopy: (userId: string, slot: string) => `canari_mail_local_copy:v1:${userId}:${slot}`,
+  /**
+   * `mail/mailOutbox.svelte.ts`: the sends and folder actions owed to the school mailbox, one entry
+   * each, SEALED under the device key (decision 14 of 2026-11-30). Called with `''` it is the prefix
+   * the same erasures as {@link ACCOUNT_KEY.mailLocalCopy} reach.
+   */
+  mailOutbox: (userId: string, slot: string) => `canari_mail_outbox:v1:${userId}:${slot}`,
+  /**
    * `workspaceSnapshot.ts`: the account's last community list, drawn before the network answers.
    * Called with `''` it is the prefix every sign-out erases.
    */
@@ -435,6 +448,8 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.localDraft(userId, ''),
     ACCOUNT_KEY.sealedLocalDraft(userId, ''),
     ACCOUNT_KEY.mailLocalDraft(userId, ''),
+    ACCOUNT_KEY.mailLocalCopy(userId, ''),
+    ACCOUNT_KEY.mailOutbox(userId, ''),
   ];
 }
 

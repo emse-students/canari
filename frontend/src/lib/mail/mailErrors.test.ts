@@ -9,7 +9,7 @@ import {
   faultKind,
   MailError,
 } from './mailErrors';
-import { ZimbraFault, ZimbraUnreadableAnswer } from './soapClient';
+import { ZimbraFault, ZimbraHttpRefusal, ZimbraUnreadableAnswer } from './soapClient';
 import { MailTlsError, MailTlsLoadError } from './tlsConnection';
 import { MailTransportError } from './transport';
 
@@ -43,7 +43,9 @@ describe('faultKind', () => {
       'mail.NO_SUCH_FOLDER': 'not_found',
       'mail.NO_SUCH_ITEM': 'not_found',
       'mail.NO_SUCH_PART': 'not_found',
-      'mail.NO_SUCH_UPLOAD': 'not_found',
+      'mail.NO_SUCH_UPLOAD': 'upload_expired',
+      'mail.TRY_AGAIN': 'try_again',
+      'mail.SENDING_MESSAGE_IN_PENDING_STATE_TRY_AGAIN': 'try_again',
       'mail.QUERY_PARSE_ERROR': 'invalid_query',
       'mail.MESSAGE_TOO_BIG': 'too_large',
       'mail.UPLOAD_REJECTED': 'too_large',
@@ -74,9 +76,11 @@ describe('classifyMailFailure', () => {
       'relay_cap',
       'relay_unavailable',
     ]);
+    // A connection that never opened proves nothing was sent (review of #4463, SF4).
     expect(classifyMailFailure(new MailTransportError('unreachable', 'down')).kind).toBe(
-      'transport'
+      'not_sent'
     );
+    expect(classifyMailFailure(new MailTransportError('closed', 'down')).kind).toBe('transport');
   });
 
   it('a fault keeps its code; two faults of one HTTP status are told apart by code alone', () => {
@@ -109,9 +113,9 @@ describe('classifyMailFailure', () => {
     });
   });
 
-  it('transport, TLS and HTTP framing failures are transport; an unreadable answer is server', () => {
+  it('transport, TLS and HTTP framing failures are transport; an unreadable answer is its own kind', () => {
     expect(classifyMailFailure(new MailTransportError('unreachable', 'x'))).toMatchObject({
-      kind: 'transport',
+      kind: 'not_sent',
       code: 'unreachable',
     });
     expect(classifyMailFailure(new MailTlsError('certificate', 'x'))).toMatchObject({
@@ -123,9 +127,13 @@ describe('classifyMailFailure', () => {
       code: 'http-ended',
     });
     expect(classifyMailFailure(new ZimbraUnreadableAnswer(502, 'x'))).toMatchObject({
-      kind: 'server',
+      kind: 'answer_unreadable',
       code: 'unreadable-502',
     });
+    // A 4xx in front of Zimbra is a refusal, typed at the throw (SF3): it proves nothing ran.
+    expect(classifyMailFailure(new ZimbraHttpRefusal(429, 'x')).kind).toBe('try_again');
+    expect(classifyMailFailure(new ZimbraHttpRefusal(413, 'x')).kind).toBe('too_large');
+    expect(classifyMailFailure(new ZimbraHttpRefusal(403, 'x')).kind).toBe('server');
   });
 
   it('a MailError passes as it is; an untyped throw is internal, and logged as a defect', () => {

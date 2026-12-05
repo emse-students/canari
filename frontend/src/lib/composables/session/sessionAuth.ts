@@ -3343,7 +3343,9 @@ export async function loginImpl(
     // none, and stopped before any keystore read (check U step 5, Mi 9T 2026-09-28). A revoked
     // device needs nothing here either: `wipeRevokedDevice` has already forgotten it.
     if (_e instanceof SessionExpiredError) {
-      clearUserLocally();
+      // An end nobody chose: the school mail's owed sends stay sealed for the same account's next
+      // sign-in (`ClearAuthOptions.keepOwedMail`, D14).
+      clearUserLocally({ keepOwedMail: true });
       // The server ended this session, and its restore key with it (WP-RESTORE-1): the platform's
       // copy goes too. Here and not only in `clearAuth`, because with no callback wired this branch
       // forgets the user without passing through it.

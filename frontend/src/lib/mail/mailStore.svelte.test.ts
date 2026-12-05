@@ -11,6 +11,8 @@ import {
   isArchiveFolder,
   MailStore,
 } from './mailStore.svelte';
+import { mailCopyFor, mailLocalCopyKeys } from './mailLocalCopy';
+import { MailOutbox, mailOutboxKeys } from './mailOutbox.svelte';
 import type { MailConversation } from './mailTypes';
 import { ZimbraSoapClient } from './soapClient';
 
@@ -333,5 +335,193 @@ describe('MailStore', () => {
     await session.signOut();
     expect(store.conversations).toEqual([]);
     expect(store.currentFolderId).toBeNull();
+  });
+});
+
+describe('MailStore - the copy kept on the device (decision 14)', () => {
+  /** A store wired to the sealed copy and the outbox, over the setup's fake mailbox. */
+  function withLocal(base: ReturnType<typeof setup>) {
+    const ready = () =>
+      base.session.state.kind === 'ready' ? base.session.state.account.address : null;
+    const outbox = new MailOutbox({
+      userId: 'u',
+      deviceKey: () => KEY,
+      api: base.api,
+      queueMailbox: () => ready() ?? (store.deviceAccount ? ADDRESS : null),
+      readyMailbox: ready,
+      notReadyCause: () => 'transport',
+    });
+    const store: MailStore = new MailStore(base.api, base.session, 2, {
+      copyFor: (mailbox) => mailCopyFor('u', () => KEY, mailbox),
+      outbox,
+    });
+    return { store, outbox };
+  }
+
+  it('is drawn offline after a kill, and an action made there is owed, then replayed once', async () => {
+    const first = setup();
+    const online = withLocal(first);
+    await first.session.signIn(ADDRESS, 'pw', true);
+    await online.store.ensureFolders();
+    await online.store.openFolder('2');
+    await vi.waitFor(() => expect(mailLocalCopyKeys('u').length).toBeGreaterThanOrEqual(3));
+
+    // Killed; the network is gone: a new page, no session, only the device.
+    const second = setup();
+    const offline = withLocal(second);
+    expect(await offline.store.showDeviceCopy(ADDRESS)).toBe(true);
+    await offline.store.ensureFolders();
+    await offline.store.openFolder('2');
+    expect(offline.store.folders.length).toBeGreaterThan(0);
+    expect(offline.store.conversations.map((c) => c.id)).toEqual(['c1', 'c2']);
+    expect(second.zimbra.soapNames).toEqual([]);
+
+    expect(await offline.store.act('flag', ['c1'])).toBe('queued');
+    expect(offline.store.conversations[0].flags.flagged).toBe(true);
+    expect(mailOutboxKeys('u')).toHaveLength(1);
+    expect(second.zimbra.soapNames).toEqual([]);
+
+    // The network is back: the session opens, the copy gives way, the action is replayed ONCE.
+    await second.session.signIn(ADDRESS, 'pw', true);
+    expect(offline.store.deviceAccount).toBeNull();
+    await offline.outbox.drain();
+    await offline.outbox.drain();
+    expect(second.zimbra.soapNames.filter((n) => n === 'ConvActionRequest')).toHaveLength(1);
+    expect(mailOutboxKeys('u')).toEqual([]);
+  });
+
+  it('while an action is owed, a newer one goes BEHIND it: the older never lands last', async () => {
+    const base = setup();
+    const { store, outbox } = withLocal(base);
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await store.openFolder('2');
+    // An older action owed (the network stopped it), not yet replayed.
+    await outbox.queueAction('flag', ['c1'], null, 'inbox');
+    expect(await store.act('unflag', ['c1'])).toBe('applied');
+    const ops = base.zimbra.requests
+      .filter((r) => r.soap?.name === 'ConvActionRequest')
+      .map((r) => (r.soap!.element.action as { op: string }).op);
+    expect(ops).toEqual(['flag', '!flag']);
+    expect(mailOutboxKeys('u')).toEqual([]);
+    expect(outbox.owesActions()).toBe(false);
+  });
+
+  it('an action being sealed after a failed call is never overtaken by a newer press (SF2)', async () => {
+    const base = setup();
+    const { store } = withLocal(base);
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await store.openFolder('2');
+    const real = base.api.act.bind(base.api);
+    const landed: string[] = [];
+    let cut!: (e: unknown) => void;
+    const act = vi.spyOn(base.api, 'act');
+    // The first call hangs, then the connection drops under it; every later one lands.
+    act.mockImplementationOnce(() => new Promise((_, reject) => (cut = reject)));
+    act.mockImplementation(async (...args: Parameters<MailApi['act']>) => {
+      landed.push(args[1]);
+      return real(...args);
+    });
+    const older = store.act('flag', ['c1']);
+    await vi.waitFor(() => expect(act).toHaveBeenCalledOnce());
+    const newer = store.act('unflag', ['c1']);
+    cut(new MailError('transport', 'socket-closed'));
+    await Promise.all([older, newer]);
+    expect(landed).toEqual(['flag', 'unflag']);
+    expect(mailOutboxKeys('u')).toEqual([]);
+  });
+
+  it('owed actions that cannot be replayed now, with nothing queueable, refuse a new one as never sent (SF2)', async () => {
+    const base = setup();
+    const { store, outbox } = withLocal(base);
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await store.openFolder('2');
+    await outbox.queueAction('flag', ['c1'], null, 'inbox');
+    vi.spyOn(outbox, 'canQueue').mockReturnValue(false);
+    const act = vi.spyOn(base.api, 'act').mockRejectedValue(new MailError('transport', 'x'));
+    await expect(store.act('unflag', ['c2'])).rejects.toMatchObject({ kind: 'not_sent' });
+    // Only the owed one was tried: the new one never went direct ahead of it.
+    expect(act.mock.calls.map((c) => c[1])).toEqual(['flag']);
+  });
+
+  it('a thread read offline is KEPT read: reopening it owes nothing more', async () => {
+    const first = setup();
+    const online = withLocal(first);
+    await first.session.signIn(ADDRESS, 'pw', true);
+    await online.store.ensureFolders();
+    const flags = {
+      unread: true,
+      flagged: false,
+      attachment: false,
+      replied: false,
+      forwarded: false,
+      draft: false,
+    };
+    const conversation: MailConversation = {
+      id: 'c1',
+      subject: 'Partiel',
+      messages: [
+        {
+          id: 'm1',
+          conversationId: 'c1',
+          folderId: '2',
+          subject: 'Partiel',
+          fragment: '',
+          date: 0,
+          from: null,
+          to: [],
+          flags,
+          cc: [],
+          replyTo: [],
+          messageIdHeader: null,
+          html: null,
+          text: 'Salle 102',
+          attachments: [],
+        },
+      ],
+    };
+    online.store.keepThread(conversation, first.session.generation);
+    await vi.waitFor(async () => expect(await online.store.keptThread('c1')).not.toBeNull());
+
+    const second = setup();
+    const offline = withLocal(second);
+    expect(await offline.store.showDeviceCopy(ADDRESS)).toBe(true);
+    expect(await offline.store.act('read', ['c1'])).toBe('queued');
+    await vi.waitFor(async () => {
+      const kept = await offline.store.keptThread('c1');
+      expect(kept!.messages.every((msg) => !msg.flags.unread)).toBe(true);
+    });
+  });
+
+  it('the device copy shown offline clears the failure that led there (the banner says it)', async () => {
+    const first = setup();
+    const online = withLocal(first);
+    await first.session.signIn(ADDRESS, 'pw', true);
+    await vi.waitFor(() => expect(mailLocalCopyKeys('u').length).toBeGreaterThan(0));
+    const second = setup();
+    const offline = withLocal(second);
+    offline.store.error = new MailError('transport', 'unreachable');
+    expect(await offline.store.showDeviceCopy(ADDRESS)).toBe(true);
+    expect(offline.store.error).toBeNull();
+    expect(online.store.error).toBeNull();
+  });
+
+  it('shows nothing offline for a mailbox it holds no copy of', async () => {
+    const { store } = withLocal(setup());
+    expect(await store.showDeviceCopy(ADDRESS)).toBe(false);
+    expect(store.offline).toBe(false);
+  });
+
+  it('a mailbox sign-out erases the copy and what is owed', async () => {
+    const base = setup();
+    const { store, outbox } = withLocal(base);
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await store.ensureFolders();
+    await vi.waitFor(() => expect(mailLocalCopyKeys('u').length).toBeGreaterThan(0));
+    // Something IS owed when the sign-out comes: it must go too.
+    await outbox.queueAction('flag', ['c1'], null, 'inbox');
+    expect(mailOutboxKeys('u')).toHaveLength(1);
+    await base.session.signOut();
+    expect(mailLocalCopyKeys('u')).toEqual([]);
+    expect(mailOutboxKeys('u')).toEqual([]);
   });
 });
