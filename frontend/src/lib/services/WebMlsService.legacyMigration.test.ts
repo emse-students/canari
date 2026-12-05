@@ -8,6 +8,12 @@ vi.mock('$lib/mls-client', async (importOriginal) => ({
   loadAndInitWasm: vi.fn(),
   migrateLegacyMlsStateBlob,
 }));
+// The tab's role, read by the re-seal's persist and by the checkpoint: a leader unless a test says.
+const authority = vi.hoisted(() => ({ follower: false }));
+vi.mock('$lib/mls-client/stateAuthority', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  refusesCommitsHere: () => authority.follower,
+}));
 vi.mock('$lib/utils/hex', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   saveMlsState,
@@ -76,6 +82,7 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     // device deleted) are assertions ABOUT the rotation, so stubbing it would test nothing.
     rotateDeviceIdentity: WebMlsService.prototype['rotateDeviceIdentity'],
     loadFreshStateReplacingUnopened: WebMlsService.prototype['loadFreshStateReplacingUnopened'],
+    persistResealedLegacyState: WebMlsService.prototype['persistResealedLegacyState'],
     // The rotation's socket seams (`BaseMlsService.socketRotation.test.ts` owns them): no socket here.
     reopenGatewaySocketAfterRotation: vi.fn(),
     retireAbandonedIds: WebMlsService.prototype['retireAbandonedIds'],
@@ -117,6 +124,42 @@ describe('WebMlsService._initImpl legacy migration', () => {
     migrateLegacyMlsStateBlob.mockReset();
     saveMlsState.mockClear();
     localStorage.clear();
+    authority.follower = false;
+  });
+
+  it('in a FOLLOWER tab, re-seals in memory and writes nothing: the leader re-seals the stored state', async () => {
+    authority.follower = true;
+    const ctx = makeCtx({
+      loadStateWithKey: vi.fn().mockRejectedValueOnce(UNOPENABLE).mockResolvedValueOnce(undefined),
+    });
+    migrateLegacyMlsStateBlob.mockResolvedValue(resealed);
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+
+    await expect(
+      initImpl(ctx, stored, { noFreshStart: true, legacyPin: '1234' })
+    ).resolves.toBeUndefined();
+    expect(saveMlsState).not.toHaveBeenCalled();
+    expect(info.mock.calls.some((c) => String(c[0]).includes('re-sealed in memory only'))).toBe(
+      true
+    );
+    info.mockRestore();
+  });
+
+  it('a REFUSED write of the re-sealed state fails the init AS ITSELF - never as a state that did not open', async () => {
+    const ctx = makeCtx({
+      loadStateWithKey: vi.fn().mockRejectedValueOnce(UNOPENABLE).mockResolvedValueOnce(undefined),
+    });
+    migrateLegacyMlsStateBlob.mockResolvedValue(resealed);
+    saveMlsState.mockResolvedValueOnce('stale');
+
+    const failure = await initImpl(ctx, stored, { noFreshStart: true, legacyPin: '1234' }).catch(
+      (e: unknown) => e
+    );
+    // Before: caught by the load's catch, classified `unknown`, thrown as SavedStateUnopenedError.
+    expect(failure).toBeInstanceOf(MlsStateWriteRefusedError);
+    expect((failure as MlsStateWriteRefusedError).outcome).toBe('stale');
+    expect(ctx.generateDeviceId).not.toHaveBeenCalled();
+    expect(ctx.deleteDevice).not.toHaveBeenCalled();
   });
 
   it('re-seals a legacy snapshot, loads it and persists it - through the checkpoint', async () => {

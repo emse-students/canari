@@ -134,6 +134,9 @@ const THIS_DOCUMENT_WRITER = Array.from(
   (b) => b.toString(16).padStart(2, '0')
 ).join('');
 
+/** What names an untagged write's writer (a backup restore): no document's own id contains it. */
+const UNTAGGED_WRITER_MARK = '#untagged-';
+
 /** Counts this document's untagged writes, so each one stores a writer no capture can claim. */
 let _untaggedWrites = 0;
 
@@ -322,6 +325,28 @@ function mlsDbTransaction(userId: string, mode: IDBTransactionMode): Promise<IDB
 export type MlsStateWriteOutcome = 'written' | 'superseded' | 'stale' | 'ended' | 'follower-tab';
 
 /**
+ * WHO STORED THE STATE a write was refused `stale` against, decided in the refusing transaction from
+ * the writer record: `restore` - an untagged write (a backup restore), a new lineage every live
+ * client is MEANT to be refused by and reload onto; `another-writer` - another document's capture, or
+ * a build that keeps no record, which the single writer should have made impossible.
+ */
+export type MlsStaleRefusalCause = 'restore' | 'another-writer';
+
+/** The cause of each account's last `stale` refusal in this document (see {@link mlsStaleRefusalCause}). */
+const _staleCauses = new Map<string, MlsStaleRefusalCause>();
+
+/**
+ * The cause of `userId`'s last `stale` refusal in this document, read by the writer that turns the
+ * outcome into a typed {@link MlsStateWriteRefusedError}, so its catcher classifies by a field.
+ */
+export function mlsStaleRefusalCause(userId: string): MlsStaleRefusalCause | undefined {
+  return _staleCauses.get(userId);
+}
+
+/** The accounts whose legacy `localStorage` copy this document already retired. */
+const _legacyCopyRetired = new Set<string>();
+
+/**
  * A write was refused by the version guard, so the state it carried is NOT on disk. The device key
  * change throws it (a dropped re-seal leaves the stored state under the OLD key), and so does a web
  * checkpoint, whose waiters would otherwise declare that state durable. The guard has already said
@@ -338,7 +363,11 @@ export type MlsStateWriteOutcome = 'written' | 'superseded' | 'stale' | 'ended' 
  * document while it was sealing.
  */
 export class MlsStateWriteRefusedError extends Error {
-  constructor(readonly outcome: Exclude<MlsStateWriteOutcome, 'written'>) {
+  constructor(
+    readonly outcome: Exclude<MlsStateWriteOutcome, 'written'>,
+    /** For `stale`: who stored the state that refused it ({@link MlsStaleRefusalCause}). */
+    readonly staleCause?: MlsStaleRefusalCause
+  ) {
     super(
       outcome === 'ended'
         ? 'the MLS state write was refused: this document ended after a refused rotation'
@@ -480,19 +509,26 @@ async function writeMlsState(
           put(stored);
           return;
         }
-        // SAID ONCE PER FOREIGN RECORD, AT ERROR: the refusal is permanent while that record is
-        // stored, and it ENDS the writing document (`endOnRefusal`), whose caller reloads it from
-        // the state that won.
+        // SAID ONCE PER FOREIGN RECORD: the refusal is permanent while that record is stored, and
+        // it ENDS the writing document (`endOnRefusal`), whose caller reloads it from the state that
+        // won. At WARN when a backup restore stored it - the refusal it is meant to cause - and at
+        // ERROR otherwise: another writer's capture is what the single writer exists to prevent.
+        const cause: MlsStaleRefusalCause = stored.writer?.includes(UNTAGGED_WRITER_MARK)
+          ? 'restore'
+          : 'another-writer';
+        _staleCauses.set(userId, cause);
         const against = recordKey(stored);
         if (_staleSaidAgainst.get(userId) !== against) {
           _staleSaidAgainst.set(userId, against);
           const base = _adoptedBases.get(userId);
-          console.error(
+          const line =
             `[MLS] MLS state write REFUSED as stale (v${version}) - the stored state ` +
-              `(${against}) is not one this client descends from (it adopted ` +
-              `${base ? `${recordKey(base.record)} at v${base.floor}` : 'nothing'}), so this ` +
-              `state from ${mine} is not on disk and this document ends`
-          );
+            `(${against}) ${cause === 'restore' ? 'was restored from a backup, and it ' : ''}is ` +
+            `not one this client descends from (it adopted ` +
+            `${base ? `${recordKey(base.record)} at v${base.floor}` : 'nothing'}), so this ` +
+            `state from ${mine} is not on disk and this document ends`;
+          if (cause === 'restore') console.warn(line);
+          else console.error(line);
         }
         outcome = 'stale';
         latch?.endOnRefusal?.();
@@ -515,7 +551,7 @@ async function writeMlsState(
       // it, with the floor of that install.
       store.put(
         {
-          writer: `${THIS_DOCUMENT_WRITER}#untagged-${++_untaggedWrites}`,
+          writer: `${THIS_DOCUMENT_WRITER}${UNTAGGED_WRITER_MARK}${++_untaggedWrites}`,
           version: stored.version,
         } satisfies StoredMlsWriter,
         MLS_STATE_WRITER_KEY
@@ -523,8 +559,10 @@ async function writeMlsState(
     };
     tx.oncomplete = () => {
       // THE LEGACY `localStorage` COPY retires once a state of this account is on disk: the read
-      // prefers IndexedDB from then on, and no read ever writes it there (`readMlsState`).
-      if (outcome === 'written' && version !== undefined) {
+      // prefers IndexedDB from then on, and no read ever writes it there (`readMlsState`). Once per
+      // account and document, not at every checkpoint.
+      if (outcome === 'written' && version !== undefined && !_legacyCopyRetired.has(userId)) {
+        _legacyCopyRetired.add(userId);
         try {
           localStorage.removeItem(ACCOUNT_KEY.legacyMlsAutosave(userId));
         } catch (e) {

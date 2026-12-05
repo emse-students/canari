@@ -527,4 +527,52 @@ describe('the version guard across two documents (two tabs)', () => {
     expect(store.get(MLS_STATE_ENCRYPTED_KEY)).toEqual(new Uint8Array([0]));
     expect(store.get(MLS_STATE_VERSION_KEY)).toBe(3294);
   });
+  it('a refusal by a backup restore is said at warn and typed `restore`; by another writer at error, `another-writer`', async () => {
+    const tab = await openDocument();
+    await signIn(tab, 'user-1');
+    const other = await openDocument();
+    expect(await other.saveMlsStateEncrypted('user-1', new Uint8Array([9]))).toBe('written');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(
+      await tab.saveMlsStateEncrypted('user-1', tab.tagMlsSnapshot(new Uint8Array([1]), 'cp'))
+    ).toBe('stale');
+    expect(tab.mlsStaleRefusalCause('user-1')).toBe('restore');
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('restored from a backup'))).toBe(true);
+    expect(error).not.toHaveBeenCalled();
+
+    // Another document's capture over it: what the single writer exists to prevent.
+    const third = await openDocument();
+    await signIn(third, 'user-1');
+    expect(
+      await third.saveMlsStateEncrypted('user-1', third.tagMlsSnapshot(new Uint8Array([2]), 'cp'))
+    ).toBe('written');
+    expect(
+      await tab.saveMlsStateEncrypted('user-1', tab.tagMlsSnapshot(new Uint8Array([3]), 'cp'))
+    ).toBe('stale');
+    expect(tab.mlsStaleRefusalCause('user-1')).toBe('another-writer');
+    expect(error).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it('the legacy localStorage copy is retired ONCE per account, not at every checkpoint', async () => {
+    const tab = await openDocument();
+    await signIn(tab, 'user-1');
+    const legacyKey = ACCOUNT_KEY.legacyMlsAutosave('user-1');
+    localStorage.setItem(legacyKey, 'b64:AQID');
+    expect(
+      await tab.saveMlsStateEncrypted('user-1', tab.tagMlsSnapshot(new Uint8Array([1]), 'cp'))
+    ).toBe('written');
+    expect(localStorage.getItem(legacyKey)).toBeNull(); // retired by the first write
+    // Observed through a marker put back afterwards: the later writes do not touch it again.
+    localStorage.setItem(legacyKey, 'marker');
+    for (const b of [2, 3]) {
+      expect(
+        await tab.saveMlsStateEncrypted('user-1', tab.tagMlsSnapshot(new Uint8Array([b]), 'cp'))
+      ).toBe('written');
+    }
+    expect(localStorage.getItem(legacyKey)).toBe('marker');
+    localStorage.removeItem(legacyKey);
+  });
 });

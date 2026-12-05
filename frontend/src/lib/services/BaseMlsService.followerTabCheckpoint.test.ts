@@ -88,7 +88,9 @@ async function openTab(storedVersion: number) {
         latch
       );
       // The class `BaseMlsService` itself imported: the per-tab `hex` instance has its own.
-      if (outcome === 'stale' || outcome === 'ended') throw new MlsStateWriteRefusedError(outcome);
+      if (outcome === 'stale')
+        throw new MlsStateWriteRefusedError('stale', hex.mlsStaleRefusalCause('u'));
+      if (outcome === 'ended') throw new MlsStateWriteRefusedError(outcome);
     }),
     // A live session: a stale refusal ends the document and reloads it (observed, never run).
     stateWritesEnded: false,
@@ -195,12 +197,17 @@ describe('BaseMlsService.persistCheckpoint in two tabs of one account', () => {
 describe('BaseMlsService.persistCheckpoint refused as stale', () => {
   let store: Map<string, unknown>;
   let errors: string[];
+  let warnings: string[];
 
   beforeEach(() => {
     store = installSharedIndexedDb();
     resetStateAuthorityForTests();
     errors = [];
     vi.spyOn(console, 'error').mockImplementation((line: string) => void errors.push(String(line)));
+    warnings = [];
+    vi.spyOn(console, 'warn').mockImplementation(
+      (line: string) => void warnings.push(String(line))
+    );
     vi.spyOn(console, 'debug').mockImplementation(() => {});
     role.now = 'leader';
   });
@@ -211,11 +218,17 @@ describe('BaseMlsService.persistCheckpoint refused as stale', () => {
     role.now = 'undecided';
   });
 
-  async function expectEnded(tab: Awaited<ReturnType<typeof openTab>>): Promise<void> {
-    await expect(tab.persist()).rejects.toMatchObject({ outcome: 'stale' });
+  async function expectEnded(
+    tab: Awaited<ReturnType<typeof openTab>>,
+    cause: 'restore' | 'another-writer'
+  ): Promise<void> {
+    await expect(tab.persist()).rejects.toMatchObject({ outcome: 'stale', staleCause: cause });
     expect(tab.doc.stateWritesEnded).toBe(true);
     expect(tab.doc.endDocumentAfterRefusedRotation).toHaveBeenCalledTimes(1);
-    expect(errors.some((l) => l.includes('checkpoint refused as stale'))).toBe(true);
+    // A restore is MEANT to refuse every live client: said at warn. Another writer: at error.
+    const said = cause === 'restore' ? warnings : errors;
+    expect(said.some((l) => l.includes('checkpoint refused as stale'))).toBe(true);
+    if (cause === 'restore') expect(errors).toEqual([]);
     // Latched: the next write is refused before anything is captured, and reloads nothing again.
     await expect(tab.persist()).rejects.toMatchObject({ outcome: 'ended' });
     expect(tab.doc.endDocumentAfterRefusedRotation).toHaveBeenCalledTimes(1);
@@ -227,7 +240,7 @@ describe('BaseMlsService.persistCheckpoint refused as stale', () => {
     const other = await openTab(0);
     expect(await other.hex.saveMlsStateEncrypted('u', new Uint8Array([9, 9]))).toBe('written');
 
-    await expectEnded(leader);
+    await expectEnded(leader, 'restore');
     expect(store.get(VERSION_KEY)).toBe(1);
   });
 
@@ -241,7 +254,7 @@ describe('BaseMlsService.persistCheckpoint refused as stale', () => {
     // The former leader's put, sealed before it knew it had lost the lead, lands first.
     await former.persist();
 
-    await expectEnded(leader);
+    await expectEnded(leader, 'another-writer');
   });
 
   it('a refusal during the init fails the init and reloads nothing: the login releases the client', async () => {

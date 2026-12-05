@@ -935,7 +935,8 @@ export abstract class BaseMlsService implements IMlsService {
   protected initPromise: Promise<void> | null = null;
 
   /**
-   * Set once {@link init} resolved: the session is live. A checkpoint refused as `stale` before it
+   * Set once a state is opened and ready ({@link readyOpenedState}, run by {@link init} and by
+   * {@link openLocalStateWithKey}): the session is live. A checkpoint refused as `stale` before it
    * fails the init, which releases the client; after it, the refusal reloads the document
    * ({@link persistCheckpoint}).
    */
@@ -1148,17 +1149,7 @@ export abstract class BaseMlsService implements IMlsService {
     // A state is about to be loaded: whatever this document knew of the ledgers describes another
     // copy of it, until `openStateLedgers` reads what the loaded one carries.
     closeStateLedgers(userId);
-    const p = this._initImpl(userId, deviceKeyB64, state, opts)
-      // The ledgers the opened state carries, before anything reads one or sends.
-      .then(() => this.openStateLedgers())
-      .then(() =>
-        // BEFORE ANYTHING CAN SEND, and inside the promise every caller already awaits: a send
-        // racing the repair would be encrypted at the very generation the repair exists to move past.
-        this.reconcileSendRatchets()
-      )
-      .then(() => {
-        this.initSettled = true;
-      });
+    const p = this._initImpl(userId, deviceKeyB64, state, opts).then(() => this.readyOpenedState());
     this.initPromise = p;
     try {
       await p;
@@ -1330,9 +1321,7 @@ export abstract class BaseMlsService implements IMlsService {
     // ratchet burn happens before anything can send - a recovery opens a snapshot that may sit
     // behind sends the app made but never checkpointed (killed after them, PIN changed elsewhere),
     // and without the burn the next send re-used a spent generation.
-    const ready = this.afterStateOpened()
-      .then(() => this.openStateLedgers())
-      .then(() => this.reconcileSendRatchets());
+    const ready = this.afterStateOpened().then(() => this.readyOpenedState());
     this.initPromise = ready;
     try {
       await ready;
@@ -1342,6 +1331,19 @@ export abstract class BaseMlsService implements IMlsService {
       throw e instanceof LocalStateNotReadyError ? e : new LocalStateNotReadyError(e);
     }
     return { opened: true };
+  }
+
+  /**
+   * THE ONE STEP BOTH OPEN PATHS RUN once a state is opened - {@link init} and the recovery's
+   * {@link openLocalStateWithKey}: the ledgers the opened state carries, before anything reads one or
+   * sends; the send ratchets reconciled, BEFORE ANYTHING CAN SEND (a send racing the repair would be
+   * encrypted at the very generation the repair exists to move past); then the session is live
+   * ({@link initSettled}), so a checkpoint refused as stale from here on reloads the document.
+   */
+  private async readyOpenedState(): Promise<void> {
+    await this.openStateLedgers();
+    await this.reconcileSendRatchets();
+    this.initSettled = true;
   }
 
   /**
@@ -1394,6 +1396,10 @@ export abstract class BaseMlsService implements IMlsService {
     // what a TestFlight iPhone showed on 2026-10-25 (two sockets at the PIN gate, both alive after the
     // sign-out) is owed the app's own log. The pause sends `disconnect`: the presence goes at once.
     this.socketRetired = true;
+    // AND NO STATE WRITE LANDS AFTER IT: a checkpoint of this client still sealing finds the latch at
+    // its put and resolves `ended` - never a write of a client the next session replaced, nor a
+    // refusal that would reload the page under that session ({@link persistCheckpoint}).
+    this.stateWritesEnded = true;
     console.log('[WS] MLS client destroyed - its socket is released and no open may follow');
     // Nothing parked behind a hand-off waits on a client that will never reload.
     this.releaseHandOff('the client is destroyed');
@@ -4879,8 +4885,9 @@ export abstract class BaseMlsService implements IMlsService {
   protected stateWasExpected = false;
 
   /**
-   * Set when a rotation's checkpoint was REFUSED ({@link rotateDeviceIdentity}): from then on this
-   * document writes no MLS state, ever, and {@link persistCheckpoint} and {@link changeDeviceKey}
+   * Set when a write was REFUSED as stale - a rotation's checkpoint ({@link rotateDeviceIdentity})
+   * or any other (the refusal is permanent) - and when the client is destroyed ({@link destroy}):
+   * from then on this client writes no MLS state, ever, and {@link persistCheckpoint} and {@link changeDeviceKey}
    * refuse typed (`MlsStateWriteRefusedError('ended')`).
    *
    * THE VERSION GUARD IS NOT A SUBSTITUTE. Until 2026-12-05 it ordered by counter alone, so a
@@ -6372,11 +6379,22 @@ export abstract class BaseMlsService implements IMlsService {
         e instanceof MlsStateWriteRefusedError &&
         e.outcome === 'stale' &&
         !options?.endsDocumentOnRefusal &&
-        this.initSettled === true
+        this.initSettled === true &&
+        // ONLY A LIVE CLIENT RELOADS THE PAGE: a destroyed one's late refusal belongs to a session
+        // already replaced, and reloading would end the next one.
+        this.socketRetired !== true
       ) {
-        console.error(
-          "[MLS] checkpoint refused as stale: this document's MLS state is not the account's stored one - every later write of this document is refused, and it reloads from the stored state"
-        );
+        // A RESTORE IS MEANT TO DO THIS (warn); another writer is what the single writer exists to
+        // prevent (error). Classified at the throw (`staleCause`), never from the message.
+        if (e.staleCause === 'restore') {
+          console.warn(
+            "[MLS] checkpoint refused as stale: the account's MLS state was restored from a backup - this document's state is not it, every later write of this document is refused, and it reloads onto the restored state"
+          );
+        } else {
+          console.error(
+            "[MLS] checkpoint refused as stale: this document's MLS state is not the account's stored one - every later write of this document is refused, and it reloads from the stored state"
+          );
+        }
         this.endDocumentAfterRefusedRotation();
       }
       throw e;
