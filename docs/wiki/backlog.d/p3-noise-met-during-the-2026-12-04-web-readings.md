@@ -8,14 +8,11 @@ sessions of two test accounts, every console line recorded over CDP and counted.
 visible end of something upstream (the rule: [CLAUDE.md](../../../CLAUDE.md), "NOISE IS NEVER
 ACCEPTABLE"); the ones already filed elsewhere are not repeated.
 
-1. **`History msg error: Error: Group not found: <group>` - about 500 lines per new device, 2180 in all.**
-   Each fresh web device's history import (three passing sign-ins, of both accounts) logged ~500 of them
-   for ONE group the device holds no state for yet (the same group for both accounts, which share it),
-   plus a few dozen for five other groups - at `warn`, from the catch-all arm of the history replay
-   (`frontend/src/lib/utils/chat/history.ts`, the replay's last `console.warn`). A frame of a
-   group this device is not (yet) a member of is a known state, not an error: it belongs with the
-   retry/unreadable classification beside it, counted once per page, and the burst says the replay
-   re-reads the same group's frames hundreds of times in one pass.
+1. **CLOSED 2026-12-05 - `History msg error: Error: Group not found: <group>`, ~500 lines per new
+   device.** The line was the visible end of a principle-2 defect: the archive replay walked a group
+   the device did not hold and consumed every refused row, including rows a pending join would have
+   made readable. The replay of an unheld group now returns at entry, fetching and consuming nothing,
+   in one line ([history-reconciliation](../protocols/history-reconciliation.md#a-group-this-device-does-not-hold-is-not-walked-2026-12-05)).
 2. **The Content Security Policy blocks an inline script on EVERY page load** (`Executing inline script
    violates ... 'script-src' ...`, 40 lines, at `error`). It is not ours: `/login` as served carries the
    seven inline scripts whose hashes the policy lists, and an eighth -
