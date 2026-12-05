@@ -1656,21 +1656,27 @@ export class TauriMlsService extends BaseMlsService {
     // whose row was only in memory, and the advances it wrote carried none of their seen marks - a
     // cold start after it re-accused frames already read (TAB-3b). The key is read INSIDE the turn:
     // the caller's may be one a re-seal is moving away from.
-    const nativeBatch = await this.checkpointWithChange('key-package mint', async (ledgers) => {
-      await this.awaitRustMutations();
-      const keyAtWrite = this._deviceKeyB64;
-      // Only a key that MOVED is said: biometric mode asks with '' and seals under the session key.
-      if (deviceKeyB64 && keyAtWrite !== deviceKeyB64) {
-        console.log(
-          '[MLS][Tauri] generateKeyPackage: the key changed since the round was asked - sealing under the current one'
-        );
-      }
-      return invoke<NativeKeyPackageBatchResult>('generer_key_packages_et_persister', {
-        deviceKeyB64: keyAtWrite,
-        count: needed,
-        ledgers: ledgers ?? null,
+    let nativeBatch: NativeKeyPackageBatchResult;
+    try {
+      nativeBatch = await this.checkpointWithChange('key-package mint', async (ledgers) => {
+        await this.awaitRustMutations();
+        const keyAtWrite = this._deviceKeyB64;
+        // Only a key that MOVED is said: biometric mode asks with '' and seals under the session key.
+        if (deviceKeyB64 && keyAtWrite !== deviceKeyB64) {
+          console.log(
+            '[MLS][Tauri] generateKeyPackage: the key changed since the round was asked - sealing under the current one'
+          );
+        }
+        return invoke<NativeKeyPackageBatchResult>('generer_key_packages_et_persister', {
+          deviceKeyB64: keyAtWrite,
+          count: needed,
+          ledgers: ledgers ?? null,
+        });
       });
-    });
+    } catch (e) {
+      this.noteKeyPackageRoundNotWritten(e);
+      throw e;
+    }
     const fallback = dated(nativeBatch.fallback);
     const poolPackages = nativeBatch.pool_packages.map(dated);
 

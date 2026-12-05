@@ -1310,12 +1310,15 @@ export class WebMlsService extends BaseMlsService {
     // counts INTO the state it writes (`stagePersisted`), so the generations this checkpoint makes
     // durable are credited instead of being re-burnt on the next load.
     //
-    // AWAITED BEFORE THE PUBLISH BELOW, as the previous write was: a key package whose private half
-    // is not on disk is a `NoMatchingKeyPackage` waiting for the first peer that consumes it.
+    // AWAITED BEFORE THE PUBLISH BELOW, AND A FAILURE PUBLISHES NOTHING: a key package whose private
+    // half is not on disk is a `NoMatchingKeyPackage` waiting for the first peer that consumes it.
+    // Until 2026-12-05 the failure was logged and the round published anyway - the fallback the
+    // native mint never had (its write and its mint are one command).
     try {
       await persistMlsStructuralCheckpoint({ mlsService: this });
     } catch (e) {
-      console.warn('[MLS] key package checkpoint failed:', e);
+      this.noteKeyPackageRoundNotWritten(e);
+      throw e;
     }
 
     // The fallback (always refreshed on connection), then the pool; a pool never sent is forgotten.

@@ -4899,6 +4899,12 @@ ledgers, makes the change and writes. A failed write restages the ledgers.
   writes even when it dropped nothing.
 - **The round now waits for the rows**, as the web round already did through its structural
   checkpoint: a row write that never settles holds the mint, and the round deadline abandons it.
+- **A failed write publishes nothing, on both platforms.** The web round used to log a failed
+  structural checkpoint and publish anyway, so peers could be handed packages whose private half a
+  kill would lose. Now both rounds say it once (`noteKeyPackageRoundNotWritten`, at ERROR with the
+  cause; a refused write at INFO, since it was already said where it was refused) and rethrow. The
+  checkpoint body has restaged the marks. The next round mints again from the server's pool count,
+  which this round never raised. No timer is involved.
 
 The Tauri re-seal also moves its own key field (`_deviceKeyB64`) only once its write landed: set
 before it, a rejected write left the next forget sealing `mls.bin` under a key the vault never
@@ -4918,6 +4924,8 @@ received.
   the one native write, a failed re-seal leaves the key where the disk is, and a forget asked during
   the re-seal runs after it under the new key.
 - `WebMlsService.changeDeviceKey.test.ts`: the ledgers are applied before the re-sealed export.
+- `WebMlsService.keyPackageRound.test.ts`, "a key package round whose checkpoint fails": nothing is
+  published, the cause is said at error, and the mark stays staged.
 - `TauriMlsService.keyPackageCheckpoint.test.ts`: the mint and the forget hand the staged mark to their
   one native write; a failed mint leaves it staged and publishes nothing; a forget waits for an owed
   row; a full pool with a valid last-resort writes nothing.

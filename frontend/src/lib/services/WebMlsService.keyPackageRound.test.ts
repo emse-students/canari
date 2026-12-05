@@ -36,6 +36,15 @@ vi.mock('$lib/mls-client/mlsStatePersisterRegistry', async (importOriginal) => (
 import { BaseMlsService } from './BaseMlsService';
 import { WebMlsService } from './WebMlsService';
 import { PrekeyCountUnreadableError } from '$lib/mls-client/mlsDeliveryApi';
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
+import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
+import {
+  hydrateStateLedgers,
+  resetStateLedgersForTests,
+  STATE_LEDGER,
+  takeStagedStateLedgers,
+} from '$lib/mls-client/stateLedgers';
+import { markHistoryFrameConsumed, resetSeenCipherCacheForTests } from '$lib/utils/chat/history';
 
 const HELD = new Uint8Array([0xbe, 0xef]);
 const MINTED = new Uint8Array([0xfa]);
@@ -109,6 +118,9 @@ function makeCtx(opts: {
       forgetKeyPackages,
       publishMintedRound: basePublish.publishMintedRound,
       forgetUnsentPool: basePublish.forgetUnsentPool,
+      noteKeyPackageRoundNotWritten: (
+        BaseMlsService.prototype as unknown as { noteKeyPackageRoundNotWritten: unknown }
+      ).noteKeyPackageRoundNotWritten,
     },
     client,
     saveState,
@@ -331,5 +343,66 @@ describe('a round whose fallback is not published forgets the pool it never sent
     await expect(round(ctx)).rejects.toThrow('down');
 
     expect(forgetKeyPackages).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A FAILED CHECKPOINT PUBLISHES NOTHING (2026-12-05), as on native, where the mint and its write are
+ * one command. The round used to log the failure and publish anyway: peers were handed packages
+ * whose private half a kill would lose. The checkpoint run here is the REAL one
+ * (`BaseMlsService.persistCheckpoint`, as `persistMlsStructuralCheckpoint` calls it outside a
+ * session), so the marks it was handed are followed back into the staging.
+ */
+describe('a key package round whose checkpoint fails', () => {
+  const U = 'u-web-kp';
+  const base = BaseMlsService.prototype as unknown as Record<string, unknown>;
+
+  beforeEach(() => {
+    persistMlsStructuralCheckpoint.mockReset();
+    resetStateLedgersForTests();
+    resetSeenCipherCacheForTests();
+    hydrateStateLedgers(U, {});
+  });
+  afterEach(() => {
+    persistMlsStructuralCheckpoint.mockResolvedValue(undefined);
+    vi.restoreAllMocks();
+  });
+
+  it('publishes nothing, says so at error with the cause, and keeps the mark staged', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { ctx, publishKeyPackage, publishKeyPackages } = makeCtx({ poolOnServer: 0 });
+    Object.assign(ctx, {
+      userId: U,
+      currentDeviceKeyB64: 'k',
+      writeCheckpoint: vi.fn().mockRejectedValue(new Error('quota exceeded')),
+      owedSendBurns: new Map(),
+      unprovenSendRatchets: new Set(),
+      inboundApplied: 0,
+      durableApplied: 0,
+      bulkIngestObservers: [],
+      checkpointTurns: new CheckpointTurns(),
+      rowsOwed: new RowsOwedLedger(),
+      persistCheckpoint: base.persistCheckpoint,
+      checkpointBody: base.checkpointBody,
+      sendRatchetsNotDurable: base.sendRatchetsNotDurable,
+      stageCheckpointLedgers: base.stageCheckpointLedgers,
+      emittedForCheckpoint: base.emittedForCheckpoint,
+      holdRowsForExport: base.holdRowsForExport,
+    });
+    persistMlsStructuralCheckpoint.mockImplementationOnce(
+      (fallback: { mlsService: { persistCheckpoint(): Promise<void> } }) =>
+        fallback.mlsService.persistCheckpoint()
+    );
+    // A frame read this session: its mark is owed to the write that holds its advance.
+    markHistoryFrameConsumed(U, 'g-web', 'fp-read');
+
+    await expect(round(ctx)).rejects.toThrow('quota exceeded');
+
+    expect(publishKeyPackage).not.toHaveBeenCalled();
+    expect(publishKeyPackages).not.toHaveBeenCalled();
+    expect(error.mock.calls.flat().join(' ')).toContain('quota exceeded');
+    expect(takeStagedStateLedgers(U)).toEqual(
+      expect.objectContaining({ [STATE_LEDGER.seen('g-web')]: expect.any(String) })
+    );
   });
 });

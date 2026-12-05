@@ -5803,6 +5803,30 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /**
+   * Says why a key package round publishes NOTHING: the write that was to make its private halves
+   * durable failed. The ONE copy for both platforms (the native mint checkpoint, the web structural
+   * checkpoint), and the caller rethrows - publishing past it would hand peers packages whose
+   * private half a kill loses, a `NoMatchingKeyPackage` for the first that consumes one.
+   *
+   * Nothing is retried here and no clock is armed: the checkpoint body restaged its ledgers (the
+   * marks wait for the next write), the bundles minted stay in the live client, and the next round
+   * reads the server's pool count, which this one never raised, and mints from there. A refusal of
+   * the write itself (`MlsStateWriteRefusedError`: a follower tab, an ended session) was already said
+   * where it was decided, so it is named in one info line rather than accused twice.
+   */
+  protected noteKeyPackageRoundNotWritten(e: unknown): void {
+    if (e instanceof MlsStateWriteRefusedError) {
+      console.info(
+        `[MLS] key package round: the state write was refused (${e.message}) - nothing is published`
+      );
+      return;
+    }
+    console.error(
+      `[MLS] key package round: the checkpoint holding the minted private halves FAILED - nothing is published, the next round mints again: ${sanitizeForLog(String(e))}`
+    );
+  }
+
+  /**
    * Drops the private bundles of a pool whose publication was never requested - see
    * {@link publishMintedRound}. Best-effort: the round already failed and says so to its caller; a
    * forget that fails leaves the bundles to the 84-day prune, and is said at error because that is
