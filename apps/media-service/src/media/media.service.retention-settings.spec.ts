@@ -95,13 +95,16 @@ describe('an ephemeral upload carries the idle window in force at its upload', (
   });
 
   it('a file uploaded before the setting (no stamp) keeps the 90 days it was promised', async () => {
+    // Media ids, as the index holds only those (a key of another shape is refused at the write).
+    const A = '0a0a0a0a-0000-4000-8000-00000000000a';
+    const B = '0b0b0b0b-0000-4000-8000-00000000000b';
     const items: Record<string, Entry> = {
-      a: { createdAt: 0, lastAccessAt: Date.now() - 89 * DAY, retentionClass: 'ephemeral' },
-      b: { createdAt: 0, lastAccessAt: Date.now() - 91 * DAY, retentionClass: 'ephemeral' },
+      [A]: { createdAt: 0, lastAccessAt: Date.now() - 89 * DAY, retentionClass: 'ephemeral' },
+      [B]: { createdAt: 0, lastAccessAt: Date.now() - 91 * DAY, retentionClass: 'ephemeral' },
     };
     const { internals, deleted } = serviceWith(items);
     await internals.purgeExpiredMedia();
-    expect(deleted).toEqual(['b']);
+    expect(deleted).toEqual([B]);
   });
 });
 

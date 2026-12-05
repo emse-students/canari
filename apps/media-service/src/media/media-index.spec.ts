@@ -18,7 +18,7 @@ import * as fs from 'fs-extra';
 import * as os from 'os';
 import * as path from 'path';
 import { Logger } from '@nestjs/common';
-import { IndexOutsideSectionError, MediaIndex } from './media-index';
+import { IndexKeyError, IndexOutsideSectionError, MediaIndex } from './media-index';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 
 type Entry = { ownerId?: string; lastAccessAt?: number };
@@ -75,6 +75,24 @@ describe('a section is the only door', () => {
     expect(() => {
       index.erasedOwners[DIGEST] = 1;
     }).toThrow(IndexOutsideSectionError);
+  });
+
+  it('refuses a key that is not the shape its column holds, through either door', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const index = memoryIndex<Entry>({}, {}, backend);
+    for (const write of [
+      () => index.putItem('__proto__', {}),
+      () => index.putItem('not-a-uuid', {}),
+      () => {
+        index.items['constructor'] = {};
+      },
+      () => index.putErasedOwner('alice', 1),
+    ]) {
+      await expect(index.section(write)).rejects.toThrow(IndexKeyError);
+    }
+    expect(backend.commits).toBe(0);
+    await index.section(() => index.putItem(A, { ownerId: 'alice' }));
+    expect(index.committedCopy().items).toEqual({ [A]: { ownerId: 'alice' } });
   });
 
   it('refuses an in-place edit of an entry: a change is an assignment the section sees', async () => {

@@ -46,6 +46,21 @@ export class IndexOutsideSectionError extends Error {
   }
 }
 
+/**
+ * A key that is not the shape its table's column holds (a UUID for an entry, a 64-hex digest for an
+ * erased-owner record). Refused at the write, never stored: the key comes from a request, and an
+ * unbounded one would be a property injection into the map and a failed cast in Postgres.
+ */
+export class IndexKeyError extends Error {
+  constructor(table: string, key: string) {
+    super(`media index: ${JSON.stringify(key.slice(0, 80))} is not a ${table} key - refused`);
+    this.name = 'IndexKeyError';
+  }
+}
+
+/** The shape of an entry's key: the `media_id uuid` column. */
+const UUID_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** One row of either table, as it travels between the store and a replica: `null` is a removal. */
 export type IndexRow<V> = readonly [key: string, value: V | null];
 
@@ -121,6 +136,7 @@ class IndexTable<V> {
   /** `target`: the map itself - a fresh one, or the one a spec plants (`memoryIndex`). */
   constructor(
     isOpen: () => boolean,
+    keyShape: { name: string; pattern: RegExp },
     readonly target: Record<string, V> = Object.create(null) as Record<string, V>
   ) {
     for (const value of Object.values(target)) deepFreeze(value);
@@ -140,6 +156,7 @@ class IndexTable<V> {
       set(t, key, value: V) {
         if (typeof key === 'symbol') return false;
         guard(key);
+        if (!keyShape.pattern.test(key)) throw new IndexKeyError(keyShape.name, key);
         remember(key);
         if (value === undefined) delete t[key];
         else t[key] = deepFreeze(value);
@@ -238,11 +255,47 @@ export class MediaIndex<E extends object> {
   ) {
     // `planted` is the SPECS' door (`memoryIndex`): the state the backend holds, adopted BY
     // REFERENCE so a spec's own map is the replica's, with no boot. Every estate boots instead.
-    this.itemTable = new IndexTable<E>(() => this.open, planted?.items);
-    this.erasedTable = new IndexTable<number>(() => this.open, planted?.erasedOwners);
+    this.itemTable = new IndexTable<E>(
+      () => this.open,
+      { name: 'media id', pattern: UUID_KEY },
+      planted?.items
+    );
+    this.erasedTable = new IndexTable<number>(
+      () => this.open,
+      { name: 'erased-owner digest', pattern: ERASED_OWNER_KEY_REGEX },
+      planted?.erasedOwners
+    );
     this.items = this.itemTable.view;
     this.erasedOwners = this.erasedTable.view;
     this.seq = planted?.seq ?? 0;
+  }
+
+  /**
+   * Writes one entry inside a section - THE way the service writes the index. The key is checked
+   * here, beside the write, whatever its caller checked before: a check made outside the section's
+   * closure is not one the write can be shown to follow.
+   */
+  putItem(key: string, entry: E): void {
+    if (!UUID_KEY.test(key)) throw new IndexKeyError('media id', key);
+    this.items[key] = entry;
+  }
+
+  /** Removes one entry inside a section (a NULL row for the other replicas). */
+  removeItem(key: string): void {
+    if (!UUID_KEY.test(key)) throw new IndexKeyError('media id', key);
+    delete this.items[key];
+  }
+
+  /** Writes one erased-owner record inside a section. */
+  putErasedOwner(key: string, at: number): void {
+    if (!ERASED_OWNER_KEY_REGEX.test(key)) throw new IndexKeyError('erased-owner digest', key);
+    this.erasedOwners[key] = at;
+  }
+
+  /** Removes one erased-owner record inside a section. */
+  removeErasedOwner(key: string): void {
+    if (!ERASED_OWNER_KEY_REGEX.test(key)) throw new IndexKeyError('erased-owner digest', key);
+    delete this.erasedOwners[key];
   }
 
   /** The watermark: the highest `seq` this replica has applied. */
@@ -434,8 +487,6 @@ export class MediaIndex<E extends object> {
     }
   }
 }
-
-const UUID_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The entries of a snapshot file, keyed by UUID only (the `media_id uuid` column). A key that is

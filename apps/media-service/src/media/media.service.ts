@@ -1082,10 +1082,10 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     }
     try {
       await this.meta.section(() => {
-        this.meta.items[mediaId] = {
+        this.meta.putItem(mediaId, {
           ...tombstoneOf(undefined, Date.now(), 'manual_delete'),
           deletePending: true,
-        };
+        });
       });
     } catch (err) {
       // The refusal stays the caller's answer, never a 500 over it - but nothing records the owed
@@ -1127,7 +1127,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         if (!entry?.deletePending) return;
         const settled: MediaMetaEntry = { ...entry };
         delete settled.deletePending;
-        this.meta.items[mediaId] = settled;
+        this.meta.putItem(mediaId, settled);
       });
       confirmed += 1;
       this.logger.log(`[ERASED_OWNER] the owed delete of ${mediaId} is confirmed`);
@@ -1191,12 +1191,12 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       await this.storage.put(mediaId, data, data.length);
       await this.registerUnlessErased(mediaId, uploaderId, issuedAt, 'public upload', () => {
         const now = Date.now();
-        this.meta.items[mediaId] = {
+        this.meta.putItem(mediaId, {
           createdAt: now,
           lastAccessAt: now,
           publicAsset: true,
           contentType,
-        };
+        });
       });
       return mediaId;
     });
@@ -1533,7 +1533,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         const chat = entry.holds.chat;
         if (retentionClass === 'ephemeral' && chat) {
           if (entry.holds.post) {
-            this.meta.items[mediaId] = withHolds(entry, { post: false, chat });
+            this.meta.putItem(mediaId, withHolds(entry, { post: false, chat }));
             changed += 1;
           }
           this.logger.warn(
@@ -1548,7 +1548,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
 
       const next: MediaMetaEntry = { ...entry, retentionClass };
       delete next.holds;
-      this.meta.items[mediaId] = next;
+      this.meta.putItem(mediaId, next);
       changed += 1;
     }
 
@@ -1600,11 +1600,11 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         const done = await this.meta.section(() => {
           const current = this.meta.items[mediaId];
           if (!current || current.purgedAt || isServerReadOnly(current)) return false;
-          this.meta.items[mediaId] = {
+          this.meta.putItem(mediaId, {
             ...current,
             publicAsset: true,
             contentType: `image/${format}`,
-          };
+          });
           return true;
         });
         if (!done) throw new Error('purged or changed while it was being decoded');
@@ -1654,7 +1654,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         // A tombstone written meanwhile keeps its own date and reason.
         const current = this.meta.items[mediaId];
         if (current?.purgedAt) return;
-        this.meta.items[mediaId] = tombstoneOf(current ?? entry, Date.now(), 'manual_delete');
+        this.meta.putItem(mediaId, tombstoneOf(current ?? entry, Date.now(), 'manual_delete'));
       });
       deleted.push(mediaId);
     }
@@ -1794,13 +1794,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         // A take's file a conversation already holds (15.5): the post ADDS its hold, the chat hold
         // and its due time stay - `chat-reel` -> `reel`, and the chats keep the file past the post.
         if (!entry.holds || !entry.holds.post) {
-          this.meta.items[mediaId] = withHolds(entry, { post: true, chat: holds.chat });
+          this.meta.putItem(mediaId, withHolds(entry, { post: true, chat: holds.chat }));
           this.logger.log(
             `Reel claim by ${ownerId}: ${mediaId} also held by a chat until ${new Date(holds.chat.dueAt).toISOString()} - post hold added`
           );
         }
       } else if (entry.retentionClass !== 'reel') {
-        this.meta.items[mediaId] = { ...entry, retentionClass: 'reel' };
+        this.meta.putItem(mediaId, { ...entry, retentionClass: 'reel' });
       }
       claimed.push(mediaId);
     }
@@ -1901,7 +1901,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           refused.push(mediaId);
           continue;
         }
-        this.meta.items[mediaId] = { ...entry, retentionClass, claimedFor: binding };
+        this.meta.putItem(mediaId, { ...entry, retentionClass, claimedFor: binding });
         claimed.push(mediaId);
       }
     });
@@ -1951,7 +1951,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         }
         const next: MediaMetaEntry = { ...entry, retentionClass: 'ephemeral' };
         delete next.claimedFor;
-        this.meta.items[mediaId] = next;
+        this.meta.putItem(mediaId, next);
         released.push(mediaId);
       }
     });
@@ -2110,7 +2110,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       // answer stays `refused`: an older reel worker counts outcomes by name, and `released` is
       // a name it does not know.
       if (holdsOf(entry)?.post) {
-        this.meta.items[mediaId] = withHolds(entry, { post: false, chat: liveChat });
+        this.meta.putItem(mediaId, withHolds(entry, { post: false, chat: liveChat }));
       }
       this.logger.warn(
         `Reel purge (${label}) of ${mediaId}: a live chat holds it until ${new Date(liveChat.dueAt).toISOString()} - ` +
@@ -2120,7 +2120,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     }
     if (reason !== 'moderation' && chat && chat.dueAt >= now) {
       // The post's end is a statement about the FEED (D-postdelete): the chats keep their file.
-      this.meta.items[mediaId] = withHolds(entry, { post: false, chat });
+      this.meta.putItem(mediaId, withHolds(entry, { post: false, chat }));
       this.logger.log(
         `Reel purge (${label}) of ${mediaId}: post hold released, kept by a chat hold until ${new Date(chat.dueAt).toISOString()}`
       );
@@ -2256,7 +2256,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         // A tombstone written meanwhile keeps its own date and reason.
         const current = this.meta.items[mediaId];
         if (current?.purgedAt) return;
-        this.meta.items[mediaId] = tombstoneOf(current ?? entry, Date.now(), 'retention_expired');
+        this.meta.putItem(mediaId, tombstoneOf(current ?? entry, Date.now(), 'retention_expired'));
       });
       results.set(mediaId, 'deleted');
       this.logger.log(`Form-file purge deleted ${mediaId} (uploaded by ${ownerId})`);
@@ -2308,7 +2308,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           return { outcome: 'refused' };
         }
         if (holds.post) {
-          this.meta.items[mediaId] = withHolds(entry, { post: true, chat: null });
+          this.meta.putItem(mediaId, withHolds(entry, { post: true, chat: null }));
           this.logger.log(
             `Chat-reel ${mediaId}: chat hold released by its sender, the post keeps it`
           );
@@ -2344,7 +2344,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     now: number,
     purgeReason: PurgeReason
   ): MediaMetaEntry {
-    this.meta.items[mediaId] = tombstoneOf(entry, now, purgeReason);
+    this.meta.putItem(mediaId, tombstoneOf(entry, now, purgeReason));
     return this.meta.items[mediaId];
   }
 
@@ -2372,7 +2372,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       const restored = await this.meta.section(() => {
         if (this.meta.items[mediaId] !== tombstone) return false;
-        this.meta.items[mediaId] = entry;
+        this.meta.putItem(mediaId, entry);
         return true;
       });
       this.logger.warn(
@@ -2436,9 +2436,12 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       const entry = again.entry;
       const release = this.reserveChatReelBudget('chat-reel', ownerId, size);
       try {
-        this.meta.items[mediaId] = withHolds(
-          { ...entry, size },
-          { post: holdsOf(entry)?.post ?? false, chat: { heldAt: now, dueAt } }
+        this.meta.putItem(
+          mediaId,
+          withHolds(
+            { ...entry, size },
+            { post: holdsOf(entry)?.post ?? false, chat: { heldAt: now, dueAt } }
+          )
         );
       } finally {
         release();
@@ -2486,7 +2489,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     // A lapsed chat hold under a LIVE post keeps nothing: the published reel is held again, below.
     if (holds?.chat && holds.chat.dueAt >= now) {
       // A `chat-reel` upload: its class already held it, from its upload. Written down unchanged.
-      if (!entry.holds) this.meta.items[mediaId] = withHolds(entry, holds);
+      if (!entry.holds) this.meta.putItem(mediaId, withHolds(entry, holds));
       this.logger.debug(
         `Chat hold on ${mediaId}: already held until ${holds.chat.dueAt} - unchanged`
       );
@@ -2778,7 +2781,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       // the tombstone to `manual_delete` erased the only record that the sweep had been the cause -
       // which is how the vault document lost on production in 2026-09 first read as a deletion.
       if (current?.purgedAt) return current.purgeReason ?? 'unknown';
-      this.meta.items[mediaId] = tombstoneOf(current, now, 'manual_delete');
+      this.meta.putItem(mediaId, tombstoneOf(current, now, 'manual_delete'));
       return null;
     });
     if (kept) {
@@ -2826,7 +2829,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     // lose the erased id and the objects that outlive the account lose their owner in that same
     // section; what is left to delete is listed, and each delete is awaited after it.
     const toDelete = await this.meta.section(() => {
-      this.meta.erasedOwners[erasedOwnerKey(ownerId)] = Date.now();
+      this.meta.putErasedOwner(erasedOwnerKey(ownerId), Date.now());
       const owned: string[] = [];
       for (const [mediaId, entry] of Object.entries(this.meta.items)) {
         if (entry.ownerId !== ownerId) continue;
@@ -2836,7 +2839,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           const anonymous: MediaMetaEntry = { ...entry };
           delete anonymous.ownerId;
           delete anonymous.retentionClass;
-          this.meta.items[mediaId] = anonymous;
+          this.meta.putItem(mediaId, anonymous);
           continue;
         }
         // `survivesAccountDeletion`, NOT "is not sweepable": a logo or a vault document outlives
@@ -2845,7 +2848,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         // conflating the two here would have made account deletion silently stop reaching the feed.
         if (this.survivesAccountDeletion(entry)) {
           // The object stays, the person does not: it is no longer attributable to the erased account.
-          this.meta.items[mediaId] = { ...entry, ownerId: DELETED_OWNER };
+          this.meta.putItem(mediaId, { ...entry, ownerId: DELETED_OWNER });
           continue;
         }
         owned.push(mediaId);
@@ -2873,7 +2876,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         const current = this.meta.items[mediaId];
         // Already a tombstone (a sweep or a purge got there during the await): it keeps its own.
         if (!current || current.purgedAt) return;
-        this.meta.items[mediaId] = tombstoneOf(current, Date.now(), 'manual_delete');
+        this.meta.putItem(mediaId, tombstoneOf(current, Date.now(), 'manual_delete'));
       });
     }
 
@@ -3617,7 +3620,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     for (const [mediaId, entry] of Object.entries(this.meta.items)) {
       if (entry.purgedAt || entry.publicAsset) continue;
       if (!this.isLikelyPublicImageEntry(entry)) continue;
-      this.meta.items[mediaId] = { ...entry, publicAsset: true };
+      this.meta.putItem(mediaId, { ...entry, publicAsset: true });
       changed += 1;
       this.logger.log(`Backfilled publicAsset flag for ${mediaId}`);
     }
@@ -3643,7 +3646,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     stamp?: RetentionStamp
   ) {
     const current = this.meta.items[mediaId];
-    this.meta.items[mediaId] = {
+    this.meta.putItem(mediaId, {
       ...current,
       createdAt: current?.createdAt ?? now,
       lastAccessAt: now,
@@ -3656,7 +3659,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       // The window in force at the upload, written once: only an upload passes a stamp.
       ...(stamp?.idleRetentionMs !== undefined ? { idleRetentionMs: stamp.idleRetentionMs } : {}),
       ...(stamp?.chatHold ? { holds: { post: false, chat: stamp.chatHold } } : {}),
-    };
+    });
   }
 
   /**
@@ -3749,10 +3752,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     if (!entry || entry.purgedAt) return null;
     if (!this.isDue(entry, now)) return null;
     const retentionClass = entry.retentionClass ?? 'none';
-    this.meta.items[mediaId] = tombstoneOf(
-      entry,
-      now,
-      entry.retentionClass === 'chat-reel' ? 'reel_expired' : 'retention_expired'
+    this.meta.putItem(
+      mediaId,
+      tombstoneOf(
+        entry,
+        now,
+        entry.retentionClass === 'chat-reel' ? 'reel_expired' : 'retention_expired'
+      )
     );
     this.logger.log(
       `Retention delete ${mediaId}: class ${retentionClass}, uploaded ${Math.round((now - entry.createdAt) / 3_600_000)} h ago, last read ${Math.round((now - entry.lastAccessAt) / 3_600_000)} h ago`
@@ -3824,7 +3830,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           !entry.deletePending &&
           now - entry.purgedAt > META_TOMBSTONE_MAX_AGE_MS
         ) {
-          delete this.meta.items[mediaId];
+          this.meta.removeItem(mediaId);
           trimmed += 1;
         }
       }

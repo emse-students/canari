@@ -1152,7 +1152,11 @@ why the refactor could keep each of them and only had to draw the section around
 **Nothing is read outside a section, by construction.** The map is a Proxy that THROWS
 (`IndexOutsideSectionError`) when touched outside one, so a stale read is not a risk the code takes,
 it is a line that cannot be written. Entries are deep-frozen: a change must be an assignment the
-section sees (copy-on-write: `items[id] = { ...entry, x }`), and an in-place edit is a TypeError. A
+section sees (copy-on-write: `meta.putItem(id, { ...entry, x })`), and an in-place edit is a TypeError.
+The service writes only through `putItem` / `removeItem` / `putErasedOwner` / `removeErasedOwner`,
+which check the key's shape (a UUID, a 64-hex digest) BESIDE the write: a check made before the
+section, outside its closure, is not one the write can be shown to follow (CodeQL's
+`js/remote-property-injection` said so on the first push), and the Proxy refuses a misshapen key too. A
 body that throws, returns a promise, or whose transaction fails restores every key it changed (an
 undo log, exact because the values are frozen) and commits nothing; the watermark moves only on a
 commit. An `await` between two sections is a point where another replica may write, and the code is
