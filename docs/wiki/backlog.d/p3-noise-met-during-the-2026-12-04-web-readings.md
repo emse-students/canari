@@ -41,7 +41,7 @@ ACCEPTABLE"); the ones already filed elsewhere are not repeated.
 
 Also seen, already filed: `[HISTORY_ADDRESSED] REFUSED an addressed history_bundle ... - no-open-ask`
 24 times at `error` on the fresh devices
-([entry](p2-a-new-device-refuses-the-join-push-of-groups-it-was-admitted-to-unsolicited.md)), and
+([entry](reading-owed-a-new-device-restarted-after-its-welcomes-accuses-no-answer.md)), and
 `[CHANNEL] ... unreadable and not rendered - missing seed ... (repairable)` on each fresh device's first
 listing.
 
