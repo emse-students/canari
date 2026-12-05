@@ -2,8 +2,8 @@
   /**
    * A CONVERSATION OPENED (mockup "Lecture d'un fil", the desktop's third column).
    *
-   * Loaded whole (`MailApi.conversation`), oldest first: the newest message open, the earlier ones
-   * folded to one line each, and beyond two of them a "N messages plus anciens" pill. An unread
+   * Loaded whole (`MailApi.conversation`), newest first: the newest message on top and open, the earlier ones
+   * folded to one line each below it, and beyond two of them a "N messages plus anciens" pill. An unread
    * conversation is marked read as it opens - one call, through the store, so the list and the
    * badge follow. Its read and flag state follow EVERY action the server applied to it, whoever
    * pressed it (`MailStore.onActed`), so the star and the bar always offer the opposite of what it
@@ -93,8 +93,8 @@
   /** Draws `opened`: the newest message open, the older ones folded. */
   function show(opened: MailConversation) {
     conversation = opened;
-    const last = opened.messages.at(-1);
-    expanded = new Set(last ? [last.id] : []);
+    const newest = opened.messages[0];
+    expanded = new Set(newest ? [newest.id] : []);
     showOlder = false;
   }
 
@@ -164,7 +164,7 @@
   const messages = $derived(conversation?.messages ?? []);
   const anyUnread = $derived(messages.some((msg) => msg.flags.unread));
   const flagged = $derived(messages.some((msg) => msg.flags.flagged));
-  /** Folded messages before the newest: the first one stays, the middle ones behind the pill. */
+  /** Folded messages after the newest (the list is newest first): the newest and the oldest stay, the middle ones sit behind the pill. */
   const hiddenCount = $derived(showOlder || messages.length <= 3 ? 0 : messages.length - 2);
   const visible = $derived(
     hiddenCount === 0 ? messages : [messages[0], ...messages.slice(messages.length - 1)]
@@ -371,24 +371,24 @@
   </div>
 
   {#if conversation && messages.length}
-    {@const last = messages[messages.length - 1]}
+    {@const newest = messages[0]}
     <!-- One line on a phone: "Répondre à tous" says "À tous" beside its icon below `sm`, and keeps its
          whole name for a screen reader. -->
     <div class="border-cn-border bg-cn-surface flex gap-2 border-t px-4 py-2" data-mail-reply-bar>
-      <Button variant="secondary" class="flex-1" onclick={() => onCompose('reply', last)}>
+      <Button variant="secondary" class="flex-1" onclick={() => onCompose('reply', newest)}>
         <Reply size={18} aria-hidden="true" />{m.mail_reply()}
       </Button>
       <Button
         variant="secondary"
         class="flex-1"
         aria-label={m.mail_reply_all()}
-        onclick={() => onCompose('reply_all', last)}
+        onclick={() => onCompose('reply_all', newest)}
       >
         <ReplyAll size={18} aria-hidden="true" /><span class="sm:hidden"
           >{m.mail_reply_all_short()}</span
         ><span class="hidden sm:inline">{m.mail_reply_all()}</span>
       </Button>
-      <Button variant="secondary" class="flex-1" onclick={() => onCompose('forward', last)}>
+      <Button variant="secondary" class="flex-1" onclick={() => onCompose('forward', newest)}>
         <Forward size={18} aria-hidden="true" />{m.mail_forward()}
       </Button>
     </div>
