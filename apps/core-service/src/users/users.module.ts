@@ -21,12 +21,14 @@ import { BioErasureService } from './bio-erasure.service';
 import { BioErasureRetentionService } from './bio-erasure-retention.service';
 import { AccountErasureModule } from '../account-erasure/account-erasure.module';
 import { SessionsModule } from '../auth/sessions.module';
+import { PlatformModule } from '../platform/platform.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([User, UserBlock, ProfileChange, ProfileCorrectionRequest]),
     AccountErasureModule,
     SessionsModule,
+    PlatformModule,
   ],
   providers: [
     UsersService,

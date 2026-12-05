@@ -103,6 +103,7 @@ replay apps/core-service/src/migrations/035_bio_erasures.sql CREATE TABLE, CREAT
 replay apps/core-service/src/migrations/037_visitor_sessions.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/038_auth_session_token_received.sql SET timeout, ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/039_auth_session_token_received_backfill.sql UPDATE auth_sessions SET is not schema-only
+replay apps/core-service/src/migrations/040_users_school_mail_digest.sql SET timeout, ADD COLUMN IF NOT EXISTS, CREATE INDEX
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 skip apps/social-service/src/migrations/001_permissions_bitmask.sql DO $$ is not schema-only
 replay apps/social-service/src/migrations/002_form_closed_at.sql ADD COLUMN IF NOT EXISTS

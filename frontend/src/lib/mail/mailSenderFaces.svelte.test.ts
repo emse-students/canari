@@ -1,0 +1,181 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const net = vi.hoisted(() => ({
+  calls: [] as string[][],
+  answer: (_addresses: string[]): Response | Promise<Response> =>
+    new Response(JSON.stringify({ senders: {} }), { status: 200 }),
+}));
+vi.mock('$lib/utils/apiFetch', () => ({
+  apiFetch: vi.fn(async (_url: string, init: RequestInit) => {
+    const { addresses } = JSON.parse(String(init.body)) as { addresses: string[] };
+    net.calls.push(addresses);
+    return net.answer(addresses);
+  }),
+}));
+vi.mock('$lib/utils/apiUrl', () => ({ coreUrl: () => '' }));
+const hooks = vi.hoisted(() => ({
+  blocks: [] as Array<() => void>,
+  reader: [] as Array<() => void>,
+}));
+vi.mock('$lib/users/blocks', () => ({
+  onBlocksChanged: (l: () => void) => {
+    hooks.blocks.push(l);
+    return () => undefined;
+  },
+}));
+vi.mock('$lib/utils/sharedCache', () => ({
+  registerPerReaderCache: (f: () => void) => hooks.reader.push(f),
+}));
+
+import contract from '../../../../libs/contracts/mail-senders.json';
+import {
+  MAX_ASKED_ADDRESS_LENGTH,
+  MAX_ASKED_PER_REQUEST,
+  askCanariSenders,
+  canariSenderOf,
+  forgetMailSenderFaces,
+  wantCanariSender,
+} from './mailSenderFaces.svelte';
+
+/**
+ * Which mail senders are Canari members (docs/wiki/mail-client.md, D13): one request per burst, only
+ * school addresses leave the device, an answer is held with no clock, a failure is not an answer.
+ */
+const json = (senders: Record<string, string>) =>
+  new Response(JSON.stringify({ senders }), { status: 200 });
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+beforeEach(() => {
+  // A new reader: forgets the answers AND a refusal held for the page.
+  for (const f of hooks.reader) f();
+  net.calls = [];
+  net.answer = () => json({});
+});
+
+describe('mailSenderFaces', () => {
+  it('equals libs/contracts/mail-senders.json, the bounds core-service is held to', () => {
+    expect(MAX_ASKED_PER_REQUEST).toBe(contract.maxAddressesPerRequest);
+    expect(MAX_ASKED_ADDRESS_LENGTH).toBe(contract.maxAddressLength);
+  });
+
+  it('never sends an over-long address: it is no member at once', async () => {
+    const long = `${'x'.repeat(MAX_ASKED_ADDRESS_LENGTH)}@etu.emse.fr`;
+    wantCanariSender(long);
+    await askCanariSenders([long, 'ok@etu.emse.fr']);
+    await tick();
+    expect(net.calls).toEqual([['ok@etu.emse.fr']]);
+    expect(canariSenderOf(long)).toBeNull();
+  });
+
+  it('gathers one burst into ONE request, and never sends an outside address', async () => {
+    net.answer = () => json({ 'jane.doe@etu.emse.fr': 'u1' });
+    wantCanariSender('Jane.Doe@ETU.emse.fr');
+    wantCanariSender('prof@emse.fr');
+    wantCanariSender('friend@gmail.com');
+    wantCanariSender('jane.doe@etu.emse.fr');
+    expect(canariSenderOf('jane.doe@etu.emse.fr')).toBeUndefined();
+    await tick();
+    expect(net.calls).toEqual([['jane.doe@etu.emse.fr', 'prof@emse.fr']]);
+    expect(canariSenderOf('JANE.DOE@etu.emse.fr')).toBe('u1');
+    expect(canariSenderOf('prof@emse.fr')).toBeNull();
+    // An outside address is "no member" at once, asked of nobody.
+    expect(canariSenderOf('friend@gmail.com')).toBeNull();
+    // Answered: never asked again.
+    wantCanariSender('prof@emse.fr');
+    await tick();
+    expect(net.calls).toHaveLength(1);
+  });
+
+  it('splits a long read into chunks of the server bound', async () => {
+    const many = Array.from({ length: MAX_ASKED_PER_REQUEST + 3 }, (_, i) => `p${i}@etu.emse.fr`);
+    await askCanariSenders(many);
+    expect(net.calls.map((c) => c.length)).toEqual([MAX_ASKED_PER_REQUEST, 3]);
+  });
+
+  it('holds a 403 (no class) as "cannot tell" (false) for the whole page: nothing more is asked until the reader changes', async () => {
+    net.answer = () => new Response('', { status: 403 });
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBe(false);
+    await askCanariSenders(['b@etu.emse.fr']);
+    wantCanariSender('c@etu.emse.fr');
+    await tick();
+    // Never asked, still "cannot tell": no Gravatar is asked for it either.
+    expect(canariSenderOf('c@etu.emse.fr')).toBe(false);
+    // A block changed here forgets the answers, never the refusal.
+    for (const l of hooks.blocks) l();
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(net.calls).toEqual([['a@etu.emse.fr']]);
+    for (const f of hooks.reader) f();
+    net.answer = () => json({ 'b@etu.emse.fr': 'u2' });
+    await askCanariSenders(['b@etu.emse.fr']);
+    expect(canariSenderOf('b@etu.emse.fr')).toBe('u2');
+  });
+
+  it('holds the daily cap (429 coded) for the page, but not the per-minute throttle (429 with no code)', async () => {
+    net.answer = () => new Response('', { status: 429 });
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBeUndefined();
+    net.answer = () =>
+      new Response(JSON.stringify({ code: 'MAIL_SENDERS_DAILY_CAP', max: 2000 }), {
+        status: 429,
+      });
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBe(false);
+    await askCanariSenders(['b@etu.emse.fr']);
+    expect(net.calls).toEqual([['a@etu.emse.fr'], ['a@etu.emse.fr']]);
+  });
+
+  it('holds `unknown` (the server cannot tell) as "cannot tell", never as a match', async () => {
+    net.answer = () =>
+      new Response(JSON.stringify({ senders: { 'a@etu.emse.fr': 'u1' }, unknown: true }), {
+        status: 200,
+      });
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBe(false);
+  });
+
+  it('holds a failure as no answer at all', async () => {
+    net.answer = () => new Response('', { status: 503 });
+    await askCanariSenders(['b@etu.emse.fr']);
+    expect(canariSenderOf('b@etu.emse.fr')).toBeUndefined();
+    net.answer = () => {
+      throw new TypeError('offline');
+    };
+    await askCanariSenders(['b@etu.emse.fr']);
+    expect(canariSenderOf('b@etu.emse.fr')).toBeUndefined();
+    // Asked again when a row needs it again, never by a timer.
+    net.answer = () => json({ 'b@etu.emse.fr': 'u2' });
+    await askCanariSenders(['b@etu.emse.fr']);
+    expect(canariSenderOf('b@etu.emse.fr')).toBe('u2');
+  });
+
+  it('holds an estate that cannot match (`unknown`) as "cannot tell" for every sender asked', async () => {
+    net.answer = () =>
+      new Response(JSON.stringify({ senders: {}, unknown: true }), { status: 200 });
+    await askCanariSenders(['a@etu.emse.fr', 'b@emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBe(false);
+    expect(canariSenderOf('b@emse.fr')).toBe(false);
+  });
+
+  it('a block changed here, or a new reader, forgets every answer', async () => {
+    net.answer = () => json({ 'a@etu.emse.fr': 'u1' });
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBe('u1');
+    for (const l of hooks.blocks) l();
+    expect(canariSenderOf('a@etu.emse.fr')).toBeUndefined();
+    await askCanariSenders(['a@etu.emse.fr']);
+    for (const f of hooks.reader) f();
+    expect(canariSenderOf('a@etu.emse.fr')).toBeUndefined();
+  });
+
+  it('drops an answer to a request sent before a forget', async () => {
+    let release: (r: Response) => void = () => undefined;
+    net.answer = () => new Promise<Response>((r) => (release = r));
+    const pending = askCanariSenders(['a@etu.emse.fr']);
+    await tick();
+    forgetMailSenderFaces();
+    release(json({ 'a@etu.emse.fr': 'u-blocked' }));
+    await pending;
+    expect(canariSenderOf('a@etu.emse.fr')).toBeUndefined();
+  });
+});
