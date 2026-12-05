@@ -130,7 +130,7 @@ services:
   # It holds AUTHENTIK_PUBLISH, the address the host's nginx proxies to, so the vhost does not move.
   gate:
     logging: *logging
-    image: nginx:1.31.9-alpine@sha256:fb4658584bd9a916ffb6f6e365f97c25cfdb2923801f551ea08356e695f14ff7
+    image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
     restart: unless-stopped
     command: ["nginx", "-c", "/etc/nginx/leave-in-app-browser/nginx.conf", "-g", "daemon off;"]
     # The DIRECTORY, not the file: a file replaced by a new inode keeps showing the old one through a
