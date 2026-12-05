@@ -864,7 +864,17 @@ Rows 2-3 are defect A (the archive-replay barrier read `isIdle` as "the group is
 
 **The checkpoint window.** The outbound checkpoint in `emitFrame` deliberately does not await, sized for 1.5 s in August, and costs 17-20 s on a 19.5 MB `mls.bin`, so any death of the process in that window restores a state behind frames that left. **Do NOT "fix" it by awaiting the checkpoint** (refuted in August at 1.7 s per send, seventeen now): the invariant is that a state restored behind a frame that left is RECOGNISED and repaired, which is a counter and a burn.
 
-**The snapshot version is a per-document counter compared across documents (measured on TAB-4, 2026-09-05).** `saveMlsStateEncrypted` refuses any tagged write whose version is not strictly newer than the stored one. The version comes from `tagMlsSnapshot`, `++_snapshotSeq` - a module-level counter, so ONE COUNTER PER DOCUMENT, seeded from the persisted version by `seedMlsSnapshotSeq` on load. Within one tab that is right (a slow off-thread Argon2 flush finishing after a fresher one must not clobber it). Across two tabs both seed from stored version N and both produce N+1 with different bytes, so the guard sees `version <= stored` and drops the second: `Skipping stale MLS state write (v3294 <= stored v3294)` on an ordinary TAB-4 run. Whether anything is LOST is unanswered: a later flush from either tab carries a higher number and lands, so the state is expected to converge, untested and unmeasured. **A clock written by one writer is not evidence about another's ordering.** The wording is fixed (the collision case says so instead of claiming staleness, `hex.mlsVersion.test.ts` pins both branches); deciding it means a shared counter (a `BroadcastChannel` claim, or an IndexedDB read-modify-write in the same transaction as the put) or establishing that convergence always happens and how long it takes.
+**The snapshot version is a per-document counter, so it is compared only within one document (measured on TAB-4, 2026-09-05; fixed 2026-12-05).** The version comes from `tagMlsSnapshot`, `++_snapshotSeq` - a module-level counter, so ONE COUNTER PER DOCUMENT, seeded from the persisted version by `seedMlsSnapshotSeq` on load. Within one tab that is right (a slow off-thread Argon2 flush finishing after a fresher one must not clobber it). Across two tabs it ordered nothing: both seeded from stored version N and both tagged N+1, so the guard dropped the second as a collision (`v3294 <= stored v3294` on an ordinary TAB-4 run), and the second tab's NEXT write, one number higher, landed over the first tab's state, which it had never loaded - last write wins by counter. One multi-tab collision did drop a staged commit (web log, 2026-11-08, before a follower tab stopped writing on 2026-11-12). **A clock written by one writer is not evidence about another's ordering.**
+
+**Across documents the guard is a compare-and-swap on a writer record** (`writeMlsState`/`writeVerdict`, `utils/hex.ts`). Every tagged write stores `{ writer, version }` under `mls_autosave_writer` beside the plain version, `writer` being a random id per document. The record counts only while its `version` equals the plain one, so a write by a build that does not know the record (an older tab after a deploy) leaves the state nobody's. In the write's own transaction:
+
+- **no state stored** (a fresh store, a removed one) or **untagged bytes**: written - nothing on disk can be lost;
+- **the stored state is THIS document's**: versions of one counter compare - a later capture is written, an earlier one is `superseded` (silent, durable, as before);
+- **the stored state is another writer's**: written only if it is the record this document's client DESCENDS FROM and the capture was tagged after that client adopted it; otherwise `stale`, every time, whatever the number. `collision` is gone as an outcome: equal numbers of two documents mean nothing.
+
+**Adopted by the load, never by the read.** `loadMlsState` hands back the bytes with the record they were read with, and `WebMlsService.loadStateWithKey` adopts it (`adoptLoadedMlsState`) once the bytes are in the client, with the counter at that moment as the floor: a capture tagged before it predates the lineage. A read whose bytes no client loads (an export, an absence check) adopts nothing, so re-reading another tab's state never licenses overwriting it. An untagged write (a restore, a legacy migration) stores a writer no capture can claim and is adopted by the document that wrote it - which also closes the residual the 2026-10-21 own-document record left open below: another document's restore now changes the writer, so this document's older flight reads `stale`, not `superseded`.
+
+**What a refusal does.** It is said ONCE per foreign record at `warn` (the refused capture's path, the stored record, what this document adopted), and every later write refused by the same record is refused typed and silently. Under the single writer (`stateAuthority.ts`, a follower never writes, a promotion reloads) a live leader never meets it: a promotion reloads, so the new leader adopts the state its predecessor wrote. Pinned by `hex.mlsVersion.test.ts` ("the version guard across two documents"), each case two module instances over one fake IndexedDB.
 
 ### The checkpoint a caller awaits is the one that exported after its change (2026-10-14)
 
@@ -899,9 +909,9 @@ that FAILED leaves the state dirty"), both failing on the previous shape.
 `externalJoin`. When the stored blob is another tab's, those markers land in the `localStorage`
 both tabs share.
 
-**The guard now tells its own document from another one.** `hex.ts` records the version this
-document last wrote, per account, once the transaction commits. An untagged write (a restore or a
-migration) made BY THIS DOCUMENT clears the record. An older write then has two outcomes:
+**The guard now tells its own document from another one.** `hex.ts` recorded the version this
+document last wrote, per account, once the transaction committed (since 2026-12-05 the durable
+writer record above answers it instead). An older write then has two outcomes:
 
 - **`superseded`**: the stored version is this document's own. Its counter is per document and
   monotonic, so that later capture holds everything the refused one did. This is the ordinary case
@@ -909,15 +919,15 @@ migration) made BY THIS DOCUMENT clears the record. An older write then has two 
   slower persister flight. It is silent, and a checkpoint resolves on it.
 - **`stale`**: the stored version is another document's. This is a refusal.
 
-`collision` (two documents reached the same version) stays a refusal, now at `warn` because it fails
-a checkpoint. A device key change still requires `written`: a newer blob of this document may still
+`collision` (two documents reached the same version) was a third refusal until 2026-12-05, when the
+compare-and-swap above made it `stale`. A device key change still requires `written`: a newer blob of this document may still
 be sealed under the old key.
 
 The own-document record was chosen over routing the direct callers through the persister. The
 record is one fact, kept where the decision is made. Re-routing would touch four call sites, and the
 fifth one written later would reopen the hole.
 
-**What it does not see: an untagged write from ANOTHER document.** A backup restore
+**What it did not see, closed 2026-12-05 by the writer record: an untagged write from ANOTHER document.** A backup restore
 (`settings/actions.ts`) or a legacy migration in another tab replaces the blob without a version, so
 the stored version stays this document's last one and nothing tells this document its record is
 false. An older flight of this document that lands afterwards comes back `superseded` and declares
@@ -926,8 +936,8 @@ same account, during this tab's in-flight checkpoint. It is left open, rare and 
 for every write to carry a version (the restore included), which is the version guard's own
 follow-up, not this fix's.
 
-**One line per refusal.** The guard's line names the refused version, the stored one, and what this
-document last wrote. `writeCheckpoint` rejects typed (`MlsStateWriteRefusedError`) and says nothing
+**One line per refusal.** The guard's line names the refused version, the stored record, and what
+this document adopted. `writeCheckpoint` rejects typed (`MlsStateWriteRefusedError`) and says nothing
 more, and the persister no longer repeats a typed refusal. A caller whose consequence is its own
 still says so: `externalJoin`'s fork accusation, and the rotation's abort.
 

@@ -48,7 +48,8 @@ import { MLS_STATE_VERSION_KEY as VERSION_KEY } from '$lib/utils/hex';
  * A FOLLOWER TAB NEVER WRITES THE ACCOUNT'S MLS STATE - the owner's two-tab report on web `1.6.10`
  * (2026-11-11). A second tab loaded the state as a follower, closed a history window and
  * checkpointed its copy, tagged one above the version it loaded; the leader's next checkpoint
- * reached the same number and was refused as a collision, and while the follower's counter ran
+ * reached the same number and was refused as a collision (the guard compared counters across
+ * documents until 2026-12-05), and while the follower's counter ran
  * ahead every leader write was refused as stale - the disk held the follower's copy, behind every
  * frame and commit the leader had applied.
  *
@@ -66,6 +67,19 @@ function installSharedIndexedDb(): Map<string, unknown> {
       };
       queueMicrotask(() => {
         req.result = store.get(key);
+        req.onsuccess?.();
+      });
+      return req;
+    },
+    // Whether a state is stored at all: the version guard asks it with a count, never the blob.
+    count(key: string) {
+      const req: { result: number; onsuccess: (() => void) | null; onerror: null } = {
+        result: 0,
+        onsuccess: null,
+        onerror: null,
+      };
+      queueMicrotask(() => {
+        req.result = store.has(key) ? 1 : 0;
         req.onsuccess?.();
       });
       return req;
@@ -132,7 +146,7 @@ async function openTab(storedVersion: number) {
         hex.tagMlsSnapshot(new Uint8Array([storedVersion % 256]), 'checkpoint'),
         latch
       );
-      if (outcome === 'stale' || outcome === 'collision' || outcome === 'ended')
+      if (outcome === 'stale' || outcome === 'ended')
         throw new hex.MlsStateWriteRefusedError(outcome);
     }),
   };

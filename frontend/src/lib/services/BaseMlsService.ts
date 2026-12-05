@@ -4870,10 +4870,12 @@ export abstract class BaseMlsService implements IMlsService {
    * document writes no MLS state, ever, and {@link persistCheckpoint} and {@link changeDeviceKey}
    * refuse typed (`MlsStateWriteRefusedError('ended')`).
    *
-   * THE VERSION GUARD IS NOT A SUBSTITUTE. It orders by counter alone and does not know whose blob
-   * it holds: a rotation refused as a `collision` (same version) has its very next capture tagged
-   * one above the stored one, and that capture is WRITTEN - the fresh, groupless client over the
-   * other document's good state, next to the old stored id. A reload does not stop the page either:
+   * THE VERSION GUARD IS NOT A SUBSTITUTE. Until 2026-12-05 it ordered by counter alone, so a
+   * rotation refused as a collision (same version) had its very next capture WRITTEN - the fresh,
+   * groupless client over the other document's good state, next to the old stored id. It is now a
+   * compare-and-swap on the writer record and keeps refusing while that state is stored, but it
+   * answers "does this write descend from the disk", not "is this document ended": an untagged
+   * write or a removal changes the stored record, and the latch must not depend on either. A reload does not stop the page either:
    * it runs until the next response commits, and a persister flight, the session watchdog or a burn
    * checkpoint can land in between. A latch on the one write path is what makes that window inert.
    * Never cleared: a document that set it is ended, and the next one is a new instance.
@@ -6390,7 +6392,8 @@ export abstract class BaseMlsService implements IMlsService {
       // (`refusesCommitsHere`, the same fact): its copy was loaded once and the leader keeps moving
       // the real one. Its checkpoints used to land - every history window a follower closed wrote its
       // copy tagged one above the version it loaded, so the leader's next write of that number was
-      // refused as a collision (owner, web `1.6.10`, 2026-11-11), and while the follower's counter ran
+      // refused as a collision (owner, web `1.6.10`, 2026-11-11; the guard has compared versions only
+      // within one document since 2026-12-05), and while the follower's counter ran
       // ahead every leader write was refused as stale and the disk held the follower's copy, behind
       // every frame and commit the leader had applied. Refused here, before anything is captured, so
       // nothing marks the send ledger or the replay marks durable either: the leader's checkpoints do.

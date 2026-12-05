@@ -70,6 +70,8 @@ import {
   toBase64,
   toHex,
   tagMlsSnapshot,
+  adoptLoadedMlsState,
+  carryLoadedMlsRecord,
   propagateMlsSnapshotVersion,
 } from '$lib/utils/hex';
 import MlsKeyPackageWorker from '../workers/mlsKeyPackage.worker?worker';
@@ -906,6 +908,8 @@ export class WebMlsService extends BaseMlsService {
         if (migrated) {
           console.log('[MLS] Pre-v0.11.0 snapshot re-sealed under the device key.');
           try {
+            // The re-sealed bytes are the stored state's, read with its record: they carry it.
+            carryLoadedMlsRecord(state, migrated);
             await this.loadStateWithKey(deviceKeyB64, migrated);
             // Persist immediately: leaving the legacy blob in place would replay this migration
             // on every launch, and any later failure would resurface the false rotation error.
@@ -997,6 +1001,9 @@ export class WebMlsService extends BaseMlsService {
           deviceKeyB64,
           this.stateWasExpected
         );
+        // THE CLIENT NOW HOLDS THIS STATE, so its writes may replace the stored one it was read
+        // with - and only that one (`adoptLoadedMlsState`, the version guard's compare-and-swap).
+        if (state) adoptLoadedMlsState(this.userId, state);
         if (read > 1) {
           console.warn(
             `[MLS] state opened on read ${read} after WebCrypto refused it - an engine fault`
@@ -1072,7 +1079,7 @@ export class WebMlsService extends BaseMlsService {
    * outcome of the version guard, so every waiter - the send ledger, the history marks,
    * `externalJoin` - declared durable a state the store did not hold. It resolves on `written`, and
    * on `superseded` (this document's own later capture is stored, a superset of this one), and
-   * rejects typed on `stale` and `collision`, where the stored blob is another document's. Silent:
+   * rejects typed on `stale`, where the stored state is not one this state descends from. Silent:
    * the guard has already said it in one line.
    *
    * And on `ended`: the latch is handed to the write and read IN ITS TRANSACTION, after this capture
@@ -1102,12 +1109,7 @@ export class WebMlsService extends BaseMlsService {
     } catch (e) {
       throw new MlsCheckpointNotWrittenError('store', e);
     }
-    if (
-      outcome === 'stale' ||
-      outcome === 'collision' ||
-      outcome === 'ended' ||
-      outcome === 'follower-tab'
-    )
+    if (outcome === 'stale' || outcome === 'ended' || outcome === 'follower-tab')
       throw new MlsStateWriteRefusedError(outcome);
   }
 

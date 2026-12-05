@@ -8,6 +8,7 @@ import {
   loadMlsState,
   MLS_STATE_ENCRYPTED_KEY,
   MLS_STATE_VERSION_KEY,
+  MLS_STATE_WRITER_KEY,
 } from './hex';
 
 // Tauri runtime detection must be false so saveMlsStateEncrypted takes the IndexedDB path.
@@ -31,6 +32,18 @@ function installFakeIndexedDb(): Map<string, unknown> {
         } = { result: undefined, onsuccess: null, onerror: null };
         queueMicrotask(() => {
           req.result = store.get(key);
+          req.onsuccess?.();
+        });
+        return req;
+      },
+      count(key: string) {
+        const req: {
+          result: number;
+          onsuccess: (() => void) | null;
+          onerror: (() => void) | null;
+        } = { result: 0, onsuccess: null, onerror: null };
+        queueMicrotask(() => {
+          req.result = store.has(key) ? 1 : 0;
           req.onsuccess?.();
         });
         return req;
@@ -168,46 +181,36 @@ describe('saveMlsStateEncrypted write-if-newer (IndexedDB)', () => {
 
   /**
    * THE LATCH IS DECIDED AT THE PUT, AND SET BY THE REFUSAL ITSELF. A refused rotation's checkpoint
-   * (`endOnRefusal`) and a flight of the same document captured just after it - one version above
-   * the other document's - are both in the database's queue. Checked only before the write started,
-   * the flight is `written`: the fresh, groupless client over the other document's good state.
+   * (`endOnRefusal`) and a flight of the same document captured just after it are both in the
+   * database's queue. Checked only before the write started, the flight would be decided by the
+   * guard alone - and the latch must not depend on the guard's answer.
    */
-  it.each([
-    ['collision', 1],
-    ['stale', 2],
-  ] as const)(
-    "a refusal as %s that ends the document makes its next queued write 'ended', nothing stored",
-    async (refusal, ahead) => {
-      // The other document reached the version this one tags next (collision) or the one after
-      // (stale by one). Read off the counter rather than seeded, which only ever raises it.
-      const theirs = (mlsSnapshotVersion(tagMlsSnapshot(new Uint8Array([0]))) ?? 0) + ahead;
-      store.set(MLS_STATE_ENCRYPTED_KEY, new Uint8Array([9]));
-      store.set(MLS_STATE_VERSION_KEY, theirs);
-      let ended = false;
-      const latch = {
-        isEnded: () => ended,
-        endOnRefusal: () => {
-          ended = true;
-        },
-      };
-      const rotation = tagMlsSnapshot(new Uint8Array([1]));
-      const flight = tagMlsSnapshot(new Uint8Array([2]));
-      // Unlatched, the flight would land (collision case) or collide (stale case) - never 'ended'.
-      expect(mlsSnapshotVersion(flight)).toBe(theirs + 2 - ahead);
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it("a refusal as stale that ends the document makes its next queued write 'ended', nothing stored", async () => {
+    // Another document's state, which this one never loaded.
+    store.set(MLS_STATE_ENCRYPTED_KEY, new Uint8Array([9]));
+    store.set(MLS_STATE_VERSION_KEY, 3_000_000);
+    let ended = false;
+    const latch = {
+      isEnded: () => ended,
+      endOnRefusal: () => {
+        ended = true;
+      },
+    };
+    const rotation = tagMlsSnapshot(new Uint8Array([1]));
+    const flight = tagMlsSnapshot(new Uint8Array([2]));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-      // Both started before either answers: the flight passed any start check long ago.
-      const outcomes = await Promise.all([
-        saveMlsStateEncrypted('user-1', rotation, latch),
-        saveMlsStateEncrypted('user-1', flight, { isEnded: latch.isEnded }),
-      ]);
-      warn.mockRestore();
+    // Both started before either answers: the flight passed any start check long ago.
+    const outcomes = await Promise.all([
+      saveMlsStateEncrypted('user-1', rotation, latch),
+      saveMlsStateEncrypted('user-1', flight, { isEnded: latch.isEnded }),
+    ]);
+    warn.mockRestore();
 
-      expect(outcomes).toEqual([refusal, 'ended']);
-      expect(store.get(MLS_STATE_ENCRYPTED_KEY)).toEqual(new Uint8Array([9]));
-      expect(store.get(MLS_STATE_VERSION_KEY)).toBe(theirs);
-    }
-  );
+    expect(outcomes).toEqual(['stale', 'ended']);
+    expect(store.get(MLS_STATE_ENCRYPTED_KEY)).toEqual(new Uint8Array([9]));
+    expect(store.get(MLS_STATE_VERSION_KEY)).toBe(3_000_000);
+  });
 
   it('stores nothing when the lead left the tab while the checkpoint was sealing - read at the put', async () => {
     // A hidden leader handed the lead to a visible tab (or was frozen) between the capture and the
@@ -240,64 +243,24 @@ describe('saveMlsStateEncrypted write-if-newer (IndexedDB)', () => {
   });
 
   /**
-   * THE CASE TWO TABS PRODUCE, AND THE ONE THE GUARD USED TO CALL "STALE".
-   *
-   * `_snapshotSeq` is a PER-DOCUMENT counter seeded from the stored version on load, so within one
-   * document it only ever goes up and equality is impossible. Equality therefore means a SECOND
-   * writer - another tab - reached the same number from the same seed. Nothing is stale: the two
-   * counters are simply not comparable.
-   *
-   * TAB-4 drives two tabs of one client and makes this fire on an ordinary run (measured 2026-09-05,
-   * `v3294 <= stored v3294`), which is what turned the line into one a reader learns to skip.
+   * ON `console.warn` RATHER THAN `console.log`: a refused write is a state that is not on disk.
+   * WHICH WRITES OVERLAPPED IS THE FINDING, so the line names the refused capture's path, the stored
+   * record, and what this document's state descends from.
    */
-  it('drops a colliding write from a second writer, and does not call it stale', async () => {
-    const mine = tagMlsSnapshot(new Uint8Array([1]));
-    // The other tab's bytes, carrying the SAME version - what two seeds from one stored value give.
-    const theirs = propagateMlsSnapshotVersion(mine, new Uint8Array([9, 9]));
-    await saveMlsStateEncrypted('user-1', mine);
-
-    const said: string[] = [];
-    // On `warn` since 2026-10-21: the refusal now fails the checkpoint, so it is a real one.
-    const spy = vi.spyOn(console, 'warn').mockImplementation((...a) => void said.push(a.join(' ')));
-    const outcome = await saveMlsStateEncrypted('user-1', theirs);
-    spy.mockRestore();
-    expect(outcome).toBe('collision');
-
-    // The write is dropped - that is the existing behaviour and this test does not change it.
-    expect(store.get(MLS_STATE_ENCRYPTED_KEY)).toEqual(new Uint8Array([1]));
-    expect(store.get(MLS_STATE_VERSION_KEY)).toBe(mlsSnapshotVersion(mine));
-    // What it must not do is describe a collision as staleness.
-    expect(said.join('\n')).toContain('collides');
-    expect(said.join('\n')).not.toContain('stale');
-  });
-
-  /**
-   * ON `console.warn` RATHER THAN `console.log`, and that is the point of the assertion.
-   *
-   * Two captures of one document were in flight at once. Unlike the collision above - two tabs,
-   * whose counters are simply not comparable - this one says the SAME writer's own flushes finished
-   * out of order, which is a race and not a fact of life. A line at `log` level is one a reader
-   * skips; this one has to accuse, because the fix is upstream of it.
-   */
-  it("and an OLDER write behind another document's blob reads as stale, accuses, and names both versions", async () => {
+  it("an older write behind another document's blob reads as stale, accuses, and names both sides", async () => {
     const mine = tagMlsSnapshot(new Uint8Array([2]), 'the-new-path');
     await saveMlsStateEncrypted('user-1', mine);
-    store.set(MLS_STATE_VERSION_KEY, 3_000_000); // another tab ran further
+    store.set(MLS_STATE_VERSION_KEY, 3_000_000); // a build that keeps no writer record wrote after us
     const older = tagMlsSnapshot(new Uint8Array([1]), 'the-old-path');
 
     const said: string[] = [];
     const spy = vi.spyOn(console, 'warn').mockImplementation((...a) => void said.push(a.join(' ')));
-    await saveMlsStateEncrypted('user-1', older);
+    expect(await saveMlsStateEncrypted('user-1', older)).toBe('stale');
     spy.mockRestore();
 
-    expect(said.join('\n')).toContain('stale');
-    expect(said.join('\n')).toContain('<');
-    expect(said.join('\n')).not.toContain('collides');
-    // WHICH WRITES OVERLAPPED IS THE FINDING: the refused one, the stored one, and what this
-    // document last wrote, which is what tells the stored blob is not its own.
-    expect(said.join('\n')).toContain('the-old-path');
-    expect(said.join('\n')).toContain('v3000000');
-    expect(said.join('\n')).toContain(`v${mlsSnapshotVersion(mine)}`);
+    expect(said.join(' | ')).toContain('stale');
+    expect(said.join(' | ')).toContain('the-old-path');
+    expect(said.join(' | ')).toContain('v3000000');
   });
 
   /**
@@ -357,5 +320,163 @@ describe('saveMlsStateEncrypted write-if-newer (IndexedDB)', () => {
     // After seeding from the stored version, the next tag must exceed it.
     const next = tagMlsSnapshot(new Uint8Array([9]));
     expect(mlsSnapshotVersion(next)!).toBeGreaterThan(storedVersion);
+  });
+});
+
+/**
+ * TWO DOCUMENTS OF ONE PROFILE - two tabs - and the store they share (2026-12-05).
+ *
+ * The snapshot counter is one per document, seeded from the stored version at load, so two tabs
+ * that loaded the same state both tag the next number. The guard used to compare those numbers: the
+ * second tab's write was dropped as a "collision", and its NEXT write - one number higher - landed
+ * over the first tab's, so the outcome depended on which counter happened to run further. Across
+ * documents it is now a compare-and-swap on the writer record: a write lands only on the stored
+ * state its client descends from.
+ */
+describe('the version guard across two documents (two tabs)', () => {
+  type Hex = typeof import('./hex');
+  let store: Map<string, unknown>;
+
+  /** A fresh module instance is a fresh document: its own counter, its own writer id, its own base. */
+  async function openDocument(): Promise<Hex> {
+    vi.resetModules();
+    return import('./hex');
+  }
+
+  /** What a login does: read the stored state, then load it into the client. */
+  async function signIn(doc: Hex, userId: string): Promise<void> {
+    const bytes = await doc.loadMlsState(userId);
+    if (bytes) doc.adoptLoadedMlsState(userId, bytes);
+  }
+
+  beforeAll(() => {
+    store = installFakeIndexedDb();
+  });
+
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  beforeEach(() => {
+    store.clear();
+    // A state an older build wrote: a plain version, no writer record.
+    store.set(MLS_STATE_ENCRYPTED_KEY, new Uint8Array([0]));
+    store.set(MLS_STATE_VERSION_KEY, 3294);
+  });
+
+  it('the TAB-4 collision: both tabs tag the same number, the first lands, the second is refused - and a higher number later does not win', async () => {
+    const tabA = await openDocument();
+    const tabB = await openDocument();
+    await signIn(tabA, 'user-1');
+    await signIn(tabB, 'user-1');
+
+    const a1 = tabA.tagMlsSnapshot(new Uint8Array([1]), 'tab-a');
+    const b1 = tabB.tagMlsSnapshot(new Uint8Array([2]), 'tab-b');
+    // THE COLLISION ITSELF: two counters seeded from one stored version reach the same number.
+    expect(tabA.mlsSnapshotVersion(a1)).toBe(3295);
+    expect(tabB.mlsSnapshotVersion(b1)).toBe(3295);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await tabA.saveMlsStateEncrypted('user-1', a1)).toBe('written');
+    expect(await tabB.saveMlsStateEncrypted('user-1', b1)).toBe('stale');
+
+    // Tab B's counter runs ahead of tab A's. Compared as numbers, its write would now land over tab
+    // A's state, which tab B never loaded; as a compare-and-swap it is refused, and said ONCE.
+    for (let i = 0; i < 5; i++) tabB.tagMlsSnapshot(new Uint8Array([0]), 'tab-b');
+    const b2 = tabB.tagMlsSnapshot(new Uint8Array([3]), 'tab-b');
+    expect(tabB.mlsSnapshotVersion(b2)!).toBeGreaterThan(3295);
+    expect(await tabB.saveMlsStateEncrypted('user-1', b2)).toBe('stale');
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    // Tab A, whose state the disk holds, keeps writing.
+    const a2 = tabA.tagMlsSnapshot(new Uint8Array([4]), 'tab-a');
+    expect(await tabA.saveMlsStateEncrypted('user-1', a2)).toBe('written');
+    warn.mockRestore();
+    expect(store.get(MLS_STATE_ENCRYPTED_KEY)).toEqual(new Uint8Array([4]));
+  });
+
+  it('a tab that loads the state another tab wrote may replace it - the hand-over of the lead', async () => {
+    const tabA = await openDocument();
+    await signIn(tabA, 'user-1');
+    // Tab A's counter runs far ahead before it writes.
+    for (let i = 0; i < 50; i++) tabA.tagMlsSnapshot(new Uint8Array([0]), 'tab-a');
+    expect(
+      await tabA.saveMlsStateEncrypted('user-1', tabA.tagMlsSnapshot(new Uint8Array([1]), 'tab-a'))
+    ).toBe('written');
+
+    // Tab B loads what tab A wrote (a promotion reloads it) and writes from it.
+    const tabB = await openDocument();
+    await signIn(tabB, 'user-1');
+    const b1 = tabB.tagMlsSnapshot(new Uint8Array([2]), 'tab-b');
+    expect(await tabB.saveMlsStateEncrypted('user-1', b1)).toBe('written');
+    expect(store.get(MLS_STATE_ENCRYPTED_KEY)).toEqual(new Uint8Array([2]));
+
+    // And tab A, whose state is no longer the stored one's ancestor, is refused whatever its number.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(
+      await tabA.saveMlsStateEncrypted('user-1', tabA.tagMlsSnapshot(new Uint8Array([3]), 'tab-a'))
+    ).toBe('stale');
+    warn.mockRestore();
+    expect(store.get(MLS_STATE_ENCRYPTED_KEY)).toEqual(new Uint8Array([2]));
+  });
+
+  it('a read that no client loads adopts nothing: re-reading the state of another tab does not license overwriting it', async () => {
+    const tabA = await openDocument();
+    const tabB = await openDocument();
+    await signIn(tabA, 'user-1');
+    await signIn(tabB, 'user-1');
+    expect(
+      await tabA.saveMlsStateEncrypted('user-1', tabA.tagMlsSnapshot(new Uint8Array([1]), 'tab-a'))
+    ).toBe('written');
+
+    // An export, an absence check: the bytes are read and never loaded into the client of tab B.
+    await tabB.loadMlsState('user-1');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(
+      await tabB.saveMlsStateEncrypted('user-1', tabB.tagMlsSnapshot(new Uint8Array([2]), 'tab-b'))
+    ).toBe('stale');
+    warn.mockRestore();
+  });
+
+  it('a capture tagged before the state was loaded does not land on it', async () => {
+    const tab = await openDocument();
+    const early = tab.tagMlsSnapshot(new Uint8Array([1]), 'before-load');
+    // Seeding raises the counter, so the stored version is below the early tag: only the floor of
+    // the adoption can refuse it.
+    store.set(MLS_STATE_VERSION_KEY, 0);
+    await signIn(tab, 'user-1');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await tab.saveMlsStateEncrypted('user-1', early)).toBe('stale');
+    warn.mockRestore();
+    expect(
+      await tab.saveMlsStateEncrypted('user-1', tab.tagMlsSnapshot(new Uint8Array([2]), 'after'))
+    ).toBe('written');
+  });
+
+  it('a write of a build that keeps no writer record makes the stored state one this tab does not descend from', async () => {
+    const tab = await openDocument();
+    await signIn(tab, 'user-1');
+    expect(
+      await tab.saveMlsStateEncrypted('user-1', tab.tagMlsSnapshot(new Uint8Array([1]), 'tab'))
+    ).toBe('written');
+    expect(store.get(MLS_STATE_WRITER_KEY)).toMatchObject({ version: 3295 });
+    // The older build writes the state and the plain version only: the record no longer names it.
+    store.set(MLS_STATE_ENCRYPTED_KEY, new Uint8Array([7]));
+    store.set(MLS_STATE_VERSION_KEY, 3296);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(
+      await tab.saveMlsStateEncrypted('user-1', tab.tagMlsSnapshot(new Uint8Array([2]), 'tab'))
+    ).toBe('stale');
+    warn.mockRestore();
+    expect(store.get(MLS_STATE_ENCRYPTED_KEY)).toEqual(new Uint8Array([7]));
+  });
+
+  it('a store that holds no state takes any write: nothing on disk can be lost', async () => {
+    const tab = await openDocument();
+    // A removed state (a PIN reset) leaves its version behind, and no client loaded anything.
+    store.delete(MLS_STATE_ENCRYPTED_KEY);
+    expect(
+      await tab.saveMlsStateEncrypted('user-1', tab.tagMlsSnapshot(new Uint8Array([1]), 'fresh'))
+    ).toBe('written');
   });
 });

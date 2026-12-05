@@ -86,41 +86,119 @@ const MLS_STATE_PLAIN_KEY_LEGACY = 'mls_autosave_plain';
 // Monotonic snapshot versioning (write-if-newer). The live MLS client is epoch-monotonic, so a
 // snapshot taken later never reflects a staler state than an earlier one. Tagging each snapshot
 // with an increasing version at the synchronous capture moment, and refusing any IDB write whose
-// version is not strictly newer than what is stored, prevents a slow off-thread encryption from
-// overwriting a fresher concurrent write (which would silently regress the persisted epoch). The
-// version travels with the bytes via a WeakMap, so the async Argon2 step cannot reorder it. Only a
-// plain integer is persisted at rest - no groupId/epoch - so privacy is unchanged.
+// version is not strictly newer than THIS DOCUMENT's own stored one, prevents a slow off-thread
+// encryption from overwriting a fresher concurrent write (which would silently regress the
+// persisted epoch). The counter is per document, so across documents the guard is a
+// compare-and-swap on the writer record instead (`MLS_STATE_WRITER_KEY`). The version travels with
+// the bytes via a WeakMap, so the async Argon2 step cannot reorder it. Only a plain integer and a
+// random per-document writer id are persisted at rest - no groupId/epoch - so privacy is unchanged.
 let _snapshotSeq = 0;
 const _snapshotVersions = new WeakMap<Uint8Array, { seq: number; writer: string }>();
 
 /**
- * WHO WROTE LAST, so a refusal can name BOTH sides of the race it just resolved.
+ * WHO WROTE THE STORED STATE - the record that makes a snapshot version comparable (2026-12-05).
  *
- * A guard that says "v134 lost to v135" states the outcome and hides the question. The campaign
- * carried that line as unexplained dirt on four HEAL-REVOKE rows for two days, and it could not be
- * attributed because nothing recorded which code path either number belonged to. A refusal is only
- * a lead if it names the two paths that overlapped.
+ * `_snapshotSeq` is ONE COUNTER PER DOCUMENT. Two documents seeded from the same stored version both
+ * produce the next number, so comparing a version across documents orders nothing: it used to drop a
+ * second tab's write as a "collision" (TAB-4, `v3294 <= stored v3294`), and to let that tab's NEXT
+ * write land over the other's merely because its number was higher - last write wins by counter.
  *
- * A module global is the right scope: the version counter is one too, both describe THIS document's
- * writers, and a second tab's writes are a different case the equality branch below already
- * separates.
+ * So a version is compared only with a version of the SAME document, and across documents the
+ * question is a compare-and-swap: is the stored record the one this document's state descends from?
+ * Every tagged write stores `{ writer, version }` under {@link MLS_STATE_WRITER_KEY} beside the
+ * plain version (which an older build still reads and writes). The record counts only while its
+ * `version` equals the plain one - a write by a build that does not know the record leaves it
+ * behind, and then the stored state is nobody's this document can vouch for.
  */
-let _lastAcceptedWriter = '(nothing yet this session)';
+export const MLS_STATE_WRITER_KEY = 'mls_autosave_writer';
+
+/** What {@link MLS_STATE_WRITER_KEY} holds: which document wrote the stored state, at which version. */
+interface StoredMlsWriter {
+  writer: string;
+  version: number | undefined;
+}
+
+/** The stored state's identity as a write sees it: `writer` undefined when no current record names it. */
+interface StoredMlsRecord {
+  writer: string | undefined;
+  version: number | undefined;
+}
 
 /**
- * The version THIS document last wrote, per account - what tells an own later export from another
- * tab's blob when a write is refused as older (2026-10-21).
- *
- * The version counter is per document, so a stored version equal to the one recorded here can only
- * be this document's own blob: another writer reaching the same number is refused as a collision
- * and never stored. And this document's versions are tagged at capture from one monotonic counter,
- * so its later version holds every change its earlier capture held. An untagged write (restore,
- * migration) stores bytes without moving the version, so THIS document's clears the record.
- * ANOTHER document's cannot, and is not seen: its restore leaves this record true-looking, and an
- * older flight here then reads `superseded` over bytes it does not hold - a named residual
- * (docs/wiki/protocols/mls-desync-prevention.md), closed only when every write carries a version.
+ * This document's name in {@link MLS_STATE_WRITER_KEY}: 128 random bits, so no two documents share
+ * one. `getRandomValues` rather than `randomUUID`, which a non-secure context does not expose - and
+ * this runs when the module loads.
  */
-const _ownStoredVersion = new Map<string, number>();
+const THIS_DOCUMENT_WRITER = Array.from(
+  globalThis.crypto.getRandomValues(new Uint8Array(16)),
+  (b) => b.toString(16).padStart(2, '0')
+).join('');
+
+/** Counts this document's untagged writes, so each one stores a writer no capture can claim. */
+let _untaggedWrites = 0;
+
+/**
+ * The stored record each account's live state DESCENDS FROM, per account, and the counter value at
+ * the moment it was adopted (`floor`): a capture tagged at or below it predates the adoption.
+ *
+ * Adopted when the bytes read with that record are loaded into a client
+ * ({@link adoptLoadedMlsState}), and when this document writes an untagged state (a restore or a
+ * migration: what it wrote is now the lineage). Never adopted by a read alone - a read whose bytes
+ * no client loads (an export, an absence check) says nothing about what this document holds.
+ */
+const _adoptedBases = new Map<string, { record: StoredMlsRecord; floor: number }>();
+
+/** The record each state returned by {@link loadMlsState} was read with, until a client adopts it. */
+const _loadedRecords = new WeakMap<Uint8Array, StoredMlsRecord>();
+
+/**
+ * The foreign record each account's last `stale` refusal was said against: the refusal holds for as
+ * long as that record is stored, so it is said once, and every later write refused by the same
+ * record is refused typed and silently.
+ */
+const _staleSaidAgainst = new Map<string, string>();
+
+/** The record's identity, as one comparable string. */
+function recordKey(record: StoredMlsRecord): string {
+  return `${record.writer ?? '(no writer record)'}@v${record.version ?? '-'}`;
+}
+
+/** The stored identity from the two raw values: the writer record counts only if it names this version. */
+function storedRecordOf(version: unknown, writerRecord: unknown): StoredMlsRecord {
+  const v = typeof version === 'number' ? version : undefined;
+  const w = writerRecord as StoredMlsWriter | undefined;
+  return { writer: w && w.version === v ? w.writer : undefined, version: v };
+}
+
+/**
+ * `to` is `from` transformed (re-sealed by a migration): it carries the record `from` was read with,
+ * so the client loading `to` adopts the same stored state.
+ */
+export function carryLoadedMlsRecord(from: Uint8Array, to: Uint8Array): void {
+  const record = _loadedRecords.get(from);
+  if (record) _loadedRecords.set(to, record);
+}
+
+/**
+ * The CLIENT NOW HOLDS the state `bytes`, read by {@link loadMlsState}: its writes descend from the
+ * record that state was read with, and may replace it (and only it) on disk. Called by the web
+ * service once the bytes are loaded into its client - not at the read, because a read alone loads
+ * nothing.
+ */
+export function adoptLoadedMlsState(userId: string, bytes: Uint8Array): void {
+  const record = _loadedRecords.get(bytes);
+  if (!record) {
+    // Every web load reads through `loadMlsState`; bytes it did not return come from somewhere this
+    // guard cannot date, so nothing is adopted and a foreign stored state refuses this document.
+    console.warn(
+      '[MLS] the loaded MLS state carries no stored record - nothing adopted, so a state another document stored will refuse this one'
+    );
+    _adoptedBases.delete(userId);
+    return;
+  }
+  _adoptedBases.set(userId, { record, floor: _snapshotSeq });
+  console.debug(`[MLS] MLS state adopted: this client descends from ${recordKey(record)}`);
+}
 
 /**
  * Tags `bytes` with the next monotonic snapshot version and returns the same reference.
@@ -233,18 +311,12 @@ function mlsDbTransaction(userId: string, mode: IDBTransactionMode): Promise<IDB
 /**
  * What became of one MLS state write: `written`; `superseded` (not written, because THIS document's
  * own later capture is already stored, which holds everything this one did); or refused by the
- * version guard as `stale` (older than another document's stored blob) or `collision` (another
- * writer reached the same version). A checkpoint is durable on `written` or `superseded`; a write
+ * version guard as `stale` (the stored state is not one this document's state descends from: another
+ * document wrote after this one loaded, or the capture predates the lineage it adopted). A checkpoint is durable on `written` or `superseded`; a write
  * that must land ITSELF - a device key change's re-seal - only on `written`. `ended` is the writing
  * document's own refusal, not the guard's: its {@link MlsStateWriteLatch} is set.
  */
-export type MlsStateWriteOutcome =
-  | 'written'
-  | 'superseded'
-  | 'stale'
-  | 'collision'
-  | 'ended'
-  | 'follower-tab';
+export type MlsStateWriteOutcome = 'written' | 'superseded' | 'stale' | 'ended' | 'follower-tab';
 
 /**
  * A write was refused by the version guard, so the state it carried is NOT on disk. The device key
@@ -361,12 +433,21 @@ async function writeMlsState(
   }
 
   const version = mlsSnapshotVersion(bytes);
+  const mine = mlsSnapshotWriter(bytes) ?? 'unnamed';
   const tx = await mlsDbTransaction(userId, 'readwrite');
   return new Promise<MlsStateWriteOutcome>((resolve, reject) => {
     let outcome: MlsStateWriteOutcome = 'written';
+    let adopt: { record: StoredMlsRecord; floor: number } | undefined;
     const store = tx.objectStore(IDB_STORE);
     const verReq = store.get(MLS_STATE_VERSION_KEY);
-    verReq.onsuccess = () => {
+    const writerReq = store.get(MLS_STATE_WRITER_KEY);
+    // A COUNT, never the blob: the question is only whether a state is stored, and the blob is
+    // megabytes. Requests of one transaction answer in order, so this one answers last.
+    const blobReq = store.count(MLS_STATE_ENCRYPTED_KEY);
+    verReq.onerror = () => reject(verReq.error);
+    writerReq.onerror = () => reject(writerReq.error);
+    blobReq.onerror = () => reject(blobReq.error);
+    blobReq.onsuccess = () => {
       // THE LATCH, AT THE PUT: see `MlsStateWriteLatch` for why the check at the start is not one.
       if (latch?.isEnded()) {
         outcome = 'ended';
@@ -379,77 +460,87 @@ async function writeMlsState(
         outcome = 'follower-tab';
         return;
       }
-      const stored = (verReq.result as number | undefined) ?? 0;
-      // A tagged write older than or equal to what is stored is a stale flush - skip it so a slow
-      // encrypted checkpoint cannot clobber a fresher concurrent write. Untagged writes (restore,
-      // migration) have no concurrency and always land.
-      //
-      // TWO CASES, AND THEY ARE NOT THE SAME EVENT. `_snapshotSeq` is a PER-DOCUMENT counter seeded
-      // from the stored version on load, so:
-      //
-      //   version < stored   a newer capture is on disk: this document's own (split out below as
-      //                      `superseded`), or another tab's whose counter ran further.
-      //   version === stored two writers seeded from the same stored value both produced this
-      //                      number. Within one document that cannot happen (the counter only goes
-      //                      up), so it means a SECOND writer - another tab. Nothing is stale; the
-      //                      two are simply not comparable, and this write is dropped.
-      //
-      // One sentence covered both and called both "stale". TAB-4 (two tabs of one client) makes the
-      // equality case fire on an ordinary run - measured 2026-09-05, `v3294 <= stored v3294` - so the
-      // line was one a reader learns to skip, which is the one that hides the next defect. Whether
-      // dropping the second tab's write can lose state is a real question and is P2 in `backlog.md`;
-      // it is not answered by the wording, but it is no longer hidden by it.
-      // NAMES BOTH PATHS, because a refusal that states only the outcome cannot be acted on. The
-      // two writers ARE the finding: this line is the visible end of two captures overlapping, and
-      // which two decides whether the overlap is legitimate coalescing or an ordering inversion.
-      const mine = mlsSnapshotWriter(bytes) ?? 'unnamed';
-      // OLDER THAN STORED SPLITS AGAIN, ON WHO WROTE THE STORED BLOB (2026-10-21). This document's
-      // own later export already holds everything this capture held - a direct `persistCheckpoint`
-      // landing before a slower persister flight is the ordinary case - so it is `superseded`, and
-      // SILENT: nothing is lost and nothing upstream is wrong. Against another tab's blob it is a
-      // refusal, and the one line it gets is this one: the callers rethrow it typed and say nothing.
-      if (version !== undefined && version < stored) {
-        if (_ownStoredVersion.get(userId) === stored) {
-          outcome = 'superseded';
-          return;
-        }
-        console.warn(
-          `[MLS] MLS state write REFUSED as stale (v${version} < stored v${stored}) - the stored ` +
-            `blob is another document's (this one last wrote ` +
-            `${_ownStoredVersion.has(userId) ? `v${_ownStoredVersion.get(userId)}` : 'nothing'}), so ` +
-            `this state from ${mine} is not on disk`
-        );
-        outcome = 'stale';
-        latch?.endOnRefusal?.();
+      const stored = storedRecordOf(verReq.result, writerReq.result);
+      const verdict = writeVerdict(userId, stored, (blobReq.result as number) > 0, version);
+      if (verdict === 'superseded') {
+        outcome = 'superseded';
         return;
       }
-      if (version !== undefined && version === stored) {
-        console.warn(
-          `[MLS] MLS state write REFUSED: snapshot v${version} collides with the stored one - ` +
-            `another writer reached this version from the same seed, so the two are not ` +
-            `comparable and this state from ${mine} is not on disk`
-        );
-        outcome = 'collision';
+      if (verdict === 'stale') {
+        // SAID ONCE PER FOREIGN RECORD: the refusal holds for as long as that record is stored, and
+        // every write of this document until then is refused by the same fact.
+        const against = recordKey(stored);
+        if (_staleSaidAgainst.get(userId) !== against) {
+          _staleSaidAgainst.set(userId, against);
+          const base = _adoptedBases.get(userId);
+          console.warn(
+            `[MLS] MLS state write REFUSED as stale (v${version}) - the stored state ` +
+              `(${against}) is not one this document's state descends from (it adopted ` +
+              `${base ? `${recordKey(base.record)} at v${base.floor}` : 'nothing'}), so this ` +
+              `state from ${mine} is not on disk`
+          );
+        }
+        outcome = 'stale';
         latch?.endOnRefusal?.();
         return;
       }
       store.put(bytes, MLS_STATE_ENCRYPTED_KEY);
       if (version !== undefined) {
         store.put(version, MLS_STATE_VERSION_KEY);
-        _lastAcceptedWriter = mine;
+        store.put(
+          { writer: THIS_DOCUMENT_WRITER, version } satisfies StoredMlsWriter,
+          MLS_STATE_WRITER_KEY
+        );
+      } else {
+        // AN UNTAGGED WRITE (a restore, a migration) is a NEW LINEAGE: it names a writer no capture
+        // of any document can claim, and this document adopts it, with the captures it tagged until
+        // now below the floor - they predate what it just wrote.
+        const record: StoredMlsRecord = {
+          writer: `${THIS_DOCUMENT_WRITER}#untagged-${++_untaggedWrites}`,
+          version: stored.version,
+        };
+        store.put(
+          { writer: record.writer!, version: record.version } satisfies StoredMlsWriter,
+          MLS_STATE_WRITER_KEY
+        );
+        adopt = { record, floor: _snapshotSeq };
       }
     };
-    verReq.onerror = () => reject(verReq.error);
     tx.oncomplete = () => {
-      if (outcome === 'written') {
-        // Recorded on COMMIT, never on the put: a transaction that fails stored nothing of ours.
-        if (version !== undefined) _ownStoredVersion.set(userId, version);
-        else _ownStoredVersion.delete(userId);
-      }
+      // Adopted on COMMIT, never on the put: a transaction that fails stored nothing of ours.
+      if (outcome === 'written' && adopt) _adoptedBases.set(userId, adopt);
       resolve(outcome);
     };
     tx.onerror = () => reject(tx.error);
   });
+}
+
+/**
+ * Whether a write of `version` replaces the `stored` state (`write`), is covered by a later capture
+ * of THIS document already stored (`superseded`), or is refused (`stale`).
+ *
+ * - Untagged bytes (a restore, a migration) and a store holding no state replace it: nothing on disk
+ *   can be lost.
+ * - The stored state is THIS document's: versions of one counter are comparable, so a later capture
+ *   replaces it and an earlier one is superseded by it.
+ * - The stored state is another writer's: this is a COMPARE-AND-SWAP, never a comparison of numbers.
+ *   The write lands only if the stored record is the one this document's state descends from
+ *   ({@link _adoptedBases}) AND the capture was tagged after that adoption. Anything else - another
+ *   document wrote after this one loaded, or the capture predates the lineage - is `stale`.
+ */
+function writeVerdict(
+  userId: string,
+  stored: StoredMlsRecord,
+  hasState: boolean,
+  version: number | undefined
+): 'write' | 'superseded' | 'stale' {
+  if (version === undefined || !hasState) return 'write';
+  if (stored.writer === THIS_DOCUMENT_WRITER) {
+    return stored.version === undefined || version > stored.version ? 'write' : 'superseded';
+  }
+  const base = _adoptedBases.get(userId);
+  if (base && recordKey(base.record) === recordKey(stored) && version > base.floor) return 'write';
+  return 'stale';
 }
 
 /**
@@ -716,11 +807,17 @@ async function readMlsState(userId: string): Promise<Uint8Array | null> {
     const store = tx.objectStore(IDB_STORE);
     const req = store.get(MLS_STATE_ENCRYPTED_KEY);
     const verReq = store.get(MLS_STATE_VERSION_KEY);
+    const writerReq = store.get(MLS_STATE_WRITER_KEY);
     tx.oncomplete = () => {
-      // Seed this session's counter above the persisted version so the first flush is not
-      // mistaken for stale (the in-memory counter resets on reload; the stored version does not).
+      // Seed this session's counter above the persisted version. The guard no longer compares
+      // versions across documents, but a build that predates the writer record still does, and
+      // it reads this number.
       seedMlsSnapshotSeq(verReq.result as number | undefined);
-      resolve((req.result as Uint8Array) ?? null);
+      const bytes = (req.result as Uint8Array | undefined) ?? null;
+      // The record travels with the bytes: a client that loads them adopts it
+      // (`adoptLoadedMlsState`), and a read nobody loads adopts nothing.
+      if (bytes) _loadedRecords.set(bytes, storedRecordOf(verReq.result, writerReq.result));
+      resolve(bytes);
     };
     tx.onerror = () => reject(tx.error);
   });
@@ -738,6 +835,10 @@ async function readMlsState(userId: string): Promise<Uint8Array | null> {
     : fromHex(saved);
   // Already inside the gate (`loadMlsState`): the ungated write, or it would wait on itself.
   await writeMlsState(userId, bytes);
+  // The untagged write adopted its own record; the bytes carry it, so the client loading them
+  // adopts the same lineage.
+  const migrated = _adoptedBases.get(userId);
+  if (migrated) _loadedRecords.set(bytes, migrated.record);
   localStorage.removeItem(ACCOUNT_KEY.legacyMlsAutosave(userId));
   // The migration path answers the same question, so it takes the same rule: a legacy entry that
   // decoded to nothing is not a state to hand to init either.
