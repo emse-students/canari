@@ -141,7 +141,7 @@ export class MailApi {
     return parseMessagePage(body, options.offset);
   }
 
-  /** A conversation, every message whole, oldest first. */
+  /** A conversation, every message whole, newest first. */
   async conversation(id: string): Promise<MailConversation> {
     Log.d('MAIL-API', 'conversation');
     return parseConversation(await this.session.call(getConvRequest(id)));
