@@ -21,6 +21,16 @@ export function hasPostSearchCriteria(term: string, filters: PostSearchFilters):
 }
 
 /**
+ * THE POSTS OF A PERSON, stated once (the search's person filter and the person's profile,
+ * `published-by.ts`): their PERSONAL, non-anonymous posts, `author` being the placeholder of their
+ * id. An association's post stores the officer as `authorId`, and an anonymous one must not be
+ * reachable through its author, so neither is ever listed under a person.
+ */
+export function personalPostsOfSql(author: string): string {
+  return `posts."associationId" IS NULL AND NOT COALESCE(posts.anonymous, false) AND posts."authorId" = ${author}`;
+}
+
+/**
  * The `AND ...` clauses the words and the filters add to the search, each value bound through
  * `bind` (which pushes the value and returns its 1-based placeholder number).
  *
@@ -40,9 +50,7 @@ export function postSearchFilterSql(
   }
   const authorId = filters.authorId?.trim();
   if (authorId) {
-    clauses.push(
-      `AND posts."associationId" IS NULL AND NOT COALESCE(posts.anonymous, false) AND posts."authorId" = $${bind(authorId)}`
-    );
+    clauses.push(`AND ${personalPostsOfSql(`$${bind(authorId)}`)}`);
   }
   const associationId = filters.associationId?.trim();
   if (associationId) clauses.push(`AND posts."associationId" = $${bind(associationId)}::uuid`);

@@ -31,6 +31,7 @@ import {
   CreatePostDto,
   ListPostsQueryDto,
   SearchPostsQueryDto,
+  PublishedByQueryDto,
   VotePollDto,
   AddCommentDto,
   ListCommentsQueryDto,
@@ -228,6 +229,39 @@ export class PostsController {
       xUserId,
       xGlobalAdmin === 'true'
     );
+  }
+
+  /**
+   * THE POSTS OF ONE PUBLISHER, FOR ITS PROFILE (owner, 2026-12-05): an association's (institution
+   * and campaign list alike) or a person's, newest first, only what this reader may see - the
+   * feed's filters, through the same code (`PostsService.listPublishedBy`). Behind the feed's own
+   * door (`FeedAudienceGuard`). Exactly one publisher is named, or 400.
+   */
+  @UseGuards(NginxAuthGuard, FeedAudienceGuard)
+  @Get('published-by')
+  listPublishedBy(
+    @Query() query: PublishedByQueryDto,
+    @Headers('x-user-id') xUserId: string,
+    @Headers('x-global-admin') xGlobalAdmin?: string
+  ) {
+    const associationId = query.associationId?.trim();
+    const authorId = query.authorId?.trim();
+    if (!associationId === !authorId) {
+      throw new BadRequestException({
+        code: 'PUBLISHED_BY_ONE_PUBLISHER',
+        message: 'Name exactly one of associationId and authorId',
+      });
+    }
+    return this.service.listPublishedBy({
+      publisher: associationId
+        ? { kind: 'association', id: associationId }
+        : { kind: 'person', id: authorId as string },
+      viewerUserId: xUserId,
+      isAdmin: xGlobalAdmin === 'true',
+      limit: postPageLimit(query.limit, 20),
+      cursor: query.cursor,
+      withReplays: query.withReplays === true,
+    });
   }
 
   /** Returns a paginated list of posts for the requested feed. */

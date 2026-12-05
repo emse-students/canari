@@ -1,0 +1,180 @@
+<!--
+  THE POSTS OF ONE PUBLISHER, ON ITS PROFILE (owner, 2026-12-05): an association's (institution and
+  campaign list alike: their own posts and what they republished, the card saying "Republie par") or
+  a person's (their personal, non-anonymous posts). Only what the reader may see - the server applies
+  the feed's own filters (`apps/social-service/src/posts/published-by.ts`) - newest first, no ranking
+  and no pin (principle 3, docs/principes.md), one page at a time behind "Voir plus".
+
+  NOT KEPT ON THE DEVICE, AND IT SAYS SO: the feed is drawn from a sealed local copy first, this list
+  is not. A read that fails (offline included) says the publications need a connection and offers to
+  retry; it never draws an empty list, which would claim the publisher published nothing.
+-->
+<script lang="ts">
+  import { onMount, untrack } from 'svelte';
+  import PostCard from '$lib/components/posts/PostCard.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import { listPublishedBy, type PostEntity } from '$lib/posts/api';
+  import type { ProfilePublisher } from '$lib/posts/publishedBy';
+  import { currentUserId } from '$lib/stores/user';
+  import { getToken } from '$lib/stores/auth';
+  import { Log } from '$lib/utils/Log';
+  import { m } from '$lib/paraglide/messages';
+  import { LoaderCircle, Newspaper, WifiOff } from '@lucide/svelte';
+
+  interface Props {
+    /** Whose posts: an association (institution, list) by id, or a person by id. */
+    publisher: ProfilePublisher;
+  }
+
+  let { publisher }: Props = $props();
+
+  let posts = $state<PostEntity[]>([]);
+  let nextCursor = $state<string | null>(null);
+  /** The first page is on its way. */
+  let loading = $state(true);
+  /** A later page is on its way. */
+  let loadingMore = $state(false);
+  /** The last read failed: nothing is claimed about the publisher, the reader may retry. */
+  let readFailed = $state(false);
+  let authToken = $state('');
+  const userId = $derived(currentUserId() ?? '');
+
+  /** Monotonic: a page that lands after the publisher changed is dropped. */
+  let readToken = 0;
+
+  /** Reads one page: the first (no cursor) replaces the list, a later one appends to it. */
+  async function readPage(cursor: string | null) {
+    const token = cursor === null ? ++readToken : readToken;
+    const who = `${publisher.kind} ${publisher.id.slice(0, 8)}`;
+    Log.d('ProfilePostsSection', `${who}: reading ${cursor ? 'a later page' : 'the first page'}`);
+    readFailed = false;
+    if (cursor === null) loading = true;
+    else loadingMore = true;
+    try {
+      const page = await listPublishedBy(publisher, cursor);
+      if (token !== readToken) return;
+      posts = cursor === null ? page.posts : [...posts, ...page.posts];
+      nextCursor = page.nextCursor;
+      Log.d(
+        'ProfilePostsSection',
+        `${who}: ${page.posts.length} post(s), ${page.nextCursor ? 'more to read' : 'the end'}`
+      );
+    } catch (e) {
+      if (token !== readToken) return;
+      console.warn(`[PROFILE_POSTS] ${who}: the page was not read, the section says so:`, e);
+      readFailed = true;
+    } finally {
+      if (token === readToken) {
+        loading = false;
+        loadingMore = false;
+      }
+    }
+  }
+
+  /**
+   * WHO, as a value: the parent hands a new object on every render of its expression (a profile
+   * redrawn from the device copy, then from the server), and only a different publisher re-reads.
+   */
+  const publisherKey = $derived(`${publisher.kind}:${publisher.id}`);
+
+  $effect(() => {
+    // Re-read when the profile changes (the same component serves the next profile).
+    void publisherKey;
+    untrack(() => {
+      posts = [];
+      nextCursor = null;
+      void readPage(null);
+    });
+  });
+
+  onMount(() => {
+    getToken()
+      .then((t) => {
+        authToken = t;
+      })
+      .catch((e: unknown) => Log.d('ProfilePostsSection', `no token for media: ${String(e)}`));
+  });
+
+  /** The card was deleted by its reader (an editor of the publisher): it leaves the list. */
+  function dropPost(id: string) {
+    posts = posts.filter((p) => p.id !== id);
+  }
+</script>
+
+<section class="space-y-4" aria-labelledby="profile-posts-heading">
+  <h2 id="profile-posts-heading" class="text-text-main flex items-center gap-2 text-lg font-bold">
+    <Newspaper size={20} />
+    {m.profile_posts_heading()}
+  </h2>
+
+  {#if loading}
+    <!-- A skeleton, as the feed draws, never a spinner: the profile above is already drawn. -->
+    <div data-loading-skeleton aria-busy="true" class="space-y-3">
+      <span class="sr-only">{m.profile_posts_loading()}</span>
+      {#each { length: 2 } as _, i (i)}
+        <div class="border-cn-border bg-cn-surface animate-pulse space-y-3 rounded-2xl border p-5">
+          <div class="flex items-center gap-3">
+            <div class="bg-cn-border/60 h-9 w-9 shrink-0 rounded-full"></div>
+            <div class="bg-cn-border/60 h-3 w-28 rounded-full"></div>
+          </div>
+          <div class="bg-cn-border/50 h-3 w-5/6 rounded-full"></div>
+          <div class="bg-cn-border/40 h-3 w-1/2 rounded-full"></div>
+        </div>
+      {/each}
+    </div>
+  {:else}
+    {#each posts as post (post.id)}
+      <svelte:boundary
+        onerror={(e) =>
+          console.error(
+            `[PROFILE_POSTS] card ${post.id} failed to draw - the list keeps the others:`,
+            e
+          )}
+      >
+        <PostCard {post} currentUserId={userId} {authToken} onDelete={() => dropPost(post.id)} />
+        {#snippet failed(_error, reset)}
+          <div
+            class="border-cn-border bg-cn-surface text-text-muted flex items-center gap-3 rounded-2xl border border-dashed p-5 text-sm"
+            role="alert"
+          >
+            <span>{m.posts_card_render_failed()}</span>
+            <Button variant="link" class="ml-auto" onclick={reset}>{m.common_retry_button()}</Button
+            >
+          </div>
+        {/snippet}
+      </svelte:boundary>
+    {/each}
+
+    {#if readFailed}
+      <div
+        class="border-cn-border bg-cn-surface text-text-muted flex items-center gap-3 rounded-2xl border border-dashed p-5 text-sm"
+        role="status"
+      >
+        <WifiOff size={18} class="shrink-0" />
+        <span>{m.profile_posts_unavailable()}</span>
+        <Button
+          variant="link"
+          class="ml-auto"
+          onclick={() => readPage(posts.length > 0 ? nextCursor : null)}
+          >{m.common_retry_button()}</Button
+        >
+      </div>
+    {:else if posts.length === 0}
+      <div
+        class="border-cn-border bg-cn-surface rounded-2xl border border-dashed px-6 py-10 text-center"
+      >
+        <Newspaper size={32} class="text-text-muted mx-auto mb-2 opacity-40" />
+        <p class="text-text-muted text-sm">{m.profile_posts_empty()}</p>
+      </div>
+    {:else if nextCursor}
+      <div class="flex justify-center">
+        <Button variant="secondary" onclick={() => readPage(nextCursor)} disabled={loadingMore}>
+          {#if loadingMore}
+            <LoaderCircle size={16} class="animate-spin" />
+          {/if}
+          {m.profile_posts_more()}
+        </Button>
+      </div>
+    {/if}
+  {/if}
+</section>

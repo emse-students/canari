@@ -14,8 +14,12 @@
  */
 import type { PageWidth } from '$lib/components/layout/pageWidth';
 
-/** The section keys, in hub order. The about text is not one: it is the hub's own body. */
-export const PUBLIC_SECTIONS = ['calendar', 'members', 'shop', 'partnerships'] as const;
+/**
+ * The section keys, in hub order. The about text is not one: it is the hub's own body. `posts` is
+ * what the entity published and republished that the reader may see (owner, 2026-12-05,
+ * `ProfilePostsSection`).
+ */
+export const PUBLIC_SECTIONS = ['posts', 'calendar', 'members', 'shop', 'partnerships'] as const;
 
 export type PublicSection = (typeof PUBLIC_SECTIONS)[number];
 
@@ -26,6 +30,8 @@ export type PublicBase = '/associations' | '/lists';
 export interface PublicContent {
   productCount: number;
   partnershipCount: number;
+  /** A reader is signed in: the posts are read behind the feed's own door, never anonymously. */
+  signedIn: boolean;
 }
 
 /** Narrows an untrusted string (a URL segment, a query value) to a section key. */
@@ -38,6 +44,8 @@ export function parsePublicSection(value: string | null | undefined): PublicSect
 /** Whether `section` exists for a page holding `content`. Calendar and members always do. */
 export function mayOpenPublicSection(section: PublicSection, content: PublicContent): boolean {
   switch (section) {
+    case 'posts':
+      return content.signedIn;
     case 'calendar':
     case 'members':
       return true;
@@ -65,8 +73,9 @@ export function publicSectionHref(
 
 /**
  * THE WIDTH FOLLOWS THE SECTION, because the page is several pages: `calendar` is a month and
- * `shop`/`partnerships` are card walls, all `grid`; the hub (prose and rows) and `members` (a column
- * of full-width rows) have no second column to fill and stay `tool`.
+ * `shop`/`partnerships` are card walls, all `grid`; the hub (prose and rows), `members` (a column
+ * of full-width rows) and `posts` (a column of feed cards) have no second column to fill and stay
+ * `tool`.
  */
 export function publicSectionWidth(section: PublicSection | null): PageWidth {
   return section === 'calendar' || section === 'shop' || section === 'partnerships'

@@ -51,7 +51,9 @@
     Download,
     Mail,
     LogOut,
+    Newspaper,
   } from '@lucide/svelte';
+  import ProfilePostsSection from '$lib/components/profile/ProfilePostsSection.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { leaveRefusalMessage } from '$lib/associations/leaveRefusal';
@@ -180,11 +182,13 @@
   const content = $derived({
     productCount: products.length,
     partnershipCount: partnerships.length,
+    signedIn: userId !== null,
   });
   const base = $derived<PublicBase>(kind === 'list' ? '/lists' : '/associations');
   const words = $derived(wordingFor(kind));
 
   const SECTION_ICONS: Record<PublicSection, HubIcon> = {
+    posts: Newspaper,
     calendar: CalendarDays,
     members: Users,
     shop: ShoppingBag,
@@ -194,6 +198,8 @@
   /** The localized name of a section; a message must be read at render time, hence a function. */
   function sectionLabel(section: PublicSection): string {
     switch (section) {
+      case 'posts':
+        return m.profile_posts_heading();
       case 'calendar':
         return m.asso_tab_calendar();
       case 'members':
@@ -598,6 +604,8 @@
           </a>
         {/if}
       </div>
+    {:else if activeSection === 'posts'}
+      <ProfilePostsSection publisher={{ kind: 'association', id: asso.id }} />
     {:else if activeSection === 'calendar'}
       <div class="border-cn-border bg-cn-surface rounded-2xl border p-6 shadow-sm">
         <div class="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

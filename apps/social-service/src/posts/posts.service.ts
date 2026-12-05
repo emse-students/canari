@@ -102,6 +102,7 @@ import {
   type ForYouRankedRow,
   type RankedSnapshot,
 } from './for-you-feed';
+import { publishedBySql, type PublishedBy } from './published-by';
 
 /** Binds one value as the next placeholder of a query being built, and returns its `$n`. */
 type Bind = (value: unknown) => string;
@@ -1943,6 +1944,123 @@ export class PostsService {
   }
 
   /**
+   * WHAT A READER MAY SEE OF THE POSTS TABLE, AS A LIST SEES IT: ONE statement of the filters, for
+   * the ranked lists (Pour toi, CanaReels ranked) and a publisher's profile (`listPublishedBy`), so a
+   * profile can never show what these lists withhold. Hidden by moderation (a platform admin
+   * excepted), a dead or expired reel, a replay unless asked and one whose broadcaster removed the
+   * reader, the store-review cohort, a block either way with a personal post's author, the promo
+   * cutoff, and the WHOLE audience predicate (`postVisibleToViewerSql`: spaces, memberships,
+   * republications, accepted follows, member reposts, read grants, an institution's reach). The
+   * schedule is the caller's, written beside it: a ranked list reads it as of its ranking.
+   *
+   * Binds, in this order, the viewer, the blocked accounts (when any) and the cutoff (when any).
+   */
+  private readableByReaderSql(
+    bind: Bind,
+    reader: {
+      viewerUserId: string | undefined;
+      isAdmin: boolean;
+      promoCutoff: string | null;
+      blockedIds: string[];
+      withReplays: boolean;
+      kind?: PostKind;
+      singleMedia?: SingleMediaMode;
+    }
+  ): string {
+    const viewer = bind(reader.viewerUserId ?? null);
+    const blocked = reader.blockedIds.length > 0 ? placeholderIndex(bind(reader.blockedIds)) : null;
+    const cutoff = reader.promoCutoff
+      ? `AND posts."publishedAt" >= ${bind(reader.promoCutoff)}::timestamptz`
+      : '';
+    return `${this.hiddenFilterSql(reader.isAdmin)}
+         ${this.liveReelFilterSql(reader.withReplays)}
+         ${this.kindFilterSql(reader.kind, reader.singleMedia)}
+         ${reviewCohortAuthorFilterSql(reader.isAdmin, reader.viewerUserId)}
+         ${this.blockedAuthorSql(blocked)}
+         ${cutoff}
+         AND ${postVisibleToViewerSql('posts', viewer)} ${this.replayNotRemovedSql(reader.withReplays, viewer)}`;
+  }
+
+  /**
+   * ONE PAGE OF A PUBLISHER'S POSTS, FOR ITS PROFILE (owner, 2026-12-05; `published-by.ts` says
+   * which rows are the publisher's): what this reader may see of them, newest first, decorated like
+   * every feed row. `cursor` is the `nextCursor` of the page before (a keyset on the placement
+   * instant and the id, the ranked tail's spelling); `nextCursor` is null on the last page. Never
+   * cached: a profile is opened, not refreshed every few seconds like a feed.
+   */
+  async listPublishedBy(params: {
+    publisher: PublishedBy;
+    viewerUserId: string;
+    isAdmin: boolean;
+    limit: number;
+    cursor?: string;
+    withReplays: boolean;
+  }): Promise<{ posts: any[]; nextCursor: string | null }> {
+    const rows = await this.listPublishedByRows(params);
+    const more = rows.length > params.limit;
+    const page = more ? rows.slice(0, params.limit) : rows;
+    const last = page[page.length - 1];
+    const nextCursor = more && last ? forYouCursorOf(last.profileAt, String(last.id)) : null;
+    const bare = page.map(({ profileAt: _at, ...row }) => row);
+    this.logger.debug(
+      `[PUBLISHED_BY] ${params.publisher.kind} ${params.publisher.id.slice(0, 8)} for ${params.viewerUserId.slice(0, 8)}: ${bare.length} row(s)${params.cursor ? ' after a cursor' : ''}, ${more ? 'more' : 'the end'}`
+    );
+    const decorated = await this.decorateListRows(bare, params.viewerUserId, params.isAdmin);
+    return {
+      posts: await this.withAuthorFollowFacts(
+        await this.withReplayRowFacts(decorated),
+        params.viewerUserId
+      ),
+      nextCursor,
+    };
+  }
+
+  /**
+   * The rows of one profile page, undecorated, ONE more than `limit` (the next page exists when it
+   * comes back). Split from `listPublishedBy` so the set is proven on PostgreSQL against the feed's
+   * own arms (`published-by.integration.spec.ts`) without the decoration's reads.
+   */
+  private async listPublishedByRows(params: {
+    publisher: PublishedBy;
+    viewerUserId: string;
+    isAdmin: boolean;
+    limit: number;
+    cursor?: string;
+    withReplays: boolean;
+  }): Promise<any[]> {
+    const manager = this.postRepo.manager;
+    const [promoCutoff, blockedIds] = await Promise.all([
+      promoCutoffFor(manager, params.viewerUserId, params.isAdmin),
+      blockedUserIdsFor(manager, params.viewerUserId),
+    ]);
+    const { bind, params: values } = sqlBinder();
+    const bp = blockedIds.length > 0 ? placeholderIndex(bind(blockedIds)) : null;
+    const own = publishedBySql(params.publisher, bind, params.viewerUserId);
+    const below = params.cursor ? parseForYouCursor(params.cursor) : null;
+    const keyset = below
+      ? `AND (${own.at}, posts.id) < (${bind(below.at)}::timestamptz, ${bind(below.id)}::uuid)`
+      : '';
+    return manager.query(
+      `SELECT ${this.postSelectBody(bp)}, ${forYouInstantTextSql(own.at)} AS "profileAt"
+       FROM posts
+       LEFT JOIN associations assoc ON assoc.id = posts."associationId"
+       WHERE ${own.admitted}
+         AND (posts."scheduledAt" IS NULL OR posts."scheduledAt" <= NOW())
+         ${keyset}
+         ${this.readableByReaderSql(bind, {
+           viewerUserId: params.viewerUserId,
+           isAdmin: params.isAdmin,
+           promoCutoff,
+           blockedIds,
+           withReplays: params.withReplays,
+         })}
+       ORDER BY ${own.at} DESC, posts.id DESC
+       LIMIT ${bind(params.limit + 1)}`,
+      values
+    );
+  }
+
+  /**
    * Returns paginated posts for one of four feeds, or the CanaReels viewer's list:
    * - "associations": what associations publish or republish, a carried post at its latest
    *   republication (`republished-feed-sql.ts`)
@@ -2283,19 +2401,16 @@ export class PostsService {
 
     if (feed === 'foryou' || (feed === 'reels' && params.ranked === true)) {
       // THE RANKED LISTS (`for-you-feed.ts`): every filter of the arms above, bound per query.
-      const filters = (bind: Bind) => {
-        const viewer = bind(viewerParam);
-        const blocked = blockedIds.length > 0 ? placeholderIndex(bind(blockedIds)) : null;
-        const cutoff = promoCutoff
-          ? `AND posts."publishedAt" >= ${bind(promoCutoff)}::timestamptz`
-          : '';
-        return `${hiddenFilter}
-         ${reelFilters}
-         ${serviceAccountFilter}
-         ${this.blockedAuthorSql(blocked)}
-         ${cutoff}
-         AND ${postVisibleToViewerSql('posts', viewer)} ${this.replayNotRemovedSql(withReplays, viewer)}`;
-      };
+      const filters = (bind: Bind) =>
+        this.readableByReaderSql(bind, {
+          viewerUserId,
+          isAdmin: isAdmin === true,
+          promoCutoff,
+          blockedIds,
+          withReplays,
+          kind,
+          singleMedia,
+        });
       // Everything that changes the candidates names the snapshot: two lists never share one.
       const rankedList = `${feed}:${kind ?? '-'}${singleMedia ? `+${singleMedia}` : ''}${withReplays ? '+replays' : ''}`;
       const arm: RankedArm =

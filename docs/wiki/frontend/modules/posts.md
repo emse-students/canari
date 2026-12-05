@@ -1039,6 +1039,59 @@ kind chips are a reader's choice and are hidden while a query is typed, so they 
 
 **Two filters, a person and an association (owner, 2026-11-19; built 2026-11-26).** `GET /api/posts/search` takes `authorId` and `associationId` beside `q`, each alone or combined, and `q` may be empty when one is given (`post-search-filters.ts`, one implementation of the clauses). A filter is one more `AND` beside every exclusion above, so it can only narrow: the audience predicate is unchanged. **A person is their PERSONAL, non-anonymous posts** (`associationId IS NULL AND NOT anonymous`): an association's post stores the officer's id as `authorId`, and filtering on it would name the officer the feed never names. Both columns are indexed. The page (`PostSearchFilters.svelte`) shows a "Personne" and an "Association" button under the field; a person is picked through `UserAutocomplete`, an association from the reader's directory (accent- and case-insensitive match); each becomes a removable chip, and a filter runs at once while the words stay debounced. `searchEpoch` keeps only the latest answer. Reading owed: [backlog](../../backlog.d/reading-owed-the-post-search-filters-by-person-and-by-association.md). Decisions taken here (reversible): the placement under the field, and the person filter excluding association and anonymous posts.
 
+## A profile lists its publisher's posts, through the feed's own filters (owner, 2026-12-05)
+
+*"Sur le profil d'une asso / de quelqu'un : voir tous les posts de cette entite qu'on peut voir."* An
+association's page (an institution and a campaign list share it) has a **Publications** section,
+first in its hub (`/associations/<slug>/posts`, `/lists/<slug>/posts`, offered to a signed-in reader
+only), and a person's profile (`/profile/<id>`) ends with the same list (`ProfilePostsSection.svelte`):
+the existing `PostCard`, newest first, ten at a time behind "Voir plus", an empty state that says
+"Aucune publication que vous pouvez voir".
+
+**The server is `GET /api/posts/published-by?associationId=|authorId=&cursor=&limit=`**
+(`PostsService.listPublishedBy`, behind `NginxAuthGuard` and the feed's own `FeedAudienceGuard`;
+exactly one publisher, else 400 `PUBLISHED_BY_ONE_PUBLISHER`). Which rows are the publisher's is
+`published-by.ts`; **who may read them is not decided there**: the query splices
+`PostsService.readableByReaderSql`, the ONE statement of a list's filters, which the ranked lists
+(Pour toi, CanaReels ranked) use too since this change - hidden by moderation, a dead or expired reel,
+a replay unless asked and one whose broadcaster removed the reader, the review cohort, a block either
+way with a personal post's author, the promo cutoff, and the WHOLE audience predicate
+(`postVisibleToViewerSql`: spaces, memberships, republications, accepted follows, member reposts, read
+grants, an institution's reach) - plus the schedule (`scheduledAt` past; the author's own scheduled
+posts are drawn to their editors at the top of the feed, [scheduled posts](#scheduled-posts-where-they-show-and-the-event-picker-order-2026-10-06), never on a profile). The whole predicate, not the "Tout"
+tab's narrower one, because a profile is "everything of this publisher you may see": a post the reader
+reaches only as an accepted follower is in Suivis, and on the profile.
+
+- **A person** is their PERSONAL, non-anonymous posts (`personalPostsOfSql`, the search's person
+  filter's own definition): an association's post stores the officer as `authorId`, and an anonymous
+  one must not be reachable through its author.
+- **An association** is what it publishes AND what it republishes - the Associations feed's own
+  admission narrowed to it (`republishedForViewerSql`: a republication counts only when the reader
+  sees the association and it is not archived), a carried post placed at the date it was republished.
+  **Decision (lead, 2026-12-05, reversible):** republications are shown, marked by the card's existing
+  "Republie par" line (`republishedBy`), because the feed already models a republication as the
+  association publishing. **A person's member reposts (WP-F6) are NOT listed:** a repost is a reach to
+  the reposter's followers and the card names a reposter only to them (`repostedBy`); a profile
+  listing them would name the reposter to every reader of the post.
+- **No ranking, no pin** (principle 3, [principes](../../../principes.md)): `ORDER BY at DESC, id DESC`.
+  **The page is a keyset** on (placement instant, id), the ranked tail's cursor spelling
+  (`forYouCursorOf`, microseconds), read one row past the page to know whether `nextCursor` is null -
+  never an offset over a set that moves while it is read. Not cached (a profile is opened, not
+  refreshed every few seconds like a feed).
+- **Offline: not kept, and it says so.** The feed is drawn from a sealed device copy first; this list
+  is not. A failed read draws "Les publications n'ont pas pu etre chargees. Elles ne sont pas gardees
+  sur l'appareil : il faut une connexion." with a retry, never an empty list that would claim the
+  publisher published nothing.
+
+**Proven against PostgreSQL** in `published-by.integration.spec.ts`, on the shipped query: for every
+reader of the cast and every publisher, the profile is a SUBSET of the feeds' own arms (`listPostRows`:
+Associations, Suivis, Mon espace) for that reader - the security property - and the exact list per
+reader, one rule at a time (audience, follow accepted and pending, anonymity, an association's post
+never under its officer, hidden, scheduled, expired reel, a block both ways and through a
+republication, the review cohort, the promo cutoff, a republication's placement and its reader), and
+a keyset that neither repeats nor skips, a post published between two pages included. Reading owed:
+[backlog](../../backlog.d/reading-owed-the-profile-publications-section.md).
+
 ## A body made of Markdown cannot hold an image, so nothing but text is ever put in it
 
 `MentionComposerInput` is the ONE `contenteditable` in this repository - the post composer, the post
