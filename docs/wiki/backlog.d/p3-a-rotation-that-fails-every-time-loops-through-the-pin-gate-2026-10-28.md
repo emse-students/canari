@@ -1,6 +1,8 @@
 ## P3 - A rotation that fails every time loops through the PIN gate (2026-10-28)
 
-target: 1.9.0
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 A device identity rotation that fails on every attempt (a disk that refuses every checkpoint, say)
 makes a loop: PIN gate -> unlock -> the key-package round is answered "revoked" -> the rotation fails

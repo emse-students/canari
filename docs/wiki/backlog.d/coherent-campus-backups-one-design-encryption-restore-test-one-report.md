@@ -1,6 +1,8 @@
 ## P2 - Coherent campus backups: one design, archive encryption, a nightly restore test, one report
 
-target: 1.9.0
+target: 1.9.2
+
+_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Today each service grew its own backup, so the guarantees differ by service. One design for all of
 them, decided 2026-12-03 ([decisions](../decisions/owner-decisions-of-2026-12-03.md)):

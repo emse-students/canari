@@ -1,6 +1,8 @@
 ## P3 - the console lines met during the web readings of 2026-12-04 that are neither expected nor necessary
 
-target: 1.9.0
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Met on dev, `1.8.7-alpha.1`, desktop Chrome, during the passing-computer, refresh-receipt, Notifications
 and back-link readings ([reading](reading-owed-a-passing-computer-sign-in-leaves-nothing.md)): four browser
@@ -41,7 +43,7 @@ ACCEPTABLE"); the ones already filed elsewhere are not repeated.
 
 Also seen, already filed: `[HISTORY_ADDRESSED] REFUSED an addressed history_bundle ... - no-open-ask`
 24 times at `error` on the fresh devices
-([entry](reading-owed-a-new-device-restarted-after-its-welcomes-accuses-no-answer.md)), and
+([fixed, none on `1.9.0-alpha.1`](../device-verification.md#the-readings-of-2026-12-05-190-alpha1-on-the-mi-9t-the-iphone-12-and-dev)), and
 `[CHANNEL] ... unreadable and not rendered - missing seed ... (repairable)` on each fresh device's first
 listing.
 
@@ -53,3 +55,5 @@ listing.
 - **2, owed to the edge:** the injected script is Cloudflare's, not ours; needs the owner to stop the injection on that host (or an origin allow in the policy) - nothing in this repo fixes it.
 - **3, not built:** the 410 is a designed answer and a fresh device can only learn it by asking; avoiding the request needs a server-told fact in an already-fetched response (a core-service change), and the browser prints that line for any non-2xx.
 - **5, 6, not built:** a fallback taken on a dead session and the wipe racing its own log database each need a design pass.
+
+_2026-12-05, `1.9.0-alpha.1`: item 3 met again, once (`GET /api/users/me/notes -> 410`), on a device freshly minted on W3 ([sitting](../device-verification.md#the-readings-of-2026-12-05-190-alpha1-on-the-mi-9t-the-iphone-12-and-dev))._
