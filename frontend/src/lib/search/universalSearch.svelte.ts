@@ -54,7 +54,7 @@ function idle<H>(limit: number): SectionState<H> {
 }
 
 /** Whether `query` asks anything at all of a section. */
-export function isSearchableQuery(query: string): boolean {
+function isSearchableQuery(query: string): boolean {
   return query.trim().length >= MIN_QUERY_LENGTH;
 }
 

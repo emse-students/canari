@@ -55,7 +55,7 @@ export interface SearchHit {
 }
 
 /** What one provider answers for one query. */
-export interface SearchSectionAnswer<H = SearchHit> {
+interface SearchSectionAnswer<H = SearchHit> {
   hits: H[];
   /** The total the server counted, when it counts; absent means `hits` is the whole answer. */
   total?: number;
@@ -67,7 +67,7 @@ export interface SearchSectionAnswer<H = SearchHit> {
 }
 
 /** What a provider is asked: the words, and how many rows the section wants this time. */
-export interface SearchRequest {
+interface SearchRequest {
   query: string;
   /** 3 in the overview, more once the reader asked for the whole section ("Tout afficher"). */
   limit: number;

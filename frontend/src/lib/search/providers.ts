@@ -203,7 +203,7 @@ export function associationsProvider(deps: {
 }
 
 /** How far back and ahead the Événements section reads the agenda. */
-export const EVENTS_WINDOW = { pastDays: 90, futureDays: 365 } as const;
+const EVENTS_WINDOW = { pastDays: 90, futureDays: 365 } as const;
 
 /**
  * The agenda window the Événements section reads, from `now`: the recent past (a reader looking for

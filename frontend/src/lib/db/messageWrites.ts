@@ -21,7 +21,7 @@ import type { IStorage, StoredMessage, EncryptedMessageRow } from './types';
  * patched, deleted or moved away), or `'all'` when it changed rows it does not name (every row of
  * that conversation was dropped).
  */
-export interface TouchedConversation {
+interface TouchedConversation {
   conversationId: string;
   ids: readonly string[] | 'all';
 }

@@ -46,7 +46,7 @@ export interface HeldConversation {
 }
 
 /** A stored conversation row, named as the conversation list names it. */
-export function heldConversationFromMeta(meta: ConversationMeta, uid: string): HeldConversation {
+function heldConversationFromMeta(meta: ConversationMeta, uid: string): HeldConversation {
   const pres = resolveStoredConversationPresentation(meta, uid);
   return {
     meta,
@@ -71,7 +71,7 @@ export function heldConversationFromMeta(meta: ConversationMeta, uid: string): H
 }
 
 /** A live conversation, its stored row (`baseline`) filling what the live one does not carry yet. */
-export function heldConversationFromLive(
+function heldConversationFromLive(
   key: string,
   conv: Conversation,
   uid: string,

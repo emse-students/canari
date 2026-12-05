@@ -50,7 +50,7 @@ export interface MessageIndexSource {
 }
 
 /** One message as the index keeps it. */
-export interface IndexedMessage {
+interface IndexedMessage {
   id: string;
   conversationId: string;
   senderId: string;
