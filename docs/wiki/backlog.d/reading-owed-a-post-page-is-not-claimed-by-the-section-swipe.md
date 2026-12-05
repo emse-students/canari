@@ -1,6 +1,8 @@
 ## P3 - Reading owed - a rightward edge drag on a post page no longer opens the camera
 
-target: 1.9.0
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Defect read on the iPhone 12, `1.8.7-alpha.3` ([reading](reading-owed-a-post-opened-from-a-conversation-goes-back-to-it.md)):
 a post opened from a conversation, dragged rightward from the screen edge (iOS has no back swipe in this

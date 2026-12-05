@@ -1,8 +1,8 @@
 ## P2 - A renamed group's push notification is titled with the sender's name
 
-target: 1.9.0
+target: 1.9.2
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Seen on the Mi 9T reading of `1.8.6-alpha.1` (2026-12-03): after a test group was renamed, the push
 notification of a message in it carried the SENDER's name as its title instead of the group's name.
