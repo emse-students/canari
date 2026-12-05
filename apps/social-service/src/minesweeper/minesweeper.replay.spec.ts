@@ -680,7 +680,7 @@ describe('an account that keeps being refused (owner, 2026-12-03)', () => {
     const moves = winningLog();
     await expect(
       service.submit('user-1', 'challenge-1', { moves, claimedDurationMs: 1_000 })
-    ).rejects.toThrow();
+    ).rejects.toThrow(/too fast/);
     return warn;
   };
 
