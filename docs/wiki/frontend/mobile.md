@@ -2683,6 +2683,35 @@ WebView itself, so the override is deleted rather than doubled). **Owed: one Mi 
 next pre-release - switch the navigation mode twice, then CDP must list ONE page and a salon text
 refused before the switch must come back to its composer.**
 
+### `AppOps: attributionTag  not declared in manifest` is the system's audio service, not this app (2026-12-05)
+
+The Mi 9T (Android 16) logs `E AppOps: attributionTag  not declared in manifest of fr.emse.canari`
+about 20 times an hour of ordinary use and 208 times in 11 minutes of calls. **No Canari code
+passes an attribution tag**: nothing in the app or its plugins calls `createAttributionContext`,
+and the manifest declares no `<attribution>`. Read on the phone on 2026-12-05, `1.8.7`:
+
+- **The tag is EMPTY, not missing.** The two spaces are the whole tag: the bytes of the line read
+  `attributionTag`, two spaces, `not declared`. Android writes `null` for an absent tag, so the
+  caller hands `""`, which no manifest can declare (an `<attribution>` needs a non-empty
+  `android:tag`) and which the app could not opt out of anyway.
+- **The writer is `system_server`** (uid 1000, its binder threads), and the line comes in PAIRS.
+- **The pairs are the start and the finish of `CONTROL_AUDIO` and `CONTROL_AUDIO_PARTIAL`.** The
+  pair at `22:42:15.128/.129` is, to the millisecond, the `Access` start of those two ops in
+  `adb shell dumpsys appops --package fr.emse.canari`, with `duration=+10s33ms`; the next pair at
+  `22:42:25.161/.162` is their finish. The system UI's own pairs (`03:34:24.724/.725`, then
+  `03:34:27.403`) match its `CONTROL_AUDIO` access of `+2s679ms` the same way.
+- **Every app that plays sound draws it.** In the same buffer the line names the system UI (54) and
+  another installed app (several hundred), neither of which shares any code with Canari.
+
+So each audio playback this phone's audio framework tracks (a ring, a notification sound, the call's
+audio, a WebView media element) costs two pairs, which is why a call of a few minutes, with its rings
+and its routing changes, logs hundreds. The cause is the platform's audio service starting its
+audio-control ops with an empty tag, and the fix belongs there; there is nothing to declare and
+nothing to stop passing in this app. **How to re-read it**: `adb logcat -v uid,threadtime | grep
+attributionTag` beside `adb shell dumpsys appops --package fr.emse.canari | grep -A3 CONTROL_AUDIO` -
+a pair whose instant is NOT an access of those two ops would be a new cause, and is worth a new
+entry.
+
 ### Wry main pipe patch
 
 **Every WebView call Rust makes on Android crosses wry's "main pipe"**: a channel the tao thread (and
