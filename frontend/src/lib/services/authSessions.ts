@@ -124,6 +124,37 @@ export async function revokeAuthSession(id: string): Promise<boolean> {
 }
 
 /**
+ * A binding a passing computer forbids, typed by core-service in the `code` of its 409 (review of
+ * #4427) so the client acts on the reason, never on a status or a message:
+ * - `device-retiring`: a retirement of this device is queued - the device is reset, a new one enrols.
+ * - `passing-device-fixed`: this passing session already names another device - it ends.
+ * - `device-held-durably`: an ordinary session of the account holds this device - the passing one ends,
+ *   nothing local is touched.
+ */
+export type DeviceBindingRefusal =
+  | 'device-retiring'
+  | 'device-held-durably'
+  | 'passing-device-fixed';
+
+const DEVICE_BINDING_REFUSALS: readonly DeviceBindingRefusal[] = [
+  'device-retiring',
+  'device-held-durably',
+  'passing-device-fixed',
+];
+
+function isDeviceBindingRefusal(code: unknown): code is DeviceBindingRefusal {
+  return DEVICE_BINDING_REFUSALS.includes(code as DeviceBindingRefusal);
+}
+
+/** Thrown by {@link bindCurrentSessionDevice} for a typed refusal - see {@link DeviceBindingRefusal}. */
+export class DeviceBindingRefusedError extends Error {
+  constructor(readonly refusal: DeviceBindingRefusal) {
+    super(`Session/device binding refused: ${refusal}`);
+    this.name = 'DeviceBindingRefusedError';
+  }
+}
+
+/**
  * Records which MLS device this session belongs to.
  *
  * Called ONCE per app start, right after MLS unlock - the first moment the
@@ -142,6 +173,16 @@ export async function bindCurrentSessionDevice(deviceId: string): Promise<void> 
     headers: await sessionScopedHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ deviceId }),
   });
+  if (res.status === 409) {
+    const code = ((await res.json().catch(() => null)) as { code?: unknown } | null)?.code;
+    if (isDeviceBindingRefusal(code)) {
+      console.warn(`[SESSIONS] [VISITOR] Binding to device ${deviceId} refused: ${code}`);
+      throw new DeviceBindingRefusedError(code);
+    }
+    console.error(
+      `[SESSIONS] Binding answered 409 with no refusal this client knows (code=${String(code)})`
+    );
+  }
   if (!res.ok) {
     throw new Error(`Failed to bind session to device (HTTP ${res.status})`);
   }

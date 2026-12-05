@@ -2,6 +2,7 @@ import { Log } from '$lib/utils/Log';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 import { classifyMailFailure, MailError } from './mailErrors';
 import { eraseMailLocalData } from './mailLocalData';
+import { eraseMailLocalDrafts } from './mailLocalDraft';
 import type { MailAccount } from './mailTypes';
 import {
   forgetMailPassword,
@@ -93,7 +94,7 @@ export type MailSessionState =
   | { kind: 'closed'; account: string | null };
 
 /** The part of `ZimbraSoapClient` the session uses (a test double needs only these). */
-export type MailSoap = Pick<ZimbraSoapClient, 'call' | 'exchange' | 'close'>;
+export type MailSoap = Pick<ZimbraSoapClient, 'call' | 'exchange' | 'close' | 'restart'>;
 
 /** Reads one HTTP answer of the session (an upload, a download), or throws it typed. */
 export type HttpAnswerReader<T> = (response: HttpResponse) => T;
@@ -284,6 +285,19 @@ export class MailSession {
   }
 
   /**
+   * A RETRY STARTS ON A NEW CONNECTION. The member pressed "Réessayer" after a failure: nothing
+   * proves the connection the next call would reuse is alive, and a call still pending on it (an
+   * answer that never came) would hold every call queued behind it. `ZimbraSoapClient.restart`
+   * retires it - a call still in flight on it, a `SendMsg`, finishes, never cut - closes what drains
+   * from before a screen edge and aborts an open in flight; the retry opens a fresh connection. The
+   * session's token is untouched.
+   */
+  restartConnection(reason: string): void {
+    Log.i('MAIL', `the connection is restarted (${reason})`);
+    this.soap.restart(reason);
+  }
+
+  /**
    * Signs out: the epoch moves, the token is dropped and the remembered password forgotten BEFORE
    * the first await (a renewal or a sign-in in flight finds the epoch moved and installs nothing),
    * then the server is told, then the connection closed.
@@ -301,7 +315,12 @@ export class MailSession {
     const token = this.token;
     this.token = null;
     this.authName = null;
-    if (!options.keepRemembered) forgetMailPassword(this.context.userId, this.store);
+    if (!options.keepRemembered) {
+      forgetMailPassword(this.context.userId, this.store);
+      // What was being written belongs to the mailbox just left: a later sign-in, possibly to another
+      // mailbox, never finds it (and a seal in flight never lands after this).
+      eraseMailLocalDrafts(this.context.userId, this.store);
+    }
     this.setState({ kind: 'signed_out' });
     if (token) await this.endQuietly(token);
     this.soap.close();

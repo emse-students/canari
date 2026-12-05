@@ -127,7 +127,7 @@ and one inline script, `prefers-color-scheme`, real links and buttons, a status 
   and its only ways out (an intent, `x-safari-`, the app's scheme) send no referrer.
 - **Content**: the site's host, one sentence, the exit button where a door exists ("Ouvrir dans
   Safari" / "Ouvrir dans le navigateur"), the app button when the server wrote one into the
-  `leave-iab-app` meta (Canari, iOS, a claimed page), the manual way out ("••• puis Ouvrir dans
+  `leave-iab-app` meta (Canari, iOS, a claimed page), the manual way out ("··· puis Ouvrir dans
   Safari", "⋮ puis Ouvrir dans Chrome"), the link in full, and "Copier le lien". No link into the site.
   Without JavaScript the link field stays empty, so a `<noscript>` line says to copy the address from
   the address bar (French shown, English in its hidden block).

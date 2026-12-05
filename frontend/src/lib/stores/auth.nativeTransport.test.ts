@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * is the cookie, so on those runtimes the credential is carried explicitly - and the two things that
  * make that safe are pinned here: it is SENT, and the rotated value is on DISK before the refresh
  * resolves. The second is not a detail. Rotation makes durability part of the protocol: a lost write
- * hands the next cold start a spent token, which the server reads as a replay 60 s later and answers
+ * hands the next cold start a spent token, which the server reads as a replay once the new one is used and answers
  * by deleting the session row (WP-ANDROID-SESS-1).
  */
 
@@ -35,7 +35,7 @@ vi.mock('$lib/stores/user', () => ({
   clearUserLocally: vi.fn(),
 }));
 
-const { refresh, setToken } = await import('$lib/stores/auth');
+const { refresh, setToken, getToken } = await import('$lib/stores/auth');
 
 function jwtWith(exp: number): string {
   return 'h.' + btoa(JSON.stringify({ sub: 'user-1', exp })) + '.s';
@@ -95,6 +95,41 @@ describe('the refresh credential a native runtime carries itself', () => {
     expect(events).toEqual(['request', 'write:rotated-credential']);
   });
 
+  // THE SERVER READS THE ACCESS TOKEN'S FIRST USE AS THE PROOF THE ROTATED CREDENTIAL WAS RECEIVED,
+  // and stops answering the previous one from then on (docs/wiki/sessions.md). Handed out while the
+  // write is still pending, a request could prove a receipt that a process death then undoes.
+  it('hands the new access token to no caller until the rotated credential is on disk', async () => {
+    let finishWrite: () => void = () => {};
+    writeNativeRefreshToken.mockImplementationOnce(
+      (token: string) =>
+        new Promise<void>((resolve) => {
+          events.push('write-start:' + token);
+          finishWrite = () => {
+            events.push('write-done');
+            resolve();
+          };
+        })
+    );
+    const fresh = rotation(true);
+    const freshToken = ((await fresh.clone().json()) as { access_token: string }).access_token;
+    fetchMock.mockResolvedValue(fresh);
+
+    const pending = refresh();
+    await vi.waitFor(() => expect(events).toContain('write-start:rotated-credential'));
+    // A caller arriving mid-write joins the refresh in flight instead of reading the token early.
+    const caller = getToken().then((t) => {
+      events.push('caller');
+      return t;
+    });
+    await Promise.resolve();
+    expect(events).not.toContain('caller');
+
+    finishWrite();
+    await expect(pending).resolves.toBe(freshToken);
+    await expect(caller).resolves.toBe(freshToken);
+    expect(events).toEqual(['write-start:rotated-credential', 'write-done', 'caller']);
+  });
+
   it('does not touch the store on a runtime whose cookie works', async () => {
     usesBodyRefreshTransport.mockReturnValue(false);
     fetchMock.mockResolvedValue(rotation(true));
@@ -133,6 +168,18 @@ describe('the refresh credential a native runtime carries itself', () => {
     // Matched on the string rather than parsed: `coreUrl()` is relative in this environment, and a
     // URL constructor would fail on the shape rather than on the claim.
     expect(url).toMatch(/[?&]clientVersion=[^&\s]+/);
+  });
+
+  it('declares the receipt protocol on every refresh, so the server answers by the receipt and not the clock', async () => {
+    // Without it the server judges the previous token by the 60 s clock kept for bundles older than
+    // this one - a lost rotation answer older than that would sign this client out again.
+    usesBodyRefreshTransport.mockReturnValue(false);
+    fetchMock.mockResolvedValue(rotation(true));
+
+    await refresh();
+
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toMatch(/[?&]receipt=1(&|$)/);
   });
 
   it('survives a server that sends no credential back, and does not pretend it stored one', async () => {

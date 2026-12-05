@@ -15,6 +15,9 @@ import { User } from './entities/user.entity';
 import { readSchoolMail } from './mail-class';
 import { schoolMailDigestOf } from './school-mail-digest';
 import { MAIL_SENDER_DAILY_WARN, MailSenderVolume } from './mail-sender-volume';
+import { BioErasure, type BioErasureActorRole } from './entities/bio-erasure.entity';
+import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
+import { erasureStateIn, lockSubject } from '../account-erasure/account-erasure.service';
 import {
   CreateUserDto,
   UpdateUserDto,
@@ -171,6 +174,58 @@ export class UsersService implements OnModuleInit {
       this.logger.debug(`[users.update] user=${id.slice(0, 8)} nothing to write`);
     }
     return this.findOne(id);
+  }
+
+  /**
+   * Empties a person's bio (a moderator's erasure, owner 2026-11-15, decision 16) and RECORDS it: the
+   * `bio_erasures` row - the erased text, the actor, their role, the reason - and `bio = NULL` are ONE
+   * transaction, so there is never an erasure without its recoverable text nor a record of one that did
+   * not happen. The row is read `FOR UPDATE`, so two erasures cannot both record the same text. The
+   * column goes to NULL, never to a text, as one column-scoped update like every user write; a deleted
+   * row is the typed `UserRowGoneError` (404). A bio already empty writes nothing and answers `false`.
+   */
+  async eraseBio(
+    id: string,
+    record: { actorId: string; actorRole: BioErasureActorRole; reason: string }
+  ): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      // The SAME per-subject lock `requestErasure` takes, before anything is read: an erasure of the
+      // account either committed before this (the row is gone: 404) or waits for it. Without it, one
+      // could run between the read and the insert and leave the erased text of a deleted account here.
+      await lockSubject(manager, id);
+      if ((await erasureStateIn(manager, id)) !== 'none') {
+        this.logger.log(`[users.eraseBio] user=${id} account being erased - nothing recorded`);
+        throw new BioErasureAccountBeingErasedError();
+      }
+      const rows: { bio: string | null }[] = await manager.query(
+        'SELECT bio FROM users WHERE id = $1 FOR UPDATE',
+        [id]
+      );
+      if (rows.length === 0) throw new UserRowGoneError(id);
+      const bio = rows[0].bio;
+      if (bio === null || bio.trim() === '') {
+        this.logger.debug(`[users.eraseBio] user=${id.slice(0, 8)} bio already empty`);
+        return false;
+      }
+      await manager.save(
+        BioErasure,
+        manager.create(BioErasure, {
+          targetUserId: id,
+          actorUserId: record.actorId,
+          actorRole: record.actorRole,
+          erasedBio: bio,
+          reason: record.reason,
+        })
+      );
+      await updateUserColumns(
+        manager.getRepository(User),
+        id,
+        { bio: null },
+        'users.eraseBio',
+        this.logger
+      );
+      return true;
+    });
   }
 
   /**
@@ -465,7 +520,7 @@ export class UsersService implements OnModuleInit {
    *   and none is logged.
    * - THE PICKERS' VISIBILITY: an Alumni duplicate waiting for its merge is hidden as in the search
    *   and the directory (`applyMergingDuplicateVisibility`), so its target - the same person - is
-   *   the one match; a digest two VISIBLE rows still hold matches NOBODY (migration 036 is not
+   *   the one match; a digest two VISIBLE rows still hold matches NOBODY (migration 040 is not
    *   unique, by decision), said at warn once per digest per process.
    * - A BLOCK EITHER WAY, OR THE REVIEW COHORT'S BOUNDARY, ANSWERS "NO MEMBER": the same answer as a
    *   stranger, so the reply never tells a blocked person they were blocked.

@@ -170,7 +170,7 @@ wrong, and each one has already shipped a bug.
   plugin's `build.rs` `COMMANDS` **and** in `permissions/default.toml`, or the IPC boundary refuses
   it even though the Rust fn exists. Build identifiers with `keystoreCommand()`;
   `nativePluginCommands.test.ts` reads the Rust sources and fails on drift.
-- **`push_context.json` is a JSON contract across four languages** — Rust writes it; ObjC, Swift and
+- **`push_context.json` is a JSON contract across four languages** - Rust writes it; ObjC, Swift and
   Kotlin read it. Nothing checks it: the v0.11.0 `pin` → `deviceKeyB64` rename killed iOS background
   decrypt for three releases. `src/lib/mobile/pushContextFields.test.ts` is the only guard; change
   the fields and change it too.
@@ -182,14 +182,14 @@ wrong, and each one has already shipped a bug.
   the cross-client watcher's exact-match classifier noticed, turning a COMM-7 run whose five
   assertions all held into `PASS-DIRTY`. Pass a short tag first, the sentence second, always.
 
-- **A `postMessage` payload is typed by whoever writes the literal — i.e. by nobody.** All three MLS
+- **A `postMessage` payload is typed by whoever writes the literal - i.e. by nobody.** All three MLS
   worker contracts live in `src/lib/mls-client/mlsWorkerProtocol.ts` and are imported by both ends.
   Add new worker messages there, never as a local interface.
 - **A plugin in `Cargo.toml` is not a plugin the app may CALL.** Tauri v2 gates every plugin *command*
   behind the capability files, and nothing connects the two: the dependency compiles, the plugin
   loads, `tauri.conf.json` configures it, and the command still rejects at runtime on a real device
-  with `<plugin>.<command> not allowed`. `deep-link` shipped that way — declared, configured, called
-  from `hooks.client.ts`, granted nowhere — so `getCurrent()` failed on every launch and a
+  with `<plugin>.<command> not allowed`. `deep-link` shipped that way - declared, configured, called
+  from `hooks.client.ts`, granted nowhere - so `getCurrent()` failed on every launch and a
   notification tapped from a **closed** app never opened its conversation (WP-DEEPLINK-1). The
   asymmetry is what hid it: *events* (`onOpenUrl`) are not ACL-gated, so the app-already-running path
   worked and only the cold start was dead. `src/lib/mobile/tauriCapabilities.test.ts` now fails on
@@ -216,7 +216,7 @@ from the source.
 ### Silent-degradation traps
 
 - **Never let a capability probe swallow its own failure.** `isKeyPresent` returned `false` on a
-  thrown invoke, making "the plugin does not exist" indistinguishable from "no key here" — a wrong
+  thrown invoke, making "the plugin does not exist" indistinguishable from "no key here" - a wrong
   command name silently disabled biometric unlock for three releases. A probe that fails must log.
 - **`getStorage()`'s IndexedDB fallback is a last resort, not a mode.** It announces itself with a
   `console.warn` inside a WebView, so a permanent degradation looks like a healthy start. Confirm
@@ -225,7 +225,7 @@ from the source.
 - **Two `vite build` runs writing `build/` at once produce a bundle that cannot boot, and every
   gate passes.** SvelteKit stamps each build with a per-build id and uses it as a global's name:
   `build/index.html` writes `__sveltekit_<id> = {...}` and the runtime chunk reads
-  `globalThis.__sveltekit_<id>.data`. They match only because they came from the same build —
+  `globalThis.__sveltekit_<id>.data`. They match only because they came from the same build -
   nothing checks it. Mixed, the app dies during `kit.start()` with
   `TypeError: Cannot read properties of undefined (reading 'data')`, which names neither the cause
   nor the file, and on mobile the only symptom is the splash screen never going away. Measured
@@ -234,20 +234,20 @@ from the source.
   `bun run build` now ends with `scripts/check-bundle-consistency.mjs`, which fails the build
   instead (validated as a negative control against a hand-patched id, on both adapters).
   **The first version of that gate broke the CD, and how is the reusable part:** it asserted
-  `build/index.html` + `build/_app/immutable`, i.e. a LAYOUT, and that layout is adapter-static's —
+  `build/index.html` + `build/_app/immutable`, i.e. a LAYOUT, and that layout is adapter-static's -
   the web build sets `BUILD_WEB=1` and gets adapter-node (`build/client/`, `build/server/`, and a
   shell rendered per request rather than a file), so a correct build failed outright. A gate must
   assert the INVARIANT, never the shape one producer happens to write it in. Two corollaries the
   rewrite had to respect: the id is a NAME, so a loose `__sveltekit_[a-z0-9]+` scan also matches
   unrelated globals built the same way (`__sveltekit_sw`, the service-worker env payload, which
-  lives only in the server bundle — hence `build/server/` is excluded from the name scan); and
+  lives only in the server bundle - hence `build/server/` is excluded from the name scan); and
   adapter-node (SvelteKit 3) writes the name once on the server side, as `const global = "..."`
   in the `respond` chunk, so the server half is checked as that constant instead. Corollary: **never run an
-  Android/iOS build concurrently with anything else that builds the frontend** — `beforeBuildCommand`
+  Android/iOS build concurrently with anything else that builds the frontend** - `beforeBuildCommand`
   is `bun run build`, writing the very directory a parallel build is writing.
 - **A vendored plugin still ships the sample it was forked from.** `tauri-plugin-keystore` carried
   the UniMe `store`/`retrieve`/`remove` API with zero callers, yet it was registered in
-  `generate_handler!`, in the `build.rs` ACL and in `permissions/default.toml` — reachable over IPC
+  `generate_handler!`, in the `build.rs` ACL and in `permissions/default.toml` - reachable over IPC
   with a real biometric prompt and keystore write behind it. Unused native code is not inert; delete
   the API you did not fork the crate for.
 
@@ -263,7 +263,7 @@ from the source.
   checks the OIDC/refresh session. Page guards test `currentUserId()`, and MLS-dependent sections
   handle MLS absence themselves.
 - **A migration outlives the schema it was written against.** Branches keyed on `PRAGMA
-  user_version` all run on a brand-new database, which starts at 0 — so the v1→v2 purge kept naming
+  user_version` all run on a brand-new database, which starts at 0 - so the v1→v2 purge kept naming
   a `salt` column dropped later and threw on every fresh install. In `db/sqliteMigrations.ts` a
   freshly created DB is stamped at `SCHEMA_VERSION` and skips every historical branch (detected via
   `sqlite_master` **before** the `CREATE TABLE`s, since `user_version` is 0 for a pre-migration DB
@@ -291,9 +291,9 @@ from the source.
   ([cicd](cicd.md#checks-at-commit-at-push-and-in-ci-only)). It refuses a dirty tree, so commit or
   stash first; when it merged, it asks for the same `git push` once more.
 - Commit signing is on globally over SSH (`gpg.format ssh`,
-  `user.signingkey ~/.ssh/id_ed25519.pub`). Every commit is Verified — do not disable it.
+  `user.signingkey ~/.ssh/id_ed25519.pub`). Every commit is Verified - do not disable it.
 - Driving several logged-in sessions at once (chrome-devtools MCP): `new_page` with
-  `isolatedContext: "<name>"` gives a fully separate cookie jar, IndexedDB and sessionStorage —
+  `isolatedContext: "<name>"` gives a fully separate cookie jar, IndexedDB and sessionStorage -
   i.e. a distinct device with its own MLS state and device id. Two contexts plus two accounts is
   the only way to exercise Welcome/epoch/decrypt paths from the outside. Note that `fill()` sets a
   value without firing the input events Svelte tracks; use `type_text` for composers and debounced
@@ -556,8 +556,8 @@ See [`cicd.md`](cicd.md) for the full CI/CD pipeline and [`infrastructure/docker
 ## Environment variables
 
 Two env files:
-- `frontend/.env` — build-time Vite variables (baked into the SvelteKit bundle)
-- `infrastructure/.env` — runtime variables for all Docker services
+- `frontend/.env` - build-time Vite variables (baked into the SvelteKit bundle)
+- `infrastructure/.env` - runtime variables for all Docker services
 
 See `infrastructure/.env.example` for the template.
 

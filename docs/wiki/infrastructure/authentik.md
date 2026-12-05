@@ -1042,7 +1042,7 @@ read from the host a client asks: the old name `auth.canari-emse.fr` still answe
 | Cercle (`cercle`) | `miconnect-cercle` | `7s6QrKeD...` | the cotisant gate OR `acces-cercle` (D43) | no |
 | MiGallery (`migallery`) | `miconnect-migallery` | `GMU5F3Dn...` | the cotisant gate OR `acces-migallery` (D43) | no |
 | MinoWiki (`mino-wiki`) | `miconnect-mino-wiki` | `nep2XHic...` | the cotisant gate OR `acces-mino-wiki` OR a `mino-*` group (D43, since 2026-11-27) | no |
-| Réseau MDE (`reseau`) | `miconnect-reseau` | `muAU7MIl...` | the group `acces-reseau` ONLY | no |
+| Réseau MDE (`reseau`) | `miconnect-reseau` | `muAU7MIl...` | the groups `acces-reseau` (admin) and `acces-reseau-lecture` (read-only) ONLY | no |
 | Sky (`sky`) | `miconnect-sky` | `JJqZZbhI...` | anybody signed in | yes |
 
 Archives MINO (`archives`, `miconnect-archives`) is RETIRED (owner, 2026-11-27): `state: absent` entries
@@ -1066,16 +1066,20 @@ The Rootz association's supervision console of the MDE network, a Python server 
   `name`, giving `firstName`/`lastName`). **`profile` is the console's OWN mapping,
   `miconnect-claim-reseau-profile`, not authentik's managed one**, which would send the name of EVERY
   group the person belongs to: it gives `name`, `given_name`, `preferred_username` and `groups`, the
-  last filtered to `["acces-reseau"]`. Nothing of the profile, the cursus, the school status, the
+  last filtered to the console's two groups, `acces-reseau` and `acces-reseau-lecture`: the claim is how
+  the console tells its admin role from its read-only one. Nothing of the profile, the cursus, the school status, the
   e-mail or any other membership (the id_token read in CI, for a member who holds another group too).
   `sub` is pinned to `hashed_user_id`, as on the three site providers. **`hashed_user_id` is not
   pairwise**: the same person has the same `sub` at every provider of this instance, so two services
   could join their records on it. Accepted (lead, 2026-11-25, on the security review): authentik
   2026.8 offers no pairwise subject mode, and every other mode it offers (uuid, username, e-mail) is
   as stable across services and more readable.
-- **The group `acces-reseau` alone admits**: one policy binding, order 0, no expression policy,
-  engine mode `all` (with one binding `any` and `all` agree; under `all` a binding added later can only
-  narrow who enters). The binding names `enabled: true` and `negate: false`, authentik's defaults,
+- **The groups `acces-reseau` and `acces-reseau-lecture` alone admit** (two roles since 2026-12-01,
+  owner: admin and read-only): one group binding each, orders 0 and 1, no expression policy, engine
+  mode `any`. It was `all` while there was one binding (with one binding they agree, and under `all` a
+  binding added later could only narrow who enters); with two group bindings `all` would demand BOTH
+  groups, so `any`, which admits exactly their union since every binding of the application is a group
+  binding. Each binding names `enabled: true` and `negate: false`, authentik's defaults,
   because an application with no enabled binding admits every account: a binding deleted, disabled or
   negated by hand is then a change the daily drift dry run reports and the next stable writes back
   (`test-blueprints.sh` plants the deletion and the disabling and reads each in the dry run).
@@ -1083,20 +1087,20 @@ The Rootz association's supervision console of the MDE network, a Python server 
   services (MiGallery, Le Cercle) and WP5 extends the SHAPE (a group `acces-<app>` per application),
   not the cotisant rule, to the others; an association's operator console is admitted by its operators'
   names alone. A person outside the group is refused at the authorization and is not shown the tile.
-- **The group is in the blueprint, its members are not.** An authentik administrator adds each Rootz
-  operator to `acces-reseau` by hand (Directory > Groups > `acces-reseau` > Users); no apply touches the
-  membership, and removing someone takes effect at their next sign-in.
+- **The groups are in the blueprint, their members are not.** An authentik administrator adds each Rootz
+  operator to `acces-reseau` or `acces-reseau-lecture` by hand (Directory > Groups > the group > Users);
+  no apply touches the membership, and removing someone takes effect at their next sign-in.
 - **The terms flow, like every provider.** The notice of `45-consent.yaml` does not name the console,
   by the owner's decision (2026-11-25, [item 12](../decisions/owner-decisions-of-2026-11-25.md)): an
   internal tool for a few hand-picked operators. The full text of `/legal/miconnect` names it since its
   minor revision of 2026-11-27, which asked nobody again
   ([decisions](../decisions/owner-decisions-of-2026-11-27.md)).
 - **The `groups` claim sees DIRECT membership only.** The mapping asks
-  `request.user.groups.filter(name="acces-reseau")`, the user's own groups: a member admitted through
-  a CHILD group of `acces-reseau` passes the binding (authentik's group binding follows the
-  hierarchy) but receives `groups: []`. Harmless while every operator is added to `acces-reseau`
-  itself, as the step below says; if the console ever gates on the claim, or operators are added
-  through a sub-group, the mapping must walk the parents (`all_groups()`).
+  `request.user.groups.filter(name=...)` for each of the two groups, the user's own groups: a member
+  admitted through a CHILD group of one of them passes the binding (authentik's group binding follows
+  the hierarchy) but receives `groups: []`. Harmless while every operator is added to one of the two
+  groups itself, as the step above says; since the console reads its role from the claim, operators
+  added through a sub-group would need the mapping to walk the parents (`all_groups()`).
 - **Its client secret** is generated by authentik when the first stable that carries the provider
   applies the blueprints, lives in MiConnect's database only, and reaches the console's host by a
   pipe, never a message ([MIGRATION](../../../infrastructure/MIGRATION.md#3-github-secrets), the row "MiConnect client of the Reseau console").
@@ -1108,10 +1112,11 @@ another application - to a person the console's group never admitted - verifies 
 alone; only `aud` and `iss` say it was issued for the console.
 
 `test-blueprints.sh` asserts all of it on a built instance (`RESEAU-APP-OK`): the fields, the mappings,
-the one binding, and, driven, a person outside the group refused by authentik's access-denied answer and
+the two bindings, and, driven, a person in neither group refused by authentik's access-denied answer and
 not listed, a member listed and given a code redeemed with the secret and the verifier only, into an
 id_token whose issuer ends in `/application/o/reseau/`, whose `sub` is the hashed user id and whose
-`groups` is `acces-reseau` alone. `test-refresh-gate.py` probes its
+`groups` is `acces-reseau` alone, and a read-only member given a code whose `groups` is
+`acces-reseau-lecture` alone. `test-refresh-gate.py` probes its
 closed refresh grant like the other gated providers'.
 
 #### Jeu BDE: made by hand, kept, written down as it runs (owner, 2026-11-30)
@@ -1456,6 +1461,26 @@ and `authentik/flows/stage.py` at the `version/2026.8.0` tag, not assumed):
   "You've logged out of Canari" - the MiConnect session SURVIVES. So the three Canari providers run
   `miconnect-invalidation-signout` (`40-authentication.yaml`), which binds authentik's own
   `default-invalidation-logout` (a `user_logout` stage).
+- **`canari-passing-leave`** (`40-authentication.yaml`, 2026-12-04) binds the same logout stage, then
+  a static redirect stage to the school CAS's logout. Named by no provider: only a passing
+  computer's sign-out reaches it by URL, when MiConnect's end-session cannot come back
+  ([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
+  `test-end-session.py` drives it and pins that no stage asks anything.
+- **The brand names its logout, `default-invalidation-flow`** (`70-brand.yaml`, 2026-12-04). Left
+  unset, `/flows/-/default/invalidation/` takes the first invalidation flow by slug the request may
+  run (`ToDefaultFlow` -> `Flow.with_policy`, ordered by slug) - which `canari-passing-leave` would
+  have become, signing every user out of the CAS. `test-end-session.py` asserts the resolution.
+  **Naming it is also a fallback for providers, and that changes one case**: in the pinned
+  `2026.8.6` image, the OIDC end-session view takes `provider.invalidation_flow or
+  brand.flow_invalidation` (`end_session.py`, and the same expression in SAML SLO `sp_slo.py` and
+  WS-Federation; the LDAP unbind slug and the session-end page's "sign out of authentik" link read
+  the brand flow too). A provider with NO invalidation flow, which answered `404` while the brand's
+  was unset, now runs `default-invalidation-flow` - a full MiConnect sign-out. Every
+  blueprint-managed provider names its own (`50-providers.yaml`: the three Canari providers
+  `miconnect-invalidation-signout`, the wiki `miconnect-invalidation-mino`, the five others
+  `default-provider-invalidation-flow`; the archives entry is `state: absent`), so none is
+  affected. Providers made by hand outside the blueprints were not listed: production was not read
+  for this.
 - **A `post_logout_redirect_uri` is refused without an `id_token_hint`** once the provider lists any
   `logout` redirect URI, and refused unless it matches one exactly (strict). The hint's expiry is
   NOT checked. Hence core-service returns MiConnect's id_token from `/api/auth/oidc/callback`, and
@@ -1475,7 +1500,10 @@ loses either, or the flow loses its logout stage.
 wiki ask again at their next sign-in (whether the wiki and the Archives, which carry a
 `logout_uri`, are also told by back-channel was not measured). And the school CAS keeps ITS OWN session: the next sign-in may go through CAS
 without a password, as the same CAS account. Choosing another CAS identity is CAS's sign-out, which
-Canari does not call.
+an ordinary Canari sign-out does not call. **A passing-computer ending does** (2026-12-04): MiConnect's
+end-session, then `https://cas.emse.fr/cas/logout`, which answers on its own page (it follows no
+`service` return); the Alumni (SAML) session is not ended
+([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
 
 **Applying it is a production write to the identity provider, owed to the user.** Like every
 blueprint change it is applied by the next STABLE release; a pre-release only dry-runs it. Until it
@@ -1573,15 +1601,15 @@ printed in full (the rollback):**
   info). **Applied the same day**: the file copied to `<miconnect-dir>/` (the previous one kept as
 `compose.yml.bak-2026-09-29`), `docker compose up -d`, both containers read back `info`, the
 `/authorize` probe answered `302` to `miconnect-auth` and no warning or error followed.
-- **Some CAS returns reach MiConnect with no code and no state (measured 2026-09-29, OPEN, a request
-  is with the DSI)**: `State check failed` on the OAuth callback, from a BARE callback URL (no `code`,
+- **Some CAS returns reach MiConnect with no code and no state (measured 2026-09-29, closed 2026-12-02; a request had gone
+  to the DSI)**: `State check failed` on the OAuth callback, from a BARE callback URL (no `code`,
   no `state`), i.e. the CAS sends the browser to the callback without answering the authorization
   request. The first reading ("1 in 6 users") was an over-count: about half of the failures are
   non-browser callers (server-to-server probes, the school's own test of the replaced callback), the
   rest are real browsers, where the flow heals itself once on most clients and a client CAN stay out
   after repeated failures. The log stops at a NUL byte, so nothing after the container restart can be
   counted and the events table records only successes. Nothing was changed on MiConnect or the CAS.
-  Open: [backlog](../backlog.d/p2-some-cas-returns-reach-miconnect-with-no-code-and-no-state-and-a-client-can.md).
+  Closed by the owner 2026-12-02, no change on our side: [cas-callback-state](cas-callback-state.md#closed-again-by-the-project-owner-2026-12-02-no-change-on-our-side).
 - The CAS source sends no PKCE although the CAS advertises `S256`; application launch URLs still name
   `mitv.fr` and `canari-emse.fr` hosts; names mix French and English (`Personnel de l'école`,
   `School Worker`, `Provider for Sky`); the Cercle's tokens live 30 s / 2 min where every other
@@ -1652,12 +1680,12 @@ decide from it, is measured on [profiles-and-access](../profiles-and-access.md#1
 
 ## See also
 
-- [`services/core-service.md`](../services/core-service.md) — OIDC callback, JWT issuance, auth verification
-- [`architecture.md`](../architecture.md) — Auth flow diagram, per-request auth
-- [`infrastructure/nginx.md`](nginx.md) — `auth_request` configuration
-- [`infrastructure/backup.md`](backup.md) — Backup and restore procedures
-- [`infrastructure/MIGRATION.md`](../../../infrastructure/MIGRATION.md) — Server bootstrap and migration
-- [`cas-callback-state.md`](cas-callback-state.md) — a CAS sign-in that returns with no `code` and no `state`: cause, setting, measurements
+- [`services/core-service.md`](../services/core-service.md) - OIDC callback, JWT issuance, auth verification
+- [`architecture.md`](../architecture.md) - Auth flow diagram, per-request auth
+- [`infrastructure/nginx.md`](nginx.md) - `auth_request` configuration
+- [`infrastructure/backup.md`](backup.md) - Backup and restore procedures
+- [`infrastructure/MIGRATION.md`](../../../infrastructure/MIGRATION.md) - Server bootstrap and migration
+- [`cas-callback-state.md`](cas-callback-state.md) - a CAS sign-in that returns with no `code` and no `state`: cause, setting, measurements
 
 ## The terms of use are a stage of the authorization flow (2026-10-16)
 

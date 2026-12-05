@@ -12,6 +12,7 @@ import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimatio
 vi.mock('$lib/minesweeper/api', () => ({
   startMinesweeperChallenge: vi.fn(),
   submitMinesweeperChallenge: vi.fn(),
+  reportMinesweeperChallengeStarted: vi.fn().mockResolvedValue(undefined),
   formatDurationMs: (ms: number) => `${ms}ms`,
   MinesweeperBannedError: class extends Error {},
   MinesweeperUpdateRequiredError: class extends Error {},

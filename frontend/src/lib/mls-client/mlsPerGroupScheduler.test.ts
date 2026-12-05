@@ -45,6 +45,25 @@ describe('the drain summary line', () => {
   });
 });
 
+describe('a commit settled outside the queue (an external join)', () => {
+  it("wakes that group's frame waiters, and only that group's", async () => {
+    const scheduler = new MlsPerGroupScheduler('web');
+    let woke = false;
+    let otherWoke = false;
+    void scheduler.whenGroupFrameApplied('group-a').then(() => (woke = true));
+    void scheduler.whenGroupFrameApplied('group-b').then(() => (otherWoke = true));
+    expect(scheduler.groupFrameWaiterCount).toBe(2);
+
+    scheduler.noteGroupCommitSettled('group-a');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(woke).toBe(true);
+    expect(otherWoke).toBe(false);
+    expect(scheduler.groupFrameWaiterCount).toBe(1);
+  });
+});
+
 describe('a group-idle wait when the client ends', () => {
   it('is rejected, pending or asked after, so nothing waits for a drain that will never run', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});

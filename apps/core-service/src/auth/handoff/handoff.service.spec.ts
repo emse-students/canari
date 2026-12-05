@@ -30,8 +30,9 @@ const keyB64 = (curve = 'P-256') =>
     .privateKey.export({ format: 'der', type: 'pkcs8' })
     .toString('base64');
 
+/** A fixture, not the contract: Le Cercle's flag is held OFF here so the refusal of a flag that is off stays pinned. */
 const SITES: EcosystemSiteContract[] = ECOSYSTEM_SITES.map((s) =>
-  s.id === 'migallery' || s.id === 'sky' ? { ...s, handoff: true } : s
+  s.id === 'le-cercle' ? { ...s, handoff: false } : s
 );
 
 /** MiConnect lets everybody in: the mint's own rules are what these cases pin. */
@@ -171,14 +172,20 @@ describe('HandoffService', () => {
     }
   );
 
-  it('the contract registry mints for MiGallery only (owner, 2026-11-14); every other flag is off', async () => {
+  it('the contract registry mints for MiGallery (2026-11-14), Le Cercle and Sky (2026-12-03), and never for Portail-etu', async () => {
     const service = new HandoffService(undefined, OPEN);
     await expect(service.mint('user-a', 'migallery', '/')).resolves.toMatchObject({
       url: expect.stringMatching(/^https:\/\/gallery\.mitv\.fr\/auth\/handoff#/),
     });
-    for (const aud of ['le-cercle', 'sky']) {
-      await expect(service.mint('user-a', aud, '/')).rejects.toBeInstanceOf(BadRequestException);
-    }
+    await expect(service.mint('user-a', 'le-cercle', '/')).resolves.toMatchObject({
+      url: expect.stringMatching(/^https:\/\/cercle\.emse\.fr\/auth\/handoff#/),
+    });
+    await expect(service.mint('user-a', 'sky', '/')).resolves.toMatchObject({
+      url: expect.stringMatching(/^https:\/\/sky\.emse\.fr\/auth\/handoff#/),
+    });
+    await expect(service.mint('user-a', 'portail-etu', '/')).rejects.toBeInstanceOf(
+      BadRequestException
+    );
   });
 
   describe("MiConnect's door (F3-bound)", () => {

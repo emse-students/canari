@@ -7,6 +7,7 @@
  */
 import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
+import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
 import { forgetSeenPosts } from '$lib/posts/seenPosts.svelte';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
@@ -67,6 +68,8 @@ import {
   isExpectedLoginOutcome,
   isVaultRefusal,
   loginErrorCode,
+  refineSealedStateFailure,
+  signsOutOnPurpose,
 } from './loginErrors';
 import {
   SavedStateUnopenedError,
@@ -94,8 +97,19 @@ import {
   revokedDeviceOfEndedSession,
   signOutGeneration,
 } from '$lib/stores/auth';
+import { carryPassingNotice, owePassingLeave } from '$lib/stores/passingLeave';
 import { IdentitySplitError, isIdentitySplit } from '$lib/stores/tokenIdentity.svelte';
-import { bindCurrentSessionDevice } from '$lib/services/authSessions';
+import {
+  bindCurrentSessionDevice,
+  DeviceBindingRefusedError,
+  type DeviceBindingRefusal,
+} from '$lib/services/authSessions';
+import {
+  bindMustPrecedePublishing,
+  forgetVisitorAccount,
+  isVisitorAccount,
+  noteDeviceBound,
+} from '$lib/stores/visitorSession';
 import { ensureRestoreKey } from '$lib/services/restoreCredential';
 import {
   clearRestoreKey,
@@ -159,6 +173,7 @@ import {
 import { endSessionStatePersister, whenEndedSessionStateWritten } from './sessionStatePersisterEnd';
 import { forgetRefusedRotationReloads } from '$lib/mls-client/refusedRotationReloads';
 import { disarmForegroundRerun } from '$lib/mls-client/initializeConnection';
+import { topUpKeyPackagesOnLowSignal } from '$lib/mls-client/keyPackageTopUp';
 import {
   setupMessageHandler,
   openGatewayConnection,
@@ -204,6 +219,15 @@ import {
   throwIfPinSessionRefused,
 } from './pinSessionRefusal';
 import { notePinProven } from '$lib/utils/pinFirstSetup';
+import {
+  forgetPinSaltSealedUnder,
+  notePinSaltSealedUnder,
+  readPinSaltSealedUnder,
+  sealedStateCause,
+} from '$lib/utils/pinSaltSealedUnder';
+import { holdResealOwed, releaseResealOwed, resealOwedElsewhere } from '$lib/utils/resealOwedLock';
+import { pinSaltFingerprint } from './pinReset';
+import { resealAfterResetElsewhere, type ResealOutcome } from './pinResetReseal';
 import {
   revokedWipeScope,
   wipeAccountOfRevokedDevice,
@@ -827,6 +851,7 @@ async function eraseAccountRecordsLocally(
   localStorage.removeItem(ACCOUNT_KEY.syncGuideSeen(userIdToReset));
   forgetConversationNicknames(userIdToReset);
   forgetConversationPins(userIdToReset);
+  void forgetGroupNameMirror(userIdToReset);
   void forgetSeenPosts(userIdToReset);
   clearConversationAnchors();
 
@@ -913,6 +938,13 @@ export async function releaseDeletedAccountImpl(
 let revokedDeviceWipe: Promise<void> | null = null;
 
 /**
+ * How far the running reset got: whether its `clearAuth` - the server-side end of the session - has
+ * run. Read by a passing-computer ending once the reset settles, run or joined, so the session is
+ * ended whatever the reset did and never twice ({@link endVisitorSessionImpl}).
+ */
+let revokedDeviceWipeProgress: { authCleared: boolean } = { authCleared: false };
+
+/**
  * The devices (`userId:deviceId`) a revoked-device reset has COMPLETED for in this page. A fact, not a
  * window: a discoverer arriving after the reset finished - a late `device_revoked` frame, a replay of
  * the session-expired verdict to a handler registered late - finds its device here and erases nothing
@@ -925,6 +957,13 @@ const revokedDevicesReset = new Set<string>();
 function storedDeviceIdOf(userId: string): string | null {
   return userId ? localStorage.getItem(ACCOUNT_KEY.deviceId(userId)) : null;
 }
+
+/**
+ * Why a device's local state is being erased whole: its owner revoked it (`revoked`), or it was a
+ * passing-computer sign-in whose session ended (`visitor`, docs/wiki/visitor-sign-in.md). ONE reset
+ * for both - only the log and the sign-out's stated cause differ.
+ */
+export type DeviceWipeCause = 'revoked' | 'visitor';
 
 /**
  * Returns a revoked device to a fresh install, whatever discovered the revocation.
@@ -954,7 +993,11 @@ function storedDeviceIdOf(userId: string): string | null {
  * had just been returned to a fresh install. `tearDownLiveSession` is that step done properly, and
  * it runs BEFORE the first delete rather than alongside it.
  */
-export async function wipeRevokedDevice(ctx: SessionContext, cb: ChatSessionCallbacks) {
+export async function wipeRevokedDevice(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  why: DeviceWipeCause = 'revoked'
+) {
   if (revokedDeviceWipe) {
     cb.log('[SECURITY] Revoked-device reset already running - joined, not run twice.');
     return revokedDeviceWipe;
@@ -963,10 +1006,17 @@ export async function wipeRevokedDevice(ctx: SessionContext, cb: ChatSessionCall
   const device = `${ctx.getUserId()}:${storedDeviceIdOf(ctx.getUserId()) ?? ''}`;
   if (revokedDevicesReset.has(device)) {
     cb.log('[SECURITY] Revoked-device reset already done for this device - nothing erased again.');
+    // Nothing ran HERE, so nothing ended the session here: a passing ending reads this and ends it.
+    revokedDeviceWipeProgress = { authCleared: false };
     return;
   }
-  cb.log('[SECURITY] Revoked-device reset starting.');
-  revokedDeviceWipe = runRevokedDeviceWipe(ctx, cb);
+  cb.log(
+    why === 'visitor'
+      ? '[VISITOR] Passing-computer reset starting - this browser keeps nothing of the account.'
+      : '[SECURITY] Revoked-device reset starting.'
+  );
+  revokedDeviceWipeProgress = { authCleared: false };
+  revokedDeviceWipe = runRevokedDeviceWipe(ctx, cb, why, revokedDeviceWipeProgress);
   try {
     await revokedDeviceWipe;
     revokedDevicesReset.add(device);
@@ -976,7 +1026,12 @@ export async function wipeRevokedDevice(ctx: SessionContext, cb: ChatSessionCall
 }
 
 /** The ordered steps of {@link wipeRevokedDevice}; the order is the mechanism. */
-async function runRevokedDeviceWipe(ctx: SessionContext, cb: ChatSessionCallbacks) {
+async function runRevokedDeviceWipe(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  why: DeviceWipeCause,
+  progress: { authCleared: boolean }
+) {
   // BEFORE THE FIRST STEP, BECAUSE THE FIRST STEP IS WHAT OPENS THE DOOR. `tearDownLiveSession`
   // sets `isLoggedIn` false, and that is one of the three flags `loginImpl` reads to decide nobody
   // owns the flow - so the wipe was itself the event that let a login start and undo it. Measured on
@@ -991,6 +1046,15 @@ async function runRevokedDeviceWipe(ctx: SessionContext, cb: ChatSessionCallback
   // what this spans - and being released in `finally`, it can never leave a real user locked out.
   ctx.setWipingRevokedDevice(true);
   try {
+    // A PASSING ACCOUNT'S SIGN-OUT FROM ITS IDENTITY PROVIDERS IS OWED BEFORE ANYTHING IS ERASED (P1,
+    // 2026-12-04): recorded durably, so a tab closed at any point of this reset still leaves at the
+    // next load, and the factory wipe below keeps the marker and the id_token it needs (an allowlist).
+    // Without it MiConnect and the school CAS stayed signed in and the next "Se connecter" opened the
+    // account that had left. Asked of the account, not only of the cause: a `device_revoked` frame on a
+    // passing tab resets it as `revoked`. The mark is still here: this reset is what removes it.
+    // The account is the session's, or - before any login named it (a cold start) - the saved one.
+    const resetAccount = ctx.getUserId() || currentUserId() || '';
+    if (why === 'visitor' || isVisitorAccount(resetAccount)) owePassingLeave();
     void tearDownLiveSession(ctx, cb, 'revoked');
     ctx.resetMls();
     const userId = ctx.getUserId();
@@ -1003,9 +1067,16 @@ async function runRevokedDeviceWipe(ctx: SessionContext, cb: ChatSessionCallback
     // THE SCOPE IS READ FIRST, while every record the answer reads is still in place - and it decides
     // what the session end erases (round 7): the ONE-account wipe needs the device id and the at-rest
     // marker to name the account's keystore entry, so the session end leaves them to it.
+    //
+    // ONE QUESTION FOR EVERY CAUSE (review of #4427): whether another account lives in this browser or
+    // install is a fact `revokedWipeScope` reads from the device identities it recorded - a passing
+    // computer beside its owner's account, revoked by a frame, a sweep or the owner's phone, erases the
+    // passing account alone; a browser that keeps nothing else is returned to a fresh one.
     const scope = await revokedWipeScope(userId);
     await endAccountSessionLocally(ctx, userId, cb, { eraseAccountRecords: scope === 'install' });
-    await clearAuth('device-revoked');
+    if (why === 'visitor') await clearAuth('visitor-ended');
+    else await clearAuth('device-revoked');
+    progress.authCleared = true;
     if (scope === 'install') {
       await wipeDeviceToFactory();
     } else {
@@ -1099,7 +1170,20 @@ export async function settleSessionEndByRevocationImpl(
   account: string
 ): Promise<boolean> {
   const revoked = revokedDeviceOfEndedSession();
-  if (!revoked) return false;
+  if (!revoked) {
+    // A PASSING-COMPUTER SESSION THAT ENDED, WHATEVER ENDED IT - its sign-out elsewhere, a revocation,
+    // its deadline, or a browser closed since (its session cookie is gone): the server has ended
+    // its device, and this browser keeps nothing of the account (docs/wiki/visitor-sign-in.md). The
+    // mark was written from the server's sign-in answer, so it is a fact about THIS account here.
+    if (account && isVisitorAccount(account)) {
+      cb.log(
+        `[VISITOR] The passing-computer session of ${account.slice(0, 8)} has ended - erasing this browser's copy.`
+      );
+      await endVisitorSessionImpl(ctx, cb, account);
+      return true;
+    }
+    return false;
+  }
   if (!account) {
     cb.log(
       '[SECURITY] Session ended by a device revocation, but no account is known on this device - nothing to reset.'
@@ -1136,6 +1220,102 @@ export async function settleSessionEndByRevocationImpl(
   );
   await wipeRevokedDevice(ctx, cb);
   return true;
+}
+
+/**
+ * Ends a PASSING-COMPUTER session on this browser (docs/wiki/visitor-sign-in.md): the ONE device reset
+ * ({@link wipeRevokedDevice}, cause `visitor`, scoped to the account) - whose own `clearAuth` ends the
+ * session on the server, and the server's outbox then retires the device - followed by the removal of
+ * the account's passing mark, once nothing of the account is left for it to name.
+ *
+ * THE SESSION ENDS WHATEVER THE RESET DID (review of #4427): a reset that threw before its `clearAuth`,
+ * or one found already done for this account (a second sign-out at the PIN gate, after the first
+ * erased the device id), still owes the server-side end - it is run here, in `finally`, exactly when
+ * the reset did not run it.
+ *
+ * @throws Whatever the reset throws - the caller accuses it; a passing computer whose stores remain is
+ *   never a silent outcome.
+ */
+export async function endVisitorSessionImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  account: string
+): Promise<void> {
+  if (ctx.getUserId() !== account) ctx.setUserId(account);
+  // Read after the reset settles: a fresh run replaces the object, a joined one reports the run joined.
+  let progress: { authCleared: boolean } = { authCleared: false };
+  try {
+    const run = wipeRevokedDevice(ctx, cb, 'visitor');
+    progress = revokedDeviceWipeProgress;
+    await run;
+    forgetVisitorAccount(account);
+    cb.log(
+      `[VISITOR] Passing-computer session of ${account.slice(0, 8)} ended - nothing of it remains here.`
+    );
+  } finally {
+    if (!progress.authCleared) {
+      cb.log(
+        `[VISITOR] The reset did not end the session of ${account.slice(0, 8)} - ending it on the server now.`
+      );
+      await clearAuth('visitor-ended');
+    }
+  }
+}
+
+/**
+ * Answers a binding core-service refused because the DEVICE cannot be this session's
+ * (`device-retiring`, `passing-device-fixed`; review of #4427), and returns the failure the login
+ * throws. Both say the same thing about this browser's device: it is, or is about to be, retired -
+ * its retirement is queued, or the passing session's ending will retire the device it already names
+ * and this one would be left to nobody. So it is reset exactly as a revoked device is
+ * ({@link wipeRevokedDevice}: the session is ended on the server, then everything local goes), and
+ * the next sign-in enrols a fresh device id. The server's typed answer IS the revocation check: it
+ * knows the queued retirement, the client's own gate could not.
+ */
+export async function resetRefusedDeviceImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  refusal: Exclude<DeviceBindingRefusal, 'device-held-durably'>
+): Promise<LoginFailure> {
+  const account = ctx.getUserId();
+  const passing = isVisitorAccount(account);
+  cb.log(
+    `[VISITOR] Device binding refused (${refusal}) - this device is reset and the next sign-in ` +
+      `enrols a fresh one.`
+  );
+  await wipeRevokedDevice(ctx, cb, passing ? 'visitor' : 'revoked');
+  if (passing) forgetVisitorAccount(account);
+  return new LoginFailure(
+    'device_revoked',
+    refusal === 'device-retiring'
+      ? m.auth_device_retiring_reset()
+      : m.auth_visitor_device_changed_reset()
+  );
+}
+
+/**
+ * Answers `device-held-durably` (review of #4427): a PASSING session asked for the device an ordinary
+ * session of the account holds, so this browser keeps the account durably - the refusal the callback
+ * and every refresh make (`refuseVisitorOnDurableBrowser`), met here because the client's own marks
+ * could not see it. The passing session is ended on the server and its mark forgotten; nothing local
+ * is wiped, since the device is the durable session's. Returns the failure the login throws.
+ */
+export async function refuseDurablyHeldBindingImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks
+): Promise<LoginFailure> {
+  const account = ctx.getUserId();
+  cb.log(
+    `[VISITOR] Device binding refused (device-held-durably) - the passing session of ` +
+      `${account.slice(0, 8)} is ended, nothing local is touched.`
+  );
+  forgetVisitorAccount(account);
+  // The person asked for a passing sign-in: its identity providers are signed out as for any passing
+  // ending, and the refusal's sentence is carried to `/login` across that leave (review of #4438).
+  owePassingLeave();
+  carryPassingNotice('visitor-refused');
+  await clearAuth('visitor-ended');
+  return new LoginFailure('visitor_refused', m.auth_visitor_refused_durable());
 }
 
 /**
@@ -1176,6 +1356,83 @@ function releaseLoginStoppedBySignOut(
   // after its final write), and the next sign-in may have built its own since - which is not ours.
   if (client) ctx.resetMls(client);
   cb.log('[INIT] Stopped login released its socket and its MLS client.');
+}
+
+/**
+ * What a processed Welcome owes the conversation layer (`IMlsService.onWelcomeProcessed`): a row for
+ * a group the map lacks, the fresh join's reconciliation, and a FORCED history load of the group.
+ *
+ * The forced load is also what reads the frames an archive replay left alone while the group was
+ * not held (`replayConversationHistory`, "held: false"): a device admitted at epoch N whose replay
+ * ran before its Welcome landed consumed nothing, and this load is the replay that reads them, the
+ * moment the join they waited on has landed - and it is asked even when the row write or the
+ * reconciliation before it throws. Exported so that guarantee is pinned by a test
+ * (`welcomeProcessedReplay.test.ts`) rather than left to the text of `loginImpl`.
+ */
+export async function answerWelcomeProcessed(
+  mlsService: IMlsService,
+  ctx: Pick<SessionContext, 'getUserId'>,
+  cb: Pick<
+    ChatSessionCallbacks,
+    | 'log'
+    | 'conversations'
+    | 'saveConversation'
+    | 'loadAndRestoreConversations'
+    | 'onLoadHistoryForConversation'
+  >,
+  groupId: string | undefined,
+  installed: boolean | undefined
+): Promise<void> {
+  if (groupId) {
+    cb.log(`[SYNC] Welcome processed for ${groupId}, refreshing...`);
+    // THE LOAD BELOW IS OWED WHATEVER HAPPENS HERE: a row that could not be saved or a
+    // reconciliation that threw must not cost the replay the landing exists to fire - the frames
+    // an earlier replay left unconsumed (`held: false`) are read by it and by nothing else.
+    try {
+      if (!cb.conversations.has(groupId)) {
+        // THE ENVELOPE'S GROUP ID, WHICH IS NOT ALWAYS THE JOINED ONE - that difference is the
+        // only reason this branch exists, and it used to answer it with the worst row of the
+        // thirteen: the raw id as the display name, and `group` asserted whatever the id said.
+        // There is nothing here but the id, so the id is what the identity is read from.
+        cb.conversations.set(
+          groupId,
+          buildConversationRow({
+            id: groupId,
+            lifecycle: 'active',
+            identity: deriveConversationIdentity(groupId, ctx.getUserId(), groupId),
+          })
+        );
+        await cb.saveConversation(groupId);
+        // A burst of Welcomes is folded into ONE queued restore, so its failure is one line,
+        // not one per Welcome.
+        await reportRejectionOnce(cb.loadAndRestoreConversations(), (e) =>
+          cb.log(`[WARN] Error resyncing convs (Welcome): ${e}`)
+        );
+      }
+      // FRESH JOIN: the Welcome lands us at the current epoch with no pre-join history, and our
+      // own reconciliation is what brings it - the inviter's push carries the conversation's
+      // state and no message since 2026-11-17, and a device it never reached is owed even that
+      // (`registerOwed.ts`: this probe asks for it). Run for every Welcome that INSTALLED the
+      // group - a fact the handler records (`noteWelcomeInstalled`), not the row: inside the
+      // branch above it ran only when the envelope's id differed from the joined one, because the
+      // Welcome handler has already written the joined group's row by the time this callback
+      // runs. A redelivered Welcome of a group already held joins nothing and asks nothing.
+      if (installed) await reconcileGroup(mlsService, groupId, cb.log);
+    } catch (e) {
+      cb.log(
+        `[WARN] [SYNC] Welcome of ${groupId}: the row or the reconciliation failed - the history load still runs: ${String(e)}`
+      );
+    }
+    // FORCED, NEVER JOINED: a load of this group already in flight started before the Welcome
+    // installed it (a press in the gap), so it asked for a state this device did not hold yet
+    // and its answer cannot cover the fresh join this call exists for.
+    cb.onLoadHistoryForConversation(groupId, groupId, { force: true }).catch((e) =>
+      cb.log(`[WARN] Error refreshing conv ${groupId}: ${e}`)
+    );
+  } else {
+    cb.log('[SYNC] Welcome processed, refreshing conversations...');
+    cb.loadAndRestoreConversations().catch((e) => cb.log(`[WARN] Error refreshing convs: ${e}`));
+  }
 }
 
 /**
@@ -1695,6 +1952,9 @@ export async function loginImpl(
     // registration, `REGISTER_DEVICE` refuses a revoked id on the server's own authority. So the
     // overlap moves work, and moves no decision.
     let revocationAnswer: Promise<boolean> | null = null;
+    // The PIN salt this unlock derived its key with, kept for the sealing-salt record
+    // (`pinSaltSealedUnder.ts`): written once the state opened, read when it did not.
+    let unlockSalt: string | null = null;
 
     // Biometric mode & vault-based login: skip server-side PIN verification.
     // The keystore (retrieve_device_key → BiometricPrompt) or the encrypted
@@ -1743,6 +2003,7 @@ export async function loginImpl(
           // gate the derived key went through. A key the keystore lost is typed here, so a wrong PIN
           // is still reported as one (the read is awaited only after the check).
           deriveDeviceKey: async (salt) => {
+            unlockSalt = salt;
             if (atRestScheme !== 'hardware') return deriveDeviceKeyB64(userIdForPin, pin, salt);
             try {
               return await readHardwareHeldKey(tauriHardwareKeyPort, userIdForPin, cb.log);
@@ -1969,7 +2230,25 @@ export async function loginImpl(
         reason instanceof SavedStateOfAnotherAccountError ||
         reason instanceof MlsStateWriteRefusedError
       ) {
-        throw savedStateFailure(reason);
+        const failure = savedStateFailure(reason);
+        // A PIN-DERIVED KEY THE STATE REFUSES: reset elsewhere, or changed elsewhere? The salt the
+        // state was sealed under says, and only it (`pinSaltSealedUnder.ts`).
+        if (unlockSalt !== null && atRestScheme === 'pin-derived') {
+          // The lock is asked only for a failure the refinement reads - the two sealed-state codes.
+          const sealedState =
+            failure.code === 'local_state_sealed_under_old_pin' ||
+            failure.code === 'local_state_unopenable';
+          throw refineSealedStateFailure(
+            failure,
+            sealedStateCause(
+              readPinSaltSealedUnder(localStorage, ctx.getUserId()),
+              await pinSaltFingerprint(unlockSalt)
+            ),
+            cb.log,
+            sealedState && (await resealOwedElsewhere(ctx.getUserId(), cb.log))
+          );
+        }
+        throw failure;
       }
       // Empty keystore on biometric path: no key stored yet (first launch or
       // keystore was wiped). Surface a clean message and let the caller recover.
@@ -2028,6 +2307,33 @@ export async function loginImpl(
     ctx.setStorage(storageSettled.value);
     ctx.setMyDeviceId(mlsService.getDeviceId());
     cb.log(`MLS identity initialised (device: ${ctx.getMyDeviceId()})`);
+    // A PASSING COMPUTER NAMES ITS DEVICE TO ITS SESSION BEFORE IT PUBLISHES ANYTHING: the session's
+    // ending retires the device it is bound to (docs/wiki/visitor-sign-in.md), so a key package
+    // published by an unnamed device would be a device nothing ends - the orphan this exists to stop.
+    // Awaited, and a refusal fails the login: nothing is published past this line without the binding.
+    // An offline session binds on promotion, before its connection publishes (`promoteOfflineSession`).
+    // THE SAME FOR AN ORDINARY SESSION THAT TOOK A PASSING DEVICE OVER (review of #4427): the passing
+    // session still names this device until this binding ends it, and its deadline would retire it.
+    if (!offlineSession && bindMustPrecedePublishing(ctx.getUserId())) {
+      cb.log(
+        isVisitorAccount(ctx.getUserId())
+          ? '[VISITOR] Naming this device to its passing session before anything is published.'
+          : '[VISITOR] Naming the passing device this sign-in took over before anything is published.'
+      );
+      try {
+        await bindCurrentSessionDevice(ctx.getMyDeviceId());
+      } catch (e) {
+        // A TYPED REFUSAL IS ANSWERED, NEVER LEFT AS A FAILED LOGIN WITH NO WHY (review of #4427).
+        if (!(e instanceof DeviceBindingRefusedError)) throw e;
+        if (e.refusal === 'device-held-durably') throw await refuseDurablyHeldBindingImpl(ctx, cb);
+        withdrawLandingPreview(`device binding refused (${e.refusal})`);
+        if (landingPreview) await landingPreview;
+        startOwnWipe();
+        throw await resetRefusedDeviceImpl(ctx, cb, e.refusal);
+      }
+      noteDeviceBound(ctx.getUserId());
+      stopIfSignedOut('visitor-device-binding');
+    }
     console.log(
       `[INIT] MLS initialized for userId=${ctx.getUserId()} device=${ctx.getMyDeviceId()}`
     );
@@ -2091,6 +2397,10 @@ export async function loginImpl(
 
     ctx.setIsLoggedIn(true);
     thisLoginWentLive = true;
+    if (unlockSalt !== null && atRestScheme === 'pin-derived') {
+      // The state OPENED under this salt: the fact the gate reads after a reset elsewhere.
+      recordPinSaltSealedUnder(ctx.getUserId(), unlockSalt, cb.log);
+    }
     saveUserLocally({ id: ctx.getUserId(), admin: isGlobalAdmin() });
     ctx.setIsMessagingInitializing(true);
     // THE BOOT MEASUREMENT ENDS EXACTLY WHERE THE CATCH-UP ONE BEGINS, on the same line, so the two
@@ -2125,7 +2435,7 @@ export async function loginImpl(
     mlsService.logKeyPackageCensus();
 
     // Fire-and-forget: saveDeviceKey is independent of conversation loading.
-    // The device key is always saved — on Tauri it feeds push_context.json for
+    // The device key is always saved - on Tauri it feeds push_context.json for
     // background FCM decryption; on web it powers auto-login.
     // Biometric mode derives nothing: the keystore holds the key, so there is nothing to vault.
     //
@@ -2184,7 +2494,7 @@ export async function loginImpl(
     // fully functional, it simply shows as a row of its own - so a failure is
     // reported and dropped rather than delaying a screen the user is waiting on.
     // Skipped offline: there is no token yet, and promoteOfflineSession re-runs it.
-    if (!offlineSession) {
+    if (!offlineSession && !bindMustPrecedePublishing(ctx.getUserId())) {
       void bindCurrentSessionDevice(ctx.getMyDeviceId()).catch((e) =>
         cb.log(`[WARN] Session/device binding failed: ${String(e)}`)
       );
@@ -2535,22 +2845,45 @@ export async function loginImpl(
 
     // EVERYTHING FROM HERE TO THE FCM MERGE IS ONE SPAN, and a deep-link landing must not conclude
     // anything about this device's conversations until it closes. The restore below marks itself
-    // finished the moment IndexedDB is read, which is BEFORE `consumeFcmCache` writes the
-    // placeholder for a group joined in the background - so a tap on a first message from a new
-    // correspondent used to see a settled map without its target and abandon, milliseconds early.
-    // Opened BEFORE the restore rather than around the cache alone: the two are separated by
-    // awaits, and a gap between them is the whole defect in miniature.
+    // finished the moment IndexedDB is read, and the push cache's rows reach the map only with the
+    // merge at the end - so a tap on a first message from a new correspondent used to see a settled
+    // map without its target and abandon, milliseconds early. Opened BEFORE the cache and the
+    // restore rather than around one of them: they are separated by awaits, and a gap between them
+    // is the whole defect in miniature.
     cb.beginConversationSource();
     try {
-      // The local preview's write lands BEFORE the rebuild, never after it: a row it added after
-      // the restore would be a stale copy the restore no longer knows about. Long settled by now
-      // on every path - it is one store read, and the gateway was awaited since.
-      if (landingPreview) await landingPreview;
-      stopIfSignedOut('landing-preview');
-      // Load conversations first: consumeFcmCache can access
-      // the conversations Map via addMessageToChat once it is populated.
-      beginStartupCatchupPhase('load_conversations');
+      // THE ROW-SEEDING HOLD ENDS IN THE `finally` BELOW, whichever line of this block throws - a
+      // sign-out stop at the landing preview or the push cache included, not only a failed restore.
+      let fcmInjected: Awaited<ReturnType<typeof consumeFcmCache>> = {
+        messages: [],
+        placeholders: new Map<string, PushPlaceholder>(),
+      };
       try {
+        // The local preview's write lands BEFORE the rebuild, never after it: a row it added after
+        // the restore would be a stale copy the restore no longer knows about. Long settled by now
+        // on every path - it is one store read, and the gateway was awaited since.
+        if (landingPreview) await landingPreview;
+        stopIfSignedOut('landing-preview');
+        // THE PUSH CACHE IS WRITTEN TO THE STORE BEFORE THE RESTORE, AND SO BEFORE THE BOOT DRAIN THE
+        // RESTORE'S SEEDING ISSUES (`notifyConversationRowsSeeded` -> the pull). A message the push
+        // service already showed and cached is then a STORED row when the drain delivers its body:
+        // `batchAddMessages` settles it as an upgrade and announces nothing. In the other order the
+        // drain stored the bodies first, announced them as new arrivals - a second banner for each
+        // message the push had already raised - and the cache's previews were then dropped as
+        // "already a full envelope" (owner's Pixel log, 2026-12-01, docs/wiki/frontend/mobile.md,
+        // "A message the push showed is not announced again at the boot"). The writes are the store's
+        // own compare-and-set (`previewMayReplace`): a preview never replaces a body, whatever order.
+        // THE PLACEHOLDERS TRAVEL WITH THE MESSAGES: the restore below reads the placeholder row for
+        // a group joined in the background, so a first message from a new correspondent has its row.
+        beginStartupCatchupPhase('fcm_cache');
+        fcmInjected = await consumeFcmCache(
+          ctx.getDeviceKey(),
+          ctx.getStorage()!,
+          ctx.getUserId()
+        ).catch(() => ({ messages: [], placeholders: new Map<string, PushPlaceholder>() }));
+        endStartupCatchupPhase({ messageCount: fcmInjected.messages.length });
+        stopIfSignedOut('fcm-cache');
+        beginStartupCatchupPhase('load_conversations');
         await cb.loadAndRestoreConversations();
       } finally {
         // THE HOLD ARMED ABOVE ENDS HERE AT THE LATEST, so it terminates on a proof - this line -
@@ -2560,8 +2893,9 @@ export async function loginImpl(
       }
       stopIfSignedOut('load-conversations');
       // THE MAILBOX IS DRAINED BEFORE ANYTHING BELOW, as it was when the pull ran ahead of the
-      // restore: the outbox reconcile, the push cache merge and the restore verdict all read the
-      // conversations as the queue left them. Started by the seeding, so it never waits on itself.
+      // restore: the outbox reconcile, the push cache's memory merge and the restore verdict all read
+      // the conversations as the queue left them. Started by the seeding, so it never waits on itself.
+      // (The push cache's STORE write is no longer below: it precedes the restore, see above.)
       if (bootCatchUp) await bootCatchUp;
       stopIfSignedOut('boot-catch-up');
       {
@@ -2584,17 +2918,9 @@ export async function loginImpl(
       await applyOutboxPendingStatuses();
       stopIfSignedOut('outbox-statuses');
 
-      beginStartupCatchupPhase('fcm_cache');
-      // THE PLACEHOLDERS TRAVEL WITH THE MESSAGES, and at login as much as on resume: the
-      // conversations were loaded from storage a few lines above, which is BEFORE this call writes
-      // the placeholder for a group joined in the background - so a first message from a new
-      // correspondent has no conversation in the map here either.
-      const fcmInjected = await consumeFcmCache(
-        ctx.getDeviceKey(),
-        ctx.getStorage()!,
-        ctx.getUserId()
-      ).catch(() => ({ messages: [], placeholders: new Map<string, PushPlaceholder>() }));
-      stopIfSignedOut('fcm-cache');
+      // THE PUSH CACHE WAS WRITTEN TO THE STORE BEFORE THE RESTORE (above); this hands the same rows
+      // to the map for what the restore could not show - a row past the restored window. A row the
+      // drain already upgraded is found and left: a preview never draws over a body.
       if (fcmInjected.messages.length > 0) {
         const mergedCount = mergeFcmMessagesIntoConversations(
           fcmInjected.messages,
@@ -2604,9 +2930,6 @@ export async function loginImpl(
         );
         cb.log(`[FCM_CACHE] ${mergedCount} message(s) merged in memory at login`);
       }
-      endStartupCatchupPhase({
-        messageCount: fcmInjected.messages.length,
-      });
     } finally {
       // A throw anywhere in the span still has to release the landing, or a failed restore would
       // leave every deep link waiting for a source that is never coming back.
@@ -2657,52 +2980,22 @@ export async function loginImpl(
     // calling it here before the WebSocket is opened is redundant.
 
     if ('onWelcomeProcessed' in mlsService) {
-      (mlsService as any).onWelcomeProcessed(async (groupId?: string, installed?: boolean) => {
-        if (groupId) {
-          cb.log(`[SYNC] Welcome processed for ${groupId}, refreshing...`);
-          if (!cb.conversations.has(groupId)) {
-            // THE ENVELOPE'S GROUP ID, WHICH IS NOT ALWAYS THE JOINED ONE - that difference is the
-            // only reason this branch exists, and it used to answer it with the worst row of the
-            // thirteen: the raw id as the display name, and `group` asserted whatever the id said.
-            // There is nothing here but the id, so the id is what the identity is read from.
-            cb.conversations.set(
-              groupId,
-              buildConversationRow({
-                id: groupId,
-                lifecycle: 'active',
-                identity: deriveConversationIdentity(groupId, ctx.getUserId(), groupId),
-              })
-            );
-            await cb.saveConversation(groupId);
-            // A burst of Welcomes is folded into ONE queued restore, so its failure is one line,
-            // not one per Welcome.
-            await reportRejectionOnce(cb.loadAndRestoreConversations(), (e) =>
-              cb.log(`[WARN] Error resyncing convs (Welcome): ${e}`)
-            );
-          }
-          // FRESH JOIN: the Welcome lands us at the current epoch with no pre-join history, and our
-          // own reconciliation is what brings it - the inviter's push carries the conversation's
-          // state and no message since 2026-11-17, and a device it never reached is owed even that
-          // (`registerOwed.ts`: this probe asks for it). Run for every Welcome that INSTALLED the
-          // group - a fact the handler records (`noteWelcomeInstalled`), not the row: inside the
-          // branch above it ran only when the envelope's id differed from the joined one, because the
-          // Welcome handler has already written the joined group's row by the time this callback
-          // runs. A redelivered Welcome of a group already held joins nothing and asks nothing.
-          if (installed) await reconcileGroup(mlsService, groupId, cb.log);
-          // FORCED, NEVER JOINED: a load of this group already in flight started before the Welcome
-          // installed it (a press in the gap), so it asked for a state this device did not hold yet
-          // and its answer cannot cover the fresh join this call exists for.
-          cb.onLoadHistoryForConversation(groupId, groupId, { force: true }).catch((e) =>
-            cb.log(`[WARN] Error refreshing conv ${groupId}: ${e}`)
-          );
-        } else {
-          cb.log('[SYNC] Welcome processed, refreshing conversations...');
-          cb.loadAndRestoreConversations().catch((e) =>
-            cb.log(`[WARN] Error refreshing convs: ${e}`)
-          );
-        }
-      });
+      (mlsService as any).onWelcomeProcessed((groupId?: string, installed?: boolean) =>
+        answerWelcomeProcessed(mlsService, ctx, cb, groupId, installed)
+      );
     }
+
+    // Told, not guessed: the session decides (`ChatBackgroundService`) whether it holds a key to
+    // re-seal - a PIN-derived one, unlocked.
+    mlsService.onPinResetElsewhere(() => {
+      cb.log('[PIN_RESEAL] the server says the account PIN was reset on another device');
+      cb.onPinResetElsewhere?.();
+    });
+
+    // A claim left this device's one-time pool low: the round a connection runs, now (2026-12-03).
+    mlsService.onKeyPackagesLow((usable) => {
+      void topUpKeyPackagesOnLowSignal(mlsService, ctx.getDeviceKey(), usable, cb.log);
+    });
 
     mlsService.onDeviceRevoked(() => {
       answerDeviceRevokedFrame(ctx, cb, mlsService).catch((e: unknown) => {
@@ -2979,7 +3272,7 @@ export async function loginImpl(
     if (
       _e instanceof SignOutInProgressError ||
       _e instanceof LoginStoppedBySignOutError ||
-      (signedOutSinceStart() && loginErrorCode(_e) !== 'device_revoked')
+      (signedOutSinceStart() && !signsOutOnPurpose(loginErrorCode(_e)))
     ) {
       const lost = _e instanceof LoginStoppedBySignOutError && _e.by === 'lost session';
       withdrawLandingPreview(
@@ -3245,7 +3538,7 @@ export async function nativeStorageLoginImpl(
  *
  * When the keystore is empty (first launch, app reinstall), the biometric prompt
  * still appears (user-presence check) but loginImpl will surface a clean
- * "keystore empty" error — the caller should then fall back to the PIN modal
+ * "keystore empty" error - the caller should then fall back to the PIN modal
  * without showing an error to the user.
  *
  * `opts.unattended` reads the key with NO sheet. The CALLER decides it, because only the caller
@@ -3270,7 +3563,7 @@ export async function biometricLoginImpl(
     }
     cb.log(`[BIOMETRIC] Authenticating for userId=${savedUser.slice(0, 8)} via device keystore...`);
     ctx.setUserId(savedUser);
-    // Pass an empty PIN AND an empty device key — loginImpl selects its mode from that pair,
+    // Pass an empty PIN AND an empty device key - loginImpl selects its mode from that pair,
     // and only (deviceKey === '' && pin === '') means biometric. Clearing the device key is
     // required, not cosmetic: after a failed PIN attempt the session still holds the derived
     // key, which would put loginImpl in vault mode and silently retry that same key instead
@@ -3478,17 +3771,35 @@ export async function changePinImpl(
 
   // The live client, whose state is already open under the current key - which the server verifier
   // has just proven, so no stored row can refuse it.
+  await runSessionKeyChange(ctx, log, currentDeviceKeyB64, newDeviceKeyB64, onProgress);
+  log('[PIN_CHANGE] Complete - local state re-encrypted under the new PIN.');
+}
+
+/**
+ * Moves the LIVE session's stores from `oldKeyB64` to `newKeyB64` ({@link performPinChange}) and
+ * turns its typed interruptions into the user's sentence, for the in-session PIN change: an
+ * interruption that moved data ends the session into the recovery, which the OLD PIN finishes (the
+ * salt is kept by a change). The re-seal after a reset elsewhere has its own ending,
+ * {@link runResealKeyChange}: there no PIN derives the old key, so the session must never end.
+ */
+async function runSessionKeyChange(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  oldKeyB64: string,
+  newKeyB64: string,
+  onProgress?: PinProgressCallback
+): Promise<void> {
   try {
     await performPinChange(
       {
-        userId,
+        userId: ctx.getUserId(),
         mls: ctx.ensureMls(),
         setDeviceKey: (k: string) => ctx.setDeviceKey(k),
         log,
         onProgress,
       },
-      currentDeviceKeyB64,
-      newDeviceKeyB64
+      oldKeyB64,
+      newKeyB64
     );
   } catch (e) {
     if (e instanceof KeyChangeSupersededError) {
@@ -3498,8 +3809,7 @@ export async function changePinImpl(
     }
     if (e instanceof KeyChangeInterruptedError) {
       if (!e.dataMoved) {
-        // Nothing here moved: the session's key still seals everything, so it runs on. The account
-        // already expects the new PIN, so the NEXT unlock is the one the recovery finishes.
+        // Nothing here moved: the session's key still seals everything, so it runs on.
         log(
           `[PIN_CHANGE] Interrupted at the ${e.stage} step - no data moved, the session runs on.`
         );
@@ -3515,7 +3825,288 @@ export async function changePinImpl(
     }
     throw e;
   }
-  log('[PIN_CHANGE] Complete - local state re-encrypted under the new PIN.');
+}
+
+/**
+ * THE OLD KEY A RE-SEAL MOVES FROM, HELD IN MEMORY ACROSS ITS RETRIES (review of #4381). After a PIN
+ * reset elsewhere no PIN derives this key any more (the salt it came from is gone), so it is the
+ * only way to the stores still sealed under it. It is set when a move starts and dropped only when
+ * the move finished, when nothing had moved, or when the session ends - never on an interruption
+ * that moved data, whose retry needs it even though the session key may already be the new one.
+ */
+let heldResealKey: { userId: string; key: string } | null = null;
+
+/**
+ * The key a re-seal of `ctx`'s account moves FROM: the held one after an interruption that moved
+ * data (the session key may already be the new one - the MLS step comes after it), else the
+ * session's own.
+ */
+export function resealOldKeyFor(ctx: SessionContext): string {
+  const userId = ctx.getUserId();
+  return heldResealKey?.userId === userId ? heldResealKey.key : ctx.getDeviceKey();
+}
+
+/** Drops the held re-seal key ({@link heldResealKey}), logged when one was held. */
+function forgetHeldResealKey(why: string): void {
+  if (heldResealKey === null) return;
+  appendLog(`[PIN_RESEAL] the held old key is dropped: ${why}`);
+  releaseResealOwed(heldResealKey.userId, appendLog);
+  heldResealKey = null;
+}
+
+/**
+ * The re-seal's own ending of {@link performPinChange}: THE SESSION NEVER ENDS ON AN INTERRUPTION.
+ * Ending it would drop the old key, and after a reset no PIN derives it again - everything not yet
+ * moved would be lost (principle 2). So an interruption keeps the session and the held key and asks
+ * for the re-seal again; a retry is the same move, which skips what already moved
+ * (`resealDeviceKeyStores` counts those rows `alreadyNew`, the MLS step re-runs from the live client).
+ *
+ * A {@link KeyChangeSupersededError} is the one ending: nothing moved HERE, another realm of this
+ * account moved the key first and holds its own copy of the old key, and this tab's key is the
+ * retired one - it reloads to the gate, which the account's current (new) PIN opens.
+ */
+export async function runResealKeyChange(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  oldKeyB64: string,
+  newKeyB64: string,
+  onProgress?: PinProgressCallback
+): Promise<void> {
+  const userId = ctx.getUserId();
+  heldResealKey = { userId, key: oldKeyB64 };
+  // PUBLISHED BEFORE THE MOVE, for as long as the key is held: a sibling queued behind the move's
+  // device-key lock must find the marker the moment it can look, and every exit that drops the key
+  // (`forgetHeldResealKey`) withdraws it - an unexpected throw keeps both.
+  holdResealOwed(userId, log);
+  try {
+    await performPinChange(
+      {
+        userId,
+        mls: ctx.ensureMls(),
+        setDeviceKey: (k: string) => ctx.setDeviceKey(k),
+        log,
+        onProgress,
+      },
+      oldKeyB64,
+      newKeyB64
+    );
+  } catch (e) {
+    if (e instanceof KeyChangeSupersededError) {
+      // Nothing moved in THIS ATTEMPT. On a first attempt the other realm moved from the same old key
+      // and holds it. On a retry after an interruption here, the reload drops this tab's only copy of
+      // the old key over stores partly moved - parked as a principle-2 question
+      // (docs/wiki/open-questions.md, "A re-seal superseded on its retry").
+      forgetHeldResealKey('another realm moved the key first');
+      endIntoKeyRecovery('another tab moved the device key first, during a re-seal');
+      throw new LocalizedError(m.auth_pin_reseal_superseded());
+    }
+    if (e instanceof KeyChangeInterruptedError) {
+      if (!e.dataMoved) {
+        forgetHeldResealKey('nothing had moved');
+        log(
+          `[PIN_RESEAL] Interrupted at the ${e.stage} step - no data moved, the session runs on.`
+        );
+        throw new LocalizedError(m.auth_pin_reseal_not_applied());
+      }
+      log(
+        `[PIN_RESEAL] ERROR: interrupted at the ${e.stage} step with data moved - the session runs on ` +
+          'with the old key held in memory, and the re-seal is asked again'
+      );
+      throw new LocalizedError(m.auth_pin_reseal_interrupted());
+    }
+    throw e;
+  }
+  forgetHeldResealKey('the move finished');
+}
+
+/**
+ * The at-rest scheme a re-seal would move this device from: `pin-derived` on the web and desktop,
+ * the SETTLED scheme on a phone (a phone whose move to the hardware-held key is unfinished is still
+ * pin-derived - `hardwareHeldKeyApplies` alone says only that the platform has the hardware).
+ */
+async function resealSchemeOf(userId: string): Promise<AtRestKeyScheme> {
+  return hardwareHeldKeyApplies()
+    ? await settledAtRestScheme(tauriHardwareKeyPort, userId)
+    : 'pin-derived';
+}
+
+/**
+ * Whether THIS tab may offer the re-seal: the account's leader tab (the only one that may move the
+ * device key, `thisTabMayChangeDeviceKey`) on a PIN-derived key. A hardware-held key is no function
+ * of the PIN - nothing to re-seal.
+ */
+export async function resealAppliesImpl(
+  ctx: SessionContext,
+  log: (msg: string) => void
+): Promise<boolean> {
+  const userId = ctx.getUserId();
+  if (!ctx.isLoggedIn() || !userId.trim()) return false;
+  if (!thisTabMayChangeDeviceKey(log)) return false;
+  const scheme = await resealSchemeOf(userId);
+  if (scheme !== 'pin-derived') {
+    log(`[PIN_RESEAL] not offered: the at-rest key is ${scheme}`);
+    return false;
+  }
+  return true;
+}
+
+/** Accounts whose missing sealing-salt record was already said this page - said once, not per check. */
+const saidNoRecord = new Set<string>();
+
+/**
+ * Whether the account's PIN was reset since this device's state was last sealed - asked on a
+ * reconnect and a return to the screen, because the `pin_reset_elsewhere` frame is sent once and an
+ * unlocked device asleep or offline at that moment never receives it.
+ *
+ * `pin-status` FIRST: `GET pin-salt` MINTS a salt for an account with no PIN. Then the salt's
+ * fingerprint against the record beside the state (`pinSaltSealedUnder.ts`): another one is a reset.
+ * No record (a vault login writes none - it derives no key) cannot be decided and says so; a
+ * transport failure is no answer, and nothing is offered on it.
+ */
+export async function pinResetElsewhereSuspectedImpl(
+  ctx: SessionContext,
+  log: (msg: string) => void
+): Promise<boolean> {
+  const userId = ctx.getUserId();
+  if (!ctx.isLoggedIn() || !userId.trim()) return false;
+  if (heldResealKey?.userId === userId) {
+    log('[PIN_RESEAL] a re-seal interrupted with data moved is still owed');
+    return true;
+  }
+  // LOCAL FACTS FIRST, AND QUIETLY: this runs on every reconnect and return to the screen, so a
+  // follower tab or a phone on the hardware-held key asks the server nothing and logs nothing.
+  if (!thisTabMayChangeDeviceKey(() => {})) return false;
+  const scheme = await resealSchemeOf(userId);
+  if (scheme !== 'pin-derived') {
+    // Settled on the hardware-held key: the state is sealed under no salt any more.
+    if (scheme === 'hardware' && readPinSaltSealedUnder(localStorage, userId) !== null) {
+      forgetPinSaltSealedUnder(localStorage, userId);
+      log('[PIN_RESEAL] the at-rest key is hardware-held - the sealing-salt record is dropped');
+    }
+    return false;
+  }
+  const recorded = readPinSaltSealedUnder(localStorage, userId);
+  if (recorded === null) {
+    if (!saidNoRecord.has(userId)) {
+      saidNoRecord.add(userId);
+      log(
+        '[PIN_RESEAL] no record of the salt this state is sealed under - a reset cannot be told here'
+      );
+    }
+    return false;
+  }
+  try {
+    const token = await getToken();
+    const res = await pinServerRequest({
+      baseUrl: ctx.getHistoryBaseUrl(),
+      route: 'pin-status',
+      userId,
+      init: { headers: { Authorization: `Bearer ${token}` } },
+      unreachable: m.auth_server_unreachable(),
+    });
+    if (!res.ok) {
+      log(`[PIN_RESEAL] pin-status answered ${res.status} - nothing decided`);
+      return false;
+    }
+    if (((await res.json()) as { registered?: unknown }).registered !== true) {
+      log('[PIN_RESEAL] no PIN on the account yet - the re-seal waits for one');
+      return false;
+    }
+    // A reset landing between the two requests makes `GET pin-salt` mint a salt for a PIN-less
+    // account: harmless - it is the salt the next PIN chosen is registered under - and the answer
+    // is then "another salt", which the re-seal itself re-checks (`pin-status` again, `pin-check`).
+    const current = await pinSaltFingerprint(await fetchPinSalt(ctx, userId, token));
+    if (current === recorded) return false;
+    log(
+      '[PIN_RESEAL] the account salt is not the one this state is sealed under - reset elsewhere'
+    );
+    return true;
+  } catch (e) {
+    log(`[PIN_RESEAL] the reset check got no answer: ${String(e)}`);
+    return false;
+  }
+}
+
+/**
+ * Records that `userId`'s local state opened under `salt` (`pinSaltSealedUnder.ts`). Best effort -
+ * a missing record only makes a later reset elsewhere undecidable at the gate - and logged when it
+ * fails, never swallowed.
+ */
+function recordPinSaltSealedUnder(userId: string, salt: string, log: (msg: string) => void): void {
+  void pinSaltFingerprint(salt)
+    .then((fp) => notePinSaltSealedUnder(localStorage, userId, fp))
+    .catch((e: unknown) =>
+      log(`[PIN] ERROR: the salt this state is sealed under could not be recorded: ${String(e)}`)
+    );
+}
+
+/**
+ * The re-seal after this account's PIN was RESET on another device ({@link resealAfterResetElsewhere},
+ * owner 2026-12-02): the typed NEW PIN is proven with the server, then every store moves from the
+ * key this unlocked session holds in memory to the one the new PIN derives from the new salt.
+ *
+ * Refused up front, like the PIN change, on a follower tab and while a re-key is pending; a phone
+ * whose key is hardware-held has nothing to re-seal (`not_needed`).
+ *
+ * @throws a localized message when the server cannot be reached or the move is interrupted.
+ */
+export async function resealAfterResetElsewhereImpl(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  newPin: string,
+  onProgress?: PinProgressCallback
+): Promise<ResealOutcome | 'not_needed'> {
+  const userId = ctx.getUserId();
+  if (!userId.trim()) throw new LocalizedError(m.auth_no_user_signed_in());
+  if (!thisTabMayChangeDeviceKey(log)) throw new LocalizedError(m.auth_pin_change_follower_tab());
+  const atRestScheme = await resealSchemeOf(userId);
+  if (atRestScheme === 'hardware') {
+    log('[PIN_RESEAL] the at-rest key is hardware-held - nothing to re-seal');
+    return 'not_needed';
+  }
+  if (atRestScheme !== 'pin-derived') {
+    log(`[PIN_RESEAL] Refused: the at-rest key is ${atRestScheme}.`);
+    throw new LocalizedError(m.auth_pin_change_key_migration_pending());
+  }
+  const token = await getToken();
+  const authorization = { Authorization: `Bearer ${token}` };
+  onProgress?.({ percent: 2, stage: 'verify' });
+  return resealAfterResetElsewhere({
+    pinRegistered: async () => {
+      const res = await pinServerRequest({
+        baseUrl: ctx.getHistoryBaseUrl(),
+        route: 'pin-status',
+        userId,
+        init: { headers: authorization },
+        unreachable: m.auth_server_unreachable(),
+      });
+      if (!res.ok) throw new LocalizedError(m.auth_server_unreachable());
+      return ((await res.json()) as { registered?: unknown }).registered === true;
+    },
+    fetchSalt: () => fetchPinSalt(ctx, userId, token),
+    computeVerifier: (salt) => computePinVerifier(userId, newPin, salt),
+    checkPin: async (verifier, salt) => {
+      const res = await pinServerRequest({
+        baseUrl: ctx.getHistoryBaseUrl(),
+        route: 'pin-check',
+        init: {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authorization },
+          body: JSON.stringify({ userId, verifier, salt, intent: 'unlock' }),
+        },
+        unreachable: m.auth_pin_check_unreachable(),
+      });
+      await throwIfPinThrottled(res, log);
+      if (!res.ok) throw new LocalizedError(m.auth_pin_check_unreachable());
+      return ((await res.json()) as PinCheckAnswer).status;
+    },
+    deriveNewKey: (salt) => deriveDeviceKeyB64(userId, newPin, salt),
+    currentKey: () => resealOldKeyFor(ctx),
+    reseal: (oldKey, newKey) => runResealKeyChange(ctx, log, oldKey, newKey, onProgress),
+    recordSalt: async (salt) =>
+      notePinSaltSealedUnder(localStorage, userId, await pinSaltFingerprint(salt)),
+    log,
+  });
 }
 
 /**
@@ -3926,6 +4517,8 @@ export function tearDownLiveSession(
  *
  */
 export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): void {
+  // No key outlives the session in memory, the re-seal's held one included.
+  forgetHeldResealKey('the session ended');
   if (!ctx.isLoggedIn()) {
     // A LOGIN IN FLIGHT HOLDS A CLIENT THAT IS NOW THE SIGNED-OUT ACCOUNT'S. The holder lets go of it
     // now, so the next sign-in cannot be handed it (it waits for this retirement, then builds its

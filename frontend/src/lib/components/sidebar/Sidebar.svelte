@@ -38,6 +38,7 @@
     conversationMatchesQuery,
     selfConversationMatchesQuery,
     selfConversationTitle,
+    conversationHasActivity,
     conversationRecency,
     recentDirectPeers,
     resolveConversationListPresentation,
@@ -486,6 +487,7 @@
       conversationRows.map(({ convo, resolved }) => ({
         resolved,
         lastMessageAt: conversationRecency(convo),
+        hasActivity: conversationHasActivity(convo),
       }))
     )
   );

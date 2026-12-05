@@ -1,2 +1,2 @@
-version: 1.8.3
-Un membre d'un groupe privé peut envoyer son historique à une personne qui vient d'être ajoutée. Le bloc-notes devient « Mes notes ». Un ancien élève qui se connecte par Alumni retrouve son compte existant. La formation FSSS s'appelle désormais FISA. Une photo envoyée en réponse n'a plus de cadre, et sa citation en montre une miniature. Un fichier choisi affiche sa progression. Les courbes reviennent sur la page d'usage, et l'affichage des posts est plus soigné.
+version: 1.8.7
+Un simple toucher depuis Canari vous connecte à Sky et au Cercle. Une connexion sur un ordinateur de passage se termine désormais complètement à la déconnexion. Le retour depuis une publication partagée ramène à la conversation d'origine. Les republications d'une association préviennent les lecteurs qui n'avaient pas vu la publication. Les appels décrochés depuis la sonnerie se connectent plus vite, et le filtre de l'onglet Notifications ne décale plus le texte.

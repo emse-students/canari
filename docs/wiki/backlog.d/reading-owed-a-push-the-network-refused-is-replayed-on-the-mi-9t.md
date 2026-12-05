@@ -1,6 +1,12 @@
 ## Reading owed - P2 - a DM push whose catch-up could not reach the server becomes its real text once the network is back, on the Mi 9T
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
@@ -41,3 +47,5 @@ replaces the generic line. No test runs WorkManager, the shade or the JNI decryp
 
 A failure names the step: the hold (no `hold:` line), the job (no `doWork` after the network came
 back), or the replace (two lines for one message).
+
+**2026-12-03, `1.8.6-alpha.1` (build `100800601`), Mi 9T on dev (`push_mode = wake`): steps 1, 2, 2b and 3 PASS; steps 4 and 5 NOT TAKEN** ([sitting](../device-verification.md#the-mi-9t-readings-of-2026-12-03-186-alpha1-a-wake-or-a-push-the-network-refused-the-reaction-kept-the-smoke)). Under `wake` the content-bearing path is reached after a SUCCESSFUL wake fetch: the web seat added a member to a test group (a commit) while the app was in the background, and a trigger on the phone (`logcat -e "frame ahead of the stored state" -m 1`, then airplane mode ON) cut the radio between the wake fetch and the commit catch-up. Step 1: `decryptProto: frame ahead of the stored state`, `fetchCommitsFromBackend: i3 (UnknownHostException) net(...)`, `catchup: the server could not be reached (UnknownHostException) epoch=2 group=g:<group> -> Unreachable` (the text above names it `fetchCommitsFromBackend: Unreachable`), `hold: frame held for a replay group=g:<group> held=1`, no `MlsBackgroundWorker` in the whole capture; the shade line read "Nouveau message de ..." (`placeholder=true`). Network back: `catchup: replay since epoch=2 ... outcome=Message`, `[PUSH_SHOW] outcome=redrawn`, `doWork: replay UPGRADED group=g:<group> lines=1`; the line now carries the real text, `placeholder=false`, flags `ONLY_ALERT_ONCE`. Step 2 (opened online): `takenOverByApp`, the app's own socket replaced the generic line in place ("replaced silently at its place"), `handBack`, `doWork: replay GONE` at `D`, no `replay UPGRADED`. Step 2b (opened offline, sent back, then the network): `takenOverByApp`, `handBack`, then `doWork: replay UPGRADED`. Step 3 (the line swiped: `forgetPostedBanner: dismissed by the user`): `doWork: replay GONE`, nothing posted. **Not taken:** step 4 (the chips need a picture of the shade, which shows other apps on this phone) and step 5 (a reply typed in the shade, same reason, and four conversations behind at once). **Seen on the way, not a verdict:** the group's line is titled with the sender's name (`android.conversationTitle` = the sender) for a group the web seat had renamed minutes before; the cause was not looked into. **Still owed:** steps 4 and 5.

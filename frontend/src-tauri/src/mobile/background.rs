@@ -32,8 +32,6 @@ fn load_manager_with_key_b64(
     Ok((manager, key))
 }
 
-/// `Option`-returning wrapper over [`load_manager_with_key_b64`] for the push-decrypt paths,
-/// which degrade to a generic notification rather than surfacing an error.
 /// A refusal that NAMES ITSELF, for the push-decrypt contract shared by the JNI and the iOS FFI.
 ///
 /// `{"ok": false}` was returned from eleven distinct places - six JNI marshalling faults, an
@@ -83,13 +81,27 @@ fn refused_by_mls(error: &mls_core::MlsError) -> serde_json::Value {
     out
 }
 
+/// The push-decrypt paths' loader, `Option`-returning because they degrade to a generic
+/// notification rather than surfacing an error.
+///
+/// THE READ-ONLY VIEW (`MlsManager::load_for_push`): the state is borrowed, never copied, and its key
+/// packages are dropped as they are read - the three callers decrypt, read an epoch or replay commits
+/// in memory and never write, so they never needed them. That is what keeps the iOS notification
+/// extension under its 65 MB jetsam limit on a state that is mostly key packages (measured: 31 MB,
+/// killed in the `decrypt` stage of every push, iPhone 12, 2026-12-01). The manager refuses to be
+/// written, so a caller added here that persists fails loudly instead of erasing the pool.
 fn load_manager_for_push(
     state_bytes: &[u8],
     key_b64: &str,
     user_id: &str,
     device_id: &str,
 ) -> Option<(MlsManager, [u8; 32])> {
-    match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
+    let loaded = decode_base64_to_32_bytes(key_b64.trim()).and_then(|key| {
+        MlsManager::load_for_push(user_id, device_id, state_bytes, &key)
+            .map(|manager| (manager, key))
+            .map_err(|e| e.to_string())
+    });
+    match loaded {
         Ok(pair) => Some(pair),
         Err(e) => {
             log::error!("[PushBG] load mls.bin with device key failed: {e}");
@@ -1513,7 +1525,8 @@ impl SendProspect {
     /// NEVER: the key does not open the state (sealed under another key, altered, undecryptable,
     /// another identity's), no key at all, a state that does not parse, or one declared
     /// unrecoverable - only the app, opened, can act on it. NOT_YET: `OpenMls` and `InvalidData`
-    /// carry no type that says permanent (they are prose today), and the rest are not load errors.
+    /// carry no type that says permanent (they are prose today), and the rest are not load errors
+    /// (`PartialStateNotWritable` is a caller defect a later build fixes, never a device condition).
     pub fn of_state_load(error: &mls_core::MlsError) -> Self {
         use mls_core::MlsError as E;
         match error {
@@ -1532,6 +1545,7 @@ impl SendProspect {
             | E::Evicted(_)
             | E::NoSuchMember(_)
             | E::GroupAlreadyHeld(_)
+            | E::PartialStateNotWritable(_)
             | E::ForeignExternalRemove(_) => Self::NotYet,
         }
     }
@@ -1558,6 +1572,7 @@ impl SendProspect {
             | E::Evicted(_)
             | E::NoSuchMember(_)
             | E::GroupAlreadyHeld(_)
+            | E::PartialStateNotWritable(_)
             | E::ForeignExternalRemove(_) => Self::NotYet,
         }
     }
@@ -1583,6 +1598,7 @@ impl SendProspect {
             | E::StateAltered(_)
             | E::KeystoreKeyUnavailable(_)
             | E::KeystorePromptDismissed(_)
+            | E::PartialStateNotWritable(_)
             | E::ForeignExternalRemove(_) => Self::NotYet,
         }
     }

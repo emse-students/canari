@@ -34,6 +34,7 @@ import { stableNotifId } from '$lib/utils/stableNotifId';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { appendLog } from '$lib/utils/sessionLog';
 import { Log } from '$lib/utils/Log';
+import { CANARI_NOTIFICATION_ICON_SRC } from '$lib/utils/systemActor';
 import { systemNotificationsBlockedAnnounceOnce } from '$lib/utils/systemNotificationsBlocked';
 import {
   isPermissionGranted,
@@ -1072,7 +1073,9 @@ export function useNotifications() {
     const shown = new Notification(notice.title, {
       body: notice.body,
       tag: notice.tag,
-      ...(notice.icon ? { icon: notice.icon } : {}),
+      // The school-mail banner (not a system notice): the sender's Canari face when the page
+      // already holds it (D13), the app's own icon otherwise, as the page's favicon.
+      icon: notice.icon ?? CANARI_NOTIFICATION_ICON_SRC,
     });
     shown.onclick = () => {
       try {

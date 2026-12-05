@@ -195,6 +195,15 @@ export const CORE_ERASURE_STATEMENTS: readonly {
     sql: `UPDATE profile_correction_requests SET "resolvedBy" = $2 WHERE "resolvedBy" = $1`,
     replacement: DELETED_ACCOUNT,
   },
+  // A moderator's erasure of a bio (migration 035): the row holds the ERASED TEXT, personal data the
+  // person wrote, so it goes with THEIR account; where the erased account was the moderator, the row is
+  // the target's history and keeps it, without the actor's id.
+  { label: 'bio_erasures_target', sql: `DELETE FROM bio_erasures WHERE "targetUserId" = $1` },
+  {
+    label: 'bio_erasures_actor',
+    sql: `UPDATE bio_erasures SET "actorUserId" = $2 WHERE "actorUserId" = $1`,
+    replacement: DELETED_ACCOUNT,
+  },
   // `user_id` is a UUID column; compared as text so an id that is not a UUID matches nothing
   // instead of failing the whole transaction.
   {

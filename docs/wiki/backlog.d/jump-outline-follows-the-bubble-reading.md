@@ -1,6 +1,12 @@
 ## P3 - read the jump outline on the web and both phones: it follows the bubble
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
@@ -12,6 +18,8 @@ a reply (the quoted chip is NOT outlined, only the bubble). PASS when the outlin
 corners everywhere and never draws a rectangle around the "vous a repondu" header. Delete this file on PASS.
 
 First reading, 2026-11-27, web, dev 1.8.3-alpha.1, both themes: every case PASSED except a captioned photo that had arrived live, which showed NO outline - its arrival animation (`bubbleInAfterGlide`) replaced the outline's on the same element. Fixed by composing the two in one `animation` list (`app.css`, `.motion-bubble-in.chat-message-jump-highlight`). The reading stays owed on the next alpha, that case first.
+
+**Read on the iPhone 12, `1.8.4-alpha.6` (2026-11-30), light theme, a DM on dev: PASS for what was reached.** Tapping the quoted chip of a reply drew the outline on the target and hugging its corners: a captioned photo that was loaded from history (the whole rounded bubble, which the live-arrival case of 2026-11-27 had lost), and an own text bubble inside a run of own bubbles (a rounded shape on all four corners, nothing around the "vous a repondu" header, the quoted chip of the replying bubble not outlined). **Still owed:** the dark theme, a peer bubble (single, first, middle, last), a photo alone, a poll, a captioned photo that has just ARRIVED live (the fix of 2026-11-27), and the Mi 9T.
 
 **Second reading, web desktop, dev `1.8.4-alpha.6` (2026-11-30): the web row PASSES, including the case that failed.** A captioned photo that ARRIVED LIVE (sent from a second account while the thread was open), then a reply to it and a tap on the quoted chip: the bubble's computed `animation-name` was `bubbleIn, messageJumpHighlight` (composed), the ring grew to 5.8 px at 0.5 s on the bubble's own 18 px corners, and the row and the "vous avez repondu" header carried no outline (screenshot read, light theme; the dark theme was not set, the earlier reading having read both). **Left:** the Mi 9T and the iPhone 12.
 

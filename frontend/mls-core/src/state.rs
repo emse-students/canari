@@ -26,7 +26,7 @@ use crate::graine_run::GraineRun;
 pub struct PersistedState {
     #[serde(with = "crate::byte_compat::bytes")]
     pub identity_bundle: Vec<u8>,
-    #[serde(with = "crate::byte_compat::bytes_map")]
+    #[serde(with = "crate::byte_compat::storage_map")]
     pub storage_values: HashMap<Vec<u8>, Vec<u8>>,
     #[serde(with = "crate::byte_compat::bytes_vec")]
     pub group_ids: Vec<Vec<u8>>,
@@ -216,6 +216,25 @@ pub struct DatedKeyPackage {
     pub not_after: u64,
 }
 
+/// The share of a last-resort package's lifetime that must REMAIN for a round to republish it
+/// rather than mint a new one: one half, so the row a round publishes always outlives the next
+/// 42 days of its device's absence (openmls mints 84-day packages).
+///
+/// A FRACTION OF THE PACKAGE'S OWN LIFETIME, NOT A NUMBER OF DAYS, so the rule holds whatever
+/// lifetime openmls mints with. See [`MlsManager::existing_last_resort_key_package`].
+pub const LAST_RESORT_REPUBLISH_MIN_REMAINING: (u64, u64) = (1, 2);
+
+/// Whether a last-resort package with this lifetime still has enough left at `now_secs` to be
+/// republished ([`LAST_RESORT_REPUBLISH_MIN_REMAINING`]). Integer arithmetic, so the boundary is
+/// exact and the same on wasm and native.
+pub fn life_left_to_republish(not_before: u64, not_after: u64, now_secs: u64) -> bool {
+    let (num, den) = LAST_RESORT_REPUBLISH_MIN_REMAINING;
+    let total = not_after.saturating_sub(not_before);
+    let left = not_after.saturating_sub(now_secs);
+    // left / total >= num / den, without a division that would round.
+    left.saturating_mul(den) >= total.saturating_mul(num)
+}
+
 pub struct MlsManager {
     // OpenMlsRustCrypto owns the MemoryStorage internally and implements OpenMlsProvider
     pub(crate) provider: OpenMlsRustCrypto,
@@ -257,6 +276,36 @@ pub struct MlsManager {
     /// Fork findings recorded by the decrypt path and not yet taken (`fork_check.rs`). Process
     /// memory only: a finding is reported by the caller that takes it, never persisted here.
     pub(crate) fork_findings: RefCell<crate::fork_check::ForkFindings>,
+
+    /// How much of the stored keystore this manager holds - see [`StorageView`]. A manager that
+    /// does not hold all of it refuses to be written ([`MlsManager::save_state`]).
+    pub(crate) storage_view: StorageView,
+}
+
+/// How much of the persisted keystore a load kept.
+///
+/// `Whole` is every load that may be written back. `WithoutKeyPackages` is the push paths' read-only
+/// view ([`MlsManager::load_for_push`]): every group, secret and ratchet, and NONE of the stored key
+/// packages, which only a Welcome consumes and which were 80% of a 31 MB state that got the iOS
+/// notification extension killed at its 65 MB limit on every push (iPhone 12, 2026-12-01). Writing
+/// such a manager would erase every key package this device published, so `serialize_state` refuses
+/// it at run time (`MlsError::PartialStateNotWritable`) - a checked refusal, not a type-level one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageView {
+    /// Every stored entry: the only view that may be persisted.
+    Whole,
+    /// Every stored entry except the `KeyPackage` ones; never persisted.
+    WithoutKeyPackages,
+}
+
+impl StorageView {
+    /// The storage-key prefix this view drops while reading, or nothing.
+    fn skipped_prefix(self) -> &'static [u8] {
+        match self {
+            StorageView::Whole => b"",
+            StorageView::WithoutKeyPackages => b"KeyPackage",
+        }
+    }
 }
 
 /// Every label `openmls_memory_storage` prefixes its storage keys with.
@@ -753,12 +802,31 @@ impl MlsManager {
         device_id: &str,
         decrypted_state: Option<Vec<u8>>,
     ) -> Result<Self, MlsError> {
+        Self::load_or_create_viewed(user_id, device_id, decrypted_state, StorageView::Whole)
+    }
+
+    /// [`Self::load_or_create`] keeping only the part of the keystore `view` names - the one body
+    /// both the writable load and the push paths' read-only one ([`Self::load_for_push`]) go through.
+    pub(crate) fn load_or_create_viewed(
+        user_id: &str,
+        device_id: &str,
+        decrypted_state: Option<Vec<u8>>,
+        view: StorageView,
+    ) -> Result<Self, MlsError> {
         let provider = OpenMlsRustCrypto::default();
 
         if let Some(state_bytes) = decrypted_state {
             // CAS 1 : Restauration
-            let state: PersistedState = from_reader(state_bytes.as_slice())
+            let state: PersistedState =
+                crate::byte_compat::skipping_storage_prefix(view.skipped_prefix(), || {
+                    from_reader(state_bytes.as_slice())
+                })
                 .map_err(|e| MlsError::Serialization(e.to_string()))?;
+            // THE PLAINTEXT IS RELEASED HERE, NOT AT THE END OF THE LOAD: everything below reads
+            // `state`, and holding both kept a second copy of the whole state alive while the groups
+            // were built - the difference between one and two copies of `mls.bin` in a process
+            // the OS bounds (the iOS notification extension: 65 MB).
+            drop(state_bytes);
 
             let bundle: IdentityBundle = from_reader(state.identity_bundle.as_slice())
                 .map_err(|e| MlsError::Serialization(e.to_string()))?;
@@ -903,6 +971,7 @@ impl MlsManager {
                 // serialization - never the decode this change exists to remove.
                 state_snapshot: RefCell::new(StateSnapshotCache::new_dirty()),
                 fork_findings: RefCell::default(),
+                storage_view: view,
             };
 
             // SHED WHAT THIS DEVICE CAN NO LONGER USE, ONCE PER LOAD.
@@ -1034,6 +1103,7 @@ impl MlsManager {
                 admission: HashMap::new(),
                 state_snapshot: RefCell::new(StateSnapshotCache::new_dirty()),
                 fork_findings: RefCell::default(),
+                storage_view: StorageView::Whole,
             })
         }
     }
@@ -1046,6 +1116,21 @@ impl MlsManager {
     }
 
     fn serialize_state(&self) -> Result<Vec<u8>, MlsError> {
+        // A VIEW THAT DROPPED PART OF THE KEYSTORE IS NEVER WRITTEN: the bytes would be a state
+        // without the key packages this device published, and the first peer to consume one would
+        // meet `NoMatchingKeyPackage`. Every caller holding such a view is read-only by contract
+        // (`load_for_push`); this is what makes the contract a refusal rather than a comment.
+        if self.storage_view != StorageView::Whole {
+            log::error!(
+                // log-safe: a fixed enum name (Whole / WithoutKeyPackages)
+                "serialize_state: REFUSED - this manager was loaded as {:?} and does not hold the whole keystore",
+                self.storage_view
+            );
+            return Err(MlsError::PartialStateNotWritable(format!(
+                "{:?}",
+                self.storage_view
+            )));
+        }
         // 1. Serialize the identity (using Ref wrapper to avoid cloning keypair)
         let keypair_bytes = self
             .keypair
@@ -1458,10 +1543,27 @@ impl MlsManager {
     /// Measured on a Mi 9T on 2026-09-09: **269 last-resort bundles**, one per connection since the
     /// store was last empty, 9% of a 3051-bundle keystore.
     ///
-    /// Republishing the one already held makes the rotation cadence the package's own lifetime -
-    /// every 84 days, when this returns `None` because nothing valid is left - instead of every
-    /// time the socket comes back. That is a cadence a reader can state, which is what the previous
-    /// one was not.
+    /// Republishing the one already held makes the rotation cadence a property of the package -
+    /// instead of every time the socket comes back. That is a cadence a reader can state, which is
+    /// what the previous one was not.
+    ///
+    /// ## Why HALF its lifetime, and not the end of it (2026-12-03)
+    ///
+    /// The server serves the row a device last published until that device publishes again, which
+    /// it does only when it runs a round - on a connection. Republishing a package until it ELAPSED
+    /// therefore guaranteed that every published row died before its device replaced it, and the
+    /// row stayed dead for as long as the device was away: rotation was triggered by the very event
+    /// it should have prevented. Measured on production 2026-12-03 (read-only): 109 of the 541
+    /// devices that published that week had republished a package with under 14 days left, and
+    /// three current-build rows had elapsed while their devices were away, one of them published
+    /// with 12 days to live and not seen for 13.
+    ///
+    /// So a held package is offered only while AT LEAST HALF its lifetime remains
+    /// ([`LAST_RESORT_REPUBLISH_MIN_REMAINING`]). Every row a round publishes then lives at least 42
+    /// more days, and a row elapses only when its device has run no round for that long - an
+    /// absence, which the server answers with the `expired` refusal, never a package served dead. The
+    /// package that is no longer republished is kept until it elapses: a peer may have been served
+    /// it, and the prune deletes it on its own lifetime. So a device holds at most two.
     ///
     /// ## Why the newest, and why validity is checked here
     ///
@@ -1499,6 +1601,11 @@ impl MlsManager {
             // for being from the future - the same asymmetry the prune documents from the other
             // side, where that package is the one thing that must not be deleted.
             if life.not_after() < now_secs || life.not_before() > now_secs {
+                return;
+            }
+            // HALF ITS LIFETIME LEFT, or it is not republished - see the docblock: a package
+            // republished closer to its end dies on the server before its device's next round.
+            if !life_left_to_republish(life.not_before(), life.not_after(), now_secs) {
                 return;
             }
             let Ok(public) = kp.tls_serialize_detached() else {

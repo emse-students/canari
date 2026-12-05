@@ -33,6 +33,7 @@ import {
   nicknameReportMemberSql,
 } from './community-nicknames';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -85,6 +86,8 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
     });
     await ds.initialize();
     await ds.synchronize();
+    // The platform admin's clear of a reported nickname journals itself (migration 195).
+    await createModerationJournal(ds);
     // The table as production holds it BEFORE 149, then the migration - twice, as a deploy may.
     await q(`ALTER TABLE channel_members DROP COLUMN nickname, DROP COLUMN "nicknameSetBy",
              DROP COLUMN "nicknameSetAt"`);

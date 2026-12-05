@@ -60,6 +60,13 @@ Taken by the owner in person, once `1.7.0` was out.
     navigation item; a bell notification AND a push to every GLOBAL admin when an item arrives,
     cleared for all as soon as one admin handles it. Every admin queue runs through ONE mechanism,
     not one per queue.
+    **Amended by the owner, 2026-12-01, for REPORTS only** ([decisions](owner-decisions-of-2026-12-01.md)):
+    *"Oui, ceux du périmètre"* - a report is also told, by bell AND push, to the regulators its scope
+    admits (a BDE's or an institution's `MODERATE` holders), cleared for all once anyone handles it;
+    *"Oui, toujours"* - the global admins stay told of every report; *"Modérateurs, admins en recours"* -
+    a reported community nickname goes to that community's moderators, the global admins only when
+    none can judge it. Charter principle 3 bounds it. The profile corrections and the Alumni
+    duplicates stay the global admins' alone.
 14. **The `1.7.0` floor is raised by the owner** (`minClientVersion`) as soon as BOTH stores serve
     `1.7.0`, so the legacy shims can then be removed
     ([legacy-compatibility](../legacy-compatibility.md)).

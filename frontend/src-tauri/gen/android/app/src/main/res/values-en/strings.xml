@@ -15,7 +15,6 @@
     <string name="notif_channel_mail_watch_name">Receiving mail</string>
     <string name="notif_channel_mail_watch_desc">The notification shown while Canari waits for new mail</string>
     <string name="mail_watch_ongoing_title">Receiving mail</string>
-    <string name="mail_watch_ongoing_text">Canari tells you as soon as a school mail arrives. Hiding this notification does not stop it.</string>
     <string name="mail_notif_subtext">Mail</string>
     <string name="mail_sender_unknown">Unknown sender</string>
     <string name="mail_no_subject">(no subject)</string>
@@ -140,6 +139,8 @@
     <string name="notif_social_admin_report_body">Some content or a person was reported.</string>
     <string name="notif_social_admin_alumni_duplicate_title">Alumni duplicate to merge</string>
     <string name="notif_social_admin_alumni_duplicate_body">An account created through Alumni looks like an existing one.</string>
+    <string name="notif_social_community_nickname_report_title">Nickname reported</string>
+    <string name="notif_social_community_nickname_report_body">A nickname was reported in one of your communities.</string>
     <string name="notif_social_booking_cancelled_title">%1$s cancelled a booking</string>
     <string name="notif_social_booking_cancelled_body">It will not take place</string>
     <string name="notif_social_booking_withdrawn_title">%1$s left your booking</string>

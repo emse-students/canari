@@ -17,8 +17,10 @@
    */
   import { onMount, tick } from 'svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import { showToast } from '$lib/stores/toast.svelte';
   import { focusTrap } from '$lib/actions/focusTrap.svelte';
   import {
+    CircleStop,
     LoaderCircle,
     MessageCircle,
     MessageCircleOff,
@@ -52,7 +54,8 @@
   import { videoSound } from '$lib/stores/videoSound.svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { LivePlayer, type LivePlayerDeps, type LiveVideoLike } from '$lib/live/livePlayer';
-  import { fetchLiveLimits, fetchLiveMentionAudience } from '$lib/live/api';
+  import { endLive, fetchLiveLimits, fetchLiveMentionAudience } from '$lib/live/api';
+  import { showConfirm } from '$lib/stores/confirm.svelte';
   import { shareLiveLink } from '$lib/live/shareLive';
   import {
     LiveChatSession,
@@ -141,7 +144,38 @@
   // A BDE moderator is SCOPED (2026-11-02): the server says per live whether its governed spaces hold
   // it (`viewerModerates`, on the list AND on `GET /lives/:id`). Absent means no button: falling back
   // to the door would draw a control the server refuses.
-  const chatCanModerate = $derived(isGlobalAdmin() || live.viewerModerates === true);
+  // THE LIVE'S OWN SIDE (owner, 2026-11-15, decision 7): a holder of the association it speaks for
+  // ends it and hides its lines like its broadcaster - served by the server (`viewerSpeaksFor`),
+  // never guessed here.
+  const speaksFor = $derived(live.viewerSpeaksFor === true);
+  const chatCanModerate = $derived(isGlobalAdmin() || live.viewerModerates === true || speaksFor);
+  let ending = $state(false);
+
+  /**
+   * A holder ends the association's live for everyone, after a confirmation. The player then hears
+   * the end from its own next poll (a 410) and draws the ended screen, as for any other end.
+   */
+  async function endForAssociation(): Promise<void> {
+    if (ending) return;
+    const ok = await showConfirm(m.live_viewer_end_confirm(), {
+      confirmLabel: m.live_viewer_end_confirm_button(),
+      danger: true,
+    });
+    if (!ok) {
+      console.debug(`[LIVE] end of ${live.id} for its association cancelled`);
+      return;
+    }
+    ending = true;
+    try {
+      await endLive(live.id);
+      console.log(`[LIVE] ${live.id} ended by this holder for its association`);
+    } catch (e) {
+      console.warn(`[LIVE] end of ${live.id} for its association failed: ${String(e)}`);
+      showToast(m.live_viewer_end_failed(), 'error');
+    } finally {
+      ending = false;
+    }
+  }
   let reactions = $state<LiveReactionsLayer | null>(null);
 
   const overlay = bindHistoryOverlay(
@@ -449,6 +483,20 @@
               <MessageCircleOff size={22} />
             {/if}
           </button>
+        {/if}
+        {#if speaksFor && !terminal}
+          <Button
+            variant="danger"
+            icon
+            class="rounded-full"
+            aria-label={m.live_viewer_end_label()}
+            title={m.live_viewer_end_label()}
+            loading={ending}
+            onclick={() => void endForAssociation()}
+            data-live-end-for-association
+          >
+            <CircleStop size={22} />
+          </Button>
         {/if}
         {#if !terminal}
           <button

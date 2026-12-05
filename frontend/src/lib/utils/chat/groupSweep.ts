@@ -1,6 +1,7 @@
 import type { IMlsService, UserGroupRow } from '$lib/mls-client/IMlsService';
 import { forgetMlsGroupIfPresent } from './groupActions';
 import { reconcileAbsentLocalGroup, type AbsentLocalGroupVerdict } from './groupLifecycle';
+import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { createChangeLatch } from '$lib/utils/changeLatch';
 import { forEachBounded, NETWORK_READ_CONCURRENCY } from '$lib/utils/boundedConcurrency';
@@ -102,7 +103,11 @@ export async function readGroupSweepSnapshot(
     // ONE LINE, BY CLASS. It was two - `log` (a `console.log`) and `console.error` - for every
     // failure, a transport failure included: an absent link at a cold start is the expected state,
     // and saying it at `error`, twice, buried the failures that are defects.
-    if (isTransportFailure(e)) {
+    if (isSuspendedFailure(e)) {
+      log(
+        "[SYNC] the user group list was cut by the app's suspension - this sweep purges nothing without it, the next connection's sweep reads it"
+      );
+    } else if (isTransportFailure(e)) {
       log(
         `[SYNC] the user group list got no answer - this sweep purges nothing without it, the next connection's sweep reads it: ${String(e)}`
       );

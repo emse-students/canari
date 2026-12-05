@@ -57,6 +57,84 @@ class ShareRulesTest {
         assertTrue(ShareRules.isOwnAuthority("com.other;fr.emse.canari.fileprovider", pkg))
     }
 
+    private val fp = "fr.emse.canari.fileprovider"
+    private val token = "0123456789abcdef0123456789abcdef"
+
+    /** The token of `content://<authority><encodedPath>`, through the URI parser the JDK has. */
+    private fun tokenOf(authority: String?, encodedPath: String): String? =
+        ShareRules.sharedOutToken(authority, encodedPath, pkg)
+
+    @Test
+    fun theFileCanariJustSharedOutIsTakenBackUnderItsToken() {
+        // "Partager" on a message, then a Canari conversation in the system sheet: the stream is
+        // our own FileProvider's `share_out/<token>/<name>` (read on the Mi 9T, 2026-12-03).
+        assertEquals(token, tokenOf(fp, "/share_out/$token/vocal_1.m4a"))
+        assertTrue(ShareRules.takesBack(token, token))
+    }
+
+    @Test
+    fun aWellFormedUriWithTheWrongOrAReusedTokenIsRefused() {
+        val other = "fedcba9876543210fedcba9876543210"
+        // Shape accepted, permission refused: the record names another share...
+        assertEquals(other, tokenOf(fp, "/share_out/$other/photo.jpg"))
+        assertFalse(ShareRules.takesBack(other, token))
+        // ...or none at all: consumed by the first intake, so a replay takes nothing.
+        assertFalse(ShareRules.takesBack(token, null))
+        // A record that is not a token takes nothing back, even when presented verbatim.
+        assertFalse(ShareRules.takesBack("", ""))
+        assertFalse(ShareRules.takesBack("not-a-token", "not-a-token"))
+    }
+
+    @Test
+    fun theUriIsReadThroughARealParser() {
+        val parsed = java.net.URI("content://$fp/share_out/$token/vocal%20note.m4a")
+        assertEquals(token, tokenOf(parsed.authority, parsed.rawPath))
+        assertEquals(listOf("share_out", token, "vocal note.m4a"), ShareRules.pathSegmentsOf(parsed.rawPath))
+        // An encoded separator is decoded INTO the name segment, then refused there.
+        val climbing = java.net.URI("content://$fp/share_out/$token/..%2F..%2Fx")
+        assertEquals(null, tokenOf(climbing.authority, climbing.rawPath))
+    }
+
+    @Test
+    fun everyOtherOwnUriStaysRefused() {
+        // Other roots of the same provider: the gallery staging, the picker's inbox.
+        assertEquals(null, tokenOf(fp, "/tauri_cache/$token/x.jpg"))
+        assertEquals(null, tokenOf(fp, "/picked_inbox/$token/x.jpg"))
+        // The old shape, with no token, and a malformed token.
+        assertEquals(null, tokenOf(fp, "/share_out/vocal_1.m4a"))
+        assertEquals(null, tokenOf(fp, "/share_out/${token.uppercase()}/a.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/${token}0/a.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/../a.jpg"))
+        // Anything that is not exactly one plain name under the token.
+        assertEquals(null, tokenOf(fp, "/share_out/$token"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a/b"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/.."))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/."))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/..%5Cx"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/bad%"))
+        // NUL and the other control characters, raw or encoded.
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a%00.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a\u0000.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a%0A.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a%1F.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_out/$token/a%7F.jpg"))
+        // A lookalike root: a Cyrillic o in `share_оut`, raw and encoded.
+        assertEquals(null, tokenOf(fp, "/share_\u043Eut/$token/a.jpg"))
+        assertEquals(null, tokenOf(fp, "/share_%D0%BEut/$token/a.jpg"))
+        // Another authority of ours, an uppercase spelling, a lookalike, a list, none.
+        assertEquals(null, tokenOf("fr.emse.canari", "/share_out/$token/a.jpg"))
+        assertEquals(null, tokenOf("FR.EMSE.CANARI.FILEPROVIDER", "/share_out/$token/a.jpg"))
+        assertEquals(null, tokenOf("fr.emse.canari.files", "/share_out/$token/a.jpg"))
+        assertEquals(null, tokenOf("com.other;$fp", "/share_out/$token/a.jpg"))
+        assertEquals(null, tokenOf(null, "/share_out/$token/a.jpg"))
+    }
+
+    @Test
+    fun anUppercaseSpellingOfOurAuthorityIsStillOurs() {
+        assertTrue(ShareRules.isOwnAuthority("FR.EMSE.CANARI.FILEPROVIDER", pkg))
+        assertTrue(ShareRules.isOwnAuthority("Fr.Emse.Canari", pkg))
+    }
+
     @Test
     fun aMissingAuthorityIsRefused() {
         assertTrue(ShareRules.isOwnAuthority(null, pkg))
@@ -87,5 +165,28 @@ class ShareRulesTest {
         val grants = listOf("content://com.android.externalstorage.documents/tree/primary%3ADocuments")
         assertFalse(ShareRules.coveredByHeldGrant("content://media/external/images/media/42", grants))
         assertFalse(ShareRules.coveredByHeldGrant("content://media/external/images/media/42", emptyList()))
+    }
+
+    @Test
+    fun emptyingTheLastShareOutRemovesTheTokenItsTmpAndEveryShare() {
+        val cache = java.nio.file.Files.createTempDirectory("share-out").toFile()
+        try {
+            val token = "0123456789abcdef0123456789abcdef"
+            val dir = java.io.File(java.io.File(cache, ShareRules.SHARE_OUT_ROOT), token)
+            assertTrue(dir.mkdirs())
+            java.io.File(dir, "vocal.m4a").writeText("plaintext")
+            java.io.File(cache, ShareRules.SHARE_OUT_TOKEN_FILE).writeText(token)
+            java.io.File(cache, "${ShareRules.SHARE_OUT_TOKEN_FILE}.tmp").writeText(token)
+            val unrelated = java.io.File(cache, "shared_inbox").apply { mkdirs() }
+            assertEquals(0, ShareRules.emptySharedOut(cache))
+            assertFalse(java.io.File(cache, ShareRules.SHARE_OUT_TOKEN_FILE).exists())
+            assertFalse(java.io.File(cache, "${ShareRules.SHARE_OUT_TOKEN_FILE}.tmp").exists())
+            assertFalse(dir.exists())
+            assertTrue("only share_out and its token are touched", unrelated.exists())
+            // Nothing left to empty is not a failure.
+            assertEquals(0, ShareRules.emptySharedOut(cache))
+        } finally {
+            cache.deleteRecursively()
+        }
     }
 }

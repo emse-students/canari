@@ -2537,15 +2537,34 @@ export { IS_MOVING_FN, activate, clickAtPoint, dragTo, evaluate, pressKey, realC
  * @returns `{ status, body }` - `status` null ONLY on a transport failure, which is not an answer
  *   either and is reported as itself rather than folded into a status.
  */
+/**
+ * The page-side refresh every harness tool runs, as ONE source string: what the app's own web refresh
+ * does (`frontend/src/lib/stores/auth.ts`), so a tool is a declaring client and not a stray one. Inside
+ * the app's cross-tab lock (`REFRESH_LOCK_NAME`, `canari-refresh`), the token read before the lock is
+ * released, and only then declaring `receipt=1` - the server's receipt rule assumes exactly that
+ * (docs/wiki/sessions.md, "A client that does not declare the receipt keeps the 60 s clock"). A page
+ * without `navigator.locks` takes no lock, so it sends no declaration and is judged by the clock.
+ */
+export const PAGE_REFRESH_SOURCE = `
+  async function pageRefresh(url) {
+    async function mint(declared) {
+      var r = await fetch(url + (declared ? (url.indexOf('?') < 0 ? '?' : '&') + 'receipt=1' : ''), { method: 'POST', credentials: 'include' });
+      return { ok: r.ok, status: r.status, token: r.ok ? (await r.json()).access_token : null };
+    }
+    if (navigator.locks && navigator.locks.request) return navigator.locks.request('canari-refresh', function () { return mint(true); });
+    return mint(false);
+  }`;
+
 async function apiCall(cx, method, path, body, apiBase = null) {
   const base = apiBase ?? (await origin(cx));
   const raw = await evaluate(
     cx,
     `(async function () {
        try {
-         var r = await fetch(${JSON.stringify(`${base}/api/auth/refresh`)}, { method: 'POST', credentials: 'include' });
-         if (!r.ok) return JSON.stringify({ status: null, threw: 'refresh answered ' + r.status });
-         var token = (await r.json()).access_token;
+         ${PAGE_REFRESH_SOURCE}
+         var minted = await pageRefresh(${JSON.stringify(`${base}/api/auth/refresh`)});
+         if (!minted.ok) return JSON.stringify({ status: null, threw: 'refresh answered ' + minted.status });
+         var token = minted.token;
          var init = { method: ${JSON.stringify(method)}, headers: { Authorization: 'Bearer ' + token } };
          var payload = ${JSON.stringify(body === undefined ? null : JSON.stringify(body))};
          if (payload !== null) {

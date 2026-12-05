@@ -57,7 +57,7 @@ export class User {
   mailClass?: MailClass | null;
 
   /**
-   * A KEYED DIGEST of that same school address (migration 036, `school-mail-digest.ts`), written by
+   * A KEYED DIGEST of that same school address (migration 040, `school-mail-digest.ts`), written by
    * the same sign-ins: how a mail sender is matched to a member without Canari keeping the address.
    * Never served to any client - only the match it answers (`UsersService.mailSendersOf`).
    */

@@ -7,8 +7,10 @@
   import { getSavedUserId } from '$lib/stores/user';
   import { isDeletedAccountHere } from '$lib/utils/deletedAccountMarker';
   import {
+    compareConversationRecency,
     conversationRecency,
-    deriveConversationIdentity,
+    type RecencyFields,
+    resolveStoredConversationPresentation,
     resolveConversationListPresentation,
   } from '$lib/utils/chat/conversations';
   import ConversationTile from '$lib/components/chat/ConversationTile.svelte';
@@ -36,24 +38,15 @@
     lastMessageContent?: string;
     /** Newest message time (ms), for the tile's relative time. */
     lastActivityAt?: number;
+    /** What the ONE list order reads (`compareConversationRecency`): the live row, or the stored one's facts. */
+    order: RecencyFields & { id: string };
   }
 
   let idbItems = $state<ConvItem[]>([]);
   let idbLoading = $state(true);
 
   function buildItemFromMeta(meta: ConversationMeta, uid: string): ConvItem {
-    const identity = deriveConversationIdentity(meta.name, uid, meta.id);
-    const pres = resolveConversationListPresentation(
-      {
-        id: meta.id,
-        name: meta.name,
-        contactName: identity.contactName,
-        conversationType: identity.conversationType,
-        directPeerId: identity.directPeerId,
-        metaName: meta.name,
-      },
-      uid
-    );
+    const pres = resolveStoredConversationPresentation(meta, uid);
     return {
       meta,
       contactId: pres.contactId,
@@ -63,6 +56,16 @@
       isReady: meta.lifecycle === 'active',
       unreadCount: 0,
       imageMediaId: null,
+      // A stored row holds no messages: the server's fact decides its tier, as for a live stub.
+      order: {
+        id: meta.id,
+        messages: [],
+        lastMessageAt: meta.updatedAt,
+        startedAt: meta.startedAt,
+        serverLastMessageAt: meta.serverLastMessageAt,
+        // A legacy meta (no field) keeps its stored position, as `restoredConversationRow` does.
+        hasRealMessage: meta.hasRealMessage ?? true,
+      },
     };
   }
 
@@ -110,6 +113,7 @@
         baseline?.lastMessageContent,
       lastActivityAt:
         conv.messages?.length > 0 ? conversationRecency(conv) : baseline?.lastActivityAt,
+      order: conv,
     };
   }
 
@@ -142,7 +146,9 @@
       }
     }
 
-    return [...byId.values()].sort((a, b) => b.meta.updatedAt - a.meta.updatedAt).slice(0, 20);
+    return [...byId.values()]
+      .sort((a, b) => compareConversationRecency(a.order, b.order))
+      .slice(0, 20);
   });
 
   const isLoading = $derived(idbLoading && displayItems.length === 0);

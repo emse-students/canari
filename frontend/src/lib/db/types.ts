@@ -52,6 +52,12 @@ export interface ConversationMeta {
    */
   serverLastMessageAt?: number;
   /**
+   * Whether a real message (not a notice) was ever held, `Conversation.hasRealMessage` persisted so a
+   * cold-start stub keeps its tier before its page loads (`conversationHasActivity`). Absent: a row
+   * written before the field, which keeps its stored position until its page settles it.
+   */
+  hasRealMessage?: boolean;
+  /**
    * The server time of the MLS statement that set `name` (`Conversation.nameAt`, `groupName.ts`).
    * Persisted beside the name so both are written by one save; absent reads as "never stated".
    */
@@ -830,7 +836,7 @@ export interface EncryptedGraineRow {
  * Two implementations exist: IndexedDbStorage (browser / PWA) and SqliteStorage (Tauri desktop/mobile).
  * Conversation metadata is stored as plaintext; message content is encrypted with the user's
  * device key (32-byte key derived from the PIN via Argon2id once at first login) using AES-256-GCM.
- * No PBKDF2 or per-message salt is needed — the device key is imported directly as a CryptoKey.
+ * No PBKDF2 or per-message salt is needed - the device key is imported directly as a CryptoKey.
  */
 /**
  * The local store.

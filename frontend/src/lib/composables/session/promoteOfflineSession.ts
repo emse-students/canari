@@ -15,7 +15,8 @@
  */
 import { getToken, SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
-import { bindCurrentSessionDevice } from '$lib/services/authSessions';
+import { bindCurrentSessionDevice, DeviceBindingRefusedError } from '$lib/services/authSessions';
+import { bindMustPrecedePublishing, noteDeviceBound } from '$lib/stores/visitorSession';
 import { ensureRestoreKey } from '$lib/services/restoreCredential';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { startPushService } from '$lib/services/PushNotificationService';
@@ -125,9 +126,32 @@ async function runPromotion(
   //     token. Not cosmetic - a session that never binds is listed in the security settings as a
   //     row with NO device, which is the shape reserved for a holder that could not unlock MLS.
   //     Skipping it here would make an ordinary reconnect look like a stolen cookie.
-  void bindCurrentSessionDevice(ctx.getMyDeviceId()).catch((e) =>
-    cb.log(`[PROMOTE] Session/device binding failed (non-blocking): ${String(e)}`)
-  );
+  //     A PASSING COMPUTER awaits it, and a refusal stops the promotion before the connection below
+  //     publishes a key package: its session's ending retires the device it names, so an unnamed one
+  //     would be a device nothing ends (docs/wiki/visitor-sign-in.md). The next reconnect retries. So
+  //     does an ordinary session that took a passing device over, which the passing session still names.
+  if (bindMustPrecedePublishing(ctx.getUserId())) {
+    try {
+      await bindCurrentSessionDevice(ctx.getMyDeviceId());
+      noteDeviceBound(ctx.getUserId());
+      cb.log(
+        '[PROMOTE] [VISITOR] Device named to its passing session before anything is published.'
+      );
+    } catch (e) {
+      // A TYPED REFUSAL NAMES ITS REASON (review of #4427). The promotion only stays offline: the
+      // device's reset is the login's to run, with its own wipe sequencing, at the next start.
+      cb.log(
+        e instanceof DeviceBindingRefusedError
+          ? `[PROMOTE] [VISITOR] Session/device binding refused (${e.refusal}) - staying offline, nothing published; the next start answers it.`
+          : `[PROMOTE] [VISITOR] Session/device binding failed - staying offline, nothing published: ${String(e)}`
+      );
+      return;
+    }
+  } else {
+    void bindCurrentSessionDevice(ctx.getMyDeviceId()).catch((e) =>
+      cb.log(`[PROMOTE] Session/device binding failed (non-blocking): ${String(e)}`)
+    );
+  }
   // 2c. The restore key of this session (WP-RESTORE-1), skipped at login for the same reason.
   void ensureRestoreKey(ctx.getUserId()).catch((e) =>
     cb.log(`[PROMOTE] Restore key registration failed (non-blocking): ${String(e)}`)

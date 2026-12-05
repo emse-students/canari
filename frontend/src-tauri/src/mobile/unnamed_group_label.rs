@@ -1,4 +1,14 @@
-//! The title of a push for an UNNAMED group, drawn while the app is dead (owner, 2026-11-17).
+//! The title of a push for a GROUP, drawn while the app is dead: the ONE native rule.
+//!
+//! **First, the name the DEVICE holds** (sealed names, slice B, 2026-12-01): the server is never
+//! told a group's name (step 3), so a push names none, and the WebView mirrors the name each group
+//! row shows into `group_names.json` ([`crate::commands::group_names`]). A group that copy names is
+//! titled by it (`"source": "sealed"`). Every native caller asks this rule for EVERY group push
+//! (`isGroup`), never only when the push's `groupName` is empty - once the server knows no name,
+//! "empty" no longer means "unnamed" (the review of #4188).
+//!
+//! **Otherwise, an UNNAMED group's members** (owner, 2026-11-17; `"source": "members"`). The native
+//! caller prefers a name the push still carries (a server before slice C) over this label.
 //!
 //! The app draws such a group by its other members' first names (`composeUnnamedGroupLabel`,
 //! `unnamedGroupLabel.ts`), and a push raised while the app is dead used to read "Conversation de
@@ -34,6 +44,7 @@ use crate::commands::conversation_nicknames::{
     lookup_conversation_nickname, CONVERSATION_NICKNAMES_FILE,
 };
 use crate::commands::display_names::read_name_book;
+use crate::commands::group_names::lookup_group_name;
 
 /// The first-level key a label's names are ordered by: NFD, every combining mark removed, then
 /// lower-cased - the TypeScript `labelCollationKey`, under the same contract.
@@ -110,7 +121,8 @@ pub fn compose_unnamed_group_label(
 
 /// The title a push for the unnamed group `group_id` takes on `viewer`'s phone, read from the copies
 /// under `data_dir` (the Tauri data directory on Android, the App Group container on iOS): the answer
-/// is `{"label": "<title>"}`, or `{"label": null, "reason": <token>}` saying why there is none -
+/// is `{"label": "<title>", "source": "members"}`, or `{"label": null, "reason": <token>}` saying why
+/// there is none -
 ///
 /// - `alone`: nobody else is in the tree; an ordinary state;
 /// - `name-unknown` (with `unknown`, how many): a member this phone has never named, the name file
@@ -157,22 +169,57 @@ pub fn unnamed_group_title(
     let label =
         compose_unnamed_group_label(members, &me, |id| name_of(id).unwrap_or_default(), language);
     match label {
-        Some(label) => serde_json::json!({ "label": label }),
+        Some(label) => serde_json::json!({ "label": label, "source": "members" }),
         None => serde_json::json!({ "label": null, "reason": "alone" }),
     }
 }
 
-/// [`unnamed_group_title`] for a native caller: `members_json` is the `treeMembers` array of the
-/// decrypt answer as it was handed back, `locale` the tag in `push_context.json`. The ONE body behind
-/// the Android JNI `nativeUnnamedGroupTitle` and the iOS `canari_native_unnamed_group_title`. A
-/// members array that does not parse answers `members-unreadable`, a fault the caller accuses.
+/// The title of a push for the GROUP `group_id` on `viewer`'s phone - the ONE body behind the Android
+/// JNI `nativeUnnamedGroupTitle` and the iOS `canari_native_unnamed_group_title`, which every native
+/// caller asks for EVERY group push:
+///
+/// - the name the device's copy holds (`group_names.json`): `{"label": <name>, "source": "sealed"}`,
+///   read even when the message could not be opened - a name needs no tree;
+/// - else the members' label of [`unnamed_group_title`] (`"source": "members"`), from
+///   `members_json`, the `treeMembers` array of the decrypt answer as it was handed back; an EMPTY
+///   `members_json` says the caller has no tree (an unreadable message) and answers `no-tree`, an
+///   ordinary state; one that does not parse answers `members-unreadable`, a fault;
+/// - every `{"label": null}` answer also carries `nameReason`, why the copy named nothing
+///   ([`crate::commands::group_names::GroupNameAbsent::token`]), for the caller's line.
+///
+/// `locale` is the tag in `push_context.json`; `cache_key` is the install's native cache key the
+/// platform handed over, which opens the sealed copy (none: the copy is not read, `group-names-no-key`).
 pub fn unnamed_group_title_from_json(
     data_dir: &Path,
     viewer: &str,
     group_id: &str,
     members_json: &str,
     locale: &str,
+    cache_key: Option<&crate::native_cache::CacheKey>,
 ) -> serde_json::Value {
+    let me = canonical_user_id(viewer.trim());
+    let absent = match lookup_group_name(data_dir, &me, cache_key, group_id) {
+        Ok(name) => return serde_json::json!({ "label": name, "source": "sealed" }),
+        Err(absent) => absent,
+    };
+    let mut answer = members_title_from_json(data_dir, viewer, group_id, members_json, locale);
+    if answer["label"].is_null() {
+        answer["nameReason"] = serde_json::Value::from(absent.token());
+    }
+    answer
+}
+
+/// The members' half of [`unnamed_group_title_from_json`].
+fn members_title_from_json(
+    data_dir: &Path,
+    viewer: &str,
+    group_id: &str,
+    members_json: &str,
+    locale: &str,
+) -> serde_json::Value {
+    if members_json.trim().is_empty() {
+        return serde_json::json!({ "label": null, "reason": "no-tree" });
+    }
     match serde_json::from_str::<Vec<String>>(members_json) {
         Ok(members) => unnamed_group_title(
             data_dir,
@@ -188,6 +235,7 @@ pub fn unnamed_group_title_from_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::group_names::GroupNameAbsent;
     use std::collections::HashMap;
 
     /// The shared contract: every case, both languages.
@@ -235,6 +283,7 @@ mod tests {
     }
 
     const ME: u32 = 1;
+    const KEY: crate::native_cache::CacheKey = [7u8; 32];
 
     fn write_names(dir: &Path, names: &[(u32, &str, Option<&str>)]) {
         let all: HashMap<String, String> = names
@@ -328,6 +377,45 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Sealed names, slice B: a NAMED group is titled by the name the device's copy holds, before any
+    /// members' label, and even with no tree to read.
+    #[test]
+    fn the_device_copy_of_the_name_comes_first() {
+        let dir = temp_dir("sealed");
+        write_names(&dir, &[(2, "Alice", None), (3, "Bob", None)]);
+        let members = serde_json::json!([id(ME), id(2), id(3)]).to_string();
+        let copy: std::collections::BTreeMap<String, String> =
+            [("grp".to_string(), "Les ROOTz".to_string())].into();
+        crate::commands::group_names::replace_group_names(&dir, &id(ME), &KEY, &copy).unwrap();
+
+        let named = unnamed_group_title_from_json(&dir, &id(ME), "grp", &members, "fr", Some(&KEY));
+        assert_eq!(
+            named,
+            serde_json::json!({ "label": "Les ROOTz", "source": "sealed" })
+        );
+        // No tree (an unreadable message): the name is still read.
+        assert_eq!(
+            unnamed_group_title_from_json(&dir, &id(ME), "grp", "", "fr", Some(&KEY))["label"],
+            "Les ROOTz"
+        );
+        // A group the copy does not name is drawn by its members, and says so.
+        let unnamed =
+            unnamed_group_title_from_json(&dir, &id(ME), "other", &members, "fr", Some(&KEY));
+        assert_eq!(unnamed["label"], "Alice et Bob");
+        assert_eq!(unnamed["source"], "members");
+        // No name and no tree: the generic title, with both reasons.
+        let neither = unnamed_group_title_from_json(&dir, &id(ME), "other", "", "fr", Some(&KEY));
+        assert_eq!(neither["reason"], "no-tree");
+        assert_eq!(neither["nameReason"], GroupNameAbsent::NotHeld.token());
+        // No key handed over: the sealed copy is not read, and the answer says so.
+        let locked = unnamed_group_title_from_json(&dir, &id(ME), "grp", "", "fr", None);
+        assert_eq!(locked["nameReason"], GroupNameAbsent::NoKey.token());
+        // Another account's copy is never read for this one.
+        let other = unnamed_group_title_from_json(&dir, &id(9), "grp", "", "fr", Some(&KEY));
+        assert_eq!(other["nameReason"], GroupNameAbsent::OtherAccount.token());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// The native entry point reads the members array the decrypt answer carried, and the locale
     /// tag; an array that does not parse is named, never read as "alone".
     #[test]
@@ -336,11 +424,13 @@ mod tests {
         write_names(&dir, &[(2, "Alice", None), (3, "Bob", None)]);
         let members = serde_json::json!([id(ME), id(2), id(3)]).to_string();
         assert_eq!(
-            unnamed_group_title_from_json(&dir, &id(ME), "g", &members, "en-GB")["label"],
+            unnamed_group_title_from_json(&dir, &id(ME), "g", &members, "en-GB", Some(&KEY))
+                ["label"],
             "Alice and Bob"
         );
         assert_eq!(
-            unnamed_group_title_from_json(&dir, &id(ME), "g", "not json", "fr")["reason"],
+            unnamed_group_title_from_json(&dir, &id(ME), "g", "not json", "fr", Some(&KEY))
+                ["reason"],
             "members-unreadable"
         );
         std::fs::remove_dir_all(&dir).ok();

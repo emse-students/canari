@@ -55,6 +55,16 @@ Homogeneity is not sameness, and the script says which is which rather than flat
   measured on **there** (#329, #330). Copying a measurement into three repositories that never made
   it would be an invention.
 
+## What it does not assert yet
+
+**The repository Actions policy that allows `pull_request_target` for `arm-auto-merge.yml` only**
+(created 2026-12-02 after GitHub blocked the event by default, [cicd](../../docs/wiki/cicd.md#the-repository-policy-that-lets-pull_request_target-run-2026-12-02)).
+It is a setting, not a file, so the tool's clone-based reads cannot see it. Asserting it means one
+`gh api repos/<owner>/<repo>/actions/policies` call per repository with the header
+`X-GitHub-Api-Version: 2026-03-10`, and failing when none carries `restrict_action_events` for
+`.github/workflows/arm-auto-merge.yml` with `[pull_request_target]`. Not built: the tool reads
+files only today, and the call needs admin rights on all four repositories.
+
 ## What it is not
 
 **It is not a gate, and it is deliberately wired into no pipeline.** It needs the four repositories

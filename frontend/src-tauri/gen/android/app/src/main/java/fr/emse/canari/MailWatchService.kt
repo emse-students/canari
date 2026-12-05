@@ -37,7 +37,7 @@ import fr.emse.canari.push.throwableSite
  * service is that hold for the NATIVE watcher, the only one that watches off screen on Android: a
  * paused WebView defers the page's large IPC answers, so a page watch that went to the background hung
  * on its delta until the app came back (1.8.4-alpha.6). It holds the persistent notification Android
- * requires (LOW importance, silent, the native resources' text). The page watches by itself only on
+ * requires (LOW importance, silent, a title only). The page watches by itself only on
  * screen with nothing sealed, and holds no service for it.
  *
  * TYPE `specialUse`. `dataSync` is capped at six hours a day from Android 15 and cannot start from
@@ -65,7 +65,6 @@ class MailWatchService : Service() {
         private const val ACTION_FORGOTTEN = "fr.emse.canari.mail.FORGOTTEN"
         private const val EXTRA_RUN = "run"
         private const val EXTRA_TITLE = "title"
-        private const val EXTRA_TEXT = "text"
         private const val EXTRA_REASON = "reason"
 
         /** The persistent notification's channel: LOW importance, silent, created on the first start. */
@@ -90,11 +89,9 @@ class MailWatchService : Service() {
         private fun appLocaleTag(context: Context): String =
             appLocaleContext(context).resources.configuration.locales[0].toLanguageTag()
 
-        /** The persistent notification's text: the app's resources, in the app's language. */
-        fun resumeSpec(context: Context): MailWatchSpec {
-            val res = appLocaleContext(context)
-            return MailWatchSpec(res.getString(R.string.mail_watch_ongoing_title), res.getString(R.string.mail_watch_ongoing_text))
-        }
+        /** The persistent notification's title - its only text: the app's resources, in the app's language. */
+        fun resumeSpec(context: Context): MailWatchSpec =
+            MailWatchSpec(appLocaleContext(context).getString(R.string.mail_watch_ongoing_title))
 
         /**
          * Boot, an update: resumes the native watch when a sealed copy is there. A foreground start
@@ -120,10 +117,8 @@ class MailWatchService : Service() {
                 MailWatchCommand.PageGone -> intent.setAction(ACTION_PAGE_GONE)
                 is MailWatchCommand.Resume -> intent.setAction(ACTION_RESUME)
                     .putExtra(EXTRA_TITLE, command.spec.title)
-                    .putExtra(EXTRA_TEXT, command.spec.text)
                 is MailWatchCommand.Redraw -> intent.setAction(ACTION_REDRAW)
                     .putExtra(EXTRA_TITLE, command.spec.title)
-                    .putExtra(EXTRA_TEXT, command.spec.text)
                 is MailWatchCommand.NativeEnded -> intent.setAction(ACTION_NATIVE_ENDED)
                     .putExtra(EXTRA_REASON, command.reason)
                     .putExtra(EXTRA_RUN, command.run)
@@ -134,18 +129,10 @@ class MailWatchService : Service() {
 
         private fun commandFrom(intent: Intent?): MailWatchCommand? = when (intent?.action) {
             ACTION_PAGE_GONE -> MailWatchCommand.PageGone
-            ACTION_RESUME -> {
-                val title = intent.getStringExtra(EXTRA_TITLE)
-                val text = intent.getStringExtra(EXTRA_TEXT)
-                if (title.isNullOrBlank() || text.isNullOrBlank()) null
-                else MailWatchCommand.Resume(MailWatchSpec(title, text))
-            }
-            ACTION_REDRAW -> {
-                val title = intent.getStringExtra(EXTRA_TITLE)
-                val text = intent.getStringExtra(EXTRA_TEXT)
-                if (title.isNullOrBlank() || text.isNullOrBlank()) null
-                else MailWatchCommand.Redraw(MailWatchSpec(title, text))
-            }
+            ACTION_RESUME -> intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+                ?.let { MailWatchCommand.Resume(MailWatchSpec(it)) }
+            ACTION_REDRAW -> intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+                ?.let { MailWatchCommand.Redraw(MailWatchSpec(it)) }
             ACTION_NATIVE_ENDED -> MailWatchCommand.NativeEnded(intent.getStringExtra(EXTRA_REASON) ?: "unspecified", intent.getLongExtra(EXTRA_RUN, -1))
             ACTION_FORGOTTEN -> MailWatchCommand.Forgotten
             else -> null
@@ -313,6 +300,9 @@ class MailWatchService : Service() {
     /** Holds the foreground with [spec]; `false` (said to the page, the service stopped) when refused. */
     private fun enterForegroundOnly(spec: MailWatchSpec, startId: Int): Boolean {
         ensureChannel()
+        // The new-mail channel too, so its move to the heads-up id happens when the watch starts,
+        // not under the reader's eyes at a mail.
+        MailWatchBridge.ensureChannel(this)
         drawnLocale = appLocaleTag(this)
         try {
             ServiceCompat.startForeground(
@@ -372,8 +362,9 @@ class MailWatchService : Service() {
         }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
+            // The title only (owner, 2026-11-30): it names the running service, which is what Android
+            // and Play ask of a foreground-service notification. No explanatory line.
             .setContentTitle(spec.title)
-            .setContentText(spec.text)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)

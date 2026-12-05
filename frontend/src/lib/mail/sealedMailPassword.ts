@@ -1,6 +1,11 @@
 import { liveDeviceKey, withDeviceKeyHeld } from '$lib/db/deviceKeyGate';
-import { openSealedBytes, sealBytes } from '$lib/encryption';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import {
+  openSealedJson,
+  readSealedEntry,
+  sealJson,
+  type SealedEntry,
+} from '$lib/utils/sealedEntry';
 import { Log } from '$lib/utils/Log';
 import { eraseNativeMailPassword } from './mailWatchCursor';
 
@@ -25,13 +30,6 @@ import { eraseNativeMailPassword } from './mailWatchCursor';
  * possibly leaked old key has no use.
  */
 
-/** The stored shape: AES-GCM under the device key, base64. */
-interface SealedEntry {
-  v: 1;
-  iv: string;
-  ct: string;
-}
-
 /** What the seal holds (beside the Canari account id, checked at the open). */
 export interface RememberedMailPassword {
   /** The mailbox address the password was given for. */
@@ -51,28 +49,8 @@ export type RememberedRead =
    */
   | { kind: 'unopenable' };
 
-function toB64(bytes: Uint8Array): string {
-  let binary = '';
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary);
-}
-
-function fromB64(b64: string): Uint8Array {
-  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-}
-
 function readEntry(store: Storage, userId: string): SealedEntry | 'absent' | 'foreign' {
-  const raw = store.getItem(ACCOUNT_KEY.mailSealedPassword(userId));
-  if (raw === null) return 'absent';
-  try {
-    const parsed = JSON.parse(raw) as Partial<SealedEntry>;
-    if (parsed.v === 1 && typeof parsed.iv === 'string' && typeof parsed.ct === 'string') {
-      return parsed as SealedEntry;
-    }
-  } catch {
-    // Reported by the caller with the other shape refusal.
-  }
-  return 'foreign';
+  return readSealedEntry(store, ACCOUNT_KEY.mailSealedPassword(userId));
 }
 
 async function openWith(
@@ -80,21 +58,16 @@ async function openWith(
   userId: string,
   deviceKeyB64: string
 ): Promise<RememberedMailPassword | null> {
-  const plain = await openSealedBytes(fromB64(entry.ct), fromB64(entry.iv), deviceKeyB64);
-  if (!plain) return null;
-  try {
-    const parsed = JSON.parse(new TextDecoder().decode(plain)) as Partial<
-      RememberedMailPassword & { userId: string }
-    >;
-    if (
-      parsed.userId === userId &&
-      typeof parsed.account === 'string' &&
-      typeof parsed.password === 'string'
-    ) {
-      return { account: parsed.account, password: parsed.password };
-    }
-  } catch {
-    // A plaintext that is not ours: the same answer as a tag that does not verify.
+  const parsed = (await openSealedJson(entry, deviceKeyB64)) as Partial<
+    RememberedMailPassword & { userId: string }
+  > | null;
+  if (
+    parsed &&
+    parsed.userId === userId &&
+    typeof parsed.account === 'string' &&
+    typeof parsed.password === 'string'
+  ) {
+    return { account: parsed.account, password: parsed.password };
   }
   return null;
 }
@@ -111,10 +84,8 @@ async function writeEntry(
   deviceKeyB64: string,
   stillWanted: () => boolean = () => true
 ): Promise<boolean> {
-  const plaintext = new TextEncoder().encode(JSON.stringify({ userId, ...remembered }));
-  const { iv, cipherText } = await sealBytes(plaintext, deviceKeyB64);
+  const entry = await sealJson({ userId, ...remembered }, deviceKeyB64);
   if (!stillWanted()) return false;
-  const entry: SealedEntry = { v: 1, iv: toB64(iv), ct: toB64(cipherText) };
   store.setItem(ACCOUNT_KEY.mailSealedPassword(userId), JSON.stringify(entry));
   return true;
 }

@@ -5,7 +5,7 @@
 
 ## Overview
 
-The frontend is a SvelteKit application that never renders a component on the server (`export const ssr = false` in `src/routes/+layout.ts`): every page is built by the browser. The same bundle runs inside a **Tauri 2** webview as a native desktop/mobile app (`frontend/src-tauri/`). All MLS encryption/decryption happens in the frontend — either via a WASM module (browser) or via native Rust commands (Tauri).
+The frontend is a SvelteKit application that never renders a component on the server (`export const ssr = false` in `src/routes/+layout.ts`): every page is built by the browser. The same bundle runs inside a **Tauri 2** webview as a native desktop/mobile app (`frontend/src-tauri/`). All MLS encryption/decryption happens in the frontend - either via a WASM module (browser) or via native Rust commands (Tauri).
 
 ### One SPA, two adapters
 
@@ -13,14 +13,14 @@ The frontend is a SvelteKit application that never renders a component on the se
 
 | Build | Adapter | Output | Who sets it |
 |---|---|---|---|
-| Tauri, local, mobile releases | `adapter-static` (`fallback: index.html`) | `build/` — a plain static bundle | nobody: this is the default |
+| Tauri, local, mobile releases | `adapter-static` (`fallback: index.html`) | `build/` - a plain static bundle | nobody: this is the default |
 | Web (production) | `adapter-node` | `build/client`, `build/prerendered`, `build/index.js` | `BUILD_WEB=1` on the `build-frontend` job in `.github/workflows/deploy.yml` |
 
 The polarity is deliberate: a build that forgets the variable produces the static bundle Tauri
 needs, never a Node server it cannot consume.
 
 The web build gains a server for exactly one reason: the `<head>`. An unfurler (Discord, Slack) and
-a search crawler both fetch the URL without ever getting content out of it — a crawler *does* run
+a search crawler both fetch the URL without ever getting content out of it - a crawler *does* run
 the JavaScript, but as an anonymous visitor, so it renders the login screen. `ssr` stays false, and
 `src/hooks.server.ts` rewrites two literal markers in the shell on its way out. That head is the
 whole indexable surface of the site.
@@ -29,7 +29,7 @@ The design, the structured data, the per-request sitemap and the escaping rules 
 page: **[seo.md](seo.md)**.
 
 Nginx serves the assets and proxies HTML navigations to the `frontend-ssr` container; when that
-container is down it falls back to the prerendered `app-shell.html`, so the SPA still boots — see
+container is down it falls back to the prerendered `app-shell.html`, so the SPA still boots - see
 [../infrastructure/nginx.md](../infrastructure/nginx.md).
 
 ### The server half imports no package (2026-11-26)
@@ -207,7 +207,7 @@ const { message, onReply }: Props = $props();
 - No `$:` reactive declarations, no `export let`, no `createEventDispatcher`.
 - Events are passed as callback props (`onReply`, `onEdit`, etc.).
 - Composables with reactive state use the `.svelte.ts` extension.
-- Locale-reactive derived values: `const label = $derived(m.some_key())` — reassigned automatically on locale change.
+- Locale-reactive derived values: `const label = $derived(m.some_key())` - reassigned automatically on locale change.
 
 ### A cleanup that releases something acquired asynchronously must wait for the acquisition
 
@@ -363,6 +363,8 @@ not in the teardown. `ChatArea.leaveDirect.svelte.test.ts` mounts the real `Chat
 `currentConvo`, leaves a DM, adds a message to the group and asserts it is drawn; it is red with the
 prop read.
 
+_2026-12-03 audit: the effect teardowns of `ChatHeader`, `ConversationTile`, `ChannelMembersList` and `ChatArea` read only captured locals. The dev replay (OFF-2 with W2 parked on a DM) is a reading in the backlog; the archived row needs its `createGroup` members mended first._
+
 ### An uncaught error in the reactive graph is PERMANENT until a reload, so boundaries are placed by blast radius
 
 An error thrown from a template, a `$derived` or an `$effect` cleanup corrupts that subtree's signal
@@ -431,14 +433,14 @@ clamps it to the viewport, and re-runs on scroll and resize. `matchAnchorWidth` 
 
 **Portalling breaks the accessible relationship too, and nothing warns.** Once the panel is no longer
 a descendant of its trigger, `aria-expanded` on that trigger announces "expanded" without naming what
-expanded, and there is no DOM structure left for a screen reader to infer it from — so the panel
+expanded, and there is no DOM structure left for a screen reader to infer it from - so the panel
 needs an `id` and the button an `aria-controls` pointing at it. Found on the admin dropdown (deleted 2026-10-08, the console is a hub now) while a
 harness check went looking for exactly that back-reference, failed to find it, and reported a working
 dropdown as clipped: the selector was wrong *and* the thing it looked for should have existed.
 
 **It is a DISCLOSURE, not `role="menu"`.** The distinction is a contract, not a label: the menu role
 promises arrow-key roving focus, Home/End and typeahead, and claiming it while offering none of them
-describes an interaction model the component does not honour — worse for a screen-reader user than
+describes an interaction model the component does not honour - worse for a screen-reader user than
 the plain, accurate one. These are navigation links; `aria-expanded` + `aria-controls` says exactly
 what is true. What a disclosure *does* owe is **Escape**, closing and returning focus to the trigger:
 the outside-click backdrop only serves a pointer, and a keyboard user who opened a portalled panel
@@ -569,26 +571,26 @@ redefined under `:root[data-theme='dark']` and exposed to Tailwind through `@the
 | `bg-cn-yellow` / `hover:bg-cn-yellow-hover` | `--cn-yellow` | Brand fill                    |
 | `text-cn-ink`                    | fixed `#151b2c`     | Ink **on** the brand yellow           |
 | `bg-cn-scrim` / `bg-cn-tooltip`  | fixed `#0a0d14` / `#1a2236` | Surfaces that are dark in BOTH themes (call chrome, tooltips) |
-| `bg-banner` / `bg-banner-warn`   | `--banner-bg` / `--banner-warn-bg` | Banner surfaces, OPAQUE by construction — see [Status banners](#status-banners) |
+| `bg-banner` / `bg-banner-warn`   | `--banner-bg` / `--banner-warn-bg` | Banner surfaces, OPAQUE by construction - see [Status banners](#status-banners) |
 | `bg-banner-notice` / `-danger` / `-info` | fixed `#f59e0b` / `#dc2626` / `#2563eb` | The strong banner variants, identical in both themes |
-| `text-cn-dark`                   | `--cn-dark`         | Emphasis text — **flips** with theme  |
+| `text-cn-dark`                   | `--cn-dark`         | Emphasis text - **flips** with theme  |
 
 Rules:
 
 - **Never hardcode a one-way colour** (`bg-white`, `bg-red-50`, `text-amber-900`, a raw hex). It
   does not flip, so a card keeps its light background while `text-text-main` turns near-white in
-  dark mode — white on white. Reach for a token instead.
+  dark mode - white on white. Reach for a token instead.
 - `text-cn-dark` and `text-cn-ink` are **not** interchangeable: `cn-dark` flips (dark navy → near
   white), `cn-ink` is fixed. Text sitting on the always-light yellow brand surface needs `cn-ink`.
 - The `dark:` variant is a `@custom-variant` bound to `[data-theme='dark']`, **not** the OS media
-  query — `dark:` pairs work, but a single flipping token is preferred over a two-class pair.
+  query - `dark:` pairs work, but a single flipping token is preferred over a two-class pair.
 - Tint with an opacity modifier on a token (`bg-red-err/10`, `bg-cn-yellow/15`) rather than a
   fixed-palette tint: the tint then tracks the theme too.
 - A `-600` shade is not a safe middle ground. `text-red-600` reads fine on a light card and drops
   to roughly 3.9:1 once that card flips; `text-red-err` stays above 7:1 in both.
 - **A `@theme` entry is what makes a token exist.** `bg-cn-surface-alt` was used by six components
   with no `--color-cn-surface-alt` behind it, so Tailwind generated no rule and the class was
-  silently inert — those badges rendered with no background at all. Check `app.css` before
+  silently inert - those badges rendered with no background at all. Check `app.css` before
   inventing a token name.
 
 ### Finding one-way colours
@@ -691,7 +693,7 @@ know it had been evicted would be claiming knowledge it does not have.
 
 ## Auth / token management
 
-- **Access token**: JWT HS256 (15 min), stored in memory only — never localStorage.
+- **Access token**: JWT HS256 (15 min), stored in memory only - never localStorage.
 - **Refresh token**: HttpOnly cookie (7 days), rotated on each use via `POST /api/auth/refresh`.
 - **WebSocket auth**: cookie `canari_ws_token` set via `document.cookie` on each token refresh.
 - A 401 renews the token and resends the same request once, for `apiFetch`, the media upload and the
@@ -787,7 +789,7 @@ check in the same file, which is also what catches a fourteenth builder.
   computed with, not read (a `YYYY-MM-DD` key, a zone's wall clock). An amount in cents is `formatAmount`
   (`$lib/forms/fillAnswers.ts`). Older call sites still spell the choice inline
   (`getLocale() === 'en' ? 'en-US' : 'fr-FR'`); they are equivalent, and new code calls the helper.
-- User-visible strings must always go through Paraglide — never inline string literals, in either
+- User-visible strings must always go through Paraglide - never inline string literals, in either
   language. English ones are the easier mistake to miss: they look like the rest of the codebase.
 - **A MESSAGE WITH TWO SELECTORS KEYS ITS MATCH WITH `", "`** (`"aPlural=one, bPlural=other"`). The
   message-format plugin splits a key on comma-plus-space; a bare space reads as ONE selector whose

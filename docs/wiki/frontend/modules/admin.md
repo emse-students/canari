@@ -118,17 +118,55 @@ Proved against PostgreSQL in `bde-moderation.integration.spec.ts` (a BDE moderat
 spaces' reports, a validator its governed events, a member nothing).
 
 **The notices** (`AdminQueuesService.announce*`): to every global admin (`users.admin`) but the
-person who filed the item, actor = the platform, no text, one bell row each and one push each.
+person who filed the item, actor = the platform, no text, one bell row each and one push each - and,
+for a report only, to the moderators whose scope covers it (below).
 
 - `admin_profile_correction`: when core-service files a request (`ProfileCorrectionService.create` ->
   `POST /internal/notifications/profile-correction-filed`). Opens `/admin/profile-corrections`.
-- `admin_report`: when a report is filed and NO notice about its subject is still owed
-  (`REPORT_ALREADY_ANNOUNCED_SQL`): five reports on one post are one notice. Decided from what was
-  WRITTEN - an `admin_report` row naming another report of the subject - never from "an older report
-  waits": a subject that already waited when this shipped, or whose announcement failed, is
+- `admin_report`: when a report is filed, to each regulator whose bell holds no notice about its
+  subject that is still owed (`reportAlreadyToldSql`, below): five reports on one post are one notice.
+  Decided from what was WRITTEN - a row naming another report of the subject - never from "an older
+  report waits": a subject that already waited when this shipped, or whose announcement failed, is
   announced by its next report (review of 2026-11-18). The read and the write run under the subject's
   transaction-scoped advisory lock (`LOCK_REPORT_SUBJECT_SQL`), so two reports filed at once write
-  one notice. Opens `/admin/moderation`.
+  one notice. Opens `/admin/moderation`. **Who is told** (owner, 2026-12-01,
+  [decisions](../../decisions/owner-decisions-of-2026-12-01.md)), read from ONE statement,
+  `REPORT_REGULATORS_SQL` (`admin-queue-signal.service.ts`), which answers each regulator with its
+  role, never the reporter:
+  - any report but a nickname: every global admin (`admin`, *"Oui, toujours"*) AND every staff member
+    the queue's `reportInBdeScopeSql` admits (`scope`: a BDE's or an institution's `MODERATE` holders,
+    *"Oui, ceux du périmètre"*);
+  - a reported community NICKNAME: that community's moderators who may judge it (`community`,
+    `communityModeratesNicknameReportSql`: their roles grant moderation - `memberCanModerateSql`, the
+    SQL twin of `memberCanModerate`, legacy role keys included - and it is not their own case,
+    `notOwnNicknameCaseSql`, the rule their list and their dismissal apply), by their OWN type,
+    `community_nickname_report` (floor `1.8.5`, push key `social_community_nickname_report`): its push
+    opens the notifications list (`NOTIFICATIONS_TARGET`) and the row names the "Modifier les pseudos"
+    button by its own label, since no route opens a community's panel. The global admins ONLY when
+    there is none (*"Modérateurs, admins en recours"*), by their ordinary `admin_report`. A reporter
+    who is the community's only able moderator tells nobody (they can act).
+
+  **ONE NOTICE PER READER AND PER TYPE**: a regulator is not told again while their bell still holds
+  a notice of the same type about the same subject that is still owed (`reportAlreadyToldSql`, under
+  the subject's lock) - so five reports on one post are one row on each bell, while a regulator who
+  holds none (named since, whose notice failed, the admins once a community has nobody left to judge)
+  IS told. A notice of one type never stands for the other.
+
+  **The gates** (review of #4347). `admin_report` is served while the notice is owed AND its reader is
+  a global admin or still holds `MODERATE` in some association row - ONE scalar on the `userId` index.
+  The scope is NOT re-asked: the row exists only because the announce chose its reader through the
+  scope, and `/admin/moderation` applies it itself. So a moderator who loses `MODERATE` everywhere
+  loses the row; one whose scope merely shrinks keeps it until the report is handled - accepted, the
+  row carries no content. (Re-asking `reportInBdeScopeSql` per row was a correlated scan of posts and
+  comments on every bell read, and +40 ms of planning for every reader.) `community_nickname_report`
+  IS re-asked exactly: still a moderator of that community, not their own case. An ARCHIVED
+  association's `MODERATE` holders are chosen and kept like any other's: neither the door
+  (`MODERATES_SOMEWHERE_SQL`) nor the scope reads `archived`, so the notice does not either. The
+  badge's frame (`AdminQueueSignal`) reads `REPORT_REGULATORS_SQL` minus the `community` role: a
+  community moderator does not open `/admin/moderation`, so they are never pinged to recount it, and
+  the count route answers them no `moderation` key. Proved against PostgreSQL in
+  `bde-moderation.integration.spec.ts`. Until 2026-12-01 a BDE moderator saw a new report only as a
+  badge, and a community moderator not at all.
 - `admin_alumni_duplicate` (owner, 2026-11-26: "quand il y a une fusion d'alumni, je devrais recevoir
   une notif, comme toutes les autres fonctionnalités de la console admin"; what a duplicate IS: the
   lead's reading of D55, [decisions of 2026-11-27](../../decisions/owner-decisions-of-2026-11-27.md)):
@@ -186,7 +224,8 @@ person who filed the item, actor = the platform, no text, one bell row each and 
 
 **They clear for every admin at once, from state**: the bell gate (`BELL_ROW_GATE`,
 [posts](posts.md#the-bell-re-checks-what-a-row-points-at-audit-of-2026-11-14)) serves a row only
-while its reader is a global admin AND the item still waits; nothing deletes it, the 90-day sweep
+while its reader is a global admin (for a report, also a moderator anywhere; for a nickname's
+community notice, its community's moderator) AND the item still waits; nothing deletes it, the 90-day sweep
 does. A notice that reached somebody who is not (or no longer) an admin is served to nobody. A
 report notice is owed while a report of its subject waits that is the announced one, older, or newer
 but filed before the subject's NEXT notice (`reportNoticeOwedSql`): each notice answers for its own
@@ -237,9 +276,9 @@ silences them (category `null`, never counted by the daily cap). Floor `1.7.1`
 
 **The badges** (`frontend/src/lib/admin/adminQueueCounts.svelte.ts`, ONE store): the server's counts,
 never a count the client makes. Each queue's row on the hub carries its own count (`adminHubGroups`'s
-`pending`); the dashboard's Administration row (`DashboardFacts.adminPending`) and the dashboard
-place of the bottom bar, the iOS tab bar and the sidebar (`placeBadge`) carry the SUM of the queues
-the reader can act on. The hub's old agenda count is gone: it counted every pending event of the
+`pending`); the dashboard's Administration row (`DashboardFacts.adminPending`) carries the SUM of
+the queues the reader can act on, and the dashboard place of the bottom bar, the iOS tab bar and the
+sidebar (`placeBadge`) carries only what is NEW in it (`adminQueueCounts.news`, [below](#a-seen-item-the-dot-means-new-not-pending-owner-2026-12-01)). The hub's old agenda count is gone: it counted every pending event of the
 reader's associations, including those they cannot validate. Asked:
 
 - **on the server's word, never on a timer** (lead, 2026-11-18): for the session's account, from the
@@ -269,6 +308,64 @@ waiting items); a sign-out empties them. The bottom bar's dot is spoken per plac
 "N en attente"). Pinned by `adminQueueCounts.svelte.test.ts`, `adminSections.test.ts`,
 `dashboardSections.test.ts`, `placeBadge.svelte.test.ts`, `channelEventTypes.test.ts` and
 `channelEventHandler.adminQueues.test.ts`.
+
+### A seen item: the dot means NEW, not pending (owner, 2026-12-01)
+
+The owner, on the agenda queue and the reported posts: *"pas besoin de laisser le petit rond rouge
+dans la barre du tableau de bord une fois que c'est vu, rien n'est neuf"*. The dot of the dashboard
+place (`placeBadge`, the sidebar) therefore carries `adminQueueCounts.news`, not `total`: for the
+agenda and the reports, only the pending items the reader has **never had listed**; the corrections
+and the Alumni duplicates still count everything that waits (nothing there is read as a list of items
+one can "see" and leave waiting, and the owner named only these two). The queue itself is untouched:
+the count on each row of the hub and the dashboard's Administration row stay the whole queue.
+
+- **Seen = the page that lists the items was opened** (`/admin/agenda`, the reports tab of
+  `/admin/moderation`), not the hub. The hub row shows a number, never the items, so showing it
+  proves nothing was looked at; the page draws each pending item, which is what "vu" means. The
+  pages call `markQueueSeen(queue, ids)` with the ids they DREW - never "everything pending now", so
+  an item filed between the page's read and the call stays new.
+- **Durable, per account, on the server** (migration `192_admin_queue_seen.sql`, table
+  `admin_queue_seen(userId, queue, itemId)`, and `193_admin_queue_seen_triggers.sql` for the
+  triggers, kept apart so a local stack that replays only schema-only migrations still gets the table): no clock, and the same answer after a reload and on
+  every device of the account. `GET /api/moderation/admin-queues` answers `unseen` next to `counts`
+  from ONE scan per queue (`AdminQueuesService.queueStatus`: `count(*)` and `count(*) FILTER (WHERE NOT
+  seen)` over the same pending-in-scope rows); `POST /api/moderation/admin-queues/:queue/seen`
+  `{ ids }` records the ids that are pending AND in the caller's scope (a forged or out-of-scope id
+  records nothing; the item rows are read `FOR SHARE`, so a handling running at the same moment makes
+  the marking wait and re-check `pending` - `FOR KEY SHARE` would not conflict with a status UPDATE; 403 for a queue the caller cannot act on) and answers `{ marked, counts, unseen }`
+  - the status AFTER the write, drawn directly by the client with no second request. Only when
+  something was NEWLY marked does it send the caller's own sessions the `admin.queues.changed` frame
+  (`AdminQueueSignal.changedFor`: nobody else is told), so a second phone drops its dot without being
+  opened, and a page re-marking what it already marked changes and tells nothing.
+- **A marker never outlives its item's wait, whichever code moved the item**: database triggers of
+  migration 193 delete it in the SAME transaction as any status change of the report or the event
+  (validation, rejection, review, dismissal - and a REOPENING, the date move of
+  `AssociationsService` or the co-organiser acceptance of `CoorganisationService`) and as its deletion.
+  There is no code to forget: a new path can only leave the dot lit, never dark. A report enters the
+  queue once; an event that waits AGAIN has lost every marker, so it is news again.
+- **What the page draws is what gets marked**: `listAllReports` now lists the PENDING reports first,
+  then the newest (it took the 50 newest of any status, so a pending report could be crowded off the
+  page and never marked). Past 50 pending reports the rest are not drawn and so stay unseen, which
+  keeps the dot lit - the honest answer for work nobody has looked at. The page runs the marking
+  UNTRACKED, once per drawn set (an effect that followed the store's unseen counts re-sent at every
+  answer, forever, for a report filed while the page was open: pinned by `page.seenMarker.svelte.test.ts`
+  with the real store). The agenda page and the store send nothing when the server sent no `unseen` for
+  the queue (an association admin who is no validator opens the page: no 403 at every load), nor when
+  it counts none unseen; before the first answer the store awaits the counts.
+- **Answers are drawn in the order the server was asked** (`sentSeq` / `drawnSeq`): a marking's answer
+  that lands after a newer load carries the state from before the marking and is dropped, so it cannot
+  roll `unseen` back (the frame the marking sent, or the next ask, draws the truth).
+- **A wrong "seen" would hide news, so every failure keeps the dot lit**: a refusal, a lost answer or
+  an ended session sends nothing more and the next listing tries again. An answer with a count and no
+  `unseen` (a server older than the markers) counts the whole queue, as before, and is accused at
+  error level once per account ([legacy-compatibility](../../legacy-compatibility.md), removal
+  2026-12-15 at the latest).
+- Pinned by `adminQueueCounts.svelte.test.ts`, `placeBadge.svelte.test.ts`,
+  `page.muteGating.svelte.test.ts` and `page.seenMarker.svelte.test.ts` (the pending reports drawn are
+  marked, once), `admin-queues.service.spec.ts` and, against PostgreSQL,
+  `bde-moderation.integration.spec.ts` (new, seen, per account, a real out-of-scope report, the
+  triggers on handling, reopening and deletion). Erased with the account (`account-erasure.ts`); register
+  [C36](../../compliance/register-of-processing.md).
 
 ## Read access (`/admin/read-access`)
 
@@ -407,14 +504,13 @@ refused here: its `MANAGE_ASSO` creates through `POST /associations`, in its own
   - a name;
   - a kind;
   - its spaces (`CellPicker`, written as `toRules(cells)`);
-  - an OPTIONAL first admin, picked from the accounts and given `firstAdminPresetFor(kind)`. It carries
+  - an OPTIONAL first admin, picked from the accounts and given `adminPresetFor(kind)`. It carries
     NO role: the row takes the column's default, like any member added without a title. A label
     typed by this code would be a locale string stored as data. This is
-    the kind's admin preset, except for an institution. **An institution's members are managed by
-    the platform admin only** (owner, 2026-11-02), so its first admin never holds `MANAGE_MEMBERS`.
-    The server refuses that bit on an institution with `ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY`
-    (400, rolled back with the row), and never strips it silently - the same rule and code as every
-    member write, judged in `insertMembership`, the one member writer. `MANAGE_MEMBERS` also gates the profile, the logo
+    the kind's admin preset, an institution's included: since 2026-12-02 an institution's members
+    are managed by its own `MANAGE_MEMBERS` holders, so its first admin is its first member manager
+    ([association-permissions](../../association-permissions.md#an-institution-manages-its-own-members-owner-2026-12-02)).
+    The write is judged in `insertMembership`, the one member writer. `MANAGE_MEMBERS` also gates the profile, the logo
     and the tags (`PATCH :id`), so the platform admin keeps those as well.
 
   **The default is no member at all, and the creating admin never becomes one.** Logo, description and
@@ -442,9 +538,9 @@ Tests:
 - `admin-associations.controller.spec.ts`: the guards, and the one creation call.
 - `AdminEntityCreateForm.svelte.test.ts`: the preview and the stale answer it drops, which a control
   without the guard fails; the default with no member; the spaces and the first admin's preset; a typed
-  refusal; a blank name. `editSections.test.ts`: `firstAdminPresetFor` (no `MANAGE_MEMBERS` on an
-  institution) and `entityBase`. The integration file also refuses an institution first admin holding
-  `MANAGE_MEMBERS`.
+  refusal; a blank name. `editSections.test.ts`: `adminPresetFor` (`MANAGE_MEMBERS` on an
+  institution too) and `entityBase`. The integration file seats an institution's first admin with the
+  full preset and has it add a colleague, and refuses it a flag it lacks.
 - `page.catalogue.svelte.test.ts`: both links per row and the member count; "show more"; the server
   search; the type filter; opening the form.
   - A search answer older than the one on screen is dropped.

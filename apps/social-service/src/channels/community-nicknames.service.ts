@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { NOT_A_COMMUNITY_MEMBER, communityRefusal } from './community-refusals';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import { RedisService } from '../common/redis';
@@ -17,12 +18,14 @@ import {
   mutedActorRefused,
   nicknameReportIsCurrentSql,
   nicknameReportMemberSql,
+  notOwnNicknameCaseSql,
   NICKNAME_ACTOR_MUTED,
   NICKNAME_REQUIRES_MODERATION,
   NICKNAME_TARGET_NOT_MEMBER,
   nicknameReportSubject,
   normalizeNickname,
 } from './community-nicknames';
+import { journalModerationAct, type JournalEntry } from '../moderation/moderation-journal';
 
 /**
  * One member's nickname state in a community, as a client merges it: `nickname` null is a reset,
@@ -202,7 +205,12 @@ export class CommunityNicknamesService {
     actor: string,
     target: string,
     value: string | null,
-    opts: { reviewReportsOnReplaced: boolean; onlyIfReported?: string }
+    opts: {
+      reviewReportsOnReplaced: boolean;
+      onlyIfReported?: string;
+      /** The platform admin's clear is an act its peers read (decision 13), journaled in this write. */
+      journal?: JournalEntry;
+    }
   ): Promise<NicknameRow[] | null> {
     return this.memberRepo.manager.transaction(async (tx) => {
       await tx.query(
@@ -248,19 +256,10 @@ export class CommunityNicknamesService {
           RETURNING id::text, "userId", nickname, "nicknameSetBy", "nicknameSetAt"`,
         [workspaceId, target, value, actor]
       );
+      if (opts.journal) await journalModerationAct(tx, opts.journal);
       // node-postgres answers an UPDATE ... RETURNING through TypeORM as [rows, count].
       return (Array.isArray(updated[0]) ? updated[0] : updated) as NicknameRow[];
     });
-  }
-
-  /**
-   * THE COMMUNITY MODERATOR NEVER JUDGES THEIR OWN CASE (lead, 2026-11-30, reversible): a report
-   * about the reader's own nickname, or about a nickname the reader set, is not served to them and
-   * cannot be dismissed by them - it goes to the platform admin's queue. `reader` is the placeholder
-   * of the reader's id.
-   */
-  private static selfHandledExcluded(reader: string): string {
-    return `m."userId" <> ${reader} AND m."nicknameSetBy" IS DISTINCT FROM ${reader}`;
   }
 
   /** Whether the platform has muted `userId` (`user_moderation`, the one store of the sanction). */
@@ -295,7 +294,7 @@ export class CommunityNicknamesService {
          FROM content_reports r
          JOIN channel_members m ON ${nicknameReportMemberSql('r', 'm')}
         WHERE r."contentType" = 'nickname' AND r.status = 'pending' AND m."workspaceId" = $1
-          AND ${CommunityNicknamesService.selfHandledExcluded('$2')}
+          AND ${notOwnNicknameCaseSql('m', '$2')}
         ORDER BY r."createdAt" ASC
         LIMIT 100`,
       [workspaceId, viewerId.trim().toLowerCase()]
@@ -317,7 +316,7 @@ export class CommunityNicknamesService {
          FROM channel_members m
         WHERE r.id = $2::uuid AND r."contentType" = 'nickname' AND r.status = 'pending'
           AND ${nicknameReportMemberSql('r', 'm')} AND m."workspaceId" = $1
-          AND ${CommunityNicknamesService.selfHandledExcluded('$3')}
+          AND ${notOwnNicknameCaseSql('m', '$3')}
         RETURNING r.id`,
       [workspaceId, reportId.toLowerCase(), actor]
     );
@@ -362,6 +361,12 @@ export class CommunityNicknamesService {
     const rows = await this.writeNickname(workspaceId, admin, userId, null, {
       reviewReportsOnReplaced: true,
       onlyIfReported: reportId.toLowerCase(),
+      journal: {
+        act: 'nickname_cleared',
+        capacity: 'platform',
+        actorId: admin,
+        target: { kind: 'user', id: userId },
+      },
     });
     if (!rows) {
       this.logger.log(
@@ -411,7 +416,9 @@ export class CommunityNicknamesService {
       this.logger.warn(
         `[NICKNAME] refused workspace=${workspaceId} user=${userId.slice(0, 8)}: not a member`
       );
-      throw new ForbiddenException('Not a member of this workspace');
+      throw new ForbiddenException(
+        communityRefusal(NOT_A_COMMUNITY_MEMBER, 'Not a member of this workspace')
+      );
     }
     return member;
   }

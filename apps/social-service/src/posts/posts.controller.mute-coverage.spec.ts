@@ -18,6 +18,10 @@ const EXEMPT: Record<string, string> = {
     'a toggle: the mute is judged by STATE inside PostInteractionsService.likeComment (adding a like is refused, taking back the reader own like adds nothing and goes through)',
   editComment: 'corrects the reader own comment, behind commentRights',
   deleteComment: 'takes back the reader own comment, or a moderator deletion',
+  hideComment:
+    'the place owner regulating the thread under its own post (decision 5), behind commentHideRights: it adds nothing for anybody',
+  restoreComment:
+    'shows a hidden comment again, behind commentHideRights (the publisher or a moderator): it adds nothing for anybody',
   unmaskPost: 'a moderation act, not participation',
   hidePost: 'a moderation act, not participation',
   unhidePost: 'a moderation act, not participation',

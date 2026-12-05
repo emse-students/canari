@@ -21,6 +21,7 @@ import type { PriceMatrix } from '$lib/pricing/priceMatrix';
 import type { InstitutionReach, ReachSpace } from '$lib/posts/institutionReach';
 import type { Campus, Formation } from '$lib/profile/miconnectProfile';
 import { assertWithinRequestBudget } from '$lib/utils/mediaRequestLimits';
+import { downloadSheetMedia, type SheetMediaRef } from '$lib/calendar/monthMedia';
 
 /**
  * Permission flags for association members (mirrors the backend enum).
@@ -147,6 +148,19 @@ export const ALL_PERMISSION_FLAGS = Object.values(AssociationPermissionFlag)
   .filter((value): value is AssociationPermissionFlag => typeof value === 'number')
   .reduce<number>((mask, flag) => mask | flag, 0);
 
+/**
+ * The flags an institution's own managers never write (lead, 2026-12-02): granted, revoked and
+ * removed with their holder by the platform administrator alone - the mirror of the server's
+ * `INSTITUTION_PLATFORM_ADMIN_FLAGS`. On an institution governing a space they reach beyond it.
+ */
+export const INSTITUTION_PLATFORM_ADMIN_FLAGS =
+  AssociationPermissionFlag.VALIDATE_EVENTS |
+  AssociationPermissionFlag.MANAGE_ASSO |
+  AssociationPermissionFlag.MODERATE;
+
+/** The refusal of a non-admin member write on an institution touching one of those flags. */
+export const INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY = 'INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY';
+
 /** The refusal of a member write that changes a flag the writer does not hold itself. */
 export const MEMBER_FLAGS_BEYOND_GRANTER = 'MEMBER_FLAGS_BEYOND_GRANTER';
 
@@ -165,6 +179,16 @@ export function grantableFlags(ctx: {
 }): number {
   if (ctx.isGlobalAdmin || ctx.isSuperAdmin) return ALL_PERMISSION_FLAGS;
   return (ctx.memberPermissions ?? 0) & ALL_PERMISSION_FLAGS;
+}
+
+/**
+ * Whether a viewer who may change `grantable` may remove a member holding `held`: removing is a
+ * revocation of everything held (the server's `removeMember` judges `held -> 0` against the same
+ * ceiling, and an institution's BDE-only flags against the platform admin), so a member holding
+ * any flag outside `grantable` is not offered the button the server would refuse.
+ */
+export function mayRemoveMember(held: number, grantable: number): boolean {
+  return (held & ~grantable) === 0;
 }
 
 /**
@@ -3896,14 +3920,6 @@ export interface AdminCataloguePage {
 export const ADMIN_ASSOCIATION_FIRST_ADMIN_UNKNOWN = 'ADMIN_ASSOCIATION_FIRST_ADMIN_UNKNOWN';
 
 /**
- * The ONE refusal of the institution rule (owner, 2026-11-02): an institution's members are the
- * platform admin's alone, so a member write on one by anyone else (403) and a write handing one of
- * its members `MANAGE_MEMBERS` (400, the create form's first admin included) carry this `code`.
- */
-export const ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY =
-  'ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY';
-
-/**
  * One page of one kind of the platform admin's catalogue - every entity, member or not, never the
  * reader's directory. Platform admin only; the server pages by `(name, id)`.
  */
@@ -3952,4 +3968,154 @@ export async function adminCreateAssociation(
   });
   invalidateAssociationDirectory();
   return created;
+}
+
+// ── Agenda months: saved projects and published sheets ─────────────────────
+// docs/wiki/frontend/modules/calendar.md, "A month is a saved project, and publishing it freezes
+// two files". Types are the server's (`calendar-months.service.ts`); the bytes travel through the
+// media service (`$lib/calendar/monthMedia`), never through these routes.
+
+/** A space whose months the caller may edit. */
+export interface MonthSpace {
+  id: string;
+  formation: string;
+  campus: string;
+}
+
+/** What is live for a month, as its editor reads it. */
+export interface MonthPublication {
+  publishedAt: string;
+  settingsFingerprint: string;
+  eventsFingerprint: string;
+  pdf: SheetMediaRef;
+  png: SheetMediaRef;
+}
+
+/** A saved month: its settings and its photo (a media reference, or none). */
+export interface MonthProject<S = Record<string, unknown>> {
+  id: string;
+  month: string;
+  settings: S;
+  photo: SheetMediaRef | null;
+  updatedAt: string;
+}
+
+/** One month of one space, as the editor draws it. */
+export interface MonthEditorState<S = Record<string, unknown>> {
+  space: MonthSpace;
+  month: string;
+  project: MonthProject<S> | null;
+  /** The latest earlier saved month, for a month never saved. */
+  prefill: { month: string; settings: S; photo: SheetMediaRef | null } | null;
+  publication: MonthPublication | null;
+}
+
+/** One saved month of a space, and when it went live. */
+export interface MonthListItem {
+  month: string;
+  publishedAt: string | null;
+}
+
+/** One published sheet the reader may download, with the references that open it. */
+export interface PublishedMonthSheet {
+  id: string;
+  month: string;
+  formation: string;
+  campus: string;
+  publishedAt: string;
+  pdf: SheetMediaRef;
+  png: SheetMediaRef;
+}
+
+/**
+ * Where a save takes the photo from: the month's own (`current`), none, the photo of an earlier
+ * saved month of the space (its key - the pre-fill), or one just uploaded, which the save claims.
+ */
+export type MonthPhotoSource = 'current' | 'none' | string | { upload: SheetMediaRef };
+
+const MONTHS = '/api/associations/calendar-months';
+
+/** The spaces whose months the caller may edit. */
+export async function listMonthSpaces(): Promise<MonthSpace[]> {
+  return request<MonthSpace[]>(`${MONTHS}/editor/spaces`);
+}
+
+/** Every saved month of `spaceId`, newest first. */
+export async function listSavedMonths(spaceId: string): Promise<MonthListItem[]> {
+  return request<MonthListItem[]>(`${MONTHS}/editor/months?spaceId=${encodeURIComponent(spaceId)}`);
+}
+
+/** One month of one space: its project, its pre-fill and its publication. */
+export async function getMonthEditorState<S>(
+  spaceId: string,
+  month: string
+): Promise<MonthEditorState<S>> {
+  return request<MonthEditorState<S>>(
+    `${MONTHS}/editor?spaceId=${encodeURIComponent(spaceId)}&month=${encodeURIComponent(month)}`
+  );
+}
+
+/**
+ * The events a month's sheet of `spaceId` draws, in `[from, to]`: the SPACE's own feed - what a
+ * student of it is shown - the same for every editor, never the editor's own agenda.
+ */
+export async function listMonthSheetEvents(
+  spaceId: string,
+  window: { from: string; to: string }
+): Promise<AssociationCalendarFeedEvent[]> {
+  const q = new URLSearchParams({ spaceId, from: window.from, to: window.to });
+  return request<AssociationCalendarFeedEvent[]>(`${MONTHS}/editor/events?${q.toString()}`);
+}
+
+/** Saves a month: its settings and its photo, as `photoSource` names it. */
+export async function saveMonthProject<S>(
+  spaceId: string,
+  month: string,
+  settings: S,
+  photoSource: MonthPhotoSource
+): Promise<MonthEditorState<S>> {
+  return request<MonthEditorState<S>>(`${MONTHS}/editor`, {
+    method: 'PUT',
+    body: JSON.stringify({ spaceId, month, settings, photoSource }),
+  });
+}
+
+/**
+ * Publishes a SAVED month from the two files the editor rendered and uploaded: one small commit
+ * that swaps both references at once, so a reader gets the old pair or the new one.
+ */
+export async function publishMonth<S>(
+  spaceId: string,
+  month: string,
+  files: { pdf: SheetMediaRef; png: SheetMediaRef },
+  fingerprints: { settingsFingerprint: string; eventsFingerprint: string }
+): Promise<MonthEditorState<S>> {
+  return request<MonthEditorState<S>>(`${MONTHS}/editor/publish`, {
+    method: 'POST',
+    body: JSON.stringify({ spaceId, month, ...files, ...fingerprints }),
+  });
+}
+
+/** Takes a month's sheet offline; the saved month stays. */
+export async function unpublishMonth<S>(
+  spaceId: string,
+  month: string
+): Promise<MonthEditorState<S>> {
+  return request<MonthEditorState<S>>(`${MONTHS}/editor/unpublish`, {
+    method: 'POST',
+    body: JSON.stringify({ spaceId, month }),
+  });
+}
+
+/** The published sheets of `month` (`YYYY-MM`) the reader may download; `[]` draws no button. */
+export async function listPublishedMonthSheets(month: string): Promise<PublishedMonthSheet[]> {
+  return request<PublishedMonthSheet[]>(`${MONTHS}/published?month=${encodeURIComponent(month)}`);
+}
+
+/** Downloads one published file of a month, decrypted, as `canari-agenda-YYYY-MM.pdf|png`. */
+export async function downloadPublishedMonthSheet(
+  sheet: PublishedMonthSheet,
+  kind: 'pdf' | 'png'
+): Promise<void> {
+  await downloadSheetMedia(sheet[kind], `canari-agenda-${sheet.month}.${kind}`);
 }

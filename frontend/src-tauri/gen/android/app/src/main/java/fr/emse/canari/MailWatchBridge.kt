@@ -12,17 +12,27 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import fr.emse.canari.mail.MAIL_CHANNEL_ID
+import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_WHEN
 import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_TAG
 import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
+import fr.emse.canari.mail.MAIL_SHOWN_ACTION_DISMISSED
+import fr.emse.canari.mail.MAIL_SHOWN_ALL
+import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_ITEM
+import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_TOKEN
+import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_USER
 import fr.emse.canari.mail.MAIL_SUMMARY_TAG
 import fr.emse.canari.mail.MailBridgeOp
 import fr.emse.canari.mail.MailNotice
 import fr.emse.canari.mail.MailNoticeError
 import fr.emse.canari.mail.MailSummary
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.OldMailChannel
+import fr.emse.canari.mail.SUPERSEDED_MAIL_CHANNEL_IDS
 import fr.emse.canari.mail.armMailOp
 import fr.emse.canari.mail.nativeAddress
 import fr.emse.canari.mail.mailBridgeMessageAccepted
+import fr.emse.canari.mail.mailChannelImportance
 import fr.emse.canari.mail.mailNoticeOf
 import fr.emse.canari.mail.mailTabShownAfter
 import fr.emse.canari.mail.mailSummaryOf
@@ -54,10 +64,16 @@ object MailWatchBridge {
     /** The DOM event the page listens to. Its twin is `NATIVE_MAIL_EVENT` in `androidMailWatch.ts`. */
     const val EVENT = "canari:mail-native"
 
-    /** The new-mail channel: an ordinary sound and a shade entry, the reader's own switch. */
-    const val CHANNEL_ID = "canari_mail"
+    /**
+     * The new-mail channel: HIGH, so a new mail pops up as a chat message does (owner, 2026-11-30) -
+     * the reader turned the switch on to be told, and the channel stays theirs to lower.
+     */
+    const val CHANNEL_ID = MAIL_CHANNEL_ID
 
-    /** The group the new-mail notifications are bundled under in the shade. */
+    /**
+     * The group the new-mail notifications are bundled under in the shade. A GROUP KEY, not a channel
+     * id: it is not the superseded `canari_mail` channel and must not follow [CHANNEL_ID]'s rename.
+     */
     private const val GROUP = "canari_mail"
 
     @Volatile private var webView: WebView? = null
@@ -105,12 +121,27 @@ object MailWatchBridge {
     /** The inbox's own link: what the group summary opens. */
     private const val MAIL_INBOX_LINK = "fr.emse.canari://mail"
 
-    /** Posts [notice]: its id is the message's under [MAIL_NOTIFICATION_TAG], so a repost replaces. */
-    fun post(context: Context, notice: MailNotice) {
+    /**
+     * The group summary's tap request code. NOT 0: the flood notice's tap opens the same link with
+     * request code 0, and two activity intents that differ only in their extras are ONE PendingIntent
+     * (`Intent.filterEquals` ignores extras) - `FLAG_UPDATE_CURRENT` would hand one's extras to the
+     * other, and a tap on the flood notice would empty the shown list.
+     */
+    private const val GROUP_SUMMARY_TAP_REQUEST = -1
+
+    /**
+     * Posts [notice]: its id is the message's under [MAIL_NOTIFICATION_TAG], so a repost replaces.
+     * [shownBy] is the shown list that holds it (the native watch, through [MailShownNotices.post]):
+     * its tap and its dismissal then take it off that list, and it is BUNDLED under the group summary.
+     * `null` for a notice no list follows (the page's, or one whose list could not be written): it is
+     * posted OUTSIDE the group, so cancelling the group summary - which takes its children with it -
+     * never takes down a notice no list knows of. Returns whether it was handed to `notify`.
+     */
+    fun post(context: Context, notice: MailNotice, shownBy: MailShownNotices.Shown? = null): Boolean {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) {
             Log.i(TAG, "item ${notice.itemId} not notified: notifications are off for the app")
-            return
+            return false
         }
         ensureChannel(context)
         val silent = CanariFirebaseMessagingService.callHoldsSound()
@@ -123,18 +154,25 @@ object MailWatchBridge {
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(context, notice.publicTitle))
-            .setGroup(GROUP)
             .setAutoCancel(true)
-            .setContentIntent(tapIntent(context, notice.link, notice.itemId))
+            .setContentIntent(tapIntent(context, notice.link, notice.itemId, shownBy, notice.itemId.toLong()))
             // A call holds the sound: shown, without its sound.
             .setSilent(silent)
+            .apply {
+                if (shownBy != null) {
+                    setGroup(GROUP)
+                    setDeleteIntent(dismissIntent(context, shownBy, notice.itemId.toLong()))
+                }
+            }
             .build()
-        try {
+        return try {
             manager.notify(MAIL_NOTIFICATION_TAG, notice.itemId, notification)
-            postGroupSummary(context, manager, notice.publicTitle)
-            Log.i(TAG, "item ${notice.itemId} notified (silent=$silent)")
+            if (shownBy != null) postGroupSummary(context, manager, notice.publicTitle, shownBy)
+            Log.i(TAG, "item ${notice.itemId} notified (silent=$silent, listed=${shownBy != null})")
+            true
         } catch (e: SecurityException) {
             Log.e(TAG, "item ${notice.itemId} not notified: ${e.javaClass.simpleName}")
+            false
         }
     }
 
@@ -170,8 +208,15 @@ object MailWatchBridge {
     /**
      * The shade's group summary of the single notices: Android bundles a group only under one, and
      * without it four mail notices are four loose rows. Silent: the notice it bundles already alerted.
+     * Posted with every notice as an IN-PLACE UPDATE that changes nothing: the same tag and id, the
+     * same text, `when` [MAIL_GROUP_SUMMARY_WHEN] and `setOnlyAlertOnce`. The Builder's default `when`
+     * (the post time) gave every re-post a new ranking time and re-sorted the bundle under the reader's
+     * eyes (the flicker, 1.8.4-alpha.7); with no `when` the system keeps the ranking time it gave the
+     * first post. No "is it shown already" read: `notify` is asynchronous, so a burst could read the
+     * shade before the first summary landed - an identical update needs no such read, and a summary
+     * the reader dismissed comes back with the next mail.
      */
-    private fun postGroupSummary(context: Context, manager: NotificationManagerCompat, publicTitle: String) {
+    private fun postGroupSummary(context: Context, manager: NotificationManagerCompat, publicTitle: String, shownBy: MailShownNotices.Shown) {
         val summary = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(publicTitle)
@@ -179,8 +224,13 @@ object MailWatchBridge {
             .setGroup(GROUP)
             .setGroupSummary(true)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setOnlyAlertOnce(true)
+            .setWhen(MAIL_GROUP_SUMMARY_WHEN)
+            .setShowWhen(false)
             .setAutoCancel(true)
-            .setContentIntent(tapIntent(context, MAIL_INBOX_LINK, 0))
+            // Tapped or dismissed, the bundle goes with its children: the whole list goes with it.
+            .setContentIntent(tapIntent(context, MAIL_INBOX_LINK, GROUP_SUMMARY_TAP_REQUEST, shownBy, MAIL_SHOWN_ALL))
+            .setDeleteIntent(dismissIntent(context, shownBy, MAIL_SHOWN_ALL))
             .build()
         try {
             manager.notify(MAIL_GROUP_SUMMARY_TAG, 0, summary)
@@ -195,11 +245,27 @@ object MailWatchBridge {
             .setContentTitle(publicTitle)
             .build()
 
-    private fun tapIntent(context: Context, link: String, requestCode: Int): PendingIntent {
+    /**
+     * The tap: the link, opened in the app. [shown] (the list's account and token) and [item] (the
+     * item id, [MAIL_SHOWN_ALL] for the summary) ride along, so [MailShownNotices.onTapped] takes the
+     * notice off the list - a tap removes an auto-cancel notice WITHOUT its delete intent.
+     */
+    private fun tapIntent(
+        context: Context,
+        link: String,
+        requestCode: Int,
+        shown: MailShownNotices.Shown? = null,
+        item: Long = 0L,
+    ): PendingIntent {
         val tap = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             data = Uri.parse(link)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (shown != null) {
+                putExtra(MAIL_SHOWN_EXTRA_USER, shown.userId)
+                putExtra(MAIL_SHOWN_EXTRA_TOKEN, shown.token)
+                putExtra(MAIL_SHOWN_EXTRA_ITEM, item)
+            }
         }
         return PendingIntent.getActivity(
             context, requestCode, tap,
@@ -207,19 +273,72 @@ object MailWatchBridge {
         )
     }
 
-    /** Created on the first new mail, so a phone that never turns the switch on never shows it. */
-    private fun ensureChannel(context: Context) {
+    /**
+     * The delete intent of a followed notice ([item], or [MAIL_SHOWN_ALL] for the summary): the
+     * system sends it when the READER dismisses it (a swipe, "clear all"), never when the app
+     * cancels it, so it says exactly "the reader took this one away" ([MailNoticeDismissReceiver]).
+     * The request code is the item id, so each notice keeps its own extras.
+     */
+    private fun dismissIntent(context: Context, shown: MailShownNotices.Shown, item: Long): PendingIntent {
+        val dismissed = Intent(context, MailNoticeDismissReceiver::class.java).apply {
+            action = MAIL_SHOWN_ACTION_DISMISSED
+            putExtra(MAIL_SHOWN_EXTRA_USER, shown.userId)
+            putExtra(MAIL_SHOWN_EXTRA_TOKEN, shown.token)
+            putExtra(MAIL_SHOWN_EXTRA_ITEM, item)
+        }
+        return PendingIntent.getBroadcast(
+            context, item.toInt(), dismissed,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /**
+     * Created when the watch starts ([MailWatchService]) and before a notice, so a phone that never
+     * turns the switch on never shows it. A channel's importance is fixed once created, so the HIGH
+     * channel is a NEW id: the superseded `canari_mail` is read first - an importance the reader set
+     * there is carried over ([mailChannelImportance]), with its sound (a custom one included),
+     * vibration, lock-screen and badge choices - then deleted. Deleting it takes down the mail notices
+     * still shown on it, once. The delete runs at EVERY call, before the early return: a process
+     * killed between the create and the delete would otherwise leave the dead channel for good.
+     */
+    fun ensureChannel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) {
+            deleteSupersededMailChannels(manager)
+            return
+        }
+        val old = SUPERSEDED_MAIL_CHANNEL_IDS.firstNotNullOfOrNull { manager.getNotificationChannel(it) }
+        val oldChoice = old?.let {
+            OldMailChannel(
+                it.importance,
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) it.hasUserSetImportance() else null,
+            )
+        }
+        val importance = mailChannelImportance(oldChoice)
         // The language chosen in the app, not the phone's - the rule every native string follows.
         val res = appLocaleContext(context)
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            res.getString(R.string.notif_channel_mail_name),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply { description = res.getString(R.string.notif_channel_mail_desc) }
+        val channel = NotificationChannel(CHANNEL_ID, res.getString(R.string.notif_channel_mail_name), importance).apply {
+            description = res.getString(R.string.notif_channel_mail_desc)
+            if (old != null) {
+                // The reader's sound: none, a ringtone they picked, or the default the app left.
+                setSound(old.sound, old.audioAttributes)
+                enableVibration(old.shouldVibrate())
+                lockscreenVisibility = old.lockscreenVisibility
+                setShowBadge(old.canShowBadge())
+            }
+        }
         manager.createNotificationChannel(channel)
-        Log.d(TAG, "created channel $CHANNEL_ID")
+        deleteSupersededMailChannels(manager)
+        Log.i(TAG, "created channel $CHANNEL_ID at importance $importance (superseded: ${old?.id}, its importance ${oldChoice?.importance}, set by the reader: ${oldChoice?.userSetImportance})") // log-safe: channel ids, importances and a boolean
+    }
+
+    /** Deletes every superseded mail channel still there (`CanariApplication.deleteSupersededChannels`'s shape). */
+    private fun deleteSupersededMailChannels(manager: NotificationManager) {
+        for (id in SUPERSEDED_MAIL_CHANNEL_IDS) {
+            if (manager.getNotificationChannel(id) == null) continue
+            manager.deleteNotificationChannel(id)
+            Log.i(TAG, "deleted the superseded mail channel $id")
+        }
     }
 
     /**

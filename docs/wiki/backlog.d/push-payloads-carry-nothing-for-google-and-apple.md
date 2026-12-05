@@ -1,6 +1,20 @@
 ## P1 - push payloads carry nothing for Google and Apple (owner, recorded 2026-11-01; decided and built 2026-11-02, switch OFF; raised from P2 on 2026-11-10 by principle 1 of the charter)
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-02: **production `push_mode` flipped `full` -> `wake` by the lead** (owner's yes of 2026-12-01:
+"dès la lecture réussie" on both phones). The Mi 9T read the wake on dev; the iPhone read the full push
+still arriving under `wake` (`PUSH_WAKE_DECLARED.ios` is false, so the flip changes nothing for iOS).
+Read back from `platform_config` and from production `/api/version` (`push.mode: wake`). Fifteen
+minutes later: 5 `[PUSH_SEND]` batches, all with a non-zero `mode=wake` count, 9 `[PUSH_WAKE] served`,
+no warning or error. Reverting is one `UPDATE` to `full`. What stays open here is the iOS declaration
+and step 2 (salon, social and form pushes)._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 
@@ -70,6 +84,19 @@ it is either left at `wake` (G4, if PF0-PF4 PASS) or put back to `full`. Server 
 | PF6 | Only once G3 is on dev: `https://dev.canari-emse.fr/legal/privacy`, section 4, with dev at `wake`, then at `full` (reload after each) | - | at `wake`: the Google sentence "... n'est qu'un signal de réveil ..."; at `full`: "... le message chiffré, et **en clair** le nom de l'expéditeur ..." |
 
 PASS for G1 = PF0-PF4 PASS. PF5 and PF6 read the code of G2 and G3, and the web lane may take them.
+
+**Read 2026-12-01 (`1.8.5-alpha.3`, build `100800503`, the Mi 9T on dev, [sitting](../device-verification.md#the-phone-readings-of-2026-12-01-night-185-alpha3-the-content-free-wake-on-the-mi-9t-the-mail-cold-start-the-killed-app-rust-half)): PF0, PF1, PF2, PF4, PF5 and PF6 PASS; PF3 NOT TAKEN.** Dev's `push_mode` was set to `wake` for the sitting by SQL on dev's `platform_config` (production untouched) and **left at `wake`** (the lead's G4 call; `GET /api/version` reads `push.mode = wake`; a revert is one UPDATE). The Mi 9T's row: `wakeVersion = 1`, `wakeCapable = t` (PF0). The phone's process had to be dead: the mail watch's foreground service keeps it alive, and with a live socket the server counts the device ONLINE and sends no push at all (`pushed=0 of 12 offline device(s)`); `am crash` ended it (the service restarts a process with no WebView, which is the killed-app state).
+
+| Row | What was read |
+| --- | --- |
+| PF1, a 1:1 text | server `FCM sent batch pushed=1 of 4 offline device(s) mode=wake:1`, then `[PUSH_WAKE] served queued=<id> silent=false welcome=false`; phone `onMessageReceived: type=wake`, `[PUSH_WAKE] fetched ... type=message silent=false -> dispatched as the full push`, `decryptProto: success`, `[PUSH_SHOW] outcome=posted`; the banner's title is the sender (a test account). The first wake of the sitting, `welcome=true silent=true` (the new DM's Welcome), joined the group in the background (`[BG_JOIN] joined group via Welcome`) |
+| PF2, a group text | the same three lines on the group; `showMessageNotification: shape groupConversation=true titled=true declaredGroup=true` |
+| PF3 | **NOT TAKEN**: the Mi 9T's account belongs to no community with a second sender on the bench; it needs a salon and a sender seat |
+| PF4, airplane mode within the push | a phone-side trigger (`logcat -e "onMessageReceived: type=wake" -m 1`, then `cmd connectivity airplane-mode enable`; a trigger started from the workstation over ssh was 4 s too late) cut the radio right after the wake arrived: `[PUSH_WAKE] no response (phase=connecting): ConnectException`, `fetch FAILED ... stage=transport ... drawn as not loaded`, `not-loaded notification posted notifId=9995` (title "Canari"); airplane off and the app opened: notification 9995 gone from the shade and the message in its conversation |
+| PF5, the query of reading 4 on dev | `android` / `message/visible`: woken 6, served 3, unfetched 3 (PF4's one, plus two wakes delivered late while the app was in front, drawn `suppressed-foreground-wake`: "the WebSocket delivers"); `message/silent`: woken 2, served 2 (the two Welcomes) |
+| PF6, the privacy page on dev | at `wake`: "... cette notification n'est qu'un signal de reveil : un identifiant aleatoire qui ne designe ni une personne ni une conversation ..."; at `full` (set for the read, then back to `wake`, `/api/version` read each time): no wake sentence, the Google paragraph reads "Google recoit le jeton de l'appareil et la notification elle-meme : le message chiffre ..." |
+
+G1 holds for PF0-PF2 and PF4 on the current alpha; PF3 (a salon stays full) is the one row left of it, and it reads the server's `[SOCIAL_PUSH] ... mode=full kind=channel` line.
 
 **Owner, 2026-11-17: the whole content-free push chantier goes AFTER `1.7.0`.** Only WP-W6 (the
 ring-end push without `groupId`, #3779) ships in `1.7.0`; its reading stays at `1.7.0`
@@ -365,3 +392,5 @@ _2026-11-20, sitting [S15](../device-verification.md#the-readings-of-2026-11-20-
 5. **Once on in production**, update the register (section 8) and the privacy policy together: what
    Google and Apple receive becomes "a wake-up and an opaque id" for conversations; salons and social
    stay as they are until step 2.
+
+**2026-12-02, iPhone 12 on `1.8.5-alpha.3` under dev `push_mode = wake`** ([readings](../device-verification.md#the-phone-readings-of-2026-12-02-morning-185-alpha5-video-metadata-the-admin-dot-the-solved-minesweeper-summary-the-iphone-push)): with the app killed, and again suspended in the background, a text from another account draws its lock-screen card with the sender and the text and the tap opens the conversation. iOS is not wake-declared, so this is the FULL push still arriving (`hasAlertContent`, `hasMutableContent`), which is the point: flipping the switch changes nothing for the iPhone. The Mi 9T half passed on 2026-12-01.

@@ -61,6 +61,7 @@ import {
 } from '$lib/utils/chat/groupName';
 import {
   fetchGroupRoster,
+  fetchGroupRosterView,
   fetchUniqueGroupMembers,
   removeMemberAndBroadcast,
   renameGroupAndBroadcast,
@@ -169,10 +170,13 @@ import {
   closeHistoryOverlayFromUi,
   abandonHistoryOverlay,
   isMobileOverlayLayout,
+  type OverlayClose,
 } from '$lib/utils/historyOverlayStack';
 import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+import { currentEntryKey, memoryFor } from '$lib/navigation/historyEntry';
+import { sectionOf } from '$lib/navigation/backToOrigin';
 import { captureSelectionTurn, type SelectionTurn } from '$lib/utils/chat/selectionTurn';
 import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
@@ -255,6 +259,10 @@ export function useConversations() {
     isMobileOverlayLayout() ? null : 'members'
   );
   let groupMembers = $state<string[]>([]);
+  /** The people of `groupMembers` with no active device in the group: the panel mutes them. */
+  let groupMembersWithoutDevice = $state<string[]>([]);
+  /** The people of `groupMembers` whose Add landed and whose Welcome is not opened yet. */
+  let groupMembersJoining = $state<string[]>([]);
   /** The conversation `groupMembers` belongs to, so a switch can drop the previous one's list. */
   let groupMembersFor = '';
   // Optimistic invite feedback: user IDs with an add-member operation in flight,
@@ -455,7 +463,7 @@ export function useConversations() {
     await loadChannelHistory(open, ctx);
   }
 
-  let mobileConvoHistoryClose: (() => void) | null = null;
+  let mobileConvoHistoryClose: OverlayClose | null = null;
   let drawerHistoryClose: (() => void) | null = null;
   /** What the app owns OUTSIDE this composable that leaving a thread ends (the salon selection). */
   let threadLeftListener: (() => void) | null = null;
@@ -479,10 +487,29 @@ export function useConversations() {
   }
   let sidePanelHistoryClose: (() => void) | null = null;
 
+  /** Records the open conversation against the history entry a navigation is leaving. */
+  function rememberConversationOnEntry(name: string) {
+    const key = currentEntryKey();
+    if (key === undefined) {
+      Log.w('conversations', 'no history entry key: the open conversation is not carried');
+      return;
+    }
+    const memory = memoryFor(key);
+    memory.conversation = name;
+    memory.conversationSection =
+      typeof window === 'undefined' ? undefined : sectionOf(window.location.pathname);
+    Log.d('conversations', `entry ${key} left on conversation ${name.slice(0, 8)}...`);
+  }
+
   function ensureMobileConvoHistory() {
     if (!isMobileOverlayLayout() || !selectedContact || mobileConvoHistoryClose) return;
-    mobileConvoHistoryClose = () => {
+    mobileConvoHistoryClose = (reason) => {
       mobileConvoHistoryClose = null;
+      // A NAVIGATION OUT OF THE THREAD (a shared post opened from it) drains this overlay, and the
+      // thread closes with it. The conversation is carried on the entry being left, explicitly, so
+      // the Back that returns to this entry reopens it instead of the list (owner report,
+      // 2026-12-03). Only a navigation: the reader's own Back is meant to land on the list.
+      if (reason === 'navigation' && selectedContact) rememberConversationOnEntry(selectedContact);
       // IT ENDS THE LANDING, FOR THE REASON `goBackToMenu` ALREADY SPELLS OUT: "or the target would
       // be re-selected instantly". There are two ways out of a thread - the in-app back control,
       // which goes through `goBackToMenu`, and the HARDWARE Back press, which arrives here - and
@@ -2339,23 +2366,36 @@ export function useConversations() {
     if (!ctx) return;
     if (isChannelConversationId(id)) {
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
       return;
     }
     const key = findConversationKeyByGroupId(conversations, id);
     if (membershipIsDurablyLost(key ? conversations.get(key) : undefined)) {
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
       ctx.log(`[VERIFY] Roster of ${id.slice(0, 8)}… not requested - conversation retired`);
       return;
     }
     // Another conversation's members are never shown while this one's are fetched: the @mention
     // picker would offer group A's people in group B. The same group's refresh keeps its list.
-    if (groupMembersFor !== id) groupMembers = [];
+    if (groupMembersFor !== id) {
+      groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
+    }
     groupMembersFor = id;
     try {
-      groupMembers = await fetchGroupRoster(ctx.ensureMls(), id, opts);
+      const view = await fetchGroupRosterView(ctx.ensureMls(), id, opts);
+      groupMembers = view.members;
+      groupMembersWithoutDevice = view.withoutDevice;
+      groupMembersJoining = view.joining;
     } catch (e) {
       console.warn('[GroupMembers]', e);
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
     }
   }
 
@@ -2603,6 +2643,8 @@ export function useConversations() {
     isConversationDrawerOpen = false;
     sendError = '';
     groupMembers = [];
+    groupMembersWithoutDevice = [];
+    groupMembersJoining = [];
     ctx.log(`[${label}] ${convo.id.slice(0, 8)}… retired locally before the server action`);
     // THE SERVER CALL IS OWED BEFORE IT IS ATTEMPTED, and that row is what DEL-10 was missing. The
     // purge below is unconditional by design - the user has left, and a conversation they cannot
@@ -3284,14 +3326,7 @@ export function useConversations() {
         const outcome =
           'unanswered' in result
             ? pendingRenameOutcome(current, { name, ...result.unanswered, over })
-            : ownRenameOutcome(
-                current,
-                name,
-                result.delivered.nameAt,
-                result.delivered.serverCopyOwed,
-                over,
-                ctx.userId
-              );
+            : ownRenameOutcome(current, name, result.delivered.nameAt, ctx.userId);
         if ('row' in outcome) {
           conversations.set(key, outcome.row);
           await saveConversation(key, ctx);
@@ -3690,6 +3725,14 @@ export function useConversations() {
     },
     /** Whether the channel settings modal is open. */
     /** Deduplicated list of userIds currently in the selected group. */
+    /** The members of `groupMembers` holding no active device in the group (shown muted). */
+    get groupMembersWithoutDevice() {
+      return groupMembersWithoutDevice;
+    },
+    /** The members of `groupMembers` whose device has not opened its Welcome yet. */
+    get groupMembersJoining() {
+      return groupMembersJoining;
+    },
     get groupMembers() {
       return groupMembers;
     },

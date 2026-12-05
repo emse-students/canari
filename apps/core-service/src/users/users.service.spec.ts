@@ -5,6 +5,7 @@ import { UsersService } from './users.service';
 import type { UserBlocksService } from './user-blocks.service';
 import { User } from './entities/user.entity';
 import { UserRowGoneError } from './user-write';
+import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
 import {
   HELD_NOTEPAD_SQL,
   NotepadChangedException,
@@ -310,6 +311,93 @@ describe('UsersService.update', () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     await expect(service.update('u1', { bio: 'new' })).rejects.toBeInstanceOf(UserRowGoneError);
     expect(save).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+describe('UsersService.eraseBio', () => {
+  const record = { actorId: 'actor-1', actorRole: 'bde-moderator' as const, reason: 'insult' };
+
+  /** A DataSource whose transaction runs on a manager holding `bio` for `u1` (or no row at all). */
+  function make(bio: string | null | undefined, affected = 1, pendingErasure = 0) {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('pg_advisory_xact_lock')) return [];
+      if (sql.includes('account_erasure_jobs')) return [{ pending: pendingErasure, blocked: 0 }];
+      return bio === undefined ? [] : [{ bio }];
+    });
+    const save = jest.fn(async (_e: unknown, row: unknown) => row);
+    const update = jest.fn().mockResolvedValue({ affected });
+    const manager = {
+      query,
+      save,
+      create: jest.fn((_e: unknown, row: unknown) => row),
+      getRepository: jest.fn(() => ({ update })),
+    };
+    const dataSource = {
+      transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
+    } as unknown as DataSource;
+    return {
+      service: new UsersService({} as Repository<User>, dataSource, makeBlocksStub()),
+      query,
+      save,
+      update,
+    };
+  }
+
+  it('records the erased text, actor, role and reason, and sets the bio to NULL, in ONE transaction', async () => {
+    const { service, save, update, query } = make('an offensive bio');
+    await expect(service.eraseBio('u1', record)).resolves.toBe(true);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('FOR UPDATE'), ['u1']);
+    // THE RACE: the per-subject erasure lock comes FIRST, then the erasure state, then the row.
+    const order = query.mock.calls.map(([sql]) => sql);
+    expect(order[0]).toContain('pg_advisory_xact_lock');
+    expect(order[1]).toContain('account_erasure_jobs');
+    expect(order[2]).toContain('FOR UPDATE');
+    expect((query.mock.calls[0] as unknown[])[1]).toEqual(['account-erasure:u1']);
+    expect(save).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        targetUserId: 'u1',
+        actorUserId: 'actor-1',
+        actorRole: 'bde-moderator',
+        erasedBio: 'an offensive bio',
+        reason: 'insult',
+      })
+    );
+    expect(update).toHaveBeenCalledWith({ id: 'u1' }, { bio: null });
+  });
+
+  it('records NOTHING while the account is being erased (409), and never reads the bio', async () => {
+    const { service, save, update, query } = make('text', 1, 1);
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(
+      BioErasureAccountBeingErasedError
+    );
+    expect(save).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(query.mock.calls.some(([sql]) => sql.includes('FOR UPDATE'))).toBe(false);
+    log.mockRestore();
+  });
+
+  it('writes nothing for a bio already empty', async () => {
+    for (const empty of [null, '', '  ']) {
+      const { service, save, update } = make(empty);
+      await expect(service.eraseBio('u1', record)).resolves.toBe(false);
+      expect(save).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('answers 404 for a row that is gone, and records nothing', async () => {
+    const { service, save } = make(undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(UserRowGoneError);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('fails as a whole when the update finds no row (the transaction rolls the record back)', async () => {
+    const { service } = make('text', 0);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(UserRowGoneError);
     warn.mockRestore();
   });
 });

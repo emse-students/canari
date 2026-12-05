@@ -237,6 +237,9 @@ export function ssrfSafeLookup(
   });
 }
 
+/** Joins a provider and an author in a link preview description: a middle dot with one space each side. */
+export const PREVIEW_SEPARATOR = ' · ';
+
 /**
  * ONE BUDGET FOR EVERY OUTBOUND PREVIEW FETCH, AND EVERY MECHANISM THAT CAN ENFORCE IT AGREES.
  *
@@ -691,7 +694,7 @@ export function mergeOEmbedIntoPayload(
   let description = payload.description;
   if (!description && oembed.authorName) {
     description = oembed.providerName
-      ? `${oembed.providerName} • ${oembed.authorName}`
+      ? `${oembed.providerName}${PREVIEW_SEPARATOR}${oembed.authorName}`
       : oembed.authorName;
   }
 
@@ -938,7 +941,7 @@ export async function fetchYouTubeOEmbed(
   return {
     url: targetUrl.toString(),
     title: data.title.slice(0, 180),
-    description: data.author_name ? `YouTube • ${data.author_name}` : 'YouTube',
+    description: data.author_name ? `YouTube${PREVIEW_SEPARATOR}${data.author_name}` : 'YouTube',
     image: data.thumbnail_url ?? '',
     siteName: 'YouTube',
   };

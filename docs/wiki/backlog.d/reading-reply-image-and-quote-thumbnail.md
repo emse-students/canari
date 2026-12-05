@@ -1,6 +1,12 @@
 ## P3 - reading owed: a photo sent as a reply has no frame, and its quote shows a thumbnail
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
@@ -17,5 +23,7 @@ Built 2026-11-27 on the owner's two minifixes ([chat](../frontend/modules/chat.m
 Delete this entry once read.
 
 **2026-11-28, `1.8.3-alpha.2` web and `1.8.3-alpha.3` Mi 9T, light ([readings](../device-verification.md#the-readings-of-2026-11-28-183-alpha2-on-the-web-183-alpha3-on-both-phones-replies-the-grant-the-replay-the-voice-note-the-preferences)):** a photo reply has no frame and its quote shows the thumbnail, and an emoji, a link and a GIF sent as a reply carry no outline. Still owed: the dark pass, and the cold start (kill and relaunch with a NEW reply photo, the quote must remain) on a phone.
+
+**2026-11-30, `1.8.4-alpha.6`, iPhone 12, light, a DM (the bench account replying to the peer's captioned photo, with a photo from the in-app camera): the light pass and the cold start PASS.** The reply photo has no yellow edge, the quote (header "You replied to ..." and the thumbnail with the caption) is attached above it with a seam that reads as one shape, and after the app was TERMINATED and relaunched the header and the thumbnail were still there on that same reply. **Still owed:** the dark pass, the peer's copy carrying the quote, the video quote, the CanaReel/file/voice-note text quotes, and the Mi 9T.
 
 **2026-11-30, `1.8.4-alpha.6` (Mi 9T, [sitting](../device-verification.md#the-mi-9t-readings-of-2026-11-30-afternoon-184-alpha6-build-100800406-photos-replies-jumps-links-the-sync-notice)): light AND dark PASS, the cold start is still not read.** A camera photo sent as a reply to a photo (and a text reply to a captioned photo, and one to a text): no yellow edge around the media-only reply, the quote attached above it with "Vous avez repondu a votre message", its thumbnail drawn small and semi-transparent on the quote bubble, light and dark; a quote of a captioned photo shows the thumbnail beside the caption, light and dark. **The cold start (kill and relaunch with the NEW reply photo, then look at the header and thumbnail) is not taken: the lane may not kill the app, and the system killed it by itself at 16:05 (see the sitting), leaving it on a system picker.** Owed: the cold start on a phone (the reply photo of this sitting is in the Mi 9T's DM with the Zeta test account), and the iPhone's dark pass.
