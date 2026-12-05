@@ -21,7 +21,8 @@ import { join } from 'node:path';
 import { m } from '$lib/paraglide/messages';
 import { load as associationLoad } from '../../routes/associations/[slug]/[[section]]/+page';
 
-const nothing = { productCount: 0, partnershipCount: 0 };
+const nothing = { productCount: 0, partnershipCount: 0, postsOffered: false };
+const reader = { ...nothing, postsOffered: true };
 
 describe('which sections exist', () => {
   it('always offers the calendar and the members', () => {
@@ -29,14 +30,18 @@ describe('which sections exist', () => {
   });
 
   it('adds the shop on a product and the partnerships on a card, in hub order', () => {
-    expect(visiblePublicSections({ productCount: 2, partnershipCount: 0 })).toEqual([
-      'calendar',
-      'members',
-      'shop',
-    ]);
-    expect(visiblePublicSections({ productCount: 1, partnershipCount: 3 })).toEqual([
-      ...PUBLIC_SECTIONS,
-    ]);
+    expect(
+      visiblePublicSections({ productCount: 2, partnershipCount: 0, postsOffered: false })
+    ).toEqual(['calendar', 'members', 'shop']);
+    expect(
+      visiblePublicSections({ productCount: 1, partnershipCount: 3, postsOffered: true })
+    ).toEqual([...PUBLIC_SECTIONS]);
+  });
+
+  it('offers the posts first, and only when the posts are offered to the reader (the feed door)', () => {
+    expect(visiblePublicSections(reader)).toEqual(['posts', 'calendar', 'members']);
+    expect(mayOpenPublicSection('posts', nothing)).toBe(false);
+    expect(parsePublicSection('posts')).toBe('posts');
   });
 
   it('refuses a typed conditional section its page cannot fill', () => {
@@ -57,6 +62,7 @@ describe('the width follows the section', () => {
   it('draws the walls and the month at grid, the hub and the roster at tool', () => {
     expect(publicSectionWidth(null)).toBe('tool');
     expect(publicSectionWidth('members')).toBe('tool');
+    expect(publicSectionWidth('posts')).toBe('tool');
     expect(publicSectionWidth('calendar')).toBe('grid');
     expect(publicSectionWidth('shop')).toBe('grid');
     expect(publicSectionWidth('partnerships')).toBe('grid');

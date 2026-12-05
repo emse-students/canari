@@ -180,4 +180,4 @@ finally:
     for user in made:
         user.delete()
 
-print("SCHOOL-MAIL-OK")
+ak_marker("SCHOOL-MAIL-OK")

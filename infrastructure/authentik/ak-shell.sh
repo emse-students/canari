@@ -4,7 +4,13 @@
 # The ONE transport of apply-blueprints.sh and migrate-profile.sh, so a program travels on stdin and
 # nothing is mounted into or copied onto the authentik host.
 
-ak_shell_program='import sys; exec(sys.stdin.read())'
+# `ak_marker(name)` is how a test program reports its verdict, and it is defined HERE so every program
+# has it without an import. A `print("X-OK")` may reach the pipe as the text and the newline in two
+# writes, and authentik's own structured logger writes to the same stream in between: main's CI run
+# 47550942866 saw `LOGIN-POLISH-OK{"auth_via": "session", ...}`, so `grep -x` missed a check that had
+# PASSED. One os.write of a short buffer (under PIPE_BUF) is atomic, so nothing can land inside it.
+# No quote or backslash in the one-liner: ssh hands it to a remote shell that strips a level of them.
+ak_shell_program='import os, sys; ak_marker = lambda m: os.write(1, (m + chr(10)).encode()); exec(sys.stdin.read())'
 
 run_ak_shell() {
   local container="$1"

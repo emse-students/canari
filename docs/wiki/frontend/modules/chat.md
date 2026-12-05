@@ -4882,13 +4882,65 @@ Two writes of the MLS state ran outside `persistCheckpoint`, so outside both hol
   wait on a hung row write**: the write waits for its rows like any checkpoint, and a row write that
   never settles holds it (no timeout, for the reason given above).
 
-**Two more writers stay outside both holds**: the native `oublier_key_packages` and
-`generer_key_packages_et_persister` export `mls.bin` themselves, without ledgers
-([backlog](../../backlog.d/p2-the-native-key-package-writers-export-mls-bin-outside-the-checkpoint.md)).
-They DO take a shared turn now (`inSharedCheckpointTurn`, second review of #4375) and read the key
-inside it, so neither can seal under a key a re-seal is moving away from. The Tauri re-seal also
-moves its own key field (`_deviceKeyB64`) only once its write landed: set before it, a rejected
-write left the next forget sealing `mls.bin` under a key the vault never received.
+**The native key-package writers are checkpoints too (2026-12-05).** `generer_key_packages_et_persister`
+and `oublier_key_packages` export `mls.bin` themselves. They ran in a shared turn (second review of
+#4375), but outside both holds and without the ledgers. Now they run the same body through
+`BaseMlsService.checkpointWithChange`: both holds, then ONE native command that applies the staged
+ledgers, makes the change and writes. A failed write restages the ledgers.
+
+- **The change and its write stay one command.** Split into a mutation and a later
+  `persistCheckpoint`, a resume reload between the two could install a `mls.bin` without the bundles
+  just minted, and they would be published with no private half (`storage.rs`, measured on the Mi 9T,
+  2026-09-08). The checkpoint ordering lock (`foreground_checkpoint_lock`, which the resume reload
+  also takes) spans the change, the export and the write. The MANAGER lock spans only the change and
+  the export, as for every checkpoint (`checkpoint_live_manager_with_change`): the seal and the write
+  run off it. A manager lock held across them was the Mi 9T freeze `checkpoint_live_manager` removed
+  (review of #4461).
+- **The mint and its write are atomic in memory too** (review of #4461). A mint whose write fails
+  takes back what it minted, under the manager lock: the pool, and the last-resort when it minted one.
+  The web round does the same on its live client (`takeBackUnwrittenMint`). Without that, the next
+  round found the unwritten last-resort held (`last_resort_tenu`, `heldLastResortKeyPackage`) and
+  published it with no private half on disk. A pool that fails to mint takes back the last-resort
+  minted just before it. A forget is not undone: what it dropped is still in the file on disk. If
+  the manager is gone or its lock poisoned when the write fails, nothing can be taken back, and the
+  ERROR line says so.
+- **A held last-resort is read only once no mint is still writing** (re-review of #4461). Natively,
+  `last_resort_tenu` takes the checkpoint ordering lock before the manager lock: a mint holds that
+  lock until its write landed or was undone, so the reader never answers a package that is minted
+  but not yet sealed and written. On the web, a round waits for `mintWriteInFlight`, the checkpoint
+  of a mint still running (an abandoned round beside it), before it reads `heldLastResortKeyPackage`.
+- **Every writer the body runs WRITES.** The body declares the ledgers it handed over, and the inbound
+  mark (`durableApplied`), durable once the writer answers. So the round that mints nothing (a full
+  pool, a valid last-resort) no longer enters the native mint: it asks `last_resort_tenu` (read only)
+  first and republishes what it answers, as the web round asks `heldLastResortKeyPackage`. A forget
+  writes even when it dropped nothing.
+- **The round now waits for the rows**, as the web round already did through its structural
+  checkpoint: a row write that never settles holds the mint, and the round deadline abandons it.
+- **Native decrypts wait while a round that mints runs.** The decrypt gate (`RowsOwedLedger`) closes
+  before the export and, on native, opens only once the command settled
+  (`checkpointCapturesAtCall` is false): through the mint, the seal and the write. Only a round that
+  MINTS takes it - the ordinary round asks `last_resort_tenu` and takes nothing. The mint cannot move
+  before the gate: it would then be a mutation apart from its write, which is the resume-reload
+  window above.
+- **A failed write publishes nothing, on both platforms.** The web round used to log a failed
+  structural checkpoint and publish anyway. Now both rounds throw `KeyPackageRoundNotWrittenError`,
+  CLASSIFIED AT THE THROW (re-review of #4461), for a checkpoint that failed at its export, seal or
+  write only. Natively, Rust says it with the `MLS_STATE_NOT_WRITTEN` code
+  (`CheckpointFailure::NotWritten`, read by `isMlsStateNotWritten`). On the web, it is
+  `MlsCheckpointNotWrittenError` at `export` or `store`. Everything else passes through with its own
+  type and line: rows not stored yet (`rows`, transient), a refused write, no manager, no key, a
+  failed mint. The round logs nothing itself. The checkpoint logs its own line, and the connection
+  says the failure once, reading the type. `syncConnectionAfterWsOpen` says it at ERROR once per
+  connection with the cause, and never as "deferred to next connection", because an unwritable
+  state refuses every connection the same way. The checkpoint body has restaged the marks. The next
+  round mints again from the server's pool count, which this round never raised. No timer is involved.
+- **An abandoned round can overlap its successor** (the round deadline): both may mint for the same
+  count. Each writes before it publishes, so the cost is weight, not loss
+  (`BaseMlsService.generateKeyPackage`).
+
+The Tauri re-seal also moves its own key field (`_deviceKeyB64`) only once its write landed: set
+before it, a rejected write left the next forget sealing `mls.bin` under a key the vault never
+received.
 
 **Pinned by:**
 
@@ -4904,6 +4956,25 @@ write left the next forget sealing `mls.bin` under a key the vault never receive
   the one native write, a failed re-seal leaves the key where the disk is, and a forget asked during
   the re-seal runs after it under the new key.
 - `WebMlsService.changeDeviceKey.test.ts`: the ledgers are applied before the re-sealed export.
+- `WebMlsService.keyPackageRound.test.ts`, "a key package round whose checkpoint fails": nothing is
+  published, the failure is thrown typed with its cause, and the mark stays staged; the next round
+  publishes only what its own checkpoint wrote; a round asked while a mint is still writing waits for
+  that write; rows not stored yet and a refused write pass through with their own type.
+- `TauriMlsService.keyPackageCheckpoint.test.ts`: only `MLS_STATE_NOT_WRITTEN` is wrapped; no manager,
+  no key and a failed mint pass through, and rows not stored yet refuse with their own type.
+- `mlsStatePersister.test.ts`: a structural checkpoint that fails rejects in a session, and the next
+  one writes the state.
+- `initializeConnection.sync.test.ts`: an unwritable state is said once at error with its cause, never
+  as a deferral.
+- `TauriMlsService.keyPackageCheckpoint.test.ts`: the mint and the forget hand the staged mark to their
+  one native write; a failed mint leaves it staged and publishes nothing; a forget waits for an owed
+  row; a full pool with a valid last-resort writes nothing.
+- `key_package_checkpoint_tests` (`src-tauri/src/commands/mls.rs`): the state the mint or the forget
+  wrote, reopened as a cold start opens it, carries the marks and the minted private halves; a
+  forget that drops nothing still writes; a failed write keeps the marks live and the advance
+  unsaved, takes back every bundle it minted, and keeps the durable last-resort it republished; the
+  reader behind `last_resort_tenu` answers only after a mint's write settled; only a failed write
+  carries `MLS_STATE_NOT_WRITTEN`.
 - `checkpointTurns.test.ts`: two queued re-seals run one after the other, and a checkpoint and a
   re-seal woken by the same release never overlap.
 

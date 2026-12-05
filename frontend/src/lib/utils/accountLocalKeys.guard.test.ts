@@ -108,6 +108,8 @@ describe('the per-account key list is the one list', () => {
       'a Web Lock name, which holds nothing once released',
     'lib/utils/chat/notepadMigration.ts:`canari-notepad-move:${userId}':
       "the hash input of the moved notepad's message id, never stored",
+    'lib/mail/mailNotify.ts:`mail:${userId}':
+      "the hash input of a mail notice's id (namespaced per account), never stored",
   };
 
   it('rule 4 - no key-shaped literal interpolates a user id outside the list', () => {

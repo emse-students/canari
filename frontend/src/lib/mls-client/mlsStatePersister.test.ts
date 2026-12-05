@@ -26,6 +26,25 @@ describe('createMlsStatePersister', () => {
     return { persistCheckpoint, persister };
   }
 
+  // REVIEW OF #4461: a key package round awaits `persistMlsStructuralCheckpoint` before it publishes,
+  // and in a session that goes through THIS persister. Its failure must reach the round - a resolved
+  // promise over a write that did not land is a package published with no private half on disk - and
+  // the state it did not write stays owed, so the next structural checkpoint writes it.
+  it('a structural checkpoint that fails REJECTS in a session, and the next one writes the state', async () => {
+    const persistCheckpoint = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('quota exceeded'))
+      .mockResolvedValue(undefined);
+    const log = vi.fn();
+    const persister = createMlsStatePersister({ mlsService: { persistCheckpoint } as any, log });
+    registerMlsStatePersister(persister);
+
+    await expect(persistMlsStructuralCheckpoint()).rejects.toThrow('quota exceeded');
+    await expect(persistMlsStructuralCheckpoint()).resolves.toBe(true);
+
+    expect(persistCheckpoint).toHaveBeenCalledTimes(2);
+  });
+
   it('scheduleDeferred marks dirty without writing to disk', async () => {
     const { persistCheckpoint, persister } = makePersister();
     persister.scheduleDeferred();

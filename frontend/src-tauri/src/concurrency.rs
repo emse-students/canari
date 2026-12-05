@@ -39,16 +39,37 @@ pub(crate) fn mls_bin_write_lock() -> &'static Mutex<()> {
 /// writer that panicked while holding it left nothing behind to be inconsistent (the file write is
 /// tmp + rename), so refusing every later checkpoint, mint and resume for the rest of the process
 /// would turn one panic into an app that can never persist again. The panic is named, not hidden.
-pub(crate) fn foreground_checkpoint_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn foreground_checkpoint_lock() -> CheckpointOrdered {
+    let guard = checkpoint_ordering_mutex().lock().unwrap_or_else(|poisoned| {
+        log::error!(
+            "[MLS] the checkpoint ordering lock was poisoned by a writer that PANICKED while holding it - taken anyway, it guards an order and no data"
+        );
+        poisoned.into_inner()
+    });
+    CheckpointOrdered { _guard: guard }
+}
+
+/// The mutex behind [`foreground_checkpoint_lock`], ONE per process.
+fn checkpoint_ordering_mutex() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| {
-            log::error!(
-                "[MLS] the checkpoint ordering lock was poisoned by a writer that PANICKED while holding it - taken anyway, it guards an order and no data"
-            );
-            poisoned.into_inner()
-        })
+}
+
+/// Proof that the caller holds the checkpoint ordering lock ([`foreground_checkpoint_lock`]).
+///
+/// A TYPE, SO THE ORDER IS IN THE SIGNATURE: a function that must run in checkpoint order takes
+/// `&CheckpointOrdered`, and the only way to obtain one is to take the lock - the pattern
+/// `reload_into` follows for the manager lock. A comment saying "take the ordering lock first" compiles
+/// whether or not anyone did.
+pub(crate) struct CheckpointOrdered {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+/// Whether the checkpoint ordering lock is FREE right now - for the tests that assert a writer holds
+/// it, which is a fact about the lock and needs no clock.
+#[cfg(test)]
+pub(crate) fn checkpoint_ordering_is_free() -> bool {
+    checkpoint_ordering_mutex().try_lock().is_ok()
 }
 
 /// Checkpoints the live manager, holding the manager lock ONLY for the export, and returns the
@@ -71,15 +92,70 @@ pub(crate) fn checkpoint_live_manager(
     key: &[u8; 32],
     write: impl FnOnce(&[u8]) -> Result<(), String>,
 ) -> Result<usize, String> {
+    checkpoint_live_manager_with_change(manager_state, key, |_| Ok(()), |_, ()| {}, write)
+        .map(|((), len)| len)
+        .map_err(CheckpointFailure::into_message)
+}
+
+/// Why [`checkpoint_live_manager_with_change`] failed, CLASSIFIED WHERE IT IS DECIDED: before the
+/// export (the manager absent, the change refused - nothing was exported or changed), or at the
+/// export, the seal or the write (the checkpoint itself failed; the change was undone). Only the
+/// second is a state that could not be WRITTEN, which the key-package round reports as such
+/// (`MLS_STATE_NOT_WRITTEN`); the first keeps its own error.
+#[derive(Debug)]
+pub(crate) enum CheckpointFailure {
+    /// Nothing was exported: the manager lock, the manager, or `change` refused.
+    BeforeExport(String),
+    /// The export, the seal or the write failed; `undo` ran when the manager was still there.
+    NotWritten(String),
+}
+
+impl CheckpointFailure {
+    /// The plain message, for a caller that does not distinguish the two.
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::BeforeExport(e) | Self::NotWritten(e) => e,
+        }
+    }
+}
+
+/// [`checkpoint_live_manager`] for a checkpoint that CHANGES the state as it exports it (the
+/// key-package mint and forget): `change` runs under the manager lock, right before the export, so
+/// no resume reload can fall between the two (the ordering lock is held throughout). The seal and
+/// the write then run OFF the manager lock, like every checkpoint.
+///
+/// **THE CHANGE IS UNDONE WHEN ITS WRITE FAILS** (`undo`, under the manager lock again): a key
+/// package minted into the live manager and never written is found by the next round
+/// (`existing_last_resort_key_package`) and published with no private half on disk - a kill or a
+/// reload loses it, and peers get `NoMatchingKeyPackage`. So the mint and its write are atomic in
+/// memory too: either both happened, or neither is visible. `change` must undo its OWN partial work
+/// before returning `Err` (nothing was exported then).
+///
+/// Returns what `change` produced and the sealed length.
+pub(crate) fn checkpoint_live_manager_with_change<T>(
+    manager_state: &Mutex<Option<mls_core::MlsManager>>,
+    key: &[u8; 32],
+    change: impl FnOnce(&mut mls_core::MlsManager) -> Result<T, String>,
+    undo: impl FnOnce(&mls_core::MlsManager, &T),
+    write: impl FnOnce(&[u8]) -> Result<(), String>,
+) -> Result<(T, usize), CheckpointFailure> {
     let _ordered = foreground_checkpoint_lock();
     let started = std::time::Instant::now();
-    let (plain, ratchet_was_unsaved) = {
-        let lock = manager_state
+    let (changed, plain, ratchet_was_unsaved) = {
+        let mut lock = manager_state
             .lock()
-            .map_err(|_| "Failed to lock state".to_string())?;
-        let manager = crate::state::live_manager(&lock)?;
+            .map_err(|_| CheckpointFailure::BeforeExport("Failed to lock state".to_string()))?;
+        let manager =
+            crate::state::live_manager_mut(&mut lock).map_err(CheckpointFailure::BeforeExport)?;
+        let changed = change(manager).map_err(CheckpointFailure::BeforeExport)?;
         let ahead = manager.has_unsaved_ratchet_advance();
-        (manager.save_state().map_err(|e| e.to_string())?, ahead)
+        match manager.save_state() {
+            Ok(plain) => (changed, plain, ahead),
+            Err(e) => {
+                undo(manager, &changed);
+                return Err(CheckpointFailure::NotWritten(e.to_string()));
+            }
+        }
     };
     let exported = started.elapsed();
     let written = mls_core::MlsManager::encrypt_state_blob_with_key(&plain, key)
@@ -91,22 +167,26 @@ pub(crate) fn checkpoint_live_manager(
     let sealed = match written {
         Ok(sealed) => sealed,
         Err(e) => {
-            // The export cleared the ratchet flag for a file that never received it. Still under
-            // the ordering lock, so no resume reload can have read the flag down in between.
-            if ratchet_was_unsaved {
-                match manager_state.lock() {
-                    Ok(lock) => match lock.as_ref() {
-                        Some(manager) => restore_ratchet_flag_after_failed_write(manager, &e),
-                        None => log::error!(
-                            "[MLS] checkpoint failed ({e}) and the manager is gone - no ratchet flag to restore"
-                        ),
-                    },
-                    Err(_) => log::error!(
-                        "[MLS] checkpoint failed ({e}) and the manager lock is poisoned - the ratchet flag stays DOWN over a file that is behind"
+            // The export cleared the ratchet flag for a file that never received it, and the change
+            // is in a live manager the disk does not hold. Still under the ordering lock, so no
+            // resume reload can have read either in between.
+            match manager_state.lock() {
+                Ok(lock) => match lock.as_ref() {
+                    Some(manager) => {
+                        if ratchet_was_unsaved {
+                            restore_ratchet_flag_after_failed_write(manager, &e);
+                        }
+                        undo(manager, &changed);
+                    }
+                    None => log::error!(
+                        "[MLS] checkpoint failed ({e}) and the manager is gone - no ratchet flag to restore, and what the change made (a mint's bundles) was NOT taken back; it went with the manager"
                     ),
-                }
+                },
+                Err(_) => log::error!(
+                    "[MLS] checkpoint failed ({e}) and the manager lock is poisoned - the ratchet flag stays DOWN over a file that is behind, and what the change made (a mint's bundles) was NOT taken back"
+                ),
             }
-            return Err(e);
+            return Err(CheckpointFailure::NotWritten(e));
         }
     };
     log::debug!(
@@ -115,29 +195,7 @@ pub(crate) fn checkpoint_live_manager(
         started.elapsed().saturating_sub(exported).as_millis(),
         sealed.len()
     );
-    Ok(sealed.len())
-}
-
-/// Serialises, seals and writes a manager the CALLER already holds locked (a mint, a reclaim), and
-/// re-raises the ratchet flag when the seal or the write fails - see
-/// [`mls_core::MlsManager::restore_unsaved_ratchet_advance`] for why a failed write must not leave it
-/// down. Returns the sealed length.
-pub(crate) fn persist_locked_manager(
-    manager: &mls_core::MlsManager,
-    key: &[u8; 32],
-    write: impl FnOnce(&[u8]) -> Result<(), String>,
-) -> Result<usize, String> {
-    let ratchet_was_unsaved = manager.has_unsaved_ratchet_advance();
-    let written = manager
-        .save_encrypted_with_key(key)
-        .map_err(|e| e.to_string())
-        .and_then(|sealed| write(&sealed).map(|()| sealed.len()));
-    if let Err(e) = &written {
-        if ratchet_was_unsaved {
-            restore_ratchet_flag_after_failed_write(manager, e);
-        }
-    }
-    written
+    Ok((changed, sealed.len()))
 }
 
 /// The one gesture both writers owe a failed write that followed a ratchet-clearing export.
@@ -1133,7 +1191,7 @@ mod tests {
     /// A WRITE THAT FAILS MUST NOT LEAVE THE RATCHET FLAG DOWN. The export cleared it; if the file
     /// never received the export, a resume reload reading the flag down installs a file behind the
     /// live ratchet and re-derives a generation this device already spent. Both writers - the
-    /// checkpoint that releases the manager and the mint that holds it - put it back.
+    /// checkpoint that releases the manager and the one that changes the state as it exports - put it back.
     #[test]
     fn a_failed_write_puts_the_ratchet_flag_back() {
         let _s = serialise();
@@ -1142,14 +1200,25 @@ mod tests {
         bob.process_incoming_message(&gid, &frame).unwrap();
         assert!(bob.has_unsaved_ratchet_advance(), "precondition");
 
-        let refused = persist_locked_manager(&bob, &CKPT_KEY, |_| Err("disk full".into()));
+        let manager = Mutex::new(Some(bob));
+        let refused = checkpoint_live_manager_with_change(
+            &manager,
+            &CKPT_KEY,
+            |_| Ok(()),
+            |_, ()| {},
+            |_| Err("disk full".into()),
+        );
         assert!(refused.is_err());
         assert!(
-            bob.has_unsaved_ratchet_advance(),
+            manager
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .has_unsaved_ratchet_advance(),
             "a mint whose write failed left the flag down over a file that is behind"
         );
 
-        let manager = Mutex::new(Some(bob));
         let refused = checkpoint_live_manager(&manager, &CKPT_KEY, |_| Err("disk full".into()));
         assert!(refused.is_err());
         let guard = manager.lock().unwrap();

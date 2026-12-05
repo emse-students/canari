@@ -4,6 +4,7 @@ import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { gatewayUrl } from '$lib/utils/apiUrl';
 import { onAppScreenChange } from '$lib/utils/appForeground';
+import { isIosTauriRuntime } from '$lib/utils/appVersion';
 import { Log } from '$lib/utils/Log';
 import { mailStreamOpener, platformTransport } from './connect';
 import { MailApi } from './mailApi';
@@ -16,6 +17,7 @@ import { mailCopyFor } from './mailLocalCopy';
 import { mailDraftStoreFor, type MailDraftStore } from './mailLocalDraft';
 import { forgetMailNoticeTaps } from './mailNotify';
 import { MailOutbox, mailFailureWaits } from './mailOutbox.svelte';
+import { endShownMailNotices } from './mailShownNotices';
 import { MailStore } from './mailStore.svelte';
 import { readRememberedMailPassword } from './sealedMailPassword';
 import { ZimbraSoapClient } from './soapClient';
@@ -245,6 +247,9 @@ async function endCurrent(
   unregister?.();
   unregister = null;
   void forgetMailNoticeTaps();
+  // iOS: the notices this account's page posted go with its client - no watcher of it will take
+  // them down once it has ended (`mailShownNotices.ts`).
+  if (isIosTauriRuntime()) void endShownMailNotices(client.userId);
   await client.end(reason, options);
 }
 
