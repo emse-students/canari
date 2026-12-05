@@ -21,6 +21,7 @@
  * {@link noteSalonOpened} stamps the same counter - an ORDER, not a duration, so there is no timer
  * to be wrong.
  */
+import { SvelteSet } from 'svelte/reactivity';
 import type { Conversation } from '$lib/types';
 import { salonMarksDeliveredCount } from '$lib/utils/chat/salonReadMarkQueue';
 import { Log } from '$lib/utils/Log';
@@ -58,7 +59,7 @@ const openedAtTick = new Map<string, number>();
  * badge: the server leaves it out of the counts, and this set keeps the LIVE tally from raising what
  * the server's zero just cleared. Empty until the first answer - a salon is not muted until told.
  */
-let mutedSalons = new Set<string>();
+const mutedSalons = new SvelteSet<string>();
 /**
  * The tick at which a level was last noted HERE, per raw channel id. An answer asked before that
  * tick was counted before the change and must not undo it - the same ORDER as `openedAtTick`.
@@ -69,6 +70,17 @@ const levelNotedAtTick = new Map<string, number>();
  * server's half of every badge on screen speaks for. See {@link communityUnreadUpTo}.
  */
 let lastAppliedAsOf = 0;
+
+/**
+ * Replaces the muted set IN PLACE: the set is reactive (a `SvelteSet`), so the home card's
+ * `$derived` re-runs when a salon is muted from another device or when the first answer lands - a
+ * new Set object would be invisible to a reader that tracked the old one.
+ */
+function replaceMuted(next: Iterable<string>): void {
+  const wanted = new Set(next);
+  for (const id of mutedSalons) if (!wanted.has(id)) mutedSalons.delete(id);
+  for (const id of wanted) mutedSalons.add(id);
+}
 
 /** Records that the reader opened `conversationId` now, for the reconcile that may be in flight. */
 export function noteSalonOpened(conversationId: string): void {
@@ -92,7 +104,7 @@ export function resetSalonUnread(): void {
   generation++;
   openedAtTick.clear();
   levelNotedAtTick.clear();
-  mutedSalons = new Set();
+  replaceMuted([]);
   lastAppliedAsOf = 0;
 }
 
@@ -165,8 +177,8 @@ export function parseSalonUnreadAnswer(raw: unknown): SalonUnreadAnswer | null {
  *
  * @returns the keys whose time moved, for logging.
  */
-export function applySalonLastActivity(
-  conversations: Map<string, Conversation>,
+export function applySalonLastActivity<C extends { serverLastMessageAt?: number }>(
+  conversations: Map<string, C>,
   lastAt: Record<string, number> | undefined
 ): string[] {
   const moved: string[] = [];
@@ -175,7 +187,7 @@ export function applySalonLastActivity(
     if (!isSalonKey(key)) continue;
     const at = lastAt[key.replace(/^channel_/, '').toLowerCase()];
     if (at === undefined || at <= (convo.serverLastMessageAt ?? 0)) continue;
-    conversations.set(key, { ...convo, serverLastMessageAt: at });
+    conversations.set(key, { ...convo, serverLastMessageAt: at } as C);
     moved.push(key);
   }
   return moved;
@@ -200,7 +212,7 @@ export function reconcileSalonUnread(
 ): string[] {
   const me = userId.toLowerCase();
   const changed: string[] = [];
-  mutedSalons = mergeMuted(answer.muted ?? [], token);
+  replaceMuted(mergeMuted(answer.muted ?? [], token));
   for (const [key, convo] of conversations.entries()) {
     if (!isSalonKey(key) || key === selectedId) continue;
     if ((openedAtTick.get(key) ?? 0) > token) continue;
@@ -345,6 +357,12 @@ export async function reconcileSalonUnreadFromServer(opts: {
     );
     lastAppliedAsOf = Math.max(lastAppliedAsOf, answer.asOf);
     const activityMoved = applySalonLastActivity(opts.conversations, answer.lastAt);
+    const movedAt = Object.fromEntries(
+      activityMoved.map((key) => [
+        key.replace(/^channel_/, '').toLowerCase(),
+        opts.conversations.get(key)?.serverLastMessageAt ?? 0,
+      ])
+    );
     // A follower tab of this browser asks no server for these counts on a reconnect or a clear made
     // on another device - it has no socket to learn of either - so the leader hands it what moved.
     // Each count travels with this tab's OWN mark of the salon as it applied it: a follower that read
@@ -359,7 +377,8 @@ export async function reconcileSalonUnreadFromServer(opts: {
             { count: convo?.unreadCount ?? 0, mark: watermarkFor(convo?.readWatermarks, me) },
           ];
         })
-      )
+      ),
+      movedAt
     );
     opts.log(
       `[UNREAD] ${opts.reason}: ${Object.keys(answer.counts).length} salon(s) unread on the server, ${changed.length} count(s) and ${activityMoved.length} activity time(s) moved here`

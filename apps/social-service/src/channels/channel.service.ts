@@ -6626,7 +6626,10 @@ export class ChannelService implements OnApplicationBootstrap {
    * included), keyed by channel id and absent for a salon with none. It is what orders the home
    * "Discussions" card, which lists recent salons beside conversations: a salon's rows are not kept
    * on the device, so the server is the only holder of the fact. A muted salon is not in it, by the
-   * same rule that leaves it out of `counts`. The time only - nothing of the row is sent.
+   * same rule that leaves it out of `counts`. The time only - nothing of the row is sent. A row
+   * written before membership notices were sent `silent` (2026-10-18) still counts as visible here:
+   * rows are opaque to the server, so it cannot tell a notice from a message; the client's own
+   * recency (`isNoticeRow`) wins as soon as the salon's rows are loaded.
    *
    * @returns `asOf`, the server clock the counts were taken at, `counts` keyed by channel id,
    *          absent when the count is zero, `muted`, the readable salons at level `none`, and
@@ -6699,15 +6702,19 @@ export class ChannelService implements OnApplicationBootstrap {
     // the newest visible row's time, whole milliseconds like the count's own comparison.
     const lastRows: { channelId: string; at: string | number }[] = await this.messageRepo.query(
       `SELECT ch.id AS "channelId", floor(extract(epoch from l."createdAt") * 1000)::bigint AS at
-         FROM unnest($1::uuid[]) AS ch(id)
+         FROM channel_members cm
+         JOIN channels ch ON ch."workspaceId" = cm."workspaceId" AND ch.id = ANY($2::uuid[])
         CROSS JOIN LATERAL (
           SELECT m."createdAt"
             FROM channel_messages m
            WHERE m."channelId" = ch.id AND m.silent = false
            ORDER BY m."createdAt" DESC
            LIMIT 1
-        ) l`,
-      [countable]
+        ) l
+        -- The caller's own membership again, as the count does: the property "only a salon of a
+        -- community the caller belongs to" must not rest on the id list alone.
+        WHERE cm."userId" = $1`,
+      [userId, countable]
     );
     const lastAt: Record<string, number> = {};
     for (const r of lastRows) {

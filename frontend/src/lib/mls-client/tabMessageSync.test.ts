@@ -178,6 +178,12 @@ describe('tabMessageSync - the read state a leader received', () => {
     ]);
   });
 
+  it('carries the salons newest-row times with the counts, or alone', () => {
+    isLeader = true;
+    publishUnreadCounts({}, { s1: 9 });
+    expect(posted).toEqual([{ type: 'unread_counts', counts: {}, lastAt: { s1: 9 } }]);
+  });
+
   it('stamps every conversation event with the account of the tab that published it', () => {
     isLeader = true;
     publishTabMessageUpdate(relayed);

@@ -83,7 +83,14 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 }));
 
 import ConversationsMiniPanel from './ConversationsMiniPanel.svelte';
-import { noteSalonNotificationLevel, resetSalonUnread } from '$lib/utils/chat/salonUnread';
+import {
+  beginUnreadReconcile,
+  noteSalonNotificationLevel,
+  reconcileSalonUnread,
+  resetSalonUnread,
+} from '$lib/utils/chat/salonUnread';
+import { PENDING_CONTACT_KEY } from '$lib/utils/chat/selectionAcrossReload';
+import { globalConvs } from '$lib/stores/globalChatSingleton.svelte';
 import { m } from '$lib/paraglide/messages';
 
 let mounted: Record<string, unknown> | null = null;
@@ -123,4 +130,34 @@ it('opens the salon under /communities on a tap', async () => {
   );
   (document.querySelector(`[data-conversation-tile="${GENERAL}"]`) as HTMLElement).click();
   expect(goto).toHaveBeenCalledWith(expect.stringContaining('/communities'));
+  // The chat page is asked to open THIS salon (MainChatPage selects it as a salon, its community
+  // revealed): the carried opening names it.
+  expect(sessionStorage.getItem(PENDING_CONTACT_KEY)).toContain(GENERAL);
+});
+
+const tiles = () =>
+  [...document.querySelectorAll('[data-conversation-tile]')].map((e) =>
+    e.getAttribute('data-conversation-tile')
+  );
+
+it('drops a salon the moment it is muted after the card is mounted', async () => {
+  mounted = mount(ConversationsMiniPanel, { target: document.body });
+  await vi.waitFor(() => expect(tiles()).toEqual([MUTED, GENERAL, GROUP]));
+  noteSalonNotificationLevel(MUTED, 'none');
+  await vi.waitFor(() => expect(tiles()).toEqual([GENERAL, GROUP]));
+});
+
+it('drops a salon the first server answer says is muted, shown until then', async () => {
+  // Cold start: nothing muted is known yet, so the salon is drawn; the answer that names it muted
+  // (a mute chosen on another device) takes it away without any other change of the map.
+  mounted = mount(ConversationsMiniPanel, { target: document.body });
+  await vi.waitFor(() => expect(tiles()).toContain(MUTED));
+  reconcileSalonUnread(
+    globalConvs.conversations as unknown as Map<string, never>,
+    { asOf: 1, counts: {}, muted: ['aaaaaaaa-0000-0000-0000-000000000002'] },
+    null,
+    'me',
+    beginUnreadReconcile()
+  );
+  await vi.waitFor(() => expect(tiles()).toEqual([GENERAL, GROUP]));
 });

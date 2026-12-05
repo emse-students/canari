@@ -631,6 +631,13 @@ describe('applySalonLastActivity', () => {
     expect(map.get(OTHER)?.serverLastMessageAt).toBe(9000);
   });
 
+  it('does not rewrite a salon whose time did not move forward', () => {
+    const open = convo({ serverLastMessageAt: 5000 });
+    const map = new Map([[SALON, open]]);
+    expect(applySalonLastActivity(map, { [RAW]: 5000 })).toEqual([]);
+    expect(map.get(SALON)).toBe(open);
+  });
+
   it('touches nothing for a server that sends no time, or a key that is not a salon', () => {
     const map = new Map([['plain-group', convo({ id: 'plain-group' })]]);
     expect(applySalonLastActivity(map, undefined)).toEqual([]);
