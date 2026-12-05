@@ -36,7 +36,11 @@
  *
  * Both lists are read from `localStorage` once, when the session starts, and written through from
  * memory: an ask costs one serialisation of its list (at most {@link DURABLE_JOIN_ASKS_LIMIT}
- * admissions, or 512 ids), never a read and parse of it.
+ * admissions, or 512 ids), never a read and parse of it. **That assumes ONE WRITER per account and
+ * device**, which holds: only the leader tab runs the MLS client and its message handler (a follower
+ * tab sends no ask and receives no frame), and the binding is dropped when the session's client is
+ * let go (`mlsHolder.ts`: a sign-out, a revoked device, a failed login), so a list read at a
+ * session's start is never written back after that session's keys were wiped.
  *
  * What an accepted answer may DO is decided by the bundle handler (add messages, nothing else); what
  * it may CARRY is decided here ({@link boundAddressedMessages}).
@@ -376,7 +380,8 @@ export function noteJoinSolicited(
 /**
  * The admission an EARLIER page of this device recorded for `groupId`, re-opened in this page's
  * memory - or `undefined` when there is none. Read only when this page holds no join ask. The record
- * is let go when the first push is taken, so an admission that was answered is never re-opened.
+ * is let go when it is re-opened and when the first push is taken, so an admission is honoured on
+ * one restarted page at most, and never once answered.
  */
 function reopenDurableJoin(groupId: string): OpenAsk | undefined {
   if (bound === null) return undefined;
@@ -385,6 +390,11 @@ function reopenDurableJoin(groupId: string): OpenAsk | undefined {
   if (!join) return undefined;
   const ask: HistoryAsk = { kind: 'join', askedAt: join.askedAt, inviter: join.inviter };
   remember(groupId, JOIN_ASK, ask, null, false);
+  // RE-OPENED ONCE: the record goes now and the ask lives in this page's memory alone, so an
+  // admission is honoured across ONE restart. A push cut by a second restart (or an inviter that
+  // never marks `last`) re-opens nothing more; the newcomer's own register ask covers it
+  // (`registerOwed.ts`).
+  releaseDurable(groupId, JOIN_ASK);
   return openAsks.get(groupId)?.get(JOIN_ASK);
 }
 
@@ -476,7 +486,7 @@ export function openHistoryAskCount(groupId: string): number {
 
 /**
  * Forgets every open ask this page holds and unbinds the durable records - the start of every
- * session ({@link startHistoryAskSession}), and the tests. The records themselves stay in
+ * session ({@link startHistoryAskSession}), its end (`mlsHolder.ts`), and the tests. The records themselves stay in
  * `localStorage`: they are the account's, wiped with it (`accountLocalKeys.ts`).
  */
 export function forgetHistoryAsks(): void {
@@ -489,7 +499,8 @@ export function forgetHistoryAsks(): void {
  * Starts a session's asks for `account` on the device `device()` names: nothing held in memory (an
  * answer is opened only by the page that asked), a fresh page id, and the durable records read
  * ONCE, so an admission an earlier page of this device recorded is honoured and an answer to an
- * ask it made is told from a forgery.
+ * ask it made is told from a forgery. Unbound again when the session's MLS client is let go
+ * (`mlsHolder.ts`), so nothing of an ended session is written back over a wipe.
  */
 export function startHistoryAskSession(account: string, device: () => string): void {
   forgetHistoryAsks();

@@ -116,7 +116,9 @@ describe('history_bundle - an answer reaching a page started after the ask', () 
 
     expect(ctx.batchAddMessages).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
-    expect(ctx.log.mock.calls.join(' ')).toContain('this page no longer holds');
+    expect(ctx.log.mock.calls.join(' ')).toContain(
+      'answers an ask an earlier page of this device made'
+    );
     error.mockRestore();
   });
 

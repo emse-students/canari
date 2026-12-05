@@ -1836,7 +1836,7 @@ export async function handleSystemEvent(
         // that asked, so nothing can be taken from it - the designed outcome of a restart, not a
         // forgery, and the next reconciliation of this group asks again.
         log(
-          `[HISTORY_ADDRESSED] an addressed history_bundle in ${convoKey.slice(0, 8)}… from ${senderNorm.slice(0, 8)} answers an ask this device made that this page no longer holds (asked before the page restarted, or pushed out by newer asks) - its key went with it, not ingested; the next reconciliation asks again`
+          `[HISTORY_ADDRESSED] an addressed history_bundle in ${convoKey.slice(0, 8)}… from ${senderNorm.slice(0, 8)} answers an ask an earlier page of this device made, before the page restarted - its key went with that page, not ingested; the next reconciliation asks again`
         );
         return true;
       }

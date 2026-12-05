@@ -18,5 +18,5 @@ that holds several group conversations (`becomeANewDeviceAndConfirm`), let the r
 it does after a mint, and keep the console. It passes when, from that device's first minute, the
 console holds no `[HISTORY_ADDRESSED] REFUSED` line, every group whose push arrived after the reload
 logs `register received (join push)`, and any answer to a digest sent before the reload appears only
-as `answers an ask this device made that this page no longer holds`. A digest re-sent by the new page
+as `answers an ask an earlier page of this device made`. A digest re-sent by the new page
 must still be answered and its messages restored.

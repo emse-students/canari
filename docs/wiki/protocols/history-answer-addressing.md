@@ -665,8 +665,11 @@ mint), so the refusal was the designed outcome reported as an accusation.
   is taken** (its chunk marked `last`), or when the page pushes it out of its open asks (review of
   #4454): the push is the one answer that is not add-only, and an honest inviter pushes once from one
   device, so waiting for the two answerers that close an ask in memory would have kept it for months
-  and let any later page take a second push from the inviter. Re-opening it never pushes one of the
-  page's own asks out. A FIFO of 256, state and never a clock.
+  and let any later page take a second push from the inviter. **Honoured across ONE restart**: the
+  record is also let go when a page re-opens it, the ask then living in that page's memory alone, so
+  an inviter that never marks `last` (or a push cut by a second restart) re-opens nothing more - the
+  newcomer's own register ask covers that state ([above](#the-newcomer-asks-for-its-register-2026-11-17)).
+  Re-opening it never pushes one of the page's own asks out. A FIFO of 256, state and never a clock.
 - **the request id of every keyed ask, with the page that made it** (`ACCOUNT_KEY.historyAsksMade`:
   page id minted at the session's start, device, group, id - never the secret, which stays in page
   memory, see [the secret's lifetime](#the-secrets-lifetime)). An answer to one an EARLIER page made
@@ -681,12 +684,17 @@ mint), so the refusal was the designed outcome reported as an accusation.
 nothing: both records name the device. **Cost:** both lists are read from `localStorage` ONCE, at the
 session's start, and written through from memory - an ask or an admission costs one serialisation
 of its list (at most 512 small objects, about 50 KB), never a read and parse of it, which matters in
-a mint's burst of a hundred-odd Welcomes and digests. Proved by `historyAddressing.durable.test.ts`
-(one push, a restart, the same and a second inviter device refused; an answered ask re-sent after a
+a mint's burst of a hundred-odd Welcomes and digests. That assumes ONE WRITER per account and
+device: only the leader tab runs the MLS client and its handler, and the binding is dropped the moment
+the session's client is let go (`mlsHolder.ts`: a sign-out, a revoked device, a failed login), so a
+list read at a session's start is never written back over a wipe of that account. Proved by `historyAddressing.durable.test.ts`
+(one push, a restart, the same and a second inviter device refused; a push never marked `last`
+honoured across one restart and not two; a write after the session's end restoring nothing; an answered ask re-sent after a
 restart refused; a same-page eviction refused here and excused only on a later page),
 `systemMessageHandler.bundleAddressing.restart.test.ts` (six groups admitted at once, a restart,
 every push taken, no `REFUSED`) and `setupMessageHandler.test.ts` (the handler binds the account and
-device: a restarted handler takes the push).
+device: a restarted handler takes the push), `mlsHolder.historyAsks.test.ts` (a reset and a
+retirement unbind at once).
 
 ## Decided: a quote of an earlier message
 

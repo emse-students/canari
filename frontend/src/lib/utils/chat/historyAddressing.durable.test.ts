@@ -84,6 +84,54 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
     expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, true).taken).toBeDefined();
   });
 
+  it('an admission is honoured across ONE restart - a push never marked last re-opens nothing more', () => {
+    noteJoinSolicited(GROUP, 'bob', ASKED_AT);
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, false).taken).toBeDefined();
+    restartPage();
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, false).taken).toBeDefined();
+    restartPage();
+
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, false).refused).toBe('no-open-ask');
+  });
+
+  it('the whole chain - not last, restart, last, restart - leaves nothing to take', () => {
+    noteJoinSolicited(GROUP, 'bob', ASKED_AT);
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, false).taken).toBeDefined();
+    restartPage();
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, true).taken).toBeDefined();
+    restartPage();
+
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, true).refused).toBe('no-open-ask');
+    expect(takeAddressedAsk(GROUP, undefined, 'bob:bob-laptop', true).refused).toBe('no-open-ask');
+  });
+
+  it("a session's end unbinds it: a late write does not restore the wiped records", () => {
+    noteJoinSolicited(GROUP, 'bob', ASKED_AT);
+    noteHistoryAsk(
+      GROUP,
+      'req-00000001',
+      { kind: 'digest', since: 0, askedAt: ASKED_AT },
+      askSecret()
+    );
+    // The session ends (`mlsHolder` lets its client go), then the account's keys are wiped.
+    forgetHistoryAsks();
+    localStorage.removeItem(ACCOUNT_KEY.historyJoinAsks(ACCOUNT));
+    localStorage.removeItem(ACCOUNT_KEY.historyAsksMade(ACCOUNT));
+
+    // A frame of the ended session handled late writes nothing back.
+    noteJoinSolicited('g2', 'bob', ASKED_AT);
+    noteHistoryAsk(
+      'g2',
+      'req-00000002',
+      { kind: 'digest', since: 0, askedAt: ASKED_AT },
+      askSecret()
+    );
+    takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, true);
+
+    expect(localStorage.getItem(ACCOUNT_KEY.historyJoinAsks(ACCOUNT))).toBeNull();
+    expect(localStorage.getItem(ACCOUNT_KEY.historyAsksMade(ACCOUNT))).toBeNull();
+  });
+
   it('an admission this page pushed out of its asks is not re-opened by the next page either', () => {
     noteJoinSolicited(GROUP, 'bob', ASKED_AT);
     for (let i = 0; i < MAX_OPEN_ASKS_PER_GROUP; i++) {
