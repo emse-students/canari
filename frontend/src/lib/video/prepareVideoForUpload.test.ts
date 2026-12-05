@@ -269,7 +269,7 @@ describe('prepareVideoForUpload', () => {
       onProgress: (f) => seen.push(f),
     });
     expect(out.file.type).toBe('video/mp4; codecs="avc1.64001f, mp4a.40.2"');
-    expect(out.file.name).toBe('video.mp4');
+    expect(out.file.name).toBe('clip.mp4');
     expect([out.width, out.height, out.durationSeconds]).toEqual([720, 1280, 20]);
     expect(seen).toEqual([0, 0.5, 1]);
     const video = state.init!.video as Record<string, unknown>;
@@ -348,7 +348,7 @@ describe('prepareVideoForUpload', () => {
       state.script = { ...state.script, ...holed, decoderThrows: true };
       const warn = vi.spyOn(console, 'warn');
       const out = await prepareVideoForUpload(SOURCE, {});
-      expect(out.file.name).toBe('video.mp4');
+      expect(out.file.name).toBe('clip.mp4');
       expect(state.init!.audio).toEqual({ codec: 'aac' });
       expect(warn.mock.calls.flat().join('\n')).toContain(
         'audio holes NOT restored (the decoder failed: Error: no decoder for mp4a.40.2): copied with its' +
@@ -453,7 +453,7 @@ describe('prepareVideoForUpload', () => {
   it('drops the audio track from the OUTPUT when the sound is removed, and still refuses any other drop', async () => {
     state.script.discarded = [{ type: 'audio', reason: 'discarded_by_user' }];
     const out = await prepareVideoForUpload(SOURCE, { removeAudio: true });
-    expect(out.file.name).toBe('video.mp4');
+    expect(out.file.name).toBe('clip.mp4');
     expect(state.init!.audio).toEqual({ discard: true });
 
     // The member did not ask for this drop: it is the engine's refusal, whatever the flag says.
@@ -638,11 +638,18 @@ describe('prepareVideoForUpload', () => {
     expect(bytes.includes('C'.charCodeAt(0))).toBe(false);
   });
 
-  it('names the output by what it is, never by the source (a gallery name is a capture time)', async () => {
-    const camera = new File([new Uint8Array([1])], 'VID_20261129_143012.mp4', {
-      type: 'video/mp4',
+  it('keeps the source name stem with the new extension, even a dated camera name (owner, 2026-12-05)', async () => {
+    const camera = new File([new Uint8Array([1])], 'VID_20261129_143012.mov', {
+      type: 'video/quicktime',
     });
     const out = await prepareVideoForUpload(camera);
+    expect(out.file.name).toBe('VID_20261129_143012.mp4');
+  });
+
+  it('names a recorder blob, which has no name, video.mp4', async () => {
+    const out = await prepareVideoForUpload(
+      new Blob([new Uint8Array([1])], { type: 'video/webm' })
+    );
     expect(out.file.name).toBe('video.mp4');
   });
 
