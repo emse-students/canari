@@ -1,8 +1,8 @@
 ## P2 - NO REFUSAL CAN BE TOLD FROM ANOTHER, BECAUSE ONLY SOME ENDPOINTS CLASSIFY AT THE THROW
 
-target: 1.9.0
+target: 1.9.2
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

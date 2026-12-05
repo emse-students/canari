@@ -210,8 +210,8 @@ ONE ledger under the place lock (`AccountUse`: places held, the times of recent 
 per one-second slot), pruned as it is read; a refused open is not counted against the rate. The
 ledger's memory is bounded by COUNT: past 1,024 accounts an admission sweeps out every account with
 nothing held and nothing left in either window. What the egress address as a whole may do is
-RENATER's to say: [the precondition](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md)
-before production.
+RENATER's to say, and it is watched once the relay is on, not asked beforehand
+([decisions](decisions/owner-decisions-of-2026-12-05.md)).
 
 **An abuse window is put on an account by the log.** Every refusal line and every end line names the
 account by `short` (the first 8 characters of its Canari id), and the end line says what the
@@ -607,9 +607,9 @@ and an HS256 token signed with that secret.
 - **The claim reaches MiConnect at a stable**: until then no account is eligible (above). The readings
   owed after it - a CAS student and a staff account, an older client, an Alumni-created account, and
   the MiConnect link the sign-in offers after a relay refusal - are [an entry](backlog.d/the-mail-eligibility-readings-once-lot-1-ships.md).
-- **Before the relay goes on**: RENATER's per-IP limits and the egress exemption (an owner action),
-  D2 on the migration target, and the register line in the pull request that flips it on dev
-  ([precondition](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md)).
+- **Before the relay goes on in production**: the mail readings and the mail P2 fixes. The RENATER
+  limits request and the D2 re-measure are dropped ([decisions](decisions/owner-decisions-of-2026-12-05.md));
+  the register line went in with the dev flip.
 
 ## As built - lot 2
 

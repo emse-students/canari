@@ -1,8 +1,8 @@
 ## P2 - A browser-wide worker holds the MLS state, instead of a leader tab
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Decided by the owner on 2026-11-24** ([decisions](../decisions/owner-decisions-of-2026-11-24.md)):
 the leader-tab symptom is fixed in `1.8.0`
