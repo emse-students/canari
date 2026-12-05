@@ -2,7 +2,7 @@ import type { TabMessageEvent } from '$lib/mls-client/tabMessageSync';
 import type { ChatMessage, ReadWatermarks } from '$lib/types';
 import { Log } from '$lib/utils/Log';
 import { watermarkFor, withOwnReadAdvanced, withReadMark } from './readState';
-import { noteSalonOpened } from './salonUnread';
+import { applySalonLastActivity, noteSalonOpened } from './salonUnread';
 import { noteSalonMarkFromAnotherTab } from './salonReadMarkQueue';
 
 /** The fields of a conversation the read events of the tab channel touch. */
@@ -11,6 +11,7 @@ type ReadConversation = {
     Pick<ChatMessage, 'isOwn' | 'isSystem' | 'senderId' | 'timestamp' | 'serverTimestamp'>
   >;
   lastMessageAt?: number;
+  serverLastMessageAt?: number;
   unreadCount?: number;
   readWatermarks?: ReadWatermarks;
   serverReadWatermarks?: ReadWatermarks;
@@ -158,6 +159,9 @@ export function routeTabReadEvent<C extends ReadConversation>(
       }
       conversations.set(key, { ...target, unreadCount: count });
     }
+    // The salons' newest-row times the leader's answer moved: a fact, so no read gesture of this tab
+    // can make it stale (`applySalonLastActivity` raises only).
+    applySalonLastActivity(conversations, event.lastAt);
     return true;
   }
 
