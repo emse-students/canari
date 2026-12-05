@@ -45,7 +45,7 @@ import {
 } from './audioTimeline';
 import { declareMp4Duration } from '$lib/utils/mp4Duration';
 import { metadataLeftIn, neutraliseTrackUserData, strippedOutputTags } from './mp4Metadata';
-import { neutralMediaName } from '$lib/utils/neutralMediaName';
+import { reencodedMediaName } from '$lib/utils/reencodedMediaName';
 import { LoudnessMeter, type MediaLoudness } from './loudnessMeter';
 import { isAppActive, isAppInForeground, watchViewLoss } from '$lib/utils/appForeground';
 
@@ -510,8 +510,12 @@ export async function prepareVideoForUpload(
     }
     console.debug('[video-prep] output read back: no metadata box, no header time');
     const mimeType = await output.getMimeType();
-    // Named by what it now is, never by the source's name - a gallery's is its capture time.
-    const file = new File([buffer], neutralMediaName(mimeType), { type: mimeType });
+    // Keeps the source's name stem, the extension follows the new type (owner, 2026-12-05).
+    const file = new File(
+      [buffer],
+      reencodedMediaName(source instanceof File ? source.name : '', mimeType),
+      { type: mimeType }
+    );
     console.debug(
       `[video-prep] done in ${Math.round(performance.now() - started)} ms: ${source.size} -> ` +
         `${buffer.byteLength} bytes, ${file.type}`
