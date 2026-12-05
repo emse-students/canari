@@ -2732,7 +2732,7 @@ entry.
 the main thread) send into, drained on the main thread by a looper callback woken by one byte on a
 pipe (`patches/wry/src/android/main_pipe.rs`). Two Play reports read on 2026-11-03 trace to it, and
 wry upstream carried both in every release up to 0.57.1, so `frontend/src-tauri/patches/wry` is a
-vendored fork of 0.57.1 with four `CANARI PATCH` hunks, pinned `wry = "=0.57.1"` (a transitive crate
+vendored fork (of 0.57.1, rebased by hand onto 0.58.2 for tauri 2.13 on 2026-12-05) with its `CANARI PATCH` hunks, pinned `wry = "=0.58.2"` (a transitive crate
 needs the pin, or a newer registry release out-resolves the path patch) and watched by
 `vendored-upstream-report.sh` like the websocket fork.
 
@@ -2764,8 +2764,8 @@ poison the next message.
 `onFirstActivityCreateWry`. `OnDestroy` (not a configuration change) removes the activity's proxy;
 a message queued for that activity before the destroy then reached `get_webview`, which `unwrap`ped
 the missing entry, and the looper callback turns any panic into SIGABRT. Upstream measured the same
-abort after a back gesture and fixed it on `dev` (tauri-apps/wry#1846, `790ca0df48`, 2026-10-28) -
-in no release yet; the fork carries the same change. `None` is what every caller already handles,
+abort after a back gesture and fixed it in 0.58 (tauri-apps/wry#1846) -
+silently; the fork keeps its own version of it, for the log line below. `None` is what every caller already handles,
 and the gone-activity case logs `[WRY_MAIN_PIPE] no WebView for activity N` ONCE per activity - the
 evidence the device row reads. The same abort had a second road: every reply to a requester was
 `unwrap`ped, and a requester waits with `recv_timeout`, so an answer arriving after it gave up
@@ -2779,7 +2779,7 @@ being a SIGABRT from the looper callback, so read the frames below `cb_handler` 
 `.github/scripts/tests/wry-main-pipe-patch.test.mjs` fails a rebase that drops any hunk (in
 `main_pipe.rs`, in `binding.rs`'s looper callback, and the file chooser's `PickedFiles` hunk in
 `kotlin/RustWebChromeClient.kt`), proves each check against the upstream code it
-replaces, and asserts the `=0.57.1` pin and a lockfile entry with no registry `source`. The device
+replaces, and asserts the `=` pin names the fork's version and a lockfile entry with no registry `source`. The device
 reading is owed:
 [device-verification](../device-verification.md#wmp-the-wry-main-pipe-after-an-activity-destroy---owed-on-android).
 
