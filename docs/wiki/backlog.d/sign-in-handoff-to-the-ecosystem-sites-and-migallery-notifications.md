@@ -1,6 +1,8 @@
 ## P2 - one tap from Canari signs the user into its MiConnect sites, and MiGallery's notifications go through Canari (owner, 2026-11-07: decided; Canari's half of the handoff built 2026-11-08, MiGallery's flag ON 2026-11-14, Le Cercle's and Sky's 2026-12-03)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Owner, 2026-11-19:** *"comme on l'a fait pour MiGallery, il faut qu'arriver sur le Cercle, Sky etc, via Canari connecte automatiquement"* - each MiConnect site Canari opens adopts the verification contract and its `handoff` flag is turned on, as MiGallery's was; independent of WP5 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
 

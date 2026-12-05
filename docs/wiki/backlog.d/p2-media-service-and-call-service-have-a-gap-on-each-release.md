@@ -25,3 +25,7 @@ ledger of open sessions and staged bytes per owner) and `live_segments`. Moving 
 not a storage swap: two replicas each holding the map in memory would read each other's writes stale, so
 every site becomes a row-level read or write. It is not planned as one slice; the order is its own
 decision, to be taken with the owner before any code.
+
+**2026-12-05 - the order is decided** ([decisions](../decisions/owner-decisions-of-2026-12-05.md)): the
+index, the upload sessions and the live segments move to Postgres so that two versions run at once
+(several pull requests), not a single-writer handover.

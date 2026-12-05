@@ -1,8 +1,8 @@
 ## P2 - The mail tab is hidden for an account that can NEVER have a school address (non-CAS, Alumni-created), not offered a sign-in the relay will refuse (lead, 2026-11-29)
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Decided (lead, reversible, 2026-11-29; review of #4211):** during the rollout, an account that
 can never hold a school address does not see the Mail tab. Since #4279 the tab's sign-in is an

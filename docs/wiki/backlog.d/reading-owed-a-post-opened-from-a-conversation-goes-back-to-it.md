@@ -1,8 +1,8 @@
 ## P2 - Reading owed - a post opened from a conversation goes back to that conversation
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Built: the post page's back link is named after the place its arrow returns to (`postBackLabel`,
 `backOriginSection`), and the conversation a navigation closed is carried on the history entry it
