@@ -328,6 +328,12 @@ hashes of the senders drawn on a member's screen - outside senders included, whi
 and keeps per hash only Gravatar's answer, unlinked to the reader, for 24 h. Declared in the register
 (C33, section 8: legal basis 6.1.f) and the privacy policy (sections 2, 4 and 5).
 
+## The order: newest on top, fixed (owner, 2026-12-05)
+
+Every list asks Partage for `sortBy: dateDesc` and the client never re-sorts or reverses a page (the
+pagination append keeps the server's order). An opened conversation is parsed newest first
+(`parseConversation`), the newest is the one open, and the reply bar answers it. There is no setting.
+
 ## What was measured (2026-11-27)
 
 From public DNS, anonymous probes, and the owner's own account with the owner's approval. A session

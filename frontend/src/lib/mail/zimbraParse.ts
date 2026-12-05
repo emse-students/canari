@@ -302,15 +302,15 @@ export function parseMessage(body: Json): MailMessage {
   return messageOf(m);
 }
 
-/** `GetConvResponse`: the conversation and its messages, oldest first. */
+/** `GetConvResponse`: the conversation and its messages, NEWEST first (owner, 2026-12-05). */
 export function parseConversation(body: Json): MailConversation {
   const c = list(responseOf(body, 'GetConvResponse').c)[0];
   const id = c && str(c.id);
   if (!c || !id) throw new MailError('server', 'malformed-GetConvResponse-c');
   const messages = list(c.m)
     .map(messageOf)
-    .sort((a, b) => a.date - b.date);
-  return { id, subject: str(c.su) ?? messages[0]?.subject ?? '', messages };
+    .sort((a, b) => b.date - a.date);
+  return { id, subject: str(c.su) ?? messages.at(-1)?.subject ?? '', messages };
 }
 
 /** `SendMsgResponse` / `SaveDraftResponse`: the id of the message written. */
