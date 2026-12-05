@@ -1,6 +1,8 @@
 ## P3 - Android `E/AppOps: attributionTag not declared in manifest of fr.emse.canari`, about 20 times an hour (S17, 2026-11-20)
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 

@@ -1,6 +1,8 @@
 ## P2 - a group call's last departure is stated by the relay, to the apps and the native rings
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 Two gaps left by [WP-GC6/GC7](../frontend/modules/calls.md#an-empty-room-is-a-fact-wp-gc6-2026-11-16),
 both rings that run to their 60 s window because only a client's view of the room is available:

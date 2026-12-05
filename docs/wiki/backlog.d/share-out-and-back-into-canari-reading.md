@@ -1,6 +1,8 @@
 ## Reading owed - an attachment shared out of Canari and back into Canari (2026-12-03)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Built 2026-12-03 ([sharing](../frontend/sharing.md#a-message-shared-out-and-back-into-canari-2026-12-03), `ShareRules.sharedOutToken`, the share token of `share_staged`). The JVM and cargo suites prove the token binding; the reading is the round trip on a phone.
 

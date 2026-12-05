@@ -1,6 +1,8 @@
 ## P2 - a person whose content was hidden or deleted is never told
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 _2026-11-30: moved from 1.8.4 to 1.8.7 (lead, plan change). The notice is written FROM the journal row of the act, and [the journal](p2-every-moderation-act-is-journaled-for-its-peers.md) is planned in 1.8.6: an entry cannot ship before the one it reads from, so it takes the version after the journal's. The bio erasure it also covers shipped in 1.8.4 without a notice, as the mute does today; both are told once this entry lands._
 

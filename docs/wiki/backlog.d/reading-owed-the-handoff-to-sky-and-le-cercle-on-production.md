@@ -1,6 +1,8 @@
 ## P2 - Reading owed - one tap from Canari signs the user into Sky and Le Cercle, on production (2026-12-03)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Built: Le Cercle's and Sky's `handoff` flags are ON in `libs/contracts/ecosystem-sites.json` since
 2026-12-03, every gate measured that day ([the design note, section 0](sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md#0-where-it-stands-2026-11-08)).

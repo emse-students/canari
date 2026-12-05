@@ -1,6 +1,8 @@
 ## P1 - encrypt the names of groups, communities and salons (raised 2026-10-21, tied to principle 1 of the charter on 2026-11-10)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-12-01: moved to 1.8.6 - the owner: build it now, ship it in 1.8.6. Slices A and B built the same day, to merge together._
 

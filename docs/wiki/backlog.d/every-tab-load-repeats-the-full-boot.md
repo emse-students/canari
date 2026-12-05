@@ -1,6 +1,8 @@
 ## P3 - every load of a web tab repeats the full boot: each community's distribution group and member list (owner web log `1.8.3`)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Owner's web log `1.8.3`: 14 loads (`[RESTORE] ... seeded - history follows`) and 141
 `GET /api/channels/workspaces/<id>/distribution-group`, one per community per load, each community's
