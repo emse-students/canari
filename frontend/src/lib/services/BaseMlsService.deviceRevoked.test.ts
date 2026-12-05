@@ -159,7 +159,7 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
     const impl = vi.fn().mockRejectedValue(new DeviceRevokedError('d-revoked'));
     const ctx = makeCtx({
       generateKeyPackageImpl: impl,
-      persistCheckpoint: vi.fn().mockRejectedValue(new MlsStateWriteRefusedError('collision')),
+      persistCheckpoint: vi.fn().mockRejectedValue(new MlsStateWriteRefusedError('stale')),
     });
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -229,16 +229,18 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
   });
 
   /**
-   * THE VERSION GUARD ORDERS BY COUNTER ALONE, so it cannot end this document on its own. Modelled
-   * here exactly as `hex.ts` decides: a capture is tagged with this document's next version, and
-   * stored only when it is above the stored one. Refused as a COLLISION, the very next capture is
-   * one above and lands; refused STALE BY ONE, the next collides and the one after lands - each time
-   * the fresh, groupless client over the other document's good state, next to the old stored id.
+   * THE LATCH MUST NOT DEPEND ON THE VERSION GUARD'S ANSWER. Modelled here as the guard decided
+   * until 2026-12-05, by counter alone - the weakest guard the latch has had to hold against: a
+   * capture is tagged with this document's next version, and stored only when it is above the
+   * stored one. Refused at the SAME version, the very next capture is one above and lands; refused
+   * one BEHIND, the next is refused and the one after lands - each time the fresh, groupless client
+   * over the other document's good state, next to the old stored id.
    */
   describe.each([
-    ['collision', 10, 10],
-    ['stale', 10, 9],
-  ] as const)('after a rotation refused as %s', (outcome, storedByOther, ourFirstVersion) => {
+    ['at the same version', 10, 10],
+    ['one version behind', 10, 9],
+  ] as const)('after a rotation refused %s', (_case, storedByOther, ourFirstVersion) => {
+    const outcome = 'stale';
     function guardedCtx() {
       let next = ourFirstVersion;
       const written: number[] = [];
@@ -252,7 +254,7 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
         if (latch.isEnded()) throw new MlsStateWriteRefusedError('ended');
         if (v <= storedByOther) {
           latch.endOnRefusal?.();
-          throw new MlsStateWriteRefusedError(v === storedByOther ? 'collision' : 'stale');
+          throw new MlsStateWriteRefusedError('stale');
         }
         written.push(v);
       });
