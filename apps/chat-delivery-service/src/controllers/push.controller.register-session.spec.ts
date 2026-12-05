@@ -25,6 +25,7 @@ describe('PushController - POST mls/push/register binds the registration to its 
   // The registration also sweeps the device's push envelopes (`sweepDeviceEnvelopes`): none here.
   const pushTokenRepo = {
     upsert: jest.fn().mockResolvedValue(undefined),
+    findOne: jest.fn().mockResolvedValue(null),
     update: jest.fn().mockResolvedValue(undefined),
     createQueryBuilder: jest.fn(() => evictionQb),
     manager: {
