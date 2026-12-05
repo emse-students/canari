@@ -4,7 +4,11 @@
   import { getSavedUserId } from '$lib/stores/user';
   import ConversationTile from '$lib/components/chat/ConversationTile.svelte';
   import { MessageCircle, ChevronRight, LoaderCircle } from '@lucide/svelte';
-  import { globalConvs, globalSession } from '$lib/stores/globalChatSingleton.svelte';
+  import {
+    globalChannels,
+    globalConvs,
+    globalSession,
+  } from '$lib/stores/globalChatSingleton.svelte';
   import { isNeverAdmitted } from '$lib/utils/chat/admissionState';
   import {
     mergeHeldConversations,
@@ -12,28 +16,83 @@
     readStoredConversations,
     type HeldConversation,
   } from '$lib/utils/chat/heldConversations';
+  import { compareConversationRecency, conversationRecency } from '$lib/utils/chat/conversations';
+  import { previewContentOf } from '$lib/utils/chat/listPreview';
+  import { recentSalonRows, type RecentSalonRow } from '$lib/utils/chat/recentSalonRows';
+  import { isSalonMuted } from '$lib/utils/chat/salonUnread';
   import { m } from '$lib/paraglide/messages';
 
   /** The panel's ceiling: the twenty most recent conversations. */
   const PANEL_ROWS = 20;
 
+  /** A row of the panel: a held conversation, or a SALON beside its community (`salon` is set). */
+  type PanelItem = Omit<HeldConversation, 'conversationType'> & {
+    conversationType: HeldConversation['conversationType'] | 'channel';
+    /** Set on a SALON row: the community it belongs to, drawn as its avatar and named in its title. */
+    salon?: RecentSalonRow;
+  };
+
   let idbItems = $state<HeldConversation[]>([]);
   let idbLoading = $state(true);
+
+  /**
+   * A salon's row: the salon beside its community, the community's avatar, and the preview ONLY when
+   * a row of the salon is already decrypted in memory (a salon's messages are not kept on the device,
+   * so the list never reads or opens one for this card).
+   */
+  function buildItemFromSalon(row: RecentSalonRow): PanelItem {
+    const { conv } = row;
+    return {
+      meta: {
+        id: row.key,
+        name: row.salonName,
+        lifecycle: conv.lifecycle,
+        updatedAt: conversationRecency(conv),
+        awaitingAdmission: false,
+      },
+      contactId: row.key,
+      displayName: m.post_conversations_salon_title({
+        salon: row.salonName,
+        community: row.communityName,
+      }),
+      displayNameResolved: true,
+      conversationType: 'channel',
+      isReady: true,
+      unreadCount: conv.unreadCount ?? 0,
+      imageMediaId: null,
+      lastMessageContent: conv.messages?.length > 0 ? previewContentOf(conv.messages) : undefined,
+      lastActivityAt: conversationRecency(conv),
+      order: conv,
+      salon: row,
+    };
+  }
 
   /**
    * The stored rows merged with the live map (`heldConversations.ts`, the one rule the universal
    * search's Discussions section reads too): the stored baseline only seeds the list before the live
    * map is authoritative, so a cold /posts load does not flash empty and a deletion is not resurrected.
    */
-  const displayItems = $derived.by(() => {
+  const displayItems = $derived.by((): PanelItem[] => {
     const uid = globalSession.userId ?? getSavedUserId() ?? '';
     if (!uid) return [];
-    return mergeHeldConversations({
+    const held: PanelItem[] = mergeHeldConversations({
       stored: idbItems,
       live: globalSession.isLoggedIn ? globalConvs.conversations.entries() : null,
       uid,
       liveAuthoritative: globalSession.isLoggedIn && globalConvs.conversationsRestored,
-    }).slice(0, PANEL_ROWS);
+    });
+    // THE SALONS JOIN THE SAME LIST, in the same order (see `recentSalonRows`): no second fetch, the
+    // rows are the ones the communities already keep in the map.
+    const salons = globalSession.isLoggedIn
+      ? recentSalonRows(
+          globalConvs.conversations.entries(),
+          globalChannels.channelWorkspaces,
+          isSalonMuted
+        ).map(buildItemFromSalon)
+      : [];
+    return [...held, ...salons]
+      .sort((a, b) => compareConversationRecency(a.order, b.order))
+      .slice(0, PANEL_ROWS);
   });
 
   const isLoading = $derived(idbLoading && displayItems.length === 0);
@@ -141,6 +200,14 @@
             unreadCount={item.unreadCount}
             imageMediaId={item.imageMediaId}
             lastActivityAt={item.lastActivityAt}
+            communityAvatar={item.salon
+              ? {
+                  id: item.salon.communityAvatarSeed,
+                  imageMediaId: item.salon.communityImageMediaId,
+                  name: item.salon.communityName,
+                }
+              : undefined}
+            previewFallback={item.salon ? m.post_conversations_salon_preview_unloaded() : undefined}
             onClick={() => navigateToConversation(item.meta.id)}
           />
         {/each}

@@ -24,6 +24,7 @@ import {
 import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
 import { isHiddenFromList, loadHiddenUnopenable } from '$lib/utils/chat/noHolder.svelte';
 import { previewContentOf } from '$lib/utils/chat/listPreview';
+import { chatDeepLinkRoute } from '$lib/utils/chat/notificationRouting';
 import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 import { requestConversationOpening } from '$lib/utils/chat/selectionAcrossReload';
 
@@ -174,7 +175,7 @@ export async function readStoredConversations(uid: string): Promise<HeldConversa
 }
 
 /**
- * Opens a held conversation on the chat page: the reader's gesture first (an older landing, a carried
+ * Opens a held conversation (or a salon row of the mini panel) on its page: the reader's gesture first (an older landing, a carried
  * restore or a running creation gives way to it, `readerGesture.ts`), then the ask is written and
  * `/chat` is reached. The posts mini panel's row and the universal search's Discussions hit are the
  * same press.
@@ -182,5 +183,6 @@ export async function readStoredConversations(uid: string): Promise<HeldConversa
 export function openHeldConversation(id: string): void {
   noteReaderGesture({ label: `${id.slice(0, 8)}...`, from: 'pending-open', releaseLanding: true });
   requestConversationOpening(id, sessionStorage);
-  void goto(resolve('/chat'));
+  // A salon lives under /communities, a conversation under /chat.
+  void goto(resolve(chatDeepLinkRoute(id)));
 }
