@@ -227,6 +227,12 @@ not rotate it without a reason that outweighs that ([MIGRATION](../../infrastruc
 How many accounts hold a digest against how many hold a class is the reading's measurement
 ([reading](backlog.d/reading-owed-mail-sender-avatar.md)).
 
+## The order: newest on top, fixed (owner, 2026-12-05)
+
+Every list asks Partage for `sortBy: dateDesc` and the client never re-sorts or reverses a page (the
+pagination append keeps the server's order). An opened conversation is parsed newest first
+(`parseConversation`), the newest is the one open, and the reply bar answers it. There is no setting.
+
 ## What was measured (2026-11-27)
 
 From public DNS, anonymous probes, and the owner's own account with the owner's approval. A session
